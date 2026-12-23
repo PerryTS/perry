@@ -625,7 +625,9 @@ unsafe fn object_assign_enumerated_source(
     // Snapshot all own keys before any getter or target setter runs. Recheck
     // each descriptor below: earlier user code may delete or redefine a key.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let tgt_h = scope.root_raw_mut_ptr(target);
+    // The boxed word, not the raw address: a native handle's id is no
+    // address, and its tag is what keeps the collector off it.
+    let tgt_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(target as i64));
     let source_h = scope.root_nanbox_f64(source_f64);
     let keys_arr = crate::proxy::js_reflect_own_keys(source_h.get_nanbox_f64());
     let keys_val = JSValue::from_bits(keys_arr.to_bits());
@@ -665,19 +667,17 @@ unsafe fn object_assign_enumerated_source(
             let key_ptr =
                 crate::value::js_get_string_pointer_unified(key_f64) as *const crate::StringHeader;
             if !key_ptr.is_null() {
-                tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| {
-                    object_assign_set_string_key(
-                        define,
-                        t,
-                        target_is_array,
-                        key_ptr,
-                        value_h.get_nanbox_f64(),
-                    )
-                });
+                object_assign_set_string_key(
+                    define,
+                    crate::value::js_nanbox_get_pointer(tgt_h.get_nanbox_f64())
+                        as *mut ObjectHeader,
+                    target_is_array,
+                    key_ptr,
+                    value_h.get_nanbox_f64(),
+                );
             }
         } else if key.is_pointer() {
-            let target_value = tgt_h
-                .with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
+            let target_value = tgt_h.get_nanbox_f64();
             if define {
                 crate::symbol::js_object_set_symbol_property(
                     target_value,
@@ -753,10 +753,14 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     if !target_value.is_reference() {
         return target_f64;
     }
-    // A proxy has no heap header. Feed it to the same descriptor-driven
-    // copy used whenever [[Set]] can run code, before any heap admission.
-    // That funnel preserves source key order and target set/define traps.
-    if crate::proxy_hooks::proxy_is_proxy(target_f64) != 0 {
+    // A proxy is no `ObjectHeader`, and a native handle (Blob, FormData,
+    // Request, a Web Stream, an http.Agent, ...) is a registry id, not an
+    // address: nothing below may read a header off either. Feed both to the
+    // same descriptor-driven copy used whenever [[Set]] can run code, before
+    // any heap admission. That funnel preserves source key order and target
+    // set/define traps, and stores a handle's own property where `h.k = v`
+    // stores it.
+    if target_value.is_handle() || crate::proxy_hooks::proxy_is_proxy(target_f64) != 0 {
         let scope = crate::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(target_f64);
         let source = scope.root_nanbox_f64(source_f64);
@@ -821,6 +825,18 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     if crate::proxy_hooks::proxy_is_proxy(source_f64) != 0 {
         // #7200: every proxy trap is user code; the target can be anywhere by
         // the time the last one returns.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let tgt_h = scope.root_raw_mut_ptr(target);
+        object_assign_enumerated_source(define, target, target_is_array, source_f64);
+        return tgt_h
+            .with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
+    }
+
+    // A native handle's own properties live in its property bag, and a
+    // `defineProperty` getter or an attribute can sit on any of them: the
+    // descriptor-driven copy reads them all. A handle nothing was stored on
+    // lists no own key and copies nothing (`{...new Blob([])}` is `{}`).
+    if source.is_handle() {
         let scope = crate::gc::RuntimeHandleScope::new();
         let tgt_h = scope.root_raw_mut_ptr(target);
         object_assign_enumerated_source(define, target, target_is_array, source_f64);
@@ -1492,5 +1508,64 @@ unsafe fn copy_string_keys_rechecking(
             holey,
             i,
         );
+    }
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use crate::object::handle_expando::{handle_expando_get, test_support::TestSmallHandleOwner};
+
+    unsafe extern "C" fn store(handle: i64, name: *const u8, len: usize, value: f64) {
+        let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap();
+        crate::object::handle_expando::handle_expando_set(handle, name, value);
+    }
+
+    unsafe extern "C" fn read(handle: i64, name: *const u8, len: usize) -> f64 {
+        let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap();
+        handle_expando_get(handle, name).unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+    }
+
+    /// A handle id is not an address: one in the fetch band is 8-aligned and
+    /// above 0x10000, so an address floor below the band's end reads a GC
+    /// header at the id. The copy stores into the handle's property bag, and
+    /// a handle source gives that bag's properties.
+    #[test]
+    fn assign_reads_and_writes_the_property_bag_of_a_handle() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let previous = crate::object::class_handles::swap_handle_property_set_dispatch_for_test(
+            store as *mut (),
+        );
+        let previous_read =
+            crate::object::class_handles::swap_handle_property_dispatch_for_test(read as *mut ());
+        for id in [0x328i64, 0x40000, 0x100000] {
+            let owner = TestSmallHandleOwner::new(id);
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let source = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
+            let key = crate::string::js_string_from_bytes(b"extra".as_ptr(), 5);
+            source.with_mut_ptr::<crate::object::ObjectHeader, _>(|o| {
+                crate::object::js_object_set_field_by_name(o, key, 7.0)
+            });
+            let boxed = source.with_mut_ptr::<crate::object::ObjectHeader, _>(|o| {
+                crate::value::js_nanbox_pointer(o as i64)
+            });
+            let result = unsafe { super::js_object_assign_one(owner.value(), boxed) };
+            assert_eq!(result.to_bits(), owner.value().to_bits());
+            // A Web Stream's store is the stdlib's own: here the copy only has
+            // to leave the id alone.
+            if crate::value::addr_class::is_stream_id_band(id as usize) {
+                continue;
+            }
+            assert_eq!(handle_expando_get(id, "extra"), Some(7.0), "{id:#x}");
+
+            let copy = unsafe { super::js_object_assign_fresh(owner.value()) };
+            let key = crate::string::js_string_from_bytes(b"extra".as_ptr(), 5);
+            let copied = crate::object::js_object_get_field_by_name_f64(
+                crate::value::js_nanbox_get_pointer(copy) as *const crate::object::ObjectHeader,
+                key,
+            );
+            assert_eq!(copied, 7.0, "{id:#x} as a source");
+        }
+        crate::object::class_handles::swap_handle_property_dispatch_for_test(previous_read);
+        crate::object::class_handles::swap_handle_property_set_dispatch_for_test(previous);
     }
 }
