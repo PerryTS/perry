@@ -1353,10 +1353,8 @@ pub(super) fn compile_closure(
     } else {
         super::facts_number_locals::facts_number_cells(
             &cross_module.wpfacts,
-            closure_boxed_vars
-                .iter()
-                .chain(closure_captures.keys())
-                .copied(),
+            closure_boxed_vars.iter().copied(),
+            closure_captures.keys().copied(),
             body,
             &cross_module.defaulted_params,
             module_globals,
