@@ -1,0 +1,1 @@
+Fixed typed-array element reads past the end turning into 0 when the value of an element store is used or its target is only annotated as a typed array, and reads of array literals and constant table rows annotated as typed arrays.
