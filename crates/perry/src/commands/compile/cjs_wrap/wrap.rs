@@ -621,6 +621,11 @@ fn wrap_form(
     // the binding as an imported function (`import_function_prefixes`), which a
     // target with no default export never is — so a side-effect-only dependency
     // was deferred and then never evaluated at all.
+    // An alias the body declares again stays in the body (#17758).
+    let raw_aliases: Vec<_> = raw_aliases
+        .into_iter()
+        .filter(|(alias, _, _)| !require_sites.redeclared.contains(alias))
+        .collect();
     let mut lazy_specs = require_sites.deferred;
     // A requiring module's `children` gains records through its own static
     // edges (one flag per target) and, only if it can require by a computed
@@ -1489,7 +1494,7 @@ fn wrap_form(
         // require(spec)` lines so they don't shadow the hoisted import (#1721).
         (String::new(), adopted_alias_strip_ranges)
     } else {
-        let aliases = extract_require_aliases_with_ranges(source);
+        let aliases = raw_aliases.clone();
         let lines = aliases
             .iter()
             // #5006: a reassigned alias must keep its mutable `var alias =

@@ -524,6 +524,23 @@ fn identifier_is_reassigned_distinguishes_declaration_from_write() {
     ));
 }
 
+/// The wrap moves a read-only `require` alias out of the body. One the body
+/// declares again stays: what is left behind would hide the moved one (#17758).
+#[test]
+fn a_require_alias_the_body_declares_again_stays_in_the_body() {
+    let stays = |body: &str| {
+        let source = format!("var util = require('util');\n{body}\nmodule.exports = util;\n");
+        wrap_commonjs(&source, &PathBuf::from("/tmp/again.js")).contains("var util =")
+    };
+    assert!(stays("{ function util() {} }"));
+    assert!(stays("if (x) { for (;;) { function util() {} } }"));
+    assert!(stays("if (!util) { var util = {}; }"));
+    assert!(stays("for (var [util] of []) {}"));
+    assert!(!stays("function f() { function util() {} var util; }"));
+    assert!(!stays("{ let util = 1; }"));
+    assert!(!stays("const o = { m() { var util; } };"));
+}
+
 #[test]
 fn wrap_prunes_dead_process_platform_require_for_windows_target() {
     let src = r#"
