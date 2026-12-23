@@ -667,6 +667,7 @@ fn generate<'a>(
     g.m.nb_truthy_sabotage = cfg.sabotage.as_deref() == Some("nbtruthy");
     g.m.px_iter_self_sabotage = cfg.sabotage.as_deref() == Some("px_iter_self");
     g.m.px_key_num_sabotage = cfg.sabotage.as_deref() == Some("px_key_num");
+    g.m.px_arm_sabotage = cfg.sabotage.as_deref() == Some("px_arm");
     g.m.px_native_this_sabotage = cfg.sabotage.as_deref() == Some("px_native_this");
     g.sitew_sabotage = cfg.sabotage.as_deref() == Some("sitew-accessor");
     g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
