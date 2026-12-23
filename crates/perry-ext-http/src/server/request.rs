@@ -1404,9 +1404,9 @@ fn arriving(handle: i64, arrive: fn(i64)) -> Option<&'static mut IncomingMessage
         return None;
     }
     let im = live(handle)?;
-    // Node's transport drops the body of a stream that closed before it came.
-    let closed = crate::server::http2_server::server_stream::is_closed(im.h2_stream);
-    if closed && !im.arrived && !im.body_bytes.is_empty() {
+    // Node's transport delivers nothing more to a closed stream: neither its
+    // body nor, when it closed at its `'data'`, the end.
+    if crate::server::http2_server::server_stream::is_closed(im.h2_stream) {
         return None;
     }
     if im.pulls() {
