@@ -428,6 +428,7 @@ esac
                 (root / 'bin' / tool).write_text(source)
                 (root / 'bin' / tool).chmod(0o755)
             env = {'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': tmp,
+                   'ADOPTED': '', 'OLD': 'false',
                    'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'X64', 'GITHUB_OUTPUT': str(root / 'out')}
 
             def run(source, prefix, **extra):
@@ -475,7 +476,8 @@ esac
                 return {str(p.relative_to(prefix)): p.is_symlink() and os.readlink(p)
                         or p.is_file() and p.read_text() for p in prefix.rglob('*')}
 
-            for name, archive, usable in (('good', good, True), ('broken', broken, False),
+            for name, archive, usable in (('good', good, True), ('again', good, True),
+                                          ('broken', broken, False),
                                           ('cut', good[:len(good) // 4], False)):
                 with self.subTest(archive=name):
                     new = root / name
@@ -486,11 +488,13 @@ esac
                     before = tree(new)
                     tar.write_bytes(archive)
                     (root / 'out').write_text('')
-                    result = run(adopt, name)
+                    old = 'true' if name != 'good' else 'false'
+                    result = run(adopt, name, OLD=old)
                     self.assertEqual(result.returncode == 0, usable, result.stdout + result.stderr)
                     self.assertEqual((root / 'out').read_text(),
                                      f'prefix={new}/opt/llvm\n' if usable else '')
-                    self.assertFalse(tar.exists() or (root / 'llvm23-kegs').exists())
+                    self.assertFalse((root / 'llvm23-kegs').exists())
+                    self.assertEqual(tar.exists(), name == 'again')
                     if not usable:
                         self.assertEqual(tree(new), before, 'the image must be left as it was')
                         continue
@@ -498,6 +502,13 @@ esac
                         linked = new / 'opt' / keg.split('/')[0]
                         self.assertEqual(linked.resolve(), (new / 'Cellar' / keg).resolve())
                     self.assertEqual((new / 'linked/zstd').read_text().strip(), 'zstd/1.6.0_1')
+                    if name == 'again':
+                        # The downloaded archive itself is saved again.
+                        (root / 'out').write_text('')
+                        self.assertEqual(shell(pack, env={
+                            **env, 'GITHUB_SHA': head, 'ADOPTED': 'x'}).returncode, 0)
+                        self.assertEqual((root / 'out').read_text(), 'packed=true\n')
+                        self.assertEqual(tar.read_bytes(), good)
 
     def test_intel_llvm_kegs_come_only_from_a_release_run_of_main(self):
         action = yaml.safe_load((ROOT / '.github/actions/setup-llvm23/action.yml').read_text())
@@ -520,7 +531,7 @@ cat "$file"
             ('other workflow', {'path': '.github/workflows/test.yml'}, False),
             ('branch', {'status': 'ahead'}, False), ('diverged', {'status': 'diverged'}, False),
             ('expired', {'expired': True}, False), ('run is gone', {'event': None}, False),
-            ('other bytes', {'digest': 'sha256:' + '0' * 64}, None))
+            ('other bytes', {'digest': 'sha256:' + '0' * 64}, False))
         for name, change, taken in cases:
             with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -557,10 +568,6 @@ cat "$file"
                     'GITHUB_REPOSITORY': 'o/r', 'GITHUB_OUTPUT': str(root / 'out')})
                 tar, out = root / 'llvm23-kegs.tar', (root / 'out').read_text()
                 self.assertFalse((root / 'llvm23-kegs.reply').exists())
-                if taken is None:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual((out, tar.exists()), ('', False))
-                    continue
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(tar.read_text(), 'kegs 2' if taken else 'kegs 1')
                 old = 'true' if not taken or name == 'old' else 'false'

@@ -104,10 +104,10 @@ runs:
           esac
           get "compare/refs/heads/main...$sha" || continue
           case "$(jq -r .status "$reply")" in identical | behind) ;; *) continue ;; esac
-          get "actions/artifacts/$id/zip"
+          get "actions/artifacts/$id/zip" || continue
           [ "$digest" = "sha256:$(shasum -a 256 < "$reply" | cut -d ' ' -f 1)" ] \
-            || { echo "::warning::artifact $id does not have the digest $digest"; exit 1; }
-          unzip -q -o "$reply" llvm23-kegs.tar -d "$RUNNER_TEMP"
+            || { echo "::warning::artifact $id does not have the digest $digest"; continue; }
+          unzip -q -o "$reply" llvm23-kegs.tar -d "$RUNNER_TEMP" || continue
           echo "LLVM kegs: artifact $id of run $run, commit $sha, $digest"
           printf 'downloaded=true\nold=%s\n' "$old" >> "$GITHUB_OUTPUT"
           exit 0
@@ -123,6 +123,7 @@ runs:
       shell: bash
       env:
         HOMEBREW_NO_AUTO_UPDATE: "1"
+        OLD: ${{ steps.llvm-kegs-download.outputs.old }}
       run: |
         set -euo pipefail
         is_llvm() { [[ "$1" == llvm* ]]; }
@@ -131,8 +132,9 @@ runs:
         changed=""
         finish() {
           local status=$? entry keg name old
-          rm -rf "$stage" "$stage.tar"
+          rm -rf "$stage"
           [ "$status" -ne 0 ] || return 0
+          rm -f "$stage.tar"
           echo "::warning::the downloaded LLVM kegs are not usable; installing LLVM"
           for entry in $changed; do
             keg="${entry%%=*}"; old="${entry#*=}"; name="${keg%%/*}"
@@ -147,7 +149,8 @@ runs:
         trap finish EXIT
         mkdir "$stage"
         tar -xf "$stage.tar" -C "$stage"
-        rm "$stage.tar"
+        # The pack step saves an old archive again.
+        [ "$OLD" = true ] || rm "$stage.tar"
         llvm=""
         for path in "$stage"/*/*; do
           keg="${path#"$stage/"}"; name="${keg%%/*}"
@@ -234,11 +237,20 @@ runs:
       id: llvm-kegs-pack
       continue-on-error: true
       shell: bash
+      env:
+        ADOPTED: ${{ steps.llvm-kegs-adopt.outputs.prefix }}
       run: |
         set -euo pipefail
         built="$(git rev-parse HEAD)"
         if [ "$built" != "$GITHUB_SHA" ]; then
           echo "$built is not this run's commit $GITHUB_SHA; the LLVM kegs are not kept"
+          exit 0
+        fi
+        # The archive that was verified, not the Cellar: the image may have had
+        # one of its kegs already.
+        if [ -n "$ADOPTED" ]; then
+          [ -s "$RUNNER_TEMP/llvm23-kegs.tar" ]
+          echo "packed=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         prefix="$(brew --prefix)"

@@ -7,9 +7,9 @@
 // on every round trip. The peer measures the native cost of a batch on the
 // machine that runs the guest, once after each guest batch, so a slow or loaded
 // runner moves the limit with it; the best of several batches keeps a
-// scheduling hiccup from deciding. That sleep adds at least 100 ms to a batch
-// however slow the peer is, so the limit tells it apart up to a native batch of
-// about 650 ms.
+// scheduling hiccup from deciding. Measured with peers of 60 to 590 ms a
+// batch, that sleep adds 100 ms or more to each, so the limit tells it apart up to
+// a native batch of about 650 ms.
 import * as net from "node:net";
 
 const port = Number(process.argv[3]);
