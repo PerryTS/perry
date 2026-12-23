@@ -85,6 +85,22 @@ const OPTION_NAMES: [&str; 12] = [
     "numericSeparator",
 ];
 
+/// Whether the program's options hold an own entry that is no option.
+fn has_other_entry(options: f64) -> bool {
+    let scope = RuntimeHandleScope::new();
+    let keys = scope.root_raw_mut_ptr(crate::object::js_object_keys_value(options));
+    let length = keys.with_const_ptr(|keys: *const crate::array::ArrayHeader| {
+        crate::array::js_array_length(keys)
+    });
+    (0..length).any(|index| {
+        let key = keys.with_const_ptr(|keys: *const crate::array::ArrayHeader| {
+            crate::array::js_array_get_f64(keys, index)
+        });
+        let key = crate::value::boxed_text::get_string_content(key);
+        key != "stylize" && !OPTION_NAMES.contains(&key.as_str())
+    })
+}
+
 /// The hook's first two arguments at nesting `level`: the remaining depth and
 /// the options in force. The options are the defaults, the settings of this
 /// inspection, then the program's own entries as it wrote them.
@@ -117,10 +133,22 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
     if settings.break_length == InspectSettings::ONE_LINE {
         set(&options, "breakLength", f64::INFINITY);
     }
-    let own = user_options();
-    if JSValue::from_bits(own.to_bits()).is_reference() {
+    let own = scope.root_nanbox_f64(user_options());
+    if JSValue::from_bits(own.get_nanbox_u64()).is_reference() {
         // SAFETY: as above.
-        unsafe { crate::object::js_object_assign_one(options.get_nanbox_f64(), own) };
+        unsafe {
+            crate::object::js_object_assign_one(options.get_nanbox_f64(), own.get_nanbox_f64());
+        }
+    }
+    // A length limit of null means none. Node writes that down as Infinity,
+    // but copies the program's entries unchanged once one of them is no option.
+    let is_null = |object: f64, name| JSValue::from_bits(get(object, name).to_bits()).is_null();
+    for name in ["maxArrayLength", "maxStringLength"] {
+        if is_null(options.get_nanbox_f64(), name)
+            && !(is_null(own.get_nanbox_f64(), name) && has_other_entry(own.get_nanbox_f64()))
+        {
+            set(&options, name, f64::INFINITY);
+        }
     }
     if get(options.get_nanbox_f64(), "stylize").to_bits() == TAG_UNDEFINED {
         let colors = js_is_truthy(get(options.get_nanbox_f64(), "colors")) != 0;

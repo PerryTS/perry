@@ -33,6 +33,8 @@ run("all", () => inspect(spy, { colors: true, showHidden: true, showProxy: true,
   maxStringLength: 4, breakLength: 60, compact: false, sorted: true, getters: true, numericSeparator: true }));
 run("extra", () => inspect(spy, { extra: 7 } as any));
 run("null length", () => inspect(spy, { maxArrayLength: null, breakLength: Infinity, compact: 1 }));
+run("null length and extra", () => inspect(spy, { maxArrayLength: null, maxStringLength: null, extra: 1 } as any));
+run("null string length", () => inspect(spy, { maxStringLength: null }));
 run("%o", () => util.format("%o", spy));
 run("%O", () => util.format("%O", spy));
 run("%s", () => util.format("%s", spy));
