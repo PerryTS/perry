@@ -1421,8 +1421,8 @@ fn validate_write_encoding(chunk: f64, encoding: f64) {
     }
 }
 
-/// `defaultEncoding` stands for a falsy encoding, but not in object mode, where
-/// node passes the argument on as it is.
+/// `defaultEncoding` stands for a falsy or non-string encoding. In object mode
+/// "utf8" does, where node passes the argument on as it is.
 fn normalize_writable_string_encoding(stream: f64, encoding: f64) -> f64 {
     if JSValue::from_bits(encoding.to_bits()).is_any_string()
         && crate::value::js_is_truthy(encoding) != 0
