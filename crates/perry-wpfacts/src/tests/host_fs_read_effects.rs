@@ -221,3 +221,43 @@ fn an_encoding_literal_picks_the_string_result() {
         pf.dump_text()
     );
 }
+
+/// A path has the default encoding `utf8` (node lib/fs.js): without a second
+/// argument it is a string, for `"buffer"` a Buffer. node:
+/// `string string string object object object`.
+#[test]
+fn a_path_result_without_an_encoding_is_a_string() {
+    let pf = facts(
+        r#"
+        import * as fs from "node:fs";
+        function h1(v: any) { return v.q1; }
+        function h2(v: any) { return v.q2; }
+        function h3(v: any) { return v.q3; }
+        function b1(v: any) { return v.p1; }
+        function b2(v: any) { return v.p2; }
+        function b3(v: any) { return v.p3; }
+        console.log(h1(fs.readlinkSync("/tmp/l")));
+        console.log(h2(fs.mkdtempSync("/tmp/x-")));
+        console.log(h3(fs.realpathSync("/tmp")));
+        console.log(b1(fs.readlinkSync("/tmp/l", "buffer")));
+        console.log(b2(fs.mkdtempSync("/tmp/x-", "buffer")));
+        console.log(b3(fs.realpathSync("/tmp", "buffer")));
+    "#,
+    );
+    for key in ["q1", "q2", "q3"] {
+        let s = site(&pf, key);
+        assert!(
+            !s.top && s.receivers == ["primitive:string"],
+            "{key} {:?}",
+            s.receivers
+        );
+    }
+    for key in ["p1", "p2", "p3"] {
+        let s = site(&pf, key);
+        assert!(
+            !s.top && s.receivers.len() == 1 && s.receivers[0].contains("Buffer"),
+            "{key} {:?}",
+            s.receivers
+        );
+    }
+}
