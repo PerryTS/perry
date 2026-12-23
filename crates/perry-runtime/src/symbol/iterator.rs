@@ -328,41 +328,6 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     // drive `.next()`. Matches the builtins' default iterator. Skipped when the
     // subclass overrides `[Symbol.iterator]`, so we fall through to the generic
     // symbol lookup below (which resolves the user's `@@iterator` method).
-    //
-    // A URLSearchParams object (shape-detected: `_entries` + `_owner` fields)
-    // has no symbol-table `[Symbol.iterator]` entry — its default iterator
-    // yields `[key, value]` pairs (`%URLSearchParamsIteratorPrototype%`).
-    // Without this branch the generic lookup below finds nothing and returns
-    // the params object as its own "iterator"; the lazy for-of then calls
-    // `.next()` on it → "next is not a function" (mysql2's `parseUrl` does
-    // `for (const [key, value] of url.searchParams)`, so `createPool` with a
-    // `uri:` option died on this).
-    {
-        let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
-        if jsv.is_pointer() {
-            let obj =
-                jsv.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader;
-            if crate::url_hooks::shape_is_url_search_params(obj) {
-                return crate::url_hooks::url_search_params_iterator(
-                    obj,
-                    crate::url_hooks::USP_ITER_ENTRIES,
-                );
-            }
-            // #6710: a `class X extends URLSearchParams` instance (Next's
-            // `ReadonlyURLSearchParams`) stores its entries on a hidden native
-            // backing rather than its own `_entries`/`_owner` fields, so the
-            // shape probe above misses. Default `for (const [k, v] of r)` still
-            // yields `[key, value]` pairs from the backing.
-            if let Some(backing) =
-                crate::url_hooks::url_search_params_backing_of(val_h.get_nanbox_f64())
-            {
-                return crate::url_hooks::url_search_params_iterator(
-                    backing,
-                    crate::url_hooks::USP_ITER_ENTRIES,
-                );
-            }
-        }
-    }
     match crate::object::map_set_subclass::subclass_backing_for_default_iteration(
         val_h.get_nanbox_f64(),
     ) {

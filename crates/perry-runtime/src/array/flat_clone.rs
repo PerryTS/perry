@@ -501,20 +501,6 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
         };
         if crate::gc_type_is_object!(obj_type) {
             let obj = raw_addr as *mut crate::ObjectHeader;
-            // #1668: `[...searchParams]` / `Array.from(searchParams)` yield the
-            // `[key, value]` entry pairs. Detect a URLSearchParams by its shape
-            // (its private entries slot leads the keys array) and return its entries array.
-            // The previous heuristic required `keys_array.length == 1`, but a
-            // URL-adopted URLSearchParams also carries an owner key (2 keys),
-            // so spread fell through to the array-like path and produced `[]`.
-            if crate::url_hooks::try_read_as_search_params(obj).is_some() {
-                let boxed = crate::url_hooks::url_search_params_entries_arr(obj);
-                let bits = boxed.to_bits();
-                let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
-                if !ptr.is_null() {
-                    return ptr;
-                }
-            }
             // #321: per ECMA-262 §23.1.2.1, `Array.from` prefers the ITERATOR
             // protocol (`obj[Symbol.iterator]`) over the array-like `.length`
             // path. An effect `Chunk` carries BOTH a `.length` field AND a

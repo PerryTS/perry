@@ -1188,31 +1188,6 @@ fn spread_values_into(
             false,
         );
     }
-    if raw_ptr() >= crate::gc::GC_HEADER_SIZE + 0x1000 {
-        let obj_type = unsafe {
-            let hdr = (raw_ptr() as *const u8).sub(crate::gc::GC_HEADER_SIZE)
-                as *const crate::gc::GcHeader;
-            (*hdr).obj_type
-        };
-        if crate::gc_type_is_object!(obj_type) {
-            // `try_read_as_search_params` interns its own key string, so the
-            // receiver address is re-read from the root for the entries call
-            // rather than reused from before that probe.
-            if crate::url_hooks::try_read_as_search_params(
-                raw_ptr() as *mut crate::object::ObjectHeader
-            )
-            .is_some()
-            {
-                let boxed = crate::url_hooks::url_search_params_entries_arr(
-                    raw_ptr() as *mut crate::object::ObjectHeader
-                );
-                let ptr = crate::value::js_nanbox_get_pointer(boxed) as *mut ArrayHeader;
-                if !ptr.is_null() {
-                    return (ptr, false);
-                }
-            }
-        }
-    }
     // A built-in iterator object (`arr.values()`, `map.entries()`, a String
     // iterator, …) IS already an iterator: drive `.next()` via the class-id
     // tower directly. These now inherit `[Symbol.iterator]` from the shared

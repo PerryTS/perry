@@ -42,17 +42,6 @@ unsafe fn object_from_entries_gc_type(raw_ptr: i64) -> Option<u8> {
     Some((*gc_header).obj_type)
 }
 
-unsafe fn object_from_entries_array_ptr(value: f64) -> *mut ArrayHeader {
-    let raw = crate::value::js_nanbox_get_pointer(value);
-    let gc_type = object_from_entries_gc_type(raw);
-    if gc_type != Some(crate::gc_array_type_pat!())
-        && gc_type != Some(crate::gc::GC_TYPE_LAZY_ARRAY)
-    {
-        throw_from_entries_not_iterable(value);
-    }
-    raw as *mut ArrayHeader
-}
-
 /// The entry source: a runtime-built entries array or the argument itself when
 /// its array iteration is unmodified (walked by index, the length read at every
 /// step), otherwise the iterator from GetIterator, stepped once per entry.
@@ -94,17 +83,6 @@ unsafe fn object_from_entries_source(
         return entries(crate::map::js_map_entries(
             raw as *const crate::map::MapHeader,
         ));
-    }
-
-    // The whole arm exists to serve `URLSearchParams`, so it goes with the
-    // feature rather than leaving `obj` bound for a body that isn't compiled.
-    #[cfg(feature = "url-engine")]
-    if gc_type == Some(crate::gc::GC_TYPE_OBJECT) {
-        let obj = raw as *mut ObjectHeader;
-        if crate::url_hooks::try_read_as_search_params(obj).is_some() {
-            let boxed = crate::url_hooks::url_search_params_entries_arr(obj);
-            return entries(object_from_entries_array_ptr(boxed));
-        }
     }
 
     crate::collection_iter::constructor_iter(entries_value)
