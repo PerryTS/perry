@@ -153,6 +153,8 @@ mod bun_server_bridge_absent {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn js_bun_http_request_from_json(
         _snapshot_ptr: *const StringHeader,
+        _body: *const u8,
+        _body_len: usize,
     ) -> f64 {
         f64::from_bits(perry_runtime::value::JSValue::undefined().bits())
     }
