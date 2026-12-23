@@ -590,3 +590,20 @@ fn a_star_stops_at_a_dot() {
     let name = format!("{}.test", "a".repeat(200));
     assert!(!name_matches(pattern.as_bytes(), name.as_bytes()));
 }
+
+#[test]
+fn the_handshake_timeout_is_read_as_node_does() {
+    let timeout = |given| {
+        let options = ServerOptions {
+            handshake_timeout: given,
+            ..ServerOptions::default()
+        };
+        let timeout = ServerTls::new(options).unwrap().handshake_timeout();
+        timeout.map(|timeout| timeout.as_millis())
+    };
+    assert_eq!(timeout(None), Some(120_000));
+    assert_eq!(timeout(Some(0.5)), Some(1));
+    assert_eq!(timeout(Some(300.0)), Some(300));
+    assert_eq!(timeout(Some(f64::INFINITY)), Some(i32::MAX as u128));
+    assert_eq!(timeout(Some(-1.0)), None);
+}

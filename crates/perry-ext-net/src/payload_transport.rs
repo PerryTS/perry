@@ -111,6 +111,9 @@ pub(crate) struct TlsLayer {
     pub held: Vec<u8>,
     pub closing: bool,
     pub server: bool,
+    /// When a server gives up on a client that is still handshaking. Its own
+    /// clock: neither a received byte nor `socket.setTimeout` moves it.
+    pub handshake_deadline: Option<std::time::Instant>,
 }
 /// The session operations the socket's TLS layer drives. Only the TLS install
 /// functions create a session, so a program without TLS reaches none of them.

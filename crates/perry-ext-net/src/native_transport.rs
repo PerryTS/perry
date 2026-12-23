@@ -776,6 +776,21 @@ pub fn receiver(link: OwnerLink) -> Option<f64> {
     }
 }
 
+/// A TLS server hears no end, error or deadline of a client that is still
+/// handshaking from its protocol route: the socket decides those. False when
+/// the event is the route's own.
+///
+/// # Safety
+/// `event` must be the live completion supplied by the runtime to this sink.
+pub unsafe fn dispatch_handshake(event: &tl::NetCompletion) -> bool {
+    let ours = matches!(event.kind, tl::NET_EOF | tl::NET_ERROR | tl::NET_TIMER)
+        && event.link().is_some_and(crate::payload_tls::handshaking);
+    if ours {
+        io::sink(event);
+    }
+    ours
+}
+
 /// Common transport completions still belong to the Socket when its parser
 /// owns the route. Data/EOF/deadlines remain for the protocol sink to decode.
 /// The completion's owed ref roots its cell; this function roots the owner.

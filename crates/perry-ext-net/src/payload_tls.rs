@@ -245,6 +245,7 @@ pub(crate) fn install_client_config(
             held: Vec::new(),
             closing: false,
             server: false,
+            handshake_deadline: None,
         }));
     }
     attach_tls_prototype(owner.get());
@@ -270,9 +271,8 @@ pub(crate) fn install_server(
     }
     let session = crate::turnloop_tls::TlsSession::server(tls)?;
     unsafe {
-        (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
-            .ext
-            .tls = Some(Box::new(TlsLayer {
+        let payload = p::socket_ptr(link).map_err(|_| "socket is closed")?;
+        (*payload).ext.tls = Some(Box::new(TlsLayer {
             session: Box::new(session),
             drive,
             servername: String::new(),
@@ -287,7 +287,12 @@ pub(crate) fn install_server(
             held: Vec::new(),
             closing: false,
             server: true,
+            handshake_deadline: tls
+                .handshake_timeout()
+                .map(|timeout| std::time::Instant::now() + timeout),
         }));
+        let idle = Some((*payload).ext.timeout_ms).filter(|ms| *ms != 0);
+        socket::arm_deadline(&mut *payload, link, idle);
     }
     // What a listener reads of a client that never finishes the handshake.
     let state = scope.root_nanbox(socket::state(owner.get()));
@@ -299,6 +304,48 @@ pub(crate) fn install_server(
     }
     attach_tls_prototype(owner.get());
     Ok(())
+}
+
+/// Whether a server still waits for this client to finish the handshake.
+pub(crate) fn handshaking(link: OwnerLink) -> bool {
+    // SAFETY: a callback-free read of a projected payload.
+    unsafe { p::socket_ptr(link) }.is_ok_and(|payload| {
+        let layer = unsafe { (*payload).ext.tls.as_ref() };
+        layer.is_some_and(|layer| layer.server && !layer.secure_emitted)
+    })
+}
+
+/// Node's `onSocketClose`: the client went away before it became secure.
+pub(crate) fn hang_up(owner: f64) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let error = socket::error("ECONNRESET", "socket hang up");
+    socket::destroy(owner.get(), error);
+}
+
+/// Drops a client whose time for the handshake is over. False when the
+/// deadline that expired was the one of `socket.setTimeout`.
+pub(crate) fn timed_out(owner: f64) -> bool {
+    let link = socket::link(owner);
+    // SAFETY: Projection and the timer end before allocation or JS.
+    unsafe {
+        let Ok(payload) = p::socket_ptr(link) else {
+            return false;
+        };
+        let layer = (*payload).ext.tls.as_ref();
+        let Some(deadline) = layer.and_then(|layer| layer.handshake_deadline) else {
+            return false;
+        };
+        if std::time::Instant::now() < deadline {
+            socket::arm_deadline(&mut *payload, link, None);
+            return false;
+        }
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let error = socket::error("ERR_TLS_HANDSHAKE_TIMEOUT", "TLS handshake timeout");
+    socket::destroy(owner.get(), error);
+    true
 }
 
 pub(crate) fn queued(link: OwnerLink) -> usize {
@@ -574,12 +621,17 @@ fn drive(owner: f64) {
             }
             let facts = if progress.handshake_done && !layer.secure_emitted {
                 layer.secure_emitted = true;
+                let waited = layer.handshake_deadline.take().is_some();
                 let facts = layer.session.handshake_facts(
                     &layer.servername,
                     layer.verify,
                     Some(&layer.config),
                 );
                 layer.config.drop_verifier();
+                if waited {
+                    let idle = Some((*payload).ext.timeout_ms).filter(|ms| *ms != 0);
+                    socket::arm_deadline(&mut *payload, link, idle);
+                }
                 Some(facts)
             } else {
                 None
@@ -626,8 +678,7 @@ fn drive(owner: f64) {
                 "identityRefused",
                 f64::from_bits(JsValue::TRUE.bits()),
             );
-            let hang_up = socket::error("ECONNRESET", "socket hang up");
-            socket::destroy(owner.get(), hang_up);
+            hang_up(owner.get());
             return;
         }
         if let Some(check_identity) = facts.check_identity {
