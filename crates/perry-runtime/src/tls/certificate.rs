@@ -76,9 +76,9 @@ pub struct Trusted<'a> {
 impl Trusted<'_> {
     fn issuer_of(&self, certificate: &Certificate, wanted: i32) -> Option<Certificate> {
         let own: Vec<_> = certificates(self.certificates).collect();
-        let signers = own
-            .iter()
-            .filter(|issuer| signature(certificate, issuer) == wanted);
+        let signers = own.iter().filter(|issuer| {
+            names_as_issuer(certificate, issuer) && signature(certificate, issuer) == wanted
+        });
         let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
         let own = find_issuer(certificate, signers, now.as_secs());
         if own.is_some() || !self.default_roots {
@@ -539,7 +539,21 @@ fn known_attribute(oid: &str) -> Option<&'static str> {
             (2, "jurisdictionST"),
             (3, "jurisdictionC"),
         ],
-        "1.2.643.100" => &[(1, "OGRN"), (3, "SNILS"), (5, "OGRNIP")],
+        "1.2.643.100" => &[
+            (1, "OGRN"),
+            (3, "SNILS"),
+            (5, "OGRNIP"),
+            (111, "subjectSignTool"),
+            (112, "issuerSignTool"),
+            (113, "classSignTool"),
+        ],
+        "1.3.6.1.5.5.7.9" => &[
+            (1, "id-pda-dateOfBirth"),
+            (2, "id-pda-placeOfBirth"),
+            (3, "id-pda-gender"),
+            (4, "id-pda-countryOfCitizenship"),
+            (5, "id-pda-countryOfResidence"),
+        ],
         "1.2.643.3.131.1" => &[(1, "INN")],
         _ => return None,
     };
@@ -597,7 +611,8 @@ fn escaped_value(value: &str) -> String {
     for (at, char) in value.char_indices() {
         let is_special = match char {
             ',' | '+' | '"' | '\\' | '<' | '>' | ';' => true,
-            '#' => at == 0,
+            // OpenSSL takes a value of one character by the rule for the last.
+            '#' => at == 0 && last != 0,
             ' ' => at == 0 || at == last,
             _ => false,
         };

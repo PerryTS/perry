@@ -7,4 +7,4 @@
   `ca: []` no longer trusts the default roots. A certificate with text that is
   not ASCII is read as OpenSSL does, and a CA name matches in any encoding.
   Of an expired root and its renewal, the valid one is the issuer. A directory
-  name in `subjectaltname`, and every attribute OpenSSL names, reads as in Node.
+  name in `subjectaltname`, and more attributes of a subject, read as in Node.
