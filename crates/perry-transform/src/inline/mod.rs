@@ -957,6 +957,19 @@ mod tests {
     }
 
     #[test]
+    fn a_method_of_a_guarded_class_environment_keeps_its_receiver() {
+        for guarded in [false, true] {
+            let read = Expr::ClassEnvGet {
+                class_name: "K".to_string(),
+                index: 0,
+                guarded,
+            };
+            let method = function(1, vec![Stmt::Return(Some(read), 0)]);
+            assert_eq!(is_inlinable_method(&method), !guarded);
+        }
+    }
+
+    #[test]
     fn nonprimitive_local_inline_argument_keeps_a_parameter_binding() {
         let params = vec![Param {
             byte_offset: 0,

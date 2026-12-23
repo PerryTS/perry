@@ -37,6 +37,10 @@ fn a_member_that_can_run_first_shares_the_binding() {
         "class K { m() { return s } } exports.K = K; load(); const s = 1;",
         "class K { m() { return s } } const s = new K();",
         "run(class { m() { return s } }); const s = 1;",
+        "class K { static get i() { return new K() } m = () => s } const k = K.i; const s = 1;",
+        "class K { static get i() { return s } } const { i } = K; const s = 1;",
+        "class K { static set i(v) { s } } K.i = 2; const s = 1;",
+        "class K { static get i() { return s } static v = K.i } const s = 1;",
         "class K { get [key()]() { return s } } let L; L = K; new L(); const s = 1;",
     ] {
         assert_eq!(shared(body), ["s="], "{body}");
@@ -57,6 +61,8 @@ fn a_class_that_is_only_defined_first_is_untouched() {
         "class K { m() { return s } } const s = 1; new K().m();",
         "class K { m() { return s } } exports.K = K; const s = () => 1;",
         "class K { m() { return s } } const s = 1; module.exports = { K };",
+        "class K { get v() { return s } } exports.K = K; const s = 1;",
+        "class K { get v() { return s } } const v = other.v; const s = 1;",
         "class K { static cache = new Map(); m() { return s } } const s = 1;",
         "class K extends mixin(Base) { m() { return s } } const s = 1;",
         "class K { static f = () => s } const s = 1; K.f();",

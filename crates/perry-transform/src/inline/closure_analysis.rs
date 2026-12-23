@@ -164,7 +164,16 @@ pub fn body_references_dynamic_this(stmts: &[Stmt]) -> bool {
 /// mis-bound `this` inside a nested function.
 pub fn method_body_blocks_this_substitution(stmts: &[Stmt]) -> bool {
     fn check_expr(expr: &Expr) -> bool {
-        if matches!(expr, Expr::NewTarget | Expr::Closure { .. }) {
+        // A guarded class environment picks its evaluation by the call's own
+        // receiver, which an inlined body no longer has.
+        if matches!(
+            expr,
+            Expr::NewTarget
+                | Expr::Closure { .. }
+                | Expr::ClassEnvGet { guarded: true, .. }
+                | Expr::ClassEnvSet { guarded: true, .. }
+                | Expr::ClassEnvCurrent { .. }
+        ) {
             return true;
         }
         let mut found = false;

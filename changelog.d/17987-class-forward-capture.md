@@ -1,1 +1,3 @@
 A class inside a function that names a `let` or `const` declared after the class now sees its value. When an instance was made, or a member ran, before the declaration, closures of the class kept `undefined`: `class K { m = () => s } const k = new K(); const s = 1; k.m()` gave `undefined`, and with a `let` that is assigned it threw a TypeError. A member that reads or stores the binding before the declaration has run throws the dead-zone ReferenceError, as Node does.
+
+A method that stores to a `let` around its class now writes the binding of its own loop pass. In a function, `for (...) { let s = i; class K { set() { s += 10 } } const k = new K(); k.set() }` wrote the first pass's `s` each time, because the inlined method had lost the receiver that selects it.

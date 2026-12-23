@@ -211,7 +211,8 @@ impl<'a> Holders<'a> {
 
 impl List {
     fn of(stmts: &[ast::Stmt]) -> Self {
-        let facts: Vec<Facts> = stmts.iter().map(Facts::of).collect();
+        let accessors = stmts.iter().any(contains_accessor);
+        let facts: Vec<Facts> = stmts.iter().map(|s| Facts::of(s, accessors)).collect();
         let index = |ids: fn(&Facts) -> &HashSet<ast::Id>| {
             let mut by_name: HashMap<ast::Id, Vec<usize>> = HashMap::new();
             for (k, f) in facts.iter().enumerate() {
@@ -268,6 +269,9 @@ impl List {
             if (held || escaped) && (f.runs || f.heritage_runs || f.static_runs) {
                 return true;
             }
+            if f.accessed.iter().any(|i| holders.names.contains(i)) {
+                return true;
+            }
             if held || names {
                 escaped |= f.declares.is_empty();
                 holders.add(f.declares.iter().chain(&f.assigned));
@@ -297,7 +301,10 @@ struct Facts {
     assigned: HashSet<ast::Id>,
     /// Calls, constructs, iterates or suspends when the statement runs.
     runs: bool,
-    /// The same, in the `extends` clause or a computed key of a class, which
+    /// The names whose properties it reads or stores, when the list has an
+    /// accessor for that to run.
+    accessed: HashSet<ast::Id>,
+    /// Like `runs`, in the `extends` clause or a computed key of a class, which
     /// is evaluated before the class exists.
     heritage_runs: bool,
     /// A direct `eval` or a JSX name: the members cannot be rewritten.
@@ -305,9 +312,10 @@ struct Facts {
 }
 
 impl Facts {
-    fn of(stmt: &ast::Stmt) -> Self {
+    fn of(stmt: &ast::Stmt, accessors: bool) -> Self {
         let mut scan = FactScan {
             facts: Facts::default(),
+            accessors,
             deferred: false,
             member: false,
             statics: false,
@@ -338,6 +346,7 @@ impl Facts {
 
 struct FactScan {
     facts: Facts,
+    accessors: bool,
     /// Inside a function that a later call runs.
     deferred: bool,
     member: bool,
@@ -359,6 +368,16 @@ impl FactScan {
             self.facts.heritage_runs = true;
         } else {
             self.facts.runs = true;
+        }
+    }
+
+    /// A property of `object` is read or stored.
+    fn access(&mut self, object: &ast::Expr) {
+        if !self.accessors || self.deferred {
+        } else if self.statics {
+            self.facts.static_runs = true;
+        } else if let Some(ident) = plain_ident(object) {
+            self.facts.accessed.insert(ident.to_id());
         }
     }
 
@@ -456,6 +475,16 @@ impl Visit for FactScan {
         self.targets(target, |s| head.visit_children_with(s));
     }
 
+    fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
+        self.access(&member.obj);
+        member.visit_children_with(self);
+    }
+    fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
+        if let (ast::Pat::Object(_), Some(init)) = (&declarator.name, &declarator.init) {
+            self.access(init);
+        }
+        declarator.visit_children_with(self);
+    }
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
         if let ast::Callee::Expr(callee) = &call.callee {
             self.facts.opaque |= matches!(&**callee, ast::Expr::Ident(i) if i.sym == *"eval");
@@ -559,6 +588,25 @@ fn member_decorated(member: &ast::ClassMember) -> bool {
         ast::ClassMember::AutoAccessor(p) => !p.decorators.is_empty(),
         _ => false,
     }
+}
+
+fn contains_accessor(stmt: &ast::Stmt) -> bool {
+    struct Find(bool);
+    impl Visit for Find {
+        noop_visit_type!();
+        fn visit_method_kind(&mut self, kind: &ast::MethodKind) {
+            self.0 |= *kind != ast::MethodKind::Method;
+        }
+        fn visit_getter_prop(&mut self, _: &ast::GetterProp) {
+            self.0 = true;
+        }
+        fn visit_setter_prop(&mut self, _: &ast::SetterProp) {
+            self.0 = true;
+        }
+    }
+    let mut find = Find(false);
+    stmt.visit_with(&mut find);
+    find.0
 }
 
 fn contains_class(stmt: &ast::Stmt) -> bool {

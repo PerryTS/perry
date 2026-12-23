@@ -26,6 +26,9 @@ t("subclass", () => { class A { m = () => s; } class B extends A {} const b = ne
 t("block", () => { let r = ""; for (let i = 0; i < 2; i++) { class K { m = () => s; } const k = new K(); const s = "b" + i; r += k.m(); } return r; });
 t("destructured", () => { class K { m = () => p + q; } const k = new K(); const { p, r: [q] } = { p: 1, r: [2] }; return k.m(); });
 t("shadowed parameter", () => { class K { m = (s: string) => s; } const k = new K(); const s = "b"; return k.m("a") + s; });
+t("static getter makes it", () => { class K { static made: any; static get instance() { return (K.made ??= new K()); } m = () => s; } const k = K.instance; const s = "b"; return k.m(); });
+t("loop, member assigns", () => { const r: any[] = []; for (let i = 0; i < 3; i++) { class K { set() { s += 10; } get() { return s; } } const k = new K(); let s = i; k.set(); r.push(s, k.get()); } return r.join(); });
+t("loop, declared before", () => { const r: any[] = []; for (let i = 0; i < 3; i++) { let s = i; class K { set() { s += 10; } } const k = new K(); k.set(); r.push(s); } return r.join(); });
 {
   class K { m = () => s; }
   const k = new K();
@@ -40,6 +43,8 @@ t("method-let-mut", () => { class K { m() { return s; } } const r = new K().m();
 t("ctor", () => { class K { v: any; constructor() { this.v = s; } } const r = new K().v; const s = "b"; return r; });
 t("class-expr", () => { const K = class { m() { return s; } }; const r = new K().m(); const s = "b"; return r; });
 t("static-method", () => { class K { static m() { return s; } } const r = K.m(); const s = "b"; return r; });
+t("static getter", () => { class K { static get m() { return s; } } const r = K.m; const s = "b"; return r; });
+t("destructured getter", () => { class K { static get m() { return s; } } const { m } = K; const s = "b"; return m; });
 t("getter", () => { class K { get m() { return s; } } const r = new K().m; const s = "b"; return r; });
 t("arrow-field-early", () => { class K { m = () => s; } const r = new K().m(); const s = "b"; return r; });
 t("shadow-outer", () => { const s = "outer"; return s + (() => { class K { m() { return s; } } const r = new K().m(); const s = "b"; return r; })(); });
