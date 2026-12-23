@@ -666,6 +666,23 @@ pub(super) unsafe fn uint_option(options: f64, name: &str) -> Option<usize> {
     Some(int_option(value, &format!("options.{name}"), 0.0..=u32::MAX as f64) as usize)
 }
 
+/// The encoding of a string argument. As in Node's `Buffer.from`, anything but a
+/// non-empty string is UTF-8.
+pub(super) unsafe fn string_argument_encoding(
+    value: f64,
+) -> Result<EncodingTag, super::ecdh::EcdhError> {
+    let Some(name) = name_bytes(value) else {
+        return Ok(EncodingTag::Utf8);
+    };
+    if name.is_empty() || name == b"buffer" {
+        return Ok(EncodingTag::Utf8);
+    }
+    std::str::from_utf8(&name)
+        .ok()
+        .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
+        .ok_or(super::ecdh::EcdhError::Encoding(value))
+}
+
 /// How to decode `value`, an argument that comes with an `encoding`: `None`
 /// when it is no string, as the encoding applies to a string only. An unknown
 /// one throws, so this runs before the caller copies a secret.
@@ -673,7 +690,7 @@ pub(super) unsafe fn string_encoding(value: f64, encoding: f64) -> Option<Encodi
     if !JSValue::from_bits(value.to_bits()).is_any_string() {
         return None;
     }
-    match super::ecdh::ecdh_input_encoding(encoding) {
+    match string_argument_encoding(encoding) {
         Ok(tag) => Some(tag),
         Err(error) => error.throw(),
     }

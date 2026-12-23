@@ -12,6 +12,10 @@ pub struct CipherState {
     key: Zeroizing<Vec<u8>>,
     iv: Vec<u8>,
     auth_tag_len: usize,
+    /// `final()` of a decipher fails without a tag. ChaCha20-Poly1305 created
+    /// without `authTagLength` is the exception: as in node, it then returns the
+    /// unauthenticated plaintext.
+    tag_required: bool,
     buffer: Vec<u8>,
     /// For GCM encrypt: filled in by `.final()`, read by `.getAuthTag()`.
     /// For GCM decrypt: set by `.setAuthTag(tag)` and consumed at `.final()`.
@@ -34,6 +38,12 @@ pub struct CipherState {
     /// Set by the first `update()` or `final()` that asks for a string: it
     /// carries the characters a chunk leaves incomplete into the next one.
     decoder: Option<StringDecoderHandle>,
+}
+
+impl CipherState {
+    fn misses_tag(&self) -> bool {
+        self.tag_required && !self.encrypt && self.auth_tag.is_none()
+    }
 }
 
 #[inline]
@@ -136,6 +146,7 @@ pub(super) unsafe fn create_cipher_handle(
     } else {
         iv.len() == 16
     };
+    let tag_required = kind.is_gcm() || (kind.is_aead() && auth_tag_len.is_some());
     let auth_tag_len = match auth_tag_len {
         Some(len) if kind.is_aead() => len,
         _ if kind.is_aead() => 16,
@@ -168,6 +179,7 @@ pub(super) unsafe fn create_cipher_handle(
         key,
         iv,
         auth_tag_len,
+        tag_required,
         buffer: Vec::new(),
         auth_tag: None,
         aad: Vec::new(),
@@ -599,7 +611,7 @@ unsafe extern "C" fn cipher_stream_step(
         StreamOp::FINAL => {
             if state.finished {
                 Err(CipherFailure::FINAL_AFTER_FINAL_CODE)
-            } else if state.kind.is_gcm() && !state.encrypt && state.auth_tag.is_none() {
+            } else if state.misses_tag() {
                 state.finished = true;
                 Err(CipherFailure::AUTH_CODE)
             } else {
@@ -1117,9 +1129,7 @@ unsafe fn cipher_step(
         let g = &mut *state_ptr;
         match method {
             "final" if g.finished => invalid_state = true,
-            // ChaCha20-Poly1305 without a tag is not an error in node: `final()`
-            // then returns the unauthenticated plaintext.
-            "final" if g.kind.is_gcm() && !g.encrypt && g.auth_tag.is_none() => {
+            "final" if g.misses_tag() => {
                 g.finished = true;
                 plain_error = Some(GCM_AUTH_FAILURE_MESSAGE);
             }
@@ -1344,6 +1354,7 @@ mod stream_step_tests {
             key: Zeroizing::new(vec![0; 32]),
             iv: vec![0; 12],
             auth_tag_len: 16,
+            tag_required: true,
             buffer: Vec::new(),
             auth_tag: None,
             aad: Vec::new(),
@@ -1460,6 +1471,7 @@ mod stream_step_tests {
             kind: CipherKind::Aes128Cbc,
             key: vec![0; 16].into(),
             iv: vec![0; 16],
+            tag_required: false,
             ..gcm_state(encrypt)
         };
         let mut partial = cbc(false);
@@ -1543,6 +1555,7 @@ mod stream_step_tests {
                 } else {
                     vec![9; 16]
                 },
+                tag_required: false,
                 ..gcm_state(encrypt)
             };
             let mut whole = block_state(true);
