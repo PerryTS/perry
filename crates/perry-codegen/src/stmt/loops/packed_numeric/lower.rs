@@ -233,7 +233,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         let counter = ctx.block().load(I32, &slot);
         let value = ctx.block().sitofp(I32, &counter, DOUBLE);
         let destination = ctx.locals[&matched.counter_id].clone();
-        ctx.block().store(DOUBLE, &value, &destination);
+        crate::expr::int_or_miss::store_number(ctx, matched.counter_id, &value, &destination);
     }
     if !ctx.block().is_terminated() {
         if let Some((_, original_condition, _, _)) = protocol {

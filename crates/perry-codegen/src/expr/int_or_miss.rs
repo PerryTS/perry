@@ -72,7 +72,8 @@
 //! operand is not zeroed on a miss), `iomadd` (a sum drops the bit),
 //! `iomkind` (`undefined` and NaN swapped), `iomext` (a signed element is
 //! zero-extended), `iomor` (`||` ignores the bit), `iomand` (`&&` yields
-//! its right side on a miss), `iomcap` (a sum may pass 2^53).
+//! its right side on a miss), `iomcap` (a sum may pass 2^53), `iomstale` (a local a loop region
+//! wrote keeps the pair it had before the loop).
 //!
 //! **R-INT-ADD.** Under a ToInt32 operator, or stored into an integer
 //! element, such a tree needs no Number at all, with a local's pair or
@@ -962,7 +963,24 @@ fn load_local(ctx: &mut FnCtx<'_>, id: u32, local: &IomLocal) -> (String, String
     } else {
         ctx.block().load(I1, &local.miss)
     };
+    if crate::verify_facts::enabled() {
+        check_pair(ctx, id, &v, &miss);
+    }
     (v, miss)
+}
+
+/// Check mode: the pair is the value of the binding's own slot.
+fn check_pair(ctx: &mut FnCtx<'_>, id: u32, v: &str, miss: &str) {
+    let Ok(own) = super::lower_expr(ctx, &Expr::LocalGet(id)) else {
+        return;
+    };
+    let (want, none) = derive(ctx, &own);
+    let blk = ctx.block();
+    let equal = blk.icmp_eq(I64, v, &want);
+    let value = blk.select(I1, &none, I1, "true", &equal);
+    let bit = blk.icmp_eq(I1, miss, &none);
+    let same = blk.and(I1, &value, &bit);
+    super::exact_local::witness_that(ctx, id, &same, &own);
 }
 
 /// Lower node `e` (`shape(ctx, e, true)` is `Some`): `(v, miss)`.
@@ -1232,6 +1250,35 @@ fn derive(ctx: &mut FnCtx<'_>, raw: &str) -> (String, String) {
     let miss = blk.fcmp("uno", raw, raw);
     let number = blk.select(I1, &miss, DOUBLE, "0.0", raw);
     (blk.fptosi(DOUBLE, &number, I64), miss)
+}
+
+pub(crate) fn has_pair(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.iom.locals.contains_key(&id)
+}
+
+/// A loop tier stored the double `v` in `id`'s own slot, not through an
+/// assignment this module lowers: at its exit, where it leaves for the
+/// ordinary loop, or as the index an ordinary loop resumes at. Store the pair
+/// of that value too. `v` is a value of one of the binding's own writes or
+/// steps, so it is what [`derive`] takes. No code for a local without a pair.
+pub(crate) fn written_back(ctx: &mut FnCtx<'_>, id: u32, v: &str) {
+    if sabotaged("iomstale") {
+        return;
+    }
+    let Some(local) = ctx.iom.locals.get(&id).cloned() else {
+        return;
+    };
+    let (value, miss) = derive(ctx, v);
+    ctx.block().store(I64, &value, &local.v);
+    ctx.block().store(I1, &miss, &local.miss);
+}
+
+/// The store of a loop tier into a local's own slot: the Number `v`, and the
+/// pair the local may have beside it ([`written_back`]). A tier that writes
+/// `slot` directly leaves a pair behind that later reads take.
+pub(crate) fn store_number(ctx: &mut FnCtx<'_>, id: u32, v: &str, slot: &str) {
+    ctx.block().store(DOUBLE, v, slot);
+    written_back(ctx, id, v);
 }
 
 /// Store the pair, then `js` into the binding's own slot by its own
