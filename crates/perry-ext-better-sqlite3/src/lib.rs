@@ -165,6 +165,54 @@ fn sqlite_value_to_jsvalue_with(value: &SqliteValue, safe_integers: bool) -> JsV
     }
 }
 
+/// The SQLite value a JS parameter binds. An object that is no Buffer or
+/// typed array binds NULL.
+fn parameter_value(val: JsValue) -> SqliteValue {
+    if val.is_null() || val.is_undefined() {
+        SqliteValue::Null
+    } else if val.is_bool() {
+        SqliteValue::Integer(i64::from(val.to_bool()))
+    } else if val.is_any_string() {
+        // A string of up to five bytes is inline, without a heap header.
+        val.to_owned_string()
+            .map_or(SqliteValue::Null, SqliteValue::Text)
+    } else if val.bits() >> 48 == BIGINT_TAG {
+        let limbs = perry_ffi::read_bigint_limbs((val.bits() & POINTER_MASK) as *const _);
+        match limbs.as_deref().and_then(limbs_to_i64) {
+            Some(n) => SqliteValue::Integer(n),
+            None => perry_ffi::throw_with_code(
+                "The bound string, buffer, or bigint is too big",
+                "",
+                ErrorKind::RangeError,
+            ),
+        }
+    } else if val.is_number() {
+        // A whole number in range binds an INTEGER.
+        let n = val.to_number();
+        if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+            SqliteValue::Integer(n as i64)
+        } else {
+            SqliteValue::Real(n)
+        }
+    } else {
+        perry_ffi::bytes::no_gc(|scope| {
+            perry_ffi::bytes::borrow(val, scope).map(|bytes| SqliteValue::Blob(bytes.to_vec()))
+        })
+        .unwrap_or(SqliteValue::Null)
+    }
+}
+
+const BIGINT_TAG: u64 = 0x7FFA;
+const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
+
+/// A little-endian two's-complement integer, when an `i64` holds it.
+fn limbs_to_i64(limbs: &[u64]) -> Option<i64> {
+    let (low, rest) = limbs.split_first()?;
+    let value = *low as i64;
+    let sign = if value < 0 { u64::MAX } else { 0 };
+    rest.iter().all(|limb| *limb == sign).then_some(value)
+}
+
 /// Read parameters out of a JS array of mixed-type values. The
 /// codegen pads omitted-arg slots with `TAG_UNDEFINED` bits which
 /// look like a non-null pointer; treat any pointer with non-zero
@@ -186,27 +234,7 @@ unsafe fn params_from_array(arr_ptr: *const ArrayHeader) -> Vec<Box<dyn rusqlite
             let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
             let val = JsValue::from_bits(bits);
 
-            if val.is_null() || val.is_undefined() {
-                params.push(Box::new(rusqlite::types::Null));
-            } else if val.is_bool() {
-                params.push(Box::new(if val.to_bool() { 1i64 } else { 0i64 }));
-            } else if val.is_string() {
-                let ptr = val.as_string_ptr();
-                if let Some(s) = read_str(ptr) {
-                    params.push(Box::new(s));
-                } else {
-                    params.push(Box::new(rusqlite::types::Null));
-                }
-            } else {
-                // Real f64 number — coerce to int64 if it's a whole
-                // number in range, else pass through as f64.
-                let n = val.to_number();
-                if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
-                    params.push(Box::new(n as i64));
-                } else {
-                    params.push(Box::new(n));
-                }
-            }
+            params.push(Box::new(parameter_value(val)));
         }
 
         params

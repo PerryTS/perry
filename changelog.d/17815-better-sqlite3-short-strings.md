@@ -1,0 +1,1 @@
+`better-sqlite3` statements bind a string of up to five bytes as text. It was bound as NULL, so an insert stored NULL and a `WHERE` found nothing. BigInt and Buffer or typed array parameters bind their value instead of NULL too.
