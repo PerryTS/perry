@@ -806,6 +806,13 @@ fn legacy_park_budget(timer: Option<Instant>, native_ms: [f64; 3], now: Instant)
         .fold(Duration::from_millis(IDLE_CAP_MS), Duration::min)
 }
 
+/// What is left of a park of `budget` that has to end at `until`, read at `now`
+/// after the idle reclaim: the hook counts whole milliseconds, and the time it
+/// took comes off the part below 1 ms too.
+fn park_left(budget: Duration, until: Instant, now: Instant) -> Duration {
+    budget.min(until.saturating_duration_since(now))
+}
+
 /// Returns the closest pending wake-up across all timer queues and registered
 /// stdlib one-shots, in milliseconds from now. Returns -1.0 when no deadline is
 /// scheduled — the host can then sleep indefinitely (or until an OS event / a
@@ -939,8 +946,7 @@ pub extern "C" fn js_wait_for_event() {
             crate::gc::ParkVerdict::Resume => return,
             crate::gc::ParkVerdict::Park(left_ms) => budget += Duration::from_millis(left_ms),
         }
-        // The time the hook took comes off the part below 1 ms too.
-        budget = budget.min(until.saturating_duration_since(Instant::now()));
+        budget = park_left(budget, until, Instant::now());
     }
     // Large freed blocks nothing has reused for a while go back to the host
     // now, not on every free (`wasm_discard.rs`).
@@ -1438,6 +1444,23 @@ pub(crate) mod tests {
         let cap = Duration::from_millis(IDLE_CAP_MS);
         assert_eq!(legacy_park_budget(None, none, now), cap);
         assert_eq!(legacy_park_budget(at(9_000_000), none, now), cap);
+    }
+
+    /// A park after the idle reclaim ends at the deadline. For a timer 1.9 ms
+    /// away the hook gives back whole milliseconds, and 0.9 ms are added.
+    #[test]
+    fn a_park_after_idle_reclaim_ends_at_the_deadline() {
+        let us = Duration::from_micros;
+        let now = Instant::now();
+        let until = now + us(1_900);
+        // The hook did nothing: the whole wait is left.
+        assert_eq!(park_left(us(1_900), until, now), us(1_900));
+        // It took 1.5 ms and gave 0 ms back: 0.4 ms are left, not 0.9 ms.
+        assert_eq!(park_left(us(900), until, now + us(1_500)), us(400));
+        // It ran past the deadline: no wait at all.
+        assert_eq!(park_left(us(900), until, now + us(2_000)), us(0));
+        // The hook's own answer stays the upper bound.
+        assert_eq!(park_left(us(900), until, now), us(900));
     }
 
     /// #1114 regression: the JobLoop-shape wedge interleaves
