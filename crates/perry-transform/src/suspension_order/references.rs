@@ -33,7 +33,9 @@ pub(crate) fn scan_module(module: &Module) {
         Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
             names.reassigned.insert(*id);
         }
-        Expr::ObjectDefineProperty(_, key, _) => names.accessors.extend(string_of(key)),
+        Expr::ObjectDefineProperty(_, key, descriptor) if may_have_getter(module, descriptor) => {
+            names.accessors.extend(string_of(key));
+        }
         Expr::Call { callee, args, .. } => {
             if let (Expr::ExternFuncRef { name, .. }, [_, key, getter, _]) =
                 (callee.as_ref(), args.as_slice())
@@ -46,6 +48,19 @@ pub(crate) fn scan_module(module: &Module) {
         _ => {}
     });
     NAMES.with(|n| *n.borrow_mut() = names);
+}
+
+/// Whether a property descriptor can hold a `get`: a literal shows its keys.
+fn may_have_getter(module: &Module, descriptor: &Expr) -> bool {
+    match descriptor {
+        Expr::Object(entries) => entries.iter().any(|(key, _)| key == "get"),
+        Expr::New { class_name, .. } => module
+            .classes
+            .iter()
+            .find(|class| class.name == *class_name && class.is_literal_shape())
+            .is_none_or(|shape| shape.fields.iter().any(|field| field.name == "get")),
+        _ => true,
+    }
 }
 
 fn string_of(expr: &Expr) -> Option<String> {
@@ -118,8 +133,9 @@ impl Hoist<'_> {
     }
 
     /// `object.name(...args)` read `object.name` before `args` when `name` has
-    /// a getter. A value that is no function is left to the ordinary call: a
-    /// native method, or the call's own TypeError.
+    /// a getter, and call the value it gave with `object` as `this`: nothing is
+    /// read off the function, which may be a Proxy or have a `call` of its own.
+    /// A value that is no function is called as it is, for the TypeError.
     fn call_getter(&mut self, call: &mut Expr) {
         let Expr::Call { callee, args, .. } = call else {
             return;
@@ -146,26 +162,23 @@ impl Hoist<'_> {
                 self.to_temp(arg);
             }
         }
-        let mut direct = call.clone();
-        if let Expr::Call { callee, args, .. } = &mut direct {
-            **callee = Expr::PropertyGet {
-                object: Box::new(method.clone()),
-                property: "call".to_string(),
-                byte_offset: 0,
-                byte_end: 0,
-            };
-            args.insert(0, object);
-        }
+        let values = Expr::Array(args.clone(), None);
+        **callee = method.clone();
+        let refused = std::mem::replace(call, Expr::Undefined);
         *call = Expr::Conditional {
             byte_offset: 0,
             condition: Box::new(Expr::Compare {
                 byte_offset: 0,
                 op: CompareOp::Eq,
-                left: Box::new(Expr::TypeOf(Box::new(method))),
+                left: Box::new(Expr::TypeOf(Box::new(method.clone()))),
                 right: Box::new(Expr::String("function".to_string())),
             }),
-            then_expr: Box::new(direct),
-            else_expr: Box::new(call.clone()),
+            then_expr: Box::new(Expr::ReflectApply {
+                func: Box::new(method),
+                this_arg: Box::new(object),
+                args: Box::new(values),
+            }),
+            else_expr: Box::new(refused),
         };
     }
 
@@ -383,6 +396,21 @@ mod tests {
     }
 
     #[test]
+    fn a_data_descriptor_defines_no_getter() {
+        let entry = |key: &str| (key.to_string(), Expr::Integer(1));
+        let module = Module::new("t");
+        let has = |keys: &[&str]| {
+            may_have_getter(
+                &module,
+                &Expr::Object(keys.iter().map(|k| entry(k)).collect()),
+            )
+        };
+        assert!(has(&["configurable", "get"]));
+        assert!(!has(&["value", "writable"]));
+        assert!(may_have_getter(&module, &Expr::LocalGet(1)));
+    }
+
+    #[test]
     fn a_getter_is_read_before_the_arguments() {
         with_names(&[], &["run"]);
         let mut expr = call(member(Expr::LocalGet(8), "run"), vec![awaited()]);
@@ -394,7 +422,22 @@ mod tests {
             ),
             "{temps:?}"
         );
-        assert!(matches!(expr, Expr::Conditional { .. }), "{expr:?}");
+        let Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } = &expr
+        else {
+            panic!("{expr:?}");
+        };
+        // The saved value is called with the receiver, and nothing is read
+        // again: neither `call` off the function nor the method off `m`.
+        assert!(
+            matches!(then_expr.as_ref(), Expr::ReflectApply { this_arg, .. }
+                if matches!(this_arg.as_ref(), Expr::LocalGet(8))),
+            "{then_expr:?}"
+        );
+        assert!(!format!("{then_expr:?}{else_expr:?}").contains("PropertyGet"));
 
         let mut other = call(member(Expr::LocalGet(8), "walk"), vec![awaited()]);
         assert!(settle(&mut other).is_empty());
