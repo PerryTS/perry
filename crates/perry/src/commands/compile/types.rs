@@ -1646,7 +1646,7 @@ pub enum SideEffects {
 
 /// #2309 (Stage 2): a build-time `define` value. Parsed from `perry.define`
 /// (JSON value) into a folded HIR literal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DefineValue {
     Str(String),
     Bool(bool),

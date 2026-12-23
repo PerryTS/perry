@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+use super::dead_branches::BranchEnv;
+
 /// Synthetic imports collect the target, but must not evaluate it before a
 /// conditional branch or a function actually calls `require`. A specifier with
 /// any unconditional occurrence keeps the existing eager/alias-adoption path.
@@ -13,7 +15,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 /// function-local classification (some CJS sources need wrapping to parse).
 #[cfg(test)]
 fn deferred_require_specs(source: &str) -> HashSet<String> {
-    analyze(source, std::path::Path::new(""), &mut Vec::new(), None).deferred
+    let path = std::path::Path::new("");
+    analyze(source, path, None, &mut Vec::new(), None).deferred
 }
 
 /// Recoverable parse warnings go to `messages` and computed-require warnings
@@ -23,10 +26,11 @@ fn deferred_require_specs(source: &str) -> HashSet<String> {
 pub(super) fn deferred_require_specs_for_path(
     source: &str,
     path: &std::path::Path,
+    branches: Option<&BranchEnv>,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> RequireSites {
-    analyze(source, path, messages, computed_require_warnings)
+    analyze(source, path, branches, messages, computed_require_warnings)
 }
 
 /// What one parse of a CommonJS source says about its literal requires.
@@ -54,11 +58,15 @@ pub(super) struct RequireSites {
     /// forwards eight arguments; an ESM `const { EventEmitter } = ev` in a
     /// function shows it on main), so these keep the `require` function.
     pub(super) destructured_calls: Vec<(usize, usize)>,
+    /// Specifiers only branches that cannot run in this build require. Empty
+    /// on a parse failure.
+    pub(super) dead: HashSet<String>,
 }
 
 fn analyze(
     source: &str,
     path: &std::path::Path,
+    branches: Option<&BranchEnv>,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> RequireSites {
@@ -73,6 +81,7 @@ fn analyze(
             capability_uses: u32::MAX,
             function_bindings: Vec::new(),
             destructured_calls: Vec::new(),
+            dead: HashSet::new(),
         };
     };
     let mut visitor = Requires::default();
@@ -90,6 +99,11 @@ fn analyze(
             ));
         }
     }
+    // Only a deferred call can stand in a branch.
+    let dead = branches
+        .filter(|_| visitor.sites.values().any(|deferred| *deferred))
+        .map(|branches| branches.dead_specs(&module, visitor.sites.keys().map(String::as_str)))
+        .unwrap_or_default();
     let function_bindings = visitor
         .bindings
         .iter()
@@ -131,6 +145,7 @@ fn analyze(
             .iter()
             .map(|(lo, hi)| (lo.saturating_sub(1) as usize, hi.saturating_sub(1) as usize))
             .collect(),
+        dead,
     }
 }
 
@@ -379,6 +394,7 @@ mod tests {
         let sites = super::deferred_require_specs_for_path(
             source,
             std::path::Path::new("/app/main.ts"),
+            None,
             &mut messages,
             None,
         );
@@ -394,6 +410,7 @@ mod tests {
         let sites = super::deferred_require_specs_for_path(
             source,
             std::path::Path::new("/app/view.jsx"),
+            None,
             &mut messages,
             None,
         );
