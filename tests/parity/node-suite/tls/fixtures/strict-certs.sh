@@ -4,6 +4,7 @@
 # localhost-key.pem; the CA keys are throwaway and not kept. Run from this
 # directory with OpenSSL 3.4 or newer.
 set -eu
+serial=
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 out=$PWD
@@ -12,7 +13,7 @@ issue() { # name key subject issuer extensions
   printf '%s\n' "$5" > "$tmp/ext"
   openssl req -new -key "$2" -subj "$3" -out "$tmp/csr"
   openssl x509 -req -in "$tmp/csr" -CA "$tmp/$4.pem" -CAkey "$tmp/$4.key" -days 36500 \
-    -set_serial "0x$(openssl rand -hex 8)" -extfile "$tmp/ext" -out "$tmp/$1.pem" 2>/dev/null
+    -set_serial "0x${serial:-$(openssl rand -hex 8)}" -extfile "$tmp/ext" -out "$tmp/$1.pem" 2>/dev/null
 }
 root() { # name subject extensions...
   name=$1 subject=$2
@@ -32,7 +33,8 @@ san="subjectAltName=DNS:localhost,IP:127.0.0.1"
 root root "/CN=Perry Test Strict CA" -addext "$ca" -addext "$signs"
 key middle
 middle="/CN=Perry Test Strict Intermediate"
-issue middle "$tmp/middle.key" "$middle" root "$ca
+# A serial number with its top bit set, which one leaf below names.
+serial=97a0fcfad7e528fd issue middle "$tmp/middle.key" "$middle" root "$ca
 $signs"
 issue leaf localhost-key.pem /CN=localhost middle "$san"
 bundle root root
@@ -74,6 +76,27 @@ ${name#*:}=DER:05:00"
 done
 issue leaf-alternatives localhost-key.pem /CN=localhost middle "subjectAltName=DER:05:00"
 bundle leaf-alternatives leaf-alternatives
+
+# Leaves that OpenSSL reads, in this order in one file: text that is not ASCII,
+# an X.400 address, and values longer than they need to be.
+: > "$out/strict-readable.pem"
+while read -r extensions; do
+  issue readable localhost-key.pem /CN=localhost middle "$(printf '%b' "$extensions")"
+  cat "$tmp/readable.pem" >> "$out/strict-readable.pem"
+done <<END
+$san\\ncrlDistributionPoints=URI:http://\\0303\\0261.x/a.crl
+$san\\nauthorityInfoAccess=@access\\n[access]\\nOCSP;URI.0=http://\\0303\\0261.x/\\ncaIssuers;URI.1=ldap:///CN=a,DC=b?c
+$san\\ncrlDistributionPoints=point\\n[point]\\nfullname=URI:http://a/\\nreasons=keyCompromise,CACompromise,AACompromise
+$san\\nkeyUsage=DER:03:04:00:80:00:00
+$san\\nkeyUsage=DER:03:02:05:a0:00
+$san\\nkeyUsage=DER:03:01:00
+$san\\nnameConstraints=DER:30:00
+$san\\nauthorityKeyIdentifier=issuer:always
+subjectAltName=DNS:localhost,email:\\0303\\0261@x.y
+subjectAltName=DNS:l\\0357calhost,DNS:other
+subjectAltName=DER:30:0f:82:09:6c:6f:63:61:6c:68:6f:73:74:a3:02:30:00
+subjectAltName=DER:30:00
+END
 
 # A CA that changed its key: the old key signs a certificate for the new one,
 # under the one name. With and without key identifiers to tell them apart.

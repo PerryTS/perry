@@ -2112,6 +2112,7 @@ mod prim_call;
 mod prim_eq;
 mod prim_eq_sym;
 mod prim_recv;
+mod proto_may_store;
 mod proto_recv;
 mod proto_set_own;
 mod r6next;

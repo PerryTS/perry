@@ -25,9 +25,9 @@ turnloop-tls.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 rustls-pemfile.workspace = true
-# The workspace's DER parser, for OpenSSL's rules on a chain. `hazmat` only adds
-# the `Raw` profile, which reads what RFC 5280 forbids but servers present.
-x509-cert = { version = "0.3", default-features = false, features = ["hazmat"] }
+# OpenSSL's rules on a chain, and the DER parser they use.
+perry-x509.workspace = true
+x509-cert = { version = "0.3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # `dns.ADDRCONFIG` and IPv6 zone names for `connect`'s `lookup` answers.

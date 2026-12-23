@@ -8,20 +8,21 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
 use rustls::{CertificateError, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 use x509_cert::der::Decode;
-use x509_cert::ext::pkix::name::{DirectoryString, GeneralName};
-use x509_cert::ext::pkix::SubjectAltName;
+use x509_cert::ext::pkix::name::DirectoryString;
 
 use super::openssl_chain::{self as chain, Cause, Certificate, RawCertificate, Trusted};
 use super::{permissive, signature_algorithms};
 
 /// Accepts the chain when webpki and OpenSSL's rules both do. OpenSSL's alone
-/// are enough for two shapes that webpki refuses unseen: a leaf that is also
-/// a CA, and a version 1 leaf.
+/// are enough for two shapes that webpki refuses unseen, a leaf that is also a
+/// CA and a version 1 leaf, and for an issuer whose name is encoded in another
+/// way than in the certificate it issued.
 #[derive(Debug)]
 pub struct NodeVerifier {
     /// Everything trusted, for webpki.
     roots: Arc<RootCertStore>,
     trusted: Trusted,
+    trusts_built_in: bool,
     skip_hostname: bool,
 }
 
@@ -30,6 +31,7 @@ impl NodeVerifier {
     /// does not parse there trusts nothing. `skip_hostname` leaves
     /// the name to a `checkServerIdentity` callback.
     pub fn new(built_in: Arc<RootCertStore>, ca: &[Vec<u8>], skip_hostname: bool) -> Self {
+        let trusts_built_in = !built_in.is_empty();
         let mut roots = built_in.clone();
         let mut certificates = Vec::new();
         for pem in ca {
@@ -46,8 +48,21 @@ impl NodeVerifier {
                 certificates,
                 anchors: built_in,
             },
+            trusts_built_in,
             skip_hostname,
         }
+    }
+
+    /// The certificates of `ca` that issued the chain a server `sent`, as DER
+    /// one after another.
+    pub(super) fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
+        chain::trusted_issuers(sent, &self.trusted)
+    }
+
+    /// Whether the roots given apart from `ca` are trusted, of which only the
+    /// name and key are kept.
+    pub(super) fn trusts_built_in(&self) -> bool {
+        self.trusts_built_in
     }
 
     fn verify_chain(
@@ -74,6 +89,11 @@ impl NodeVerifier {
         match (webpki, verdict.failure) {
             (Ok(()), None) => Ok(()),
             (Err(error), None) if verdict.complete && refused_unseen(&error) => Ok(()),
+            (Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)), None)
+                if verdict.complete && verdict.renamed =>
+            {
+                Ok(())
+            }
             (Err(error), None) => Err(webpki_cause(&error).map_or(error, rejection)),
             (_, Some(cause)) => Err(rejection(cause)),
         }
@@ -221,20 +241,7 @@ fn certificate_names(leaf: &[u8], host: &str) -> bool {
     let Ok(certificate) = RawCertificate::from_der(leaf) else {
         return false;
     };
-    let extension = certificate
-        .tbs_certificate()
-        .get_extension::<SubjectAltName>();
-    let Ok(alternatives) = extension else {
-        return false;
-    };
-    let mut names: Vec<_> = alternatives
-        .into_iter()
-        .flat_map(|(_, names)| names.0)
-        .filter_map(|name| match name {
-            GeneralName::DnsName(name) => Some(name.to_string()),
-            _ => None,
-        })
-        .collect();
+    let mut names = chain::dns_names(&certificate);
     if names.is_empty() {
         names = common_names(&certificate).collect();
     }

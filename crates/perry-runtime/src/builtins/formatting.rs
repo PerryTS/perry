@@ -35,6 +35,8 @@ mod circular;
 pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
 mod frame_stack;
+mod native_object;
+pub use native_object::{NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM};
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
@@ -668,11 +670,10 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 // is smaller than an ObjectHeader).
                 s
             } else if crate::value::addr_class::is_handle_band(ptr as usize) {
-                // Refs #421: Web Fetch (and other) handles are NaN-boxed
-                // POINTER_TAG values whose payload is a small registry id, NOT
-                // a heap pointer — reading the GC header at `ptr - 8` would
-                // SIGSEGV. Placeholder distinguishes it from "{}".
-                "{}".to_string()
+                // The payload is a registry id, not a heap pointer: there is
+                // no GC header to read at `ptr - 8`.
+                native_object::format_native_object(value, depth)
+                    .unwrap_or_else(|| "{}".to_string())
             } else {
                 // Use GC header to determine the actual type of the object.
                 // The GC header is located GC_HEADER_SIZE bytes before the user pointer.
@@ -827,14 +828,27 @@ unsafe fn format_object_value(
     // `customInspect` off, so a hook returning `this` does not recurse (#1201).
     if inspect_settings().custom_inspect {
         if let Some(hook) = inspect_custom_hook(&mut obj_ptr) {
-            return run_inspect_custom_hook(hook, None, obj_ptr, depth);
+            let object = crate::value::js_nanbox_pointer(obj_ptr as i64);
+            return run_inspect_custom_hook(hook, None, object, depth);
         }
+    }
+    let value = crate::value::js_nanbox_pointer(obj_ptr as i64);
+    if let Some(text) = native_object::format_native_object(value, depth) {
+        return text;
     }
     if let Err(back_edge) = circular::enter(obj_ptr as usize) {
         return back_edge;
     }
     if depth > inspect_settings().depth {
-        return circular::finish("[Object]".to_string());
+        let text = boxed_primitives::boxed_primitive_past_depth(obj_ptr);
+        return circular::finish(text.unwrap_or_else(|| {
+            let name = match (*obj_ptr).class_id {
+                crate::native_class_ids::ABORT_CONTROLLER => "AbortController",
+                crate::native_class_ids::ABORT_SIGNAL => "AbortSignal",
+                _ => "Object",
+            };
+            format!("[{name}]")
+        }));
     }
     circular::finish(format_object_as_json(obj_ptr, depth))
 }
@@ -890,13 +904,17 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
     let mut target = crate::proxy_hooks::proxy_target(value);
     if !inspect_settings().show_proxy {
         if inspect_settings().custom_inspect {
+            if let Some(text) = native_object::run_own_hook(target, Some(value), depth) {
+                return text;
+            }
             if let Some(mut obj) = plain_object_ptr(target) {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let proxy = scope.root_nanbox_f64(value);
                 // SAFETY: `obj` is a live GC object of type OBJECT.
                 if let Some(hook) = unsafe { inspect_custom_hook(&mut obj) } {
                     let this = Some(proxy.get_nanbox_f64());
-                    return unsafe { run_inspect_custom_hook(hook, this, obj, depth) };
+                    let object = crate::value::js_nanbox_pointer(obj as i64);
+                    return unsafe { run_inspect_custom_hook(hook, this, object, depth) };
                 }
                 target = crate::value::js_nanbox_pointer(obj as i64);
             }
@@ -1039,10 +1057,10 @@ fn closure_ptr(v: f64) -> Option<*const crate::closure::ClosureHeader> {
     (ty == crate::gc::GC_TYPE_CLOSURE).then_some(ptr as *const crate::closure::ClosureHeader)
 }
 
-/// Run `hook` of `obj_ptr` and format what it returns. Node invokes it as
+/// Run `hook` of `object` and format what it returns. Node invokes it as
 /// `hook.call(context, depth, options, inspect)` (#1247): `this_value` is
-/// that context when the value shown is a Proxy over `obj_ptr`; `None` makes
-/// it `obj_ptr` itself. `depth` is the
+/// that context when the value shown is a Proxy over `object`; `None` makes
+/// it `object` itself, which a `Method` needs to be a heap object. `depth` is the
 /// REMAINING recursion budget (counts down from `util.inspect`'s `depth`
 /// option, default 2); perry's internal `depth` counts UP from 0. `options`
 /// is a placeholder object; `inspect` is undefined. The hook runs with
@@ -1050,7 +1068,7 @@ fn closure_ptr(v: f64) -> Option<*const crate::closure::ClosureHeader> {
 unsafe fn run_inspect_custom_hook(
     hook: InspectCustomHook,
     this_value: Option<f64>,
-    obj_ptr: *const crate::object::ObjectHeader,
+    object: f64,
     depth: usize,
 ) -> String {
     let _guard = InspectSettingsGuard::new(InspectSettings {
@@ -1061,7 +1079,7 @@ unsafe fn run_inspect_custom_hook(
     // The options allocation can collect: the hook, `this` and the object
     // are read back from roots after it.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
+    let obj = scope.root_nanbox_f64(object);
     let this = scope.root_nanbox_f64(this_value.unwrap_or(obj.get_nanbox_f64()));
     let closure = match hook {
         InspectCustomHook::Own(ptr) => {
@@ -1789,11 +1807,10 @@ fn format_accessor_property(
             let own_settings = InspectSettingsGuard::for_program_code();
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
             drop(own_settings);
-            // Node prints an object result after the label, a primitive inside it.
-            let is_object = value.is_pointer()
-                && !value.is_any_string()
-                && !crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize);
-            let rendered = format_jsvalue_for_json(f64::from_bits(value.bits()), depth + 1);
+            let value = f64::from_bits(value.bits());
+            // Node prints an object or function after the label, a primitive inside it.
+            let is_object = crate::builtins::arithmetic::js_value_is_object(value);
+            let rendered = format_jsvalue_for_json(value, depth + 1);
             return if is_object {
                 format!("[{label}] {rendered}")
             } else {
@@ -1879,7 +1896,8 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                     // Temporal value inside an inspected object → `Temporal.X <iso>`.
                     s
                 } else if crate::value::addr_class::is_handle_band(ptr as usize) {
-                    "[object Object]".to_string()
+                    native_object::format_native_object(value, depth)
+                        .unwrap_or_else(|| "[object Object]".to_string())
                 } else if crate::symbol::is_registered_symbol(ptr as usize)
                     || crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(
                         (ptr as usize) as i64,
@@ -1989,6 +2007,10 @@ fn format_inspect_property_key(key: &str) -> String {
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if key == "__proto__" {
+        // Bare, it would read as the prototype of a literal.
+        return "['__proto__']".to_string();
+    }
     if is_bare {
         return key.to_string();
     }
