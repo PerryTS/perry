@@ -1084,6 +1084,11 @@ pub struct LoweringContext {
     /// `ReferenceError`. Unlike `module_class_decl_names` this is NOT limited
     /// to top level and is never used for ClassId (re)allocation.
     pub(crate) class_decl_names_any_depth: std::collections::HashSet<String>,
+    /// Every name under which the module class table may hold a class of the
+    /// program: declarations, class expressions by their own or inferred name,
+    /// and imports from other files (`pre_scan_class_decl_names`). A native
+    /// parent with one of these names is evaluated (`native_parent_is_displaced`).
+    pub(crate) program_class_names: std::collections::HashSet<String>,
     /// Counter for generating anon-class names (`__AnonShape_N`).
     // #854: initialized in `new` but unread — anon-shape classes are now named
     // by content-addressed FNV hash (see `synthesize_anon_shape_class`), not by
