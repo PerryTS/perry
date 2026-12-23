@@ -1,0 +1,10 @@
+const user = require("./named.ts");
+const star = require("./star.ts");
+const data = require("./data.json");
+exports.label = "tool";
+exports.named = (o) => user.after(o);
+exports.star = (o) => star.starred(o);
+exports.destructured = (o) => { const { late } = require("./late.ts"); return late(o); };
+exports.keys = () => Object.keys(user).join() + " " + Object.keys(star).join();
+exports.json = () => { require("./late.ts").mark(data.name); return data.list[1]; };
+exports.cycle = (o) => require("./cycle.ts").around(o);
