@@ -1058,7 +1058,7 @@ pub extern "C" fn js_object_rest(
             let copied = src_handle.with_const_ptr::<ObjectHeader, _>(|src| {
                 super::native_module::copy_native_module_exports(src, excluded, |key, value| {
                     rest_handle.with_mut_ptr::<ObjectHeader, _>(|rest| {
-                        js_object_set_field_by_name(rest, key, value)
+                        super::assign::object_define_string_key(rest, key, value)
                     })
                 })
             });

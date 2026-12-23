@@ -38,3 +38,12 @@ console.log(added, runs, "added" in plain, Object.getPrototypeOf(plain) === Obje
 plain.PRIORITY_LOW = 0;
 console.log(priority.PRIORITY_LOW);
 delete priority.added;
+
+// The rest object defines its keys: an inherited setter does not run.
+priority.constructor = "own";
+const builtin = Object.getOwnPropertyDescriptor(Object.prototype, "constructor")!;
+Object.defineProperty(Object.prototype, "constructor", { set() { console.log("setter"); }, configurable: true });
+const { PRIORITY_LOW, ...defined } = priority;
+Object.defineProperty(Object.prototype, "constructor", builtin);
+console.log(Object.hasOwn(defined, "constructor"), defined.constructor);
+delete priority.constructor;
