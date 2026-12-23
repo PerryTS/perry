@@ -495,3 +495,24 @@ fn a_non_number_0x7ffe_word_converts_to_nan() {
     assert!(jsvalue_to_number(f64::from_bits(PROTO_REF_5)).is_nan());
     assert!(jsvalue_to_number(f64::from_bits(PROTO_REF_5)).to_bits() == f64::NAN.to_bits());
 }
+
+/// A date string may hold characters of any length where the grammars take a
+/// fixed number of bytes: no month name, two-digit field or offset is there.
+#[test]
+fn date_strings_with_wide_characters_are_invalid() {
+    for s in [
+        "12月23日",
+        "😀x",
+        "Déc",
+        "Déc 23 2026",
+        "2026年12月23日",
+        "2026-1月",
+        "2026-12-2日",
+        "2026-1é",
+        "2026/12月/23",
+        "2026/12/23 10:00 +1é1",
+        "2026-12-23 10:00 +1é1",
+    ] {
+        assert!(parse_date_string(s).is_nan(), "{s}");
+    }
+}
