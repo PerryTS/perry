@@ -1,0 +1,307 @@
+//! The agent a client request resolves to (`req.agent`), and what Node's
+//! `ClientRequest` constructor takes from it: the protocol it accepts and the
+//! port it defaults to.
+
+use std::collections::HashMap;
+
+use super::*;
+use crate::agent::AgentHandle;
+
+const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
+
+unsafe extern "C" {
+    fn js_native_module_property_by_name(
+        module: *const u8,
+        module_len: usize,
+        property: *const u8,
+        property_len: usize,
+    ) -> f64;
+    fn js_is_truthy(value: f64) -> i32;
+    fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    fn js_native_this_alias(value: f64) -> f64;
+    fn js_object_lookup_getter(this: f64, key: f64) -> f64;
+}
+
+fn option(options: f64, name: &str) -> f64 {
+    if is_string_value(options) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    f64::from_bits(
+        perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), name).bits(),
+    )
+}
+
+unsafe fn global_agent(module: &str) -> f64 {
+    let property = "globalAgent";
+    unsafe {
+        js_native_module_property_by_name(
+            module.as_ptr(),
+            module.len(),
+            property.as_ptr(),
+            property.len(),
+        )
+    }
+}
+
+/// The value `req.agent` holds: `options.agent`, or the module's current
+/// `globalAgent` unless the request brings its own `createConnection`.
+/// `agent: false` stays `false` here; see [`property`].
+unsafe fn resolve(options: &perry_ffi::TransientRootedNanbox, module: &str) -> f64 {
+    unsafe {
+        let agent = option(options.get(), "agent");
+        if !is_nullish(agent) || agent::request_create_connection_from_options(options.get()) != 0 {
+            return agent;
+        }
+        global_agent(module)
+    }
+}
+
+/// Resolve the request's agent, check that it speaks the target's protocol and
+/// settle the port. Returns the agent and the request's URL.
+pub(crate) unsafe fn settle(
+    options: f64,
+    target: &Target,
+    module: &'static str,
+    headers: &mut HashMap<String, String>,
+) -> (f64, String) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    unsafe {
+        let agent = scope.root_nanbox(resolve(&options, module));
+        let speaks = agent_protocol(agent.get());
+        let default = if speaks.as_deref() == Some("http:")
+            && (module, target.scheme.as_str()) == ("https", "https")
+            && derives_protocol(&agent)
+        {
+            None
+        } else {
+            let own = !is_nullish(option(options.get(), "agent"));
+            check_protocol(speaks, target, own, default_scheme(module));
+            default_port(&agent, &options)
+        };
+        let url = settle_port(target, default, headers);
+        (agent.get(), url)
+    }
+}
+
+/// The native agent behind an agent value, 0 for none: the handle itself, or
+/// the one an instance of an Agent subclass forwards to. An embedder may box
+/// the id as a pointer.
+fn native(agent: f64) -> Handle {
+    let value = JsValue::from_bits(agent.to_bits());
+    if !value.is_handle() && !value.is_pointer() {
+        return 0;
+    }
+    let is_agent = |handle| perry_ffi::get_handle::<AgentHandle>(handle).is_some();
+    let handle = (value.bits() & PTR_MASK) as Handle;
+    if is_agent(handle) {
+        return handle;
+    }
+    let alias = unsafe { js_native_this_alias(agent) }.to_bits();
+    let handle = (alias & PTR_MASK) as Handle;
+    if JsValue::from_bits(alias).is_handle() && is_agent(handle) {
+        handle
+    } else {
+        0
+    }
+}
+
+/// The pool a request of `scheme` runs on. An https request always has one:
+/// the TLS session state lives there.
+pub(crate) unsafe fn pool(agent: f64, scheme: &str) -> Handle {
+    let handle = match native(agent) {
+        0 if scheme == "https" => agent::default_https_agent_handle(),
+        0 => return 0,
+        handle => handle,
+    };
+    // `maxCachedSessions` written on a subclass instance or on `globalAgent`
+    // is the object's own property, which the native agent does not see.
+    let scope = perry_ffi::TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    unsafe {
+        if scheme == "https"
+            && JsValue::from_bits(agent.get().to_bits()).is_pointer()
+            && (native(agent.get()) != 0
+                || global_agent("https").to_bits() == agent.get().to_bits())
+        {
+            let limit = perry_ffi::runtime_get(agent.get(), b"maxCachedSessions");
+            agent::set_max_cached_sessions(handle, limit);
+        }
+    }
+    handle
+}
+
+/// `agent.protocol` as Node prints it, `None` when it is falsy.
+unsafe fn agent_protocol(agent: f64) -> Option<String> {
+    let value = JsValue::from_bits(agent.to_bits());
+    if !value.is_pointer() && !value.is_handle() {
+        return None;
+    }
+    unsafe {
+        let protocol = perry_ffi::runtime_get(agent, b"protocol");
+        if js_is_truthy(protocol) == 0 {
+            return None;
+        }
+        read_str(js_jsvalue_to_string(protocol))
+    }
+}
+
+/// The scheme of a request that names none: that of the module's current
+/// `globalAgent`, whatever agent the request brings.
+pub(crate) unsafe fn default_scheme(module: &'static str) -> &'static str {
+    match unsafe { agent_protocol(global_agent(module)) }.as_deref() {
+        Some("http:") => "http",
+        Some("https:") => "https",
+        _ => module,
+    }
+}
+
+/// Whether the agent computes `protocol`, as `agent-base` does from Node's own
+/// stack frames. Those do not exist here, so its answer for an https request
+/// is wrong, and so is its `defaultPort`.
+unsafe fn derives_protocol(agent: &perry_ffi::TransientRootedNanbox) -> bool {
+    if !JsValue::from_bits(agent.get().to_bits()).is_pointer() {
+        return false;
+    }
+    let key = perry_ffi::alloc_string("protocol");
+    let key = f64::from_bits(JsValue::from_string_ptr(key.as_raw()).bits());
+    !is_nullish(unsafe { js_object_lookup_getter(agent.get(), key) })
+}
+
+/// Throw `ERR_INVALID_PROTOCOL` unless `speaks`, the agent's protocol, is the
+/// target's. `own` is whether the request brought the agent.
+fn check_protocol(speaks: Option<String>, target: &Target, own: bool, scheme: &str) {
+    // Nothing but the default agent names a protocol.
+    if !target.names_protocol && !own {
+        return;
+    }
+    let expected = speaks.unwrap_or_else(|| format!("{scheme}:"));
+    let protocol = format!("{}:", target.scheme);
+    if expected != protocol {
+        perry_ffi::throw_with_code(
+            &format!("Protocol \"{protocol}\" not supported. Expected \"{expected}\""),
+            "ERR_INVALID_PROTOCOL",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
+}
+
+/// The port of a request that names none: `options.defaultPort`, else the
+/// agent's. `None` without an agent, or when the value is no port.
+unsafe fn default_port(
+    agent: &perry_ffi::TransientRootedNanbox,
+    options: &perry_ffi::TransientRootedNanbox,
+) -> Option<u16> {
+    let mut port = option(options.get(), "defaultPort");
+    if unsafe { js_is_truthy(port) } == 0 {
+        let value = JsValue::from_bits(agent.get().to_bits());
+        if !value.is_pointer() && !value.is_handle() {
+            return None;
+        }
+        port = unsafe { perry_ffi::runtime_get(agent.get(), b"defaultPort") };
+    }
+    let port = JsValue::from_bits(port.to_bits());
+    if port.is_number() {
+        let number = port.to_number();
+        (number.fract() == 0.0 && (1.0..=65535.0).contains(&number)).then_some(number as u16)
+    } else {
+        port.to_owned_string()?
+            .parse()
+            .ok()
+            .filter(|port| *port != 0)
+    }
+}
+
+/// The URL with its port. Node's Host header leaves out the default port and
+/// the transport's leaves out the scheme's, so where they differ it is set here.
+fn settle_port(
+    target: &Target,
+    default: Option<u16>,
+    headers: &mut HashMap<String, String>,
+) -> String {
+    let scheme_port = if target.scheme == "https" { 443 } else { 80 };
+    let port = target
+        .port
+        .clone()
+        .or_else(|| Some(default?.to_string()).filter(|_| default != Some(scheme_port)));
+    if let Some(default) = default.filter(|default| *default != scheme_port) {
+        let is = |other: u16| port.as_deref().and_then(|port| port.parse().ok()) == Some(other);
+        let explicit = headers.keys().any(|name| name.eq_ignore_ascii_case("host"));
+        if !explicit && is(default) {
+            headers.insert("Host".to_string(), target.host.clone());
+        } else if !explicit && is(scheme_port) {
+            headers.insert("Host".to_string(), format!("{}:{scheme_port}", target.host));
+        }
+    }
+    target.url(port.as_deref())
+}
+
+/// Record `req.agent` on the new request.
+pub(crate) fn note(request: Handle, agent: f64) {
+    with_handle_mut::<ClientRequestHandle, _, _>(request, |request| {
+        request.agent_bits = agent.to_bits();
+        request.agent_false = agent.to_bits() == TAG_FALSE;
+    });
+}
+
+/// The TLS sessions the request may resume. An `agent: false` request runs on
+/// an agent of its own, which has none.
+pub(crate) fn resumption(request: Handle, port: u16) -> rustls::client::Resumption {
+    perry_ffi::get_handle::<ClientRequestHandle>(request)
+        .filter(|request| !request.agent_false)
+        .map_or_else(rustls::client::Resumption::disabled, |request| {
+            agent::resumption(request.agent_handle, &request.agent_key, port)
+        })
+}
+
+/// `req.agent`. Node gives an `agent: false` request a fresh default agent; it
+/// is born when the program first asks for it.
+pub(crate) unsafe fn property(request: Handle) -> Option<f64> {
+    let (bits, secure) = with_handle_mut::<ClientRequestHandle, _, _>(request, |request| {
+        (request.agent_bits, request.url.starts_with("https:"))
+    })?;
+    if bits != TAG_FALSE {
+        return Some(f64::from_bits(if bits == 0 { TAG_UNDEFINED } else { bits }));
+    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let agent = client_payloads::handle_word(unsafe {
+        if secure {
+            agent::js_https_agent_new(undefined)
+        } else {
+            agent::js_http_agent_new(undefined)
+        }
+    });
+    with_handle_mut::<ClientRequestHandle, _, _>(request, |request| request.agent_bits = agent);
+    Some(f64::from_bits(agent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_header_leaves_out_only_the_default_port() {
+        let settled = |options: serde_json::Value, default| {
+            let mut headers = HashMap::new();
+            let target = Target::new(None, &options, "http");
+            let url = settle_port(&target, default, &mut headers);
+            (url, headers.remove("Host"))
+        };
+        let explicit = serde_json::json!({"host": "h", "port": 80});
+        let absent = serde_json::json!({"host": "h"});
+        assert_eq!(
+            settled(explicit.clone(), Some(8080)),
+            ("http://h:80/".into(), Some("h:80".into()))
+        );
+        assert_eq!(
+            settled(absent.clone(), Some(8080)),
+            ("http://h:8080/".into(), Some("h".into()))
+        );
+        assert_eq!(
+            settled(serde_json::json!({"host": "h", "port": 8080}), Some(8080)),
+            ("http://h:8080/".into(), Some("h".into()))
+        );
+        assert_eq!(settled(explicit, Some(80)), ("http://h:80/".into(), None));
+        assert_eq!(settled(absent, None), ("http://h/".into(), None));
+    }
+}

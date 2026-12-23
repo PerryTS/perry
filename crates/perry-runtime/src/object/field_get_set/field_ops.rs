@@ -159,11 +159,15 @@ pub extern "C" fn js_object_set_field(obj: *mut ObjectHeader, field_index: u32, 
             );
             if old.bits() == crate::value::TAG_HOLE && value.bits() != crate::value::TAG_HOLE {
                 let shape = crate::object::shapes::object_shape_descriptor(obj).unwrap();
-                let key = crate::object::ObjectKeys::new(
+                // The key whose storage slot this is: a slot-permuted list's
+                // key `field_index` is another key.
+                let keys = crate::object::ObjectKeys::new(
                     shape.keys as usize as *mut ArrayHeader,
                     shape.logical_key_count,
-                )
-                .get(field_index);
+                );
+                let key = (0..keys.count())
+                    .find(|&p| keys.storage_slot(p) == field_index)
+                    .map_or(JSValue::undefined(), |p| keys.get(p));
                 if key.is_any_string() {
                     let raw =
                         crate::value::js_get_string_pointer_unified(f64::from_bits(key.bits()));

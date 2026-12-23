@@ -34,8 +34,49 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
                 }
             ))
         }
+        CLASS_ID_BOXED_SYMBOL | CLASS_ID_BOXED_BIGINT => {
+            // The caller holds `obj_ptr` raw, and rendering can allocate.
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let name = if class_id == CLASS_ID_BOXED_SYMBOL {
+                "Symbol"
+            } else {
+                "BigInt"
+            };
+            Some(format!("[{name}: {}]", super::format_jsvalue(payload, 1)))
+        }
         _ => None,
     }
+}
+
+/// A wrapper past the depth limit: its base when it has no own key to hide,
+/// else its type alone.
+pub(super) unsafe fn boxed_primitive_past_depth(
+    obj_ptr: *const crate::object::ObjectHeader,
+) -> Option<String> {
+    let base = boxed_primitive_base_for_object(obj_ptr)?;
+    let chars = boxed_string_char_index_count(obj_ptr);
+    let show_hidden = inspect_settings().show_hidden;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
+    let keys = crate::object::js_object_keys_value(object.get_nanbox_f64());
+    // A string's own `length` is hidden, and the only such key counted here.
+    let has_key = crate::array::js_array_length(keys) as usize > chars.unwrap_or(0)
+        || (show_hidden && chars.is_some());
+    let has_symbol = || {
+        let symbols = crate::symbol::js_object_get_own_property_symbols(object.get_nanbox_f64());
+        let symbols = symbols as *const crate::array::ArrayHeader;
+        let addr = crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as usize;
+        (0..crate::array::js_array_length(symbols)).any(|i| {
+            let symbol = crate::array::js_array_get_f64(symbols, i);
+            let symbol = crate::value::js_nanbox_get_pointer(symbol) as usize;
+            show_hidden || crate::symbol::symbol_property_is_enumerable(addr, symbol)
+        })
+    };
+    if has_key || has_symbol() {
+        let (name, _) = base.split_once(':')?;
+        return Some(format!("{name}]"));
+    }
+    Some(base)
 }
 
 /// For a boxed `String` wrapper (`new String("abc")`), the integer-index own

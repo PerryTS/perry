@@ -137,9 +137,50 @@ pub fn throw_invalid_arg_value(name: &str, reason: &str, received: &str) -> ! {
     throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE")
 }
 
+/// [`throw_invalid_arg_value`] with `util.inspect(value)` as what was received.
+pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value: f64) -> ! {
+    // ERR_INVALID_ARG_VALUE truncates inspect()'s output in UTF-16 code units.
+    // Keep the result as a JS string: the slice may end on an unpaired surrogate.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let inspected =
+        crate::builtins::js_util_inspect(value, f64::from_bits(crate::value::TAG_UNDEFINED));
+    let inspected = scope.root_nanbox_f64(inspected);
+    let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
+        inspected.get_nanbox_f64(),
+    ) as *const crate::StringHeader);
+    let text = if text.with_const_ptr(|s| crate::string::js_string_length(s)) > 128 {
+        let start = scope
+            .root_string_ptr(text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)));
+        let dots = scope.root_string_ptr(received::received_text("..."));
+        scope.root_string_ptr(
+            start
+                .with_const_ptr(|a| dots.with_const_ptr(|b| crate::string::js_string_concat(a, b))),
+        )
+    } else {
+        text
+    };
+    let prefix = format!("The {} '{name}' {reason}. Received ", name_kind(name));
+    let prefix = scope.root_string_ptr(received::received_text(&prefix));
+    let message =
+        scope
+            .root_string_ptr(prefix.with_const_ptr(|a| {
+                text.with_const_ptr(|b| crate::string::js_string_concat(a, b))
+            }));
+    message.with_mut_ptr(|s| {
+        crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_VALUE")
+    });
+    crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
+}
+
+/// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
+/// string that holds its key, and is an object to one.
+fn is_string(value: f64) -> bool {
+    jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
+}
+
 /// node `validateString(value, name)`.
 pub fn validate_string(value: f64, name: &str) {
-    if !jv(value).is_any_string() {
+    if !is_string(value) {
         throw_invalid_arg_type(name, "of type string", value);
     }
 }
@@ -244,18 +285,49 @@ pub fn validate_object(value: f64, name: &str) {
 /// True when `value` is a `Buffer`, `TypedArray`, or `DataView` — the
 /// acceptance set of node's `validateBuffer` / `isArrayBufferView`.
 pub fn is_buffer_like(value: f64) -> bool {
-    let bits = value.to_bits() as i64;
-    if crate::buffer::js_buffer_is_buffer(bits) == 1 {
-        return true;
-    }
     let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw < 0x1000 {
-        return false;
+    if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
+        return !crate::buffer::is_any_array_buffer(raw);
     }
-    if crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some() {
-        return true;
+    raw >= 0x1000 && crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
+}
+
+/// The `type` of a KeyObject or CryptoKey; `None` for any other value. Both
+/// share the storage of strings and buffers, and are neither to a program.
+fn key_type(value: f64) -> Option<&'static str> {
+    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
+        return Some(if kind == 1 { "public" } else { "private" });
     }
-    crate::buffer::is_registered_buffer(raw) && crate::buffer::is_data_view(raw)
+    if !jv(value).is_pointer() {
+        return None;
+    }
+    let addr = jv(value).as_pointer::<u8>() as usize;
+    if crate::buffer::is_secret_key(addr) {
+        return Some("secret");
+    }
+    crate::buffer::crypto_key_meta(addr).map(|meta| match meta.2 {
+        2 => "private",
+        3 => "public",
+        _ => "secret",
+    })
+}
+
+/// Whether `value` is a KeyObject or CryptoKey.
+pub fn is_key(value: f64) -> bool {
+    key_type(value).is_some()
+}
+
+/// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A
+/// stream that decodes its chunk itself calls this first, or it would write
+/// the key as its text or bytes.
+pub fn refuse_key_chunk(chunk: f64) {
+    if is_key(chunk) {
+        throw_invalid_arg_type(
+            "chunk",
+            "of type string or an instance of Buffer, TypedArray, or DataView",
+            chunk,
+        );
+    }
 }
 
 /// Validate a value that may be a string OR a `Buffer`/`TypedArray`/
@@ -264,7 +336,7 @@ pub fn is_buffer_like(value: f64) -> bool {
 /// for that specific API (the accepted view set varies slightly between
 /// APIs). Throws `TypeError [ERR_INVALID_ARG_TYPE]` otherwise.
 pub fn validate_string_or_buffer_view(value: f64, name: &str, expected: &str) {
-    if jv(value).is_any_string() || is_buffer_like(value) {
+    if key_type(value).is_none() && (jv(value).is_any_string() || is_buffer_like(value)) {
         return;
     }
     throw_invalid_arg_type(name, expected, value);
@@ -307,7 +379,7 @@ pub unsafe extern "C" fn js_runtime_validate_string_arg(
     name_ptr: *const u8,
     name_len: u32,
 ) {
-    if jv(value).is_any_string() {
+    if is_string(value) {
         return;
     }
     let name = read_arg_name(name_ptr, name_len, "value");
@@ -316,7 +388,8 @@ pub unsafe extern "C" fn js_runtime_validate_string_arg(
 
 /// Codegen-callable validator for a `node:crypto` key-material argument
 /// (`createHmac` key, etc.): accepts a string, `Buffer`, `TypedArray`,
-/// `DataView`, or `ArrayBuffer`. Throws node's
+/// `DataView`, `ArrayBuffer` or secret key. A public or private key throws
+/// `ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE`; any other value, node's
 /// `The "<name>" argument must be of type string or an instance of
 /// ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey`
 /// message otherwise.
@@ -329,6 +402,12 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     name_ptr: *const u8,
     name_len: u32,
 ) {
+    if let Some(kind @ ("public" | "private")) = key_type(value) {
+        throw_type_error_with_code(
+            &format!("Invalid key object type {kind}, expected secret."),
+            "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
+        );
+    }
     let v = jv(value);
     if v.is_any_string() || is_buffer_like(value) {
         return;
@@ -454,37 +533,7 @@ pub extern "C" fn js_http_check_validation_mode(value: f64, parser_was_set: bool
         }
         _ => "must be one of: 'strict', 'relaxed', 'insecure'",
     };
-    // ERR_INVALID_ARG_VALUE truncates inspect()'s output in UTF-16 code units.
-    // Keep the result as a JS string: the slice may end on an unpaired surrogate.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let inspected =
-        crate::builtins::js_util_inspect(value, f64::from_bits(crate::value::TAG_UNDEFINED));
-    let inspected = scope.root_nanbox_f64(inspected);
-    let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
-        inspected.get_nanbox_f64(),
-    ) as *const crate::StringHeader);
-    let text = if text.with_const_ptr(|s| crate::string::js_string_length(s)) > 128 {
-        let start = scope
-            .root_string_ptr(text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)));
-        let dots = scope.root_string_ptr(received::received_text("..."));
-        scope.root_string_ptr(
-            start
-                .with_const_ptr(|a| dots.with_const_ptr(|b| crate::string::js_string_concat(a, b))),
-        )
-    } else {
-        text
-    };
-    let prefix = format!("The property 'options.httpValidation' {reason}. Received ");
-    let prefix = scope.root_string_ptr(received::received_text(&prefix));
-    let message =
-        scope
-            .root_string_ptr(prefix.with_const_ptr(|a| {
-                text.with_const_ptr(|b| crate::string::js_string_concat(a, b))
-            }));
-    message.with_mut_ptr(|s| {
-        crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_VALUE")
-    });
-    crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
+    throw_invalid_arg_value_inspected("options.httpValidation", reason, value)
 }
 
 /// Report headersTimeout exceeding a positive requestTimeout.

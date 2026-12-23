@@ -24,9 +24,11 @@ pub(crate) unsafe fn stringify_object_with_array_replacer(
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_raw_const_ptr(ptr as *const crate::ObjectHeader);
-    if object
-        .with_const_ptr(|obj| super::super::stringify::object_keys_array_checked(obj).is_none())
-    {
+    if object.with_const_ptr(|obj| {
+        super::super::stringify::object_keys_array_checked(obj).is_none()
+            // A plain object's index keys live in its elements store.
+            && crate::array::plain_elements::store_of(obj).is_null()
+    }) {
         // Native cells without ObjectHeader storage have no ordinary members.
         buf.push_str("{}");
         STRINGIFY_STACK.with(|s| s.borrow_mut().pop());

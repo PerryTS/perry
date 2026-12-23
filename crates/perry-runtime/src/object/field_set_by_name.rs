@@ -39,6 +39,35 @@ pub(crate) use tail::set_field_by_name_object_tail;
 pub(crate) use write_helpers::nm_field_set_override;
 use write_helpers::string_key_eq;
 
+/// A class evaluation's instance is born with internal slots and no own
+/// properties (ECMA-262 10.1.12, 10.1.13): the runtime keeps nothing of its
+/// own on it under a property key. Such a key would take a slot the
+/// constructor's stores are proven to own.
+#[cfg(debug_assertions)]
+unsafe fn debug_assert_no_internal_key_on_evaluation_instance(
+    obj: *mut ObjectHeader,
+    key: *const crate::StringHeader,
+) {
+    let obj = (obj as u64 & crate::value::POINTER_MASK) as *const ObjectHeader;
+    if key.is_null() || !crate::object::object_is_shaped(obj) {
+        return;
+    }
+    let bytes =
+        std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
+    if !crate::object::field_get_set::is_internal_runtime_key_bytes(bytes)
+        || crate::object::class_registry::is_class_object_value(crate::value::js_nanbox_pointer(
+            obj as i64,
+        ))
+    {
+        return;
+    }
+    debug_assert!(
+        crate::object::shapes::object_evaluation_brand(obj) == 0,
+        "internal key {:?} stored on a class evaluation's instance",
+        String::from_utf8_lossy(bytes)
+    );
+}
+
 crate::cteval!(pure);
 /// Set a field value by its string key name (dynamic property access)
 /// This searches the keys array for a match and sets the corresponding value.
@@ -73,6 +102,10 @@ pub extern "C" fn js_object_set_field_by_name(
 
     #[cfg(debug_assertions)]
     crate::object::field_get_set::field_ops::debug_assert_one_number_encoding(value.to_bits());
+    #[cfg(debug_assertions)]
+    unsafe {
+        debug_assert_no_internal_key_on_evaluation_instance(obj, key)
+    };
     #[cfg(perry_contract_checks)]
     crate::contracts::generic_store(obj, key, value);
     // Case 2c: a family object's late key and a key outside its layout

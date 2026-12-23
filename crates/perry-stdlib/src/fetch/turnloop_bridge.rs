@@ -236,7 +236,8 @@ fn response_head(ctx: usize, response: &ResponseOut) {
     };
     let mut headers = super::HeadersStore::default();
     for (name, value) in &response.headers {
-        headers.append(name, value);
+        // Node lowercases the names of a network response.
+        headers.append(&name.to_ascii_lowercase(), value);
     }
     let id = alloc_fetch_handle_id();
     FETCH_RESPONSES.lock().unwrap().insert(

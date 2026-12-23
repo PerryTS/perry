@@ -982,17 +982,34 @@ fn comdat_function_names_reference_images_without_local_aliases() {
 /// still finds the image as their atom. An image that can go away (dylib,
 /// `--unloadable-image` staticlib) has no image literals: its pool literals
 /// are the agent atoms `js_string_pool_atom` finds or makes.
+///
+/// The key records are read through their section's bounds, never by name, so
+/// the link must keep them all: `llvm.used` says so in the object, and Mach-O
+/// also marks the section `no_dead_strip`.
 #[test]
 fn image_literals_follow_image_lifetime() {
     let module = closure_display_module();
-    for (output, unloadable) in [
+    let cases = [
         ("executable", false),
         ("staticlib", false),
         ("dylib", false),
         ("staticlib", true),
-    ] {
-        let ir = ir_for_image(&module, output, unloadable);
-        let what = format!("{output} unloadable={unloadable}");
+    ];
+    for (target, (output, unloadable)) in crate::testing::NATIVE_TARGETS
+        .into_iter()
+        .flat_map(|target| cases.map(|case| (target, case)))
+    {
+        let mut opts = ir_opts();
+        opts.target = Some(target.to_string());
+        opts.output_type = output.to_string();
+        opts.unloadable_image = unloadable;
+        let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+        let what = format!("{target} {output} unloadable={unloadable}");
+        let section = if target.contains("apple") {
+            "__DATA,__perry_keys,regular,no_dead_strip"
+        } else {
+            "perry_keys"
+        };
         let permanent = CompileOptions::image_is_permanent(output, unloadable);
         assert_eq!(
             ir.contains("@perry_image_literal_0_6e616d653030 = weak_odr constant"),
@@ -1000,9 +1017,15 @@ fn image_literals_follow_image_lifetime() {
             "{what}: image literal of the display name"
         );
         assert_eq!(
-            ir.contains("@perry_key_0_6e616d653030 = weak_odr global ptr getelementptr (i8, ptr @perry_image_literal_0_6e616d653030, i64 8), section \"perry_keys\""),
+            ir.contains(&format!("@perry_key_0_6e616d653030 = weak_odr global ptr getelementptr (i8, ptr @perry_image_literal_0_6e616d653030, i64 8), section \"{section}\"")),
             permanent,
             "{what}: key record of the display name"
+        );
+        assert_eq!(
+            ir.lines().any(|line| line.starts_with("@llvm.used = ")
+                && line.contains("ptr @perry_key_0_6e616d653030")),
+            permanent,
+            "{what}: the link keeps the key record"
         );
         assert!(!ir.contains("perry_property_atoms_"), "{what}");
         assert!(!ir.contains("@js_string_register_property_atoms"), "{what}");

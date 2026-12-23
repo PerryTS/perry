@@ -1,0 +1,1 @@
+- An indirect `eval` of a runtime string of five bytes or fewer (`(0, eval)("1+1")`) evaluates it instead of returning the string.

@@ -315,7 +315,8 @@ fn socket_value(handle: Handle) -> f64 {
         .map(|request| request.socket_handle)
         .filter(|socket| *socket != 0)
     {
-        return handle_value(socket);
+        // A heap Socket's address, so its box is the one `res.socket` has.
+        return f64::from_bits(JsValue::from_object_ptr(socket as usize as *mut u8).bits());
     }
     f64::from_bits(JsValue::NULL.bits())
 }
@@ -328,6 +329,11 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
         "aborted" => with_state_mut(handle, |state| state.aborted),
         "destroyed" => with_state_mut(handle, |state| state.destroyed),
         "finished" | "writableEnded" | "writableFinished" => ended,
+        "writableNeedDrain" => {
+            !ended
+                && !client_events::request_gone(handle)
+                && get_handle_mut::<ClientRequestHandle>(handle).is_some_and(|req| req.need_drain)
+        }
         "reusedSocket" => get_handle_mut::<ClientRequestHandle>(handle)
             .map(|request| request.reused_socket)
             .unwrap_or(false),
@@ -608,6 +614,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| string_value(&req.method))
                 .unwrap_or_else(undefined_value)
         }
+        "agent" => unsafe { crate::request_agent::property(handle)? },
         "protocol" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             url::Url::parse(&req.url)
                 .map(|u| string_value(&format!("{}:", u.scheme())))
@@ -650,6 +657,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),
         "writableEnded" => js_http_client_request_writable_ended(handle),
         "writableFinished" => js_http_client_request_writable_finished(handle),
+        "writableHighWaterMark" => client_outgoing::DEFAULT_HIGH_WATER_MARK as f64,
+        "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
         "socket" | "connection" => js_http_client_request_socket(handle),
         _ => return None,
     })

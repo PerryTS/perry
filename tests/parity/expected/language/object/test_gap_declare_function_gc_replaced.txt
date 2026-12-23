@@ -1,0 +1,3 @@
+function function true mine 1 mine 2 2
+number 5
+undefined

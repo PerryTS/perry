@@ -17,12 +17,12 @@ use crate::object::ObjectHeader;
 use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
 
 /// An ECMAScript Object: symbols are pointer-tagged cells too.
-fn is_js_object(value: f64) -> bool {
+pub(super) fn is_js_object(value: f64) -> bool {
     is_object(value) && unsafe { crate::symbol::js_is_symbol(value) } == 0
 }
 
 /// `Get(value, @@iterator)`.
-unsafe fn get_iterator_method(value: f64) -> f64 {
+pub(super) unsafe fn get_iterator_method(value: f64) -> f64 {
     let sym = crate::symbol::well_known_symbol("iterator");
     let key = f64::from_bits(JSValue::pointer(sym as *const u8).bits());
     crate::proxy::js_reflect_get(value, key, value)
@@ -244,7 +244,8 @@ extern "C" fn iterator_from_thunk(
     js_iterator_from(value)
 }
 
-/// `Iterator.from` and `Iterator.concat` on the `Iterator` constructor.
+/// `Iterator.from`, `Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed`
+/// on the `Iterator` constructor.
 pub(crate) fn install_iterator_statics(s: &mut crate::object::global_this::ConstructorStatics) {
     s.method(
         "from",
@@ -256,4 +257,5 @@ pub(crate) fn install_iterator_statics(s: &mut crate::object::global_this::Const
         crate::fn_info!(#[realm("Iterator.concat")] export native_args crate::iterator_helpers::statics::concat_thunk, 0; with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
+    super::zip::install_zip_statics(s);
 }

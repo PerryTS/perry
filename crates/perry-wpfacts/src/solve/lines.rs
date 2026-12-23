@@ -134,6 +134,14 @@ impl Model {
             Cons::CallableValues { dst } => format!("callablevalues {n} {dst}"),
             Cons::StackOverride { dst } => format!("stackoverride {n} {dst}"),
             Cons::NotObjectProto { dst } => format!("notobjectproto {n} {dst}"),
+            Cons::MemberOf {
+                src,
+                arr,
+                callee,
+                elems,
+                dst,
+                includes,
+            } => format!("memberof {n} {src} {arr} {callee} {elems} {dst} {includes}"),
             Cons::NotInstance { ns, hook, dst } => format!("notinstance {n} {ns:?} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),
@@ -210,7 +218,11 @@ impl Model {
             Cons::AnyAccessors { origin, key, act } => {
                 format!("anyaccessors {n} {origin} {} {act:?}", self.key_name(*key))
             }
-            Cons::UnnamedSet { target, site } => format!("unnamedset {n} {target} {site}"),
+            Cons::UnnamedSet {
+                target,
+                site,
+                index,
+            } => format!("unnamedset {n} {target} {site} {index}"),
             Cons::StoreTopProto { origin, src } => format!("storetopproto {n} {origin} {src}"),
             Cons::ChainSet { origin, key, of } => format!("chainset {n} {origin} {key:?} {of}"),
             Cons::ChainRecv { origin } => format!("chainrecv {n} {origin}"),

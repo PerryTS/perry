@@ -52,6 +52,7 @@ mod resizable;
 mod resizable_tests;
 pub(crate) mod store;
 mod transcode;
+mod transfer_view;
 mod u8_codec;
 pub mod validate;
 pub(crate) mod view;
@@ -101,6 +102,11 @@ pub use own_props::{
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
     buffer_set_own_prop,
 };
+// The validated detach entry point outside this crate (WHATWG byte streams).
+pub use transfer_view::{
+    is_shared_view, transfer_view, view_extent, view_prefix, view_range, TransferAs,
+    TransferRefusal, UNTRANSFERABLE_MESSAGE,
+};
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
 pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
@@ -128,7 +134,7 @@ pub use exotic_view::{
 };
 
 // ---- Re-exports: Buffer.from / alloc / concat (FFI) ----
-pub(crate) use from::buffer_string_bytes_for_encoding;
+pub use from::string_bytes_in_encoding;
 pub use from::{
     js_array_buffer_new, js_array_buffer_new_value, js_buffer_alloc, js_buffer_alloc_fill_value,
     js_buffer_alloc_unsafe, js_buffer_alloc_unsafe_slow, js_buffer_concat,
@@ -147,14 +153,13 @@ pub use query::{
 };
 
 // ---- Re-exports: toString / print / length / to-array ----
-pub use encode::utf8_string_or_too_long_error;
-pub(crate) use encode::{
-    buf_bytes_to_utf8_string, decode_bytes_to_string, try_utf8_string, StringTooLong,
-};
+pub(crate) use encode::{buf_bytes_to_utf8_string, try_utf8_string};
 pub use encode::{
     buffer_to_array, js_buffer_length, js_buffer_print, js_buffer_to_string,
     js_buffer_to_string_range, js_value_to_string_with_encoding,
+    js_value_to_string_with_encoding_or_radix,
 };
+pub use encode::{decode_bytes_to_string, utf8_string_or_too_long_error, StringTooLong};
 
 // ---- Re-exports: TC39 Uint8Array base64/hex codecs (#2901) ----
 pub use u8_codec::{

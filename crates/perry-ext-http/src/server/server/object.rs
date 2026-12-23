@@ -96,10 +96,9 @@ fn init(owner: f64, first: f64, second: f64, secure: bool) {
         |owner, mut state, listener, options| {
             let scope = TransientRootScope::enter();
             if secure {
-                let tls = crate::server::https_server::configure(
-                    |name| options.get(name),
-                    |name, value| owner.set(name, value),
-                );
+                let tls = crate::server::https_server::configure(options.value(), |name, value| {
+                    owner.set(name, value)
+                });
                 state.tls = Some(Box::new(tls));
             }
             let child =
@@ -234,14 +233,38 @@ unsafe extern "C" fn set_timeout(
     owner.get()
 }
 
+/// Install a prototype method as Node's `Class.prototype.name = function` does:
+/// enumerable.
+/// # Safety
+/// `proto` is a live prototype object and `info` describes its method's body.
+pub(crate) unsafe fn enumerable_method(
+    proto: f64,
+    name: &str,
+    info: &'static perry_ffi::JsFunctionInfo,
+    length: u32,
+) {
+    let scope = TransientRootScope::enter();
+    let proto = scope.root_nanbox(proto);
+    unsafe {
+        payload::prototype_method(object_handle(proto.get()) as *mut _, name, info, length);
+        let method =
+            perry_ffi::object_field_by_name(JsValue::from_bits(proto.get().to_bits()), name);
+        payload::PayloadPrototype::from_raw(object_handle(proto.get()) as *mut _).data(
+            name,
+            f64::from_bits(method.bits()),
+            true,
+            true,
+            true,
+        );
+    }
+}
+
 pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
     let scope = TransientRootScope::enter();
     let proto = scope.root_nanbox(proto);
     // Each member is declared on `node:http.Server.prototype`
     // (prototype_objects.rs): an undeclared one reads absent to wpfacts.
-    let method = |name, info, length| unsafe {
-        payload::prototype_method(object_handle(proto.get()) as *mut _, name, info, length)
-    };
+    let method = |name, info, length| unsafe { enumerable_method(proto.get(), name, info, length) };
     let close_info = if secure {
         perry_ffi::fn_info!(#[realm("node:https.Server.prototype.close", effects = {
             calls(native("node:net.Server.prototype.close"), this = this, args = [arg(0)]);
@@ -274,4 +297,20 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
     } else {
         unsafe { js_server_install_async_dispose(proto.get(), true) };
     }
+}
+
+/// `server.emit(...args)` from the pump: whether a listener took the event. A
+/// throwing listener did, and its throw is an uncaught exception.
+pub(crate) fn emit(server: f64, args: &[f64]) -> bool {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    let emitted = unsafe {
+        crate::server::bun_server::call_catching(|| perry_ffi::runtime_call(server, b"emit", args))
+    };
+    if let Some(error) = emitted.thrown {
+        perry_ext_net::native_transport::uncaught(error);
+        return true;
+    }
+    unsafe { js_is_truthy(emitted.value) != 0 }
 }

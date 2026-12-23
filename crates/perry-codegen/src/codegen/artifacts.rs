@@ -1144,6 +1144,13 @@ pub(super) fn emit_module_artifacts(
         &user_fn_display_names,
         &user_fn_source,
         &super::fresh_class_templates::fresh_class_templates(hir),
+        &super::string_pool::ModuleRoots::new(
+            module_prefix,
+            module_globals,
+            static_field_globals,
+            class_table,
+            class_ids,
+        ),
     );
     #[cfg(feature = "native-frontend-host")]
     {

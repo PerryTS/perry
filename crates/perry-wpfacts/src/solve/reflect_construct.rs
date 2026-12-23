@@ -53,6 +53,25 @@ impl Model {
         out
     }
 
+    /// Rules PXNEWT and NEWTB, after the prototype: a `Map`, `Set`,
+    /// `WeakMap` or `WeakSet` constructor fills the object it made through
+    /// the `set` / `add` it reads on it (24.1.1.1 steps 5-7), which is the
+    /// new target's when its prototype has one.
+    fn new_target_adder(&mut self, call: CallId, target: Tok, made: NodeId) {
+        let TokKind::Builtin(
+            ns @ (BuiltinNs::Map | BuiltinNs::WeakMap | BuiltinNs::Set | BuiltinNs::WeakSet),
+        ) = self.toks[target as usize]
+        else {
+            return;
+        };
+        if self.new_target_adder_sabotage {
+            return;
+        }
+        self.with_native(call, |m, call| {
+            crate::builtins::new_target_collection_adder(m, ns, target, call, made);
+        });
+    }
+
     fn new_target_unknown(&mut self, call: CallId, new_target: Tok) {
         if !self.reach_new_target || new_target == TOP {
             return;
@@ -179,6 +198,7 @@ impl Model {
                 self.construct(call, target);
                 let pr = self.proxy_nt_proto(np);
                 self.cons(c.ret, Cons::ProtoFrom { src: pr });
+                self.new_target_adder(call, target, c.ret);
                 return;
             }
             // Rule NEWTB: a builtin target with a program function or class
@@ -197,6 +217,7 @@ impl Model {
                 self.construct(call, target);
                 let pr = self.new_target_proto(call, new_target);
                 self.cons(c.ret, Cons::ProtoFrom { src: pr });
+                self.new_target_adder(call, target, c.ret);
                 return;
             }
             self.new_target_unknown(call, new_target);

@@ -14,7 +14,7 @@
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
 
-use crate::expr::FnCtx;
+use crate::expr::{lower_expr, FnCtx};
 use crate::rooting::{operand_may_collect, with_rooted_group, Repr};
 use crate::types::{DOUBLE, I1, I64, PTR};
 
@@ -223,4 +223,218 @@ fn emit_diamond<'f>(
     ctx.current_block = merge_idx;
     ctx.block()
         .phi(DOUBLE, &[(&r_named, &named_end), (&r_value, &value_end)])
+}
+
+/// Is `read` (the member an optional call's guard tests) the same reference
+/// as the call's `callee`, with a base and a key that evaluate to the same
+/// value twice?
+fn same_reference(read: &Expr, callee: &Expr) -> bool {
+    let same = |a: &Expr, b: &Expr| match (a, b) {
+        (Expr::LocalGet(a), Expr::LocalGet(b)) => a == b,
+        (Expr::This, Expr::This) => true,
+        (Expr::String(a), Expr::String(b)) => a == b,
+        (Expr::Integer(a), Expr::Integer(b)) => a == b,
+        (Expr::Number(a), Expr::Number(b)) => a.to_bits() == b.to_bits(),
+        (Expr::WellKnownSymbol(a), Expr::WellKnownSymbol(b)) => a == b,
+        _ => false,
+    };
+    match (read, callee) {
+        (
+            Expr::PropertyGet {
+                object: a,
+                property: p,
+                ..
+            },
+            Expr::PropertyGet {
+                object: b,
+                property: q,
+                ..
+            },
+        ) => p == q && same(a, b),
+        (
+            Expr::IndexGet {
+                object: a,
+                index: i,
+                ..
+            },
+            Expr::IndexGet {
+                object: b,
+                index: j,
+                ..
+            },
+        ) => same(a, b) && same(i, j),
+        _ => false,
+    }
+}
+
+/// `callee == null ? undefined : callee(args)`, the optional-chain lowering of
+/// `callee?.(args)` on a member: the call, and the rest of the chain it is
+/// bound for. Its guard's read is the call's own method read, not a second one.
+#[allow(clippy::type_complexity)]
+pub(crate) fn optional_member_call<'e>(
+    condition: &Expr,
+    then_expr: &Expr,
+    else_expr: &'e Expr,
+) -> Option<(&'e Expr, Option<(perry_hir::types::LocalId, &'e Expr)>)> {
+    let (call, continuation) = match else_expr {
+        Expr::ScopedTemp { id, value, body } => (value.as_ref(), Some((*id, body.as_ref()))),
+        other => (other, None),
+    };
+    let (Expr::Call { callee, .. } | Expr::CallSpread { callee, .. }) = call else {
+        return None;
+    };
+    let guards = matches!(then_expr, Expr::Undefined)
+        && matches!(condition, Expr::Compare { op: perry_hir::CompareOp::LooseEq, left, right, .. }
+            if matches!(right.as_ref(), Expr::Null) && same_reference(left, callee));
+    guards.then_some((call, continuation))
+}
+
+/// `recv[key]?.(args)`, `recv[key]?.(...args)` and `recv.m?.(...args)` as the
+/// optional-chain lowering builds them: `recv[key] == null ? undefined :
+/// recv[key](args)`. ECMA-262 13.3.9.1 reads the member once: the guard's read
+/// is the value tested, and the one called with `recv` as `this` after the
+/// arguments. `recv.m?.(args)` has its own method site. `call` and `condition`
+/// are what [`optional_member_call`] recognised.
+pub(crate) fn try_lower_optional(
+    ctx: &mut FnCtx<'_>,
+    condition: &Expr,
+    call: &Expr,
+    continuation: Option<(perry_hir::types::LocalId, &Expr)>,
+) -> Result<Option<String>> {
+    let (callee, args, byte_offset) = match call {
+        Expr::Call {
+            callee,
+            args,
+            byte_offset,
+            ..
+        } if matches!(callee.as_ref(), Expr::IndexGet { .. }) => {
+            (callee, Args::List(args), *byte_offset)
+        }
+        Expr::CallSpread {
+            callee,
+            args,
+            byte_offset,
+            ..
+        } => (callee, Args::Spread(args), *byte_offset),
+        _ => return Ok(None),
+    };
+    let Expr::Compare { left: read, .. } = condition else {
+        return Ok(None);
+    };
+    let (Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }) = callee.as_ref() else {
+        return Ok(None);
+    };
+    let list: &[Expr] = match args {
+        Args::List(a) => a,
+        Args::Spread(_) => &[],
+    };
+    with_rooted_group(ctx, 2 + list.len(), |ctx, group| {
+        // The read can run a getter, the arguments anything.
+        let recv_i = group.lower(ctx, object, true)?;
+        let value = lower_expr(ctx, read)?;
+        let value_root = group.adopt_emitted(ctx, Repr::Boxed, &value, true);
+        let undef_idx = ctx.new_block("optread.short");
+        let call_idx = ctx.new_block("optread.call");
+        let merge_idx = ctx.new_block("optread.merge");
+        let undef_l = ctx.block_label(undef_idx);
+        let call_l = ctx.block_label(call_idx);
+        let merge_l = ctx.block_label(merge_idx);
+        {
+            let blk = ctx.block();
+            let bits = blk.bitcast_double_to_i64(&value);
+            let undef = blk.icmp_eq(I64, &bits, &crate::nanbox::TAG_UNDEFINED.to_string());
+            let null = blk.icmp_eq(I64, &bits, &crate::nanbox::TAG_NULL.to_string());
+            let short = blk.or(I1, &undef, &null);
+            blk.cond_br(&short, &undef_l, &call_l);
+        }
+        ctx.current_block = call_idx;
+        let r = match args {
+            Args::List(list) => {
+                let mut idx = Vec::with_capacity(list.len());
+                for (i, a) in list.iter().enumerate() {
+                    let collects = list[i + 1..].iter().any(|e| operand_may_collect(ctx, e));
+                    idx.push(group.lower(ctx, a, collects)?);
+                }
+                let recv = group.reread(ctx, recv_i)?;
+                let value = group.reread_emitted(ctx, value_root);
+                let mut vals = Vec::with_capacity(idx.len());
+                for i in idx {
+                    vals.push(group.reread(ctx, i)?);
+                }
+                crate::expr::calls::emit_call_location_at(ctx, byte_offset);
+                emit_read_value_call(ctx, &value, &recv, &vals)
+            }
+            Args::Spread(list) => {
+                crate::expr::call_spread::bundle_args_rooted(ctx, list, false, |ctx, acc| {
+                    let recv = group.reread(ctx, recv_i)?;
+                    let value = group.reread_emitted(ctx, value_root);
+                    crate::expr::calls::emit_call_location_at(ctx, byte_offset);
+                    Ok(crate::lower_call::call_naming_callee(
+                        ctx,
+                        "js_method_call_value_apply",
+                        &[(DOUBLE, &value), (DOUBLE, &recv), (I64, acc)],
+                    ))
+                })?
+            }
+        };
+        // The rest of the chain runs on the live path.
+        let r = match continuation {
+            Some((id, body)) => crate::rooting::lower_scoped_body(ctx, id, &r, body)?,
+            None => r,
+        };
+        let call_end = ctx.block().label.clone();
+        ctx.block().br(&merge_l);
+        ctx.current_block = undef_idx;
+        ctx.block().br(&merge_l);
+        ctx.current_block = merge_idx;
+        let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        Ok(ctx
+            .block()
+            .phi(DOUBLE, &[(&r, &call_end), (&undefined, &undef_l)]))
+    })
+    .map(Some)
+}
+
+/// Call the value an optional call's guard read, with `recv` as `this`: a plain
+/// function directly, any other value (a built-in, a bound `this`, a value that
+/// is not callable) through the runtime's value call.
+fn emit_read_value_call(ctx: &mut FnCtx<'_>, value: &str, recv: &str, args: &[String]) -> String {
+    let merge_idx = ctx.new_block("optread.called");
+    let merge_l = ctx.block_label(merge_idx);
+    let mut results: Vec<(String, String)> = Vec::new();
+    if crate::expr::method_site::keyed_method_site_enabled(ctx, args.len()) {
+        let other_idx = ctx.new_block("optread.other");
+        let other_l = ctx.block_label(other_idx);
+        let bits = ctx.block().bitcast_double_to_i64(value);
+        crate::expr::method_site::emit_function_value_call(
+            ctx,
+            &bits,
+            recv,
+            args,
+            &[],
+            &other_l,
+            &merge_l,
+            &mut results,
+        );
+        ctx.current_block = other_idx;
+    }
+    let (args_ptr, argc) = crate::lower_call::emit_method_args_buffer(ctx, args);
+    let r = crate::lower_call::call_naming_callee(
+        ctx,
+        "js_method_call_value",
+        &[
+            (DOUBLE, value),
+            (DOUBLE, recv),
+            (PTR, &args_ptr),
+            (I64, &argc),
+        ],
+    );
+    results.push((r, ctx.block().label.clone()));
+    ctx.block().br(&merge_l);
+    ctx.current_block = merge_idx;
+    let incoming: Vec<(&str, &str)> = results
+        .iter()
+        .map(|(v, l)| (v.as_str(), l.as_str()))
+        .collect();
+    ctx.block().phi(DOUBLE, &incoming)
 }

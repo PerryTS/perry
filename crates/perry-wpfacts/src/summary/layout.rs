@@ -42,7 +42,12 @@ impl Model {
     /// its own context, also where no object makes it (`Maker::Val`).
     pub(crate) fn made_ctx(&mut self, site: CallId, lay: u32, vc: u32) -> CallId {
         if lay & !LAY_MASK == LAY_SITE {
-            return self.made_at(site, Maker::Site(lay & LAY_MASK), vc);
+            let run = lay & LAY_MASK;
+            let maker = match self.site_object(run).map(|o| (o, self.recursive_maker(o))) {
+                Some((o, whole)) if o != whole => Maker::Obj(whole, true),
+                _ => Maker::Site(run),
+            };
+            return self.made_at(site, maker, vc);
         }
         let Some((o, by_method)) = self.lay_object(lay) else {
             if vc != NO_VC {
@@ -65,7 +70,7 @@ impl Model {
                 None => break,
             }
         }
-        let k = self.maker_key(o, by_method);
+        let k = self.recursive_maker(self.maker_key(o, by_method));
         self.made_at(site, Maker::Obj(k, by_method), vc)
     }
 
@@ -105,6 +110,50 @@ impl Model {
             }
         }
         o
+    }
+
+    /// Rule RECURSIVE-BIRTH: a maker that has an object of its own template
+    /// on its maker chain stands for the outermost one. A class whose
+    /// constructor makes objects of the class (a tree node, decimal.js's
+    /// `Decimal`), or whose methods make them through plain functions
+    /// (`site_object`), births per (site, outermost whole), one context per
+    /// site. Folding only a site already on the chain leaves a context per
+    /// ordering of the sites: about e * k! for `k` sites.
+    fn recursive_maker(&self, o: Tok) -> Tok {
+        let TokKind::Obj(tm, mut c) = self.toks[o as usize] else {
+            return o;
+        };
+        let mut whole = o;
+        while let Some((_, maker)) = self.made_entry(c) {
+            let up = match maker {
+                Maker::Obj(m, _) => Some(m),
+                Maker::Site(s) => self.site_object(s),
+                Maker::Val | Maker::Run(_) => None,
+            };
+            let Some(m) = up else { break };
+            let TokKind::Obj(t, next) = self.toks[m as usize] else {
+                break;
+            };
+            if t == tm {
+                whole = m;
+            }
+            c = next;
+        }
+        whole
+    }
+
+    /// The object whose method or birth run the per-site run at `site` was
+    /// called from, through the plain functions between them; none when the
+    /// chain of sites starts at the program.
+    fn site_object(&self, mut site: CallId) -> Option<Tok> {
+        loop {
+            let run = *self.sum.call_inst.get(&site)?;
+            let lay = self.sum.insts[run as usize].lay;
+            if lay & !LAY_MASK != LAY_SITE {
+                return self.lay_object(lay).map(|(o, _)| o);
+            }
+            site = lay & LAY_MASK;
+        }
     }
 
     /// The (birth site, maker) of maker context `c`, if it is one.

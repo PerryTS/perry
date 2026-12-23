@@ -392,7 +392,7 @@ fn flat_const_row_alias_shadow_module() -> Module {
         init_is_strict: false,
         init: vec![
             Stmt::Let {
-                lexical: false,
+                lexical: true,
                 byte_offset: 0,
                 id: 30,
                 name: "kernel".to_string(),
@@ -407,7 +407,7 @@ fn flat_const_row_alias_shadow_module() -> Module {
                 )),
             },
             Stmt::Let {
-                lexical: false,
+                lexical: true,
                 byte_offset: 0,
                 id: 31,
                 name: "krow".to_string(),

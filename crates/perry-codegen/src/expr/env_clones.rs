@@ -344,54 +344,30 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             fill,
             encoding,
         } => {
-            // Phase H: call js_buffer_alloc(size, fill) which returns
-            // a raw *mut BufferHeader i64. NaN-box with POINTER_TAG
-            // so downstream BUFFER_REGISTRY checks + `.length` paths
-            // can use it. Missing fill defaults to 0.
-            let size_box = lower_expr(ctx, size)?;
-            // #2013: validate `size` (number, in [0, kMaxLength]) and recover
-            // the truncated i32 in one runtime call instead of a bare fptosi.
-            let size_i32 = ctx
-                .block()
-                .call(I32, "js_buffer_validate_size", &[(DOUBLE, &size_box)]);
-            let buf_handle = if let Some(fill_expr) = fill {
-                let fill_box = lower_expr(ctx, fill_expr)?;
-                let enc_tag_i32 = if let Some(enc_expr) = encoding {
-                    if let Expr::String(s) = enc_expr.as_ref() {
-                        let lower = s.to_ascii_lowercase();
-                        let tag: i32 = match lower.as_str() {
-                            "utf8" | "utf-8" => 0,
-                            "hex" => 1,
-                            "base64" => 2,
-                            "base64url" => 3,
-                            "latin1" | "binary" => 4,
-                            "ascii" => 5,
-                            "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => 6,
-                            _ => bail!(
-                                "perry-codegen: unknown Buffer encoding \"{}\": expected one of utf8, utf-8, hex, base64, base64url, ascii, latin1, binary, utf16le, utf-16le, ucs2, ucs-2",
-                                s
-                            ),
-                        };
-                        tag.to_string()
-                    } else {
-                        let enc_box = lower_expr(ctx, enc_expr)?;
-                        ctx.block()
-                            .call(I32, "js_encoding_tag_from_value", &[(DOUBLE, &enc_box)])
-                    }
-                } else {
-                    "0".to_string()
-                };
-                ctx.block().call(
+            let operands: Vec<&perry_hir::Expr> = [Some(size), fill.as_ref(), encoding.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|operand| &**operand)
+                .collect();
+            let (values, group) = crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
+            // #2013: validates `size` (a number in [0, kMaxLength]) and
+            // truncates it to i32.
+            let blk = ctx.block();
+            let size_i32 = blk.call(I32, "js_buffer_validate_size", &[(DOUBLE, &values[0])]);
+            let buf_handle = if let Some(fill_box) = values.get(1) {
+                let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let encoding_box = values.get(2).unwrap_or(&undefined);
+                blk.call(
                     I64,
                     "js_buffer_alloc_fill_value",
-                    &[(I32, &size_i32), (DOUBLE, &fill_box), (I32, &enc_tag_i32)],
+                    &[(I32, &size_i32), (DOUBLE, fill_box), (DOUBLE, encoding_box)],
                 )
             } else {
-                ctx.block()
-                    .call(I64, "js_buffer_alloc", &[(I32, &size_i32), (I32, "0")])
+                blk.call(I64, "js_buffer_alloc", &[(I32, &size_i32), (I32, "0")])
             };
-            let blk = ctx.block();
-            Ok(nanbox_pointer_inline(blk, &buf_handle))
+            let result = nanbox_pointer_inline(blk, &buf_handle);
+            group.release(ctx);
+            Ok(result)
         }
 
         // -------- process.pid / process.ppid — raw f64 number --------

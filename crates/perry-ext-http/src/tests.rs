@@ -92,6 +92,9 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         ended: false,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
@@ -113,6 +116,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
 
     let mut incoming_listeners = HashMap::new();
@@ -221,6 +225,9 @@ fn drain_streamed_body(chunks: &[&[u8]]) -> Vec<u8> {
         ended: false,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
@@ -242,6 +249,7 @@ fn drain_streamed_body(chunks: &[&[u8]]) -> Vec<u8> {
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
 
     unsafe {
@@ -370,27 +378,19 @@ fn has_pending_zero_when_idle() {
 #[test]
 fn parse_options_safe_defaults() {
     // Null pointer / undefined value → safe defaults from
-    // url_from_options + headers_from_options + timeout_from_options.
+    // Target::new + headers_from_options + timeout_from_options.
     let null_val = f64::from_bits(TAG_UNDEFINED);
     let parsed = unsafe { parse_options_object(null_val) };
     assert!(parsed.is_none());
 
     let synth = serde_json::Value::Null;
-    assert_eq!(url_from_options(&synth, "http"), "http://localhost/");
+    assert_eq!(
+        Target::new(None, &synth, "http").url(None),
+        "http://localhost/"
+    );
     assert!(headers_from_options(&synth).is_empty());
     assert!(timeout_from_options(&synth).is_none());
     assert_eq!(method_from_options(&synth), "GET");
-}
-
-#[test]
-fn url_from_options_with_port_and_path() {
-    let v: serde_json::Value =
-        serde_json::from_str(r#"{"hostname":"api.example.com","port":8080,"path":"/v1/resource"}"#)
-            .unwrap();
-    assert_eq!(
-        url_from_options(&v, "https"),
-        "https://api.example.com:8080/v1/resource"
-    );
 }
 
 #[test]

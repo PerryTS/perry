@@ -110,10 +110,17 @@ impl<'a> Gen<'a> {
                 // Rule C (DECISIONS 251): one template, one class object per
                 // evaluation. Rule ONCE: an expression whose first evaluation
                 // is the shared class, evaluated at most once (at loop depth
-                // 0 of an at-most-once body), has only that evaluation.
+                // 0 of an at-most-once body), has only that evaluation. An
+                // inlined factory copies the expression, so two calls of it
+                // are two evaluations of the template at one site each.
+                let site = std::ptr::from_ref(e).addr();
+                let only_site = self
+                    .resolve_class_name(mi, template)
+                    .is_none_or(|tm| *self.class_eval_site.entry(tm).or_insert(site) == site);
                 let once = shared_first_evaluation.is_some()
                     && self.at_most_once_pos
-                    && self.loop_depth == 0;
+                    && self.loop_depth == 0
+                    && only_site;
                 let publish = |g: &mut Self| {
                     if let Some(tm) = g.resolve_class_name(mi, template) {
                         g.m.tmpls[tm as usize].per_evaluation = true;

@@ -290,6 +290,23 @@ fn fs_parent_promises_property_exposes_namespace() {
 }
 
 #[test]
+fn a_required_stream_promises_is_the_streams_own_object() {
+    let of_stream = unsafe {
+        crate::object::js_native_module_property_by_name(
+            b"stream".as_ptr(),
+            "stream".len(),
+            b"promises".as_ptr(),
+            "promises".len(),
+        )
+    };
+    let required = crate::process::builtin_module_value("stream/promises");
+    assert_eq!(required.to_bits(), of_stream.to_bits());
+    let default = js_string_from_bytes(b"default".as_ptr(), 7);
+    let object = JSValue::from_bits(required.to_bits()).as_pointer::<ObjectHeader>();
+    assert!(crate::object::js_object_get_field_by_name(object, default).is_undefined());
+}
+
+#[test]
 fn fs_promises_direct_namespace_exposes_runtime_exports() {
     let value =
         unsafe { js_node_submodule_namespace(b"fs_promises".as_ptr(), "fs_promises".len() as u32) };
@@ -385,7 +402,7 @@ fn zlib_codes_export_resolves_to_return_code_map() {
 }
 
 #[test]
-fn stream_promises_default_export_exposes_namespace() {
+fn stream_promises_default_export_is_the_commonjs_object() {
     let value = unsafe {
         js_node_submodule_export_as_function(
             b"stream_promises".as_ptr(),
@@ -399,10 +416,7 @@ fn stream_promises_default_export_exposes_namespace() {
 
     assert!(get_object_property(ns_value, b"pipeline").is_some());
     assert!(get_object_property(ns_value, b"finished").is_some());
-    assert_eq!(
-        get_object_property(ns_value, b"default").unwrap().to_bits(),
-        ns_value.to_bits()
-    );
+    assert_eq!(commonjs_value("stream_promises").to_bits(), value.to_bits());
 }
 
 #[test]

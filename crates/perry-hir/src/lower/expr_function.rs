@@ -454,7 +454,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
     // TAG_UNDEFINED, and the body never sees the default. Mirror the
     // identical desugar on `lower_fn_decl` / constructor / class method
     // bodies (lower_decl.rs:406 / :2156 / :2465).
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);
@@ -1056,6 +1056,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             .iter()
             .any(|s| matches!(s, ast::Stmt::Decl(ast::Decl::Fn(_))));
         if body_has_fn_decl {
+            let early = crate::lower_decl::early_reached_decls(&block.stmts);
+            ctx.early_reached_decls.extend(early);
             for stmt in &block.stmts {
                 if let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt {
                     if matches!(
@@ -1078,12 +1080,10 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                                     // created before the init must see the
                                     // post-init value through the box, not a
                                     // snapshot of the empty slot.
-                                    ctx.var_hoisted_ids.insert(id);
+                                    let span_lo = ident.id.span.lo.0;
+                                    ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                                     hoisted_id_set.insert(id);
-                                    // Lexical let/const forward-decl: TDZ-eligible.
-                                    // A read before the declaration runs throws.
-                                    ctx.tdz_forward_ids.insert(id);
-                                    ctx.lexical_forward_decls.insert(ident.id.span.lo.0, id);
+                                    ctx.lexical_forward_decls.insert(span_lo, id);
                                 }
                             }
                         }
@@ -1249,7 +1249,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                 // shape `(function(e){…class s{…}…})(t)` declares superstruct's
                 // `Struct` = `class s`, which collided with other `class s` in
                 // the bundle and was dedup-skipped). See `class_renames`.
-                ctx.maybe_rename_colliding_class(class_decl.ident.sym.as_str(), block.span.lo.0);
+                ctx.maybe_rename_colliding_class(&class_decl.ident);
                 let cname = class_decl.ident.sym.to_string();
                 ctx.forward_class_decl_depth
                     .entry(cname.clone())
@@ -1458,7 +1458,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     }
 
     // Refs #486: same default-param desugar as lower_arrow above.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     // Record the param-prologue length for generator function expressions
     // (`async function*([x] = d){}`) so the generator transform runs param
     // binding synchronously at call time (spec FunctionDeclarationInstantiation

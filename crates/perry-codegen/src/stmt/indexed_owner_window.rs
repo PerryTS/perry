@@ -311,9 +311,22 @@ impl Windows<'_> {
                 if let Some(v) = self.leaves.get(&id) {
                     return (v.clone(), v.clone());
                 }
-                let n = self.values[&id].f64(ctx);
-                let v = exact_i32(ctx, &n, self.slow);
-                let v = ctx.block().sext(I32, &v, I64);
+                // R-REGION-INT-REP: a leaf held as an integer is an int32 by
+                // its range, or its i64 is compared with its own low word.
+                let v = if let Some((min, max)) = self.values[&id].integer_range() {
+                    let wide = self.values[&id].wide(ctx);
+                    if min < f64::from(i32::MIN) || max > f64::from(i32::MAX) {
+                        let low = ctx.block().trunc(I64, &wide, I32);
+                        let back = ctx.block().sext(I32, &low, I64);
+                        let exact = ctx.block().icmp_eq(I64, &wide, &back);
+                        branch_guard(ctx, &exact, self.slow);
+                    }
+                    wide
+                } else {
+                    let n = self.values[&id].f64(ctx);
+                    let v = exact_i32(ctx, &n, self.slow);
+                    ctx.block().sext(I32, &v, I64)
+                };
                 self.leaves.insert(id, v.clone());
                 (v.clone(), v)
             }

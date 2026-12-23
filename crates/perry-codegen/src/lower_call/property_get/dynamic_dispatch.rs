@@ -12,6 +12,8 @@ use crate::nanbox::double_literal;
 use crate::type_analysis::receiver_class_name;
 use crate::types::{DOUBLE, I32, I64};
 
+#[path = "dynamic_dispatch_class_switch.rs"]
+mod class_switch;
 #[path = "dynamic_dispatch_collapse.rs"]
 mod collapse;
 #[path = "dispatch_receiver_class.rs"]
@@ -644,6 +646,11 @@ fn lower_instance_method_call(
         let typed_closed = typed_candidate
             && !(crate::codegen::full_outline_ic_enabled() && method_dispatch_collapse_enabled())
             && proven.is_some();
+        if proven.is_none() && spread.is_none() {
+            if let Some(value) = class_switch::try_lower(ctx, object, property, args, member)? {
+                return Ok(Some(value));
+            }
+        }
         if !implementors.is_empty() && (needs_dynamic_dispatch || typed_closed) {
             // #9417: the receiver is lowered FIRST — JS evaluation order requires
             // the MemberExpression to be evaluated before the arguments — and
@@ -688,6 +695,15 @@ fn lower_instance_method_call(
             if collapse_dynamic {
                 return Ok(None);
             }
+            // R4: a receiver that is one of the proven classes, or null or
+            // undefined, is tested for those before the arguments: that edge
+            // is the complete member read, which throws (13.3.6.1 reads the
+            // member before ArgumentListEvaluation), and the other edge is
+            // the closed switch. (A spread call keeps its own nullish arm.)
+            let nullish_edge = spread.is_none()
+                && proven
+                    .as_mut()
+                    .is_some_and(|(_, nullable)| std::mem::take(nullable));
             let closed = proven.as_ref().is_some_and(|(_, nullable)| !nullable);
             let split = split && !closed;
             if let Some(list) = spread {
@@ -721,6 +737,16 @@ fn lower_instance_method_call(
                 || crate::rooting::any_operand_may_collect(ctx, args.iter());
             let recv_idx = roots.lower(ctx, object, recv_collects)?;
             let recv = roots.reread(ctx, recv_idx)?;
+            if nullish_edge {
+                crate::expr::wpfacts_access::emit_nullish_throw_test(
+                    ctx,
+                    object,
+                    &recv,
+                    property,
+                    call_byte_offset,
+                    None,
+                );
+            }
             let key_idx = ctx.strings.intern(property);
             let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
             let method_id = crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
@@ -1033,6 +1059,11 @@ fn lower_instance_method_call(
     // A spread call the tower does not claim keeps the caller's generic path.
     if spread.is_some() {
         return Ok(None);
+    }
+    if !is_global && !is_builtin_receiver && !(needs_dynamic_dispatch || typed_candidate) {
+        if let Some(value) = class_switch::try_lower(ctx, object, property, args, member)? {
+            return Ok(Some(value));
+        }
     }
     if let Some(class_name) = receiver_class {
         // Step 1: walk parent chain for the static method name.

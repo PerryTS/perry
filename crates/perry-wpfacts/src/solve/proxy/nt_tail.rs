@@ -688,6 +688,7 @@ impl Model {
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
+            | Cons::MemberOf { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

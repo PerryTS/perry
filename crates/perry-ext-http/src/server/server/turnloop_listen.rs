@@ -17,16 +17,7 @@ use super::{HttpPendingUpgrade, HttpServer, TURNLOOP_UPGRADES};
 pub(crate) fn drain_aborted_requests() -> i32 {
     let mut fired = 0;
     for request_handle in crate::server::turnloop_serve::take_aborted() {
-        let listeners = get_handle_mut::<crate::server::request::IncomingMessage>(request_handle)
-            .map(|im| {
-                im.aborted = true;
-                im.listeners.get("aborted").cloned().unwrap_or_default()
-            })
-            .unwrap_or_default();
-        if !listeners.is_empty() {
-            crate::server::request::emit_no_arg_to_listeners(&listeners);
-            fired += 1;
-        }
+        fired += i32::from(crate::server::request::abort(request_handle));
     }
     fired
 }
@@ -38,25 +29,22 @@ pub(crate) fn note_turnloop_request_aborted(request_handle: i64) {
     crate::server::turnloop_serve::note_aborted_handle(request_handle);
 }
 
-/// Queue the `'connection'` event for a turnloop-accepted connection (P5).
-///
-/// Drained by the pump, whose listeners fire with `socket_handle` — the
-/// connection's socket object — as the sole
-/// argument.
-pub(crate) fn emit_connection(server_handle: i64, socket: f64) {
+/// Call the server's `event` listeners now, with the server as `this`.
+pub(crate) fn emit_to_listeners(server_handle: i64, event: &str, args: &[f64]) {
     let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_nanbox(socket);
+    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
     let listeners = super::with_base_server_mut(server_handle, |server| {
-        super::take_server_event_listeners(server, "connection")
+        super::take_server_event_listeners(server, event)
     })
     .unwrap_or_default();
     let listeners = scope.root_addrs(&listeners);
     let this = crate::server::request::handle_to_pointer_f64(server_handle);
     for callback in listeners {
+        let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
         perry_ext_net::native_transport::call(
             crate::server::request::handle_to_pointer_f64(callback.get()),
             perry_ffi::JsThis::from_f64(this),
-            &[socket.get()],
+            &args,
         );
     }
 }

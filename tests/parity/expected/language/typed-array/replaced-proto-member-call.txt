@@ -1,0 +1,17 @@
+Uint8Array.prototype.toBase64 =: TypeError: Cannot replace built-in member Uint8Array.prototype.toBase64: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Uint8Array.prototype.toBase64 define: TypeError: Cannot redefine built-in member Uint8Array.prototype.toBase64: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Uint8Array.prototype.toBase64: TypeError: Cannot delete built-in member Uint8Array.prototype.toBase64: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Uint8Array.prototype.toBase64 still built-in: true
++/8=
+Uint8Array.prototype call: ok
+added Uint8Array.prototype
+Uint8Array.prototype.setFromHex =: TypeError: Cannot replace built-in member Uint8Array.prototype.setFromHex: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Uint8Array.prototype.setFromHex define: TypeError: Cannot redefine built-in member Uint8Array.prototype.setFromHex: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Uint8Array.prototype.setFromHex: TypeError: Cannot delete built-in member Uint8Array.prototype.setFromHex: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Uint8Array.prototype.setFromHex still built-in: true
+{"read":4,"written":2}
+Uint8Array.prototype call: ok
+added Uint8Array.prototype
+09
+polyfill Uint8Array.prototype.toHex (test fails): TypeError: Cannot replace built-in member Uint8Array.prototype.toHex: built-in objects are read-only in a compiled program (adding a new member is allowed)
+own 01

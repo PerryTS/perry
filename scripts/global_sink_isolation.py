@@ -222,7 +222,7 @@ def is_runtime_realm_atomic(sources: dict, path: Path, declared: str) -> bool:
     match = re.fullmatch(
         r"(?:(crate|self|super(?:::\s*super)*)::\s*)?"
         r"((?:[a-z_][a-z0-9_]*::\s*)*)"
-        r"(RealmAtomic(?:I64|U64))",
+        r"(RealmAtomic(?:I64|U64))(?:\s*<[^<>]*>)?",
         declared,
     )
     if not match:
@@ -445,7 +445,8 @@ per_test_global! {
 per_test_global!(static PAREN_TABLE: Mutex<u64> = Mutex::new(0));
 static PURE_LOCK: Mutex<()> = Mutex::new(());
 static BARE_TABLE: Mutex<u64> = Mutex::new(0);
-static REALM_CACHE: RealmAtomicU64 = RealmAtomicU64::new(&REALM_CACHE_SLOT);
+static REALM_CACHE: RealmAtomicU64<REALM_CACHE_SLOT> =
+    RealmAtomicU64::new(&REALM_CACHE_SLOT);
 thread_local! {
     static TLS_TABLE: RefCell<u64> = RefCell::new(0);
     static DELEGATED_TLS: RefCell<u64> = RefCell::new(0);
@@ -475,7 +476,7 @@ pub(crate) fn test_clear_cross_body() {
 """
 
 _FAKE_CHILD_SRC = """
-static QUALIFIED_REALM_CACHE: super::RealmAtomicU64 =
+static QUALIFIED_REALM_CACHE: super::RealmAtomicU64<QUALIFIED_REALM_CACHE_SLOT> =
     super::RealmAtomicU64::new(&QUALIFIED_REALM_CACHE_SLOT);
 pub(crate) fn test_clear_qualified_realm_atomic() {
     QUALIFIED_REALM_CACHE.with_slot(|slot| slot.store(0));

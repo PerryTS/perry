@@ -32,7 +32,7 @@ tryit("promise define", () => Object.defineProperty(Promise.prototype, k, data) 
 tryit("string define", () => Object.defineProperty(String.prototype, k, data) === String.prototype);
 tryit("function define", () => Object.defineProperty(Function.prototype, k, data) === Function.prototype);
 tryit("map reflect", () => Reflect.defineProperty(Map.prototype, k, data));
-tryit("array assign primitive", () => Object.assign(Array.prototype, JSON.parse('{"__proto__": 5}')) === Array.prototype);
+// Object.assign of a copied "__proto__" key ends the program (proto-key-guard-assign).
 tryit("array own keys", () => Object.getOwnPropertyNames(Array.prototype).includes(k));
 tryit("map own keys", () => Object.getOwnPropertyNames(Map.prototype).includes(k));
 

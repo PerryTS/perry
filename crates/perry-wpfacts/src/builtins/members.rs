@@ -869,12 +869,24 @@ pub(crate) fn realm_parent_constructor(identity: &str) -> Option<&'static str> {
 /// What a method lookup of a named key finds on the [[Prototype]] chain of
 /// an object a realm declaration made (`fresh(P)`, builtin object kind `P`):
 /// the own property of the first declaration on `P`'s declared chain that
-/// has the key (with that declaration, its holder), or that no declaration
-/// on it does.
+/// has the key (with that declaration, its holder), that no declaration
+/// on it does, or that one without the key does not state its object's
+/// properties (`states_layout`), so it may have it.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum RealmFind {
+pub(crate) enum RealmFind {
     Own(&'static RealmOwn, &'static RealmEntry),
     Absent,
+    Unstated,
+}
+
+/// Does declaration `e` state what its object holds? One with neither an own
+/// property nor a [[Prototype]] names a runtime birth and nothing more (the
+/// native packages' module objects, `node:better-sqlite3`, `node:ws`,
+/// `node:sqlite`, are born by one generic site that adds their exports by
+/// name: native_module.rs): a key it does not list is unknown, never absent.
+/// An object a program can reach has a property or a prototype to state.
+pub(super) fn states_layout(e: &RealmEntry) -> bool {
+    !e.own.is_empty() || e.proto.is_some()
 }
 
 /// The realm declaration `P` of a builtin object of kind `what` that a
@@ -975,7 +987,7 @@ pub(super) fn worker_inherited(name: &str) -> Option<&'static RealmEntry> {
 /// The lookup of `name` (spelled as atoms are) on the chain of `born`
 /// (`realm_born`): its realm-declared own properties, then those of its
 /// declared [[Prototype]]s, to `null`.
-pub(super) fn realm_chain_find(
+pub(crate) fn realm_chain_find(
     born: &'static perry_hir::realm_manifest::RealmEntry,
     name: &str,
 ) -> RealmFind {
@@ -986,7 +998,8 @@ pub(super) fn realm_chain_find(
         }
         match at.proto.and_then(realm_entry) {
             Some(next) => at = next,
-            None => return RealmFind::Absent,
+            None if states_layout(at) => return RealmFind::Absent,
+            None => return RealmFind::Unstated,
         }
     }
 }
@@ -1024,6 +1037,22 @@ pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
         }
     }
     static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
+}
+
+/// Does the row of the method or getter that the realm gives prototype `holder` under
+/// `name` declare it `member = replaceable`
+/// (`Intl.DurationFormat.prototype.format`, `crypto.subtle`)? The runtime does not lock such a
+/// member (DEC 250): no read of it is final.
+pub(super) fn replaceable(holder: &str, name: &str) -> bool {
+    realm_entry(holder)
+        .and_then(|e| e.own.iter().find(|o| o.key == name))
+        .is_some_and(|o| match o.value {
+            RealmOwnValue::Reference(member)
+            | RealmOwnValue::Accessor {
+                get: Some(member), ..
+            } => realm_entry(member).is_some_and(|e| e.facts.contains("\"replaceable\":true")),
+            _ => false,
+        })
 }
 
 /// Perry's own realm declaration `name` (perry_realm_table::REALM).
@@ -1438,6 +1467,8 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
                 ("prototype", Mem::Proto),
                 ("from", Mem::Fn),
                 ("concat", Mem::Fn),
+                ("zip", Mem::Fn),
+                ("zipKeyed", Mem::Fn),
             ]),
         ),
         // `console` is one native namespace object (native_module.rs
@@ -1678,7 +1709,8 @@ fn realm_layout_find(start: &str, name: &str) -> StdioHas {
             return StdioHas::Realm(p, at);
         }
         match at.proto {
-            None => return StdioHas::Absent,
+            None if states_layout(at) => return StdioHas::Absent,
+            None => return StdioHas::Undescribed,
             Some(next) => match realm_entry(next) {
                 Some(e) => at = e,
                 None => return StdioHas::Undescribed,
@@ -1905,9 +1937,19 @@ pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> b
             if chain {
                 matches!(realm_layout_find(d, name), StdioHas::Absent)
             } else {
-                realm_entry(d).is_some_and(|e| !e.own.iter().any(|p| realm_key_is(p, name)))
+                realm_entry(d).is_some_and(|e| {
+                    states_layout(e) && !e.own.iter().any(|p| realm_key_is(p, name))
+                })
             }
         })
+}
+
+/// Does declaration `e` state none of its object's own members? Its only
+/// own property is then `__module__`, the field that names the runtime's
+/// member table (`fs.constants`, `os.constants`: perry-runtime
+/// native_module/constants.rs), which answers a member by name.
+pub(crate) fn members_unstated(e: &RealmEntry) -> bool {
+    matches!(e.own, [p] if p.key == "__module__")
 }
 
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
@@ -1957,7 +1999,7 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
 /// constructor on its chain (`NsProto::Constructor`: `TypeError`, then
 /// `Error`) hold it? A host or undescribed namespace, or a chain that ends
 /// elsewhere: false.
-pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
+pub(crate) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
     let mut at = ns;
     loop {
         if is_host(at) {
@@ -2336,7 +2378,7 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
     // `Object.prototype.hasOwnProperty` under `Response.prototype`.
     let found = |what: &str, key: &str| match realm_chain_find(realm_born(what).unwrap(), key) {
         RealmFind::Own(p, _) => p.value,
-        RealmFind::Absent => panic!("{what}.{key} absent"),
+        RealmFind::Absent | RealmFind::Unstated => panic!("{what}.{key} absent"),
     };
     assert_eq!(
         found("Response.prototype", "hasOwnProperty"),

@@ -193,6 +193,23 @@ pub(super) fn detect_for_source(source: &str) -> crate::commands::compile::Compi
     ctx
 }
 
+/// A `createRequire` specifier selects the byte group as its import does: the
+/// module's results are Buffers the program never names.
+#[test]
+fn a_create_require_of_a_byte_module_selects_typed_arrays() {
+    let with = |specifier: &str| {
+        detect_for_source(&format!(
+            "import {{ createRequire }} from \"node:module\";\n\
+             const req = createRequire(import.meta.url);\n\
+             console.log(String(req(\"{specifier}\").execSync(\"true\")));"
+        ))
+        .uses_typedarray
+    };
+    assert!(with("child_process"));
+    assert!(with("node:child_process"));
+    assert!(!with("path"));
+}
+
 #[test]
 fn promise_producers_without_a_promise_token_are_detected() {
     let computed =

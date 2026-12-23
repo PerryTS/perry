@@ -13,14 +13,9 @@
 //!   yielded, one per line when the same items inspected as an array would
 //!   break; `URLSearchParams Iterator {  }` when nothing is left.
 
-use super::array_layout::{
-    inspect_string_pieces, inspect_string_value, BREAK_LENGTH, STRING_PIECE_SEPARATOR,
-};
+use super::array_layout::{inspect_string_pieces, inspect_string_value, STRING_PIECE_SEPARATOR};
+use super::inspect_settings;
 use super::value_repr::{array_body, hidden_length_entry, ArrayEntry};
-use super::{
-    inspect_compact_enabled, inspect_custom_inspect_enabled, inspect_depth_limit,
-    inspect_show_hidden,
-};
 use crate::object::ObjectHeader;
 use crate::url::search_params_iter::{
     remaining_pairs, KIND_ENTRIES, KIND_KEYS, URL_SEARCH_PARAMS_ITERATOR_CLASS_ID,
@@ -38,7 +33,7 @@ pub(super) unsafe fn format_url_search_params(
     depth: usize,
 ) -> Option<String> {
     let class_id = (*obj).class_id;
-    let custom = inspect_custom_inspect_enabled();
+    let custom = inspect_settings().custom_inspect;
     if class_id == URL_SEARCH_PARAMS_ITERATOR_CLASS_ID {
         if !custom {
             return Some("Object [URLSearchParams Iterator] {}".to_string());
@@ -78,7 +73,7 @@ fn format_params(name: &str, pairs: &[(String, String)]) -> String {
     custom_inspect_params(
         || name.to_string(),
         pairs,
-        BREAK_LENGTH as f64,
+        inspect_settings().break_length as f64,
         |quoted| quoted,
     )
 }
@@ -140,10 +135,10 @@ fn array_of(items: &[String]) -> String {
         .iter()
         .map(|text| ArrayEntry::new(text.clone(), false))
         .collect();
-    if inspect_show_hidden() {
+    if inspect_settings().show_hidden {
         parts.push(hidden_length_entry(length));
     }
-    array_body(parts, 0, inspect_compact_enabled())
+    array_body(parts, 0, inspect_settings().compact)
 }
 
 fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
@@ -156,7 +151,7 @@ fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
         .iter()
         .map(|&(name, value)| match kind {
             KIND_KEYS => string(name),
-            KIND_ENTRIES if depth + 1 > inspect_depth_limit() => "[Array]".to_string(),
+            KIND_ENTRIES if depth + 1 > inspect_settings().depth => "[Array]".to_string(),
             KIND_ENTRIES => array_of(&[string(name), string(value)]),
             _ => string(value),
         })

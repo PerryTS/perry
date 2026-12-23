@@ -12,8 +12,19 @@ pub(super) fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
 
 /// [`ranges`] under `cfg`.
 fn ranges_with(src: &str, cfg: &crate::FactsConfig) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_prepared(src, cfg, |_| {})
+}
+
+/// [`ranges_with`] of the module after `prep` (a HIR pass).
+fn ranges_prepared(
+    src: &str,
+    cfg: &crate::FactsConfig,
+    prep: impl FnOnce(&mut perry_hir::Module),
+) -> HashMap<String, Option<(i64, i64)>> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+    let mut hir =
+        super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+    prep(&mut hir);
     let pf = crate::compute(&[("t.ts".to_string(), &hir)], cfg);
     let mb = pf.bindings_for("t.ts").expect("module bindings");
     let text = format!("{hir:?}");
@@ -879,4 +890,437 @@ fn an_observed_negative_zero_has_no_interval() {
     for name in ["za", "zb", "zc", "zd", "ze", "zf", "zg", "zh", "zi"] {
         assert_eq!(r[name], None, "{name} can be an observed -0");
     }
+}
+
+/// The programs of rule R-DIFF-CLIP's tests: `f` the direct form, `g` the
+/// difference named by a `let` before the guard.
+const DIFF_DIRECT: &str = "function f(n: number, p: number): number {\n\
+       const N = n & 65535;\n\
+       const P = (p >>> 0) * 4;\n\
+       const Q = p | 0;\n\
+       let s = 0;\n\
+       if (N - P >= 4) { const a = P; s += a; }\n\
+       if (N - P < 4) { s += 1; } else { const b = P; s += b; }\n\
+       if (4 <= N - P) { const c = P; s += c; }\n\
+       if (100 - Q > 10) { const d = Q; s += d; }\n\
+       if (N - Q < 4) { const e = Q; s += e; }\n\
+       if (N - P !== 4) { const h = P; s += h; }\n\
+       return s;\n\
+     }\n\
+     console.log(f(70000, 3), f(9, 1), f(5, 4294967295), f(8, -7));";
+
+const DIFF_NAMED: &str = "function g(n: number, p: number): number {\n\
+       const N = n & 65535;\n\
+       const P = (p >>> 0) * 4;\n\
+       const r = N - P;\n\
+       const w = P;\n\
+       if (N > 60000) return 1;\n\
+       if (r < 4) return 0;\n\
+       const a = P;\n\
+       const b = w;\n\
+       return a + b;\n\
+     }\n\
+     console.log(g(70000, 3), g(9, 1), g(5, 4294967295), g(50000, 12000));";
+
+#[test]
+fn a_difference_test_clips_the_subtrahend() {
+    // Rule R-DIFF-CLIP: `d - x OP y` is `x OP' d - y`; `x` may be past
+    // 2^32 (it is `BIG`-free here, [0, 2^34 - 4]).
+    let r = ranges(DIFF_DIRECT);
+    for name in ["a", "b", "c"] {
+        assert!(within(&r, name, 0, 65531), "{name}: {:?}", r[name]);
+    }
+    assert_eq!(r["d"].map(|(_, hi)| hi), Some(89), "d: {:?}", r["d"]);
+    assert_eq!(r["e"].map(|(lo, _)| lo), Some(-3), "e: {:?}", r["e"]);
+    // `!==` is no ordered comparison: no clip.
+    assert!(covers(&r, "h", 0, 17_179_869_180), "h: {:?}", r["h"]);
+    let r = ranges(DIFF_NAMED);
+    // `N <= 60000` behind the first guard, and `N` is a scope local.
+    assert!(within(&r, "a", 0, 59996), "a: {:?}", r["a"]);
+    assert!(covers(&r, "a", 4, 48000), "a: {:?}", r["a"]);
+    assert!(covers(&r, "b", 0, 17_179_869_180), "b: {:?}", r["b"]);
+}
+
+#[test]
+fn a_difference_alias_ends_at_a_write() {
+    // Condition 3 (the run): a write of `x`, of `v`, a second declarator
+    // of either. Condition 1: a closure that writes `v`. Condition 2: a
+    // closure that writes `d`, with `d` narrowed after it (the control of
+    // `Bound::Diff::whole_d`: `q` must cover what the old `D` allowed).
+    let src = "function f(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           let P = (p >>> 0) * 4;\n\
+           const r = N - P;\n\
+           P += 10;\n\
+           if (r < 4) return 0;\n\
+           const i = P;\n\
+           return i;\n\
+         }\n\
+         function g(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           const P = (p >>> 0) * 4;\n\
+           let r = N - P;\n\
+           r = 100;\n\
+           if (r < 4) return 0;\n\
+           const j = P;\n\
+           return j;\n\
+         }\n\
+         function h(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           const P = (p >>> 0) * 4;\n\
+           const set = () => { r = 100; return false; };\n\
+           let r = N - P;\n\
+           if (set()) return 0;\n\
+           if (r < 4) return 0;\n\
+           const k = P;\n\
+           return k;\n\
+         }\n\
+         function m(n: number, p: number): number {\n\
+           let D = n & 65535;\n\
+           const P = (p >>> 0) * 4;\n\
+           const bump = () => { D = 3; return false; };\n\
+           const r = D - P;\n\
+           if (bump()) return 0;\n\
+           if (D > 5) return 0;\n\
+           if (r < 4) return 0;\n\
+           const q = P;\n\
+           return q;\n\
+         }\n\
+         function v(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           var P = (p >>> 0) * 4;\n\
+           var W = (p >>> 0) * 8;\n\
+           var r = N - P;\n\
+           var P = W;\n\
+           if (r < 4) return 0;\n\
+           const t = P;\n\
+           return t;\n\
+         }\n\
+         console.log(f(70000, 3), f(9, 4294967295), g(70000, 3), g(9, 4294967295), h(70000, 3),\n\
+           h(9, 4294967295), m(70000, 12000), m(9, 4294967295), v(70000, 3), v(9, 4294967295));";
+    let r = ranges(src);
+    assert!(covers(&r, "i", 10, 65541), "i: {:?}", r["i"]);
+    assert!(covers(&r, "j", 0, 17_179_869_180), "j: {:?}", r["j"]);
+    assert!(covers(&r, "k", 0, 17_179_869_180), "k: {:?}", r["k"]);
+    assert!(covers(&r, "q", 0, 65531), "q: {:?}", r["q"]);
+    assert!(covers(&r, "t", 0, 34_359_738_360), "t: {:?}", r["t"]);
+    // Each negative control states the fact its condition refuses.
+    let sab = |kind: &str| {
+        ranges_with(
+            src,
+            &crate::FactsConfig {
+                sabotage: Some(kind.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let r = sab("diffclip-run");
+    // (`i` reads another def-use web of `P` than the let did: the write
+    // between is its own version, with or without the run condition.)
+    assert!(covers(&r, "i", 10, 65541), "sabotage run: i {:?}", r["i"]);
+    assert!(
+        !covers(&r, "j", 0, 17_179_869_180),
+        "sabotage run: j {:?}",
+        r["j"]
+    );
+    let r = sab("diffclip-v");
+    assert!(
+        !covers(&r, "k", 0, 17_179_869_180),
+        "sabotage v: k {:?}",
+        r["k"]
+    );
+}
+
+#[test]
+fn a_difference_test_is_gated_and_mirrored() {
+    // `2097153 - X` rounds to 2^53 for X = 2^21 - 2^53 (the exact
+    // difference is 2^53 + 1): `<= 2^53` holds there, which
+    // `X >= 2097153 - 2^53` would exclude. With `y` = 2^53 - 1 the test
+    // fails there and the clip is exact. A host that may hold a fraction
+    // is never clipped.
+    let src = "function f(p: number): number {\n\
+           const X = 0 - (p >>> 0) * 2097152;\n\
+           const Y = 9007199254740992;\n\
+           const Z = 9007199254740991;\n\
+           const Q = p | 0;\n\
+           let s = 0;\n\
+           if (2097153 - X <= Y) { const u = X; s += u; }\n\
+           if (2097153 - X <= Z) { const w = X; s += w; }\n\
+           if (100 - Q > 10) { const d = Q; s += d; }\n\
+           return s;\n\
+         }\n\
+         function t(x: any, n: number): number {\n\
+           const N = n & 255;\n\
+           if (N - x < 4) return 0;\n\
+           const z = x;\n\
+           return z;\n\
+         }\n\
+         console.log(f(4294967295), f(1), f(5), t(3.5, 200), t(7, 200));";
+    let r = ranges(src);
+    assert!(
+        covers(&r, "u", -9_007_199_252_643_840, 0),
+        "u: {:?}",
+        r["u"]
+    );
+    assert_eq!(r["w"], Some((-9_007_199_252_643_838, 0)), "w: {:?}", r["w"]);
+    assert!(covers(&r, "d", 5, 5), "d: {:?}", r["d"]);
+    assert_eq!(r["z"], None, "z: {:?}", r["z"]);
+    let sab = |kind: &str| {
+        ranges_with(
+            src,
+            &crate::FactsConfig {
+                sabotage: Some(kind.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let r = sab("diffclip-gate");
+    assert!(
+        !covers(&r, "u", -9_007_199_252_643_840, 0),
+        "sabotage gate: u {:?}",
+        r["u"]
+    );
+    let r = sab("diffclip-mirror");
+    assert!(!covers(&r, "d", 5, 5), "sabotage mirror: d {:?}", r["d"]);
+}
+
+#[test]
+fn a_guarded_parameter_binding_takes_the_clipped_range() {
+    // Rules R-GUARD-BIND and R-DIFF-CLIP together: the parameter keeps
+    // every value a caller passes (past 2^53 here), the binding behind the
+    // guard holds `[0, n - 4]`, through the named difference and directly.
+    let src = "const view = new DataView(new ArrayBuffer(64));\n\
+         function fm(n: number, pos: number): number {\n\
+           const remaining = n - pos;\n\
+           if (remaining < 4) return 0;\n\
+           return view.getUint32(pos) + pos;\n\
+         }\n\
+         function fd(n: number, at: number): number {\n\
+           if (n - at < 4) return 0;\n\
+           return view.getUint32(at) + at;\n\
+         }\n\
+         let t = 0;\n\
+         for (let i = 0; i < 200; i++) t += fm(64, i * 1125899906842624) + fd(64, i * 1125899906842624);\n\
+         console.log(t);";
+    let r = ranges_prepared(
+        src,
+        &Default::default(),
+        perry_transform::post_inline_cleanups,
+    );
+    assert!(unbounded(&r, "pos") && unbounded(&r, "at"), "{r:?}");
+    for of in ["pos", "at"] {
+        let prefix = format!("__perry_guard_{of}_");
+        let bound: Vec<_> = r.iter().filter(|(k, _)| k.starts_with(&prefix)).collect();
+        assert_eq!(bound.len(), 1, "one binding of {of}: {r:?}");
+        assert_eq!(*bound[0].1, Some((0, 60)), "{of}: {bound:?}");
+    }
+}
+
+/// The programs of `a_bound_is_read_in_its_own_web`: `D` is narrowed by a
+/// guard, then written again (inside a call's argument, where the write is no
+/// version of its own, `narrow_assigned`); the later test reads the new value.
+const BOUND_WEBS: &str = "function use(n: number): number { return n & 1; }\n\
+     function pl(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (P >= D) return 0;\n\
+       const a = P;\n\
+       return a + s;\n\
+     }\n\
+     function lp(c: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       let s = use(D);\n\
+       use(D = 1000);\n\
+       for (let i = 0; i < D; i++) { const g = i; s += g; }\n\
+       return s;\n\
+     }\n\
+     function ln(q: string, p: number): number {\n\
+       const P = p & 65535;\n\
+       let S = q;\n\
+       if (S.length > 3) return 1;\n\
+       const s = use(S.length);\n\
+       use((S = 'abcdefghijklmnopqrstuvwxyz').length);\n\
+       if (P >= S.length) return 0;\n\
+       const h = P;\n\
+       return h + s;\n\
+     }\n\
+     function da(c: number, p: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (p > 3) { D = 5; }\n\
+       const j = D;\n\
+       return j + s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 70000; i++) t += pl(i, i) + lp(i) + ln(String(i), i) + da(i, i);\n\
+     console.log(t);";
+
+/// The names of `want` whose proven interval misses a value they take.
+fn uncovered(
+    r: &HashMap<String, Option<(i64, i64)>>,
+    want: &[(&'static str, i64, i64)],
+) -> Vec<&'static str> {
+    want.iter()
+        .filter(|&&(n, lo, hi)| !covers(r, n, lo, hi))
+        .map(|&(n, ..)| n)
+        .collect()
+}
+
+/// [`ranges`] under the negative control of `Gen::web_read`: a read takes
+/// the innermost narrowing of any web.
+fn ranges_any_web(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_with(
+        src,
+        &crate::FactsConfig {
+            sabotage: Some("boundweb".into()),
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn a_bound_is_read_in_its_own_web() {
+    // Rule WEB: a guard of an earlier value of a split local says nothing of
+    // the value a later write stored. The bound a test reads (of a plain
+    // comparison, a loop, a length) and the value the other arm of an `if`
+    // keeps (rule DA-G) are of the web of that read.
+    let want = [("a", 0, 999), ("g", 0, 999), ("h", 0, 25), ("j", 5, 1000)];
+    let r = ranges(BOUND_WEBS);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    let r = ranges_any_web(BOUND_WEBS);
+    assert_eq!(uncovered(&r, &want), ["a", "g", "j"], "{r:?}");
+}
+
+/// Reads that see the local's node, not a web's, and a test that reads two
+/// values of one local. `D` of `pw` has a default, so the web of its entry
+/// value (and of the write in the test, which reaches the loop's first read)
+/// has no node.
+const NO_ONE_WEB: &str = "function use(n: number): number { return n & 1; }\n\
+     function obj(o: any): number { return o.zz === 1 ? 1 : 0; }\n\
+     function tw(c: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       if (use(D) + use(D = 1000) >= 0 && D > 5) { const a = D; return a + s; }\n\
+       return s;\n\
+     }\n\
+     function pw(c: number, D: number = 700): number {\n\
+       let s = 0;\n\
+       for (let r = 0; r < 3; r++) {\n\
+         s += use(D);\n\
+         D = c & 255;\n\
+         if (D > 20) return s;\n\
+         s += use(D);\n\
+         if (use(D) + use(D = 1000) >= 0 && D > 5) { const b = D; s += b; }\n\
+       }\n\
+       return s;\n\
+     }\n\
+     function nw(c: number): number {\n\
+       let D = c & 255;\n\
+       if (use(D) + use(D = c & 127) >= 0 && D > 5) {\n\
+         const s = use(D);\n\
+         use(D = 3000);\n\
+         const g = D;\n\
+         return g + s;\n\
+       }\n\
+       return 0;\n\
+     }\n\
+     function ky(q: any): number {\n\
+       const T: any = { a: 1, b: 500 };\n\
+       let o: any = { a: 7 };\n\
+       if (o === q) return 0;\n\
+       let s = obj(o);\n\
+       obj(o = { b: 8 });\n\
+       for (const k of Object.keys(o)) { const h = T[k]; s += h; }\n\
+       return s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 300; i++) t += tw(i) + pw(i) + nw(i) + ky(null);\n\
+     console.log(t);";
+
+#[test]
+fn a_read_of_no_one_web_takes_no_other_webs_guard() {
+    let want = [
+        ("a", 1000, 1000),
+        ("b", 1000, 1000),
+        ("g", 3000, 3000),
+        ("h", 500, 500),
+    ];
+    let r = ranges(NO_ONE_WEB);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    // The keys walk reads `o` in the web of `Object.keys(o)`: one key.
+    assert_eq!(r["h"], Some((500, 500)), "{r:?}");
+    // `a`, `b` and `g` hold under the control too: a write of no one web
+    // reaches every narrowing, and one of any web a narrowing of none.
+    let r = ranges_any_web(NO_ONE_WEB);
+    assert_eq!(uncovered(&r, &want), ["h"], "{r:?}");
+}
+
+/// The programs of `a_minuend_is_read_in_its_own_web`: the minuend is a split
+/// local, narrowed or not before it is written again.
+const MINUEND_WEBS: &str = "function use(n: number): number { return n & 1; }\n\
+     function dd(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (D - P < 4) return 0;\n\
+       const b = P;\n\
+       return b + s;\n\
+     }\n\
+     function dn(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       const r = D - P;\n\
+       if (r < 4) return 0;\n\
+       const e = P;\n\
+       return e + s;\n\
+     }\n\
+     function up(p: number): number {\n\
+       const P = p & 65535;\n\
+       var D = 10;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       const r = D - P;\n\
+       if (r < 4) return 0;\n\
+       const k = P;\n\
+       return k + s;\n\
+     }\n\
+     function dw(p: number): number {\n\
+       const P = p & 65535;\n\
+       var D = 1000;\n\
+       const s = use(D);\n\
+       use(D = 10);\n\
+       const r = D - P;\n\
+       if (r < 4) return 0;\n\
+       const l = P;\n\
+       return l + s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 70000; i++) t += dd(i, i) + dn(i, i) + up(i) + dw(i);\n\
+     console.log(t);";
+
+#[test]
+fn a_minuend_is_read_in_its_own_web() {
+    // Rule R-DIFF-CLIP: `d` is read in the web of its read in the `let` (the
+    // named form) or in the test (the direct one), never off a guard of a
+    // value it held before.
+    let want = [("b", 0, 996), ("e", 0, 996), ("k", 0, 996), ("l", 0, 6)];
+    let r = ranges(MINUEND_WEBS);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    // The clip is of the later value alone, not of the join of both (which
+    // reaches 1000).
+    assert!(within(&r, "l", 0, 6), "l: {:?}", r["l"]);
+    let r = ranges_any_web(MINUEND_WEBS);
+    assert_eq!(uncovered(&r, &want), ["e", "k"], "{r:?}");
 }

@@ -1,0 +1,1 @@
+- A direct `eval` of a runtime string of five bytes or fewer (`eval("this")`, `eval(name)`) evaluates it instead of returning the string.

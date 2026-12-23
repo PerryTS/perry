@@ -10,12 +10,35 @@
 
 #[path = "fixtures/native_library_call_flows/mod.rs"]
 mod natfix;
-use natfix::{compile_fails, compile_run, package};
+use natfix::{compile_run, package};
+use std::path::Path;
+use std::process::Command;
 
 const MAIN: &str = include_str!("fixtures/native_library_call_flows/main.ts");
 const MAIN_EXPECTED: &str = include_str!("fixtures/native_library_call_flows/main.expected");
 const EXACT: &str = include_str!("fixtures/native_library_call_flows/exact.ts");
 const EXACT_EXPECTED: &str = include_str!("fixtures/native_library_call_flows/exact.expected");
+
+/// The compiler's output for `main.ts` of `root` when it refuses it.
+fn compile_fails(root: &Path) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .current_dir(root)
+        .env(
+            "PERRY_WORKSPACE_ROOT",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        )
+        .env("PERRY_ALLOW_PERRY_FEATURES", "1")
+        .args(["compile", "main.ts", "--no-cache", "-o"])
+        .arg(root.join("refused"))
+        .output()
+        .expect("compile");
+    assert!(!output.status.success(), "the compile is refused");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
 
 fn check(main: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("tempdir");

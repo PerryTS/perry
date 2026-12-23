@@ -47,11 +47,14 @@ const I: u32 = 3;
 /// # quiet kind=elemvalue            verdict=quiet
 /// ```
 ///
+/// `bs` holds only Arrays: `bs.length` is a Number (`length_number_inputs`).
+///
 /// The HIR here has offset 0 at both sites, so they are keyed by 0.
 fn quiet_facts() -> ProgramFactsView {
     let mut elision = ElisionFacts::default();
     elision.quiet_reads.insert((0, "length".to_string()));
     elision.primitive_reads.insert((0, "length".to_string()));
+    elision.length_number_inputs.insert(BS);
     elision.quiet_elements.insert(0);
     elision.primitive_elements.insert(0);
     ProgramFactsView {
@@ -62,6 +65,14 @@ fn quiet_facts() -> ProgramFactsView {
 
 /// The IR of the module docs' program; `quiet`: with [`quiet_facts`].
 fn module_ir(quiet: bool) -> String {
+    module_ir_with(match quiet {
+        true => quiet_facts(),
+        false => ProgramFactsView::default(),
+    })
+}
+
+/// The IR of the module docs' program under `program_facts`.
+fn module_ir_with(program_facts: ProgramFactsView) -> String {
     let mut module = Module::new("bounded_array_index");
     module.init.push(Stmt::Expr(Expr::Call {
         byte_end: 0,
@@ -155,11 +166,7 @@ fn module_ir(quiet: bool) -> String {
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
         unloadable_image: false,
-        program_facts: if quiet {
-            quiet_facts()
-        } else {
-            ProgramFactsView::default()
-        },
+        program_facts,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -241,5 +248,44 @@ fn without_the_quiet_facts_no_header_block_is_emitted() {
     assert!(
         ir.contains("call double @perry_array_read_cold_shared("),
         "premise: `bs[i]` takes the generic read with its full fallback\n{ir}"
+    );
+}
+
+/// A quiet read of `bs.length` whose value may be an object: the `<` of the
+/// loop's test converts it at every step (ECMA-262 7.2.13), and its `valueOf`
+/// may change the length. The loop keeps no length, so `bs[i]` has no bound.
+#[test]
+fn a_bound_the_test_converts_is_not_kept() {
+    let mut elision = ElisionFacts::default();
+    elision.quiet_reads.insert((0, "length".to_string()));
+    elision.quiet_elements.insert(0);
+    elision.primitive_elements.insert(0);
+    let ir = module_ir_with(ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    });
+    assert!(
+        !ir.contains("\nbidx.header."),
+        "a bound that may be an object is converted by the loop's test\n{ir}"
+    );
+}
+
+/// A quiet, primitive `bs.length` that is no Number by the facts (an object
+/// with a data slot `length: "3"`): the loop compares a kept length as an
+/// `i32`, so it keeps none.
+#[test]
+fn a_length_that_may_be_no_number_is_not_kept() {
+    let mut elision = ElisionFacts::default();
+    elision.quiet_reads.insert((0, "length".to_string()));
+    elision.primitive_reads.insert((0, "length".to_string()));
+    elision.quiet_elements.insert(0);
+    elision.primitive_elements.insert(0);
+    let ir = module_ir_with(ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    });
+    assert!(
+        !ir.contains("\nbidx.header."),
+        "a length that may be a String is no `i32` bound\n{ir}"
     );
 }

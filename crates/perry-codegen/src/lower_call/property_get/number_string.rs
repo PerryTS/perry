@@ -125,20 +125,20 @@ pub(crate) fn try_lower_number_string_methods(
                 blk.call(I32, "js_encoding_tag_from_value", &[(DOUBLE, &arg_box)])
             };
             let blk = ctx.block();
-            let handle = blk.call(
-                I64,
+            let boxed = blk.call(
+                DOUBLE,
                 "js_value_to_string_with_encoding_or_radix",
                 &[(DOUBLE, &v), (I32, &enc_tag_i32), (DOUBLE, &arg_box)],
             );
-            let boxed = nanbox_string_result(blk, &handle);
             enc_group.release(ctx);
             return Ok(Some(boxed));
         }
     }
     // Number.prototype.toString(radix) — special case where the
     // single arg is the radix (2..36). Routes through
-    // js_jsvalue_to_string_radix so `(255).toString(16)` returns
-    // "ff" instead of "255".
+    // js_value_to_string_method_arg so `(255).toString(16)` returns
+    // "ff" instead of "255"; a receiver that is no number at runtime gets
+    // an ordinary method call there.
     if property == "toString"
         && args.len() == 1
         && !is_string_expr(ctx, object)
@@ -172,12 +172,11 @@ pub(crate) fn try_lower_number_string_methods(
                 lower_receiver_and_argument(ctx, object, &args[..1])?;
             let radix_v = radix_vals[0].clone();
             let blk = ctx.block();
-            let handle = blk.call(
-                I64,
-                "js_jsvalue_to_string_radix",
+            let boxed = blk.call(
+                DOUBLE,
+                "js_value_to_string_method_arg",
                 &[(DOUBLE, &v), (DOUBLE, &radix_v)],
             );
-            let boxed = nanbox_string_result(blk, &handle);
             radix_group.release(ctx);
             return Ok(Some(boxed));
         }

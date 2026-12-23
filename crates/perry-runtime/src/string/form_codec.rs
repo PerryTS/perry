@@ -34,9 +34,9 @@ pub(crate) fn url_decode(s: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                let hex = &s[i + 1..i + 3];
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    decoded.push(byte);
+                let digit = |at: usize| (bytes[at] as char).to_digit(16);
+                if let (Some(high), Some(low)) = (digit(i + 1), digit(i + 2)) {
+                    decoded.push((high << 4 | low) as u8);
                     i += 3;
                 } else {
                     decoded.push(bytes[i]);
@@ -51,4 +51,28 @@ pub(crate) fn url_decode(s: &str) -> String {
     }
 
     String::from_utf8_lossy(&decoded).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_decode;
+
+    /// A `%` that no two hex digits follow is text, whatever follows it.
+    #[test]
+    fn a_percent_sign_without_two_hex_digits_is_text() {
+        for (input, want) in [
+            ("100%日圓", "100%日圓"),
+            ("%4é", "%4é"),
+            ("%4\u{fffd}", "%4\u{fffd}"),
+            ("%é", "%é"),
+            ("%😀", "%😀"),
+            ("%", "%"),
+            ("%4", "%4"),
+            ("%zz", "%zz"),
+            ("%+1", "% 1"),
+            ("a+%E6%97%A5%41", "a 日A"),
+        ] {
+            assert_eq!(url_decode(input), want, "{input}");
+        }
+    }
 }

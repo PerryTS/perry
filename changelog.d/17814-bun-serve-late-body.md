@@ -1,0 +1,1 @@
+`Bun.serve` runs its `fetch` handler once the request body has arrived whole. A body that came after the headers, or was larger than one read of the socket, reached the handler as an empty one, so `text()`, `arrayBuffer()` and `formData()` lost it and `json()` threw. `maxRequestBodySize` (default 128 MiB) limits it: a larger body is answered with `413` and the connection closes.

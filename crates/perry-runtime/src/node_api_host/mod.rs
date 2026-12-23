@@ -665,6 +665,15 @@ pub(crate) fn prune_dead_weak_references(is_dead: &dyn Fn(usize) -> bool) {
             if reference.deleted || !reference.weak {
                 continue;
             }
+            // An array that grew is judged, and kept, at its current address:
+            // no owner is dead at a growth stub, yet a full frees the stub.
+            if reference.value_bits & crate::value::TAG_MASK == crate::value::POINTER_TAG
+                && weak_target_addr(reference.value_bits).is_some()
+                && !crate::weakref::growth_stub_judged_at_itself()
+            {
+                reference.value_bits = crate::value::POINTER_TAG
+                    | crate::value::resolve_value_forwarding(reference.value_bits) as u64;
+            }
             if weak_target_addr(reference.value_bits).is_some_and(is_dead) {
                 reference.value_bits = crate::value::TAG_UNDEFINED;
             }

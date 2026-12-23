@@ -448,3 +448,5 @@ fn nothing_dies_in_an_untraced_promotion() {
     assert_eq!(died(0, false), [false, false]);
     assert_eq!(died(died_sabotage::UNTRACED_COUNTS, false), [true, true]);
 }
+
+mod grown;

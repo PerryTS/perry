@@ -9,7 +9,8 @@ pub(super) unsafe fn format_array_buffer_value(
         let value = crate::value::js_nanbox_pointer(buf_ptr as i64);
         let bytes = crate::buffer::bytes::bytes(value, scope).unwrap_or(&[]);
         let len = bytes.len();
-        let display_len = len.min(50);
+        let max = super::inspect_settings().max_array_length;
+        let display_len = len.min(max.unwrap_or(50));
         let mut contents = String::new();
         for (i, b) in bytes[..display_len].iter().enumerate() {
             if i > 0 {
@@ -18,7 +19,9 @@ pub(super) unsafe fn format_array_buffer_value(
             contents.push_str(&format!("{:02x}", b));
         }
         if len > display_len {
-            contents.push_str(&format!(" ... {} more bytes", len - display_len));
+            let rest = len - display_len;
+            let bytes = if rest == 1 { "byte" } else { "bytes" };
+            contents.push_str(&format!(" ... {rest} more {bytes}"));
         }
         format!("{label} {{ [Uint8Contents]: <{contents}>, [byteLength]: {len} }}")
     })

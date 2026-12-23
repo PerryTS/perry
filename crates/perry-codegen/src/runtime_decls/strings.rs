@@ -780,6 +780,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("perry_wpfacts_check_call", PTR, &[DOUBLE, I64, I64]);
     module.declare_function("perry_wpfacts_check_call_miss", I32, &[PTR, I64]);
     module.declare_function("perry_wpfacts_check_miss", I32, &[DOUBLE, I64]);
+    module.declare_function("perry_wpfacts_is_class_object", I32, &[DOUBLE, I32]);
     if crate::verify_facts::dce_enabled() {
         module.declare_function("llvm.trap", crate::types::VOID, &[]);
     }
@@ -936,7 +937,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // `js_string_compare_value` is the relational (`<`/`>`) counterpart.
     module.declare_function("js_jsvalue_equals", I32, &[DOUBLE, DOUBLE]);
     module.declare_function("js_string_compare_value", I32, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_jsvalue_to_string_radix", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_value_to_string_method_arg", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_math_random", DOUBLE, &[]);
     // WebAssembly host runtime (issue #76). All take/return NaN-boxed
     // doubles (JSValues). Implementations live in
@@ -1974,7 +1975,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // is ambiguous, so pass both the pre-parsed encoding tag and the raw arg.
     module.declare_function(
         "js_value_to_string_with_encoding_or_radix",
-        I64,
+        DOUBLE,
         &[DOUBLE, I32, DOUBLE],
     );
     module.declare_function("js_fs_unlink_sync", I32, &[DOUBLE]);

@@ -70,9 +70,9 @@ fn s1_start_controller_is_declared() {
         !x.top
             && x.receivers.iter().any(|r| r.contains('C'))
             && x.receivers.iter().all(|r| r.contains('C')
-                || r.contains("Array.prototype")
-                || r.contains("DataView.prototype")
-                || r.contains("Buffer.prototype")),
+                || r.contains("TypedArray")
+                || r.contains("DataView")
+                || r.contains("Buffer")),
         "{:?}\n{}",
         x.receivers,
         pf.dump_text()

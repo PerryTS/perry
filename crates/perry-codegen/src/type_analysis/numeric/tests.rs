@@ -13,6 +13,8 @@ use perry_hir::{
 
 #[path = "scalar_own_read_tests.rs"]
 mod scalar_own_read_tests;
+#[path = "update_number_tests.rs"]
+mod update_number_tests;
 
 fn ir_opts() -> CompileOptions {
     CompileOptions {

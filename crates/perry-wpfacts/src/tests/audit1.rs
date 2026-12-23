@@ -417,15 +417,26 @@ fn audit1_u8_own_getter_define() {
 fn audit1_u8_own_create_props() {
     u8_relinked("const s: any = Object.create(null, { [k]: { value: C, enumerable: true } });\nObject.assign(B, s);");
 }
-/// U8-OWN KEEP: a key proven numeric ("2") is never `__proto__`; a Set `s[k] = C` makes no own
-/// key by definition and relinks `s`, not B (DEC 217(b)); a non-enumerable define is not copied.
+/// U8-OWN KEEP: a key proven numeric ("2") is never `__proto__`; a non-enumerable define is not
+/// copied.
+/// A Set `s[k] = C` under a key that may be `"__proto__"` relinks `s` (B.2.2.1.2) and makes no
+/// own `"__proto__"` there. The copy's Set of the keys `s` holds under that shape is one whose key
+/// may spell `"__proto__"` too (`Model::store_key_names_proto`): the model does not carry that
+/// no own key of `s` is it, so B may be relinked and `x` is not proven.
+#[test]
+fn audit1_u8_set_key_copy_may_relink() {
+    let (x, _) = u8_gap(
+        ARGV_KEY,
+        "const s: any = {};\ns[k] = C;\nObject.assign(B, s);",
+    );
+    assert!(!has(&x, "T0Mono"), "{x:?}");
+}
 #[test]
 fn audit1_u8_own_keep() {
     for (key, maker) in [
         ("String(g())", "const s: any = {};\nObject.defineProperty(s, k, { value: C, enumerable: true });\nObject.assign(B, s);"),
         ("String(g())", "Object.assign(B, JSON.parse(k));"),
         ("String(g())", "Object.assign(B, { ...{ [k]: C } });"),
-        (ARGV_KEY, "const s: any = {};\ns[k] = C;\nObject.assign(B, s);"),
         (ARGV_KEY, "const s: any = {};\nObject.defineProperty(s, k, { value: C, enumerable: false });\nObject.assign(B, s);"),
     ] {
         let (x, _) = u8_gap(key, maker);

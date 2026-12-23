@@ -1,0 +1,1 @@
+- `v instanceof Uint8Array` runs an `@@hasInstance` defined on `%TypedArray%` also when nothing has read that constructor before.

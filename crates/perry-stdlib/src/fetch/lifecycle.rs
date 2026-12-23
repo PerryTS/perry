@@ -452,12 +452,12 @@ mod ownership_tests {
         std::thread::spawn(|| unsafe {
             perry_runtime::gc::gc_init();
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let snapshot =
-                br#"{"url":"https://example.com/","method":"POST","headers":[],"body":[1,2,3]}"#;
-            let request = js_bun_http_request_from_json(js_string_from_bytes(
-                snapshot.as_ptr(),
-                snapshot.len() as u32,
-            ));
+            let snapshot = br#"{"url":"https://example.com/","method":"POST","headers":[]}"#;
+            let request = js_bun_http_request_from_json(
+                js_string_from_bytes(snapshot.as_ptr(), snapshot.len() as u32),
+                [1, 2, 3].as_ptr(),
+                3,
+            );
             let request_root = scope.root_nanbox_f64(request);
             let request_id = handle_id(request);
             let signal = js_request_get_signal(request);

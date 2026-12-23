@@ -239,6 +239,21 @@ pub fn map_cons(
         CallableValues { dst } => CallableValues { dst: n(dst) },
         StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
+        MemberOf {
+            src,
+            arr,
+            callee,
+            elems,
+            dst,
+            includes,
+        } => MemberOf {
+            src: n(src),
+            arr: n(arr),
+            callee: n(callee),
+            elems: n(elems),
+            dst: n(dst),
+            includes,
+        },
         NotInstance { ns, hook, dst } => NotInstance {
             ns,
             hook: n(hook),
@@ -335,7 +350,15 @@ pub fn map_cons(
             key,
             act: act_map(act, &mut n, &mut k),
         },
-        UnnamedSet { target, site } => UnnamedSet { target, site },
+        UnnamedSet {
+            target,
+            site,
+            index,
+        } => UnnamedSet {
+            target,
+            site,
+            index,
+        },
         PlainKey { origin, act } => PlainKey {
             origin,
             act: act_map(act, &mut n, &mut k),
@@ -981,6 +1004,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | StackOverride { .. }
             | NotObjectProto { .. }
             | NotInstance { .. }
+            | MemberOf { .. }
             | NotRegExp { .. }
             | ProtoObjects { .. }
             | NotNull { .. }

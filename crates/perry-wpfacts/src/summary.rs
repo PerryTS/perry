@@ -88,6 +88,9 @@ pub const MK_SUPER_DERIVED: u8 = 15;
 /// `NewPromiseCapability(C)` when a Promise static runs with a non-`%Promise%`
 /// constructor as `this` (`builtins::namespace_calls::statics`).
 pub const MK_PROMISE_CAP: u8 = 16;
+/// The adder call of a collection constructor run with another new target
+/// (`builtins::new_target_collection_adder`).
+pub const MK_NEW_TARGET_ADDER: u8 = 17;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
@@ -416,7 +419,8 @@ pub struct SumState {
     /// receiver a method made stands for the object its chain of method
     /// calls started from (`maker_key`), so results of results never form
     /// a chain. A site already on the maker chain folds onto the object
-    /// born there.
+    /// born there, and a maker below an object of its own template stands
+    /// for that object (`recursive_maker`).
     /// A per-site run's births are per (birth site, site) the same way
     /// (`Maker::Site`): each run of a closure maker has its own `new Map()`.
     /// The value chain (`Inst::vc`) is the third component: a run keyed
@@ -653,6 +657,7 @@ impl Model {
                 | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
                 | Cons::NotInstance { dst, .. }
+                | Cons::MemberOf { dst, .. }
                 | Cons::NotRegExp { dst }
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }

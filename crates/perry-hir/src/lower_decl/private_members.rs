@@ -208,7 +208,7 @@ fn lower_private_method_in_scope(
     // (→ a thrown TypeError under the iterator protocol). Prepend BEFORE the
     // destructuring prologue, matching the public-method ordering in
     // `lower_method`.
-    let default_stmts = build_default_param_stmts(&params);
+    let default_stmts = build_default_param_stmts(&params, &mut body);
     let default_prologue_len = default_stmts.len();
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;

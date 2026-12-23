@@ -1,0 +1,1 @@
+- fix(compile): a builtin namespace call whose arguments hold a function or class now reads the live member when the namespace is also held as a value: `const r = cond ? o : Math; r.max = f; Math.max(1, (() => 2)())` printed the builtin result with whole-program facts on.

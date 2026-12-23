@@ -177,7 +177,31 @@ pub(crate) fn local_is_number(ctx: &FnCtx<'_>, id: u32) -> bool {
         // R-U32-LANE: the binding's Number is `sitofp` of its i64 slot.
         || ctx.exact_lane_locals.contains_key(&id)
         || ctx.facts_number_locals.contains(&id)
+        // R-NUM-GLOBAL: a module binding in its own global slot.
+        || crate::codegen::facts_number_locals::global_is_number(ctx, id)
         || ctx.receiver_descriptors.local_is_number_in_scope(id)
+}
+
+/// A read of local `id` is a Number by proof: [`local_is_number`], a cell or an
+/// integer binding. The static-type arm of the two callers is not in it.
+///
+/// R-UPDATE-NUM: the value of `x++`, `x--`, `++x`, `--x` is then a Number too,
+/// at whichever side of the write it is taken. A postfix value is ToNumeric of
+/// the read (13.4.2.1, 13.4.3.1), and ToNumeric returns a Number unchanged
+/// (7.1.3): the value BEFORE the write, which this proof is about. A prefix
+/// value is that Number plus or minus 1 (13.4.4.1, 13.4.5.1), a Number
+/// whatever is known after the write; and the write stores just this value, so
+/// a proof that ranges over the binding's writes (every one here but the
+/// clone-scope set) holds on both sides, and a clone scope admits an updated
+/// local on its entry test alone because the update keeps it a Number. No
+/// scope begins or ends inside an expression.
+fn local_read_is_number_by_proof(ctx: &FnCtx<'_>, id: u32) -> bool {
+    local_is_number(ctx, id)
+        || crate::codegen::facts_number_locals::cell_is_number(ctx, id)
+        || crate::scope_env::int_cell::is_int_cell(ctx, id)
+        || ctx.integer_locals.contains(&id)
+        || ctx.unsigned_i32_locals.contains(&id)
+        || ctx.int_valued_i64_locals.contains_key(&id)
 }
 
 /// `f` (a module function) cannot complete normally with anything but a
@@ -272,8 +296,8 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::Uint8ArrayLength(_) | Expr::BufferLength(_) => true,
         // An element of a folded flat-const int table lowers to
         // `sitofp i32 -> double` (issue #50): a raw Number by representation.
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
-            if crate::expr::flat_const_index_get_target(ctx, object, index).is_some() =>
+        Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }
+            if crate::expr::flat_const_index_get_target(ctx, object).is_some() =>
         {
             true
         }
@@ -290,12 +314,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             true
         }
         Expr::LocalGet(id) => {
-            local_is_number(ctx, *id)
-                || crate::codegen::facts_number_locals::cell_is_number(ctx, *id)
-                || crate::scope_env::int_cell::is_int_cell(ctx, *id)
-                || ctx.integer_locals.contains(id)
-                || ctx.unsigned_i32_locals.contains(id)
-                || ctx.int_valued_i64_locals.contains_key(id)
+            local_read_is_number_by_proof(ctx, *id)
                 || matches!(
                     ctx.stable_local_type_proof(id),
                     Some(HirType::Number) | Some(HirType::Int32)
@@ -345,20 +364,19 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         }
         // `x++`/`x--`/`++x`/`--x` evaluates to `ToNumeric(x) ± 1`, a Number —
         // EXCEPT when `x` is a BigInt, where it stays a BigInt (`5n++` → `6n`).
-        // So this is NOT unconditionally numeric: mirror the `LocalGet` arm's
-        // type check, and additionally honor the integer-range collectors so an
-        // `Any`-typed loop counter proven to hold an i32 stays on the numeric
-        // fast path. An `Any` local NOT proven integer could hold a BigInt and
+        // So this is NOT unconditionally numeric: it is a Number where a read
+        // of `x` is one (`local_read_is_number_by_proof`), the `LocalGet` arm's
+        // own test. An `Any` local without a proof could hold a BigInt and
         // is excluded — otherwise `(bigintLocal++) & x` would take the
         // all-numeric operand path (which `toint32`s the BigInt to 0) instead
         // of throwing the spec-mandated TypeError, and `(bigintLocal++) * 2`
         // would silently produce NaN.
         Expr::Update { id, .. } => {
-            matches!(
-                ctx.stable_local_type_proof(id),
-                Some(HirType::Number) | Some(HirType::Int32)
-            ) || ctx.integer_locals.contains(id)
-                || ctx.unsigned_i32_locals.contains(id)
+            local_read_is_number_by_proof(ctx, *id)
+                || matches!(
+                    ctx.stable_local_type_proof(id),
+                    Some(HirType::Number) | Some(HirType::Int32)
+                )
         }
         Expr::DateNow => true,
         // Math.* builtins always evaluate to a real numeric double: every
@@ -1029,14 +1047,11 @@ pub(crate) fn is_provably_not_bigint(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // `x++` / `x--` / `++x` / `--x` PRESERVE the target's numeric kind
         // (`bigint++` stays BigInt, `number++` stays Number), so the update's
         // not-BigInt-ness IS the target local's — mirror the `LocalGet(id)` arm
-        // below. This MUST run before the `is_numeric_expr` shortcut, which
-        // treats every `Update` as numeric unconditionally and would otherwise
-        // misclassify a BigInt local's `x++` as non-BigInt (`is_bigint_expr`
-        // does not see through `Update`, so the guard above misses it too).
+        // below: a Number by proof, or a local no BigInt reaches. A static
+        // type alone does not answer (`is_bigint_expr` does not see through
+        // `Update`, so the guard above misses a BigInt local's `x++`).
         Expr::Update { id, .. } => {
-            return ctx.not_bigint_locals.contains(id)
-                || ctx.integer_locals.contains(id)
-                || ctx.unsigned_i32_locals.contains(id);
+            return ctx.not_bigint_locals.contains(id) || local_read_is_number_by_proof(ctx, *id);
         }
         _ => {}
     }

@@ -51,8 +51,9 @@
 //!    the only thing ever observed, and bounded straight-line chains keep the
 //!    true f64 intermediates exactly representable.
 //! 2. **Every observation** is in an integer-coercing context — the direct
-//!    operand of a bitwise binary/unary op, or the value stored into an
-//!    int-kind typed-array / `Uint8Array` / `Buffer` element. The sole narrow
+//!    operand of a bitwise binary/unary op, or the value of an element store
+//!    whose own value is discarded, into a receiver proven a typed array of a
+//!    wrapping integer kind. The sole narrow
 //!    exception is a guarded-array seed followed by a direct bitwise write in
 //!    the function's root body, when every subsequent write also produces an
 //!    exact i32. That dominating normalization licenses later bare reads.
@@ -60,6 +61,9 @@
 //!    where `undefined`-vs-integer is distinguishable (array index, additive
 //!    operand, `%`/`/`, comparison, call argument, `return`, `console.log`,
 //!    `String()`, `typeof`, property/field/plain-array store, `+` string, …).
+//!
+//! "Typed array" is proven in both rules, never declared: by the
+//! whole-program facts of the element site, or by construction (`Proofs`).
 //!
 //! Under (2) the local's runtime value is *always* fed through `ToInt32`
 //! (`ToInt32(undefined) == 0`), and the i32 slot is seeded with the same `0`
@@ -89,6 +93,7 @@ use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr, Param, Stmt, UnaryOp};
 
 use super::not_bigint_locals::NotBigIntFacts;
+use crate::expr::ta_element_read::element_offset_of;
 
 /// `PERRY_INT_VALUED_LOCALS` gate. Enabled by default; `=0`/`off`/`false`
 /// disables the analysis (returns an empty set), reverting the affected locals
@@ -127,29 +132,121 @@ fn receiver_is_int_kind_ta(object: &Expr, types: &HashMap<u32, HirType>) -> bool
     matches!(types.get(id), Some(HirType::Named(name)) if is_int_elem_typed_array_class(name))
 }
 
+/// What this analysis may rely on about a receiver. A declared type is not
+/// among it: `u: Int32Array` may be given an array of strings, an object with
+/// a setter or a `Float64Array`, whose element reads and stores have no int32
+/// image. The declaration selects a receiver; one of these proves it.
+struct Proofs<'a> {
+    /// Parameters a specialized entry admitted through the runtime's
+    /// numeric-array test ([`receiver_is_guarded_number_array`]).
+    guarded_number_arrays: &'a HashSet<u32>,
+    /// Bindings that hold one typed-array kind by construction
+    /// ([`constructed_kinds`]).
+    kinds: HashMap<u32, u8>,
+    /// The whole-program facts' kind of every receiver value of an element
+    /// site ([`super::ModuleDispatchFacts::ta_site_kinds`]).
+    sites: &'a std::collections::BTreeMap<u32, u8>,
+}
+
+impl Proofs<'_> {
+    /// The typed-array kind every receiver value of the element access
+    /// `object[..]` at `element_offset` is proven to have. (`null` and
+    /// `undefined` may remain: the access throws on them.)
+    fn kind(&self, object: &Expr, element_offset: u32) -> Option<u8> {
+        self.sites.get(&element_offset).copied().or_else(|| {
+            let Expr::LocalGet(id) = object else {
+                return None;
+            };
+            self.kinds.get(id).copied()
+        })
+    }
+
+    /// Is an element read there an int32 or `undefined`?
+    fn reads_int32(&self, object: &Expr, element_offset: u32) -> bool {
+        self.kind(object, element_offset)
+            .and_then(super::pointer_locals::typed_array_class_name_for_kind)
+            .is_some_and(is_int_elem_typed_array_class)
+    }
+
+    /// Does an element store there convert its value with ToInt8 .. ToUint32,
+    /// each of which is a function of ToInt32 of the value? ToUint8Clamp is
+    /// not one (2^32 - 1 clamps to 255, its int32 image -1 to 0), nor is a
+    /// float or BigInt conversion.
+    fn stores_to_int32(&self, object: &Expr, element_offset: u32) -> bool {
+        self.kind(object, element_offset)
+            .is_some_and(crate::expr::typed_element::wrapping_int_kind)
+    }
+}
+
+/// The bindings that hold a typed array of one kind whenever they hold an
+/// object, by construction: a specialized entry's `TaPtr` parameter the body
+/// never rebinds, a module binding whose only write is such a construction,
+/// and a local of this body whose every write constructs that kind.
+fn constructed_kinds(
+    stmts: &[Stmt],
+    binding_types: &HashMap<u32, HirType>,
+    spec_ta_params: &HashSet<u32>,
+    module_global_proven_types: &HashMap<u32, HirType>,
+    written_elsewhere: &HashSet<u32>,
+) -> HashMap<u32, u8> {
+    use crate::expr::typed_element::type_kind;
+    let mut writes: HashMap<u32, Vec<Option<&Expr>>> = HashMap::new();
+    let mut declared = HashSet::new();
+    super::not_bigint_locals::collect_writes(stmts, &mut writes, &mut declared);
+    let mut updated = HashSet::new();
+    super::scalar_method_dispatch::for_each_expr_in_stmts(stmts, &mut |e| {
+        if let Expr::Update { id, .. } = e {
+            updated.insert(*id);
+        }
+    });
+    let mut kinds: HashMap<u32, u8> = module_global_proven_types
+        .iter()
+        .filter_map(|(id, ty)| Some((*id, type_kind(ty)?)))
+        .collect();
+    // The entry's proof is the class its binding type was set to.
+    kinds.extend(
+        spec_ta_params
+            .iter()
+            .filter(|id| !writes.contains_key(id) && !updated.contains(id))
+            .filter_map(|id| Some((*id, type_kind(binding_types.get(id)?)?))),
+    );
+    for (id, writes) in &writes {
+        if !declared.contains(id) || written_elsewhere.contains(id) || updated.contains(id) {
+            continue;
+        }
+        let mut constructions = writes
+            .iter()
+            .filter(|w| !matches!(w, None | Some(Expr::Undefined)))
+            .map(|w| {
+                let class = w.and_then(|e| crate::codegen::module_global_runtime_type(e, false))?;
+                type_kind(&class)
+            });
+        if let Some(Some(kind)) = constructions.next() {
+            if constructions.all(|k| k == Some(kind)) {
+                kinds.insert(*id, kind);
+            }
+        }
+    }
+    kinds
+}
+
 /// A guarded `number[]` element read has the same property this analysis needs
 /// from an integer typed-array read: its value is either a Number or
 /// `undefined`, so its canonical i32 image is exactly `ToInt32(value)`.
 ///
 /// Unlike typed arrays, a TypeScript `number[]` annotation is not runtime
-/// evidence.  Only parameters in `guarded_number_array_params` reached a
+/// evidence.  Only parameters in `Proofs::guarded_number_arrays` reached a
 /// specialized entry through `js_param_type_guard`, which checks the array's
 /// numeric-element descriptor before the body runs.
-fn receiver_is_guarded_number_array(
-    object: &Expr,
-    guarded_number_array_params: &HashSet<u32>,
-) -> bool {
-    matches!(object, Expr::LocalGet(id) if guarded_number_array_params.contains(id))
+fn receiver_is_guarded_number_array(object: &Expr, proofs: &Proofs<'_>) -> bool {
+    matches!(object, Expr::LocalGet(id) if proofs.guarded_number_arrays.contains(id))
 }
 
-fn is_i32_image_seed_read(
-    e: &Expr,
-    types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
-) -> bool {
+fn is_i32_image_seed_read(e: &Expr, types: &HashMap<u32, HirType>, proofs: &Proofs<'_>) -> bool {
     matches!(e, Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }
-        if receiver_is_int_kind_ta(object, types)
-            || receiver_is_guarded_number_array(object, guarded_number_array_params))
+        if (receiver_is_int_kind_ta(object, types)
+            && proofs.reads_int32(object, element_offset_of(e)))
+            || receiver_is_guarded_number_array(object, proofs))
 }
 
 /// #7700: `u8[k]` is a BYTE read — hence integer-valued — only when `k` is a
@@ -164,10 +261,20 @@ fn uint8array_get_is_byte_read(index: &Expr, numeric_locals: &HashSet<u32>) -> b
 /// unconditional integer-local proof and admit them only through this
 /// analysis, whose observation walk proves that `undefined` and its i32 image
 /// `0` cannot be distinguished.
-fn is_byte_i32_image_seed_read(e: &Expr, numeric_locals: &HashSet<u32>) -> bool {
+///
+/// The two nodes are spelled from the receiver's declared type, so the
+/// receiver is proven here as any other.
+fn is_byte_i32_image_seed_read(
+    e: &Expr,
+    numeric_locals: &HashSet<u32>,
+    proofs: &Proofs<'_>,
+) -> bool {
     match e {
-        Expr::Uint8ArrayGet { index, .. } => uint8array_get_is_byte_read(index, numeric_locals),
-        Expr::BufferIndexGet { .. } => true,
+        Expr::Uint8ArrayGet { array, index, .. } => {
+            uint8array_get_is_byte_read(index, numeric_locals)
+                && proofs.reads_int32(array, element_offset_of(e))
+        }
+        Expr::BufferIndexGet { buffer, .. } => proofs.reads_int32(buffer, element_offset_of(e)),
         _ => false,
     }
 }
@@ -191,7 +298,7 @@ fn is_bitwise_binop(op: BinaryOp) -> bool {
 fn write_is_i32_producing_safe(
     e: &Expr,
     types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
+    proofs: &Proofs<'_>,
     numeric_locals: &HashSet<u32>,
 ) -> bool {
     match e {
@@ -205,13 +312,11 @@ fn write_is_i32_producing_safe(
         // Byte reads are integer in-bounds and `undefined` OOB. Rule (2)
         // makes the latter observationally equivalent to its i32 image `0`.
         // #7700: `Uint8ArrayGet` qualifies only with a numeric key.
-        Expr::Uint8ArrayGet { index, .. } => uint8array_get_is_byte_read(index, numeric_locals),
-        Expr::BufferIndexGet { .. } => true,
-        // Int-kind typed-array element read (possibly OOB → `undefined`).
-        Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } => {
-            receiver_is_int_kind_ta(object, types)
-                || receiver_is_guarded_number_array(object, guarded_number_array_params)
+        Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. } => {
+            is_byte_i32_image_seed_read(e, numeric_locals, proofs)
         }
+        // Int-kind typed-array element read (possibly OOB → `undefined`).
+        Expr::IndexGet { .. } | Expr::RegionOut { .. } => is_i32_image_seed_read(e, types, proofs),
         // Bitwise ops coerce both operands to int32 and yield int32 regardless
         // of operand shapes — no operand check needed.
         Expr::Binary { op, .. } => is_bitwise_binop(*op),
@@ -232,24 +337,17 @@ fn write_is_i32_producing_safe(
 fn write_is_i32_number_safe(
     e: &Expr,
     types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
+    proofs: &Proofs<'_>,
     numeric_locals: &HashSet<u32>,
     pool: &HashSet<u32>,
     not_bigint: &NotBigIntFacts,
 ) -> bool {
-    if !write_is_i32_producing_safe(e, types, guarded_number_array_params, numeric_locals) {
+    if !write_is_i32_producing_safe(e, types, proofs, numeric_locals) {
         return false;
     }
     let operand_is_number = |operand: &Expr| {
         matches!(operand, Expr::LocalGet(id) if pool.contains(id))
-            || write_is_i32_number_safe(
-                operand,
-                types,
-                guarded_number_array_params,
-                numeric_locals,
-                pool,
-                not_bigint,
-            )
+            || write_is_i32_number_safe(operand, types, proofs, numeric_locals, pool, not_bigint)
     };
     match e {
         Expr::Binary { left, right, .. } => {
@@ -720,8 +818,13 @@ pub fn collect_int_valued_ta_locals(
     params: &[Param],
     binding_types: &HashMap<u32, HirType>,
     extra_ta_lens: &HashMap<u32, i64>,
-    guarded_number_array_params: &HashSet<u32>,
+    guarded_number_arrays: &HashSet<u32>,
     numeric_store_keys: &std::collections::BTreeSet<u32>,
+    // What proves a typed-array receiver ([`Proofs`]).
+    spec_ta_params: &HashSet<u32>,
+    module_global_proven_types: &HashMap<u32, HirType>,
+    written_elsewhere: &HashSet<u32>,
+    ta_site_kinds: &std::collections::BTreeMap<u32, u8>,
     // #10418: which bitwise writes are Numbers rather than possible BigInts.
     not_bigint: &NotBigIntFacts,
 ) -> HashSet<u32> {
@@ -731,6 +834,17 @@ pub fn collect_int_valued_ta_locals(
     for p in params {
         types.entry(p.id).or_insert_with(|| p.ty.clone());
     }
+    let proofs = &Proofs {
+        guarded_number_arrays,
+        kinds: constructed_kinds(
+            stmts,
+            binding_types,
+            spec_ta_params,
+            module_global_proven_types,
+            written_elsewhere,
+        ),
+        sites: ta_site_kinds,
+    };
     // Constant typed-array lengths for the wrap-i32 in-bounds proof: in-body
     // literal-length const views plus caller-supplied lengths (spec-ABI
     // `TaPtr` params carry theirs from the call-site pre-pass).
@@ -745,13 +859,7 @@ pub fn collect_int_valued_ta_locals(
     }
 
     let mut facts = Facts::default();
-    collect_facts(
-        stmts,
-        &types,
-        guarded_number_array_params,
-        false,
-        &mut facts,
-    );
+    collect_facts(stmts, &types, proofs, false, &mut facts);
     // The ordinary integer-local proof cannot admit byte reads because their
     // value is `undefined` out of bounds. Seed them here instead, beside the
     // general int-typed-array reads, so coercing-only users retain the i32
@@ -761,7 +869,7 @@ pub fn collect_int_valued_ta_locals(
         .extend(facts.writes.iter().filter_map(|(id, writes)| {
             writes
                 .iter()
-                .any(|(write, _)| is_byte_i32_image_seed_read(write, &numeric_locals))
+                .any(|(write, _)| is_byte_i32_image_seed_read(write, &numeric_locals, proofs))
                 .then_some(*id)
         }));
     // Flow leg of the wrap-i32 additive extension: targets of additive-shaped
@@ -774,7 +882,7 @@ pub fn collect_int_valued_ta_locals(
     // `collect_loop_reseeded_locals` for why no dominance argument is needed.
     let loop_reseeded = {
         let mut out = HashSet::new();
-        collect_loop_reseeded_locals(stmts, &types, guarded_number_array_params, false, &mut out);
+        collect_loop_reseeded_locals(stmts, &types, proofs, false, &mut out);
         out
     };
 
@@ -801,23 +909,17 @@ pub fn collect_int_valued_ta_locals(
         let snapshot = pool.clone();
         pool.retain(|id| {
             facts.writes[id].iter().all(|(w, in_loop)| {
-                write_is_i32_number_safe(
-                    w,
-                    &types,
-                    guarded_number_array_params,
-                    &numeric_locals,
-                    &snapshot,
-                    not_bigint,
-                ) || ((!in_loop || loop_reseeded.contains(id))
-                    && !additive_invalid.contains(id)
-                    && additive_write_admissible(
-                        w,
-                        &types,
-                        &ta_lens,
-                        &snapshot,
-                        &numeric_locals,
-                        not_bigint,
-                    ))
+                write_is_i32_number_safe(w, &types, proofs, &numeric_locals, &snapshot, not_bigint)
+                    || ((!in_loop || loop_reseeded.contains(id))
+                        && !additive_invalid.contains(id)
+                        && additive_write_admissible(
+                            w,
+                            &types,
+                            &ta_lens,
+                            &snapshot,
+                            &numeric_locals,
+                            not_bigint,
+                        ))
             })
         });
         if pool.len() == before {
@@ -850,7 +952,7 @@ pub fn collect_int_valued_ta_locals(
                 // The seed may be undefined. Once a dominating bitwise
                 // write normalizes it, even an ordinary property sees the
                 // exact value. All subsequent writes must stay exact.
-                (receiver_is_guarded_number_array(object, guarded_number_array_params)
+                (receiver_is_guarded_number_array(object, proofs)
                     || receiver_is_int_kind_ta(object, &types))
                     && !writes[1..].is_empty()
                     && writes[1..].iter().all(|(write, _)| {
@@ -859,6 +961,7 @@ pub fn collect_int_valued_ta_locals(
             })
             .collect();
         let additive_ctx = AdditiveCtx {
+            proofs,
             numeric_store_keys,
             ta_lens: &ta_lens,
             pool: &candidates,
@@ -891,7 +994,7 @@ pub fn collect_int_valued_ta_locals(
                     write_is_i32_number_safe(
                         w,
                         &types,
-                        guarded_number_array_params,
+                        proofs,
                         &numeric_locals,
                         &snapshot,
                         not_bigint,
@@ -918,6 +1021,8 @@ pub fn collect_int_valued_ta_locals(
 
 /// Context for the additive-operand blessing in the observation walk.
 struct AdditiveCtx<'a> {
+    /// What proves a store's receiver.
+    proofs: &'a Proofs<'a>,
     numeric_store_keys: &'a std::collections::BTreeSet<u32>,
     ta_lens: &'a HashMap<u32, i64>,
     pool: &'a HashSet<u32>,
@@ -938,7 +1043,7 @@ struct AdditiveCtx<'a> {
 fn collect_facts<'a>(
     stmts: &'a [Stmt],
     types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
+    proofs: &Proofs<'_>,
     in_loop: bool,
     facts: &mut Facts<'a>,
 ) {
@@ -947,16 +1052,14 @@ fn collect_facts<'a>(
             Stmt::Let { id, init, .. } => {
                 facts.let_declared.insert(*id);
                 if let Some(e) = init {
-                    record_write(*id, e, types, guarded_number_array_params, in_loop, facts);
-                    collect_facts_expr(e, types, guarded_number_array_params, in_loop, facts);
+                    record_write(*id, e, types, proofs, in_loop, facts);
+                    collect_facts_expr(e, types, proofs, in_loop, facts);
                 }
             }
-            Stmt::Expr(e) | Stmt::Throw(e) => {
-                collect_facts_expr(e, types, guarded_number_array_params, in_loop, facts)
-            }
+            Stmt::Expr(e) | Stmt::Throw(e) => collect_facts_expr(e, types, proofs, in_loop, facts),
             Stmt::Return(opt, _) => {
                 if let Some(e) = opt {
-                    collect_facts_expr(e, types, guarded_number_array_params, in_loop, facts);
+                    collect_facts_expr(e, types, proofs, in_loop, facts);
                 }
             }
             Stmt::If {
@@ -964,31 +1067,19 @@ fn collect_facts<'a>(
                 then_branch,
                 else_branch,
             } => {
-                collect_facts_expr(
-                    condition,
-                    types,
-                    guarded_number_array_params,
-                    in_loop,
-                    facts,
-                );
-                collect_facts(
-                    then_branch,
-                    types,
-                    guarded_number_array_params,
-                    in_loop,
-                    facts,
-                );
+                collect_facts_expr(condition, types, proofs, in_loop, facts);
+                collect_facts(then_branch, types, proofs, in_loop, facts);
                 if let Some(eb) = else_branch {
-                    collect_facts(eb, types, guarded_number_array_params, in_loop, facts);
+                    collect_facts(eb, types, proofs, in_loop, facts);
                 }
             }
             Stmt::While { condition, body } => {
-                collect_facts_expr(condition, types, guarded_number_array_params, true, facts);
-                collect_facts(body, types, guarded_number_array_params, true, facts);
+                collect_facts_expr(condition, types, proofs, true, facts);
+                collect_facts(body, types, proofs, true, facts);
             }
             Stmt::DoWhile { body, condition } => {
-                collect_facts(body, types, guarded_number_array_params, true, facts);
-                collect_facts_expr(condition, types, guarded_number_array_params, true, facts);
+                collect_facts(body, types, proofs, true, facts);
+                collect_facts_expr(condition, types, proofs, true, facts);
             }
             Stmt::For {
                 init,
@@ -1000,24 +1091,24 @@ fn collect_facts<'a>(
                     collect_facts(
                         std::slice::from_ref(i.as_ref()),
                         types,
-                        guarded_number_array_params,
+                        proofs,
                         in_loop,
                         facts,
                     );
                 }
                 if let Some(c) = condition {
-                    collect_facts_expr(c, types, guarded_number_array_params, true, facts);
+                    collect_facts_expr(c, types, proofs, true, facts);
                 }
                 if let Some(u) = update {
-                    collect_facts_expr(u, types, guarded_number_array_params, true, facts);
+                    collect_facts_expr(u, types, proofs, true, facts);
                 }
-                collect_facts(body, types, guarded_number_array_params, true, facts);
+                collect_facts(body, types, proofs, true, facts);
             }
             Stmt::Labeled { body, .. } => {
                 collect_facts(
                     std::slice::from_ref(body.as_ref()),
                     types,
-                    guarded_number_array_params,
+                    proofs,
                     in_loop,
                     facts,
                 );
@@ -1028,12 +1119,12 @@ fn collect_facts<'a>(
                 finally,
                 ..
             } => {
-                collect_facts(body, types, guarded_number_array_params, in_loop, facts);
+                collect_facts(body, types, proofs, in_loop, facts);
                 if let Some(c) = catch {
-                    collect_facts(&c.body, types, guarded_number_array_params, in_loop, facts);
+                    collect_facts(&c.body, types, proofs, in_loop, facts);
                 }
                 if let Some(f) = finally {
-                    collect_facts(f, types, guarded_number_array_params, in_loop, facts);
+                    collect_facts(f, types, proofs, in_loop, facts);
                 }
             }
             Stmt::Switch {
@@ -1041,24 +1132,12 @@ fn collect_facts<'a>(
                 cases,
                 ..
             } => {
-                collect_facts_expr(
-                    discriminant,
-                    types,
-                    guarded_number_array_params,
-                    in_loop,
-                    facts,
-                );
+                collect_facts_expr(discriminant, types, proofs, in_loop, facts);
                 for case in cases {
                     if let Some(t) = &case.test {
-                        collect_facts_expr(t, types, guarded_number_array_params, in_loop, facts);
+                        collect_facts_expr(t, types, proofs, in_loop, facts);
                     }
-                    collect_facts(
-                        &case.body,
-                        types,
-                        guarded_number_array_params,
-                        in_loop,
-                        facts,
-                    );
+                    collect_facts(&case.body, types, proofs, in_loop, facts);
                 }
             }
             Stmt::Break
@@ -1101,7 +1180,7 @@ fn collect_facts<'a>(
 fn collect_loop_reseeded_locals<'a>(
     stmts: &'a [Stmt],
     types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
+    proofs: &Proofs<'_>,
     inside_loop: bool,
     out: &mut HashSet<u32>,
 ) {
@@ -1109,31 +1188,26 @@ fn collect_loop_reseeded_locals<'a>(
         // Only a TOP-LEVEL `x = <rhs>` in a loop body counts as a re-seed.
         if inside_loop {
             if let Stmt::Expr(Expr::LocalSet(id, rhs)) = stmt {
-                if write_is_i32_producing_safe(
-                    rhs,
-                    types,
-                    guarded_number_array_params,
-                    &HashSet::new(),
-                ) {
+                if write_is_i32_producing_safe(rhs, types, proofs, &HashSet::new()) {
                     out.insert(*id);
                 }
             }
         }
         match stmt {
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
-                collect_loop_reseeded_locals(body, types, guarded_number_array_params, true, out);
+                collect_loop_reseeded_locals(body, types, proofs, true, out);
             }
             Stmt::For { body, init, .. } => {
                 if let Some(init) = init.as_deref() {
                     collect_loop_reseeded_locals(
                         std::slice::from_ref(init),
                         types,
-                        guarded_number_array_params,
+                        proofs,
                         inside_loop,
                         out,
                     );
                 }
-                collect_loop_reseeded_locals(body, types, guarded_number_array_params, true, out);
+                collect_loop_reseeded_locals(body, types, proofs, true, out);
             }
             // Conditional and unwinding scaffolding: walk for NESTED loops, but
             // nothing directly inside them is an unconditional re-seed of the
@@ -1143,21 +1217,9 @@ fn collect_loop_reseeded_locals<'a>(
                 else_branch,
                 ..
             } => {
-                collect_loop_reseeded_locals(
-                    then_branch,
-                    types,
-                    guarded_number_array_params,
-                    false,
-                    out,
-                );
+                collect_loop_reseeded_locals(then_branch, types, proofs, false, out);
                 if let Some(eb) = else_branch {
-                    collect_loop_reseeded_locals(
-                        eb,
-                        types,
-                        guarded_number_array_params,
-                        false,
-                        out,
-                    );
+                    collect_loop_reseeded_locals(eb, types, proofs, false, out);
                 }
             }
             Stmt::Try {
@@ -1166,25 +1228,19 @@ fn collect_loop_reseeded_locals<'a>(
                 finally,
                 ..
             } => {
-                collect_loop_reseeded_locals(body, types, guarded_number_array_params, false, out);
+                collect_loop_reseeded_locals(body, types, proofs, false, out);
                 if let Some(c) = catch {
-                    collect_loop_reseeded_locals(
-                        &c.body,
-                        types,
-                        guarded_number_array_params,
-                        false,
-                        out,
-                    );
+                    collect_loop_reseeded_locals(&c.body, types, proofs, false, out);
                 }
                 if let Some(f) = finally {
-                    collect_loop_reseeded_locals(f, types, guarded_number_array_params, false, out);
+                    collect_loop_reseeded_locals(f, types, proofs, false, out);
                 }
             }
             Stmt::Labeled { body, .. } => {
                 collect_loop_reseeded_locals(
                     std::slice::from_ref(body),
                     types,
-                    guarded_number_array_params,
+                    proofs,
                     inside_loop,
                     out,
                 );
@@ -1198,12 +1254,12 @@ fn record_write<'a>(
     id: u32,
     rhs: &'a Expr,
     types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
+    proofs: &Proofs<'_>,
     in_loop: bool,
     facts: &mut Facts<'a>,
 ) {
     facts.writes.entry(id).or_default().push((rhs, in_loop));
-    if is_i32_image_seed_read(rhs, types, guarded_number_array_params) {
+    if is_i32_image_seed_read(rhs, types, proofs) {
         facts.seeded.insert(id);
     }
 }
@@ -1211,13 +1267,13 @@ fn record_write<'a>(
 fn collect_facts_expr<'a>(
     e: &'a Expr,
     types: &HashMap<u32, HirType>,
-    guarded_number_array_params: &HashSet<u32>,
+    proofs: &Proofs<'_>,
     in_loop: bool,
     facts: &mut Facts<'a>,
 ) {
     match e {
         Expr::LocalSet(id, rhs) => {
-            record_write(*id, rhs, types, guarded_number_array_params, in_loop, facts);
+            record_write(*id, rhs, types, proofs, in_loop, facts);
         }
         Expr::Update { id, .. } => {
             facts.update_targets.insert(*id);
@@ -1228,14 +1284,14 @@ fn collect_facts_expr<'a>(
             // Still descend to record nested `Update` targets on ENCLOSING
             // locals (defensive; those ids are already in `closure_refs`).
             perry_hir::walker::walk_expr_children(e, &mut |c| {
-                collect_facts_expr(c, types, guarded_number_array_params, in_loop, facts)
+                collect_facts_expr(c, types, proofs, in_loop, facts)
             });
             return;
         }
         _ => {}
     }
     perry_hir::walker::walk_expr_children(e, &mut |c| {
-        collect_facts_expr(c, types, guarded_number_array_params, in_loop, facts)
+        collect_facts_expr(c, types, proofs, in_loop, facts)
     });
 }
 
@@ -1403,7 +1459,7 @@ fn observe_stmts(
                 }
             }
             Stmt::Expr(e) => {
-                observe(e, false, cands, types, additive, exact_i32, disq);
+                observe_discarded(e, cands, types, additive, exact_i32, disq);
                 // Deliberately narrow dominance proof for indexed
                 // seeds.  A direct statement in the function's root body
                 // executes before every later statement.  Nested writes do
@@ -1471,7 +1527,7 @@ fn observe_stmts(
                     observe(c, false, cands, types, additive, exact_i32, disq);
                 }
                 if let Some(u) = update {
-                    observe(u, false, cands, types, additive, exact_i32, disq);
+                    observe_discarded(u, cands, types, additive, exact_i32, disq);
                 }
                 observe_stmts(body, cands, types, additive, exact_i32, disq, false);
             }
@@ -1561,87 +1617,22 @@ fn observe(
                 disq,
             );
         }
-        // An ordinary name passes the original value to a setter or data
-        // property. Only a numeric key on an integer view coerces it. The index
-        // is NOT a coercing position (`S[l]` with `l == undefined` differs from
-        // `S[0]`).
-        Expr::PutValueSet {
-            target,
-            key,
-            value,
-            receiver,
-            ..
-        } => {
-            observe(target, false, cands, types, additive, exact_i32, disq);
-            observe(key, false, cands, types, additive, exact_i32, disq);
-            observe(receiver, false, cands, types, additive, exact_i32, disq);
-            let store_coercing = (receiver_is_int_kind_ta(receiver, types)
-                || receiver_is_int_kind_ta(target, types))
-                && numeric_store(e, key, additive);
-            observe(
-                value,
-                store_coercing,
-                cands,
-                types,
-                additive,
-                exact_i32,
-                disq,
-            );
+        // `o[i] = v` as a value is `v` itself, not the element: `undefined`
+        // stays `undefined` there.
+        Expr::PutValueSet { .. }
+        | Expr::IndexSet { .. }
+        | Expr::Uint8ArraySet { .. }
+        | Expr::BufferIndexSet { .. } => {
+            observe_store(e, false, cands, types, additive, exact_i32, disq);
         }
-        Expr::IndexSet {
-            object,
-            index,
-            value,
-            ..
-        } => {
-            observe(object, false, cands, types, additive, exact_i32, disq);
-            observe(index, false, cands, types, additive, exact_i32, disq);
-            observe(
-                value,
-                receiver_is_int_kind_ta(object, types) && numeric_store(e, index, additive),
-                cands,
-                types,
-                additive,
-                exact_i32,
-                disq,
-            );
-        }
-        // Byte elements apply ToUint8, ordinary properties preserve undefined.
-        Expr::Uint8ArraySet {
-            array,
-            index,
-            value,
-            ..
-        } => {
-            observe(array, false, cands, types, additive, exact_i32, disq);
-            observe(index, false, cands, types, additive, exact_i32, disq);
-            observe(
-                value,
-                numeric_store(e, index, additive),
-                cands,
-                types,
-                additive,
-                exact_i32,
-                disq,
-            );
-        }
-        Expr::BufferIndexSet {
-            buffer,
-            index,
-            value,
-            ..
-        } => {
-            observe(buffer, false, cands, types, additive, exact_i32, disq);
-            observe(index, false, cands, types, additive, exact_i32, disq);
-            observe(
-                value,
-                numeric_store(e, index, additive),
-                cands,
-                types,
-                additive,
-                exact_i32,
-                disq,
-            );
+        // Every value but the last is discarded.
+        Expr::Sequence(items) => {
+            if let Some((last, rest)) = items.split_last() {
+                for item in rest {
+                    observe_discarded(item, cands, types, additive, exact_i32, disq);
+                }
+                observe(last, false, cands, types, additive, exact_i32, disq);
+            }
         }
         // Assignment rhs: a bare `LocalGet(cand)` here is a copy (not modeled),
         // so it is non-coercing. Nested bitwise sub-expressions re-establish
@@ -1674,6 +1665,98 @@ fn observe(
             });
         }
     }
+}
+
+/// Observation walk for an expression whose value nothing reads: a statement,
+/// a `for` update, all but the last of a comma list, as codegen's
+/// `FnCtx::discard_this_expr`. A store there observes its value through the
+/// element's conversion only.
+fn observe_discarded(
+    e: &Expr,
+    cands: &HashSet<u32>,
+    types: &HashMap<u32, HirType>,
+    additive: &AdditiveCtx<'_>,
+    exact_i32: &mut HashSet<u32>,
+    disq: &mut HashSet<u32>,
+) {
+    if matches!(
+        e,
+        Expr::PutValueSet { .. }
+            | Expr::IndexSet { .. }
+            | Expr::Uint8ArraySet { .. }
+            | Expr::BufferIndexSet { .. }
+    ) {
+        observe_store(e, true, cands, types, additive, exact_i32, disq);
+    } else {
+        observe(e, false, cands, types, additive, exact_i32, disq);
+    }
+}
+
+/// Observation walk for an element store. Its value is under ToInt32 when all
+/// of these hold: nothing reads the assignment's own value (`discarded`), the
+/// key is numeric (a named key passes the value to a setter or a data
+/// property), and the receiver is declared and proven a typed array of a
+/// wrapping integer kind ([`Proofs::stores_to_int32`]). The key itself is no
+/// ToInt32 position (`S[l]` with `l == undefined` differs from `S[0]`).
+fn observe_store(
+    e: &Expr,
+    discarded: bool,
+    cands: &HashSet<u32>,
+    types: &HashMap<u32, HirType>,
+    additive: &AdditiveCtx<'_>,
+    exact_i32: &mut HashSet<u32>,
+    disq: &mut HashSet<u32>,
+) {
+    // `declared`: the node's own spelling or the binding's declared type names
+    // an integer typed array.
+    let (object, key, value, offset, declared) = match e {
+        Expr::PutValueSet {
+            target,
+            key,
+            value,
+            receiver,
+            element_offset,
+            ..
+        } => {
+            observe(receiver, false, cands, types, additive, exact_i32, disq);
+            let same = matches!((target.as_ref(), receiver.as_ref()),
+                (Expr::LocalGet(t), Expr::LocalGet(r)) if t == r);
+            let declared = same && receiver_is_int_kind_ta(target, types);
+            (target, key, value, *element_offset, declared)
+        }
+        Expr::IndexSet {
+            object,
+            index,
+            value,
+            ..
+        } => (
+            object,
+            index,
+            value,
+            element_offset_of(e),
+            receiver_is_int_kind_ta(object, types),
+        ),
+        Expr::Uint8ArraySet {
+            array: object,
+            index,
+            value,
+            ..
+        }
+        | Expr::BufferIndexSet {
+            buffer: object,
+            index,
+            value,
+            ..
+        } => (object, index, value, element_offset_of(e), true),
+        _ => return,
+    };
+    observe(object, false, cands, types, additive, exact_i32, disq);
+    observe(key, false, cands, types, additive, exact_i32, disq);
+    let to_int32 = discarded
+        && declared
+        && numeric_store(e, key, additive)
+        && additive.proofs.stores_to_int32(object, offset);
+    observe(value, to_int32, cands, types, additive, exact_i32, disq);
 }
 
 /// Observation walk for an ADMISSIBLE additive write's RHS: candidate reads at

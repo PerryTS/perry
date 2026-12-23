@@ -1,0 +1,1 @@
+- A loop that reads a module-level typed array no longer sees every element as `undefined` when its bound or start is fractional or `-0`, or its index leaves the array. The loop's call-free copy used the array's length before it was loaded.

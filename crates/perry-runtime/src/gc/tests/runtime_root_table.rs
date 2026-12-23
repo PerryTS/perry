@@ -123,6 +123,7 @@ fn golden_registrations() -> Vec<Golden> {
     out.push(golden!(
         crate::builtins::scan_console_log_singleton_roots_mut
     ));
+    out.push(golden!(crate::builtins::scan_inspect_runs_mut));
     out.push(Golden::Hook);
     out.push(golden!(
         crate::weakref::scan_pending_finalization_jobs_roots_mut

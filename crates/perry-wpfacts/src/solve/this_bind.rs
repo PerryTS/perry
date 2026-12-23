@@ -13,7 +13,7 @@ impl Model {
     /// function) through the call's relay node (`CallArgs`). A builtin
     /// namespace value runs per (call, receiver) as before (`BuiltinCallee`).
     /// The result is the same as one `CallThis` per (callee, call, origin).
-    pub(super) fn bind_via(&mut self, callee: NodeId, call: CallId, origin: Tok) {
+    pub(crate) fn bind_via(&mut self, callee: NodeId, call: CallId, origin: Tok) {
         let pc = self.prov_call;
         if self.prov.is_some() {
             self.prov_call = call + 1;

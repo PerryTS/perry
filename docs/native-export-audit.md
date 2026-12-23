@@ -3,16 +3,28 @@
 `scripts/native_export_collisions.py` inventories unmangled function/static
 exports in `perry-runtime`, `perry-stdlib`, `perry-ffi` and every remaining
 `perry-ext-*` crate. It scans production source across features and targets,
-including name-argument export macros and `export_name` aliases. It removes
-items whose cfg requires `test`, follows conventional test-module declarations,
-and ignores comments, string contents and imported extern declarations.
+including `export_name` aliases. It removes items whose cfg requires `test`,
+follows test-module declarations (`#[path]` included), and ignores comments,
+string contents and imported extern declarations.
+
+Every `macro_rules!` invocation that can declare an export is expanded with the
+arms of its definition: repetitions, nested and recursive macros, macros another
+crate shares through `#[macro_export]`, and names built with `concat!`,
+`stringify!` and `env!("CARGO_PKG_NAME")`. A macro can export when its body has
+an export attribute or names a macro that can, and an invocation is expanded
+when the macro or one of its arguments can export. A `use ... as` name stands for
+the macro it renames, in any crate. An invocation that matches no arm, a fragment
+kind or an export attribute the script does not know, a macro whose expansion
+defines or renames an export macro, and an export macro's name passed to a macro
+whose definition the script cannot find all fail the gate. The last rule skips
+`INERT`, the external macros that never invoke an argument by its name.
 
 This is a source inventory, not a claim that all feature combinations link
 these providers together. It excludes UI platform crates and detects collisions
-across crates; it does not resolve cfg combinations or macro names assembled
-with procedural macros/token concatenation. Unsupported name-argument export
-macro shapes fail explicitly. Built archives remain the authority for the
-symbols of one actual configuration.
+across crates; it does not resolve cfg combinations, and does not see symbols
+from procedural macros, assembly, or files a build script generates (the
+`js_native_export_*` and `js_native_value_*` entries of `perry-runtime`). Built
+archives remain the authority for the symbols of one actual configuration.
 
 ## Provider decisions at main 9e29f59d43
 
@@ -22,11 +34,11 @@ retired npm bindings. There were eight stale net exports in the orphaned
 in-tree code referenced it. This change deletes that file and its obsolete
 comment. The compiled provider is `perry-ext-net`.
 
-The remaining 215 potential cross-crate collisions have live feature-gated
-providers. Keep those providers until their routes can be consolidated with
-behavioral coverage; deleting one in an export audit would break supported
-bundled builds. The inventory records every exact symbol and source path in
-`scripts/native_export_collisions.json`:
+At that commit, 215 potential cross-crate collisions had live feature-gated
+providers; `--inventory` prints the current ones. Keep those providers until
+their routes can be consolidated with behavioral coverage; deleting one in an
+export audit would break supported bundled builds. The inventory records every
+exact symbol and source path in `scripts/native_export_collisions.json`:
 
 | Providers | Symbols | Decision |
 |---|---:|---|

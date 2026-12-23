@@ -11,6 +11,7 @@ mod bool_value;
 mod compare;
 mod define_keys;
 mod export;
+mod heritage;
 pub(crate) use export::UNDESCRIBED;
 mod exports_key;
 mod for_in;
@@ -184,7 +185,6 @@ pub struct Gen<'a> {
     pub(crate) mods: Vec<ModInfo>,
     pub path_index: FxHashMap<String, u32>,
     pub exports: FxHashMap<(u32, Atom), NodeId>,
-    pub export_resolving: crate::pts::FxHashSet<(u32, Atom)>,
     /// U8: the key value each `js_object_literal_to_property_key` result
     /// converts (7.1.19 ToPropertyKey: a String key is itself), for the
     /// literal's computed own key (`Cons::OwnComputedKey`).
@@ -429,9 +429,10 @@ pub struct Gen<'a> {
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
-    /// R-NEW-CLASS: `(module, byte offset, callee node)` of each `new f(..)`
-    /// whose callee is a value (`Expr::NewDynamic`;
-    /// `bindings::ModuleBindings::new_classes`).
+    /// `(module, byte offset, callee node)` of each `new f(..)` whose callee
+    /// is a value (`bindings::ModuleBindings::constructed`). R-NEW-CLASS
+    /// (`new_classes`) takes the `Expr::NewDynamic` sites, whose offset is
+    /// not 0.
     pub(crate) new_callees_at: Vec<(u32, u32, NodeId)>,
     /// Rule R-OWNER-CV (`gen/owner_cv.rs`), per module, computed on first use.
     pub(crate) owner_facts: FxHashMap<u32, owner_cv::OwnerFacts>,
@@ -507,13 +508,15 @@ pub struct Gen<'a> {
     /// to that ancestor defines `m`): that ancestor's constructor leaks
     /// `this` for them (`Gen::settle_rule_m`).
     pub m_override_leaks: crate::pts::FxHashSet<TmplId>,
-    pub fn_inst_of: FxHashMap<FnIdx, TmplId>,
     pub field_init_fn: FxHashMap<TmplId, FnIdx>,
     pub static_init_fn: FxHashMap<TmplId, FnIdx>,
     pub prim_const: [NodeId; 9],
     /// One node per integer literal value, holding that Number with its
     /// point interval (`Gen::num_literal`); shared like `prim_const`.
     pub num_lits: FxHashMap<i64, NodeId>,
+    /// The `ClassExprFresh` node (its address) that evaluates each class
+    /// template: rule ONCE holds for a template with one such node only.
+    pub(crate) class_eval_site: FxHashMap<TmplId, usize>,
     pub(crate) shared_closures: shared_closures::SharedClosures<'a>,
     pub walked: crate::pts::FxHashSet<FnIdx>,
     /// DECISIONS 225: the bodies not walked yet because they are not
@@ -530,6 +533,15 @@ pub struct Gen<'a> {
     /// sources (module path → source → module path). A re-export declares
     /// no import of its source, so the module's imports cannot resolve it.
     pub export_sources: crate::ExportSources,
+    /// Sabotage `defaultns`: an `import x from` a module without `default`
+    /// binds the empty export node.
+    pub(crate) default_ns_sabotage: bool,
+    /// Negative control `importparentwritten`: an assigned class declaration
+    /// counts as never assigned (R-IMPORT-PARENT, `gen/heritage.rs`).
+    pub import_parent_written_sabotage: bool,
+    /// Negative control `importparentstar`: the first `export *` source that
+    /// names a class wins, whatever the other sources export under the name.
+    pub import_parent_star_sabotage: bool,
     /// The negative control (`PERRY_FACTS_SABOTAGE=dynimport`): `import()`
     /// sites skip their module mapping (DECISIONS 226).
     pub dynimport_sabotage: bool,
@@ -550,6 +562,9 @@ pub struct Gen<'a> {
     /// Negative control `uirow`: a perry/ui callback is called with no
     /// arguments (R-UI-ROW).
     pub ui_row_sabotage: bool,
+    /// Negative control `stepreason`: a step's value parameter node does
+    /// not take the error carrier (`StepSplits`).
+    pub step_reason_sabotage: bool,
     /// Negative control `uistack`: a stack's children that are no array
     /// literal are not walked (`ArgKind::Widgets`).
     pub ui_stack_sabotage: bool,
@@ -583,6 +598,15 @@ pub struct Gen<'a> {
     /// Rule ALIAS-GUARD: the `(v, x)` pairs of `let v = x` right before
     /// the early-exit guard being narrowed (`narrow::guard_aliases`).
     pub(crate) guard_aliases: Vec<(u32, u32)>,
+    /// Rule R-DIFF-CLIP: the `(v, d, x)` of `let v = d - x` in the same
+    /// run (`narrow::guard_aliases`' second list).
+    /// The fourth member are the webs (rule WEB) of the let's reads of `d`
+    /// and `x`: the test need not read them, and nothing writes them in
+    /// between, so a read of either at the test would be of that web.
+    pub(crate) guard_diffs: Vec<(u32, narrow::Bound, u32, Vec<(u32, Option<u32>)>)>,
+    /// The negative control of rule R-DIFF-CLIP in force
+    /// (`PERRY_FACTS_SABOTAGE=diffclip-<kind>`).
+    pub diff_clip_sabotage: narrow::DiffSab,
     /// Rule EXIT-ARM (`Gen::exit_arm_begin`): while the early-exit guard
     /// after an `if` is narrowed, the locals the arm that completes may
     /// write, each with the collector of the writes the `if` made.
@@ -671,6 +695,8 @@ pub struct Gen<'a> {
     pub leaving_write_sabotage: bool,
     /// `PERRY_FACTS_SABOTAGE=narrowelse`: exclusive arms (`narrow_arms_join`) keep only the last arm's writes.
     pub narrow_else_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=loopstep`: a `for` update's write of a narrowed local leaves the narrowing to the update's later reads (rule LOOP-STEP).
+    pub loop_step_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
@@ -679,6 +705,10 @@ pub struct Gen<'a> {
     /// predicate call narrows a local its own argument list wrote (rule
     /// ARG-WRITE, `narrow::holds_past_args`).
     pub arg_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=boundweb`): a read of
+    /// a split local takes a guard of another web (`Gen::narrowed_read`,
+    /// `Gen::web_read`, `Gen::in_bounds_holds`).
+    pub bound_web_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=aliaswrite`): rule
     /// ALIAS-GUARD carries a fact over from a copy other code can write
     /// (`narrow::guard_aliases`).
@@ -780,7 +810,7 @@ pub struct Gen<'a> {
     /// `ForInKeys` it holds; or (E1) the for-of source local (and its
     /// `__forof_lit_arr_` copy) holding `Object.keys(o)` /
     /// `Object.getOwnPropertyNames(o)` of local `o`, with the key list.
-    pub(crate) for_in_keys_of: FxHashMap<(u32, u32), (u32, crate::model::KeyList)>,
+    pub(crate) for_in_keys_of: FxHashMap<(u32, u32), for_in::KeysOf>,
     /// A keys local made by a namespace pair (`namespace_pair`): the node of
     /// its generic arm's result (what a replaced member returns).
     pub(crate) keys_generic: FxHashMap<(u32, u32), NodeId>,
@@ -830,20 +860,28 @@ pub struct Gen<'a> {
 /// body with a normal completion (`__step_is_error` false: the awaited value,
 /// 27.7.5.3 Await step 3, `gen.next(v)`) or with a throw completion (true: the
 /// awaited promise's reason, step 5, `gen.throw(e)`). One parameter carries
-/// both at run time; the solve keeps them apart: the value carrier is the
-/// parameter, the error carrier is one node per step, read wherever
-/// `__step_value` is read under `if (__step_is_error)` and written by every
-/// resume with `true` (`AsyncStepChain`'s reason, `__step_self(e, true)`).
+/// both at run time, so the parameter's node holds both; what a read of it
+/// sees the solve keeps apart. The error carrier is one node per step, read
+/// wherever `__step_value` is read under `if (__step_is_error)` and written
+/// by every resume with `true` (`AsyncStepChain`'s reason,
+/// `__step_self(e, true)`). The value carrier is one node per step, read in
+/// the `else` arm of that `if`: what the calls pass (the first call's
+/// `undefined`, a fulfilled value) and what the step itself assigns (the
+/// admitted value of a resume in place). A read under neither arm sees the
+/// parameter's node.
 #[derive(Default)]
 pub(crate) struct StepSplits {
     /// (module, `__step_value`) -> the step's error carrier.
     pub(crate) by_value: FxHashMap<(u32, u32), NodeId>,
+    /// (module, `__step_value`) -> the step's value carrier.
+    pub(crate) value: FxHashMap<(u32, u32), NodeId>,
     /// (module, `__step_is_error`) -> its `__step_value`.
     pub(crate) by_flag: FxHashMap<(u32, u32), u32>,
     /// (module, `__step_self`) -> the step's error carrier.
     pub(crate) by_self: FxHashMap<(u32, u32), NodeId>,
-    /// The error arms being walked, innermost last: (module, `__step_value`).
-    pub(crate) arms: Vec<(u32, u32)>,
+    /// The arms of `if (__step_is_error)` being walked, innermost last:
+    /// (module, `__step_value`, whether it is the error arm).
+    pub(crate) arms: Vec<(u32, u32, bool)>,
 }
 
 /// Per-function walking context.
@@ -924,6 +962,7 @@ impl<'a> Gen<'a> {
         }
     }
 
+    #[cfg(test)]
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
         Self::new_observed(modules, relations, explain, false, false)
     }
@@ -1059,7 +1098,6 @@ impl<'a> Gen<'a> {
             mods: Vec::new(),
             path_index,
             exports: FxHashMap::default(),
-            export_resolving: Default::default(),
             prop_key_of: FxHashMap::default(),
             thrown,
             step: StepSplits::default(),
@@ -1177,15 +1215,17 @@ impl<'a> Gen<'a> {
             class_contracts: Vec::new(),
             fn_store_top: Default::default(),
             unit_in: None,
+            import_parent_written_sabotage: false,
+            import_parent_star_sabotage: false,
             view: None,
             stand_ins: FxHashMap::default(),
             ctor_phase: FxHashMap::default(),
             m_override_leaks: crate::pts::FxHashSet::default(),
-            fn_inst_of: FxHashMap::default(),
             field_init_fn: FxHashMap::default(),
             static_init_fn: FxHashMap::default(),
             prim_const,
             num_lits: FxHashMap::default(),
+            class_eval_site: FxHashMap::default(),
             walked: Default::default(),
             pending_walk: Default::default(),
             unwalked: Vec::new(),
@@ -1193,6 +1233,7 @@ impl<'a> Gen<'a> {
             shared_closures: Default::default(),
             class_envs: FxHashMap::default(),
             export_sources: Default::default(),
+            default_ns_sabotage: false,
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             native_export_sabotage: false,
@@ -1200,6 +1241,7 @@ impl<'a> Gen<'a> {
             ext_result_sabotage: false,
             ext_bytes_sabotage: false,
             ui_row_sabotage: false,
+            step_reason_sabotage: false,
             ui_stack_sabotage: false,
             ui_shape_sabotage: false,
             extern_births: Default::default(),
@@ -1211,6 +1253,8 @@ impl<'a> Gen<'a> {
             guard_ranges: true,
             guard_presence: true,
             guard_aliases: Vec::new(),
+            guard_diffs: Vec::new(),
+            diff_clip_sabotage: narrow::DiffSab::Off,
             exit_arm_written: Vec::new(),
             exit_arm_cells: None,
             exit_narrow_sabotage: false,
@@ -1234,8 +1278,10 @@ impl<'a> Gen<'a> {
             compound_get: None,
             leaving_write_sabotage: false,
             narrow_else_sabotage: false,
+            loop_step_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
+            bound_web_sabotage: false,
             alias_write_sabotage: false,
             jumps: 0,
             total_switch: None,
@@ -1428,6 +1474,18 @@ impl<'a> Gen<'a> {
                             }
                             let a = self.m.atom(imported);
                             (local.clone(), self.export_node(t, a))
+                        }
+                        // No `default` export: the namespace, as the
+                        // compiler binds it (`require` of an ES module).
+                        (ImportSpecifier::Default { local }, Some(t))
+                            if self.default_binds_namespace(t) =>
+                        {
+                            let tok = self.mods[t as usize].ns_tok;
+                            let n = self
+                                .m
+                                .node_named("ns-import", || format!("ns-import({local})"));
+                            self.m.add_tok(n, tok);
+                            (local.clone(), n)
                         }
                         (ImportSpecifier::Default { local }, Some(t)) => {
                             let a = self.m.atom("default");
@@ -2585,16 +2643,20 @@ impl<'a> Gen<'a> {
         self.m.atom(field_name)
     }
 
-    /// A class name visible in module `mi`: its own classes, then imported
-    /// bindings that hold exactly one class value.
+    /// A class name visible in module `mi`: its own classes, then an import
+    /// binding that resolves to one class declaration nothing assigns (rule
+    /// R-IMPORT-PARENT, `gen/heritage.rs`).
     pub(crate) fn resolve_class_name(&mut self, mi: u32, name: &str) -> Option<TmplId> {
         if let Some(&tm) = self.mods[mi as usize].classes.get(name) {
             return Some(tm);
         }
-        let imp = self.import_value(mi, name)?;
-        // Import bindings are filled during solving; peek through the
-        // export chain statically: an export of a class name.
-        self.static_class_of_node(imp)
+        if self.m.unit_mode || self.unit_in.is_some() {
+            // A unit sees another unit's export as its contract stand-in:
+            // the class is the one token that binding holds.
+            let imp = self.import_value(mi, name)?;
+            return self.static_class_of_node(imp);
+        }
+        self.binding_class(mi, name)
     }
 
     fn static_class_of_node(&self, n: NodeId) -> Option<TmplId> {

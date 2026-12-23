@@ -29,6 +29,11 @@ fn lane_ir(kind: u8, value: Box<Expr>) -> String {
 
 /// [`lane_ir`] with the store's key.
 fn lane_ir_key(kind: u8, value: Box<Expr>, key: Expr) -> String {
+    lane_ir_for(None, kind, value, key)
+}
+
+/// [`lane_ir_key`] for `target` (`None`: the host).
+fn lane_ir_for(target: Option<&str>, kind: u8, value: Box<Expr>, key: Expr) -> String {
     let mut m = Module::new("typed_element_store_lane.js");
     let set = |value: Box<Expr>| Expr::IndexSet {
         object: Box::new(Expr::LocalGet(1)),
@@ -68,6 +73,7 @@ fn lane_ir_key(kind: u8, value: Box<Expr>, key: Expr) -> String {
         },
     );
     let mut opts = super::super::class_field_barrier_tests::ir_opts();
+    opts.target = target.map(str::to_string);
     opts.program_facts = crate::codegen::ProgramFactsView {
         elision: std::sync::Arc::new(facts),
         ..Default::default()
@@ -82,12 +88,14 @@ fn number_store(f: &str) -> bool {
     // ToInt32 (`toint32_wrap`) inside the store block. A chain's own ToInt32
     // (`v | 0`) is lowered before the store.
     // The integer kinds' admitted Number converts in the store block itself
-    // (`fptosi double`); a lane store there only narrows its i32.
+    // (`fptosi double`, or `fjcvtzs`, which is ToInt32 in one instruction, on
+    // arm64 macOS); a lane store there only narrows its i32.
     // R-EXACT-SUM: a Number that is an exact i64 sum converts there by its
     // low bits (`trunc i64`); the assignment's value is `sitofp` of the i64.
     f.split("\ntael.set.store").skip(1).any(|b| {
         b.split("\n\n").next().is_some_and(|blk| {
             blk.contains("fptosi double")
+                || blk.contains("@llvm.aarch64.fjcvtzs(double")
                 || blk
                     .lines()
                     .any(|l| l.contains("trunc i64") && l.ends_with("to i32"))
@@ -217,10 +225,14 @@ fn uint8_clamped_takes_the_lane_only_below_2_pow_31() {
 
 #[test]
 fn a_value_that_is_no_int_chain_keeps_the_number_store() {
-    let ir = lane_ir(1, bin(BinaryOp::Mul, v(), Box::new(Expr::Number(0.5))));
-    assert!(number_store(body(&ir, "put")));
-    let ir = lane_ir(1, v());
-    assert!(number_store(body(&ir, "put")));
+    for target in crate::testing::NATIVE_TARGETS {
+        let half = bin(BinaryOp::Mul, v(), Box::new(Expr::Number(0.5)));
+        for value in [half, v()] {
+            let ir = lane_ir_for(Some(target), 1, value, Expr::Integer(3));
+            let put = body(&ir, "put");
+            assert!(number_store(put), "{target}:\n{put}");
+        }
+    }
 }
 
 #[test]

@@ -56,13 +56,13 @@ pub(in crate::object) unsafe fn has_own_property_call(target: f64, args: &[f64])
     Some(crate::object::object_ops::has_own::object_prototype_has_own_property(this, key))
 }
 
-/// `Function.prototype.call` as a value: takes its arguments in place
-/// (`FN_REST_NATIVE_ARGS`, no rest array) and runs the one `call` body
-/// (`run_function_intrinsic`) the method form runs, so both see the same
-/// class-constructor TypeError, static bound-method receiver and native
-/// construction aliases.
-// Codegen names this body by its symbol to dispatch `f.call(..)` on the
-// value found (`emit_call_lane`).
+/// `Function.prototype.call` as a value (`call.call(f, t)`,
+/// `Reflect.apply(f.call, ..)`, `const c = f.call; c(..)`): takes its
+/// arguments in place (`FN_REST_NATIVE_ARGS`, no rest array) and runs the
+/// one `call` body every `.call` site runs
+/// ([`crate::object::builtin_method::function_call`]), so both forms see
+/// the same receiver entry, TypeError text and Proxy `apply` trap.
+// Codegen compares a site's member value with this body's address.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_function_prototype_call_body(
     _closure: *const crate::closure::ClosureHeader,
@@ -70,37 +70,28 @@ pub(crate) unsafe extern "C" fn js_function_prototype_call_body(
     args: *const f64,
     len: usize,
 ) -> f64 {
-    let target = f64::from_bits(this.bits());
-    let args_ptr = if len == 0 { std::ptr::null() } else { args };
-    // This body IS `Function.prototype.call`: a call site that read this
-    // value calls it, so a closure target is entered here, whatever found it.
-    // The plain call first, as the method form runs it.
+    crate::object::builtin_method::function_call(
+        f64::from_bits(this.bits()),
+        native_args(args, len),
+    )
+}
+
+/// [`js_function_prototype_call_body`]'s receivers the `call` body does not
+/// enter itself (a native function handle, a class reference): the
+/// intrinsic tower, then the explicit-`this` call.
+pub(crate) unsafe fn function_call_unmodelled(target: f64, all: &[f64]) -> f64 {
+    let (args_ptr, len) = if all.is_empty() {
+        (std::ptr::null(), 0)
+    } else {
+        (all.as_ptr(), all.len())
+    };
     if let Some(result) =
         crate::object::native_call_method::run_function_intrinsic(target, "call", args_ptr, len)
     {
         return result;
     }
-    let tb = target.to_bits();
-    if tb & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
-        && crate::closure::is_closure_ptr((tb & crate::value::POINTER_MASK) as usize)
-    {
-        let all = native_args(args, len);
-        if let Some(value) = has_own_property_call(target, all) {
-            return value;
-        }
-        if let Some(value) = crate::object::native_call_method::compiled_target_call(
-            false,
-            target,
-            all.as_ptr(),
-            all.len(),
-        ) {
-            return value;
-        }
-    }
-    // A callable the intrinsic does not model (a native function handle).
-    let args = native_args(args, len);
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let (this_arg, rest) = match args.split_first() {
+    let (this_arg, rest) = match all.split_first() {
         Some((first, rest)) => (*first, rest),
         None => (undef, &[][..]),
     };
@@ -681,32 +672,41 @@ pub(crate) extern "C" fn function_prototype_apply_thunk(
     this_arg: f64,
     args_array: f64,
 ) -> f64 {
+    // The one `apply` body every `.apply` site runs.
     unsafe {
-        let target = f64::from_bits(this.bits());
-        // The one `apply` body the method form runs.
-        let pair = [this_arg, args_array];
-        if let Some(result) = crate::object::native_call_method::run_function_intrinsic(
-            target,
-            "apply",
-            pair.as_ptr(),
-            pair.len(),
-        ) {
-            return result;
-        }
-        // A callable the intrinsic does not model (a native function handle).
-        // Building the list can run user code, so the callee and receiver are
-        // held across it.
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let target_h = scope.root_nanbox_f64(target);
-        let this_h = scope.root_nanbox_f64(this_arg);
-        let args = function_apply_args(args_array);
-        crate::closure::call_with_explicit_this(
-            target_h.get_nanbox_f64(),
-            this_h.get_nanbox_f64(),
-            &args,
-            crate::closure::ReceiverBinding::Coerce,
+        crate::object::builtin_method::function_apply(
+            f64::from_bits(this.bits()),
+            this_arg,
+            args_array,
         )
     }
+}
+
+/// [`function_prototype_apply_thunk`]'s receivers the `apply` body does not
+/// enter itself (a native function handle, a class reference): the
+/// intrinsic tower, then the explicit-`this` call on the list built by
+/// CreateListFromArrayLike. Building the list can run user code, so the
+/// callee and receiver are held across it.
+pub(crate) unsafe fn function_apply_unmodelled(target: f64, this_arg: f64, args_array: f64) -> f64 {
+    let pair = [this_arg, args_array];
+    if let Some(result) = crate::object::native_call_method::run_function_intrinsic(
+        target,
+        "apply",
+        pair.as_ptr(),
+        pair.len(),
+    ) {
+        return result;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target_h = scope.root_nanbox_f64(target);
+    let this_h = scope.root_nanbox_f64(this_arg);
+    let args = function_apply_args(args_array);
+    crate::closure::call_with_explicit_this(
+        target_h.get_nanbox_f64(),
+        this_h.get_nanbox_f64(),
+        &args,
+        crate::closure::ReceiverBinding::Coerce,
+    )
 }
 
 /// #4101: `Function.prototype.toString` as a real callable thunk. Takes the

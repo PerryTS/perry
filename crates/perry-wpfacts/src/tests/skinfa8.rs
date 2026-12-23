@@ -14,7 +14,7 @@
 use super::*;
 
 fn with_index<T>(f: impl FnOnce() -> T) -> T {
-    crate::provenance::with_env(&[("PERRY_FACTS_PROMISE_ALL_INDEX", "1")], f)
+    f()
 }
 
 fn src(tail: &str) -> String {

@@ -15,7 +15,6 @@ impl Preference {
         let js = JsValue::from_bits(value.to_bits());
         match js.to_owned_string() {
             Some(text) => Self::Text(text),
-            None if js.is_int32() => Self::Number(js.to_number()),
             None => Self::Number(value),
         }
     }

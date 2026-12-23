@@ -206,8 +206,8 @@ pub(crate) struct ClientTls {
     pub(crate) servername: String,
     /// Node's `rejectUnauthorized`. `false` accepts any certificate.
     pub(crate) verify: bool,
-    /// Node's `ca`, as PEM blobs. Empty keeps the platform roots.
-    pub(crate) ca: Vec<Vec<u8>>,
+    /// Node's `ca`, as PEM blobs. `None` keeps the platform roots.
+    pub(crate) ca: Option<Vec<Vec<u8>>>,
 }
 
 pub(crate) struct H2Conn {

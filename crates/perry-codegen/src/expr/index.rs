@@ -21,6 +21,46 @@ use super::index_get::guarded_array::{
     HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
 };
 
+/// Check mode, on the arm that fills a hole below `length` with the in-bounds
+/// store: the store adds a property, so the array's three integrity bits are
+/// clear (ECMA-262 10.1.6.3 step 2.a). The hot tier tests them in its guard
+/// word; the out-of-line guard is what admits a locked array here.
+fn witness_hole_fill(
+    ctx: &mut FnCtx<'_>,
+    can_fill: &str,
+    reserved: &str,
+    value: &str,
+    inbounds_label: &str,
+    fallback_label: &str,
+) {
+    let test = ctx.new_block("idxset.hole.verify");
+    let miss = ctx.new_cold_block("idxset.hole.verify_miss");
+    let (test_l, miss_l) = (ctx.block_label(test), ctx.block_label(miss));
+    ctx.block().cond_br(can_fill, &test_l, fallback_label);
+    ctx.current_block = test;
+    crate::verify_facts::tick(ctx);
+    let blk = ctx.block();
+    // `FROZEN | SEALED | NO_EXTEND` in `_reserved`.
+    let bits = blk.and(I16, reserved, "7");
+    let open = blk.icmp_eq(I16, &bits, "0");
+    blk.cond_br(&open, inbounds_label, &miss_l);
+    ctx.current_block = miss;
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        "hole store into a locked array",
+        crate::verify_facts::Fact::Presence,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, value)],
+        &site,
+    );
+    ctx.block().unreachable();
+}
+
 /// Inline fast-path lowering for `local_arr[i] = v`.
 ///
 /// Compiles to:
@@ -426,7 +466,18 @@ pub(crate) fn lower_index_set_fast(
         let below_length = blk.icmp_ult(I32, &idx_i32, &length);
         let in_bounds = blk.and(I1, &allocated, &below_length);
         let can_fill = blk.and(I1, &in_bounds, &default_prototype_chain);
-        blk.cond_br(&can_fill, &inbounds_label, &guard_fallback_label);
+        if crate::verify_facts::enabled() {
+            witness_hole_fill(
+                ctx,
+                &can_fill,
+                &reserved,
+                val_double,
+                &inbounds_label,
+                &guard_fallback_label,
+            );
+        } else {
+            blk.cond_br(&can_fill, &inbounds_label, &guard_fallback_label);
+        }
     }
 
     // Helper: compute element_ptr = arr_ptr + 8 + idx*8.
@@ -458,8 +509,7 @@ pub(crate) fn lower_index_set_fast(
     // #7715 B3: on the JSValue arm the barrier is emitted separately, behind an
     // inline live test of the stored VALUE and then of the parent array's
     // generation — see `emit_write_barrier_slot_value_and_generation_tested`.
-    // Nothing else about the store moves, and the barrier still lands between
-    // the layout note and the numeric-write note exactly where it did.
+    // It lands between the kind note and the layout note.
     let inbounds_overwrite = {
         let blk = ctx.block();
         let (element_addr, element_ptr) = element_slot(blk, &arr_handle, &idx_i32);
@@ -768,31 +818,11 @@ pub(crate) fn lower_index_set_fast(
         ctx.block().br(&merge_label);
     } else {
         let (element_addr, element_ptr) = element_slot(ctx.block(), &arr_handle, &idx_i32);
-        // The kind was settled above. The layout note is emitted separately,
-        // behind its inline gate, and the barrier after it, keeping the
-        // store / note / barrier order.
-        let _ = emit_jsvalue_slot_store_on_block(
-            ctx.block(),
-            &element_ptr,
-            &ext_value,
-            &arr_handle,
-            &idx_i32,
-            false,
-            &arr_handle,
-            &element_addr,
-            false,
-        );
+        // The kind was settled above. Then the barrier, the layout note, the
+        // store and the length: no call stands between the note and the
+        // writes it describes.
         if layout_note_needed || write_barrier_needed {
             let value_bits = ctx.block().bitcast_double_to_i64(&ext_value);
-            if layout_note_needed {
-                emit_append_layout_note_gated(
-                    ctx,
-                    &arr_handle,
-                    &idx_i32,
-                    &value_bits,
-                    "idxset.extend",
-                );
-            }
             if write_barrier_needed {
                 // The slot was the hole at `length` (`idx == length` here):
                 // the store drops nothing, so the barrier is the
@@ -811,8 +841,29 @@ pub(crate) fn lower_index_set_fast(
                     crate::expr::SlotStore::Init,
                 );
             }
+            if layout_note_needed {
+                emit_append_layout_note_gated(
+                    ctx,
+                    &arr_handle,
+                    &idx_i32,
+                    &value_bits,
+                    "idxset.extend",
+                );
+            }
         }
         let blk = ctx.block();
+        // The slot write alone: its bookkeeping ran above.
+        emit_jsvalue_slot_store_on_block(
+            blk,
+            &element_ptr,
+            &ext_value,
+            &arr_handle,
+            &idx_i32,
+            false,
+            &arr_handle,
+            &element_addr,
+            false,
+        );
         // Bump length: store idx+1 to arr_ptr+0.
         let new_len = blk.add(I32, &idx_i32, "1");
         let len_ptr = blk.inttoptr(I64, &arr_handle); // length is at offset 0

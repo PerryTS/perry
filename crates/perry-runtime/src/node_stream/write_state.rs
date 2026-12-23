@@ -99,6 +99,9 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
     if JSValue::from_bits(chunk.to_bits()).is_null() {
         throw_writable_null_chunk();
     }
+    if !has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+        crate::validators::refuse_key_chunk(chunk);
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_nanbox_f64(stream);
     let (chunk, enc, callback) = normalize_write_args(stream, chunk, enc, cb);
@@ -580,7 +583,7 @@ pub(super) fn readable_maybe_read_more(stream: f64) {
     }
     let rlen = readable_buffered_length(stream);
     let hwm = get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false));
-    if rlen >= hwm {
+    if rlen > 0.0 && rlen >= hwm {
         return;
     }
     super::native_hooks::resume_parked(stream);

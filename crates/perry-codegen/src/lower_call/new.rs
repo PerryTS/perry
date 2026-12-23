@@ -671,10 +671,20 @@ fn lower_new_impl_inner<'a>(
     // CAPTURED outer instance instead of the freshly-allocated one (the new
     // instance gets no fields → wall 44 `BaseContext.setValue` → "Cannot read
     // properties of undefined"). The standalone symbol takes `this` as an
-    // explicit parameter, so it is immune to the collision.
+    // explicit parameter, so it is immune to the collision. A class without a
+    // constructor inlines the one it inherits; its own symbol only forwards
+    // plain parameters, so an inherited list, `arguments` or capture stays.
     let ctor_alias_collision = !ctx.closure_captures.is_empty()
         && local_constructor_symbol_exists(ctx, class)
-        && class.constructor.as_ref().is_some_and(|c| {
+        && crate::collectors::inlined_constructor(class, ctx.classes).is_some_and(|(_, c)| {
+            let forwarded = |p: &perry_hir::Param| {
+                !p.is_rest
+                    && p.arguments_object.is_none()
+                    && !perry_hir::cap_fields::is_cap_field_name(&p.name)
+            };
+            if class.constructor.is_none() && !c.params.iter().all(forwarded) {
+                return false;
+            }
             let mut ids: std::collections::HashSet<u32> = c.params.iter().map(|p| p.id).collect();
             collect_decl_local_ids(&c.body, &mut ids);
             ids.iter().any(|id| ctx.closure_captures.contains_key(id))

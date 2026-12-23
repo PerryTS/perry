@@ -113,9 +113,11 @@ pub(crate) fn prepare(
         "path/win32" => "path.win32",
         other => other,
     };
-    if let Some(symbol) =
+    // A listed path (`hrtime.bigint`) is no export of the module.
+    let callable = (!export.contains('.')).then(|| {
         perry_dispatch::native_callable_exports::export_value_symbol(callable_source, export)
-    {
+    });
+    if let Some(symbol) = callable.flatten() {
         return Some(PreparedExport::Callable {
             symbol,
             observe: if observe_writes { "1" } else { "0" },

@@ -360,6 +360,8 @@ pub(crate) unsafe fn selected_normalized_constant(
         // and `performance.nodeTiming`.
         "perf_hooks" => match property {
             "performance" => Some(crate::perf_hook_slots::performance_namespace()),
+            // The members of `performance`: the exports object lacks them.
+            "timeOrigin" | "nodeTiming" if is_cjs_default_object => None,
             "timeOrigin" => Some(crate::perf_clock::time_origin_ms()),
             "nodeTiming" => Some(crate::perf_hook_slots::js_perf_node_timing()),
             // `constants` is its own namespace in Node: sharing the `perf_hooks` tag would make

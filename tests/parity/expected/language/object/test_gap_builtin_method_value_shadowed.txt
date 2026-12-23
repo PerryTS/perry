@@ -1,0 +1,42 @@
+Set plain: function function true true
+Set store: number number number number 1 false function
+Set run-time key: number 1 has
+Set assign: number 1 2
+Set define: string x
+Set accessor: number 1
+Set undefined: undefined true true
+Set deleted: function
+Set prototype: number undefined
+Set null prototype: undefined
+Set call: TypeError
+Set typed: object null
+Set subclass: number function
+Map plain: function function
+Map typed: number 5
+Map any: number 5
+field: number string function function
+Readable plain: function function
+Readable: number 7 function
+Readable parameter: number
+Writable: undefined undefined
+PassThrough: string e
+declared stream: number
+Headers plain: function function
+Headers: number 1
+Response.headers: function function
+fs: number 2 function
+crypto: number 3
+buffer: undefined function
+process: number 4
+process back: function
+flags: function function number
+text codecs plain: function function function
+text codecs: number 7 string d
+AsyncHook plain: function function
+AsyncHook: number
+AsyncResource plain: function function
+AsyncResource: number
+PerformanceObserver plain: function function
+PerformanceObserver: number
+process hooks plain: function function function boolean
+process hooks: number

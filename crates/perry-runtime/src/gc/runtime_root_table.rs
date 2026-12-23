@@ -180,6 +180,7 @@ const S3A: &[MutableRootScannerEntry] = &[
     entry!(crate::buffer::pool::scan_pool_roots_mut),
     entry!(crate::string::trim_cache::scan_trim_cache_roots_mut),
     entry!(crate::builtins::scan_console_log_singleton_roots_mut),
+    entry!(crate::builtins::scan_inspect_runs_mut),
 ];
 const S4A: &[MutableRootScannerEntry] = &[
     entry!(crate::weakref::scan_pending_finalization_jobs_roots_mut),

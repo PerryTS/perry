@@ -750,3 +750,25 @@ fn the_dump_prints_each_field_read_call_with_its_key_and_verdict() {
     );
     assert!(lines.iter().all(|l| l.contains("rep=arr<")), "{lines:#?}");
 }
+
+/// A `slice` birth copies its receiver's holes (ECMA-262 23.1.3.28 step
+/// 15.c skips an absent index): it is dense only where every receiver is.
+#[test]
+fn a_slice_of_an_array_with_holes_is_not_dense() {
+    let make = "const a: number[] = new Array(3); a[0] = 1; a[2] = 3;";
+    let r = arr(
+        &format!("{make} const r = a.slice(); for (const v of r) console.log(v);"),
+        "r",
+    );
+    assert_eq!((r.floor, r.dense), (3, false), "{r:?}");
+    let r = arr(
+        &format!("{make} const r = a.slice().slice(); for (const v of r) console.log(v);"),
+        "r",
+    );
+    assert_eq!((r.floor, r.dense), (3, false), "{r:?}");
+    let r = arr(
+        "const a = [1, 2, 3]; const r = a.slice(); for (const v of r) console.log(v);",
+        "r",
+    );
+    assert_eq!((r.floor, r.dense), (3, true), "{r:?}");
+}

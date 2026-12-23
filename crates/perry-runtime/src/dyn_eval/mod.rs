@@ -633,7 +633,9 @@ fn eval_direct_in_entered(
         source
     };
     let (script_id, script) = register_script(parse_script_statements(source));
-    let statements = script_statements(&script);
+    // The directive added above is no statement of the source: `eval("")` has
+    // no completion value.
+    let statements = &script_statements(&script)[usize::from(inherited_strict)..];
     let strict = inherited_strict || script.strict;
     let lexical_env_idx = root_push(env::env_new(root_get(caller_env_idx)));
     let ret_idx = root_push(bridge::undefined());
@@ -849,7 +851,7 @@ pub extern "C" fn js_eval_in_scope(
     strict: f64,
 ) -> f64 {
     let value = crate::value::JSValue::from_bits(source.to_bits());
-    if !value.is_string() {
+    if !value.is_any_string() {
         return source;
     }
     let roots = crate::gc::RuntimeHandleScope::new();

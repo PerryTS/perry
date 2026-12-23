@@ -80,6 +80,22 @@ slugify("foo bar", "_");                 // "foo_bar"
 {{#include ../../examples/stdlib/utilities/snippets.ts:validator}}
 ```
 
+## Deep equality in `node:assert`
+
+As in Node, `assert.deepEqual` and `assert.notDeepEqual` are loose: they compare
+primitives with `==` (and `NaN` with itself), and ignore prototypes and symbol
+keys. `assert.deepStrictEqual`, `assert.notDeepStrictEqual` and
+`util.isDeepStrictEqual` compare primitives with `Object.is`, and also compare
+prototypes and enumerable symbol keys. `assert.deepEqual` from `node:assert/strict`
+is the strict one.
+
+```typescript,no-test
+import assert from "node:assert";
+
+assert.deepEqual({ a: 1 }, { a: "1" });          // passes
+assert.deepStrictEqual({ a: 1 }, { a: "1" });    // throws AssertionError
+```
+
 ## Next Steps
 
 - [Other Modules](other.md)

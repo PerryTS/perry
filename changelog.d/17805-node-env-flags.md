@@ -1,0 +1,1 @@
+- `process.allowedNodeEnvironmentFlags` lists the flags of Node 26.12.1, the pinned version (313 entries; the list was that of 26.8.1).

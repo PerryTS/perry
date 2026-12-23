@@ -145,25 +145,25 @@ pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f6
     if this_obj.is_null() {
         return undef;
     }
-    // Every allocation below (the key string, the native backing, and the
-    // field-storage growth in the final write) can GC-evacuate the objects held
-    // in raw pointers. Root `this`, `init`, the key, and the backing, and reload each
-    // from its handle after the last allocation before the field write.
+    // Every allocation below can move `this`, `init` and the backing.
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_handle = scope.root_raw_mut_ptr(this_obj);
     let init = scope.root_nanbox_f64(init);
+    // The backing is there, empty, before `init` is read: reading it runs user
+    // code, which can use `this`.
+    let backing = scope.root_raw_mut_ptr(js_url_search_params_new_empty());
     let key = js_string_from_bytes(
         URL_SEARCH_PARAMS_BACKING_KEY.as_ptr(),
         URL_SEARCH_PARAMS_BACKING_KEY.len() as u32,
     );
-    let key_handle = scope.root_string_ptr(key);
-    let backing = js_url_search_params_new_any(init.get_nanbox_f64());
-    let backing_handle = scope.root_raw_mut_ptr(backing);
-    let this_obj = this_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let key = key_handle.get_raw_const_ptr::<crate::StringHeader>();
-    let backing_ptr = backing_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let backing_f64 = crate::value::js_nanbox_pointer(backing_ptr as i64);
-    crate::object::js_object_set_field_by_name(this_obj, key, backing_f64);
+    let value = backing
+        .with_mut_ptr::<ObjectHeader, _>(|backing| crate::value::js_nanbox_pointer(backing as i64));
+    this_handle.with_mut_ptr::<ObjectHeader, _>(|this| {
+        crate::object::js_object_set_field_by_name(this, key, value);
+    });
+    let this = this_handle
+        .with_mut_ptr::<ObjectHeader, _>(|this| crate::value::js_nanbox_pointer(this as i64));
+    fill_params(backing, init.get_nanbox_f64(), this);
     undef
 }
 
@@ -331,6 +331,24 @@ pub(crate) fn parse_query_string(query: &str) -> Vec<(String, String)> {
 
 fn coerce_search_param_arg(value: f64) -> String {
     string_from_header(usv_string(value))
+}
+
+/// WebIDL conversion of a method's arguments, in order. A `toString` is user
+/// code: it can collect, so the params are read back from a root, and it can
+/// throw, which skips Rust drops, so no `String` exists before the last one ran.
+fn coerce_method_args<const N: usize>(
+    params: *mut ObjectHeader,
+    args: [f64; N],
+) -> (*mut ObjectHeader, [String; N]) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let params = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(params as i64));
+    let args = args.map(|arg| scope.root_nanbox_f64(arg));
+    for arg in &args {
+        arg.set_nanbox_f64(usv_string_value(arg.get_nanbox_f64()));
+    }
+    let texts = args.map(|arg| get_string_content(arg.get_nanbox_f64()));
+    let params = crate::value::js_nanbox_get_pointer(params.get_nanbox_f64()) as *mut ObjectHeader;
+    (params, texts)
 }
 
 /// WebIDL USVString: `String(value)` with a lone surrogate read as one U+FFFD,
@@ -561,13 +579,51 @@ pub extern "C" fn js_url_search_params_new_empty() -> *mut ObjectHeader {
 /// - any other object            → its own enumerable properties
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new_any(init: f64) -> *mut ObjectHeader {
-    if init.to_bits() == crate::value::TAG_UNDEFINED {
-        return create_url_search_params_object(Vec::new());
+    url_search_params_new_for(init, f64::from_bits(crate::value::TAG_UNDEFINED))
+}
+
+/// The same for an instance of `prototype`; `undefined` is the intrinsic one.
+pub(crate) extern "C" fn url_search_params_new_for(init: f64, prototype: f64) -> *mut ObjectHeader {
+    if !is_object_init(init) {
+        return params_over_entries(init_entries(init, init));
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let init = scope.root_nanbox_f64(init);
+    let prototype = scope.root_nanbox_f64(prototype);
+    let params = scope.root_raw_mut_ptr(js_url_search_params_new_empty());
+    if prototype.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+        params.with_mut_ptr::<ObjectHeader, _>(|params| {
+            crate::object::prototype_chain::object_set_static_prototype(
+                params as usize,
+                prototype.get_nanbox_u64(),
+            )
+        });
+    }
+    let this = params
+        .with_mut_ptr::<ObjectHeader, _>(|params| crate::value::js_nanbox_pointer(params as i64));
+    fill_params(params, init.get_nanbox_f64(), this);
+    params.with_mut_ptr(|params| params)
+}
+
+/// Give the empty `params` of the instance `this` the list `init` describes.
+fn fill_params(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
+    let entries = init_entries(init, this);
+    params.with_mut_ptr::<ObjectHeader, _>(|params| {
+        js_object_set_field_f64(params, URL_SEARCH_PARAMS_ENTRIES, entries)
+    });
+}
+
+/// The entries array `init` describes for the instance `this`.
+fn init_entries(init: f64, this: f64) -> f64 {
     if is_object_init(init) {
-        return params_over_entries(object_init_entries(init));
+        return object_init_entries(init, this);
     }
-    create_url_search_params_object(parse_query_string(&coerce_search_param_arg(init)))
+    let entries = if init.to_bits() == crate::value::TAG_UNDEFINED {
+        Vec::new()
+    } else {
+        parse_query_string(&coerce_search_param_arg(init))
+    };
+    entries_value(entries_array_from(entries))
 }
 
 /// Whether `value` is an Object: a Symbol is a pointer but no object, and a
@@ -669,21 +725,19 @@ impl<'s> InitIteration<'s> {
 /// are user code. They can collect, so every value is read back from its root;
 /// they can throw, which skips Rust drops, so the list grows in the GC heap and
 /// no `String` or `Vec` is alive across them.
-fn object_init_entries(init: f64) -> f64 {
+fn object_init_entries(init: f64, this: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let init = scope.root_nanbox_f64(init);
+    let this = scope.root_nanbox_f64(this);
     let method = scope.root_nanbox_f64(iterator_method_of(init.get_nanbox_f64()));
 
     let params = crate::value::js_nanbox_get_pointer(init.get_nanbox_f64()) as *mut ObjectHeader;
     if shape_is_url_search_params(params)
         || url_search_params_backing_of(init.get_nanbox_f64()).is_some()
     {
-        // Node compares with the method the prototype has now, not with the
-        // intrinsic: a replaced one still copies the list and is never called.
-        let prototype = crate::array::intrinsic_prototype_addr(
-            crate::object::BuiltinConstructorIdentity::URLSearchParams,
-        );
-        let own = iterator_method_of(crate::value::js_nanbox_pointer(prototype as i64));
+        // Node compares with the method `this` has now, not with the intrinsic:
+        // a replaced one still copies the list and is never called.
+        let own = iterator_method_of(this.get_nanbox_f64());
         if own.to_bits() == method.get_nanbox_u64() {
             return pairs_array(
                 crate::value::js_nanbox_get_pointer(init.get_nanbox_f64()) as *mut ObjectHeader
@@ -875,7 +929,7 @@ pub extern "C" fn js_url_search_params_get(
     params: *mut ObjectHeader,
     name_value: f64,
 ) -> *mut crate::StringHeader {
-    let name = coerce_search_param_arg(name_value);
+    let (params, [name]) = coerce_method_args(params, [name_value]);
     stored_pairs(params)
         .into_iter()
         .find(|&(k, _)| stored_eq(k, &name))
@@ -888,7 +942,7 @@ pub extern "C" fn js_url_search_params_get(
 /// js_url_search_params_has(params, name) -> f64 (boolean)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value: f64) -> f64 {
-    let name = coerce_search_param_arg(name_value);
+    let (params, [name]) = coerce_method_args(params, [name_value]);
     let found = stored_pairs(params)
         .into_iter()
         .any(|(k, _)| stored_eq(k, &name));
@@ -907,8 +961,7 @@ pub extern "C" fn js_url_search_params_set(
     name_value: f64,
     value_value: f64,
 ) {
-    let name = coerce_search_param_arg(name_value);
-    let value = coerce_search_param_arg(value_value);
+    let (params, [name, value]) = coerce_method_args(params, [name_value, value_value]);
 
     let entries = get_url_search_params_entries(params);
 
@@ -940,8 +993,7 @@ pub extern "C" fn js_url_search_params_append(
     name_value: f64,
     value_value: f64,
 ) {
-    let name = coerce_search_param_arg(name_value);
-    let value = coerce_search_param_arg(value_value);
+    let (params, [name, value]) = coerce_method_args(params, [name_value, value_value]);
 
     let mut entries = get_url_search_params_entries(params);
     entries.push((name, value));
@@ -953,7 +1005,7 @@ pub extern "C" fn js_url_search_params_append(
 /// js_url_search_params_delete(params, name) -> void
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_delete(params: *mut ObjectHeader, name_value: f64) {
-    let name = coerce_search_param_arg(name_value);
+    let (params, [name]) = coerce_method_args(params, [name_value]);
 
     let mut entries = get_url_search_params_entries(params);
     entries.retain(|(key, _)| key != &name);
@@ -970,8 +1022,7 @@ pub extern "C" fn js_url_search_params_has2(
     name_value: f64,
     value_value: f64,
 ) -> f64 {
-    let name = coerce_search_param_arg(name_value);
-    let value = coerce_search_param_arg(value_value);
+    let (params, [name, value]) = coerce_method_args(params, [name_value, value_value]);
     let found = stored_pairs(params)
         .into_iter()
         .any(|(k, v)| stored_eq(k, &name) && stored_eq(v, &value));
@@ -991,8 +1042,7 @@ pub extern "C" fn js_url_search_params_delete2(
     name_value: f64,
     value_value: f64,
 ) {
-    let name = coerce_search_param_arg(name_value);
-    let value_filter = coerce_search_param_arg(value_value);
+    let (params, [name, value_filter]) = coerce_method_args(params, [name_value, value_value]);
     let mut entries = get_url_search_params_entries(params);
     entries.retain(|(k, v)| {
         if k != &name {
@@ -1108,7 +1158,7 @@ pub extern "C" fn js_url_search_params_for_each(
 /// js_url_search_params_get_all(params, name) -> f64 (array)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_get_all(params: *mut ObjectHeader, name_value: f64) -> f64 {
-    let name = coerce_search_param_arg(name_value);
+    let (params, [name]) = coerce_method_args(params, [name_value]);
 
     let entries = get_url_search_params_entries(params);
     let values: Vec<String> = entries

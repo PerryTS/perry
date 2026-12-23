@@ -656,6 +656,118 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
+            // Rule R-IDX-MEMBER (`Cons::MemberOf`). Monotone: a pass-all
+            // edge stays, each value adds what it passes, and a String set
+            // that grows only adds constants.
+            Cons::MemberOf {
+                src,
+                arr,
+                callee,
+                elems,
+                dst,
+                includes,
+            } => {
+                use crate::model::{strs_unrestricted, Native, STRS_NONE};
+                let want = match includes {
+                    true => "Array.prototype.includes",
+                    false => "Array.prototype.indexOf",
+                };
+                let unknown = |s: &Self, t: Tok| t == TOP || s.is_marker(t);
+                // The values that arrived (at any of the four nodes) decide
+                // by the node they are in.
+                let other = toks.iter().any(|&t| {
+                    (self.nodes[callee as usize].pts.contains_tok(t)
+                        && !matches!(
+                            self.toks[t as usize],
+                            TokKind::BuiltinFn(Native::Member { identity, .. }) if identity == want
+                        ))
+                        || (unknown(self, t)
+                            && (self.nodes[elems as usize].pts.contains_tok(t)
+                                || self.nodes[arr as usize].pts.contains_tok(t)))
+                });
+                let ap = self.nodes[arr as usize].prim;
+                let ep = self.nodes[elems as usize].prim;
+                let sp = self.nodes[src as usize].prim;
+                let any = |s: crate::model::StrSet| strs_unrestricted(s) || s == STRS_NONE;
+                let ss = self.nodes[src as usize].strs;
+                let es = self.nodes[elems as usize].strs;
+                if other
+                    || ap & !(prim::UNDEF | prim::NULL) != 0
+                    || ep & !prim::ALL != 0
+                    || (sp & ep & prim::STR != 0 && any(es))
+                {
+                    self.edge(src, dst);
+                    return;
+                }
+                // Objects by identity: a program object is an element only
+                // when the element read holds its token; a realm object
+                // has more than one token (`native_proto_alias`) and passes.
+                for &t in toks {
+                    if !self.nodes[src as usize].pts.contains_tok(t) {
+                        continue;
+                    }
+                    let program = matches!(
+                        self.toks[t as usize],
+                        TokKind::Obj(..)
+                            | TokKind::Func(..)
+                            | TokKind::ClassObj(_)
+                            | TokKind::Proto(_)
+                            | TokKind::Bound(_)
+                            | TokKind::Proxy(_)
+                    );
+                    if !program
+                        || unknown(self, t)
+                        || self.nodes[elems as usize].pts.contains_tok(t)
+                    {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if sp & !prim::ALL != 0 {
+                    self.add_prim(dst, sp & !prim::ALL);
+                }
+                // Primitives by type (7.2.15 step 1); a Number keeps the
+                // host's interval and zero sign (+0 is -0 for both tests,
+                // NaN is NaN for `includes`).
+                let m = sp & ep & prim::ALL;
+                if m & !prim::STR != 0 {
+                    let syms = self.nodes[src as usize].syms;
+                    let saved = self.cur_range.replace(self.rg(src));
+                    self.add_sy(dst, &[], m & !prim::STR, STRS_NONE, syms);
+                    self.cur_range = saved;
+                }
+                // Strings by text: the elements' constants when the host
+                // may be any String, else the host's constants an element
+                // may be (an entry of the host stays: it is no one text).
+                if m & prim::STR != 0 {
+                    let ea = self.str_atoms(es).to_vec();
+                    let mut out: Vec<crate::model::Atom> = if any(ss) {
+                        ea
+                    } else {
+                        self.str_atoms(ss)
+                            .iter()
+                            .copied()
+                            .filter(|&a| {
+                                self.atom_is_mark(a)
+                                    || ea.iter().any(|&e| {
+                                        e == a || (self.atom_is_mark(e) && self.entry_may_be(e, a))
+                                    })
+                            })
+                            .collect()
+                    };
+                    // Negative control (`PERRY_FACTS_SABOTAGE=idxmember`):
+                    // one element is dropped, a wrong claim.
+                    if !out.is_empty()
+                        && crate::provenance::env("PERRY_FACTS_SABOTAGE").as_deref()
+                            == Some("idxmember")
+                    {
+                        out.remove(0);
+                    }
+                    if !out.is_empty() {
+                        let s = self.str_set(&out);
+                        self.add_sy(dst, &[], prim::STR, s, STRS_NONE);
+                    }
+                }
+            }
             Cons::NotRegExp { dst } => {
                 for &t in toks {
                     if !self.is_regexp_tok(t) {

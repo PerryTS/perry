@@ -20,6 +20,7 @@ mod site;
 mod store;
 mod template;
 pub(crate) use absence::chain_absent;
+pub(crate) use absence::ta_key_miss;
 use absence::{
     absent_key, array_absent, beside_prims, builtin_protos_unwritten, builtin_protos_unwritten_for,
     class_absent, instance_absent, json_chain_array, json_own_or_absent, json_relink_closed,
@@ -49,9 +50,7 @@ pub(crate) use site::{exact_array, why_indexed};
 pub use site::{Access, DispatchObligation, SiteFacts, Verdict};
 use store::judge_store;
 pub(crate) use template::late_candidates;
-use template::{
-    accessor_exit, layout_exit, only_proto_first_writers, private_own_slot, template_facts,
-};
+use template::{accessor_exit, only_proto_first_writers, private_own_slot, template_facts};
 pub use template::{FieldFacts, KindFact, TemplateFacts};
 
 use crate::model::*;

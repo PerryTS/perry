@@ -1,0 +1,1 @@
+- Test: a caught stack overflow at an array element store leaves the array unchanged, with an effects table in which every note and barrier of the store may re-enter.

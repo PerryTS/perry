@@ -1,0 +1,1 @@
+Loops: `for (...; i < a.length; ...)` keeps `a.length` across its steps only when the comparison runs no program code (a `valueOf` of the counter or of the length could change the length) and the length is a Number. A loop over an object with `length: "3"`, `2.5` or `true`, or with a counter whose `valueOf` shortens the array, ran the wrong number of steps.

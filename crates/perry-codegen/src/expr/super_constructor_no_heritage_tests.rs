@@ -35,7 +35,7 @@ fn no_heritage_class(name: &str) -> Class {
 
 /// An entry whose name collides with a class the module declares, carrying no
 /// own constructor — what a type-only import cycle produces.
-fn same_named_import(name: &str) -> ImportedClass {
+pub(crate) fn same_named_import(name: &str) -> ImportedClass {
     ImportedClass {
         name: name.to_string(),
         local_alias: None,
@@ -66,6 +66,7 @@ fn same_named_import(name: &str) -> ImportedClass {
         setter_names: Vec::new(),
         parent_name: None,
         field_names: Vec::new(),
+        unlisted_fields: Vec::new(),
         field_types: Vec::new(),
         source_class_id: Some(7),
         return_shape_imports: Vec::new(),

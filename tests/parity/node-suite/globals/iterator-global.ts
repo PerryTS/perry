@@ -14,7 +14,9 @@ console.log("constructor:", iteratorProto.constructor === viaGlobal);
 
 console.log("statics:", typeof viaGlobal.from, typeof viaGlobal.concat);
 console.log("static identity:", viaGlobal.from === Iterator.from, (viaGlobal as any).concat === (Iterator as any).concat);
-console.log("own keys:", Object.getOwnPropertyNames(viaGlobal).sort().join(","));
+// Perry also has the joint-iteration statics, which the pinned Node lacks.
+const jointIteration = ["zip", "zipKeyed"];
+console.log("own keys:", Object.getOwnPropertyNames(viaGlobal).filter((k) => !jointIteration.includes(k)).sort().join(","));
 console.log("name/length:", viaGlobal.name, viaGlobal.length, viaGlobal.from.name, viaGlobal.from.length);
 
 const globalDesc = Object.getOwnPropertyDescriptor(globalThis, "Iterator")!;

@@ -94,3 +94,127 @@ fn key_tree_refuses_a_property_get_receiver() {
     )));
     assert!(!arm_tree(&property_get(Expr::LocalGet(1))));
 }
+
+/// `source` compiled with every element site proven a `Uint8Array` owner and
+/// every `const` a double, as the facts give an element read that may miss.
+fn u8_ir(source: &str) -> String {
+    let ast = perry_parser::parse_typescript(source, "lane.ts").unwrap();
+    let m = perry_hir::lower_module(&ast, "lane", "lane.ts").unwrap();
+    let mut elision = crate::codegen::ElisionFacts::default();
+    for f in &m.functions {
+        for s in &f.body {
+            if let perry_hir::Stmt::Let { id, .. } = s {
+                elision
+                    .local_reps
+                    .insert(*id, crate::codegen::FactsRep::F64);
+            }
+        }
+        crate::collectors::for_each_expr_in_stmts(&f.body, &mut |e| {
+            let site = match e {
+                Expr::PutValueSet { element_offset, .. } => *element_offset,
+                _ => crate::expr::ta_element_read::element_offset_of(e),
+            };
+            if site != 0 {
+                elision.ta_elements.insert(site, 1);
+            }
+        });
+    }
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = crate::codegen::ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    String::from_utf8(crate::compile_module(&m, opts).expect("module compiles")).unwrap()
+}
+
+/// The instruction that decides each lane-local witness of `ir`.
+fn witness_tests(ir: &str) -> Vec<&str> {
+    let lines: Vec<&str> = ir.lines().map(str::trim).collect();
+    // The block a branch to `label` arrives at, past the stack guard that may
+    // be spliced into the edge.
+    let arrives = |label: &str| {
+        let mut label = label.to_owned();
+        while label.starts_with("stack_guard.") {
+            let next = lines
+                .iter()
+                .skip_while(|l| **l != format!("{label}:"))
+                .take_while(|l| **l != "unreachable")
+                .find(|l| l.starts_with("br "))
+                .and_then(|l| {
+                    l.split("label %")
+                        .skip(1)
+                        .map(|t| t.split([',', ' ']).next().unwrap())
+                        .find(|t| !t.starts_with("stack_guard.overflow"))
+                });
+            match next {
+                Some(next) => label = next.to_owned(),
+                None => break,
+            }
+        }
+        label
+    };
+    let mut tests = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("br i1 ") else {
+            continue;
+        };
+        // A witness branch follows its tick; other branches may lead on to the
+        // same block through a guard of their own.
+        if !(at > 0 && lines[at - 1].contains("@perry_verify_facts_tick")) {
+            continue;
+        }
+        let taken = rest.split("label %").nth(1).expect("a target");
+        let taken = taken.split([',', ' ']).next().unwrap();
+        if arrives(taken).starts_with("u8.local.verified") {
+            let flag = format!("{} = ", rest.split(',').next().unwrap());
+            let def = lines[..at].iter().rev().find(|l| l.starts_with(&flag));
+            tests.push(*def.expect("the witness flag is defined"));
+        }
+    }
+    tests
+}
+
+const DISCARDED: &str = r#"
+export function f(u: Uint8Array, o: Uint8Array): void { const b = u[9]; o[0] = b; }
+"#;
+const RETURNED: &str = r#"
+export function f(u: Uint8Array, o: Uint8Array): any { const b = u[9]; return (o[0] = b); }
+"#;
+
+/// The check-mode half of [`check_mode_compares_an_image_slot_as_int32`], in
+/// a process of its own (`PERRY_VERIFY_FACTS` is read once).
+#[test]
+fn check_mode_witness_child() {
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    // Every use is ToInt32: the slot holds 0 where the read missed.
+    let ir = u8_ir(DISCARDED);
+    let tests = witness_tests(&ir);
+    assert!(!tests.is_empty(), "no witness:\n{ir}");
+    assert!(tests.iter().all(|t| t.contains("icmp eq i32")), "{tests:?}");
+    // The assignment's value is read: `undefined` must be told from 0.
+    let ir = u8_ir(RETURNED);
+    let tests = witness_tests(&ir);
+    assert!(tests.iter().all(|t| t.contains("icmp eq i64")), "{tests:?}");
+    println!("witness child ran, {} raw", tests.len());
+}
+
+#[test]
+fn check_mode_compares_an_image_slot_as_int32() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "expr::u8_arith::tests::check_mode_witness_child",
+            "--nocapture",
+        ])
+        .env("PERRY_VERIFY_FACTS", "1")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && out.contains("witness child ran"),
+        "{out}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}

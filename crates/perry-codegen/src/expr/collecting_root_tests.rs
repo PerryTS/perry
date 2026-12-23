@@ -557,6 +557,7 @@ fn imported_constructor_ir(
         setter_names: Vec::new(),
         parent_name: None,
         field_names: vec!["v".to_string(), "w".to_string()],
+        unlisted_fields: Vec::new(),
         field_types: vec![Type::Any, Type::Any],
         source_class_id: Some(101),
         return_shape_imports: Vec::new(),

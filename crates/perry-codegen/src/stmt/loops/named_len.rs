@@ -198,11 +198,16 @@ pub(super) fn witness(
     };
     let kept = ctx.block().load(DOUBLE, slot);
     let arr_box = lower_expr(ctx, &Expr::LocalGet(arr))?;
-    let live = ctx.block().call(
-        DOUBLE,
-        "js_value_length_property_f64",
-        &[(DOUBLE, &arr_box)],
-    );
+    // In a body whose `arguments` slot carries the call's argument count
+    // (R-ARGC) the slot is the length, not an object to read it from.
+    let live = match crate::codegen::arguments::slot_is_argument_count(ctx, arr) {
+        true => arr_box.clone(),
+        false => ctx.block().call(
+            DOUBLE,
+            "js_value_length_property_f64",
+            &[(DOUBLE, &arr_box)],
+        ),
+    };
     let same = ctx.block().fcmp("oeq", &live, &kept);
     let (miss, next) = match named {
         true => ("namedlen.verify_miss", "namedlen.admitted"),

@@ -257,14 +257,35 @@ pub extern "C" fn js_node_stream_legacy_subclass_init(this: f64) -> f64 {
     ) {
         return this;
     }
-    let obj = raw as *mut ObjectHeader;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    super::event_emitter_new::call_emitter_init(
+        this.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    // Node adds no method here: `this` inherits them. An own copy would hide
+    // the subclass prototype's own `pipe`, so only an unlinked `this` gets one.
     let mut methods: Vec<(&str, StubFn)> = emitter_methods().to_vec();
     methods.push((
         "pipe",
         crate::fn_info!(export crate::node_stream::ns_pipe2, 2; with_declared(2)),
     ));
-    install_methods_on_existing_object(obj, this, &methods, &[]);
-    this
+    methods.retain(|(name, _)| {
+        let inherited = unsafe {
+            crate::value::js_get_property(
+                this.get_nanbox_f64(),
+                name.as_ptr() as i64,
+                name.len() as i64,
+            )
+        };
+        !(JSValue::from_bits(inherited.to_bits()).is_pointer()
+            && crate::closure::is_closure_ptr(
+                (inherited.to_bits() & crate::value::POINTER_MASK) as usize,
+            ))
+    });
+    let obj = raw_ptr_from_value(this.get_nanbox_f64()) as *mut ObjectHeader;
+    install_methods_on_existing_object(obj, this.get_nanbox_f64(), &methods, &[]);
+    this.get_nanbox_f64()
 }
 
 /// Initialize a source-compiled subclass of EventEmitterAsyncResource on its

@@ -62,9 +62,22 @@ const BUFFER_SOURCE: &str = "an instance of ArrayBuffer, Buffer, TypedArray, or 
 
 /// `util.inspect(value)`, for the `Received ...` of an `ERR_INVALID_ARG_VALUE`.
 pub(super) unsafe fn inspected(value: f64) -> String {
+    if let Some(text) = perry_runtime::string::key_object_inspected(value) {
+        return text.to_string();
+    }
     let undefined = f64::from_bits(JSValue::undefined().bits());
     string_from_jsvalue(perry_runtime::builtins::js_util_inspect(value, undefined).to_bits())
         .unwrap_or_default()
+}
+
+/// `new KeyObject(type, handle)`: a program holds no native key handle, so node
+/// rejects one argument or the other.
+pub(super) unsafe fn throw_key_object_construct(kind: f64, handle: f64) -> ! {
+    let name = string_from_jsvalue(kind.to_bits());
+    if !matches!(name.as_deref(), Some("secret" | "public" | "private")) {
+        perry_runtime::validators::throw_invalid_arg_value("type", "is invalid", &inspected(kind));
+    }
+    perry_runtime::validators::throw_invalid_arg_type("handle", "of type object", handle)
 }
 
 /// A `Mac`'s `inputEncoding` / `outputEncoding` argument, checked before the
@@ -140,13 +153,11 @@ unsafe fn validated_arguments(
     }
     perry_runtime::validators::validate_object(options, "options");
     for option in &MAC_OPTIONS {
-        let Some(bits) = object_field_bits(options.to_bits(), option.node.as_bytes()) else {
-            continue;
-        };
-        let field = f64::from_bits(bits);
-        if JSValue::from_bits(bits).is_undefined() {
+        let field = object_field_value(options.to_bits(), option.node.as_bytes());
+        if field.is_undefined() {
             continue;
         }
+        let field = f64::from_bits(field.bits());
         let property = format!("options.{}", option.node);
         let value = match option.kind {
             OptionKind::Utf8 => {

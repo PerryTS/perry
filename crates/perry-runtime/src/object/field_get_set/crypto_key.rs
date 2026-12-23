@@ -238,7 +238,7 @@ pub(crate) unsafe fn asymmetric_key_string_property(
     if key_bytes == b"asymmetricKeyType" {
         let label = match asym_type {
             1 => b"rsa".as_slice(),
-            2 | 5 | 6 => b"ec".as_slice(),
+            2 | 5 | 6 | 13 => b"ec".as_slice(),
             3 => b"ed25519".as_slice(),
             4 => b"x25519".as_slice(),
             7 => b"ml-kem-512".as_slice(),
@@ -255,11 +255,12 @@ pub(crate) unsafe fn asymmetric_key_string_property(
         }
     }
     if key_bytes == b"asymmetricKeyDetails" {
-        // 2/5/6: EC over P-256/P-384/P-521 (perry-stdlib's ec_sign).
+        // The EC type ids of perry-stdlib's ec_sign.
         let curve: &[u8] = match asym_type {
             2 => b"prime256v1",
             5 => b"secp384r1",
             6 => b"secp521r1",
+            13 => b"secp256k1",
             _ => b"",
         };
         let scope = crate::gc::RuntimeHandleScope::new();

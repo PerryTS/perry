@@ -1,0 +1,29 @@
+Intl.PluralRules.prototype.select =: TypeError: Cannot replace built-in member Intl.PluralRules.prototype.select: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Intl.PluralRules.prototype.select define: TypeError: Cannot redefine built-in member Intl.PluralRules.prototype.select: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Intl.PluralRules.prototype.select: TypeError: Cannot delete built-in member Intl.PluralRules.prototype.select: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Intl.PluralRules.prototype.select still built-in: true
+one
+Intl.PluralRules.prototype call: ok
+added Intl.PluralRules.prototype
+Intl.ListFormat.prototype.format =: TypeError: Cannot replace built-in member Intl.ListFormat.prototype.format: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Intl.ListFormat.prototype.format define: TypeError: Cannot redefine built-in member Intl.ListFormat.prototype.format: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Intl.ListFormat.prototype.format: TypeError: Cannot delete built-in member Intl.ListFormat.prototype.format: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Intl.ListFormat.prototype.format still built-in: true
+a and b
+Intl.ListFormat.prototype call: ok
+added Intl.ListFormat.prototype
+Intl.Segmenter.prototype.segment =: TypeError: Cannot replace built-in member Intl.Segmenter.prototype.segment: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Intl.Segmenter.prototype.segment define: TypeError: Cannot redefine built-in member Intl.Segmenter.prototype.segment: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Intl.Segmenter.prototype.segment: TypeError: Cannot delete built-in member Intl.Segmenter.prototype.segment: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Intl.Segmenter.prototype.segment still built-in: true
+object
+Intl.Segmenter.prototype call: ok
+added Intl.Segmenter.prototype
+Intl.Locale.prototype.maximize =: ok
+Intl.Locale.prototype.maximize define: ok
+delete Intl.Locale.prototype.maximize: ok
+Intl.Locale.prototype.maximize still built-in: false
+Intl.Locale.prototype call: TypeError: (intermediate value).maximize is not a function
+added Intl.Locale.prototype
+polyfill Intl.PluralRules.prototype.selectRange (test passes): ok
+polyfill Intl.DisplayNames.prototype.of (test fails): TypeError: Cannot replace built-in member Intl.DisplayNames.prototype.of: built-in objects are read-only in a compiled program (adding a new member is allowed)

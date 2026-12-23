@@ -35,6 +35,27 @@ pub(crate) fn mark_server_sessions_closed(server_handle: i64) {
     }
 }
 
+/// `session.destroy([error])` destroys the streams of a server session, with
+/// the error, before the call returns.
+pub(super) fn destroy_streams(session: i64, error: Option<f64>) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let error = scope.root_nanbox(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
+    let mut streams = Vec::new();
+    iter_handle_ids_of::<Http2StreamHandle, _>(|id| {
+        if get_handle::<Http2StreamHandle>(id)
+            .is_some_and(|stream| stream.session_handle == session && stream.exchange.is_some())
+        {
+            streams.push(id);
+        }
+    });
+    for stream in streams {
+        // `destroy(code)` has no error of its own.
+        let code = numeric_value(error.get()).map(|code| code as u32);
+        let error = Some(error.get()).filter(|_| code.is_none());
+        super::server_stream::destroy(stream, error, code);
+    }
+}
+
 pub(crate) fn h2_listening_server_for_authority(authority: &str) -> Option<i64> {
     let (_, port, _) = parse_authority(authority);
     let mut matched = None;
@@ -172,7 +193,6 @@ pub unsafe extern "C" fn js_node_http2_connect(
             listeners,
             close_callbacks: Vec::new(),
             close_emitted: false,
-            pending_callbacks: Vec::new(),
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
@@ -258,14 +278,16 @@ unsafe fn client_servername(options: f64) -> Option<String> {
 
 /// `options.ca` — a PEM string, a Buffer, or an array of either.
 ///
-/// Node's `ca` REPLACES the platform roots rather than adding to them, so an
-/// absent option has to stay an empty list here and mean "keep the defaults"
-/// downstream; returning a single empty blob would trust nothing.
-unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
+/// Node's `ca` REPLACES the platform roots rather than adding to them. A falsy
+/// one is absent and keeps them; `[]` trusts nothing.
+unsafe fn client_ca_material(options: f64) -> Option<Vec<Vec<u8>>> {
     unsafe {
+        unsafe extern "C" {
+            fn js_is_truthy(value: f64) -> i32;
+        }
         let value = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "ca");
-        if value.is_undefined() || value.is_null() {
-            return Vec::new();
+        if js_is_truthy(f64::from_bits(value.bits())) == 0 {
+            return None;
         }
         let mut out = Vec::new();
         let array = value.as_pointer::<perry_ffi::ArrayHeader>();
@@ -274,10 +296,10 @@ unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
             for index in 0..len {
                 out.push(pem_bytes(perry_ffi::js_array_get(array, index)));
             }
-            return out;
+            return Some(out);
         }
         out.push(pem_bytes(value));
-        out
+        Some(out)
     }
 }
 
@@ -494,6 +516,31 @@ pub(crate) mod tests {
         );
     }
 
+    /// The options object of `http2.connect(url, { ca })`.
+    fn ca_of(ca: JsValue) -> Option<Vec<Vec<u8>>> {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let ca = scope.root_nanbox(f64::from_bits(ca.bits()));
+        let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        unsafe {
+            perry_ffi::runtime_set(options.get(), b"ca", ca.get());
+            client_ca_material(options.get())
+        }
+    }
+
+    #[test]
+    fn only_a_falsy_ca_keeps_the_platform_roots() {
+        for absent in [
+            JsValue::UNDEFINED,
+            JsValue::NULL,
+            JsValue::FALSE,
+            JsValue::from_number(0.0),
+        ] {
+            assert_eq!(ca_of(absent), None);
+        }
+        let empty = JsValue::from_object_ptr(unsafe { perry_ffi::js_array_alloc(0) });
+        assert_eq!(ca_of(empty), Some(Vec::new()));
+    }
+
     /// The events queued for one handle, without draining the global queue —
     /// these tests run in the same process as every other test in this crate
     /// and must not consume each other's events.
@@ -537,7 +584,6 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             close_callbacks: Vec::new(),
             close_emitted: false,
-            pending_callbacks: Vec::new(),
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
@@ -753,9 +799,9 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             encoding: None,
             response_status: 0,
-            response_headers: Vec::new(),
             turnloop_conn: 0,
-            turnloop_responded: false,
+            exchange: None,
+            state: None,
             request_started: true,
             close_queued: false,
         });
@@ -832,9 +878,9 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             encoding: None,
             response_status: 200,
-            response_headers: Vec::new(),
             turnloop_conn: 0,
-            turnloop_responded: false,
+            exchange: None,
+            state: None,
             request_started: true,
             close_queued: false,
         })
@@ -855,14 +901,14 @@ pub(crate) mod tests {
         assert_eq!(events_for(stream_handle), vec!["data", "end", "close"]);
     }
 
-    /// A server stream's `'close'` is not queued on this path.
     #[test]
-    fn a_server_stream_queues_no_client_close() {
+    fn a_server_stream_queues_one_close() {
         let mut session = client_session(0);
         session.session_type = 0;
         let stream_handle = stream_of(register_handle(session));
         crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
-        assert!(events_for(stream_handle).is_empty());
+        crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
+        assert_eq!(events_for(stream_handle), vec!["close"]);
     }
 
     /// `session.request()` on a session that is not on turnloop: the stream must
@@ -884,9 +930,9 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             encoding: None,
             response_status: 0,
-            response_headers: Vec::new(),
             turnloop_conn: 0,
-            turnloop_responded: false,
+            exchange: None,
+            state: None,
             request_started: false,
             close_queued: false,
         });

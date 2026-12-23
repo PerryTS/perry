@@ -1,0 +1,1 @@
+- `find`, `findIndex`, `findLast` and `findLastIndex` pass `undefined` for a hole or an absent array-like index to a callback that tests for it. The whole-program facts left that value out, so `v === undefined` was folded to `false`.

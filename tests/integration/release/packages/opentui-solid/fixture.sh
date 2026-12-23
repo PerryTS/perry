@@ -7,8 +7,7 @@ fixture_dir="$PWD"
 mkdir -p work
 cp package.json package-lock.json tsconfig.json host.ts main.tsx oracle.mjs work/
 cd work
-npm ci --ignore-scripts --no-audit --no-fund > install.log 2>&1
-fixture_setup opentui-solid
+fixture_setup opentui-solid --ignore-scripts
 node oracle.mjs
 node --conditions=browser main.oracle.ts > oracle-out.txt
 diff -u "$fixture_dir/expected.txt" oracle-out.txt

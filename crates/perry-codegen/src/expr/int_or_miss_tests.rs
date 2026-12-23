@@ -56,6 +56,16 @@ fn declare(id: u32, name: &str, lexical: bool, init: Expr) -> Stmt {
 
 /// The IR of `f(a: Int16Array, b: Uint8Array, i: number, j: number)`.
 fn compile(stmts: Vec<Stmt>) -> String {
+    compile_with(stmts, &[])
+}
+
+/// [`compile`] with R-TA-KEY-MISS published for the sites `key_miss`.
+fn compile_with(stmts: Vec<Stmt>, key_miss: &[usize]) -> String {
+    compile_facts(stmts, key_miss, &[])
+}
+
+/// [`compile_with`], the facts proving each of `numbers` a Number.
+fn compile_facts(stmts: Vec<Stmt>, key_miss: &[usize], numbers: &[u32]) -> String {
     let f = function(
         10,
         "f",
@@ -77,6 +87,10 @@ fn compile(stmts: Vec<Stmt>) -> String {
             .ta_elements
             .insert(*site, if n % 2 == 0 { 2 } else { 1 });
     }
+    for &n in key_miss {
+        elision.ta_key_miss.insert(SITES[n]);
+    }
+    elision.number_inputs.extend(numbers);
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
         elision: std::sync::Arc::new(elision),
@@ -142,7 +156,8 @@ fn mixed(result: Expr) -> Vec<Stmt> {
 #[test]
 fn a_local_of_both_miss_kinds_is_refused_where_it_is_read_as_a_value() {
     let as_value = compile(mixed(Expr::LocalGet(5)));
-    assert_eq!(labels(&as_value, "tael.iom."), 0, "{as_value}");
+    // The one pair is the read in `a[1] + 1` (R-ADD-NUMBER), not the local's.
+    assert_eq!(labels(&as_value, "tael.iom.slow"), 1, "{as_value}");
     let compared = compile(mixed(compare(
         CompareOp::Lt,
         Expr::LocalGet(5),
@@ -286,7 +301,9 @@ fn a_wide_sum_and_an_unproven_operand_keep_their_lowering() {
         wide,
         read(1, B, Expr::Integer(1)),
     ))]);
-    assert_eq!(labels(&f, "tael.iom.slow"), 0, "{f}");
+    assert_eq!(count(&f, "mul i64"), 0, "{f}");
+    assert_eq!(count(&f, " fmul "), 2, "{f}");
+    assert_eq!(count(&f, " fadd "), 1, "{f}");
     let f = compile(vec![or_zero(binary(
         BinaryOp::Add,
         read(0, A, Expr::Integer(0)),
@@ -347,4 +364,203 @@ fn a_bitwise_node_over_an_operand_that_is_none_keeps_its_own_lowering() {
     };
     let selected = with(binary(BinaryOp::Add, or12, Expr::LocalGet(5)));
     assert!(labels(&selected, "tael.iom.slow") >= 1, "{selected}");
+}
+
+/// `(a[b[1]] + 1) | 0`: the key `b[1]` may be `undefined`.
+fn keyed_by_a_read() -> Vec<Stmt> {
+    vec![or_zero(binary(
+        BinaryOp::Add,
+        read(0, A, read(1, B, Expr::Integer(1))),
+        Expr::Integer(1),
+    ))]
+}
+
+/// R-TA-KEY-MISS: with the fact the key is a pair, a missed key is -1, and
+/// the read's bounds test is one unsigned compare of that full-width value;
+/// no block is added beside the two reads' own.
+#[test]
+fn a_key_that_may_be_undefined_is_a_pair_with_the_fact() {
+    let f = compile_with(keyed_by_a_read(), &[0]);
+    assert_eq!(labels(&f, "tael.iom.slow"), 2, "{f}");
+    let key = f
+        .lines()
+        .find_map(|l| {
+            let (name, rest) = l.trim().split_once(" = select i1 ")?;
+            rest.contains(", i64 -1, i64 ").then_some(name)
+        })
+        .unwrap_or_else(|| panic!("the missed key is -1:\n{f}"));
+    assert_eq!(count(&f, ", i64 -1, i64 "), 1, "{f}");
+    assert_eq!(
+        count(&f, &format!("icmp ult i64 {key},")),
+        1,
+        "the bounds test compares the selected key itself:\n{f}"
+    );
+    // Nothing narrows or converts the key ahead of its test.
+    for l in f
+        .lines()
+        .take_while(|l| !l.contains(&format!("icmp ult i64 {key},")))
+    {
+        assert!(
+            !l.contains(&format!("{key} to ")) && !l.contains(&format!("@llvm.assume(i1 {key}")),
+            "{l}\n{f}"
+        );
+    }
+    assert_eq!(count(&f, " fadd "), 0, "{f}");
+}
+
+/// Without the fact the key `undefined` may name a property: the read is no
+/// node and nothing of the pair key is emitted.
+#[test]
+fn a_key_that_may_be_undefined_is_no_pair_without_the_fact() {
+    let f = compile(keyed_by_a_read());
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+    // The fact of another site does not carry over.
+    let f = compile_with(keyed_by_a_read(), &[2]);
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+}
+
+/// `return (a[b[1]] || 12) + b[2]`, with no local of this module: the tree
+/// is lowered for the pair key alone, and only its result is a Number.
+#[test]
+fn a_value_over_a_pair_key_read_needs_no_local() {
+    let stmts = || {
+        vec![Stmt::Return(
+            Some(binary(
+                BinaryOp::Add,
+                Expr::Logical {
+                    op: LogicalOp::Or,
+                    left: Box::new(read(0, A, read(1, B, Expr::Integer(1)))),
+                    right: Box::new(Expr::Integer(12)),
+                    byte_offset: 0,
+                },
+                read(3, B, Expr::Integer(2)),
+            )),
+            0,
+        )]
+    };
+    let f = compile_with(stmts(), &[0]);
+    assert_eq!(count(&f, ", i64 -1, i64 "), 1, "{f}");
+    assert_eq!(count(&f, " fadd "), 0, "{f}");
+    // The result alone: a key that names no element is answered without the
+    // `[[Get]]` (R-TA-KEY-EXACT), so neither it nor its key is made a Number.
+    assert_eq!(count(&f, " sitofp i64 "), 1, "{f}");
+    assert_eq!(count(&f, "@js_dyn_index_get("), 0, "{f}");
+    let f = compile(stmts());
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+}
+
+/// The fact does not rule out a BigInt key: a key whose own site has no
+/// proven integer kind (a BigInt kind is never published) is no pair.
+#[test]
+fn a_key_of_no_proven_integer_kind_is_no_pair_with_the_fact() {
+    let key = Expr::IndexGet {
+        element_offset: 39,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(B)),
+        index: Box::new(Expr::Integer(1)),
+    };
+    let f = compile_with(
+        vec![or_zero(binary(
+            BinaryOp::Add,
+            read(0, A, key),
+            Expr::Integer(1),
+        ))],
+        &[0],
+    );
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+}
+
+/// A key that is a Number here keeps its lowering with the fact present.
+#[test]
+fn a_number_key_ignores_the_key_miss_fact() {
+    let with = compile_with(vec![or_zero(a_plus_b())], &[0, 1]);
+    let without = compile(vec![or_zero(a_plus_b())]);
+    assert_eq!(with, without);
+}
+
+const DYNAMIC_ADD: &str = "call double @js_dynamic_string_or_number_add";
+
+/// `const x = b[0]; return <result>` with `i` a proven Number or not.
+fn add_to_read(result: Expr, i_is_number: bool) -> String {
+    let numbers: &[u32] = if i_is_number { &[I] } else { &[] };
+    compile_facts(
+        vec![
+            declare(5, "x", true, read(1, B, Expr::Integer(0))),
+            Stmt::Return(Some(result), 0),
+        ],
+        &[],
+        numbers,
+    )
+}
+
+/// R-ADD-NUMBER: a Number plus a local with a pair, on either side, is one
+/// `fadd` of the integer's double, NaN where the bit is set.
+#[test]
+fn a_number_plus_a_read_local_is_one_float_add() {
+    for (l, r) in [(I, 5), (5, I)] {
+        let f = add_to_read(
+            binary(BinaryOp::Add, Expr::LocalGet(l), Expr::LocalGet(r)),
+            true,
+        );
+        assert_eq!(count(&f, DYNAMIC_ADD), 0, "{f}");
+        assert_eq!(labels(&f, "guarded_add."), 0, "{f}");
+        assert_eq!(count(&f, "fadd double"), 1, "{f}");
+        assert_eq!(count(&f, "double 0x7FF8000000000000, double"), 1, "{f}");
+    }
+}
+
+/// The same for the read in place, and for a tree of pairs beside the Number:
+/// the tree is summed as integers and converts once.
+#[test]
+fn a_number_plus_a_read_or_a_tree_of_pairs_is_one_float_add() {
+    let direct = add_to_read(
+        binary(
+            BinaryOp::Add,
+            Expr::LocalGet(I),
+            read(3, B, Expr::Integer(2)),
+        ),
+        true,
+    );
+    let tree = add_to_read(
+        binary(
+            BinaryOp::Add,
+            Expr::LocalGet(I),
+            binary(
+                BinaryOp::Add,
+                binary(BinaryOp::Mul, Expr::LocalGet(5), Expr::Integer(3)),
+                Expr::LocalGet(5),
+            ),
+        ),
+        true,
+    );
+    for f in [&direct, &tree] {
+        assert_eq!(count(f, DYNAMIC_ADD), 0, "{f}");
+        assert_eq!(count(f, "fadd double"), 1, "{f}");
+    }
+    assert!(count(&tree, "mul i64") >= 1, "{tree}");
+}
+
+/// The other operand may be a string: `+` keeps its dynamic arm.
+#[test]
+fn an_unproven_operand_keeps_the_dynamic_add() {
+    let f = add_to_read(
+        binary(BinaryOp::Add, Expr::LocalGet(I), Expr::LocalGet(5)),
+        false,
+    );
+    assert!(count(&f, DYNAMIC_ADD) >= 1, "{f}");
+}
+
+/// An element read at a site with no proof may hold anything.
+#[test]
+fn a_read_of_an_unproven_site_keeps_the_dynamic_add() {
+    let unproven = Expr::IndexGet {
+        element_offset: 41,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(J)),
+        index: Box::new(Expr::Integer(0)),
+    };
+    let f = add_to_read(binary(BinaryOp::Add, Expr::LocalGet(I), unproven), true);
+    assert!(count(&f, "js_dynamic_string_or_number_add") >= 1, "{f}");
 }

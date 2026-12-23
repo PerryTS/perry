@@ -1,0 +1,1 @@
+- fix(codegen): an array element store makes every call before its first write: the kind note, the write barrier and the layout note, then the slot, then the length. The order no longer depends on what the runtime effects table says about these calls.

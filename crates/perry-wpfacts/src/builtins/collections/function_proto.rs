@@ -444,15 +444,15 @@ pub(in crate::builtins) fn function_method(
     let c = m.calls[call as usize].clone();
     match name {
         // A well-known-symbol member of `Function.prototype`: only
-        // `@@hasInstance` (OrdinaryHasInstance reads `prototype`, a data
-        // property of a function; it calls nothing). Any other symbol is
+        // `@@hasInstance` (OrdinaryHasInstance). Any other symbol is
         // absent on a function value: a protocol touch (ToPrimitive,
         // iteration) finds nothing there, a call of it throws.
         Some(n) if n.starts_with(WK_PREFIX) => {
             if n == crate::model::WK_HAS_INSTANCE {
-                // OrdinaryHasInstance( this, V ) (7.3.22): on a Proxy `this`
-                // step 4 is its [[Get]] of `prototype` (10.5.8: the `get`
-                // trap, Receiver the Proxy); steps 5-6 walk V's chain with
+                // OrdinaryHasInstance( this, V ) (7.3.22): step 4 is Get(
+                // this, "prototype" ) (`Model::instanceof_prototype`), on a
+                // Proxy `this` its [[Get]] (10.5.8: the `get` trap, Receiver
+                // the Proxy); steps 5-6 walk V's chain with
                 // [[GetPrototypeOf]] (a Proxy there runs its trap), as the
                 // `instanceof` operator's walk (`Model::instanceof_walk`).
                 // A superset where IsCallable(this) is false (step 1: false
@@ -460,6 +460,7 @@ pub(in crate::builtins) fn function_method(
                 if let Some(&v) = c.arg(0) {
                     m.instanceof_walk(v);
                 }
+                m.instanceof_prototype(t);
                 if let TokKind::Proxy(p) = m.toks[t as usize] {
                     let k = m.atom("prototype");
                     m.proxy_get(p, Key::Named(k), NO_NODE);

@@ -76,7 +76,7 @@ fn parse_tz_offset(rest: &str) -> Option<i64> {
     let (hh, mm) = if let Some((h, m)) = body.split_once(':') {
         (h, m)
     } else if body.len() == 4 {
-        (&body[0..2], &body[2..4])
+        (body.get(0..2)?, body.get(2..4)?)
     } else if body.len() == 2 {
         (body, "0")
     } else {
@@ -333,7 +333,7 @@ fn parse_iso8601(s: &str, padded: bool) -> Option<f64> {
         if b.len() < idx + 3 {
             return None;
         }
-        month1 = s[idx + 1..idx + 3].parse().ok()?;
+        month1 = s.get(idx + 1..idx + 3)?.parse().ok()?;
         if !(1..=12).contains(&month1) {
             return None;
         }
@@ -342,7 +342,7 @@ fn parse_iso8601(s: &str, padded: bool) -> Option<f64> {
             if b.len() < idx + 3 {
                 return None;
             }
-            day = s[idx + 1..idx + 3].parse().ok()?;
+            day = s.get(idx + 1..idx + 3)?.parse().ok()?;
             if !(1..=31).contains(&day) {
                 return None;
             }
@@ -435,7 +435,7 @@ fn month_from_name(tok: &str) -> Option<u32> {
     if t.len() < 3 {
         return None;
     }
-    let abbr = &t[..3];
+    let abbr = t.get(..3)?;
     FULL_MONTHS
         .iter()
         .position(|m| m.starts_with(abbr) && t.len() <= m.len() && m.starts_with(&t))

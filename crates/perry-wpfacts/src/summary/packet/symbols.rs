@@ -211,6 +211,17 @@ impl Model {
             Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
             Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
+            Cons::MemberOf {
+                src,
+                arr,
+                callee,
+                elems,
+                dst,
+                includes,
+            } => format!(
+                "MemberOf src={:?} arr={:?} callee={:?} elems={:?} dst={:?} includes={includes}",
+                src, arr, callee, elems, dst
+            ),
             Cons::NotInstance { ns, hook, dst } => {
                 format!("NotInstance ns={ns:?} hook={:?} dst={:?}", hook, dst)
             }

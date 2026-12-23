@@ -22,6 +22,7 @@ use std::cell::Cell;
 pub(crate) mod hooks;
 mod proto_methods;
 mod statics;
+mod zip;
 pub(crate) use proto_methods::install_prototype_methods;
 pub use proto_methods::{
     dispatch_iterator_helper_method, is_iterator_helper_method,
@@ -34,6 +35,8 @@ pub(crate) use statics::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zip_tests;
 
 /// Class id reserved for lazy iterator-helper objects.
 ///
@@ -68,6 +71,8 @@ const OP_FLATMAP: i32 = 5;
 /// An `Iterator.from` wrapper: an Iterator Record with its own prototype.
 const OP_WRAP: i32 = 6;
 const OP_CONCAT: i32 = 7;
+/// `Iterator.zip` / `Iterator.zipKeyed` (fields in [`zip`]).
+const OP_ZIP: i32 = 8;
 
 /// Identity: the iterator itself. Others: the record or helper they step.
 const F_ITERATED: u32 = 0;
@@ -186,16 +191,19 @@ fn truthy(value: f64) -> bool {
 /// could not read as a property (a perry-native iterator) is resolved the way
 /// every other record resolves it.
 unsafe fn step_value(iter: f64, next: f64) -> Option<f64> {
+    let mut value = f64::from_bits(crate::value::TAG_UNDEFINED);
+    (!step_done(iter, next, &mut value)).then_some(value)
+}
+
+/// The step behind [`step_value`]. A null `out` makes it IteratorStep: the
+/// result's `value` is not read.
+unsafe fn step_done(iter: f64, next: f64, out: *mut f64) -> bool {
     let next = if JSValue::from_bits(next.to_bits()).is_undefined() {
         crate::array::js_iterator_next_method(iter)
     } else {
         next
     };
-    let mut value = f64::from_bits(crate::value::TAG_UNDEFINED);
-    if crate::array::js_iterator_step(iter, next, &mut value) != 0 {
-        return None;
-    }
-    Some(value)
+    crate::array::js_iterator_step(iter, next, out) != 0
 }
 
 /// Allocate a helper. `iterated` and `arg` are rooted across the birth.
@@ -334,6 +342,17 @@ pub(crate) unsafe fn helper_step(iterated: f64) -> Option<f64> {
     }
 }
 
+/// IteratorStep on a record or helper: whether it is done, without reading a
+/// foreign result's `value`.
+unsafe fn helper_step_done(iterated: f64) -> bool {
+    let op = field(iterated, F_OP) as i32;
+    if op == OP_IDENTITY || op == OP_WRAP {
+        let (iter, next) = (field(iterated, F_ITERATED), field(iterated, F_NEXT));
+        return step_done(iter, next, std::ptr::null_mut());
+    }
+    helper_step(iterated).is_none()
+}
+
 /// One step of a non-identity helper. `close` is set while an abrupt
 /// completion must close the underlying iterator (IfAbruptCloseIterator).
 unsafe fn run_op(
@@ -431,6 +450,7 @@ unsafe fn run_op(
             }
             set_field(h(), F_STATE, get_iterator_direct(iter));
         },
+        OP_ZIP => zip::zip_step(h()),
         _ => None,
     }
 }
@@ -477,7 +497,9 @@ pub(crate) unsafe fn helper_return(obj: *mut ObjectHeader) -> f64 {
     if state == GEN_START {
         set_field(h(), F_GEN_STATE, GEN_DONE);
         // concat has opened nothing yet.
-        if op != OP_CONCAT {
+        if op == OP_ZIP {
+            zip::close_open(field(h(), F_ITERATED));
+        } else if op != OP_CONCAT {
             close_normal(field(h(), F_ITERATED));
         }
         return done();
@@ -487,6 +509,10 @@ pub(crate) unsafe fn helper_return(obj: *mut ObjectHeader) -> f64 {
     // only its active inner iterator).
     set_field(h(), F_GEN_STATE, GEN_RUNNING);
     let result = crate::exception::catch_thrown(|| {
+        if op == OP_ZIP {
+            zip::close_open(field(h(), F_ITERATED));
+            return;
+        }
         let inner = field(h(), F_STATE);
         if op == OP_CONCAT {
             if is_object(inner) {

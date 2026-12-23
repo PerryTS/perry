@@ -10,7 +10,8 @@
 //! ```
 //!
 //! Such a binding gets the TDZ-seeded cell the forward-capture path already
-//! gives a binding a closure can read early, so every read of it checks.
+//! gives a binding a closure can read early, so every read of it checks, and
+//! every store ([`LoweringContext::guard_store`]).
 //! A binding no later case names is untouched.
 
 use std::collections::HashSet;
@@ -65,12 +66,16 @@ pub(crate) fn register_switch_case_tdz_lets(ctx: &mut LoweringContext, cases: &[
                 let mut binding_idents: Vec<(String, u32)> = Vec::new();
                 super::collect_pat_forward_idents(&decl.name, &mut binding_idents);
                 for (name, span_lo) in binding_idents {
-                    if !after.contains(&name) || ctx.lexical_forward_decls.contains_key(&span_lo) {
+                    if !after.contains(&name) {
+                        continue;
+                    }
+                    if let Some(&id) = ctx.lexical_forward_decls.get(&span_lo) {
+                        ctx.switch_case_tdz_ids.insert(id);
                         continue;
                     }
                     let id = ctx.fresh_local();
-                    ctx.var_hoisted_ids.insert(id);
-                    ctx.tdz_forward_ids.insert(id);
+                    ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
+                    ctx.switch_case_tdz_ids.insert(id);
                     ctx.nested_forward_scope_ids.insert(id);
                     ctx.lexical_forward_decls.insert(span_lo, id);
                 }
