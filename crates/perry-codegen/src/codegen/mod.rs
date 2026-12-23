@@ -1088,6 +1088,11 @@ fn lower_module(
         llmod.declare_function("js_async_module_import", DOUBLE, &[I64]);
         llmod.declare_function("js_async_module_require", crate::types::VOID, &[I64]);
         llmod.declare_function("js_async_module_entry", crate::types::VOID, &[I64]);
+        llmod.declare_function(
+            "js_async_module_entry_reporting",
+            crate::types::VOID,
+            &[I64],
+        );
         for prefix in opts.dynamic_import_path_to_prefix.values() {
             if !prefix.starts_with("__node_submod__") && !prefix.starts_with("__native_mod__") {
                 llmod.declare_function(&format!("{prefix}__async_record"), I64, &[]);

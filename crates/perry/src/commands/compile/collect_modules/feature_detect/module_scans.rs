@@ -280,6 +280,55 @@ pub(super) fn module_reads_process_by_value(module: &perry_hir::Module) -> bool 
     module_any_expr(module, &mut reads)
 }
 
+/// Whether the module registers a listener on `process` for an event it does
+/// not name with a literal, so it may be any event.
+pub(super) fn module_registers_computed_process_event(module: &perry_hir::Module) -> bool {
+    use perry_hir::Expr;
+
+    fn listener_method(method: &str) -> bool {
+        matches!(
+            method,
+            "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
+        )
+    }
+    fn computed(event: Option<&Expr>) -> bool {
+        event.is_some_and(|event| !matches!(event, Expr::String(_)))
+    }
+    fn registers(expr: &Expr) -> bool {
+        let found = match expr {
+            Expr::ProcessOn { event, .. } | Expr::ProcessOnce { event, .. } => {
+                computed(Some(event))
+            }
+            Expr::NativeMethodCall {
+                module,
+                method,
+                args,
+                ..
+            } => {
+                matches!(
+                    module.as_str(),
+                    "process" | "process.default" | "process.namespace"
+                ) && listener_method(method)
+                    && computed(args.first())
+            }
+            Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+                matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
+                    if listener_method(property)
+                        && (process_ref(object) || matches!(object.as_ref(), Expr::GlobalGet(0))))
+                    && computed(args.first())
+            }
+            Expr::Closure { body, .. } => stmts_any_expr(body, &mut registers),
+            _ => false,
+        };
+        found || {
+            let mut found = false;
+            perry_hir::walker::walk_expr_children(expr, &mut |child| found |= registers(child));
+            found
+        }
+    }
+    module_any_expr(module, &mut registers)
+}
+
 /// The `performance.now()` sites of the module
 /// (`perry_hir::folded_call::global_performance_now`), counted once per
 /// source position. Each spells `"performance"` once in the HIR debug text,

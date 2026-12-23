@@ -424,6 +424,37 @@ callback_info!(REJECTED, rejected);
 callback_info!(IMPORT_JOB, import_job);
 callback_info!(IMPORT_FULFILLED, import_fulfilled);
 callback_info!(IMPORT_REJECTED, import_rejected);
+callback_info!(ENTRY_REJECTED, entry_rejected);
+callback_info!(ENTRY_ERROR_JOB, entry_error_job);
+
+/// Raise an error of an ES module entry's evaluation as an uncaught exception,
+/// in the `jobs`th promise job from now. Node evaluates the entry inside async
+/// functions, so its report follows the reactions of the four promises between
+/// the evaluation and `triggerUncaughtException`; jobs the program queued
+/// before the throw run first.
+pub(crate) fn report_entry_error(error: f64, jobs: u8) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(error);
+    let job = js_closure_alloc(&ENTRY_ERROR_JOB, 2);
+    js_closure_set_capture_f64(job, 0, f64::from(jobs));
+    js_closure_set_capture_f64(job, 1, error.get_nanbox_f64());
+    crate::builtins::js_queue_microtask(job as i64);
+}
+extern "C" fn entry_error_job(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
+    let jobs = js_closure_get_capture_f64(c, 0) as u8;
+    let error = js_closure_get_capture_f64(c, 1);
+    if jobs > 1 {
+        report_entry_error(error, jobs - 1);
+    } else {
+        crate::os_hook_slots::emit_process_uncaught_exception(error);
+    }
+    UNDEFINED
+}
+/// The first of the four jobs, for a rejected evaluation capability.
+extern "C" fn entry_rejected(_c: *const ClosureHeader, _this: JsThis, value: f64) -> f64 {
+    report_entry_error(value, 3);
+    UNDEFINED
+}
 
 /// # Safety
 /// `addr` is the target module's emitted record, returned by its accessor.
@@ -449,6 +480,23 @@ unsafe fn settled(m: *mut AsyncModule) -> bool {
 /// `addr` is the compiled entry module's record.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
+    let m = evaluate_entry(addr, false);
+    if (*m).status == FAILED {
+        crate::exception::throw_open((*m).error);
+    }
+}
+
+/// `js_async_module_entry` for a program that may take an uncaught error: a
+/// failed evaluation is reported to its listeners, and this returns.
+///
+/// # Safety
+/// `addr` is the compiled entry module's record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_async_module_entry_reporting(addr: i64) {
+    evaluate_entry(addr, true);
+}
+
+unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
     #[cfg(perry_gc_instruments)]
     let walk = {
         crate::snap_census::entry_record(addr as usize);
@@ -457,6 +505,14 @@ pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
     let m = evaluate(addr as *mut AsyncModule);
     #[cfg(perry_gc_instruments)]
     drop(walk);
+    if reports {
+        let rejected = handler(&ENTRY_REJECTED, m, UNDEFINED);
+        promise::then::js_promise_attach_handlers(
+            promise_ptr((*m).capability),
+            ptr::null(),
+            rejected,
+        );
+    }
     // Entry evaluation owns the host's startup await. Dependency traversal
     // has finished before the first checkpoint can resume a suspended body.
     // Each turn is the one the synchronous `await` loop runs (fs_await.rs):
@@ -480,9 +536,7 @@ pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
         }
         crate::event_pump::js_wait_for_event();
     }
-    if (*m).status == FAILED {
-        crate::exception::throw_open((*m).error);
-    }
+    m
 }
 
 /// # Safety

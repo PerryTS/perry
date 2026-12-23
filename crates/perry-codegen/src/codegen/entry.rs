@@ -200,8 +200,14 @@ pub(super) fn compile_module_entry(
     // A worker evaluates the program entry as a module on its own thread.
     // Share the ordinary initializer (including its per-thread guard and
     // dependency walk) with main instead of giving the entry a no-op stub.
+    // The same for a program that may take an uncaught error: its module
+    // bodies run in a function of their own, which `js_run_entry` leaves when
+    // one throws, and `main` goes on to the event loop.
+    let trapped_entry = is_entry && evaluates_under_trap(cross_module, is_dylib || browser_eval);
     let entry_in_init = is_entry
-        && ((llmod.program_has_worker && !native_worker_image) || cross_module.program_has_tla);
+        && ((llmod.program_has_worker && !native_worker_image)
+            || cross_module.program_has_tla
+            || trapped_entry);
     // Image run (`PERRY_SNAP_IMAGE_RUN` set while compiling): a plain program
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
@@ -288,6 +294,19 @@ pub(super) fn compile_module_entry(
                 let _ = stub.create_block("entry");
                 stub.block_mut(0).unwrap().ret_void();
             }
+        }
+
+        if trapped_entry {
+            let evaluate = llmod.define_function(&entry_evaluate_name(module_prefix), VOID, vec![]);
+            evaluate.startup = true;
+            let blk = evaluate.create_block("entry");
+            for prefix in non_entry_module_prefixes {
+                if !cross_module.deferred_module_prefixes.contains(prefix) {
+                    blk.call_void(&format!("{prefix}__init"), &[]);
+                }
+            }
+            blk.call_void(&format!("{module_prefix}__init"), &[]);
+            blk.ret_void();
         }
 
         // Two-phase realm (the default; `PERRY_REALM_TWO_PHASE=0` is off):
@@ -983,7 +1002,7 @@ pub(super) fn compile_module_entry(
                 );
             }
             for (index, prefix) in non_entry_module_prefixes.iter().enumerate() {
-                if cross_module.deferred_module_prefixes.contains(prefix) {
+                if trapped_entry || cross_module.deferred_module_prefixes.contains(prefix) {
                     continue;
                 }
                 if let Some(const_name) = debug_init_chain.get(index) {
@@ -1519,15 +1538,31 @@ pub(super) fn compile_module_entry(
                 ctx.block()
                     .call_void("js_snap_entry_module", &[(I32, worker)]);
             }
-            if cross_module.program_has_tla {
+            if trapped_entry {
+                let evaluate = format!(
+                    "ptrtoint (ptr @{} to i64)",
+                    entry_evaluate_name(module_prefix)
+                );
+                let esm = if entry_evaluates_as_esm(hir, cross_module) {
+                    "1"
+                } else {
+                    "0"
+                };
+                ctx.block()
+                    .call_void("js_run_entry", &[(I64, &evaluate), (I32, esm)]);
+            } else if cross_module.program_has_tla {
                 if entry_evaluates_as_esm(hir, cross_module) {
                     ctx.block().call_void("js_mark_entry_module_esm", &[]);
                 }
                 let record =
                     ctx.block()
                         .call(I64, &format!("{}__async_record", module_prefix), &[]);
-                ctx.block()
-                    .call_void("js_async_module_entry", &[(I64, &record)]);
+                let run = if cross_module.app_metadata.may_take_uncaught {
+                    "js_async_module_entry_reporting"
+                } else {
+                    "js_async_module_entry"
+                };
+                ctx.block().call_void(run, &[(I64, &record)]);
             } else {
                 ctx.block()
                     .call_void(&format!("{}__init", module_prefix), &[]);
@@ -1958,6 +1993,22 @@ pub(super) fn compile_module_entry(
         }
     }
     Ok(())
+}
+
+/// Whether `main` evaluates the program's modules under `js_run_entry`: an
+/// executable that may take an uncaught error. A program with top-level await
+/// keeps its errors in its async records (`js_async_module_entry_reporting`),
+/// and WebAssembly keeps the direct calls.
+pub(super) fn evaluates_under_trap(cross_module: &CrossModuleCtx, is_library: bool) -> bool {
+    cross_module.app_metadata.may_take_uncaught
+        && !is_library
+        && !cross_module.program_has_tla
+        && !cross_module.target_triple.starts_with("wasm")
+}
+
+/// The function `js_run_entry` runs.
+fn entry_evaluate_name(module_prefix: &str) -> String {
+    format!("{module_prefix}__entry_evaluate")
 }
 
 const MAIN_ARGC: &str = "%argc";

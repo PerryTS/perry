@@ -68,6 +68,11 @@ pub struct AppMetadata {
     /// (R-IMPORT-CONST), each as its symbol prefix and the name of one such
     /// binding. The module's start checks that they have finished.
     pub imported_const_owners: Vec<(String, String)>,
+    /// The program names an uncaught-error event or capture setter of
+    /// `process`, so an error its module evaluation throws may be taken and
+    /// the program go on. Set only on the entry module: `main` then evaluates
+    /// the modules under a trap (`js_run_entry`).
+    pub may_take_uncaught: bool,
 }
 
 impl Default for AppMetadata {
@@ -83,6 +88,7 @@ impl Default for AppMetadata {
             entry_declared_esm: None,
             native_provider_installs: Vec::new(),
             imported_const_owners: Vec::new(),
+            may_take_uncaught: false,
         }
     }
 }
