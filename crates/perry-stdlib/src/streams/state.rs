@@ -259,10 +259,8 @@ pub(super) struct ReadableStreamData {
     /// of receiving a Web Streams controller.
     pub(super) pull_returns_byte_chunk: bool,
     pub(super) pulling: bool,
-    /// Byte stream: its `pull()` runs and the stream asked for more since.
+    /// `pull()` runs and the stream asked for more since.
     pub(super) pull_again: bool,
-    /// A forced pull waits for `started`.
-    pub(super) forced_before_start: bool,
     /// `start()` returned and its result settled: `pull()` may run.
     pub(super) started: bool,
     /// Node's `closeRequested`: `close()` found chunks still queued. It stays
@@ -376,7 +374,6 @@ impl ReadableStreamData {
             pull_returns_byte_chunk: false,
             pulling: false,
             pull_again: false,
-            forced_before_start: false,
             started: false,
             close_requested: false,
             canceled: false,
@@ -565,8 +562,8 @@ impl ReadableStreamData {
         self.set_slot(rs_slot::TEE_SOURCE, ref_value(source.unwrap_or(0)))
     }
 
-    /// Tee source: the promise its cancel() returns while both branches
-    /// cancel.
+    /// Cancelled tee branch: the promise its cancel() returned, pending until
+    /// the other branch is cancelled too or the source ends.
     pub(super) fn tee_cancel_promise(&self) -> Option<*mut Promise> {
         let p = promise_of(self.slot(rs_slot::TEE_CANCEL_PROMISE));
         (!p.is_null()).then_some(p)
@@ -576,6 +573,14 @@ impl ReadableStreamData {
             rs_slot::TEE_CANCEL_PROMISE,
             promise_value(promise.unwrap_or(std::ptr::null_mut())),
         )
+    }
+
+    /// Cancelled tee branch: its reason.
+    pub(super) fn tee_cancel_reason(&self) -> f64 {
+        self.slot(rs_slot::TEE_CANCEL_REASON)
+    }
+    pub(super) fn set_tee_cancel_reason(&self, reason: f64) {
+        self.set_slot(rs_slot::TEE_CANCEL_REASON, reason)
     }
 
     // ── transform bookkeeping (readable side of a TransformStream) ──
@@ -739,9 +744,15 @@ pub(super) struct WritableStreamData {
     pub(super) transform_pending_writes: usize,
     /// #6607: the close-request promise deferred until those jobs drain.
     pub(super) transform_pending_close: Option<*mut Promise>,
+    /// A transform() or flush() of the owner began and has not settled.
+    pub(super) transform_running: bool,
+    /// The answer of an `abort()` that waits for it (`transform_abort_waits`).
+    pub(super) transform_pending_abort: Option<*mut Promise>,
     /// `controller.error(e)` while a write is in flight: the stream errors
     /// with `e` once that write settles (WritableStreamStartErroring, then
-    /// WritableStreamFinishErroring when nothing is in flight).
+    /// WritableStreamFinishErroring when nothing is in flight). The writable
+    /// side of a TransformStream is `Errored` meanwhile, and only its `closed`
+    /// waits (`transform_error_writable`).
     pub(super) pending_error: Option<u64>,
     /// The controller's [[abortController]] (NaN-boxed object bits, 0 until
     /// `controller.signal` is first read); `abort()` signals it.
@@ -781,6 +792,8 @@ impl WritableStreamData {
             owner_transform: None,
             transform_pending_writes: 0,
             transform_pending_close: None,
+            transform_running: false,
+            transform_pending_abort: None,
             pending_error: None,
             abort_controller: 0,
             aborted: false,
@@ -816,8 +829,13 @@ impl WritableStreamData {
         if self.state == WritableState::Errored {
             visit_stream_value_slot(visitor, &mut self.error_value);
         }
-        if let Some(promise) = self.transform_pending_close.as_mut() {
-            visitor.visit_raw_mut_ptr_slot(promise);
+        for promise in [
+            &mut self.transform_pending_close,
+            &mut self.transform_pending_abort,
+        ] {
+            if let Some(promise) = promise {
+                visitor.visit_raw_mut_ptr_slot(promise);
+            }
         }
         if let Some(error) = self.pending_error.as_mut() {
             visit_stream_value_slot(visitor, error);
@@ -847,6 +865,7 @@ impl WritableStreamData {
             || promise(self.closed_promise)
             || promise(self.close_request_promise)
             || self.transform_pending_close.is_some_and(promise)
+            || self.transform_pending_abort.is_some_and(promise)
     }
 }
 
@@ -1606,6 +1625,7 @@ pub(crate) fn transform_side_tables_hold_for_test(id: usize) -> bool {
             s.owner_transform.is_some()
                 || s.transform_pending_writes != 0
                 || s.transform_pending_close.is_some()
+                || s.transform_pending_abort.is_some()
         })
         .unwrap_or(false)
         || ts_exists(TsRef(id))

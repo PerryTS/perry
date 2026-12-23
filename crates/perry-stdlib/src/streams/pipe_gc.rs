@@ -326,14 +326,34 @@ fn abort_of_locked_writable_returns_a_live_rejection() {
     });
 }
 
-#[test]
-fn write_of_released_writer_returns_a_live_rejection() {
+/// `act` on a released writer refuses and leaves the stream to the next owner.
+fn check_released_writer(act: unsafe fn(f64) -> *mut Promise) {
     moving_test(|scope| unsafe {
         let id = alloc_writable(0, 0, 0, 1.0);
         let writer = scope.root_nanbox_f64(js_writable_stream_get_writer(stream_value(id)));
         js_writer_release_lock(writer.get_nanbox_f64());
-        check_type_error_rejection(scope, || js_writer_write(writer.get_nanbox_f64(), 1.0));
+        let next = js_writable_stream_get_writer(stream_value(id));
+        js_writer_release_lock(writer.get_nanbox_f64());
+        check_type_error_rejection(scope, || act(writer.get_nanbox_f64()));
+        let stream = ws_rec(WsRef(id)).unwrap();
+        assert!(stream.state == WritableState::Writable);
+        assert_eq!(stream.writer_handle, Some(stream_id(next)));
     });
+}
+
+#[test]
+fn write_of_released_writer_returns_a_live_rejection() {
+    check_released_writer(|writer| unsafe { js_writer_write(writer, 1.0) });
+}
+
+#[test]
+fn close_of_released_writer_returns_a_live_rejection() {
+    check_released_writer(|writer| unsafe { js_writer_close(writer) });
+}
+
+#[test]
+fn abort_of_released_writer_returns_a_live_rejection() {
+    check_released_writer(|writer| unsafe { js_writer_abort(writer, UNDEFINED) });
 }
 
 #[test]
@@ -824,8 +844,9 @@ fn aborted_transform_writes_survive_each_rejection() {
             scope.root_raw_mut_ptr(write)
         });
         let reason = moving_value(scope);
+        js_writable_stream_abort(stream_value(writable), reason.get_nanbox_f64());
         POINT.set(Some(Point::Rejection));
-        super::transform::transform_abort_pending_writes(writable, reason.get_nanbox_f64());
+        js_promise_run_microtasks();
         assert!(POINT.get().is_none(), "the abort reaches the point");
         assert_rejected(&writes[0], &reason, "the first write");
         assert_rejected(&writes[1], &reason, "the second write");
@@ -845,8 +866,109 @@ fn abort_of_transform_keeps_the_reason_for_waiting_writes() {
         answer_across(scope, Point::Rejection, || {
             js_writable_stream_abort(stream_value(writable), reason.get_nanbox_f64())
         });
+        js_promise_run_microtasks();
         assert_rejected(&write, &reason, "the waiting write");
     });
+}
+
+/// An abort that waits for a running transform(): its answer and its reason
+/// survive a collection during the wait and one at the first settle.
+#[test]
+fn abort_waiting_for_a_transform_keeps_its_answer_and_reason() {
+    moving_test(|scope| unsafe {
+        let running = scope.root_raw_mut_ptr(js_promise_new());
+        let transform = js_transform_stream_new(
+            UNDEFINED,
+            perry_runtime::value::js_nanbox_pointer(returning(box_promise(
+                running.get_raw_mut_ptr(),
+            ))),
+            UNDEFINED,
+            UNDEFINED,
+            UNDEFINED,
+        );
+        let readable = js_transform_stream_readable(transform);
+        let reader = scope.root_nanbox_f64(js_readable_stream_get_reader(readable));
+        let read = scope.root_raw_mut_ptr(js_reader_read(reader.get_nanbox_f64()));
+        js_promise_mark_internally_handled(read.get_raw_mut_ptr());
+        let writer = js_writable_stream_get_writer(js_transform_stream_writable(transform));
+        let closed = scope.root_raw_mut_ptr(js_writer_closed(writer));
+        js_promise_mark_internally_handled(closed.get_raw_mut_ptr());
+        let write = scope.root_raw_mut_ptr(js_writer_write(writer, 1.0));
+        js_promise_run_microtasks();
+        let reason = moving_value(scope);
+        let answer = scope.root_raw_mut_ptr(js_writer_abort(writer, reason.get_nanbox_f64()));
+        perry_runtime::arena::gc_collect_minor_poisoning_from_space();
+        for promise in [&answer, &closed, &read, &write] {
+            assert_eq!(js_promise_state(promise.get_raw_mut_ptr()), 0);
+        }
+        js_promise_resolve(running.get_raw_mut_ptr(), UNDEFINED);
+        POINT.set(Some(Point::Rejection));
+        js_promise_run_microtasks();
+        assert_resolved(&write, "the write");
+        assert_resolved(&answer, "the abort");
+        assert_rejected(&read, &reason, "the read");
+        assert_rejected(&closed, &reason, "closed");
+    });
+}
+
+/// A flush() that fails, with a collection at the first rejection: the root
+/// scan takes the writable registry's lock, so none may be held there.
+#[test]
+fn failed_flush_settles_every_promise_across_a_collection() {
+    moving_test(|scope| unsafe {
+        let error = moving_value(scope);
+        let failed = scope.root_raw_mut_ptr(js_promise_rejected(error.get_nanbox_f64()));
+        js_promise_mark_internally_handled(failed.get_raw_mut_ptr());
+        let flush = returning(box_promise(failed.get_raw_mut_ptr()));
+        let transform = js_transform_stream_new(
+            UNDEFINED,
+            UNDEFINED,
+            perry_runtime::value::js_nanbox_pointer(flush),
+            UNDEFINED,
+            UNDEFINED,
+        );
+        let readable = js_transform_stream_readable(transform);
+        let reader = scope.root_nanbox_f64(js_readable_stream_get_reader(readable));
+        let read = scope.root_raw_mut_ptr(js_reader_read(reader.get_nanbox_f64()));
+        js_promise_mark_internally_handled(read.get_raw_mut_ptr());
+        let writer = js_writable_stream_get_writer(js_transform_stream_writable(transform));
+        let closed = scope.root_raw_mut_ptr(js_writer_closed(writer));
+        let answer = answer_across(scope, Point::Rejection, || js_writer_close(writer));
+        assert_rejected(&answer, &error, "the close request");
+        assert_rejected(&closed, &error, "closed");
+        assert_rejected(&read, &error, "the read");
+    });
+}
+
+/// Cancelling both branches: the source's cancel() and both answers survive a
+/// collection at `point`.
+fn check_tee_cancel(point: Point) {
+    moving_test(|scope| unsafe {
+        let error = moving_value(scope);
+        let id = alloc_readable(0, 0, throwing(error.get_nanbox_f64()), 1.0);
+        let branches = js_readable_stream_tee(stream_value(id));
+        let branches = scope.root_nanbox_f64(branches);
+        let branch = |i| {
+            let array = js_nanbox_get_pointer(branches.get_nanbox_f64()) as *const ArrayHeader;
+            f64::from_bits(js_array_get(array, i).bits())
+        };
+        let first = scope.root_raw_mut_ptr(js_readable_stream_cancel(branch(0), 1.0));
+        js_promise_mark_internally_handled(first.get_raw_mut_ptr());
+        assert_eq!(js_promise_state(first.get_raw_mut_ptr()), 0);
+        let second = answer_across(scope, point, || js_readable_stream_cancel(branch(1), 2.0));
+        assert_rejected(&first, &error, "the first branch's answer");
+        assert_rejected(&second, &error, "the second branch's answer");
+    });
+}
+
+#[test]
+fn tee_cancel_survives_the_promise_allocation() {
+    check_tee_cancel(Point::PromiseBirth);
+}
+
+#[test]
+fn tee_cancel_survives_its_rejection() {
+    check_tee_cancel(Point::Rejection);
 }
 
 /// The writable and the readable side of a native transform (`TextEncoderStream`).

@@ -5,7 +5,7 @@ use super::{
     build_iter_result, byob, close_pending, controller_stream_id, error_pending, js_closure_call1,
     js_promise_reject, js_promise_resolve, maybe_pull, native, pull::close_read_requests,
     reader_rec, rs_rec, stream_id, stream_range_error_with_code, tee, tee_branches_of,
-    tee_error_branches, throw_type_error_with_code, with_rs, ClosureHeader, JSValue, ReadableState,
+    throw_type_error_with_code, transform, with_rs, ClosureHeader, JSValue, ReadableState,
     ReaderRef, RsRef, TAG_UNDEFINED,
 };
 
@@ -26,7 +26,13 @@ pub(super) unsafe fn readable_strategy_size_to_number(value: f64) -> f64 {
     JSValue::from_bits(value.to_bits()).to_number()
 }
 
+/// ReadableStreamDefaultControllerError / ReadableByteStreamControllerError:
+/// every way for a readable stream to fail ends here. The error reaches the
+/// branches of a tee'd stream and the writable side of a TransformStream.
 pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
+    let reason = scope.root_nanbox_u64(reason_bits);
     let reader_id = {
         match rs_rec(RsRef(stream_id)).as_deref_mut() {
             Some(s) => {
@@ -40,9 +46,6 @@ pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
         }
     };
     // ReadableStreamError: `closed` rejects before the parked reads.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let held = state::Held::new(&scope, stream_id);
-    let reason = scope.root_nanbox_u64(reason_bits);
     if let Some(rid) = reader_id {
         let p = reader_rec(ReaderRef(rid))
             .as_deref()
@@ -52,6 +55,25 @@ pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
         }
     }
     error_pending(held.id(), reason.get_nanbox_u64());
+    tee::tee_error_branches(held.id(), reason.get_nanbox_u64());
+    if let Some(writable_id) = transform::transform_writable_for_readable(held.id()) {
+        // The jobs this releases see the writable side errored.
+        transform::transform_error_writable(writable_id, reason.get_nanbox_f64());
+        transform::transform_release_writes(held.id());
+    }
+}
+
+/// `controller.error()`: a closed or errored stream cannot error, and the
+/// parked BYOB reads of a closed one still wait for `respond(0)`.
+pub(super) unsafe fn error_if_open(stream_id: usize, reason: f64) {
+    if with_rs(RsRef(stream_id), |s| match s.state {
+        ReadableState::Readable => true,
+        ReadableState::Closed => !s.chunks_empty(),
+        ReadableState::Errored => false,
+    }) == Some(true)
+    {
+        error_readable_stream(stream_id, reason.to_bits());
+    }
 }
 
 pub(super) unsafe fn throw_invalid_readable_strategy_size(stream_id: usize, size: f64) -> ! {
@@ -79,13 +101,8 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, controller_stream_id(stream_handle));
     let result = controller_enqueue(stream_handle, chunk, true);
-    // ReadableByteStreamControllerCallPullIfNeeded.
-    if with_rs(RsRef(held.id()), |s| {
-        s.is_byte_stream && s.tee_branches().is_none()
-    }) == Some(true)
-    {
-        maybe_pull(held.id());
-    }
+    // ReadableStreamDefaultControllerCallPullIfNeeded, and its byte twin.
+    maybe_pull(held.id());
     result
 }
 
@@ -279,22 +296,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
     stream_handle: f64,
     reason: f64,
 ) -> f64 {
-    let id = controller_stream_id(stream_handle);
-    // #5989: erroring a tee'd source errors both branches.
-    if tee_branches_of(id).is_some() {
-        tee_error_branches(id, reason.to_bits());
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    // A closed or errored stream cannot error, and the parked BYOB reads of a
-    // closed one still wait for `respond(0)`.
-    if with_rs(RsRef(id), |s| match s.state {
-        ReadableState::Readable => false,
-        ReadableState::Closed => s.chunks_empty(),
-        ReadableState::Errored => true,
-    }) != Some(true)
-    {
-        error_readable_stream(id, reason.to_bits());
-    }
+    error_if_open(controller_stream_id(stream_handle), reason);
     f64::from_bits(TAG_UNDEFINED)
 }
 
