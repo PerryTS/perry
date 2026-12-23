@@ -17,6 +17,14 @@ for (const name of names) {
   console.log(cert.subject, cert.subjectAltName, cert.infoAccess);
 }
 
+// An email address is an IA5String, one byte for each character.
+for (const name of ["shape-names", "shape-attributes"]) {
+  const { raw } = new X509Certificate(readFileSync(new URL(`${name}.pem`, fixture)));
+  const der = Buffer.from(raw.toString("latin1").replaceAll("a@b.c", "\xe9@b.c"), "latin1");
+  const cert: any = new X509Certificate(der);
+  console.log(cert.subject, cert.subjectAltName, cert.toLegacyObject().subject.emailAddress, cert.toLegacyObject().subjectaltname);
+}
+
 // A name that contains the list's separator is one name, not two.
 const smuggler: any = new X509Certificate(readFileSync(new URL("shape-names.pem", fixture)));
 for (const host of ["a.example", "smuggled.example", "10.0.0.1", "2001:db8::1", "2001:db8::2"]) {

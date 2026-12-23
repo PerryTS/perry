@@ -619,7 +619,12 @@ pub fn attribute_value(attribute: &AttributeTypeAndValue) -> String {
                 .collect();
             String::from_utf16_lossy(&units)
         }
-        Tag::TeletexString => bytes.iter().copied().map(char::from).collect(),
+        // OpenSSL reads one byte of these as one character, also above 0x7f.
+        Tag::TeletexString
+        | Tag::Ia5String
+        | Tag::PrintableString
+        | Tag::NumericString
+        | Tag::VisibleString => bytes.iter().copied().map(char::from).collect(),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
