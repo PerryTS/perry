@@ -842,6 +842,11 @@ class SerialLane(Repo):
         scratch.mkdir()
 
         def interrupted(futures):
+            if not futures:  # The parallel lane is empty.
+                return []
+            parity.wait(futures)
+            # Both finished cases still hold a build at this point.
+            self.assertEqual(len(list(scratch.glob("*/*/case*"))), 2)
             raise KeyboardInterrupt
 
         with mock.patch.object(parity, "as_completed", interrupted), \
