@@ -165,6 +165,86 @@ fn sqlite_value_to_jsvalue_with(value: &SqliteValue, safe_integers: bool) -> JsV
     }
 }
 
+/// Why a value cannot be bound, as better-sqlite3 reports it.
+#[derive(Debug, PartialEq)]
+enum Unbindable {
+    NoSqliteType,
+    TooBig,
+}
+
+impl Unbindable {
+    fn throw(self) -> ! {
+        let (message, kind) = match self {
+            Self::NoSqliteType => (
+                "SQLite3 can only bind numbers, strings, bigints, buffers, and null",
+                ErrorKind::TypeError,
+            ),
+            Self::TooBig => (
+                "The bound string, buffer, or bigint is too big",
+                ErrorKind::RangeError,
+            ),
+        };
+        perry_ffi::throw_with_code(message, "", kind)
+    }
+}
+
+unsafe extern "C" {
+    fn js_util_types_is_array_buffer_view(value: f64) -> f64;
+}
+
+/// The SQLite value a JS parameter binds. A value SQLite has no type for is
+/// an error, never NULL: NULL would store a row without the value.
+fn parameter_value(val: JsValue) -> Result<SqliteValue, Unbindable> {
+    if val.is_null() || val.is_undefined() {
+        return Ok(SqliteValue::Null);
+    }
+    if val.is_bool() {
+        return Ok(SqliteValue::Integer(i64::from(val.to_bool())));
+    }
+    // An ASCII string of up to five bytes is inline, without a heap header.
+    if let Some(text) = val.to_owned_string() {
+        return Ok(SqliteValue::Text(text));
+    }
+    if val.bits() >> 48 == BIGINT_TAG {
+        let limbs = perry_ffi::read_bigint_limbs((val.bits() & POINTER_MASK) as *const _);
+        return match limbs.as_deref().and_then(limbs_to_i64) {
+            Some(n) => Ok(SqliteValue::Integer(n)),
+            None => Err(Unbindable::TooBig),
+        };
+    }
+    if val.is_number() {
+        // A whole number in range binds an INTEGER.
+        let n = val.to_number();
+        let whole = n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64;
+        return Ok(if whole {
+            SqliteValue::Integer(n as i64)
+        } else {
+            SqliteValue::Real(n)
+        });
+    }
+    let is_view = val.is_reference()
+        && JsValue::from_bits(unsafe { js_util_types_is_array_buffer_view(bits(val)) }.to_bits())
+            .to_bool();
+    if !is_view {
+        return Err(Unbindable::NoSqliteType);
+    }
+    // The view of a detached buffer has no bytes.
+    Ok(SqliteValue::Blob(perry_ffi::bytes::no_gc(|scope| {
+        perry_ffi::bytes::borrow(val, scope).map_or(Vec::new(), <[u8]>::to_vec)
+    })))
+}
+
+const BIGINT_TAG: u64 = 0x7FFA;
+const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
+
+/// A little-endian two's-complement integer, when an `i64` holds it.
+fn limbs_to_i64(limbs: &[u64]) -> Option<i64> {
+    let (low, rest) = limbs.split_first()?;
+    let value = *low as i64;
+    let sign = if value < 0 { u64::MAX } else { 0 };
+    rest.iter().all(|limb| *limb == sign).then_some(value)
+}
+
 /// Read parameters out of a JS array of mixed-type values. The
 /// codegen pads omitted-arg slots with `TAG_UNDEFINED` bits which
 /// look like a non-null pointer; treat any pointer with non-zero
@@ -186,25 +266,11 @@ unsafe fn params_from_array(arr_ptr: *const ArrayHeader) -> Vec<Box<dyn rusqlite
             let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
             let val = JsValue::from_bits(bits);
 
-            if val.is_null() || val.is_undefined() {
-                params.push(Box::new(rusqlite::types::Null));
-            } else if val.is_bool() {
-                params.push(Box::new(if val.to_bool() { 1i64 } else { 0i64 }));
-            } else if val.is_string() {
-                let ptr = val.as_string_ptr();
-                if let Some(s) = read_str(ptr) {
-                    params.push(Box::new(s));
-                } else {
-                    params.push(Box::new(rusqlite::types::Null));
-                }
-            } else {
-                // Real f64 number — coerce to int64 if it's a whole
-                // number in range, else pass through as f64.
-                let n = val.to_number();
-                if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
-                    params.push(Box::new(n as i64));
-                } else {
-                    params.push(Box::new(n));
+            match parameter_value(val) {
+                Ok(value) => params.push(Box::new(value)),
+                Err(error) => {
+                    drop(params);
+                    error.throw()
                 }
             }
         }
