@@ -28,7 +28,11 @@ struct Promise {
 // Standalone ext-http unit tests do not link the selected stdlib provider.
 // The Perry integration test exercises the real cross-crate bridge.
 #[cfg(test)]
-unsafe fn js_bun_http_request_from_json(_snapshot_ptr: *const StringHeader) -> f64 {
+unsafe fn js_bun_http_request_from_json(
+    _snapshot_ptr: *const StringHeader,
+    _body: *const u8,
+    _body_len: usize,
+) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -44,7 +48,11 @@ unsafe fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
 
 #[cfg(not(test))]
 unsafe extern "C" {
-    fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64;
+    fn js_bun_http_request_from_json(
+        snapshot_ptr: *const StringHeader,
+        body: *const u8,
+        body_len: usize,
+    ) -> f64;
     fn js_bun_http_response_snapshot_json(response_handle: f64) -> *mut StringHeader;
     fn js_bun_http_response_body_error(response_handle: f64) -> f64;
 }
@@ -139,6 +147,11 @@ impl ResponseSnapshot {
         })
     }
 }
+
+/// Bun's default `maxRequestBodySize`.
+const DEFAULT_BODY_LIMIT: usize = 128 * 1024 * 1024;
+/// Bun's default `idleTimeout`.
+const DEFAULT_IDLE_TIMEOUT_MS: f64 = 10_000.0;
 
 static REQUEST_IPS: std::sync::LazyLock<Mutex<HashMap<usize, (usize, String, u16)>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -270,6 +283,7 @@ pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
 
         let development = field(&options, "development");
         let idle_timeout = field(&options, "idleTimeout");
+        let body_limit = field(&options, "maxRequestBodySize");
         let mut server = HttpServer::with_handler((fetch.get().to_bits() & PTR_MASK) as i64);
         server.is_bun_server = true;
         server.bun_error_handler = if js_value_is_closure(error.get().to_bits() as i64) != 0 {
@@ -278,10 +292,19 @@ pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
             0
         };
         server.bun_development = development.to_bool();
+        // Time without body bytes, not for the whole request: see `Event::Body`
+        // in `turnloop_serve::decode_step`.
+        server.request_timeout = DEFAULT_IDLE_TIMEOUT_MS;
+        server.bun_body_limit = Some(if body_limit.is_number() {
+            body_limit.to_number().max(0.0) as usize
+        } else {
+            DEFAULT_BODY_LIMIT
+        });
         if idle_timeout.is_number() {
             let seconds = idle_timeout.to_number();
             if seconds.is_finite() && seconds >= 0.0 {
                 server.idle_timeout = seconds * 1_000.0;
+                server.request_timeout = server.idle_timeout;
             }
         }
 
@@ -365,7 +388,7 @@ fn request_head(request: f64) -> Option<RequestHead> {
         url,
         method,
         raw_headers,
-        body: im.body_bytes.clone(),
+        body: std::mem::take(&mut im.body_bytes),
         remote_address: im.remote_address.clone(),
         remote_port: im.remote_port,
     })
@@ -403,20 +426,16 @@ fn request_url(server_handle: i64, request: &RequestHead) -> String {
 
 fn make_fetch_request(server_handle: i64, request: f64) -> Option<f64> {
     let request = request_head(request)?;
-    let body = if request.body.is_empty() {
-        None
-    } else {
-        Some(request.body.clone())
-    };
     let snapshot = serde_json::json!({
         "url": request_url(server_handle, &request),
         "method": request.method,
         "headers": request.raw_headers,
-        "body": body,
     });
     let json = serde_json::to_string(&snapshot).ok()?;
     let json = alloc_string(&json);
-    let fetch_request = unsafe { js_bun_http_request_from_json(json.as_raw()) };
+    let fetch_request = unsafe {
+        js_bun_http_request_from_json(json.as_raw(), request.body.as_ptr(), request.body.len())
+    };
     if JsValue::from_bits(fetch_request.to_bits()).is_undefined() {
         return None;
     }

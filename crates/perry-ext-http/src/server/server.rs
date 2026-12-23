@@ -148,6 +148,8 @@ pub struct HttpServer {
     /// Optional `Bun.serve({ error })` callback. `handler` stores the required
     /// `fetch` callback; both raw closure addresses are pinned by the scanner.
     pub bun_error_handler: i64,
+    /// `Bun.serve({ maxRequestBodySize })`, `None` for a `node:http` server.
+    pub(crate) bun_body_limit: Option<usize>,
     /// Observable `Server.development` option.
     pub bun_development: bool,
     /// The JS agent that created this server (#11433). Its handler and
@@ -231,6 +233,7 @@ impl HttpServer {
             refed: true,
             is_bun_server: false,
             bun_error_handler: 0,
+            bun_body_limit: None,
             bun_development: false,
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
