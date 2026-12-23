@@ -686,17 +686,28 @@ impl Serializer {
     /// JSON stringifier: names live in `keys_array`, values are positional
     /// (inline slots up to the object's allocation, the rest via overflow).
     unsafe fn write_object_fields(&mut self, obj: *const ObjectHeader) -> u64 {
+        // A plain object's index keys live in its elements store and come
+        // first; V8 writes them as numbers.
+        let mut count = 0u64;
+        let store = crate::array::plain_elements::store_of(obj);
+        let bound = if store.is_null() { 0 } else { (*store).length };
+        for index in 0..bound {
+            if let Some(bits) = crate::array::plain_elements::get(store, index) {
+                self.write_number(f64::from(index));
+                self.write_value(f64::from_bits(bits));
+                count += 1;
+            }
+        }
         let keys_arr_view = crate::object::object_keys(obj);
         let keys_arr = keys_arr_view.arr();
         if keys_arr.is_null() {
-            return 0;
+            return count;
         }
         let keys_len = keys_arr_view.count();
         let alloc_limit = crate::object::object_inline_capacity(obj);
         // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
         let fields_ptr =
             crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *const f64;
-        let mut count = 0u64;
         for f in 0..keys_len {
             let key = crate::array::js_array_get_f64(keys_arr, f);
             // A tombstoned key slot (#9029, flag-gated deletes) reads back as

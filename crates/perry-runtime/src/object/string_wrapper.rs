@@ -119,57 +119,6 @@ pub(super) unsafe fn enumerate(
     Some(result_h.with_mut_ptr(|result| result))
 }
 
-/// The ordinary rest helper copies physical slots. String indices have no
-/// slots, so read the included enumerable properties by name instead.
-pub(super) unsafe fn rest(
-    source: *const ObjectHeader,
-    excluded: *const ArrayHeader,
-) -> *mut ObjectHeader {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let source_h = scope.root_raw_const_ptr(source);
-    let excluded_h = scope.root_raw_const_ptr(excluded);
-    let keys = enumerate(source, Enumeration::Keys).unwrap();
-    let keys_h = scope.root_raw_const_ptr(keys);
-    let result = super::js_object_alloc(0, 0);
-    let result_h = scope.root_raw_mut_ptr(result);
-    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
-    for i in 0..count {
-        let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let key = keys_h.with_const_ptr(|keys| crate::array::js_array_get(keys, i));
-        let key_h = iter_scope.root_nanbox_u64(key.bits());
-        let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-        let bytes = crate::string::js_string_key_bytes(key, &mut scratch).unwrap();
-        let skip = excluded_h.with_const_ptr(|excluded: *const ArrayHeader| {
-            !excluded.is_null()
-                && (0..crate::array::js_array_length(excluded)).any(|j| {
-                    crate::string::js_string_key_matches_bytes(
-                        crate::array::js_array_get(excluded, j),
-                        bytes,
-                    )
-                })
-        });
-        if skip {
-            continue;
-        }
-        let key_ptr = crate::builtins::js_string_coerce(key_h.get_nanbox_f64());
-        let key_ptr_h = iter_scope.root_string_ptr(key_ptr);
-        if !source_h
-            .with_const_ptr(|source| key_ptr_h.with_const_ptr(|key| is_enumerable(source, key)))
-        {
-            continue;
-        }
-        let value = source_h.with_const_ptr(|source| {
-            key_ptr_h.with_const_ptr(|key| super::js_object_get_field_by_name(source, key))
-        });
-        result_h.with_mut_ptr(|result| {
-            key_ptr_h.with_const_ptr(|key| {
-                super::js_object_set_field_by_name(result, key, f64::from_bits(value.bits()))
-            })
-        });
-    }
-    result_h.with_mut_ptr(|result| result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
