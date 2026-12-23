@@ -10,6 +10,10 @@ thread_local! {
     /// Read by the `yield*` arms to pick the async vs sync delegation protocol.
     static LINEARIZE_IS_ASYNC_GEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
+    /// The function is an `async` function that is no generator: its caller can
+    /// only resume it, never `return()` into it.
+    static LINEARIZE_IS_PLAIN_ASYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
     /// `yield *` delegation suspend-state intervals collected while linearizing an
     /// generator. After linearization the `.return()` closure consults these
     /// so that `gen.return(v)` while suspended inside a `yield *` forwards to the
@@ -19,6 +23,22 @@ thread_local! {
     /// `linearize_body` call site).
     static LINEARIZE_DELEGATIONS: std::cell::RefCell<Vec<DelegationRoute>> =
         const { std::cell::RefCell::new(Vec::new()) };
+
+    /// How many `try` statements with a `catch` or `finally` of their own
+    /// enclose the statement being linearized, inside the same function.
+    static LINEARIZE_HANDLERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Linearize `f`'s statements as code whose errors an enclosing `try` handles.
+fn inside_handler<R>(f: impl FnOnce() -> R) -> R {
+    let outer = LINEARIZE_HANDLERS.with(|c| c.replace(c.get() + 1));
+    let result = f();
+    LINEARIZE_HANDLERS.with(|c| c.set(outer));
+    result
+}
+
+fn has_enclosing_handler() -> bool {
+    LINEARIZE_HANDLERS.with(|c| c.get()) > 0
 }
 
 pub(crate) fn set_linearize_async_generator(v: bool) {
@@ -27,6 +47,14 @@ pub(crate) fn set_linearize_async_generator(v: bool) {
 
 pub(crate) fn linearize_async_generator() -> bool {
     LINEARIZE_IS_ASYNC_GEN.with(|c| c.get())
+}
+
+pub(crate) fn set_linearize_plain_async(v: bool) {
+    LINEARIZE_IS_PLAIN_ASYNC.with(|c| c.set(v));
+}
+
+fn linearize_plain_async() -> bool {
+    LINEARIZE_IS_PLAIN_ASYNC.with(|c| c.get())
 }
 
 /// Clear any `yield *` delegation routes left over from a previous generator.
@@ -633,15 +661,16 @@ pub struct FinallyRoute {
     pub body: Vec<Stmt>,
     pub protected_start_state: u32,
     pub post_finally_state: u32,
-    /// `true` if the finally body itself contains yields/awaits (await-using
-    /// path). Such finallys are linearized into states and can't be inlined
-    /// into the `.return()`/`.throw()` closures synchronously.
-    pub has_yields: bool,
-    /// #4438 B2-finally: for a YIELDING finally, the first state of its
-    /// linearized body. Abrupt completion (`.throw()`/`.return()`/runtime
+    /// `true` if the finally body is linearized into states: it suspends
+    /// (`yield`, `await`, the await-using path), or an enclosing handler of the
+    /// same function catches what it throws. Any other finally is inlined into
+    /// the `.return()`/`.throw()` closures.
+    pub linearized: bool,
+    /// #4438 B2-finally: for a linearized finally, the first state of its
+    /// body. Abrupt completion (`.throw()`/`.return()`/runtime
     /// throw) while suspended in the protected try interval routes here so the
     /// finally's own `yield`s suspend; on completion the pending throw/return
-    /// is re-raised. `None` for non-yielding finallys (inlined as before).
+    /// is re-raised. `None` for an inlined finally.
     pub finally_entry_state: Option<u32>,
     /// #4438 B2-finally: upper bound of the protected suspended-state interval
     /// for routing into a yielding finally. Covers the try body but EXCLUDES
@@ -652,6 +681,10 @@ pub struct FinallyRoute {
     /// re-raises a pending throw/return completion (the completion check is
     /// appended in `transform_generator_function`).
     pub completion_check_state: Option<u32>,
+    /// How many suspending `finally` bodies this `try` stands in. Such a body
+    /// holds its own completion while it runs, so each depth has a record of
+    /// its own ([`PendingCompletion`](super::lower::abrupt::PendingCompletion)).
+    pub depth: usize,
     /// Shared handler order with [`CatchRoute::seq`]: smaller is inner.
     pub seq: u32,
     /// The completion local of the synchronous `for...of` whose close this
@@ -1564,17 +1597,19 @@ pub fn linearize_body(
                 // was silently fire-and-forgotten.
                 if body_contains_yield(body) {
                     // Linearize the try body directly (yields become normal states)
-                    linearize_body(
-                        body,
-                        states,
-                        current,
-                        state_num,
-                        state_id,
-                        next_local_id,
-                        sent_id,
-                        catches,
-                        finallys,
-                    );
+                    inside_handler(|| {
+                        linearize_body(
+                            body,
+                            states,
+                            current,
+                            state_num,
+                            state_id,
+                            next_local_id,
+                            sent_id,
+                            catches,
+                            finallys,
+                        );
+                    });
                 } else {
                     // Body has no yields: push as-is to current state.
                     for s in body {
@@ -1615,17 +1650,24 @@ pub fn linearize_body(
                     let catch_entry_state = *state_num;
                     let mut catch_current = Vec::new();
                     if body_contains_yield(&catch_clause.body) {
-                        linearize_body(
-                            &catch_clause.body,
-                            states,
-                            &mut catch_current,
-                            state_num,
-                            state_id,
-                            next_local_id,
-                            sent_id,
-                            catches,
-                            finallys,
-                        );
+                        let mut linearize_catch = || {
+                            linearize_body(
+                                &catch_clause.body,
+                                states,
+                                &mut catch_current,
+                                state_num,
+                                state_id,
+                                next_local_id,
+                                sent_id,
+                                catches,
+                                finallys,
+                            );
+                        };
+                        if finally.is_some() {
+                            inside_handler(linearize_catch);
+                        } else {
+                            linearize_catch();
+                        }
                     } else {
                         for s in &catch_clause.body {
                             catch_current.push(s.clone());
@@ -1668,9 +1710,17 @@ pub fn linearize_body(
 
                 // Finally block.
                 if let Some(fin) = finally {
-                    let fin_has_yields = body_contains_yield(fin);
-                    if fin_has_yields {
-                        // #4438 B2-finally: a YIELDING finally is linearized into
+                    // A finally that runs on the way to an enclosing handler
+                    // can itself throw, and that error belongs to the handler.
+                    // As states it is routed like any other throw. Closing a
+                    // `for...of` for an error drops the error of the close, so
+                    // a plain async function, which has no `return()`, never
+                    // throws from one here.
+                    let error_is_routed = has_enclosing_handler()
+                        && (forof_completion.is_none() || !linearize_plain_async());
+                    let suspends = body_contains_yield(fin);
+                    if error_is_routed || suspends {
+                        // #4438 B2-finally: the finally is linearized into
                         // states with a clean entry so abrupt completion can route
                         // INTO it (its `yield`s suspend) and re-raise the pending
                         // throw/return once it finishes.
@@ -1679,6 +1729,14 @@ pub fn linearize_body(
                         // post-last-yield try code, when there's no catch) as its
                         // own state so the finally starts fresh — the abrupt path
                         // must not re-run the try tail.
+                        //
+                        // One that does not suspend also runs in that tail:
+                        // the normal path passes the states by. A throw there
+                        // is routed into them and finds the finally marked as
+                        // run (`finally_inline`), so it only goes on outwards.
+                        if !suspends {
+                            current.extend(fin.iter().cloned());
+                        }
                         let tail_state = *state_num;
                         *state_num += 1;
                         let tail_idx = states.len();
@@ -1695,6 +1753,7 @@ pub fn linearize_body(
                         let finally_protected_end = tail_state;
 
                         // Linearize the finally body into states.
+                        let nested = finallys.len();
                         linearize_body(
                             fin,
                             states,
@@ -1706,6 +1765,9 @@ pub fn linearize_body(
                             catches,
                             finallys,
                         );
+                        for route in &mut finallys[nested..] {
+                            route.depth += 1;
+                        }
 
                         // Flush the finally tail as the completion-check state.
                         // `transform_generator_function` appends the re-raise of a
@@ -1721,14 +1783,18 @@ pub fn linearize_body(
                         });
                         let post_finally_state = *state_num;
                         states[comp_idx].exit = StateExit::Goto(post_finally_state);
+                        if !suspends {
+                            states[tail_idx].exit = StateExit::Goto(post_finally_state);
+                        }
 
                         let seq = next_route_seq(catches, finallys);
                         finallys.push(FinallyRoute {
+                            depth: 0,
                             seq,
                             body: fin.clone(),
                             protected_start_state,
                             post_finally_state,
-                            has_yields: true,
+                            linearized: true,
                             finally_entry_state: Some(finally_entry_state),
                             protected_end_state: finally_protected_end,
                             completion_check_state: Some(completion_state),
@@ -1736,16 +1802,17 @@ pub fn linearize_body(
                             byte_offset: *try_offset,
                         });
                     } else {
-                        // #4374: a non-yielding finally is inlined into the
+                        // #4374: any other finally is inlined into the
                         // .return()/.throw()/dispatch closures on abrupt
                         // completion (and pushed as-is for the happy path).
                         let seq = next_route_seq(catches, finallys);
                         finallys.push(FinallyRoute {
+                            depth: 0,
                             seq,
                             body: fin.clone(),
                             protected_start_state,
                             post_finally_state: post_catch_state,
-                            has_yields: false,
+                            linearized: false,
                             finally_entry_state: None,
                             protected_end_state: post_catch_state,
                             completion_check_state: None,
