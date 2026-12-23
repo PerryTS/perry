@@ -2,6 +2,13 @@
 //! by layout, value chain and text site, and the instance that run binds.
 use super::*;
 
+/// The nested-site runs a solve makes before a function is held to its share
+/// (`Model::nested_runs_left`): this many, or `NESTED_PER_FN` per summary.
+const NESTED_FREE: usize = 1024;
+const NESTED_PER_FN: usize = 4;
+/// The nested-site runs a function may have past that.
+const NESTED_SHARE: u32 = 16;
+
 impl Model {
     pub(crate) fn summarized(&self, f: FnIdx) -> bool {
         self.sum.of.contains_key(&f)
@@ -149,8 +156,9 @@ impl Model {
             val,
         });
         self.sum.inst_key.insert(vkey, inst);
-        if key.0 == 0 {
-            self.sum.site_fns.insert((key.1, f));
+        if key.0 == 0 && self.sum.site_fns.insert((key.1, f)) && key.1 as usize >= self.sum.n_prog {
+            self.sum.nested_total += 1;
+            *self.sum.nested_runs.entry(f).or_default() += 1;
         }
         if matches!(key.0, 0 | 5 | 6 | 7 | 8) || (key.0 == 1 && key.1 != LAY_NONE) {
             self.sum.site_run.insert(inst);
@@ -261,7 +269,7 @@ impl Model {
                 (7, self.text_site(call), ft)
             }
             _ if let Some(site) = self.site_of_call(call) => (0, site, ft),
-            _ if let Some(site) = self.nested_site(call, ft) => (0, site, ft),
+            _ if let Some((kind, site)) = self.nested_site(call, ft) => (kind, site, ft),
             Some(t) if self.constructs(f, t) => (5, t, ft),
             // Rule PXGET: a trap call passed the key of one access runs
             // the run of its key shape (10.5.8 step 8: the trap gets that
@@ -477,12 +485,12 @@ impl Model {
     /// `setTimeout(onTick)`) made a new site, a new Timer and a new receiver
     /// run per level without end. The chain holds each function at most once, so the runs
     /// are at most the acyclic call paths, times the closures of the
-    /// callee at a site. (Folding by token alone let a recursion that
-    /// reaches every closure of one function run each permutation of them:
-    /// three.js `WebGLShadowMap` `renderObject`, 16 closures.) A call in the
-    /// shared run (no site, no object) is its template's site
-    /// (`shared_run_site`).
-    fn nested_site(&self, call: CallId, ft: Tok) -> Option<CallId> {
+    /// callee at a site; `nested_runs_left` bounds them. (Folding by token
+    /// alone let a recursion that reaches every closure of one function run
+    /// each permutation of them: three.js `WebGLShadowMap` `renderObject`,
+    /// 16 closures.) A call in the shared run (no site, no object) is its
+    /// template's site (`shared_run_site`).
+    fn nested_site(&self, call: CallId, ft: Tok) -> Option<(u8, CallId)> {
         if call == NO_NODE || (call as usize) < self.sum.n_prog {
             return None;
         }
@@ -506,7 +514,7 @@ impl Model {
                 }
             };
             if it.f == f || self.sum.site_fns.contains(&(site, f)) {
-                return Some(site);
+                return Some((0, site));
             }
             if (site as usize) < self.sum.n_prog {
                 break;
@@ -516,7 +524,22 @@ impl Model {
                 None => break,
             }
         }
-        Some(call)
+        // A call that has its own run keeps it: it may bind again.
+        match self.sum.site_fns.contains(&(call, f)) || self.nested_runs_left(f) {
+            true => Some((0, call)),
+            false => Some((9, t)),
+        }
+    }
+
+    /// May a nested site run `f` in a run of its own (NESTED-SITE-RUN)? The
+    /// acyclic call paths are exponential in the call graph's depth (lodash:
+    /// 100,000 runs of 176 functions, and growing), so once the runs pass a
+    /// bound linear in the program, a function that has its share runs once
+    /// per site of the text instead, as below a shared run (SHARED-SITE-RUN).
+    /// Sound: that run gets every such caller's arguments.
+    fn nested_runs_left(&self, f: FnIdx) -> bool {
+        self.sum.nested_total < NESTED_FREE.max(NESTED_PER_FN * self.sum.of.len())
+            || self.sum.nested_runs.get(&f).copied().unwrap_or(0) < NESTED_SHARE
     }
 
     /// Rule SHARED-SITE-RUN: a plain call an instance made (a copy of a
