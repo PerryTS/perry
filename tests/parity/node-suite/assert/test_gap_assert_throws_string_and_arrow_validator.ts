@@ -136,6 +136,57 @@ for (const [kind, constructor, value] of bounds) {
   generated(`bound ${kind}, throws`, () => assert.throws(thrower(value), constructor.bind(null)));
   generated(`bound ${kind}, doesNotThrow`, () => assert.doesNotThrow(thrower(value), constructor.bind(null)));
 }
+// Every assertion by kind of message: what is thrown, whether the message is what was given, and the flag.
+const given = new RangeError("given");
+const messages: [string, any][] = [
+  ["string", "why"], ["empty string", ""], ["null", null], ["undefined", undefined], ["number", 5], ["zero", 0], ["object", { a: 1 }], ["Error", given],
+  ["factory", (actual: unknown, wanted: unknown) => `made of ${typeof actual} and ${typeof wanted}`], ["factory, no string", () => 1], ["factory, throws", () => { throw given; }],
+];
+const outcome = (e: any): string =>
+  e === given ? "the given error" : [e.name, e.code, e.generatedMessage, e.operator, /^(why|made of .*|)$/.test(e.message.split("\n")[0]) ? JSON.stringify(e.message.split("\n")[0]) : "other text"].join(" ");
+const refused = (e: any): string => e.code === "ERR_INVALID_ARG_TYPE" ? e.message : "";
+const comparisons: [string, any[]][] = [
+  ["equal", [1, 2]], ["notEqual", [1, 1]], ["strictEqual", [1, 2]], ["notStrictEqual", [1, 1]], ["deepEqual", [[1], [2]]], ["notDeepEqual", [[1], [1]]],
+  ["deepStrictEqual", [[1], [2]]], ["notDeepStrictEqual", [[1], [1]]], ["partialDeepStrictEqual", [{ a: 1 }, { a: 2 }]],
+  ["match", ["abc", /x/]], ["match", [5, /x/]], ["doesNotMatch", ["abc", /a/]], ["ok", [0]], ["fail", []],
+  ["throws", [boom, TypeError]], ["throws", [boom, /other/]], ["throws", [boom, { message: "other" }]], ["throws", [boom, new Error("other")]], ["throws", [boom, () => false]],
+  ["throws", [() => { throw 5; }, { a: 1 }]], ["throws", [() => {}, TypeError]], ["doesNotThrow", [boom, Error]], ["doesNotThrow", [boom, TypeError]],
+];
+// Node adds a diff to the given text of these, and its own text to an empty one; Perry has only the given text.
+const diffed = ["equal", "deepEqual", "strictEqual", "deepStrictEqual", "partialDeepStrictEqual"];
+const surfaces: [string, any][] = [
+  ["assert", loose], ["strict", assert], ["Assert", new loose.Assert({ strict: false })], ["strict Assert", new loose.Assert()],
+];
+for (const [surface, methods] of surfaces) {
+  for (const [name, operands] of comparisons) {
+    for (const [kind, message] of messages) {
+      // Node tells an explicit `undefined` from no message by the argument count, which Perry does not pass on.
+      if (kind === "undefined" && /equal|match/i.test(name)) continue;
+      if (kind === "empty string" && diffed.includes(name)) continue;
+      try { methods[name](...operands, message); console.log(surface, name, kind, "ok"); } catch (e) { console.log(surface, name, kind, "|", outcome(e), refused(e)); }
+    }
+  }
+}
+for (const message of [undefined, null, "", "why", 5, given]) {
+  try { loose.fail(message as any); } catch (e: any) { console.log("fail", String(message), e === given, e.message, e.generatedMessage); }
+}
+// The texts of a missing and of an unwanted throw.
+const text = (label: string, fn: () => unknown): void => { try { fn(); console.log(label, "ok"); } catch (e: any) { console.log(label, JSON.stringify(e.message), typeof e.expected === "function" ? e.expected.name : e.expected, e.generatedMessage); } };
+const missing: [string, any[]][] = [
+  ["nothing", []], ["label", ["label"]], ["class", [TypeError]], ["class, label", [TypeError, "label"]], ["class, error", [Custom, given]], ["null", [null]], ["null, label", [null, "label"]],
+  ["object", [{ a: 1 }]], ["named object", [{ name: "N" }, "label"]], ["empty name", [{ name: "" }, "label"]], ["regexp", [/x/, "label"]], ["empty label", [""]], ["number label", [TypeError, 5]],
+];
+for (const [kind, rest] of missing) text(`missing, ${kind}`, () => (loose as any).throws(() => {}, ...rest));
+const unwanted: [string, any[]][] = [["nothing", []], ["label", ["label"]], ["class", [Error]], ["class, label", [Error, "label"]], ["null", [null]], ["zero", [0]], ["class, error", [Error, given]], ["empty label", [""]]];
+for (const [kind, rest] of unwanted) text(`unwanted, ${kind}`, () => (loose as any).doesNotThrow(boom, ...rest));
+for (const value of [5, "text", null, undefined, {}, { message: 7 }]) text("unwanted value", () => assert.doesNotThrow(thrower(value)));
+// A validator function runs with a fresh empty object as `this`.
+text("validator this", () => assert.throws(boom, function (this: any) { return typeof this === "object" && this !== globalThis && Object.keys(this).length === 0; }));
+// Keys and labels are compared as JS strings, lone surrogates included.
+text("surrogate key", () => assert.throws(thrower({ "\ud800": 1 }), { "\ud800": 1 }));
+text("surrogate key, other", () => assert.throws(thrower({ "\ud800": 1, "\udc00": 2 }), { "\udc00": 2 }));
+generated("surrogate label", () => assert.throws(thrower(new Error("\ud800")), "\udc00"));
+generated("surrogate label, same", () => assert.throws(thrower(new Error("\ud800")), "\ud800"));
 async function main(): Promise<void> {
   await assert.rejects(async () => { throw new Custom("c"); }, (e: unknown) => e instanceof Custom).then(() => console.log("rejects arrow    ok"));
   await assert.rejects(async () => { throw new Error("c"); }, "label").then(() => console.log("rejects string   ok"));
@@ -174,6 +225,16 @@ async function main(): Promise<void> {
     await flagged(`rejects () => ${kind}`, assert.rejects(() => value, /t/));
     await flagged(`doesNotReject ${kind}`, assert.doesNotReject(value));
     await flagged(`doesNotReject () => ${kind}`, assert.doesNotReject(() => value));
+  }
+  const settled = async (label: string, promise: Promise<void>) => {
+    try { await promise; console.log(label, "ok"); } catch (e: any) { console.log(label, "|", e === given ? "the given error" : JSON.stringify(e.message), e.code, e.generatedMessage); }
+  };
+  for (const [kind, rest] of missing) await settled(`missing rejection, ${kind}`, (loose as any).rejects(async () => {}, ...rest));
+  for (const [kind, rest] of unwanted) await settled(`unwanted rejection, ${kind}`, (loose as any).doesNotReject(async () => { throw new Error("boom"); }, ...rest));
+  for (const [kind, message] of messages) {
+    for (const matcher of [{ message: "other" }, TypeError]) {
+      try { await (assert as any).rejects(reject, matcher, message); } catch (e) { console.log("rejects", typeof matcher, kind, "|", outcome(e), refused(e)); }
+    }
   }
 }
 main();

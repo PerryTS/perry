@@ -67,14 +67,16 @@ fn check_error_argument(thrown: Option<f64>, expected: f64, message: f64) {
         let Some(thrown) = thrown else { return };
         let scope = crate::gc::RuntimeHandleScope::new();
         let thrown = scope.root_nanbox_f64(thrown);
-        let label = value_to_string(expected);
+        let label = scope.root_nanbox_f64(expected);
         let thrown = thrown.get_nanbox_f64();
         let (what, text) = if is_non_null_object(thrown) {
             ("error message", read_property(thrown, "message"))
         } else {
             ("error", thrown)
         };
-        if is_string_value(text) && value_to_string(text) == label {
+        // Lone surrogates are lost in a Rust string: compare the JS ones.
+        if crate::value::js_jsvalue_equals(text, label.get_nanbox_f64()) != 0 {
+            let label = value_to_string(label.get_nanbox_f64());
             crate::fs::validate::throw_type_error_with_code(
                 &format!(
                     "The \"error/message\" argument is ambiguous. The {what} \"{label}\" is identical to the message."
@@ -199,22 +201,32 @@ fn assert_regexp(
     }
     let message = message.get_nanbox_f64();
     fail_assertion(
-        [actual.get_nanbox_f64(), expected.get_nanbox_f64(), message],
+        [
+            actual.get_nanbox_f64(),
+            expected.get_nanbox_f64(),
+            given_or_undefined(message),
+        ],
         not_a_string.as_deref().unwrap_or(fallback),
         operator,
-        is_null_or_undefined(message),
+        Some(crate::value::JSValue::from_bits(message.to_bits()).is_undefined()),
     )
 }
 
 fn read_property(value: f64, key: &str) -> f64 {
-    if !crate::value::JSValue::from_bits(value.to_bits()).is_pointer() {
-        return undefined_f64();
-    }
     // Making the key can collect and move the object.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
-    let key = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    super::field_get_set::get_field_by_name_of_value(value.get_nanbox_f64(), key)
+    let key = string_f64(key);
+    read_key(&value, key)
+}
+
+fn read_key(object: &crate::gc::RuntimeHandle<'_>, key: f64) -> f64 {
+    if !crate::value::JSValue::from_bits(object.get_nanbox_u64()).is_pointer() {
+        return undefined_f64();
+    }
+    // Getting the pointer of a short string can collect and move the object.
+    let key = crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
+    super::field_get_set::get_field_by_name_of_value(object.get_nanbox_f64(), key)
 }
 
 /// Node's validation object: the thrown object must have every own enumerable
@@ -233,57 +245,56 @@ fn object_matcher_matches(actual: f64, expected: f64, labelled: bool) -> bool {
     let keys = scope.root_raw_mut_ptr(crate::object::js_object_keys_value(
         expected.get_nanbox_f64(),
     ));
-    let mut names: Vec<String> = (0..keys.with_const_ptr(crate::array::js_array_length))
-        .map(|index| {
-            value_to_string(keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, index)))
-        })
-        .collect();
+    let length = || keys.with_const_ptr(crate::array::js_array_length);
     if crate::error::is_error_like(expected.get_nanbox_f64()) {
-        names.extend(["name".to_string(), "message".to_string()]);
-    } else if names.is_empty() {
+        for name in ["name", "message"] {
+            let name = string_f64(name);
+            keys.set_raw_mut_ptr(
+                keys.with_mut_ptr(|keys| crate::array::js_array_push_f64(keys, name)),
+            );
+        }
+    } else if length() == 0 {
         let text = format!(
             "The argument 'error' may not be an empty object. Received {}",
             inspected_value_to_string(expected.get_nanbox_f64())
         );
         crate::fs::validate::throw_type_error_with_code(&text, "ERR_INVALID_ARG_VALUE");
     }
-    let read = |object: &crate::gc::RuntimeHandle<'_>, name: &str| {
-        read_property(object.get_nanbox_f64(), name)
-    };
-    let has = |object: &crate::gc::RuntimeHandle<'_>, name: &str| {
-        let key = string_f64(name);
-        let present = crate::object::js_object_has_property(object.get_nanbox_f64(), key);
+    // The keys stay JS strings: a Rust one loses a lone surrogate.
+    let key = |index: u32| keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, index));
+    let read = |object: &crate::gc::RuntimeHandle<'_>, index: u32| read_key(object, key(index));
+    let has = |object: &crate::gc::RuntimeHandle<'_>, index: u32| {
+        let present = crate::object::js_object_has_property(object.get_nanbox_f64(), key(index));
         crate::value::js_is_truthy(present) != 0
     };
-    let regexp_matches = |name: &str| {
-        if !is_string_value(read(&actual, name)) || regexp_ptr(read(&expected, name)).is_none() {
+    let regexp_matches = |index: u32| {
+        if !is_string_value(read(&actual, index)) || regexp_ptr(read(&expected, index)).is_none() {
             return false;
         }
         let scope = crate::gc::RuntimeHandleScope::new();
-        let pattern = scope.root_nanbox_f64(read(&expected, name));
-        let input = read(&actual, name);
+        let pattern = scope.root_nanbox_f64(read(&expected, index));
+        let input = read(&actual, index);
         regex_test_value(pattern.get_nanbox_f64(), input) == Some(true)
     };
-    let equals = |name: &str| {
+    let equals = |index: u32| {
         let scope = crate::gc::RuntimeHandleScope::new();
-        let found = scope.root_nanbox_f64(read(&actual, name));
-        let wanted = read(&expected, name);
+        let found = scope.root_nanbox_f64(read(&actual, index));
+        let wanted = read(&expected, index);
         deep_equal(found.get_nanbox_f64(), wanted, Mode::Strict)
     };
-    let matches = names
-        .iter()
-        .all(|name| regexp_matches(name) || (has(&actual, name) && equals(name)));
+    let matches =
+        (0..length()).all(|index| regexp_matches(index) || (has(&actual, index) && equals(index)));
     if !matches && !labelled {
-        for name in names.iter().filter(|name| has(&actual, name)) {
-            read(&actual, name);
+        for index in (0..length()).filter(|&index| has(&actual, index)) {
+            read(&actual, index);
         }
-        for name in names.iter().filter(|name| has(&expected, name)) {
-            let shown = if regexp_matches(name) {
+        for index in (0..length()).filter(|&index| has(&expected, index)) {
+            let shown = if regexp_matches(index) {
                 &actual
             } else {
                 &expected
             };
-            read(shown, name);
+            read(shown, index);
         }
     }
     matches
@@ -343,11 +354,12 @@ fn expected_error_matches(thrown: f64, expected: f64, labelled: bool) -> bool {
     if unsafe { crate::object::js_object_is_prototype_of_value(error, expected.get_nanbox_f64()) } {
         return false;
     }
+    let receiver = crate::value::js_nanbox_pointer(js_object_alloc(0, 0) as i64);
     let args = [thrown.get_nanbox_f64()];
     let accepted = unsafe {
         crate::closure::js_native_call_value(
             expected.get_nanbox_f64(),
-            crate::closure::plain_call_receiver(),
+            crate::closure::JsThis::from_f64(receiver),
             args.as_ptr(),
             1,
         )
@@ -390,12 +402,59 @@ fn invalid_promise_fn_return(value: f64) -> f64 {
     crate::fs::validate::build_type_error_with_code_value(&message, "ERR_INVALID_RETURN_VALUE")
 }
 
-fn assertion_message(custom_message: f64, fallback: &str) -> String {
-    if is_null_or_undefined(custom_message) {
-        fallback.to_string()
+/// Node's `message || default`: a falsy message counts as none.
+fn given_or_undefined(message: f64) -> f64 {
+    if is_falsy(message) {
+        undefined_f64()
     } else {
-        value_to_string(custom_message)
+        message
     }
+}
+
+/// Node's `innerFail`: the text of the message a failed assertion was given. A
+/// string is the text, an Error is thrown as it is, a function makes the text
+/// from the operands (another result, or a throw, counts as no message), and any
+/// other type is refused. `undefined` counts as absent: the entry points do not
+/// receive the argument count, by which Node refuses an explicit `undefined`.
+fn message_text(
+    actual: &crate::gc::RuntimeHandle<'_>,
+    expected: &crate::gc::RuntimeHandle<'_>,
+    message: f64,
+) -> Option<String> {
+    if crate::value::JSValue::from_bits(message.to_bits()).is_undefined() {
+        return None;
+    }
+    if is_string_value(message) {
+        return Some(value_to_string(message));
+    }
+    // The instance check can run a Proxy trap.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let message = scope.root_nanbox_f64(message);
+    if crate::error::is_error_like(message.get_nanbox_f64()) {
+        crate::exception::throw_program_value(message.get_nanbox_f64());
+    }
+    if is_function_value(message.get_nanbox_f64()) {
+        let made = crate::exception::catch_js_throw(|| {
+            let args = [actual.get_nanbox_f64(), expected.get_nanbox_f64()];
+            unsafe {
+                crate::closure::js_native_call_value(
+                    message.get_nanbox_f64(),
+                    crate::closure::plain_call_receiver(),
+                    args.as_ptr(),
+                    2,
+                )
+            }
+        });
+        return made
+            .ok()
+            .filter(|made| is_string_value(*made))
+            .map(value_to_string);
+    }
+    let text = format!(
+        "The \"message\" argument must be one of type string or function. Received {}",
+        crate::fs::validate::describe_received(message.get_nanbox_f64())
+    );
+    crate::fs::validate::throw_type_error_with_code(&text, "ERR_INVALID_ARG_TYPE")
 }
 
 fn make_assertion_error(
@@ -549,20 +608,22 @@ fn throw_assertion(
     ))
 }
 
-/// Throw the AssertionError of `operator` with `message`, or `fallback` without
-/// one. Turning the message into text can run code that moves the operands.
+/// Throw the AssertionError of `operator` with the text of `message`, or
+/// `fallback` without one. `generated` is `generatedMessage` where Node sets it
+/// itself; otherwise it is true for no text and for an empty one.
 fn fail_assertion(
     [actual, expected, message]: [f64; 3],
     fallback: &str,
     operator: &str,
-    generated: bool,
+    generated: Option<bool>,
 ) -> ! {
     let scope = crate::gc::RuntimeHandleScope::new();
     let actual = scope.root_nanbox_f64(actual);
     let expected = scope.root_nanbox_f64(expected);
-    let text = assertion_message(message, fallback);
+    let text = message_text(&actual, &expected, message);
+    let generated = generated.unwrap_or(text.as_deref().is_none_or(str::is_empty));
     throw_assertion(
-        text,
+        text.unwrap_or_else(|| fallback.to_string()),
         actual.get_nanbox_f64(),
         expected.get_nanbox_f64(),
         operator,
@@ -665,51 +726,94 @@ fn promise_from_assert_async_input(input: f64) -> Result<*mut crate::promise::Pr
     })
 }
 
+/// The `: label` of a missing or an unwanted throw, a period without a label.
+fn label_details(message: f64) -> String {
+    if is_falsy(message) {
+        ".".to_string()
+    } else {
+        format!(": {}", value_to_string(message))
+    }
+}
+
 /// Node's `expectsError`: throw unless `thrown`, what the block threw or the
 /// promise rejected with, is there and matches `expected`. The message of a
-/// missing throw always counts as given, as in Node.
-fn expects_error(
-    thrown: Option<f64>,
-    expected: f64,
-    message: f64,
-    operator: &str,
-    [missing, mismatch]: [&str; 2],
-) {
+/// missing throw (`what` was missed) always counts as given, as in Node. Of the
+/// mismatches only the one of an object validator reads the message like the
+/// other assertions; the rest turn any message, an Error included, into text.
+fn expects_error(thrown: Option<f64>, expected: f64, message: f64, operator: &str, what: &str) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let thrown = thrown.map(|value| scope.root_nanbox_f64(value));
     let expected = scope.root_nanbox_f64(expected);
     let message = scope.root_nanbox_f64(message);
     let actual = || thrown.as_ref().map(|value| value.get_nanbox_f64());
-    let split = || split_string_matcher(expected.get_nanbox_f64(), message.get_nanbox_f64());
     check_error_argument(
         actual(),
         expected.get_nanbox_f64(),
         message.get_nanbox_f64(),
     );
-    if actual()
-        .is_some_and(|actual| expected_error_matches(actual, split().0, !is_falsy(split().1)))
-    {
+    let (matcher, label) =
+        split_string_matcher(expected.get_nanbox_f64(), message.get_nanbox_f64());
+    let matcher = scope.root_nanbox_f64(matcher);
+    let label = scope.root_nanbox_f64(label);
+    let Some(actual) = &thrown else {
+        let name = || matcher_name(matcher.get_nanbox_f64());
+        let name = if is_falsy(name()) {
+            String::new()
+        } else {
+            format!(" ({})", value_to_string(name()))
+        };
+        let details = label_details(label.get_nanbox_f64());
+        throw_assertion(
+            format!("Missing expected {what}{name}{details}"),
+            undefined_f64(),
+            matcher.get_nanbox_f64(),
+            operator,
+            false,
+        )
+    };
+    let labelled = !is_falsy(label.get_nanbox_f64());
+    if expected_error_matches(actual.get_nanbox_f64(), matcher.get_nanbox_f64(), labelled) {
         return;
     }
-    let (matcher, message) = split();
-    let generated = thrown.is_some() && is_falsy(message);
-    let message = if is_falsy(message) {
-        undefined_f64()
-    } else {
-        message
-    };
-    fail_assertion(
-        [actual().unwrap_or_else(undefined_f64), matcher, message],
-        if thrown.is_some() { mismatch } else { missing },
+    let compared_keys = is_non_null_object(actual.get_nanbox_f64())
+        && is_non_null_object(matcher.get_nanbox_f64())
+        && regexp_ptr(matcher.get_nanbox_f64()).is_none();
+    let mismatch = format!("The {what} did not match the expected matcher");
+    if compared_keys || !labelled {
+        fail_assertion(
+            [
+                actual.get_nanbox_f64(),
+                matcher.get_nanbox_f64(),
+                given_or_undefined(label.get_nanbox_f64()),
+            ],
+            &mismatch,
+            operator,
+            None,
+        )
+    }
+    let text = value_to_string(label.get_nanbox_f64());
+    throw_assertion(
+        text,
+        actual.get_nanbox_f64(),
+        matcher.get_nanbox_f64(),
         operator,
-        generated,
+        false,
     )
+}
+
+/// `error?.name` of the matcher of a missing throw.
+fn matcher_name(matcher: f64) -> f64 {
+    if is_null_or_undefined(matcher) {
+        return undefined_f64();
+    }
+    let key = b"name";
+    unsafe { crate::value::js_dynamic_object_get_property(matcher, key.as_ptr().cast(), key.len()) }
 }
 
 /// Node's `expectsNoError` for a block that threw or a promise that rejected:
 /// a `thrown` value that matches `expected`, or any without a matcher, becomes
 /// an AssertionError. On return the caller passes `thrown` on unchanged.
-fn expects_no_error(thrown: f64, expected: f64, message: f64, operator: &str, fallback: &str) {
+fn expects_no_error(thrown: f64, expected: f64, message: f64, operator: &str, what: &str) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let thrown = scope.root_nanbox_f64(thrown);
     let (expected, message) = split_string_matcher(expected, message);
@@ -724,15 +828,12 @@ fn expects_no_error(thrown: f64, expected: f64, message: f64, operator: &str, fa
             return;
         }
     }
-    let message = message.get_nanbox_f64();
-    let message = if is_falsy(message) {
-        undefined_f64()
-    } else {
-        message
-    };
-    fail_assertion(
-        [thrown.get_nanbox_f64(), undefined_f64(), message],
-        fallback,
+    let details = label_details(message.get_nanbox_f64());
+    let found = value_to_string(read_property(thrown.get_nanbox_f64(), "message"));
+    throw_assertion(
+        format!("Got unwanted {what}{details}\nActual message: \"{found}\""),
+        thrown.get_nanbox_f64(),
+        expected.get_nanbox_f64(),
         operator,
         false,
     )
@@ -761,18 +862,13 @@ fn settle_assertion(
     undefined_f64()
 }
 
-const REJECTS_FALLBACKS: [&str; 2] = [
-    "Missing expected rejection",
-    "The rejection did not match the expected matcher",
-];
-
 extern "C" fn assert_rejects_fulfilled(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     _value: f64,
 ) -> f64 {
     settle_assertion(closure, |expected, message| {
-        expects_error(None, expected, message, "rejects", REJECTS_FALLBACKS)
+        expects_error(None, expected, message, "rejects", "rejection")
     })
 }
 
@@ -782,13 +878,7 @@ extern "C" fn assert_rejects_rejected(
     reason: f64,
 ) -> f64 {
     settle_assertion(closure, |expected, message| {
-        expects_error(
-            Some(reason),
-            expected,
-            message,
-            "rejects",
-            REJECTS_FALLBACKS,
-        )
+        expects_error(Some(reason), expected, message, "rejects", "rejection")
     })
 }
 
@@ -813,7 +903,7 @@ extern "C" fn assert_does_not_reject_rejected(
             expected,
             message,
             "doesNotReject",
-            "Got unwanted rejection",
+            "rejection",
         );
         crate::exception::throw_program_value(reason.get_nanbox_f64())
     })
@@ -900,16 +990,14 @@ pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
     if crate::value::js_is_truthy(value) != 0 {
         return undefined_f64();
     }
-    if crate::error::is_error_like(message) {
-        // The program's own error passed as the message is thrown as is.
-        crate::exception::throw_program_value(message);
-    }
+    let absent = is_null_or_undefined(message);
+    let message = if absent { undefined_f64() } else { message };
     let expected = f64::from_bits(crate::value::JSValue::bool(true).bits());
     fail_assertion(
         [value, expected, message],
         "The expression evaluated to a falsy value",
         "==",
-        is_null_or_undefined(message),
+        Some(absent),
     )
 }
 );
@@ -917,19 +1005,27 @@ pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
 crate::fn_info!(#[realm(throws = passes(0))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_fail(message: f64) -> f64 {
-    if crate::error::is_error_like(message) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let message = scope.root_nanbox_f64(message);
+    if crate::error::is_error_like(message.get_nanbox_f64()) {
         // The program's own error passed as the message is thrown as is.
-        crate::exception::throw_program_value(message);
+        crate::exception::throw_program_value(message.get_nanbox_f64());
     }
-    fail_assertion(
-        [undefined_f64(), undefined_f64(), message],
-        "Failed",
-        "fail",
-        is_falsy(message),
-    )
+    // Unlike the other assertions, `fail` turns any other type into text.
+    let given = crate::value::JSValue::from_bits(message.get_nanbox_u64());
+    let text = if given.is_undefined() {
+        "Failed".to_string()
+    } else if given.is_null() {
+        "undefined fail undefined".to_string()
+    } else {
+        value_to_string(message.get_nanbox_f64())
+    };
+    let generated = is_falsy(message.get_nanbox_f64());
+    throw_assertion(text, undefined_f64(), undefined_f64(), "fail", generated)
 }
 );
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -940,7 +1036,9 @@ pub extern "C" fn js_assert_strict_equal(actual: f64, expected: f64, message: f6
         "strictEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -951,6 +1049,7 @@ pub extern "C" fn js_assert_not_strict_equal(actual: f64, expected: f64, message
         "notStrictEqual",
     )
 }
+);
 
 /// The loose equality of `assert.equal` / `assert.notEqual` is the `==`
 /// operator, with its ToPrimitive and BigInt rules.
@@ -962,6 +1061,7 @@ fn assert_loose_eq(actual: f64, expected: f64) -> bool {
     .as_bool()
 }
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -972,7 +1072,9 @@ pub extern "C" fn js_assert_equal(actual: f64, expected: f64, message: f64) -> f
         "==",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -983,6 +1085,7 @@ pub extern "C" fn js_assert_not_equal(actual: f64, expected: f64, message: f64) 
         "!=",
     )
 }
+);
 
 /// Throw the AssertionError of `operator` unless `equal(actual, expected)` is
 /// `wanted`. The comparison can run a getter that moves its operands.
@@ -1000,15 +1103,19 @@ fn assert_comparison(
     if equal(actual.get_nanbox_f64(), expected.get_nanbox_f64()) == wanted {
         return undefined_f64();
     }
-    let message = message.get_nanbox_f64();
     fail_assertion(
-        [actual.get_nanbox_f64(), expected.get_nanbox_f64(), message],
+        [
+            actual.get_nanbox_f64(),
+            expected.get_nanbox_f64(),
+            message.get_nanbox_f64(),
+        ],
         fallback,
         operator,
-        is_falsy(message),
+        None,
     )
 }
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -1019,7 +1126,9 @@ pub extern "C" fn js_assert_deep_strict_equal(actual: f64, expected: f64, messag
         "deepStrictEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_strict_equal_skip_prototype(
     actual: f64,
@@ -1034,7 +1143,9 @@ pub extern "C" fn js_assert_deep_strict_equal_skip_prototype(
         "deepStrictEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_partial_deep_strict_equal(
     actual: f64,
@@ -1049,7 +1160,9 @@ pub extern "C" fn js_assert_partial_deep_strict_equal(
         "partialDeepStrictEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -1060,7 +1173,9 @@ pub extern "C" fn js_assert_deep_equal(actual: f64, expected: f64, message: f64)
         "deepEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -1071,7 +1186,9 @@ pub extern "C" fn js_assert_not_deep_strict_equal(actual: f64, expected: f64, me
         "notDeepStrictEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_strict_equal_skip_prototype(
     actual: f64,
@@ -1086,7 +1203,9 @@ pub extern "C" fn js_assert_not_deep_strict_equal_skip_prototype(
         "notDeepStrictEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_equal(actual: f64, expected: f64, message: f64) -> f64 {
     assert_comparison(
@@ -1097,7 +1216,9 @@ pub extern "C" fn js_assert_not_deep_equal(actual: f64, expected: f64, message: 
         "notDeepEqual",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_match(actual: f64, expected: f64, message: f64) -> f64 {
     assert_regexp(
@@ -1107,7 +1228,9 @@ pub extern "C" fn js_assert_match(actual: f64, expected: f64, message: f64) -> f
         "match",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_does_not_match(actual: f64, expected: f64, message: f64) -> f64 {
     assert_regexp(
@@ -1117,7 +1240,9 @@ pub extern "C" fn js_assert_does_not_match(actual: f64, expected: f64, message: 
         "doesNotMatch",
     )
 }
+);
 
+crate::fn_info!(#[realm(throws = passes(2))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_throws(block: f64, expected: f64, message: f64) -> f64 {
     if !is_function_value(block) {
@@ -1132,13 +1257,11 @@ pub extern "C" fn js_assert_throws(block: f64, expected: f64, message: f64) -> f
         expected.get_nanbox_f64(),
         message.get_nanbox_f64(),
         "throws",
-        [
-            "Missing expected exception",
-            "The thrown error did not match the expected matcher",
-        ],
+        "exception",
     );
     undefined_f64()
 }
+);
 
 /// A throw that does not match the matcher leaves unchanged; one that does, or
 /// any without a matcher, becomes an AssertionError.
@@ -1159,7 +1282,7 @@ pub extern "C" fn js_assert_does_not_throw(block: f64, expected: f64, message: f
         expected.get_nanbox_f64(),
         message.get_nanbox_f64(),
         "doesNotThrow",
-        "Got unwanted exception",
+        "exception",
     );
     crate::exception::rethrow_caught(thrown.caught())
 }
