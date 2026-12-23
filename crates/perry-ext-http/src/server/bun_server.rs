@@ -62,7 +62,8 @@ unsafe extern "C" {
     fn js_promise_state(ptr: *mut Promise) -> i32;
     fn js_promise_value(ptr: *mut Promise) -> f64;
     fn js_promise_reason(ptr: *mut Promise) -> f64;
-    fn js_promise_resolved(value: f64) -> *mut Promise;
+    fn js_promise_new() -> *mut Promise;
+    fn js_promise_resolve(promise: *mut Promise, value: f64);
     fn js_get_exception() -> f64;
     fn js_clear_exception();
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
@@ -890,17 +891,32 @@ fn cancel_pending_for_server(server_handle: i64) {
     }
 }
 
-/// `server.stop(closeActiveConnections?)`.
+extern "C" fn resolve_stopped(closure: *const RawClosureHeader, _this: perry_ffi::JsThis) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let promise = unsafe { perry_ffi::closure_capture_f64(closure.cast(), 0) };
+    let promise = JsValue::from_bits(promise.to_bits()).as_pointer::<Promise>();
+    unsafe { js_promise_resolve(promise, undefined) };
+    undefined
+}
+
+/// `server.stop(closeActiveConnections?)`: stop listening. The promise resolves
+/// once every connection has closed: after its answer, or at once when
+/// `closeActiveConnections` is true.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_server_stop(server_handle: i64, close_active: f64) -> f64 {
     unsafe {
-        crate::server::server::js_node_http_server_close(server_handle, 0);
+        let scope = TransientRootScope::enter();
+        let promise = scope.root_nanbox(f64::from_bits(
+            JsValue::from_object_ptr(js_promise_new()).bits(),
+        ));
+        let stopped = perry_ffi::alloc_closure(perry_ffi::js_function_info!(resolve_stopped, 0), 1);
+        perry_ffi::set_closure_capture_f64(stopped, 0, promise.get());
+        crate::server::server::js_node_http_server_close(server_handle, stopped as i64);
         if JsValue::from_bits(close_active.to_bits()).to_bool() {
             cancel_pending_for_server(server_handle);
             crate::server::server::js_node_http_server_close_all_connections(server_handle);
         }
-        let promise = js_promise_resolved(f64::from_bits(TAG_UNDEFINED));
-        f64::from_bits(JsValue::from_object_ptr(promise).bits())
+        promise.get()
     }
 }
 

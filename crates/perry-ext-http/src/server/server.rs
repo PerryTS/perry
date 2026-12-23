@@ -421,10 +421,17 @@ pub(crate) static TURNLOOP_UPGRADES: Mutex<std::collections::VecDeque<HttpPendin
 /// `only_idle`, connections currently processing a request — or mid-way
 /// through sending one (#4971) — are left alone (Node's
 /// `closeIdleConnections` semantics; `server.close()` also closes idle
-/// keep-alive sockets since Node 19).
+/// keep-alive sockets since Node 19). A `Bun.serve` server closes one whose
+/// answer is written but not yet sent after its last byte, as Bun does.
 pub(crate) fn signal_connections_close(server_handle: i64, only_idle: bool) {
+    let send_first = only_idle && crate::server::bun_server::is_bun_server(server_handle);
     crate::server::turnloop_serve::with_connections(server_handle, |id| {
-        if !only_idle || !crate::server::turnloop_serve::is_busy(id) {
+        if only_idle && crate::server::turnloop_serve::is_busy(id) {
+            return;
+        }
+        if send_first {
+            crate::server::turnloop_serve::close_after_sending(id);
+        } else {
             crate::server::turnloop_serve::destroy_connection(id);
         }
     });

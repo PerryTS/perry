@@ -60,11 +60,11 @@ use perry_ffi::agent_post::{self, AgentJob};
 
 pub(crate) use conn::{
     adopt_alpn_http1, begin_exchange, begin_stream, body_is_chunked, callback_threw,
-    commit_sized_head, committed_length, destroy_connection, discard_after_throw,
-    finish_body_notified, flush_bodies, flush_body_of, has_listener, is_busy, note_aborted_handle,
-    resume_body, send_body, send_committed, send_interim, send_response_notified,
-    settle_deferred_eofs, take_aborted, take_pending, unsent_head_len, with_connections,
-    BODY_THREW, HEAD_THREW,
+    close_after_sending, commit_sized_head, committed_length, destroy_connection,
+    discard_after_throw, finish_body_notified, flush_bodies, flush_body_of, has_listener, is_busy,
+    note_aborted_handle, resume_body, send_body, send_committed, send_interim,
+    send_response_notified, settle_deferred_eofs, take_aborted, take_pending, unsent_head_len,
+    with_connections, BODY_THREW, HEAD_THREW,
 };
 
 /// This crate's slot in the runtime's completion-sink registry.

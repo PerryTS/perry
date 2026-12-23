@@ -1818,6 +1818,16 @@ fn hold_until_closed(conn_id: &RootedSocket) {
     }
 }
 
+/// Close a connection with no request in flight: at once, or after the bytes
+/// of its last answer that still wait for the peer.
+pub(crate) fn close_after_sending(conn_id: &RootedSocket) {
+    if net::queued_bytes(conn_id.value()) == 0 {
+        destroy_connection(conn_id);
+    } else if with_conn(conn_id, |c| c.closing) == Some(false) {
+        finish_and_close(conn_id);
+    }
+}
+
 fn finish_and_close(conn_id: &RootedSocket) {
     cancel_deadline(conn_id);
     // A WebSocket's close also waits for its peer, which holds nothing.
