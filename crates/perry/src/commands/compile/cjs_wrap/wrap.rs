@@ -349,6 +349,22 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         .expect("the factory form has no module-scope collision")
 }
 
+/// The first number N such that `source` holds no `_req_M` or `_lazyreq_M` with
+/// M >= N: an import with that name is hidden by no name of the source.
+fn first_free_import_number(source: &str) -> usize {
+    ["_req_", "_lazyreq_"]
+        .iter()
+        .flat_map(|prefix| source.split(prefix).skip(1))
+        .filter_map(|rest| {
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            rest[..end].parse::<u32>().ok()
+        })
+        .max()
+        .map_or(0, |n| n as usize + 1)
+}
+
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
 /// `closed_program` and the module is eligible (E1, E2), else the factory.
 /// `None`: the flat form's body collides with its module scope (E3).
@@ -584,7 +600,7 @@ fn wrap_form(
     };
 
     let alias_is_safe = |alias: &str| -> bool {
-        if alias.starts_with("_req_") {
+        if alias.starts_with("_req_") || alias.starts_with("_lazyreq_") {
             return false;
         }
         if matches!(alias, "_cjs" | "module" | "exports" | "require") {
@@ -671,10 +687,10 @@ fn wrap_form(
             .and_then(|i| edge_fn[i])
     };
 
-    let mut import_local_names: Vec<String> = require_specs
-        .iter()
-        .enumerate()
-        .map(|(i, _)| format!("_req_{}", i))
+    let first_req = first_free_import_number(source);
+    let mut import_local_names: Vec<String> = (first_req..)
+        .take(require_specs.len())
+        .map(|n| format!("_req_{n}"))
         .collect();
     let mut chosen_alias_per_spec: std::collections::HashSet<String> =
         std::collections::HashSet::new();
@@ -712,11 +728,12 @@ fn wrap_form(
     // codegen can fire `<S>__init()` at the shim read site.
     if !lazy_specs.is_empty() {
         for (i, spec) in require_specs.iter().enumerate() {
-            if import_local_names[i] == format!("_req_{i}")
+            let n = first_req + i;
+            if import_local_names[i] == format!("_req_{n}")
                 && lazy_specs.contains(spec)
                 && edge_targets[i].is_none()
             {
-                import_local_names[i] = format!("_lazyreq_{i}");
+                import_local_names[i] = format!("_lazyreq_{n}");
             }
         }
     }
