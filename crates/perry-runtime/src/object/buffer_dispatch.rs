@@ -1312,11 +1312,14 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // place of the arguments left out before it.
             let is_string = |i: usize| args.get(i).is_some_and(is_buffer_dispatch_string);
             let no_offset = JSValue::from_bits(args.at(1).to_bits()).is_undefined();
-            let encoding = match () {
-                _ if !is_string(0) => None,
-                _ if no_offset || is_string(1) => Some(1),
-                _ if is_string(2) => Some(2),
-                _ => Some(3),
+            let encoding = if !is_string(0) {
+                None
+            } else if no_offset || is_string(1) {
+                Some(1)
+            } else if is_string(2) {
+                Some(2)
+            } else {
+                Some(3)
             };
             let enc = encoding
                 .and_then(|i| args.get(i))
