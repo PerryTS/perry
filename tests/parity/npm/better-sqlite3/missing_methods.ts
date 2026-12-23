@@ -19,7 +19,7 @@ attempt("typed", () => statement.pluck());
 const database: any = db;
 attempt(typeof database.transaction, () => database.transaction(() => 1));
 attempt(typeof database.explain, () => database.explain("SELECT 1"));
-attempt(typeof database.backup, () => database.backup("x.db"));
+attempt(typeof database.backup, () => database.backup("no-directory/x.db"));
 attempt(typeof database.serialize, () => database.serialize());
 attempt(typeof database.function, () => database.function("one", () => 1));
 attempt(typeof database.aggregate, () => database.aggregate("one", {}));
