@@ -250,6 +250,7 @@ impl LoweringContext {
             assigned_bindings: Default::default(),
             module_strict: false,
             module_goal_is_module: false,
+            commonjs_locals: false,
             native_syntactic_module: false,
             browser_code_type: None,
             native_completion_locals: HashMap::new(),

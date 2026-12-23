@@ -25,6 +25,21 @@ pub(crate) fn is_sloppy_commonjs_wrap_import(import: &ast::ImportDecl) -> bool {
         })
 }
 
+/// Is `module` the CommonJS wrap of a file, sloppy or strict? The form of
+/// `Module::is_commonjs_wrap` before lowering.
+pub(crate) fn is_commonjs_wrap(module: &ast::Module) -> bool {
+    module.body.iter().any(|item| {
+        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
+            return false;
+        };
+        import.specifiers.iter().any(|specifier| {
+            matches!(specifier, ast::ImportSpecifier::Named(named)
+                if matches!(named.local.sym.as_ref(),
+                    "__perry_cjs_cache" | "__perry_cjs_create_require" | "__perry_cjs_strict_require"))
+        })
+    })
+}
+
 /// #13558: does this module's *source* have the ES-module goal?
 ///
 /// True for an ESM format/package context (`.mjs`/`.mts`, or a nearest
@@ -124,6 +139,73 @@ mod tests {
         // The synthetic import alone would read as module syntax; the wrap alias
         // is what keeps the body CommonJS.
         assert!(!module_has_module_goal(&parsed, "wrapped.cjs"));
+    }
+
+    /// The values of the `r = ...` assignments of `body`, in source order, in a
+    /// module lowered from `path`.
+    fn typeof_results(prefix: &str, body: &str, path: &str) -> Vec<String> {
+        let source = format!("{prefix}\nlet r;\n{body}");
+        let parsed = perry_parser::parse_typescript(&source, path).unwrap();
+        let hir = super::super::lower_module(&parsed, "typeof", path).unwrap();
+        let mut found = Vec::new();
+        let mut visit = |expr: &crate::ir::Expr| {
+            if let crate::ir::Expr::LocalSet(_, value) = expr {
+                found.push(match value.as_ref() {
+                    crate::ir::Expr::String(text) => text.clone(),
+                    crate::ir::Expr::TypeOf(_) => "at run time".to_string(),
+                    other => format!("{other:?}"),
+                });
+            }
+        };
+        crate::tdz_check::for_each_stmts_expr(&hir.init, &mut visit);
+        for function in &hir.functions {
+            crate::tdz_check::for_each_stmts_expr(&function.body, &mut visit);
+        }
+        found
+    }
+
+    /// A CommonJS module's function has the parameters `__dirname` and
+    /// `__filename`; an ES module, a `new Function` body and a scope that
+    /// binds the name itself do not see them.
+    #[test]
+    fn typeof_of_the_commonjs_path_bindings_follows_the_module_format() {
+        let sloppy = "import { createRequire as __perry_cjs_create_require } from 'node:module';";
+        let strict = "import { createRequire as __perry_cjs_strict_require } from 'node:module';";
+        let closed = "import { cache as __perry_cjs_cache } from 'perry:cjs';";
+        let reads = "r = typeof __dirname; r = typeof (__filename);";
+        for prefix in [sloppy, strict, closed] {
+            assert_eq!(
+                typeof_results(prefix, reads, "wrapped.cjs"),
+                ["string", "string"],
+                "{prefix}"
+            );
+            for function in [
+                "function f() { r = typeof __dirname; }",
+                "const f = () => { r = typeof __dirname; }; f();",
+            ] {
+                assert_eq!(typeof_results(prefix, function, "wrapped.cjs"), ["string"]);
+            }
+        }
+        assert_eq!(typeof_results("", reads, "plain.cjs"), ["string", "string"]);
+        let run_time = ["at run time", "at run time"];
+        assert_eq!(typeof_results("", reads, "module.mjs"), run_time);
+        assert_eq!(typeof_results("export {};", reads, "module.ts"), run_time);
+        for shadowed in [
+            "function f(__dirname) { r = typeof __dirname; }",
+            "function f() { r = typeof __filename; var __filename; }",
+            "{ const __dirname = 1; r = typeof __dirname; }",
+        ] {
+            assert_ne!(
+                typeof_results(sloppy, shadowed, "wrapped.cjs"),
+                ["string"],
+                "{shadowed}"
+            );
+        }
+        let generated = "const f = new Function('let r; r = typeof __dirname; return r;');";
+        assert_eq!(
+            typeof_results(sloppy, generated, "wrapped.cjs"),
+            ["at run time"]
+        );
     }
 
     #[test]
