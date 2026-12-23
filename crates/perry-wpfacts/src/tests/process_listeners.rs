@@ -102,6 +102,33 @@ fn an_uncaught_exception_listener_reads_the_error_exactly() {
     }
 }
 
+/// An error the runtime raises reaches an `uncaughtException` listener from any
+/// code, so what the listener stores is seen though the program throws nothing.
+#[test]
+fn an_uncaught_exception_listener_runs_for_a_runtime_error() {
+    for fail in [
+        "const o: any = process.argv.length > 100 ? {} : undefined; o.x;",
+        "const f = (n: number): number => f(n + 1) + 1; f(0);",
+        "JSON.parse(process.argv[2]);",
+    ] {
+        let pf = facts(&format!(
+            r#"
+            class Seen {{ v: any = 1; }}
+            const seen = new Seen();
+            process.on("uncaughtException", (e: any) => {{ seen.v = "s" + e.name; }});
+            setTimeout(() => console.log(seen.v), 1);
+            {fail}
+        "#
+        ));
+        let kind = &field(tmpl(&pf, "Seen"), "v").kind;
+        assert!(
+            kind.top || kind.prims & crate::model::prim::STR != 0,
+            "{fail}: {kind:?}\n{}",
+            pf.dump_text()
+        );
+    }
+}
+
 /// The event names the runtime emits with arguments, derived from its
 /// sources (`emit_process_event("<name>", &[..])` with a non-empty argument
 /// list, `emit_process_uncaught_exception`, and the stdlib's `worker` emit
