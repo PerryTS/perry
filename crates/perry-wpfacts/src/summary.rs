@@ -88,6 +88,9 @@ pub const MK_SUPER_DERIVED: u8 = 15;
 /// `NewPromiseCapability(C)` when a Promise static runs with a non-`%Promise%`
 /// constructor as `this` (`builtins::namespace_calls::statics`).
 pub const MK_PROMISE_CAP: u8 = 16;
+/// The adder call of a collection constructor run with another new target
+/// (`builtins::new_target_collection_adder`).
+pub const MK_NEW_TARGET_ADDER: u8 = 17;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
