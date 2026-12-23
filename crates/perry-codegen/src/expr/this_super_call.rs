@@ -289,7 +289,12 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 let mut group = crate::rooting::open_rooted_group(1);
                 let array = nanbox_pointer_inline(ctx.block(), &arr);
                 let array_root = group.adopt_emitted(ctx, Repr::Boxed, &array, true);
-                if !crate::lower_call::ctor_chain_can_replace_this(ctx.classes, &class.name) {
+                // The checked arm stages the root's fields. That is right for a
+                // written `super(...spread)` only: a default constructor
+                // applies the parent's, which installs them itself.
+                if class.constructor.is_some()
+                    && !crate::lower_call::ctor_chain_can_replace_this(ctx.classes, &class.name)
+                {
                     if let Some(plan) = super::checked_super::plan(ctx, class) {
                         let array = group.reread_emitted(ctx, array_root);
                         let result = super::checked_super::spread(ctx, class, &array, &plan)?;
