@@ -131,9 +131,13 @@ fn the_guarded_store_appends_at_the_length_inline() {
 
 fn the_guarded_store_appends_inline(target: &str) {
     let f = body(&ir_for(Some(target), None, None), "storeAny");
-    // The hole arm admits `idx <=u length` and stores `length = idx + 1`
-    // only on the append edge.
-    assert!(f.contains("idxset.runtime_key.add"), "{f}");
+    // The hole arm admits `idx <=u length`; behind the store, `length = idx +
+    // 1` is written only over a hole at the length.
+    let publish = block(&f, "idxset.runtime_key.publish");
+    assert!(
+        publish.contains("load i32") && publish.contains("icmp eq i32"),
+        "{publish}"
+    );
     assert!(f.contains("icmp ule i32"), "{f}");
     let append = block(&f, "idxset.runtime_key.append");
     assert!(
