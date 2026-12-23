@@ -2547,7 +2547,7 @@ js_node_http_create_server_with_options	f64	f64,f64
 js_node_http_im_aborted	i32s	i64
 js_node_http_im_add_header_line	void	i64,f64,f64,f64
 js_node_http_im_complete	i32s	i64
-js_node_http_im_destroy	void	i64
+js_node_http_im_destroy	f64	i64,f64
 js_node_http_im_destroyed	i32s	i64
 js_node_http_im_headers_distinct_json	ptr	i64
 js_node_http_im_headers_json	ptr	i64

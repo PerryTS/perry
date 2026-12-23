@@ -288,10 +288,15 @@ pub(crate) unsafe fn fire_incoming_event(incoming: Handle, event: &str, arg: Opt
 
 unsafe fn handle_incoming_transport_abort(request_handle: Handle, incoming: Handle, error: f64) {
     unsafe {
-        client_incoming_read::mark_destroyed(incoming);
-        fire_incoming_event(incoming, "aborted", None);
-        fire_incoming_event(incoming, "error", Some(error));
-        fire_incoming_event(incoming, "close", None);
+        // A message its program destroyed emits its own events.
+        let destroyed =
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.destroyed);
+        if destroyed != Some(true) {
+            client_incoming_read::mark_destroyed(incoming);
+            fire_incoming_event(incoming, "aborted", None);
+            fire_incoming_event(incoming, "error", Some(error));
+            fire_incoming_event(incoming, "close", None);
+        }
         if let Some(socket) = crate::current_request_socket(request_handle) {
             perry_ext_net::native_transport::destroy(socket.value());
         }
@@ -342,15 +347,36 @@ pub(crate) unsafe fn fire_request_error_listeners(request_handle: Handle, arg: f
     }
 }
 
+/// [`fire_request_error_listeners`], and an uncaught exception without any.
+///
+/// # Safety
+///
+/// Same listener-liveness contract as [`fire_request_event_listeners`].
+pub(crate) unsafe fn raise_request_error(request_handle: Handle, error: f64) {
+    let heard = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
+        request
+            .listeners
+            .get("error")
+            .is_some_and(|listeners| !listeners.is_empty())
+    })
+    .unwrap_or(false);
+    if heard {
+        unsafe { fire_request_error_listeners(request_handle, error) };
+    } else {
+        perry_ext_net::native_transport::uncaught(error);
+    }
+}
+
 /// Fire `'close'` exactly once per request (#4909 — the response, error,
 /// timeout and destroy paths can each reach the close edge; Node emits it
-/// a single time).
+/// a single time). The request reads as destroyed from here on.
 pub(crate) fn fire_request_close_once(request_handle: Handle) {
     let fire = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
         if req.close_emitted {
             false
         } else {
             req.close_emitted = true;
+            req.surface.destroyed = true;
             true
         }
     })
@@ -967,7 +993,7 @@ pub(crate) unsafe fn handle_flushed_event(request_handle: Handle) {
 }
 
 /// Whether the request can no longer send: it was destroyed, or a transport
-/// error closed it, which does not mark it destroyed.
+/// error closed it.
 pub(crate) fn request_gone(request_handle: Handle) -> bool {
     client_request_surface::request_destroyed(request_handle)
         || with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.close_emitted)
