@@ -154,26 +154,18 @@ fn writes(h: &str) -> Vec<(&'static str, String)> {
 
 #[test]
 fn key_miss_refused_by_an_own_property() {
+    // Every row, a copy of keys the model does not name among them, is a
+    // recorded own write of the receiver that may name the key: such a copy
+    // onto a builtin object is one under any key (rule ASSIGN-KEY).
     check(
         writes("t")
             .into_iter()
             .map(|(what, middle)| {
-                // A copy of keys the model does not name is no recorded
-                // store of the receiver: the any-key node holds its values.
-                let unnamed = [
-                    "assign unknown",
-                    "assign unknown object",
-                    "assign spread",
-                    "assign map entries",
-                    "reflect apply",
-                    "assign call",
-                    "held assign",
-                ];
-                let want = match unnamed.contains(&what) {
-                    true => "own:unnamed-key-write",
-                    false => "own:may-hold-the-name",
-                };
-                (what.to_string(), verdict_k(&middle), want)
+                (
+                    what.to_string(),
+                    verdict_k(&middle),
+                    "own:may-hold-the-name",
+                )
             })
             .collect(),
     );
