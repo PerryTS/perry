@@ -582,6 +582,9 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
                     run_headers.push(header_addr);
                 }
             }
+        } else if flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+            // A dead growth stub stays on the block; its target may be gone.
+            unsafe { crate::gc::drop_freed_stub_target(header) };
         }
         offset = aligned + total;
     }
