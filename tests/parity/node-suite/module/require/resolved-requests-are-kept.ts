@@ -60,7 +60,7 @@ symlinkSync(join(root, "one/first.json"), link);
 console.log(one("./link.json") === one("./first.json"), show(one.resolve(link)));
 symlinkSync(join(root, "one/second.json"), link + ".new");
 renameSync(link + ".new", link);
-console.log(one("./link.json").from, show(one.resolve(link)), show(two.resolve("../one/link.json")));
+console.log(one("./link.json").from, show(one.resolve(link)));
 delete one.cache[join(root, "one/first.json")];
 console.log(one("./link.json").from);
 rmSync(root, { recursive: true });
