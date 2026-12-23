@@ -172,6 +172,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `canonical_numbers.rs:93` | read/map | read: tests or masks the fact, seeds nothing (P3 B1's element-value test) |
 | `zero_sign.rs:482` | read/map | read: a node holding Numbers whose uses the generator does not see is a zero-sign seed; seeds nothing (PR D) |
 | `zero_sign.rs:589` | read/map | read: counts the tolerated Number nodes; seeds nothing (PR D) |
+| `value_kinds.rs:87` | read/map | map: the NUM prim bit to the NUMBER kind of the check mode; seeds nothing |
 | `solve/escape.rs:1744` | seed | B1-exposed typed-array elements: NUM\|BIGINT, not NUM-only |
 | `solve/fixpoint.rs:266` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/fixpoint.rs:284` | read/map | read: tests or masks the fact, seeds nothing |
