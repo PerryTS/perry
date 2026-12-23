@@ -1744,6 +1744,17 @@ impl Run {
             // 25.1.6.7). Likewise a shared one (25.2.2.1).
             Cow::Borrowed("ArrayBuffer.prototype") => "ArrayBuffer",
             Cow::Borrowed("SharedArrayBuffer.prototype") => "SharedArrayBuffer",
+            // A view the realm makes (`Body.bytes()`, a BYOB read) is the one
+            // its constructor makes (constructors.rs), over an ArrayBuffer of
+            // its own: `.buffer` is an object, never `undefined`.
+            Cow::Borrowed("DataView.prototype") => "DataView",
+            Cow::Borrowed("Buffer.prototype") => "Buffer",
+            Cow::Borrowed(p)
+                if p.strip_suffix(".prototype")
+                    .is_some_and(|n| super::TYPED_ARRAYS.contains(&n)) =>
+            {
+                "TypedArray"
+            }
             // The URLSearchParams object a URL's `searchParams` getter returns
             // is the one `new URLSearchParams()` makes (constructors.rs),
             // with its modelled members (WHATWG URL 6.2).
@@ -1780,6 +1791,12 @@ impl Run {
             true => site_tmpl_result(m, self.call, what, self.need),
             false => site_tmpl(m, self.call, what),
         };
+        // A Buffer the realm makes may view the pool (lib/buffer.js).
+        if what == "Buffer" {
+            let pool = super::buffer_pool(m);
+            let f = super::viewed_buffer(m, out);
+            m.add_tok(f, pool);
+        }
         if !elems.is_empty() {
             let ofa = m.field_any(out);
             for e in elems {
