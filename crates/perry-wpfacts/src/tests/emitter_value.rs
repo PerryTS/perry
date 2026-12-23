@@ -1,7 +1,9 @@
 //! An emitter reached as a VALUE: `emit` calls the listeners the object
 //! keeps, with the arguments after the event name, whichever way the method
 //! is named: off an alias of the process object, off its function value, or
-//! under a computed key (rule EE-KEY).
+//! under a computed key (rule EE-KEY); and the runtime's own events of a
+//! host emitter (an inspector session, `node:cluster`) reach the listeners
+//! of the call that has them delivered.
 
 use super::*;
 
@@ -81,5 +83,35 @@ fn a_computed_key_may_name_an_emitter_method() {
         let on = format!("{obj} const k: any = [\"o\", \"n\"].join(\"\");");
         let (reached, _, why) = listener_gets(&on, "p[k]", r#"p.emit("custom", new V());"#);
         assert!(reached, "{obj} on: {why}");
+    }
+}
+
+/// The host's events: `post` delivers a protocol notification, a setup call
+/// the merged settings. The listener runs with a value.
+#[test]
+fn host_events_reach_the_listeners() {
+    for (what, src) in [
+        (
+            "inspector",
+            r#"import inspector from "node:inspector"; const p: any = new inspector.Session();
+               p.connect(); p.on("Runtime.executionContextCreated", (m: any) => { h.v = m; });
+               p.post("Runtime.enable");"#,
+        ),
+        (
+            "cluster",
+            r#"import cluster from "node:cluster"; const p: any = cluster;
+               p.on("setup", (m: any) => { h.v = m; }); p.setupPrimary({ silent: true });"#,
+        ),
+    ] {
+        let pf = facts(&format!(
+            "class H {{ v: any = 0; }} const h = new H();\n{src}\nconsole.log(h.v);"
+        ));
+        let v = field(tmpl(&pf, "H"), "v");
+        assert!(
+            v.kind.top || !v.kind.objs.is_empty() || v.kind.builtin_objs > 0,
+            "{what}: {:?}\n{}",
+            v.kind,
+            pf.dump_text()
+        );
     }
 }
