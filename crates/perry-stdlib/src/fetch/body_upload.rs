@@ -17,7 +17,7 @@ struct Upload {
     promise: usize,
 }
 
-thread_local! {
+perry_runtime::perry_thread_local! {
     static UPLOADS: RefCell<HashMap<u64, Upload>> = RefCell::new(HashMap::new());
     static NEXT_UPLOAD: Cell<u64> = const { Cell::new(0) };
 }
