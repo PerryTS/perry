@@ -373,8 +373,17 @@ fn typeof_named_class_expr_inner_binding_uses_the_current_class() {
 /// A sibling class declaration is already a known lexical binding while an
 /// earlier class method is lowered, even though its registry entry is emitted
 /// later. The unresolved-constructor guard must preserve that forward binding.
+/// `new Child()` where `Child` is declared after the class: the constructor is
+/// read from the cell the class holds, not named statically.
+fn constructs_through_a_cell(body: &[crate::Stmt]) -> bool {
+    let text: String = format!("{body:?}").split_whitespace().collect();
+    text.contains("NewDynamic{callee:")
+        && text.contains("IndexGet{")
+        && !text.contains("New{class_name:")
+}
+
 #[test]
-fn nested_method_constructs_forward_declared_sibling_class() {
+fn nested_method_constructs_forward_declared_sibling_class_through_its_binding() {
     let source = r#"
         function make() {
             class Base {
@@ -399,12 +408,8 @@ fn nested_method_constructs_forward_declared_sibling_class() {
         .expect("makeChild method is lowered");
 
     assert!(
-        matches!(
-            make_child.body.as_slice(),
-            [crate::Stmt::Return(Some(crate::Expr::New { class_name, .. }), _)]
-                if class_name == "Child"
-        ),
-        "forward sibling construction must remain a static class construct: {:#?}",
+        constructs_through_a_cell(&make_child.body),
+        "the later sibling is constructed through its binding: {:#?}",
         make_child.body
     );
 }
@@ -413,7 +418,7 @@ fn nested_method_constructs_forward_declared_sibling_class() {
 /// class may use a collision-safe registration name. Constructor resolution
 /// must compare the source identifier before rejecting the forward binding.
 #[test]
-fn nested_method_constructs_collision_renamed_forward_sibling_class() {
+fn nested_method_constructs_collision_renamed_forward_sibling_class_through_its_binding() {
     let source = r#"
         function first() {
             class Child {}
@@ -442,12 +447,8 @@ fn nested_method_constructs_collision_renamed_forward_sibling_class() {
         .expect("makeChild method is lowered");
 
     assert!(
-        matches!(
-            make_child.body.as_slice(),
-            [crate::Stmt::Return(Some(crate::Expr::New { class_name, .. }), _)]
-                if class_name.starts_with("Child$")
-        ),
-        "collision-renamed forward sibling construction must remain a static class construct: {:#?}",
+        constructs_through_a_cell(&make_child.body),
+        "the later sibling is constructed through its binding: {:#?}",
         make_child.body
     );
 }
@@ -510,7 +511,7 @@ fn fresh_class_declaration_collision_keeps_lexical_binding() {
 /// snapshot. Refreshing with `cell[0]` stores the scalar value, while lifted
 /// members still read the constructor capture as `capture[0]`.
 #[test]
-fn fresh_class_refresh_keeps_shared_capture_cell_handle() {
+fn fresh_class_holds_the_shared_capture_cell_and_is_not_refreshed() {
     let source = r#"
         const exported = (() => {
             let dep;
@@ -529,23 +530,13 @@ fn fresh_class_refresh_keeps_shared_capture_cell_handle() {
         .filter(|ch| !ch.is_whitespace())
         .collect();
 
-    let mut remainder = compact.as_str();
-    let mut refreshes = 0usize;
-    while let Some(offset) = remainder.find("RefreshClassExprCaptures{") {
-        remainder = &remainder[offset + "RefreshClassExprCaptures{".len()..];
-        let captures = remainder
-            .find("captures:[")
-            .map(|index| &remainder[index + "captures:[".len()..])
-            .expect("refresh includes a captures vector");
-        assert!(
-            captures.starts_with("LocalGet("),
-            "fresh-class refresh must carry the shared cell handle, not an indexed value: {captures}"
-        );
-        refreshes += 1;
-    }
     assert!(
-        refreshes > 0,
-        "fixture must emit at least one fresh-class refresh"
+        compact.contains("captured_args:[LocalGet("),
+        "the class holds the cell itself, not the value in it: {compact}"
+    );
+    assert!(
+        !compact.contains("RefreshClassExprCaptures{"),
+        "a class that holds the cell needs no refresh: {compact}"
     );
 }
 

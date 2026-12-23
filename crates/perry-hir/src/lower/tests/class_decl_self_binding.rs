@@ -385,25 +385,20 @@ fn loop_head_class_self_binding_stays_a_plain_binding() {
     );
 }
 
-/// After the loop, the refresh re-reads the expired head `i` from the class
-/// the owner still holds. The shared first evaluation has no
-/// `__perry_ctor_caps` array, so that read falls back to the class
-/// environment slot instead of indexing `undefined`.
+/// `i` does not change after the class is evaluated in an iteration: the class
+/// holds its value, and nothing reads the expired head after the loop.
 #[test]
-fn expired_loop_head_capture_falls_back_to_the_class_environment() {
+fn a_loop_head_capture_is_not_refreshed_after_the_loop() {
     let hir = lower(
         "for (let i = 0; i < 1; i++) { class LR { x = i; static self() { return LR; } } LR; }",
     );
-    let refresh = hir
+    let after = hir
         .init
         .iter()
-        .rev()
-        .find_map(|s| match s {
-            crate::ir::Stmt::Expr(e @ crate::ir::Expr::RefreshClassExprCaptures { .. }) => {
-                Some(format!("{e:?}"))
-            }
-            _ => None,
-        })
-        .expect("a refresh follows the loop");
-    assert!(refresh.contains("ClassEnvGet"), "{refresh}");
+        .skip_while(|s| !matches!(s, crate::ir::Stmt::For { .. }))
+        .skip(1);
+    let refreshed = after
+        .filter(|s| format!("{s:?}").contains("RefreshClassExprCaptures"))
+        .count();
+    assert_eq!(refreshed, 0, "{:?}", hir.init);
 }

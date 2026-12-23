@@ -33,9 +33,10 @@ use crate::ir::*;
 use crate::types::{LocalId, Type};
 use crate::walker::{module_for_each_code_root_mut, walk_expr_children, walk_expr_children_mut};
 
+use super::capture_census::DeclCensus;
 use super::shared_mutable_capture::{
     collect_assigned_deep_expr, copy_cells, find_cap_arg_news_expr, find_regs_expr,
-    for_each_child_stmt, for_each_top_expr, rewrite_stmts, run_before_update, DeclCensus,
+    for_each_child_stmt, for_each_top_expr, rewrite_stmts, run_before_update,
 };
 
 /// Rewrite every head binding of `module` that needs a cell. `class_cells` are
@@ -344,13 +345,13 @@ fn prepare_expr(e: &mut Expr, cells: &HashSet<LocalId>) {
     walk_expr_children_mut(e, &mut |child| prepare_expr(child, cells));
 }
 
-enum Part<'a> {
+pub(super) enum Part<'a> {
     List(&'a mut Vec<Stmt>),
     Expr(&'a mut Expr),
 }
 
 /// Call `f` on each statement list and each expression directly inside `stmt`.
-fn each_part_mut(stmt: &mut Stmt, f: &mut dyn FnMut(Part<'_>)) {
+pub(super) fn each_part_mut(stmt: &mut Stmt, f: &mut dyn FnMut(Part<'_>)) {
     match stmt {
         Stmt::Let { init, .. } => {
             if let Some(e) = init {

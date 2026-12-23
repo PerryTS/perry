@@ -1,0 +1,89 @@
+//! A class in a function that reads a binding declared after it holds the
+//! binding, not its value (`lower::late_capture_cells`).
+
+fn lower(source: &str) -> crate::ir::Module {
+    let ast = perry_parser::parse_typescript(source, "t.ts").expect("source parses");
+    super::lower_module(&ast, "t", "t.ts").expect("source lowers")
+}
+
+fn body(src: &str) -> String {
+    let hir = lower(src);
+    let f = hir
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("function f");
+    format!("{:?}", f.body).replace(' ', "")
+}
+
+#[test]
+fn a_later_binding_is_a_cell_from_the_start_of_its_block() {
+    let body =
+        body("function f() { class C { get() { return a; } } const a = 1; return new C(); }");
+    let cell = body
+        .find("init:Some(Array([],None))")
+        .expect("an empty cell");
+    let class = body.find("ClassExprFresh").expect("the class");
+    let store = body.find("IndexSet").expect("the declaration's store");
+    assert!(cell < class && class < store, "{body}");
+    assert!(!body.contains("PreallocateTdzBoxes"), "{body}");
+}
+
+#[test]
+fn a_binding_that_never_changes_is_copied() {
+    let body =
+        body("function f() { const a = 1; class C { get() { return a; } } return new C(); }");
+    assert!(!body.contains("Array("), "{body}");
+    assert!(!body.contains("RefreshClassExprCaptures"), "{body}");
+}
+
+#[test]
+fn a_block_makes_its_own_cell_each_time_it_runs() {
+    let body = body(
+        "function f() { for (let i = 0; i < 2; i++) { class C { get() { return a; } } const a = i; new C(); } }",
+    );
+    let head = body.find("For{").expect("the loop");
+    let cell = body.find("Array([],None)").expect("an empty cell");
+    assert!(head < cell, "{body}");
+}
+
+#[test]
+fn a_class_member_reads_the_cell_with_a_dead_zone_check() {
+    let hir =
+        lower("function f() { class C { get() { return a; } } const a = 1; return new C(); }");
+    let class = hir.classes.iter().find(|c| c.name == "C").expect("class C");
+    let get = format!("{:?}", class.methods[0].body);
+    assert!(get.contains(crate::tdz_check::TDZ_THROW), "{get}");
+}
+
+#[test]
+fn a_class_member_is_a_declaring_function_too() {
+    let hir = lower(
+        "class K { m() { let z = 1; class C { up() { z = z + 1; } } new C().up(); return z; } }",
+    );
+    let class = hir.classes.iter().find(|c| c.name == "K").expect("class K");
+    let m = format!("{:?}", class.methods[0].body);
+    assert!(
+        m.contains("Array([Integer(1)]") || m.contains("Array([Number(1.0)]"),
+        "{m}"
+    );
+}
+
+/// Whether a class is the first evaluation is asked without a dead-zone check:
+/// the read that follows has it.
+#[test]
+fn the_first_evaluation_test_does_not_throw() {
+    let hir = lower(
+        "function f() { class A { m() { return C; } } g(); class C { static v = 1; } \
+         function g() { return C.v; } return new A(); }",
+    );
+    let text = format!("{hir:?}");
+    let mut tests = 0;
+    for (at, _) in text.match_indices("ClassIsFirstEvaluation { value: ") {
+        let test = &text[at..];
+        let test = &test[..test.find("template:").expect("a template")];
+        assert!(!test.contains("js_throw_reference_error_tdz"), "{test}");
+        tests += usize::from(test.contains("length"));
+    }
+    assert!(tests > 0, "g tests the cell: {text}");
+}
