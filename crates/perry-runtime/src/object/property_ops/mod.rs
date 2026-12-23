@@ -13,6 +13,7 @@ pub(crate) use callable::*;
 pub(crate) mod delete;
 pub(crate) use delete::*;
 pub(crate) mod metadata;
+pub(crate) mod primitive_base;
 pub(crate) mod prototype;
 pub(crate) mod reflect;
 pub(crate) mod reflect_misc;
