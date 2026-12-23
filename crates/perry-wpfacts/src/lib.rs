@@ -91,6 +91,7 @@ mod trunc_locals;
 mod units;
 pub mod unknown_seeds;
 mod unksrc;
+mod value_kinds;
 mod zero_sign;
 
 pub use bindings::{
@@ -843,6 +844,7 @@ fn generate<'a>(
     g.m.no_absent_sabotage = cfg.sabotage.as_deref() == Some("noabsent");
     g.m.slice_hole_sabotage = cfg.sabotage.as_deref() == Some("slicehole");
     g.m.verify_named_delete = cfg.verify_facts;
+    g.verify_values = cfg.verify_facts;
     g.m.named_delete_sabotage = cfg.verify_facts && cfg.sabotage.as_deref() == Some("nameddelete");
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
     g.m.forin_own_get_sabotage = cfg.sabotage.as_deref() == Some("forinownget");
@@ -1773,6 +1775,9 @@ fn compute_act<'a>(
     if cfg.verify_facts {
         element_floors::collect(&g, &mut bindings);
         laps.lap("element-floors");
+        let sabotage = cfg.sabotage.as_deref() == Some("valuekinds");
+        value_kinds::collect(&g, &mut bindings, sabotage);
+        laps.lap("value-kinds");
         let (on_sites, flagged) = zero_absorbs::collect(&g, &mut bindings);
         laps.lap("zero-absorbs");
         if cfg.diagnostics && g.m.zero_sign {

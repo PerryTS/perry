@@ -3236,6 +3236,71 @@ impl Expr {
     }
 }
 
+/// The kinds of value a program expression may evaluate to, as a bit set: the
+/// ECMA-262 language types (6.1) with `true` and `false` apart, an Object as
+/// a function, an Array, an ArrayBufferView or any other object. The solve
+/// (`perry-wpfacts` `value_kinds`) writes it, the check-mode witness reads it.
+pub struct ValueKinds;
+
+impl ValueKinds {
+    pub const NUMBER: u16 = 1 << 0;
+    pub const STRING: u16 = 1 << 1;
+    pub const TRUE: u16 = 1 << 2;
+    pub const NULL: u16 = 1 << 3;
+    pub const UNDEFINED: u16 = 1 << 4;
+    pub const BIGINT: u16 = 1 << 5;
+    pub const SYMBOL: u16 = 1 << 6;
+    pub const FALSE: u16 = 1 << 7;
+    pub const FUNCTION: u16 = 1 << 8;
+    pub const ARRAY: u16 = 1 << 9;
+    pub const VIEW: u16 = 1 << 10;
+    pub const OTHER: u16 = 1 << 11;
+    pub const OBJECTS: u16 = Self::FUNCTION | Self::ARRAY | Self::VIEW | Self::OTHER;
+    pub const ALL: u16 = (1 << 12) - 1;
+}
+
+impl Expr {
+    /// The site of a source [[Get]] or [[Call]] whose value the facts
+    /// describe: its position and what tells it from the other sites there.
+    /// The reads and calls of one member chain start at one offset, so a read
+    /// names its key, an element read `[]`, a call `key()`. `None`: another
+    /// expression, or one the compiler built with no position.
+    pub fn value_site(&self) -> Option<(u32, String)> {
+        let (offset, key) = match self {
+            Expr::PropertyGet {
+                property,
+                byte_offset,
+                ..
+            } => (*byte_offset, property.clone()),
+            Expr::IndexGet { element_offset, .. } => (*element_offset, "[]".to_string()),
+            Expr::Call {
+                callee,
+                byte_offset,
+                ..
+            }
+            | Expr::CallSpread {
+                callee,
+                byte_offset,
+                ..
+            } => match callee.as_ref() {
+                Expr::PropertyGet {
+                    property,
+                    byte_offset,
+                    ..
+                } => (*byte_offset, format!("{property}()")),
+                _ => (*byte_offset, "()".to_string()),
+            },
+            Expr::NativeMethodCall {
+                method,
+                byte_offset,
+                ..
+            } => (*byte_offset, format!("{method}()")),
+            _ => return None,
+        };
+        (offset != 0).then_some((offset, key))
+    }
+}
+
 impl Expr {
     /// A compiler-built indexed read standing at its construct's `byte_offset`
     /// (diagnostics and op identity). It is no element site: element facts

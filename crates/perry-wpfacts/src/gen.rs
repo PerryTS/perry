@@ -223,6 +223,10 @@ pub struct Gen<'a> {
     /// property read (a `PropertyGet`, a `PropertyUpdate`'s read): the reads
     /// `rest_fields`' use record admits (I32 at rest, PR C).
     pub(crate) field_reads: Vec<NodeId>,
+    /// Check mode only (`Model::verify_values`): each located read or call
+    /// and its value node (`value_kinds`).
+    pub(crate) value_sites: Vec<crate::value_kinds::ValueSite>,
+    pub(crate) verify_values: bool,
     /// VR-4b: each named read with a source offset, `(module, offset, key,
     /// result node)`. A member chain's reads share their offset, so the key
     /// tells them apart.
@@ -1114,6 +1118,8 @@ impl<'a> Gen<'a> {
             binary_sites: Vec::new(),
             element_values: Vec::new(),
             field_reads: Vec::new(),
+            value_sites: Vec::new(),
+            verify_values: false,
             load_sites: Vec::new(),
             direct_arr: None,
             export_class: FxHashMap::default(),

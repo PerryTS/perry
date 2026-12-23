@@ -1479,6 +1479,11 @@ fn elision_for(
             .and_modify(|f| *f &= *flags)
             .or_insert(*flags);
     }
+    if perry_codegen::verify_facts::enabled() {
+        let kinds = mb.value_kinds.iter();
+        out.value_kinds
+            .extend(kinds.map(|(at, key, kinds)| ((*at, key.clone()), *kinds)));
+    }
     // Quiet sites (wpfacts `quiet_sites`): empty with
     // `PERRY_FACTS_QUIET_SITES=0`, and when interpreted code can run.
     let quiet = perry_wpfacts::quiet_sites_enabled();

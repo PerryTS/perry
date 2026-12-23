@@ -546,6 +546,10 @@ pub struct ElisionFacts {
     /// `BindingFacts::generator_source`): the loop steps resume the
     /// generator body directly (`array_record_stack`).
     pub generator_sources: std::collections::BTreeSet<u32>,
+    /// What each located read or call may evaluate to (wpfacts
+    /// `value_kinds`, `perry_hir::ValueKinds`), by position and site key. Only
+    /// `PERRY_VERIFY_FACTS=1` reads it (`verify_facts::value_kinds`).
+    pub value_kinds: std::collections::BTreeMap<(u32, String), u16>,
     /// Quiet sites (wpfacts `quiet_sites`; `crate::quiet`): the named reads
     /// (byte offset, key) and element sites (`element_offset`) that run no
     /// program code, the named reads and element reads whose value is a
