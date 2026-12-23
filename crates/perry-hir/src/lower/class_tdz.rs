@@ -145,6 +145,7 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
             lexical_ids: &no_lexical,
             class_positions: &positions,
             exports_may_run_early: in_cycle,
+            nested_vars: &[],
         },
     );
     let own_statements: Vec<(usize, usize, String)> = starts(module)
