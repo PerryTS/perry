@@ -220,7 +220,7 @@ impl<'a> Gen<'a> {
             _ => None,
         };
         if let Some(v) = arm {
-            self.step.arms.push((fx.module, v));
+            self.step.arms.push((fx.module, v, true));
         }
         // `if (IterResultGetDone)`: the plain-async step's resolve
         // arm, entered only after a `return` wrote the slot.
@@ -251,7 +251,14 @@ impl<'a> Gen<'a> {
             };
             let pre = self.narrow_snapshot();
             let k = self.narrow_guard(fx, condition, false);
+            // The `else` of `if (__step_is_error)`: a normal resume.
+            if let Some(v) = arm {
+                self.step.arms.push((fx.module, v, false));
+            }
             self.stmts(&else_fx, e);
+            if arm.is_some() {
+                self.step.arms.pop();
+            }
             self.narrow_pop(k);
             self.narrow_leave(e, pre);
         }

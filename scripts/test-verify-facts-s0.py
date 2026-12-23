@@ -458,6 +458,18 @@ def main():
             assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
             save(arm, status=observed.returncode)
 
+    # A plain-async step's value parameter holds the reason of a rejected
+    # await, and the facts must claim nothing about it that the reason is not.
+    # The negative control for this is the unit test with sabotage
+    # `stepreason` (perry-wpfacts, tests/step_reason.rs).
+    @arms.add("step-reason")
+    def step_reason_arm():
+        source = fixtures / "step-reason-negative.ts"
+        exe, e = compile_(source, "step-reason")
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        save("step-reason", status=observed.returncode)
+
     # Value records (VR-2): check mode keeps records on and
     # claims every instance of an admitted template at birth; the facts say
     # its identity is never compared, so a compiled identity compare that

@@ -741,8 +741,10 @@ impl<'a> Gen<'a> {
     /// The body of closure `e` in its context `cfx` (once per function).
     /// The plain-async step closure (`build_async_step_driver_direct`): two
     /// parameters, and a body that first binds `CurrentStepClosure` (which
-    /// only that driver emits). It gets its error carrier (`StepSplits`).
-    fn step_register(&mut self, mi: u32, params: &[perry_hir::Param], body: &[Stmt]) {
+    /// only that driver emits). It gets its error carrier and its value
+    /// carrier (`StepSplits`), and the value parameter's node holds what the
+    /// run-time parameter holds: every normal resume value and every reason.
+    fn step_register(&mut self, f: FnIdx, mi: u32, params: &[perry_hir::Param], body: &[Stmt]) {
         let (
             [v, flag],
             Some(Stmt::Let {
@@ -755,6 +757,25 @@ impl<'a> Gen<'a> {
             return;
         };
         let err = self.tmp("step-error");
+        let prev = std::mem::replace(&mut self.m.cur_fn, f);
+        let n = self.local(mi, v.id);
+        self.m.cur_fn = prev;
+        // The calls pass to the parameter's argument node when the body
+        // writes the parameter (rule PARAM-ENTRY, `register_fn`); the driver
+        // always does (the resume in place). Without one the parameter's
+        // node is the only carrier of the values.
+        let passed = self.entry_args.get(&(mi, v.id)).copied();
+        // The driver's first call is `step(undefined, false)`
+        // (`Expr::AsyncFirstCall`, the HIR's definition).
+        self.m.add_prim(passed.unwrap_or(n), crate::model::prim::UNDEF);
+        if !self.step_reason_sabotage {
+            self.m.edge(err, n);
+        }
+        if let Some(a) = passed {
+            let val = self.tmp("step-value");
+            self.m.edge(a, val);
+            self.step.value.insert((mi, v.id), val);
+        }
         self.step.by_value.insert((mi, v.id), err);
         self.step.by_flag.insert((mi, flag.id), v.id);
         self.step.by_self.insert((mi, *me), err);
@@ -847,7 +868,7 @@ impl<'a> Gen<'a> {
             || perry_hir::fn_proto::function_body_returns_generator_object(body);
         self.webs_enter(cfx.module, params, body, resumable);
         self.params(cfx, params);
-        self.step_register(cfx.module, params, body);
+        self.step_register(f, cfx.module, params, body);
         if *is_generator {
             self.m
                 .add_top(ret, |_| "async/generator closure result".into());
