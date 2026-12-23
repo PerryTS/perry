@@ -1,6 +1,7 @@
 // A key object is neither text nor bytes: every API that reads its input as
 // bytes refuses it. Only the key of an HKDF may be one, and a secret one.
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 import { hkdfSync, pbkdf2Sync } from "node:crypto";
 import { PassThrough, Writable } from "node:stream";
 
@@ -46,13 +47,18 @@ const streams: [string, () => any][] = [
   ["hmac", () => crypto.createHmac("sha256", "k")],
   ["mac", () => c.createMac("hmac", Buffer.from("k"), { digest: "sha256" })],
   ["cipher", () => crypto.createCipheriv("aes-128-ecb", Buffer.alloc(16), null)],
+  ["sign", () => crypto.createSign("sha256")],
+  ["verify", () => crypto.createVerify("sha256")],
   ["pass-through", () => new PassThrough()],
+  ["file", () => fs.createWriteStream("/dev/null")],
 ];
 for (const [name, k] of inputs.slice(0, 3)) {
   for (const [kind, make] of streams) {
     show(`${kind} write ${name}`, () => make().write(k));
     show(`${kind} end ${name}`, () => make().end(k));
   }
+  show(`stdout write ${name}`, () => process.stdout.write(k));
+  show(`stderr write ${name}`, () => process.stderr.write(k));
   show(`object mode write ${name}`, () => new Writable({ objectMode: true, write(_c, _e, done) { done(); } }).write(k));
   show(`sign data ${name}`, () => crypto.sign("sha256", k, privateKey));
   show(`verify data ${name}`, () => crypto.verify("sha256", k, publicKey, Buffer.alloc(3)));

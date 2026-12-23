@@ -317,6 +317,19 @@ pub fn is_key(value: f64) -> bool {
     key_type(value).is_some()
 }
 
+/// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A
+/// stream that decodes its chunk itself calls this first, or it would write
+/// the key as its text or bytes.
+pub fn refuse_key_chunk(chunk: f64) {
+    if is_key(chunk) {
+        throw_invalid_arg_type(
+            "chunk",
+            "of type string or an instance of Buffer, TypedArray, or DataView",
+            chunk,
+        );
+    }
+}
+
 /// Validate a value that may be a string OR a `Buffer`/`TypedArray`/
 /// `DataView` (the acceptance set of `hash.update`, `hmac.update`,
 /// `cipher.update`, …). `expected` is the already-formatted clause node uses

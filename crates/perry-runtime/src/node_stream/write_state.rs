@@ -99,15 +99,8 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
     if JSValue::from_bits(chunk.to_bits()).is_null() {
         throw_writable_null_chunk();
     }
-    // Decoding the chunk below would read a key as its text or bytes.
-    if crate::validators::is_key(chunk)
-        && !has_truthy_hidden(stream, hidden_writable_object_mode_key())
-    {
-        crate::validators::throw_invalid_arg_type(
-            "chunk",
-            "of type string or an instance of Buffer, TypedArray, or DataView",
-            chunk,
-        );
+    if !has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+        crate::validators::refuse_key_chunk(chunk);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_nanbox_f64(stream);

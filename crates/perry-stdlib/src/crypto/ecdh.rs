@@ -295,6 +295,7 @@ unsafe fn signed_bytes(method: &str, args: &[f64]) -> Option<Vec<u8>> {
     if value.is_undefined() || value.is_null() || js_is_function(chunk) {
         return None;
     }
+    perry_runtime::validators::refuse_key_chunk(chunk);
     if let Some(text) = js_string_bytes(value.bits()) {
         let encoding = ecdh_arg(args, 1);
         // `write(chunk, cb)` passes a callback, not an encoding.
