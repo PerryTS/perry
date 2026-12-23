@@ -178,7 +178,7 @@ def macro_definitions(ts, crate="", path=""):
             i = end + 1
         else:
             if ts[i] == "{":
-                blocks.append(i > 1 and (ts[i - 2] == "mod" or ts[i - 1] in ("!", "]", "else")))  # `cfg_if!` arms too
+                blocks.append(i > 1 and ts[i - 2] == "mod")
             elif ts[i] == "}" and blocks:
                 blocks.pop()
             rest.append(ts[i])
@@ -448,6 +448,15 @@ def invocations(ts):
             yield i, segments
 
 
+# Macros from outside the workspace that never invoke an argument by its name,
+# and the keywords that may precede `!(`.
+INERT = frozenset("""
+    addr_of addr_of_mut assert assert_eq assert_ne concat dbg debug_assert debug_assert_eq debug_assert_ne eprint
+    eprintln format format_args json matches offset_of panic print println stringify thread_local todo unimplemented
+    unreachable vec write writeln if in match return while
+""".split())
+
+
 def renames(ts):
     """The (name, other) of each `use name as other`."""
     in_use = False
@@ -467,7 +476,7 @@ class Workspace:
     def __init__(self, crates):
         """`crates` maps a crate name to its {path: source}."""
         self.crates, self.by_name, self.aliases = crates, defaultdict(list), defaultdict(dict)
-        self.resolved, self.made = {}, {}
+        self.resolved = {}
         self.idents = {name.replace("-", "_"): name for name in crates}
         for crate, sources in crates.items():
             for path, source in sources.items():
@@ -540,21 +549,6 @@ class Workspace:
                 return local
         return [m for m in macros if m.shared]
 
-    def made_by_macro(self, name, crate):
-        """Whether the expansion of a macro invoked in `crate` defines `name!`."""
-        if crate not in self.made:
-            made = self.made[crate] = set()
-            makers = {n for n, macros in self.by_name.items() for m in macros if "macro_rules" in m.body}
-            call = re.compile(r"\b(?:%s)\s*!" % ("|".join(sorted(makers)) or "(?!)"))
-            for path, source in self.crates[crate].items():
-                ts = macro_definitions(production_tokens(tokens(source))[0])[1] if call.search(source) else []
-                close = pairs(ts)
-                for i, segments in invocations(ts):
-                    if ts[i] in makers and self.resolve(ts[i], segments, [(crate, path)]):
-                        for body, _ in self.expansions(ts[i], segments, ts[i + 3:close[i + 2]], [(crate, path)]):
-                            made.update(macro_definitions(body)[0])
-        return name in self.made[crate]
-
     def exports(self, crate):
         """The crate's exported symbols, each with the paths declaring it."""
         sources, parsed, excluded = self.crates[crate], {}, set()
@@ -596,7 +590,7 @@ class Workspace:
         """Record the exports of `ts`, expanding macros that can declare one."""
         if depth > MAX_DEPTH:
             raise ValueError("macro recursion limit reached")
-        close, i, export, (crate, path) = pairs(ts), 0, None, contexts[0]
+        close, i, export, path = pairs(ts), 0, None, contexts[0][1]
         calls = dict(invocations(ts))
         while i < len(ts):
             token = ts[i]
@@ -611,8 +605,10 @@ class Workspace:
                 args = ts[i + 3:end]
                 if not macros and token in self.exporting_names:
                     raise ValueError(f"cannot find the definition of {token}")
-                if not macros and self.exporting_names.intersection(args) and self.made_by_macro(token, crate):
-                    raise ValueError(f"{token}, which a macro defines, receives an export macro")
+                if not macros and token not in INERT:
+                    for arg, after in zip(args, args[1:] + [""]):
+                        if arg in self.exporting_names and after != "!":
+                            raise ValueError(f"cannot find the definition of {token}, which receives {arg}, the name of an export macro")
                 if self.exporting.intersection(macros) or macros and self.exporting_names.intersection(args):
                     for body, macro in self.expansions(token, segments, args, contexts):
                         nested, body = macro_definitions(production_tokens(body)[0])
@@ -831,6 +827,7 @@ def self_test():
                  'macro_rules! def { ($m:ident) => { macro_rules! $m { () => { entry!(a); }; } }; } def!(m);',
                  'macro_rules! def { ($m:ident) => { macro_rules! $m { ($c:ident) => { $c!(a); }; } }; } def!(m); m!(entry);',
                  'macro_rules! def { () => { macro_rules! m { ($c:ident) => { $c!(a); }; } }; } def!(); m!(entry);',
+                 'macro_rules! def { () => { macro_rules! m { ($c:ident) => { $c!(a); }; } }; } macro_rules! outer { () => { def!(); }; } outer!(); m!(entry);',
                  'macro_rules! imp { ($m:ident) => { use $m as e; e!(a); }; } imp!(entry);',
                  '#[export_name = some_const] fn x() {}', '#[wrap(no_mangle)] fn x() {}', "macro_rules! loops { ($n:ident) => { loops!($n); #[no_mangle] fn $n() {} }; } loops!(a);"):
         try:

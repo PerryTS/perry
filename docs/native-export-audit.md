@@ -15,8 +15,9 @@ an export attribute or names a macro that can, and an invocation is expanded
 when the macro or one of its arguments can export. A `use ... as` name stands for
 the macro it renames, in any crate. An invocation that matches no arm, a fragment
 kind or an export attribute the script does not know, a macro whose expansion
-defines or renames an export macro, and an export macro passed to a macro that
-another one defines all fail the gate.
+defines or renames an export macro, and an export macro's name passed to a macro
+whose definition the script cannot find all fail the gate. The last rule skips
+`INERT`, the external macros that never invoke an argument by its name.
 
 This is a source inventory, not a claim that all feature combinations link
 these providers together. It excludes UI platform crates and detects collisions
