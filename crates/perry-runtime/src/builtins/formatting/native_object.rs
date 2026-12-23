@@ -75,12 +75,16 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     ))
 }
 
-/// The handle a `class X extends Response` instance keeps its state in.
+/// The handle a `class X extends Response` or `WritableStream` instance keeps
+/// its state in.
 fn subclass_handle(value: f64) -> Option<f64> {
     let obj = crate::value::js_nanbox_get_pointer(value) as usize;
     // SAFETY: the probe classifies the address before it reads it.
-    let id = unsafe { crate::object::fetch_subclass_handle_id(obj) }?;
-    Some(crate::value::js_nanbox_handle(id))
+    if let Some(id) = unsafe { crate::object::fetch_subclass_handle_id(obj) } {
+        return Some(crate::value::js_nanbox_handle(id));
+    }
+    let stream = crate::object::js_stream_subclass_handle_get(value);
+    (stream.to_bits() != crate::value::TAG_UNDEFINED).then_some(stream)
 }
 
 #[cfg(test)]

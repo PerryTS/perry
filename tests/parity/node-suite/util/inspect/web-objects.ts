@@ -37,3 +37,10 @@ console.log(writable);
 const transform = new TransformStream();
 console.log(transform, { a: { b: { transform } } });
 console.log(inspect(transform, { depth: 1 }), inspect(transform, { depth: 0 }));
+
+class MyForm extends FormData {}
+class MyWritable extends WritableStream {}
+class MyTransform extends TransformStream {}
+class MyReadable extends ReadableStream {}
+console.log(new MyForm(), new MyWritable(), new MyReadable());
+console.log(new MyTransform());
