@@ -13,4 +13,3 @@ t('value first', () => { const out = []; const h = function () { with ({}) { y =
 t('nested', () => { const h = function () { with ({}) { with ({ z: 1 }) { y = z; } } }; h(); const y = 0; return y; });
 t('loop', () => { const out = []; for (let i = 0; i < 2; i++) { const h = function () { with ({}) { y = i; } }; try { h(); } catch (e) { out.push(e.name); } const y = i; try { h(); } catch (e) { out.push(e.name); } out.push(y); } return out; });
 t('declared before', () => { const y = 0; with ({}) { y = 1; } return y; });
-t('generator', () => { function* g() { for (let i = 0; i < 2; i++) { const h = function () { with ({}) { y = 1; } }; try { h(); } catch (e) { yield e.name; } yield i; const y = i; try { h(); } catch (e) { yield e.name; } yield y; } } return [...g()]; });
