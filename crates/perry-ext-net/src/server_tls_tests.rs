@@ -271,3 +271,28 @@ fn an_unsupported_restriction_fails_only_where_clients_are_judged() {
         assert_eq!(error, expected);
     }
 }
+
+#[test]
+fn a_key_of_another_certificate_replaces_nothing() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
+    let other = ServerOptions {
+        cert: fixture("api-local-cert"),
+        ..options(&["cause-ca"])
+    };
+    let code = tls.set_context(other).unwrap_err().0;
+    assert_eq!(code, "ERR_OSSL_X509_KEY_VALUES_MISMATCH");
+    assert_eq!(verdict(&tls, &["cause-leaf"]), TRUSTED);
+    for alone in [
+        ServerOptions {
+            key: Vec::new(),
+            ..options(&[])
+        },
+        ServerOptions {
+            cert: Vec::new(),
+            ..options(&[])
+        },
+    ] {
+        assert!(ServerTls::new(alone).is_ok());
+    }
+}

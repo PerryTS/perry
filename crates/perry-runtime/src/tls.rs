@@ -1356,6 +1356,7 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     for name in [
         "ca",
         "cert",
+        "crl",
         "key",
         "minVersion",
         "maxVersion",

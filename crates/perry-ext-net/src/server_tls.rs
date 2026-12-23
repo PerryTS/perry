@@ -117,7 +117,7 @@ pub struct ServerTls {
 }
 
 impl ServerTls {
-    /// A server without `key` and `cert` starts, and fails every handshake.
+    /// A server without `key` or `cert` starts, and fails every handshake.
     pub fn new(options: ServerOptions) -> Result<Arc<Self>, OptionError> {
         let context = Context::new(&options)?;
         Ok(Arc::new(Self {
@@ -206,7 +206,7 @@ impl ServerTls {
 
 impl ServerOptions {
     fn certified_key(&self) -> Result<Option<Arc<CertifiedKey>>, OptionError> {
-        if self.key.is_empty() && self.cert.is_empty() {
+        if self.key.is_empty() || self.cert.is_empty() {
             return Ok(None);
         }
         let key = rustls_pemfile::private_key(&mut self.key.as_slice());
@@ -226,7 +226,15 @@ impl ServerOptions {
             .key_provider
             .load_private_key(key)
             .map_err(|error| invalid(error.to_string()))?;
-        Ok(Some(Arc::new(CertifiedKey::new(chain, key))))
+        let certified = CertifiedKey::new(chain, key);
+        let mismatch = rustls::InconsistentKeys::KeyMismatch;
+        if certified.keys_match() == Err(rustls::Error::InconsistentKeys(mismatch)) {
+            return Err((
+                "ERR_OSSL_X509_KEY_VALUES_MISMATCH",
+                "error:05800074:x509 certificate routines::key values mismatch".into(),
+            ));
+        }
+        Ok(Some(Arc::new(certified)))
     }
 }
 
