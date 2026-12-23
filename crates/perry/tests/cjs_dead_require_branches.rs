@@ -130,8 +130,9 @@ fn without_a_define_every_target_stays() {
     }
 }
 
-/// Another module can still change the platform the test reads. A dropped call
-/// then fails like Node's for a file that is not there: the same code and
+/// Another module can still change the platform the test reads: `process['platform']`
+/// is a property read, `process.platform` is the target's name. A dropped call then
+/// fails like Node's for a file that is not there: the same code and
 /// first message line, caught by the same `catch`.
 #[test]
 fn a_reached_dropped_call_fails_like_a_missing_file() {
@@ -142,15 +143,15 @@ fn a_reached_dropped_call_fails_like_a_missing_file() {
 const log = [];
 const describe = (e) => [e instanceof Error, e.name, e.code, e.message.split('\n')[0]].join(' ');
 try {
-  if (process.platform === 'none') { log.push('before'); require('./gone.js'); log.push('no'); }
+  if (process['platform'] === 'none') { log.push('before'); require('./gone.js'); log.push('no'); }
 } catch (e) { log.push('catch ' + describe(e)); } finally { log.push('finally'); }
 function load() {
-  try { return process.platform === 'none' ? require('./gone.js') : 'skipped'; }
+  try { return process['platform'] === 'none' ? require('./gone.js') : 'skipped'; }
   catch (e) { return e.code === 'MODULE_NOT_FOUND' ? 'fallback' : 'other'; }
 }
 log.push(load(), load());
 let nested;
-try { process.platform === 'none' && [1].forEach(() => require('gone-package')); }
+try { process['platform'] === 'none' && [1].forEach(() => require('gone-package')); }
 catch (e) { nested = describe(e); }
 exports.which = log.concat(nested).join('|');
 "#;
