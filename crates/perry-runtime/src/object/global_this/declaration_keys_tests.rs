@@ -522,6 +522,133 @@ fn a_symbol_key_on_one_side_only_is_a_mismatch() {
     );
 }
 
+/// A native module object answers a read from its dispatch tables, not from
+/// its key list alone: `process.emit` was a function no key list named, so
+/// the comparison of own keys passed while the compiler read an undescribed
+/// member. Every callable name of the tables a declared module object
+/// answers is declared on it or on its declared chain. A declaration that
+/// states no member (`__module__` alone, or no list) claims no absence, and
+/// a compiled ESM namespace answers its own keys only (ECMA-262 10.4.6.8).
+#[test]
+fn every_callable_a_native_module_object_answers_is_declared() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm: serde_json::Value =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
+            .expect("realm-v1.json");
+    let decls: std::collections::BTreeMap<&str, &serde_json::Value> = realm["declarations"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .filter_map(|d| Some((d["name"].as_str()?, d)))
+        .collect();
+    let declares = |start: &str, key: &str| {
+        let mut at = decls.get(start).copied();
+        while let Some(d) = at {
+            let named = |list: &serde_json::Value, field: Option<&str>| {
+                list.as_array().is_some_and(|l| {
+                    l.iter()
+                        .any(|k| field.map_or(k, |f| &k[f]).as_str() == Some(key))
+                })
+            };
+            if named(&d["own_key_order"], None) || named(&d["properties"], Some("key")) {
+                return true;
+            }
+            at = d["prototype"].as_str().and_then(|p| decls.get(p).copied());
+        }
+        false
+    };
+    let table = perry_dispatch::native_callable_exports::CALLABLE_EXPORT_TABLE;
+    let names: std::collections::BTreeSet<&str> = table
+        .iter()
+        .flat_map(|(_, keys)| keys.iter().copied())
+        .collect();
+    let stated = |name: &str| {
+        decls.get(name).is_some_and(|d| {
+            d["kind"].as_str() == Some("namespace")
+                && d["properties"].as_array().is_some_and(|p| {
+                    !p.is_empty() && !matches!(&p[..], [one] if one["key"] == "__module__")
+                })
+        })
+    };
+    let global = crate::object::js_get_global_this();
+    let mut checked = 0;
+    let mut missing = Vec::new();
+    for &(module, _) in table {
+        let mut objects = Vec::new();
+        if stated(module) {
+            objects.push((module.to_string(), field(global, module), None));
+        }
+        let namespace = format!("node:{module}");
+        if stated(&namespace) {
+            // `process` alone names the process object, not its namespace.
+            let native = if module == "process" {
+                "process.namespace"
+            } else {
+                module
+            };
+            let obj =
+                crate::object::js_create_native_module_namespace(native.as_ptr(), native.len());
+            objects.push((namespace, obj, Some(own_string_keys(obj))));
+        }
+        // The exports object under the name the namespace's `default` gives it.
+        let default = decls
+            .get(format!("node:{module}").as_str())
+            .and_then(|d| d["properties"].as_array())
+            .and_then(|p| p.iter().find(|p| p["key"] == "default"))
+            .and_then(|p| p["value"]["value"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        if stated(&default) {
+            objects.push((default, crate::process::builtin_module_value(module), None));
+        }
+        for (name, obj, own) in objects {
+            if !crate::value::JSValue::from_bits(obj.to_bits()).is_pointer() {
+                continue;
+            }
+            checked += 1;
+            for key in &names {
+                if own.as_ref().is_some_and(|own| !own.contains(*key)) {
+                    continue;
+                }
+                let v = crate::value::JSValue::from_bits(field(obj, key).to_bits());
+                if v.is_pointer() && !declares(&name, key) {
+                    missing.push(format!("{name}.{key}"));
+                }
+            }
+        }
+    }
+    assert!(checked >= 40, "only {checked} module objects were read");
+    assert!(
+        missing.is_empty(),
+        "{} members are answered but not declared: {missing:?}",
+        missing.len()
+    );
+}
+
+/// The exports object of `node:perf_hooks` has none of the members of
+/// `performance`, which keeps them all.
+#[test]
+fn the_perf_hooks_exports_lack_the_members_of_performance() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let exports = crate::process::builtin_module_value("perf_hooks");
+    let performance = field(exports, "performance");
+    let undefined = |obj: f64, key: &str| {
+        crate::value::JSValue::from_bits(field(obj, key).to_bits()).is_undefined()
+    };
+    for key in [
+        "now",
+        "mark",
+        "measure",
+        "toJSON",
+        "timeOrigin",
+        "nodeTiming",
+    ] {
+        assert!(undefined(exports, key), "exports.{key}");
+        assert!(!undefined(performance, key), "performance.{key}");
+    }
+    assert!(!undefined(exports, "timerify"));
+}
+
 /// The keys only one side has: (live, not declared), (declared, not live).
 fn key_difference(
     live: &std::collections::BTreeSet<String>,

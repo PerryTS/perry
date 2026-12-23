@@ -4538,6 +4538,7 @@ native	node:crypto	randomFill	node:crypto.randomFill
 native	node:crypto	randomFillSync	node:crypto.randomFillSync
 native	node:crypto	randomInt	node:crypto.randomInt
 native	node:crypto	randomUUID	node:crypto.randomUUID
+native	node:crypto	randomUUIDv7	node:crypto.randomUUIDv7
 native	node:crypto	scrypt	node:crypto.scrypt
 native	node:crypto	scryptSync	node:crypto.scryptSync
 native	node:crypto	secureHeapUsed	node:crypto.secureHeapUsed
@@ -4646,7 +4647,7 @@ native	node:crypto.default	randomFill	node:crypto.randomFill
 native	node:crypto.default	randomFillSync	node:crypto.randomFillSync
 native	node:crypto.default	randomInt	node:crypto.randomInt
 native	node:crypto.default	randomUUID	node:crypto.randomUUID
-native	node:crypto.default	randomUUIDv7	node:crypto.default.randomUUIDv7
+native	node:crypto.default	randomUUIDv7	node:crypto.randomUUIDv7
 native	node:crypto.default	scrypt	node:crypto.scrypt
 native	node:crypto.default	scryptSync	node:crypto.scryptSync
 native	node:crypto.default	secureHeapUsed	node:crypto.secureHeapUsed
@@ -5853,6 +5854,10 @@ native	node:inspector.default.NetworkResources	toLocaleString	Object.prototype.t
 native	node:inspector.default.NetworkResources	toString	Object.prototype.toString
 native	node:inspector.default.NetworkResources	valueOf	Object.prototype.valueOf
 native	node:inspector/promises	Session	node:inspector/promises.Session
+native	node:inspector/promises	close	node:inspector.close
+native	node:inspector/promises	open	node:inspector.open
+native	node:inspector/promises	url	node:inspector.url
+native	node:inspector/promises	waitForDebugger	node:inspector.waitForDebugger
 native	node:inspector/promises.Session.prototype	constructor	node:inspector/promises.Session
 native	node:inspector/promises.Session.prototype	post	node:inspector/promises.Session.prototype.post
 native	node:inspector/promises.default	Session	node:inspector/promises.Session
@@ -7165,12 +7170,17 @@ native	node:sys	styleText	node:sys.styleText
 native	node:sys	toUSVString	node:sys.toUSVString
 native	node:sys	transferableAbortController	node:sys.transferableAbortController
 native	node:sys	transferableAbortSignal	node:sys.transferableAbortSignal
+native	node:sys.default	MIMEParams	node:sys.MIMEParams
+native	node:sys.default	MIMEType	node:sys.MIMEType
 native	node:sys.default	TextDecoder	TextDecoder
 native	node:sys.default	TextEncoder	TextEncoder
 native	node:sys.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:sys.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:sys.default	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:sys.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:sys.default	_errnoException	node:sys._errnoException
+native	node:sys.default	_exceptionWithHostPort	node:sys._exceptionWithHostPort
+native	node:sys.default	_extend	node:sys._extend
 native	node:sys.default	aborted	node:sys.aborted
 native	node:sys.default	callbackify	node:sys.callbackify
 native	node:sys.default	constructor	Object
@@ -7192,6 +7202,7 @@ native	node:sys.default	isArray	node:sys.isArray
 native	node:sys.default	isDeepStrictEqual	node:sys.isDeepStrictEqual
 native	node:sys.default	isPrototypeOf	Object.prototype.isPrototypeOf
 native	node:sys.default	parseArgs	node:sys.parseArgs
+native	node:sys.default	parseEnv	node:sys.parseEnv
 native	node:sys.default	promisify	node:sys.promisify
 native	node:sys.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:sys.default	setTraceSigInt	node:sys.setTraceSigInt
@@ -9811,16 +9822,20 @@ native	node:v8.default	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.default	cachedDataVersionTag	node:v8.cachedDataVersionTag
 native	node:v8.default	constructor	Object
 native	node:v8.default	deserialize	node:v8.deserialize
+native	node:v8.default	getCppHeapStatistics	node:v8.getCppHeapStatistics
 native	node:v8.default	getHeapCodeStatistics	node:v8.getHeapCodeStatistics
 native	node:v8.default	getHeapSnapshot	node:v8.getHeapSnapshot
 native	node:v8.default	getHeapSpaceStatistics	node:v8.getHeapSpaceStatistics
 native	node:v8.default	getHeapStatistics	node:v8.getHeapStatistics
 native	node:v8.default	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.default	isStringOneByteRepresentation	node:v8.isStringOneByteRepresentation
 native	node:v8.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:v8.default	queryObjects	node:v8.queryObjects
 native	node:v8.default	serialize	node:v8.serialize
 native	node:v8.default	setFlagsFromString	node:v8.setFlagsFromString
 native	node:v8.default	setHeapSnapshotNearHeapLimit	node:v8.setHeapSnapshotNearHeapLimit
+native	node:v8.default	startCpuProfile	node:v8.startCpuProfile
 native	node:v8.default	stopCoverage	node:v8.stopCoverage
 native	node:v8.default	takeCoverage	node:v8.takeCoverage
 native	node:v8.default	toLocaleString	Object.prototype.toLocaleString
@@ -11772,8 +11787,6 @@ ns	node:crypto.createVerify	length
 ns	node:crypto.createVerify	name
 ns	node:crypto.decapsulate	length
 ns	node:crypto.decapsulate	name
-ns	node:crypto.default.randomUUIDv7	length
-ns	node:crypto.default.randomUUIDv7	name
 ns	node:crypto.diffieHellman	length
 ns	node:crypto.diffieHellman	name
 ns	node:crypto.encapsulate	length
@@ -11836,6 +11849,8 @@ ns	node:crypto.randomInt	length
 ns	node:crypto.randomInt	name
 ns	node:crypto.randomUUID	length
 ns	node:crypto.randomUUID	name
+ns	node:crypto.randomUUIDv7	length
+ns	node:crypto.randomUUIDv7	name
 ns	node:crypto.scrypt	length
 ns	node:crypto.scrypt	name
 ns	node:crypto.scryptSync	length
@@ -13625,6 +13640,8 @@ object	node:inspector.default	DOMStorage	node:inspector.default.DOMStorage
 object	node:inspector.default	Network	node:inspector.Network
 object	node:inspector.default	NetworkResources	node:inspector.default.NetworkResources
 object	node:inspector.default	console	node:inspector.console
+object	node:inspector/promises	Network	node:inspector.Network
+object	node:inspector/promises	console	node:inspector.console
 object	node:inspector/promises	default	node:inspector/promises.default
 object	node:inspector/promises.default	DOMStorage	node:inspector.default.DOMStorage
 object	node:inspector/promises.default	Network	node:inspector.Network
