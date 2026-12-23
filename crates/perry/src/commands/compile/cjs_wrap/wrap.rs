@@ -4,14 +4,13 @@
 use super::*;
 #[path = "wrap_platform.rs"]
 mod platform;
-use platform::{
-    fold_parcel_watcher_template_require, inactive_platform_guarded_requires, is_watcher_facade,
-};
+use platform::{fold_parcel_watcher_template_require, is_watcher_facade, target_node_platform};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
+use super::dead_branches::{BranchDefines, BranchEnv};
 use super::package_patches::{
     is_depd_index_path, is_function_bind_implementation_path, is_safe_buffer_path,
     is_safer_buffer_path, rewrite_depd_dynamic_wrapper, rewrite_function_bind_dynamic_wrapper,
@@ -280,6 +279,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
         None,
         None,
         false,
+        BranchDefines::default(),
         &mut Vec::new(),
         None,
     )
@@ -299,6 +299,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
     demanded_exports: Option<&std::collections::BTreeSet<String>>,
     closed_program: bool,
+    defines: BranchDefines<'_>,
     messages: &mut Vec<String>,
     mut computed_require_warnings: Option<&mut Vec<String>>,
 ) -> (String, Option<usize>) {
@@ -312,6 +313,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
             native_addon_paths,
             demanded_exports,
             closed_program,
+            defines,
             messages,
             warnings,
         )
@@ -349,6 +351,7 @@ fn wrap_form(
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
     demanded_exports: Option<&std::collections::BTreeSet<String>>,
     closed_program: bool,
+    defines: BranchDefines<'_>,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> Option<(String, Option<usize>)> {
@@ -420,11 +423,22 @@ fn wrap_form(
     let named_requires = extract_named_exports_from_require(source);
     let object_literal_requires = extract_object_literal_exports_from_require(source);
 
+    // A specifier only a dead branch requires is no edge: it stays out of the
+    // graph, and its call becomes one that throws MODULE_NOT_FOUND.
+    let branches = BranchEnv {
+        defines,
+        platform: target_node_platform(target),
+    };
+    let require_sites = deferred_require_specs_for_path(
+        source,
+        source_path,
+        Some(&branches),
+        messages,
+        computed_require_warnings,
+    );
     let mut require_specs = all_require_specs.clone();
-    let dead_platform_requires = inactive_platform_guarded_requires(source, target);
-    if !dead_platform_requires.is_empty() {
-        require_specs.retain(|spec| !dead_platform_requires.contains(spec));
-    }
+    let dead_specs = require_sites.dead;
+    require_specs.retain(|spec| !dead_specs.contains(spec));
     // Literal builtins use ordinary hoisted ESM default bindings. The
     // synthetic require returns that binding; only computed specifiers need
     // the support module's runtime builtin resolver.
@@ -596,8 +610,6 @@ fn wrap_form(
     // the binding as an imported function (`import_function_prefixes`), which a
     // target with no default export never is — so a side-effect-only dependency
     // was deferred and then never evaluated at all.
-    let require_sites =
-        deferred_require_specs_for_path(source, source_path, messages, computed_require_warnings);
     let mut lazy_specs = require_sites.deferred;
     // A requiring module's `children` gains records through its own static
     // edges (one flag per target) and, only if it can require by a computed
@@ -1539,6 +1551,11 @@ fn wrap_form(
                 if body_for_iife.get(*start..*end) == source.get(*start..*end) {
                     edits.push((*start, *end, format!("__perry_require_static_{i}()")));
                 }
+            } else if dead_specs.contains(spec)
+                && body_for_iife.get(*start..*end) == source.get(*start..*end)
+            {
+                let spec = serde_json::to_string(spec).expect("specifier is JSON encodable");
+                edits.push((*start, *end, format!("__perry_cjs_dead_require({spec})")));
             }
         }
         for (start, end, local) in &builtin_rewrites {
@@ -1751,6 +1768,13 @@ fn wrap_form(
 "#,
         record = perry_hir::CJS_RECORD_EXPORT,
     );
+    if !dead_specs.is_empty() {
+        // Not the wrapper's `require`: its computed-path arm can reach every
+        // module, which the facts would then have to assume here.
+        cjs_link_decls.push_str(
+            "function __perry_cjs_dead_require(specifier) { throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \"Cannot find module '\" + specifier + \"'\"); }\n",
+        );
+    }
     for (i, (spec, target)) in require_specs.iter().zip(edge_targets.iter()).enumerate() {
         let Some(target) = target else { continue };
         if edge_fn[i] != Some(i) {
