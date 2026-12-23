@@ -689,6 +689,13 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 if m.is_arr(t) {
                     let holes = m.hole(t);
                     m.edge(holes, v);
+                    // `length` is read once, so an Array that may shrink (in
+                    // the callback) is read past its end.
+                    if m.unit_mode || m.arr_shrunk.contains(&t) {
+                        m.add_prim(v, prim::UNDEF);
+                    } else {
+                        m.kept_reads.entry(t).or_default().push((num, v));
+                    }
                 } else {
                     m.add_prim(v, prim::UNDEF);
                 }
