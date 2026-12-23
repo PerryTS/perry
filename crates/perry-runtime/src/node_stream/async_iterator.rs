@@ -367,7 +367,19 @@ fn uses_method_listeners(stream: f64) -> bool {
     has_truthy_hidden(
         stream,
         crate::runtime_state_key!(METHOD_LISTENER_READABLE_KEY),
-    ) || is_readable_handle(stream)
+    ) || is_method_readable(stream)
+}
+
+/// A readable without node:stream state: a [`is_readable_handle`] one, or the
+/// bare handle of an http client response. Its listeners and its flow go
+/// through its own methods.
+fn is_method_readable(value: f64) -> bool {
+    let bits = value.to_bits();
+    is_readable_handle(value)
+        || (bits & crate::value::TAG_MASK == crate::value::HANDLE_TAG
+            && !crate::value::addr_class::is_stream_id_band(
+                (bits & crate::value::POINTER_MASK) as usize,
+            ))
 }
 
 pub(super) fn is_foreign_readable(stream: f64) -> bool {
@@ -381,7 +393,7 @@ pub(super) fn is_foreign_readable(stream: f64) -> bool {
 /// pull is waiting gives `Readable.toWeb()` one-file-chunk backpressure instead
 /// of eagerly buffering the complete file on its first read (#9616).
 fn call_foreign_flow_method(stream: f64, method: crate::runtime_state_key::NamedStateKey) {
-    if !is_foreign_readable(stream) && !is_readable_handle(stream) {
+    if !is_foreign_readable(stream) && !is_method_readable(stream) {
         return;
     }
     unsafe {
