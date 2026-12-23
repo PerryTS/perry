@@ -60,8 +60,8 @@ unsafe fn construct_class_object_entry(
     // The linked birth shape already names this exact evaluation before
     // replay; later instances need no per-object evaluation stamp or lookup.
     // Case 2c: a static family's instance takes its whole layout now, before
-    // the constructor prologue stores it (`object/layout_desc.rs`) and before
-    // the heritage pin below adds its own key (to the family's overflow).
+    // the constructor prologue stores it (`object/layout_desc.rs`). The
+    // heritage pin below is the instance's evaluation brand and adds no key.
     let unadopted = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst_handle_ptr| inst_handle_ptr);
     let _ = inst_handle.across_mut::<ObjectHeader, _>(|| unsafe {
         crate::object::layout_desc::adopt_family_layout(unadopted)

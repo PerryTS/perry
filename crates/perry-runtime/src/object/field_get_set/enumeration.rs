@@ -1777,8 +1777,6 @@ pub(crate) fn is_internal_runtime_key_bytes(b: &[u8]) -> bool {
     ) || b == crate::object::map_set_subclass::BACKING_KEY
         || b == crate::promise::subclass::BACKING_KEY
         || b == crate::object::parent_static::CLASS_OBJECT_PARENT_KEY.as_bytes()
-        || b == crate::object::class_registry::evaluation_heritage::INSTANCE_CONSTRUCTING_CLASS_KEY
-            .as_bytes()
         || b == b"__perry_ctor_caps"
         || b == crate::native_payload::JS_STATE_KEY
         || is_class_capture_key(b)

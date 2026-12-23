@@ -1424,15 +1424,13 @@ unsafe fn format_object_as_json(
 
         // Perry's hidden runtime-internal own keys physically live in the
         // keys_array but are not JS properties at all: the #6438 class-object
-        // parent edge (`__perry_parent_class`), the #10624 constructing-class
-        // instance pin (`__perry_ctor_class_object`), the Map/Set subclass
+        // parent edge (`__perry_parent_class`), the Map/Set subclass
         // backing store, WeakMap entries, capture snapshots, private brands.
         // `is_internal_runtime_key` is the one exact allowlist every other
         // own-key consumer already applies — `Object.keys`, `for…in`,
         // `getOwnPropertyNames`, `JSON.stringify`, `hasOwnProperty`, spread.
         // util.inspect was the lone hold-out, so a per-evaluation class object
-        // (or any instance constructed from one) rendered
-        // `{ __perry_ctor_class_object: … }` in its body where Node prints
+        // rendered `{ __perry_parent_class: … }` in its body where Node prints
         // nothing. `showHidden` deliberately does NOT reveal them: it exposes
         // non-enumerable JS properties, and these are runtime bookkeeping.
         if crate::object::is_internal_runtime_key(&key_str)
