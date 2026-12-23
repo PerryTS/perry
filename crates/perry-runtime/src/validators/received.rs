@@ -59,6 +59,9 @@ pub(crate) fn describe_received_js(value: f64) -> *mut StringHeader {
             "an instance of PrivateKeyObject"
         });
     }
+    if crate::buffer::is_secret_key(crate::value::addr_class::object_ref_addr(value)) {
+        return received_text("an instance of SecretKeyObject");
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     if jv.is_any_string() {

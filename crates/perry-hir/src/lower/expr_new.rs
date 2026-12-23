@@ -677,25 +677,20 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             }
 
             // The member form constructs through the export's own [[Construct]].
-            if let Some(export) = ctx
-                .crypto_handle_constructor(&class_name)
+            // The typed X509Certificate path takes one positional argument.
+            let crypto_export = match ctx.lookup_native_module(&class_name) {
+                Some(("crypto" | "node:crypto", Some(export @ "X509Certificate"))) => new_expr
+                    .args
+                    .as_deref()
+                    .is_some_and(|args| args.iter().any(|arg| arg.spread.is_some()))
+                    .then_some(export),
+                _ => ctx.crypto_handle_constructor(&class_name),
+            };
+            if let Some(export) = crypto_export
                 .filter(|_| !shadowed_by_user_binding)
                 .map(str::to_string)
             {
-                let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
-                return Ok(Expr::NewDynamic {
-                    cjs_class_ref: None,
-                    byte_end: 0,
-                    callee: Box::new(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: new_byte_offset,
-                        object: Box::new(Expr::NativeModuleRef("crypto".to_string())),
-                        property: export,
-                    }),
-                    args,
-                    byte_offset: new_byte_offset,
-                    callee_text: None,
-                });
+                return lower_module_export_new(ctx, new_expr, "crypto", &export);
             }
 
             if let Some(expr) = lower_imported_worker_threads_new(ctx, &class_name, new_expr)? {

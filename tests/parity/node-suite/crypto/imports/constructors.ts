@@ -23,6 +23,8 @@ QcTS+kEE52QCUw==
 -----END CERTIFICATE-----`;
 const key = Buffer.alloc(16, 1);
 const prime = Buffer.from("ffffffffffffffc5", "hex");
+const secretKey = crypto.createSecretKey(key);
+const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
 
 function show(label: string, run: () => unknown) {
   try {
@@ -63,6 +65,9 @@ function useAll(form: string, make: Record<string, (...args: any[]) => any>) {
     show(`${form} X509Certificate bad`, () => make.X509Certificate(bad));
   }
   show(`${form} X509Certificate ArrayBuffer`, () => make.X509Certificate(new ArrayBuffer(4)));
+  for (const k of [secretKey, publicKey, privateKey]) {
+    show(`${form} X509Certificate ${k.type} key`, () => make.X509Certificate(k));
+  }
 }
 
 useAll("default", {
