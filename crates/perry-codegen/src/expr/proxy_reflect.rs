@@ -461,12 +461,11 @@ pub(crate) fn static_string_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<Str
 pub(crate) fn static_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<String> {
     static_string_write_key(ctx, key).or_else(|| match key {
         // #6812 (w13): `o[7] = v` — a constant integer key is the canonical
-        // numeric-string property key ("7"; i64 formatting is canonical for
-        // every integer, including negatives). Real arrays never take the IC
+        // numeric-string property key ("7"). Real arrays never take the IC
         // hit path: the miss handler and the emitted guards validate the
         // receiver as a REGULAR heap object, so array receivers fall to the
         // generic write, which performs the element store.
-        Expr::Integer(n) => Some(n.to_string()),
+        Expr::Integer(n) => Some(perry_hir::js_number_to_string(*n as f64)),
         _ => None,
     })
 }

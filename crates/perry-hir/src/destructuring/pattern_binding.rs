@@ -822,7 +822,7 @@ pub(crate) fn lower_pattern_binding_into(
                                 }
                             }
                             ast::PropName::Num(n) => {
-                                let key = n.value.to_string();
+                                let key = crate::js_number_to_string(n.value);
                                 static_keys.push(key.clone());
                                 Expr::PropertyGet {
                                     byte_end: 0,
