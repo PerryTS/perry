@@ -21,13 +21,17 @@
 //! with the template `ClassRef` (the same value) when it is not. A plain class
 //! costs the earlier closure one captured box.
 //!
-//! Only closures read that local, and expressions that run when a class is
+//! Closures read that local, and expressions that run when a class is
 //! defined (computed keys, `extends`, static initializers) like any other code
-//! of the function. A class member that names the later class keeps naming it
-//! statically while the binding is pending
-//! (`with_pending_forward_class_bindings_hidden`), so the scan that finds the
-//! earlier closures leaves those member bodies out
-//! (`closure_ident_scan::class_binding_reads_stmt`).
+//! of the function. For a class member that names the later class it depends
+//! on how often the later class can be defined:
+//!
+//! * Once: the template is the class. The member names it statically while the
+//!   binding is pending (`with_pending_forward_class_bindings_hidden`), so the
+//!   scan that finds the earlier closures leaves those member bodies out
+//!   (`closure_ident_scan::class_binding_reads_stmt`).
+//! * More than once: each evaluation is another class object. The member
+//!   captures the binding, which `lower::late_capture_cells` makes a cell.
 
 use std::collections::HashSet;
 
@@ -35,6 +39,43 @@ use swc_ecma_ast as ast;
 
 use crate::lower::LoweringContext;
 use crate::types::LocalId;
+
+/// The index of the last class declaration in `stmts`, or 0: a class member in
+/// or after it names no class declared later in the list.
+pub(super) fn last_class_declaration(stmts: &[ast::Stmt]) -> usize {
+    let is_class = |s: &ast::Stmt| matches!(s, ast::Stmt::Decl(ast::Decl::Class(_)));
+    stmts.iter().rposition(is_class).unwrap_or(0)
+}
+
+/// Does code that exists before `class_decl` runs read its class through the
+/// binding? `closure_reads` is what [`class_binding_reads_stmt`] collected in
+/// front of it, `member_reads` the same with the members of the classes there.
+///
+/// [`class_binding_reads_stmt`]: super::closure_ident_scan::class_binding_reads_stmt
+pub(super) fn read_before_declared(
+    ctx: &LoweringContext,
+    class_decl: &ast::ClassDecl,
+    closure_reads: &HashSet<String>,
+    member_reads: &HashSet<String>,
+) -> bool {
+    let name = class_decl.ident.sym.as_ref();
+    super::reads_class(closure_reads, name)
+        || (member_reads.contains(name) && defined_repeatedly(ctx, class_decl))
+}
+
+/// Register the binding `id` of `class_decl` as pending where an earlier
+/// class's member must not see it: when the template is the only class there is.
+pub(super) fn mark_pending(ctx: &mut LoweringContext, id: LocalId, class_decl: &ast::ClassDecl) {
+    if !defined_repeatedly(ctx, class_decl) {
+        let name = class_decl.ident.sym.to_string();
+        ctx.pending_forward_class_bindings
+            .insert(id, (ctx.current_fn_scope, name));
+    }
+}
+
+fn defined_repeatedly(ctx: &LoweringContext, class_decl: &ast::ClassDecl) -> bool {
+    crate::lower_decl::class_decl::may_evaluate_repeatedly(ctx, class_decl.class.span, false)
+}
 
 /// The declaration site of a pre-registered class binding: take it out of
 /// name resolution while the class itself is lowered, so the class body sees
@@ -77,15 +118,9 @@ pub(crate) fn is_hidden_pending_binding(name: &str) -> bool {
 /// block or field initializer) with the class bindings of the enclosing
 /// function that are still pending hidden from name resolution.
 ///
-/// A class snapshots the bindings its members capture when it is evaluated. A
-/// binding that is pending is in its dead zone until its own declaration runs,
-/// so the snapshot would hold `undefined`, and nothing reaches the snapshot
-/// afterwards: not an older evaluation of the class that a loop already handed
-/// out, not an instance a per-instance capture array already copied the
-/// `undefined` into, not a capture array whose other bindings left scope with
-/// their block. A member naming the later class therefore keeps resolving it
-/// the way it did before the binding was pre-registered, to the class's static
-/// template (`ClassRef`), which is the class itself for the first evaluation.
+/// A pending class is defined once, so its static template (`ClassRef`) is the
+/// class itself and the member needs no capture for it. A class that can be
+/// defined again is never pending ([`mark_pending`]).
 ///
 /// What runs when the class is DEFINED is not a member body and is not hidden:
 /// computed keys, the `extends` expression, decorators, static field
