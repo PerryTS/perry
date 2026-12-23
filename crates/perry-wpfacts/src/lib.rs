@@ -56,6 +56,7 @@ mod laps;
 mod ledger;
 pub mod list_caps;
 mod member_ops;
+mod method_identity;
 mod method_sites;
 pub mod model;
 mod named_lengths;
@@ -544,6 +545,9 @@ pub struct ProgramFacts {
     /// FRAMECL S0: the closure literals passed as arguments, judged by the
     /// whole-program parameter fates (`frame_closures`). Census only.
     pub frame_closures: frame_closures::FrameClosures,
+    /// The literal methods whose function object the program never reads, as
+    /// `(module, func_id)` (`method_identity`).
+    pub unread_methods: std::collections::BTreeSet<(u32, u32)>,
 }
 
 /// Run the analysis over every module (paths must be the keys the caller
@@ -2128,6 +2132,7 @@ fn compute_act<'a>(
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),
         module_digests: Vec::new(),
         frame_closures: Default::default(),
+        unread_methods: method_identity::unread(&g.m, &sorted),
     };
     derive::dispatch::certify(&mut pf, &g, cfg);
     pf.module_digests = dump::module_digests(&pf);

@@ -302,6 +302,7 @@ mod member_heritage;
 mod memo_apply;
 mod memo_context;
 mod message_port_model;
+mod method_identity;
 mod method_sites;
 mod model_call_args;
 mod name_folds;

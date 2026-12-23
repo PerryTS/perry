@@ -836,6 +836,10 @@ pub struct ElisionFacts {
     /// `expr::closure::frame_s1`), the check builds claim its death, the
     /// census reports it.
     pub frame_closures: std::collections::BTreeMap<u32, (String, String)>,
+    /// This module's capture-free literal methods whose function object the
+    /// program never reads, by HIR id (wpfacts `method_identity`): their
+    /// evaluations share one (`expr::closure`).
+    pub unread_methods: std::collections::BTreeSet<u32>,
 }
 
 impl ElisionFacts {
@@ -884,6 +888,7 @@ impl ElisionFacts {
             && self.closed_methods.is_empty()
             && self.class_method_calls.is_empty()
             && self.frame_closures.is_empty()
+            && self.unread_methods.is_empty()
             && self.record_locals.is_empty()
             && !self.has_record_arrays()
     }

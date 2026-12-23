@@ -1087,6 +1087,12 @@ fn elision_for(
             out.frame_closures
                 .insert(s.func_id, (s.verdict.clone(), s.targets.clone()));
         }
+        out.unread_methods = pf
+            .unread_methods
+            .iter()
+            .filter(|(m, _)| *m as usize == module)
+            .map(|&(_, func_id)| func_id)
+            .collect();
     }
     // The certificate is the decision; the driver only names its entry.
     // Keep this before early returns so disabled worlds are asserted too.
