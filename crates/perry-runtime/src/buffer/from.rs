@@ -957,13 +957,15 @@ pub extern "C" fn js_buffer_alloc_fill_value(
     encoding: f64,
 ) -> *mut BufferHeader {
     let size = validate_buffer_alloc_size(size);
-    let encoding = if size > 0 && crate::JSValue::from_bits(fill_value.to_bits()).is_any_string() {
+    // Rooted first: reading a short encoding name allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let is_string = crate::JSValue::from_bits(fill_value.to_bits()).is_any_string();
+    let fill_value = scope.root_nanbox_f64(fill_value);
+    let encoding = if size > 0 && is_string {
         crate::object::fill_encoding_tag(encoding)
     } else {
         0
     };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let fill_value = scope.root_nanbox_f64(fill_value);
     let buf = buffer_alloc(size);
     unsafe {
         super::store::set_length(buf as usize, size);
