@@ -24,6 +24,7 @@ mod lexical_block;
 mod private_members;
 mod static_init;
 mod super_arrow_this;
+mod switch_stmt;
 mod type_alias;
 mod typeof_narrow;
 pub(crate) mod unobservable_private_statics;
@@ -91,6 +92,7 @@ pub(crate) use static_init::{
     build_interleaved_static_init_stmts, build_interleaved_static_init_stmts_after_computed_names,
     computed_field_key_initializers_with_order,
 };
+pub(crate) use switch_stmt::lower_switch_stmt;
 pub(crate) use type_alias::lower_type_alias_decl;
 
 mod class_home;
