@@ -223,6 +223,10 @@ pub struct Gen<'a> {
     /// property read (a `PropertyGet`, a `PropertyUpdate`'s read): the reads
     /// `rest_fields`' use record admits (I32 at rest, PR C).
     pub(crate) field_reads: Vec<NodeId>,
+    /// Check mode only (`Model::verify_values`): each located read or call
+    /// and its value node (`value_kinds`).
+    pub(crate) value_sites: Vec<crate::value_kinds::ValueSite>,
+    pub(crate) verify_values: bool,
     /// VR-4b: each named read with a source offset, `(module, offset, key,
     /// result node)`. A member chain's reads share their offset, so the key
     /// tells them apart.
@@ -1114,6 +1118,8 @@ impl<'a> Gen<'a> {
             binary_sites: Vec::new(),
             element_values: Vec::new(),
             field_reads: Vec::new(),
+            value_sites: Vec::new(),
+            verify_values: false,
             load_sites: Vec::new(),
             direct_arr: None,
             export_class: FxHashMap::default(),
@@ -1367,6 +1373,18 @@ impl<'a> Gen<'a> {
                 ));
                 let fx =
                     self.register_fn(mi, f.id, &f.name, &f.params, &f.body, false, false, kind);
+                // R-FNPROTO-NOENUM: a function declaration, a generator and
+                // an async generator are born with an own `prototype`
+                // (ECMA-262 10.2.5 MakeConstructor, 15.5.x, 15.6.x); an
+                // async function and a method are not (15.8, 15.4).
+                if kind != Some(perry_hir::fn_proto::FnProtoKind::Async)
+                    && !self.modules[mi as usize]
+                        .1
+                        .non_constructor_funcs
+                        .contains(&f.id)
+                {
+                    self.m.born_proto_fns.insert(fx);
+                }
                 let suspends = f.is_async || f.is_generator || f.was_plain_async;
                 self.m.funcs[fx as usize].ret_param =
                     ret_param::ret_param(&f.params, &f.body, suspends);
@@ -1753,6 +1771,7 @@ impl<'a> Gen<'a> {
                     let la = self.m.atom("length");
                     let lf = self.m.field(at, la);
                     self.m.add_prim(lf, prim::NUM);
+                    crate::builtins::arguments_iterator(&mut self.m, at);
                     if !ao.strict {
                         let ca = self.m.atom("callee");
                         let cf = self.m.field(at, ca);

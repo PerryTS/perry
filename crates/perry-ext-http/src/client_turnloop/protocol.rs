@@ -3,7 +3,7 @@
 //! retirement guards here. The rooted Socket runner performs copied effects
 //! after this borrow ends, using its existing generational handle capability.
 
-use super::{tls, wire, Mode, Outbound, PoolKey, Reuse};
+use super::{tls, wire, Mode, Outbound, PoolKey};
 use crate::PendingHttpEvent;
 use bytes::Bytes;
 use perry_ffi::Handle;
@@ -18,8 +18,9 @@ pub(super) enum Effect {
     Deadline(Option<u64>),
     Push(PendingHttpEvent),
     RetireRequest(Handle),
-    Redispatch(Box<Outbound>),
-    Park(Reuse),
+    Park,
+    /// The time the Agent gave an idle socket ran out.
+    IdleTimeout,
     Upgrade {
         request: Handle,
         status: u16,
@@ -68,15 +69,6 @@ pub(super) struct Exchange {
     closes: bool,
     /// The request head has been handed to the socket (or TLS session).
     sent: bool,
-    /// This exchange runs on a connection taken from the pool.
-    reused: bool,
-    /// This exchange is itself a retry; it is never retried again.
-    retried: bool,
-    /// Any response byte arrived. A reused connection that dies before one
-    /// does is retried once on a fresh connection, as hyper's pool did: the
-    /// peer closing an idle keep-alive socket just as it is reused is a race,
-    /// not a failure of the request.
-    got_bytes: bool,
     head: Option<ResponseHead>,
     /// A `ResponseHead` event has been queued (the drain has an
     /// `IncomingMessage` to fail with `'aborted'`).
@@ -98,17 +90,16 @@ pub(super) struct Conn {
     /// Exchanges this connection has completed.
     served: u32,
     native_tls: bool,
-    preset_head: Option<Vec<u8>>,
 }
 
 fn new_decoder() -> http1::Decoder {
     http1::Decoder::new(http1::Mode::Response, http1::Limits::default())
 }
 
-pub(super) fn dial_host(url: &url::Url) -> Option<String> {
+pub(crate) fn dial_host(url: &url::Url) -> Option<String> {
     Some(match url.host()? {
-        url::Host::Domain(domain) => domain.to_string(),
-        url::Host::Ipv4(address) => address.to_string(),
+        // The URL holds an IPv4 address in the form `to_string` gives.
+        url::Host::Domain(_) | url::Host::Ipv4(_) => url.host_str()?.to_string(),
         url::Host::Ipv6(address) => address.to_string(),
     })
 }
@@ -124,7 +115,7 @@ fn streams(out: &Outbound) -> bool {
 }
 
 impl Conn {
-    pub(super) fn new(out: Outbound, native_tls: bool, preset_head: Option<Vec<u8>>) -> Self {
+    pub(super) fn new(out: Outbound, native_tls: bool) -> Self {
         let (peer_host, peer_port) = match &out.proxy {
             Some(proxy) => (
                 dial_host(proxy).unwrap_or_default(),
@@ -142,18 +133,14 @@ impl Conn {
             exchange: None,
             served: 0,
             native_tls,
-            preset_head,
         }
-        .with_exchange(out, false, false)
+        .with_exchange(out)
     }
-    fn with_exchange(mut self, out: Outbound, reused: bool, retried: bool) -> Self {
+    fn with_exchange(mut self, out: Outbound) -> Self {
         self.exchange = Some(Exchange {
             framing: wire::Framing::Raw,
             closes: false,
             sent: false,
-            reused,
-            retried,
-            got_bytes: false,
             head: None,
             head_delivered: false,
             buffered: Vec::new(),
@@ -170,27 +157,35 @@ impl Conn {
     pub(super) fn peer(&self) -> (&str, u16) {
         (&self.peer_host, self.peer_port)
     }
-    pub(super) fn retry(out: Outbound) -> Self {
-        let mut conn = Self::new(out, false, None);
-        if let Some(exchange) = &mut conn.exchange {
-            exchange.retried = true;
-        }
-        conn
-    }
     pub(super) fn key(&self) -> &PoolKey {
         &self.key
     }
     pub(super) fn request(&self) -> Option<Handle> {
         self.exchange.as_ref().map(|ex| ex.out.request_handle)
     }
+    /// Whether the exchange runs on a socket the program opened.
+    pub(super) fn program(&self) -> bool {
+        self.exchange.as_ref().is_some_and(|ex| ex.out.program)
+    }
+    pub(super) fn closing(&self) -> bool {
+        self.phase == Phase::Closing
+    }
     pub(super) fn reusable(&self) -> bool {
         self.phase == Phase::Idle && self.exchange.is_none()
     }
+    #[cfg(test)]
+    pub(super) fn idle_for_test(out: Outbound) -> Self {
+        let mut conn = Self::new(out, false);
+        conn.exchange = None;
+        conn.phase = Phase::Idle;
+        conn
+    }
+    #[cfg(test)]
+    pub(super) fn set_key_for_test(&mut self, key: PoolKey) {
+        self.key = key;
+    }
     pub(super) fn restart(&mut self, out: Outbound) -> Vec<Effect> {
-        self.exchange = Self::new(out, self.native_tls, None).exchange;
-        if let Some(ex) = &mut self.exchange {
-            ex.reused = true;
-        }
+        self.exchange = Self::new(out, self.native_tls).exchange;
         self.phase = Phase::Open;
         let mut fx = Vec::new();
         if let Some(ms) = self.exchange.as_ref().and_then(|ex| ex.out.timeout_ms) {
@@ -213,7 +208,10 @@ pub(super) fn on_connect(conn: &mut Conn) -> Vec<Effect> {
         (out.key.https)
             .then_some(out.proxy.as_ref())
             .flatten()
-            .map(|proxy| wire::connect_head(&out.key.host, out.key.port, proxy))
+            .map(|proxy| {
+                let (host, port) = out.tunnel_to();
+                wire::connect_head(host, port, proxy)
+            })
     });
     if let Some(head) = tunnel {
         conn.phase = Phase::Tunnel;
@@ -259,13 +257,6 @@ fn send_request(conn: &mut Conn, fx: &mut Vec<Effect>) {
         // Only a connection the decoder called reusable is ever parked, so
         // this cannot happen; if it does, a fresh decoder is the safe state.
         conn.decoder = new_decoder();
-    }
-    if let Some(bytes) = conn.preset_head.take() {
-        ex.sent = true;
-        conn.decoder
-            .response_to(&ex.out.method.to_ascii_uppercase());
-        fx.push(Effect::Write(bytes));
-        return;
     }
     let method = ex.out.method.to_ascii_uppercase();
     conn.decoder.response_to(&method);
@@ -330,14 +321,16 @@ fn tunnel_input(conn: &mut Conn, bytes: &[u8], fx: &mut Vec<Effect>) {
         let consumed = step.consumed;
         let outcome = match step.event {
             Some(http1::Event::Head(head)) if (200..300).contains(&head.status) => None,
-            Some(http1::Event::Head(head)) => Some(Err(format!(
-                "Failed to establish tunnel to {}:{}: HTTP/1.{} {} {}",
-                conn.key.host,
-                conn.key.port,
-                head.version,
-                head.status,
-                wire::reason_phrase(&conn.inbuf[..consumed]),
-            ))),
+            Some(http1::Event::Head(head)) => {
+                let key = (conn.key.host.as_str(), conn.key.port);
+                let (host, port) = conn.exchange.as_ref().map_or(key, |ex| ex.out.tunnel_to());
+                Some(Err(format!(
+                    "Failed to establish tunnel to {host}:{port}: HTTP/1.{} {} {}",
+                    head.version,
+                    head.status,
+                    wire::reason_phrase(&conn.inbuf[..consumed]),
+                )))
+            }
             Some(http1::Event::Upgrade) => Some(Ok(())),
             Some(_) => None,
             None if consumed == 0 => return,
@@ -384,7 +377,7 @@ enum Decoded {
 
 fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
     for _ in 0..MAX_STEPS {
-        let Some(ex) = conn.exchange.as_mut() else {
+        if conn.exchange.is_none() {
             // Bytes on a connection with no request in flight: unsolicited
             // data on an idle keep-alive socket, or bytes after a response
             // ended. Neither can be framed; the connection is done.
@@ -392,9 +385,6 @@ fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
                 close(conn, fx);
             }
             return;
-        };
-        if !conn.inbuf.is_empty() {
-            ex.got_bytes = true;
         }
         let step = match conn.decoder.receive(&conn.inbuf) {
             Ok(step) => step,
@@ -610,25 +600,22 @@ fn finish(conn: &mut Conn, never_reuse: bool, fx: &mut Vec<Effect>) {
             http_version: (1, head.map_or(1, |h| h.version)),
         }));
     }
-    let reuse = ex.out.reuse.filter(|_| {
-        !never_reuse
-            && ex.out.mode == Mode::Normal
-            && !ex.closes
-            && conn.decoder.reusable()
-            && conn.inbuf.is_empty()
-    });
+    let reuse = ex.out.reuse
+        && !never_reuse
+        && ex.out.mode == Mode::Normal
+        && !ex.closes
+        && conn.decoder.reusable()
+        && conn.inbuf.is_empty();
     drop(ex);
-    match reuse {
-        Some(reuse) => park(conn, reuse, fx),
-        None => close(conn, fx),
+    if reuse {
+        conn.phase = Phase::Idle;
+        conn.served = conn.served.saturating_add(1);
+        fx.push(Effect::Park);
+    } else {
+        close(conn, fx);
     }
 }
 
-fn park(conn: &mut Conn, reuse: Reuse, fx: &mut Vec<Effect>) {
-    conn.phase = Phase::Idle;
-    conn.served = conn.served.saturating_add(1);
-    fx.push(Effect::Park(reuse));
-}
 fn close(conn: &mut Conn, fx: &mut Vec<Effect>) {
     if conn.phase != Phase::Closing {
         conn.phase = Phase::Closing;
@@ -669,13 +656,6 @@ fn premature(conn: &mut Conn, fx: &mut Vec<Effect>) {
 
 fn report_premature(ex: Exchange, fx: &mut Vec<Effect>) {
     let request_handle = ex.out.request_handle;
-    if ex.reused && !ex.got_bytes && !ex.retried {
-        // The stale keep-alive race: nothing of the response arrived, so the
-        // request may safely be sent again on a fresh connection.
-        let Exchange { out, .. } = ex;
-        fx.push(Effect::Redispatch(out));
-        return;
-    }
     if ex.head_delivered {
         // Node: the response is `'aborted'`; the drain builds that error from
         // the `IncomingMessage` it already has.
@@ -793,7 +773,7 @@ pub(super) fn on_closed(conn: &mut Conn) -> Vec<Effect> {
 pub(super) fn on_timer(conn: &mut Conn) -> Vec<Effect> {
     let mut fx = Vec::new();
     if conn.phase == Phase::Idle {
-        close(conn, &mut fx);
+        fx.push(Effect::IdleTimeout);
     } else if let Some(ex) = take_exchange(conn, &mut fx) {
         fx.push(Effect::Push(PendingHttpEvent::Timeout {
             request_handle: ex.out.request_handle,

@@ -419,6 +419,13 @@ impl Model {
             .iter()
             .map(|k| Key::Named(self.atom(k)))
             .collect();
+        // Of a typed array alone the text of depth -1 has the `length` (node
+        // lib/internal/util/inspect.js `formatRaw`): no key of `READS`, which
+        // is read on every value.
+        if proto == Protocol::ShallowInspect && self.may_be_typed_array(t) {
+            let length = self.atom("length");
+            reads.push(Key::Named(length));
+        }
         // JSON (25.5.2.2 SerializeJSONProperty): after the `toJSON` lookup
         // (a chain [[Get]], `keys`), a callable value serializes as
         // `undefined` and is never descended (step 10); any other object
@@ -636,6 +643,39 @@ impl Model {
                 },
             );
             self.cons(dst, Cons::HasInstance { reason, arg: lhs });
+            // The text names the value by that constructor's `name`: a
+            // [[HasProperty]] (a Proxy's `has` trap runs), a [[Get]] (its
+            // getter runs), then ToString of what it gives
+            // (node lib/internal/errors.js `determineSpecificType`,
+            // lib/internal/util/inspect.js `getConstructorName`).
+            let name = self.node_l("implicit-ctor-name");
+            self.nodes[name as usize].frame = home;
+            self.nodes[name as usize].sink = true;
+            let key = Key::Named(self.atom("name"));
+            self.cons(
+                dst,
+                Cons::HasProp {
+                    key,
+                    idx: NO_NODE,
+                    dst: NO_NODE,
+                },
+            );
+            self.cons(
+                dst,
+                Cons::Load {
+                    key,
+                    dst: name,
+                    region: self.read_region(),
+                },
+            );
+            self.cons(
+                name,
+                Cons::Implicit {
+                    reason,
+                    proto: Protocol::ToPrimitive,
+                    region: throw,
+                },
+            );
             self.add_tok(lhs, t);
             self.add_tok(recv, t);
         }
@@ -694,6 +734,29 @@ impl Model {
                 self.reasons[reason as usize]
             );
         }
+        // The inspect hook alone gets an options object and the `inspect`
+        // function (`Model::inspect_hook_args`).
+        let hook = self.atom(crate::model::INSPECT_CUSTOM_METHOD);
+        let hook_call = match &looked_up {
+            Some(ks) if ks.contains(&hook) => {
+                let args = self.inspect_hook_args(home);
+                let site = CallSite {
+                    args,
+                    ..self.calls[call as usize].clone()
+                };
+                let hook_call = self.calls.len() as CallId;
+                self.calls.push(site);
+                self.protocol_calls.insert(hook_call);
+                self.inspect_hook_calls.insert(hook_call);
+                self.why_mint(hook_call, Some(t), reason);
+                hook_call
+            }
+            _ => call,
+        };
+        let call_of = |key: Key| match key {
+            Key::Named(a) if a == hook => hook_call,
+            _ => call,
+        };
         // A Proxy's protocol keys are its [[Get]]s (10.5.8, `proxy_get`),
         // each value called with `this` = the Proxy; OrdinaryHasInstance
         // (7.3.21 step 4) also reads Get( p, "prototype" ), a value compared
@@ -708,14 +771,14 @@ impl Model {
             }
             for key in ks {
                 let f = self.proxy_get(p, key, NO_NODE);
-                self.cons(f, Cons::Call { call });
+                self.cons(f, Cons::Call { call: call_of(key) });
             }
         } else {
             match looked_up {
                 None => self.method_on(t, Key::any(), call),
                 Some(ks) => {
                     for a in ks {
-                        self.method_on(t, Key::Named(a), call);
+                        self.method_on(t, Key::Named(a), call_of(Key::Named(a)));
                     }
                 }
             }
@@ -741,6 +804,38 @@ impl Model {
                     region: throw,
                 },
             );
+        }
+    }
+}
+
+impl Model {
+    /// The arguments of `[util.inspect.custom](depth, options, inspect)`
+    /// (perry-runtime builtins/formatting.rs `run_inspect_custom_hook`): a
+    /// primitive, then two values the runtime makes. Those are unknown here,
+    /// but only for a hook that takes them: [`Self::inspect_hook_found`].
+    pub(super) fn inspect_hook_args(&mut self, home: u32) -> Vec<NodeId> {
+        let depth = self.node_l("implicit-arg");
+        self.nodes[depth as usize].frame = home;
+        self.add_prim(depth, prim::ALL);
+        let made = self.node_l("implicit-arg");
+        self.nodes[made as usize].frame = home;
+        vec![depth, made, made, depth]
+    }
+
+    /// `callee` can run `call`: an inspect hook that takes more than the
+    /// depth then gets its objects.
+    pub(super) fn inspect_hook_found(&mut self, call: CallId, callee: Tok) {
+        let takes_them = match self.toks[callee as usize] {
+            TokKind::Func(f, _) => {
+                let f = &self.funcs[f as usize];
+                f.params.len() > 1 || f.rest.is_some() || f.has_arguments || f.foreign_params
+            }
+            TokKind::Bound(_) | TokKind::Proxy(_) => true,
+            _ => false,
+        };
+        if takes_them && self.inspect_hook_calls.remove(&call) {
+            let made = self.calls[call as usize].args[1];
+            self.add_tok(made, TOP);
         }
     }
 }

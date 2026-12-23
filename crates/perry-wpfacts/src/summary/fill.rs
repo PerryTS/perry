@@ -395,7 +395,7 @@ impl Model {
         // generator objects may inherit from (`FuncInfo::gen_fn_protos`).
         if let Some(gp) = self.funcs[g as usize].gen_fn_protos {
             let pa = self.atom("prototype");
-            let f = self.field(t, pa);
+            let f = self.field_r(t, pa);
             self.edge(f, gp);
         }
         t

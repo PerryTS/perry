@@ -296,7 +296,7 @@ pub(crate) fn pragma_rows(
         .flag("simple", r#"Expected the "simple" option to be a boolean"#)?;
     let source = js(source.get()).to_owned_string().unwrap_or_default();
     let sql = format!("PRAGMA {source}");
-    with_connection(db_handle, |_| Ok(()))?;
+    with_connection(db_handle, |conn| check_one_statement(conn, &sql))?;
     log(db_handle, &sql);
     let (names, rows) = with_connection(db_handle, |conn| {
         owned_rows(&mut conn.prepare(&sql)?, &[], simple)
@@ -357,7 +357,7 @@ pub(crate) fn log_statement(
 pub(crate) fn exec(db_handle: Handle, mut sql: &str) -> Result<(), Failure> {
     while has_logger(db_handle) {
         // better-sqlite3 leaves these out of the logged text.
-        sql = sql.trim_start_matches([' ', '\t', '\n', '\r', '\x0c', ';']);
+        sql = sql.trim_start_matches(SKIPPED);
         let (length, expanded) = with_connection(db_handle, |conn| first_statement(conn, sql))?;
         if let Some(expanded) = expanded {
             log(db_handle, &expanded);
@@ -370,6 +370,42 @@ pub(crate) fn exec(db_handle: Handle, mut sql: &str) -> Result<(), Failure> {
         sql = rest;
     }
     with_connection(db_handle, |conn| Ok(conn.execute_batch(sql)?))
+}
+
+/// What better-sqlite3 skips around a statement.
+const SKIPPED: [char; 7] = [' ', '\t', '\n', '\x0b', '\x0c', '\r', ';'];
+
+/// Refuse SQL with a second statement without compiling that statement: SQLite
+/// applies a flag pragma when it compiles it, and rusqlite compiles the rest of
+/// the text to learn whether it holds a statement.
+pub(crate) fn check_one_statement(conn: &Connection, sql: &str) -> Result<(), Failure> {
+    // Only SQLite tells a semicolon that ends a statement from one in a string,
+    // a name or a comment.
+    if !sql.trim_end_matches(SKIPPED).contains(';') {
+        return Ok(());
+    }
+    let (length, _) = first_statement(conn, sql)?;
+    if has_statement(&sql[length..]) {
+        return Err(rusqlite::Error::MultipleStatement.into());
+    }
+    Ok(())
+}
+
+/// Whether text after a statement has more than semicolons and comments.
+fn has_statement(mut sql: &str) -> bool {
+    loop {
+        sql = sql.trim_start_matches(SKIPPED);
+        let comment_end = if sql.starts_with("/*") {
+            "*/"
+        } else if sql.starts_with("--") {
+            "\n"
+        } else {
+            return !sql.is_empty() && !sql.starts_with('\0');
+        };
+        sql = sql[2..]
+            .split_once(comment_end)
+            .map_or("", |(_, rest)| rest);
+    }
 }
 
 /// The length of the first statement of `sql`, and its text to log. Text that

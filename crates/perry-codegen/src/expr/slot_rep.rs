@@ -626,6 +626,17 @@ pub(crate) fn local_is_canonical_str(ctx: &FnCtx<'_>, id: u32) -> bool {
     matches!(ctx.local_slot_reps.get(&id), Some(SlotRep::Str))
 }
 
+/// Put back the slots of the locals that were in scope before a constructor
+/// body was inlined. A `Str` entry describes a slot in `ctx.locals`, so one
+/// whose local is gone goes with it: the next copy of the same body would take
+/// its declaration for a second one of a bound local and store into no slot.
+pub(crate) fn restore_locals(ctx: &mut FnCtx<'_>, saved: std::collections::HashMap<u32, String>) {
+    ctx.locals = saved;
+    let locals = &ctx.locals;
+    ctx.local_slot_reps
+        .retain(|id, rep| *rep != SlotRep::Str || locals.contains_key(id));
+}
+
 /// True when `id` selected canonical-i32/u32 storage (NOT Str — Str keeps
 /// the plain double slot). Use instead of `local_slot_reps.contains_key`
 /// wherever the follow-up action assumes an i32 slot exists.

@@ -373,15 +373,24 @@ pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
         return false;
     }
 
-    for listener in listeners {
-        unsafe {
+    // A listener can collect: the ones after it are called at their current
+    // address, with the current arguments.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(args);
+    let callbacks: Vec<_> = listeners
+        .iter()
+        .map(|listener| scope.root_raw_const_ptr(listener.callback))
+        .collect();
+    for callback in &callbacks {
+        let args = args.to_vec();
+        callback.with_const_ptr(|callback: *const crate::closure::ClosureHeader| unsafe {
             crate::closure::js_closure_call_array(
-                listener.callback as i64,
+                callback as i64,
                 crate::closure::plain_call_receiver(),
                 args.as_ptr(),
                 args.len() as i64,
-            );
-        }
+            )
+        });
     }
     true
 }
@@ -510,7 +519,11 @@ pub extern "C" fn js_process_signal_drain() -> i32 {
             // Node refreshes the TTY streams' size before user listeners run.
             crate::os::refresh_tty_stream_sizes();
         }
-        if emit_process_event(event, &[]) {
+        // Node calls a signal listener with the signal's name and number.
+        let name = js_string_from_bytes(event.as_ptr(), event.len() as u32);
+        let name = crate::value::js_nanbox_string(name as i64);
+        let number = f64::from(super::signal::process_signal_number(event));
+        if emit_process_event(event, &[name, number]) {
             count += 1;
         }
         sync_process_signal_listener(event);

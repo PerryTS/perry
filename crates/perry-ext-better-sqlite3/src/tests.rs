@@ -336,7 +336,7 @@ fn sqlite_preparation_handles_keep_flags_and_reset_bindings_after_errors() {
     perry_ffi::initialize_runtime_fixture();
     let db = make_in_memory_db();
     let counter = PrepareCounter::install(db);
-    let sql = "SELECT ?1 AS value";
+    let sql = "SELECT CAST(?1 AS INTEGER) AS value";
     let record = prepare(db, sql);
     let raw = prepare(db, sql);
     unsafe {
@@ -597,6 +597,51 @@ fn bigints_and_buffers_bind_their_value() {
     assert_eq!(limbs_to_i64(&[1 << 63, 0]), None);
     assert_eq!(limbs_to_i64(&[u64::MAX, 0]), None);
     assert_eq!(limbs_to_i64(&[0, u64::MAX]), None);
+}
+
+#[test]
+fn a_number_binds_real_even_when_it_is_whole() {
+    perry_ffi::initialize_runtime_fixture();
+    for value in [JsValue::from_int32(5), JsValue::from_number(5.0)] {
+        assert_eq!(bound(value), ("real".to_string(), "5.0".to_string()));
+    }
+}
+
+#[test]
+fn a_blob_reads_as_its_bytes() {
+    perry_ffi::initialize_runtime_fixture();
+    for blob in [&[1, 2, 255][..], &[]] {
+        let value = sqlite_value_to_jsvalue_with(&SqliteValue::Blob(blob.to_vec()), false);
+        assert_eq!(parameter_value(value), Ok(SqliteValue::Blob(blob.to_vec())));
+    }
+}
+
+/// SQLite applies `foreign_keys` when it compiles the pragma.
+#[test]
+fn a_refused_second_statement_is_not_compiled() {
+    let db = make_in_memory_db();
+    exec(db, "PRAGMA foreign_keys = ON");
+    let second = "user_version; PRAGMA foreign_keys = OFF";
+    let more = Failure::from(rusqlite::Error::MultipleStatement);
+    let undefined = bits(JsValue::UNDEFINED);
+    let pragma = database::pragma_rows(db, js_string(second), undefined);
+    assert_eq!(pragma.unwrap_err(), more);
+    for sql in [
+        format!("PRAGMA {second}"),
+        format!("SELECT ';' /* ; */; -- ;\n;/* ; */ PRAGMA {second}"),
+        "SELECT ';--'; PRAGMA foreign_keys = OFF".into(),
+        "SELECT 1 AS \";--\"; PRAGMA foreign_keys = OFF".into(),
+        "SELECT 1 AS `;/*`; PRAGMA foreign_keys = OFF".into(),
+        "SELECT 1 AS [;--]; PRAGMA foreign_keys = OFF".into(),
+        "PRAGMA user_version /* ; -- */; PRAGMA foreign_keys = OFF".into(),
+    ] {
+        assert_eq!(prepare_handle(db, Some(sql)).unwrap_err(), more);
+    }
+    assert!(prepare_handle(db, Some("SELECT ';'; -- ;\n /* ; */ ;".into())).is_ok());
+    let on = with_connection(db, |conn| {
+        Ok(conn.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))?)
+    });
+    assert_eq!(on, Ok(1));
 }
 
 #[test]

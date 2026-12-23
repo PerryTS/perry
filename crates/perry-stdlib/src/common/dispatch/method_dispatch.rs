@@ -84,7 +84,29 @@ unsafe fn try_dispatch_external_http_client(
 
     if matches!(
         method_name,
-        "getName" | "destroy" | "keepSocketAlive" | "reuseSocket" | "createConnection"
+        "getName"
+            | "destroy"
+            | "keepSocketAlive"
+            | "reuseSocket"
+            | "createConnection"
+            | "createSocket"
+            | "addRequest"
+            | "removeSocket"
+            | "on"
+            | "once"
+            | "addListener"
+            | "prependListener"
+            | "prependOnceListener"
+            | "emit"
+            | "removeListener"
+            | "off"
+            | "removeAllListeners"
+            | "setMaxListeners"
+            | "getMaxListeners"
+            | "listeners"
+            | "rawListeners"
+            | "listenerCount"
+            | "eventNames"
     ) && js_ext_http_agent_is_handle(handle) != 0
     {
         return Some(js_ext_http_agent_dispatch_method(

@@ -67,7 +67,7 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Expr, Module as HirModule, Param, Stmt};
 
-pub(crate) use analysis::collect_shallow_prealloc_ids;
+pub(crate) use analysis::{collect_shallow_prealloc_ids, for_each_closure_in_stmts};
 pub use pass::group_scope_boxes;
 
 /// Upper bound on one scope object's slot count. Mirrors the runtime's

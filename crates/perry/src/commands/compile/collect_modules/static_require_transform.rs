@@ -282,7 +282,15 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                 .entry(specifier.to_string())
                 .or_insert_with(|| {
                     let temp = unique_temp_name(source, &mut next_id);
-                    imports.push(format!("import * as {temp} from {:?};", specifier));
+                    let source = format!("{specifier:?}");
+                    imports.push(match &require_target {
+                        Some(target) => {
+                            crate::commands::compile::cjs_wrap::required_esm::import_statement(
+                                target, &temp, &source,
+                            )
+                        }
+                        None => format!("import * as {temp} from {source};"),
+                    });
                     temp
                 })
                 .clone();

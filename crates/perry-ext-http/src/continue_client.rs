@@ -41,6 +41,7 @@ pub(crate) fn arm_expect_continue(handle: Handle) {
     let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         if req.ended
             || req.expects_continue
+            || req.connection == crate::agent::Connection::Waiting
             || !(req.url.starts_with("http://") || req.url.starts_with("https://"))
         {
             return None;

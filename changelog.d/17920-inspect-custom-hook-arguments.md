@@ -1,0 +1,1 @@
+node:util: a `[util.inspect.custom](depth, options, inspect)` hook gets the options in force (with `stylize`) and `util.inspect`, as in Node, instead of `{}` and `undefined`; the depth is negative past the limit, and a hook that returns `this` no longer switches off the hooks below it.

@@ -34,7 +34,7 @@ fn environment() -> ProxyEnvironment {
 /// `Err` carries the message for a proxy variable that is set but unusable
 /// (not an `http://` URL); the request fails with it rather than silently
 /// going direct.
-pub(super) fn proxy_for(url: &url::Url) -> Result<Option<url::Url>, String> {
+pub(crate) fn proxy_for(url: &url::Url) -> Result<Option<url::Url>, String> {
     if !crate::node_env_proxy_enabled() {
         return Ok(None);
     }
