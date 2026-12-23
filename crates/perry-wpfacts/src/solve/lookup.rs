@@ -544,7 +544,30 @@ impl Model {
                 self.visit_insert(holder, (origin, key, act));
                 self.accessor_hit(origin, holder, key, act);
             }
-            if builtins::namespace_owns(self, t, a) || realm {
+            let owns = builtins::namespace_owns(self, t, a);
+            // NS-OWN-ACC: so is every other builtin object's own property
+            // the realm declares (`Math.sign`, `JSON.parse`,
+            // `Atomics.load`, `console.log`): an accessor the program
+            // defines over it (`Object.defineProperty(Math, "sign",
+            // { get })`, 10.1.6.3 ValidateAndApplyPropertyDescriptor) is
+            // that own property from then on, and [[Get]] calls its getter
+            // with the receiver as `this` (10.1.8.1 OrdinaryGet steps 5-8).
+            // The lookup still ends at the object: only its own accessor
+            // runs, now or once it is installed later in the solve
+            // (`accessor_installed` replays `visits`). A builtin function
+            // value made this visit already (`builtin_field_use`), and the
+            // global object above. Without a define the visit runs nothing.
+            // `PERRY_FACTS_SABOTAGE=nsownacc`: the read ends without it.
+            if (owns || realm)
+                && !self.ns_own_acc_sabotage
+                && !builtins::global_object(self, t)
+                && !builtins::builtin_function(self, t)
+            {
+                let act = ChainAct::Load(dst, self.read_region());
+                self.visit_insert(t, (origin, key, act));
+                self.accessor_hit(origin, t, key, act);
+            }
+            if owns || realm {
                 return;
             }
         }
