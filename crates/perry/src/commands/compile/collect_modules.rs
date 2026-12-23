@@ -672,7 +672,7 @@ fn collect_module_one(
         .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "cts"))
         && !super::resolve::tsconfig_paths::use_define_for_class_fields(&canonical);
 
-    // If type checking is enabled, resolve types from tsgo before lowering
+    // If type checking is enabled, resolve types from TypeScript before lowering
     let resolved_types = if ctx.type_checker.is_some() {
         let positions = crate::commands::typecheck::collect_untyped_positions(ast_module);
         if !positions.is_empty() {
@@ -680,6 +680,7 @@ fn collect_module_one(
             match crate::commands::typecheck::resolve_types_for_file(
                 client,
                 &source_file_path,
+                &source,
                 &positions,
             ) {
                 Ok(types) => {

@@ -539,7 +539,7 @@ pub struct LoweringContext {
     /// Function return types: func_name -> return_type
     /// Tracks return types of user-defined functions for call-site type inference
     pub(crate) func_return_types: Vec<(String, Type)>,
-    /// Resolved types from external type checker (tsgo): byte_position -> Type
+    /// Resolved types from external type checker (TypeScript): byte_position -> Type
     /// Populated before lowering when --type-check is enabled
     pub resolved_types: Option<std::collections::HashMap<u32, Type>>,
     /// Module-level variable names pre-registered in the forward-declaration pass.
