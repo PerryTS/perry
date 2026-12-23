@@ -22,7 +22,6 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
     peer_certificate_cn_ptr: *const u8,
     peer_certificate_cn_len: usize,
     session_id: u64,
-    session_reused: i32,
 ) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
@@ -40,13 +39,11 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
                 )))
             }
         };
-        for (key, value) in [("encrypted", true), ("sessionReused", session_reused != 0)] {
-            crate::payload_transport::own_set(
-                state.get(),
-                key,
-                f64::from_bits(JsValue::from_bool(value).bits()),
-            );
-        }
+        crate::payload_transport::own_set(
+            state.get(),
+            "encrypted",
+            f64::from_bits(JsValue::TRUE.bits()),
+        );
         // The handshake decides; a reused connection keeps its verdict.
         if !crate::native_transport::tls_installed(owner.get()) {
             for (key, value) in [

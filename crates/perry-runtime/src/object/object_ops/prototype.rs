@@ -287,6 +287,25 @@ fn net_socket_prototype_value() -> f64 {
     native_export_prototype_value("net", "Socket")
 }
 
+/// The prototype of a node:http client handle: a recorded replacement, else
+/// that of its class. `None` for any other handle.
+fn http_client_handle_prototype(handle: u64) -> Option<f64> {
+    let probe = crate::object::class_registry::http_client_handle_kind_probe()?;
+    let (module, export) = match unsafe { probe(handle as i64) } {
+        1 => ("http", "Agent"),
+        2 => ("https", "Agent"),
+        3 => ("http", "ClientRequest"),
+        _ => return None,
+    };
+    if let Some(bits) = crate::object::prototype_chain::object_static_prototype(handle as usize) {
+        return Some(f64::from_bits(bits));
+    }
+    let proto = native_export_prototype_value(module, export);
+    crate::value::JSValue::from_bits(proto.to_bits())
+        .is_pointer()
+        .then_some(proto)
+}
+
 /// `<module>.<export>.prototype`, read the same way as
 /// [`net_socket_prototype_value`] so it is the object user code sees.
 pub(crate) fn native_export_prototype_value(module: &str, export: &str) -> f64 {
@@ -552,6 +571,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
             // user code recorded a replacement (including null).
             if let Some(proto) = crate::object::http_handle_prototype::of_handle(raw_addr as usize)
             {
+                return proto;
+            }
+            if let Some(proto) = http_client_handle_prototype(raw_addr) {
                 return proto;
             }
             if let Some(dispatch) = super::super::class_registry::handle_prototype_dispatch() {

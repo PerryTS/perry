@@ -10,18 +10,17 @@
 //!
 //! # Configs are cached, and that is load-bearing
 //!
-//! rustls keeps its TLS session-resumption store inside the `ClientConfig`.
-//! reqwest's per-agent client cache is what let a second request resume the
-//! first one's session (`tls_compat.rs`), so a fresh config per request would
-//! silently disable resumption. Configs are therefore memoized per
-//! option-identity for the life of the process, like the reqwest clients were.
+//! rustls resumes a session only under the verifier and client identity that
+//! made it, compared by address, so a fresh config per request would silently
+//! disable resumption. Configs are therefore memoized per option identity for
+//! the life of the process. The sessions themselves belong to the request's
+//! Agent ([`TlsPlan::with_resumption`]).
 //!
 //! # ALPN
 //!
-//! None is offered. Node's `https` client sends no ALPN extension by default
-//! and only ever speaks HTTP/1.1, while reqwest's default connector offered
-//! `h2` — so a server that also spoke HTTP/2 used to negotiate it and report
-//! `res.httpVersion === '2.0'` where Node reports `'1.1'`.
+//! Only `ALPNProtocols` from the request or its Agent is offered. Without it
+//! Node's `https` client sends no ALPN extension: this lane speaks HTTP/1.1, so
+//! offering `h2` would let a server pick a protocol it cannot run.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -41,6 +40,14 @@ pub(crate) struct TlsPlan {
 }
 
 impl TlsPlan {
+    /// Resume from, and save to, `store` instead of the shared config's own.
+    pub(super) fn with_resumption(mut self, store: rustls::client::Resumption) -> Self {
+        let mut config = (*self.config).clone();
+        config.resumption = store;
+        self.config = Arc::new(config);
+        self
+    }
+
     /// The host `checkServerIdentity` is asked about: the `servername`, or the
     /// URL host when it is empty.
     pub(super) fn verified_host(&self) -> String {

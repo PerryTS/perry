@@ -127,6 +127,30 @@ impl Endpoint for rustls::server::UnbufferedServerConnection {
     }
 }
 
+/// Reports the name each ClientHello asks for. rustls exposes a server's SNI
+/// only on its buffered connection; certificate selection sees it on both.
+#[derive(Debug)]
+struct SniObserver {
+    inner: Arc<dyn rustls::server::ResolvesServerCert>,
+    requested: Arc<std::sync::OnceLock<String>>,
+}
+
+impl rustls::server::ResolvesServerCert for SniObserver {
+    fn resolve(
+        &self,
+        hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        if let Some(name) = hello.server_name() {
+            let _ = self.requested.set(name.to_owned());
+        }
+        self.inner.resolve(hello)
+    }
+
+    fn only_raw_public_keys(&self) -> bool {
+        self.inner.only_raw_public_keys()
+    }
+}
+
 enum Session {
     Client(Box<rustls::client::UnbufferedClientConnection>),
     Server(Box<rustls::server::UnbufferedServerConnection>),
@@ -137,6 +161,8 @@ pub struct TlsSession {
     session: Session,
     /// The name a client verifies its peer against; a server has none.
     server_name: Option<rustls::pki_types::ServerName<'static>>,
+    /// The SNI a server's client sent; never set on a client session.
+    requested_name: Arc<std::sync::OnceLock<String>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -175,15 +201,24 @@ impl TlsSession {
 
     /// A server session for an accepted `https` / `tls` connection.
     pub fn server(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
-        let conn = rustls::server::UnbufferedServerConnection::new(config)
+        let requested = Arc::new(std::sync::OnceLock::new());
+        let mut config = (*config).clone();
+        config.cert_resolver = Arc::new(SniObserver {
+            inner: config.cert_resolver.clone(),
+            requested: requested.clone(),
+        });
+        let conn = rustls::server::UnbufferedServerConnection::new(Arc::new(config))
             .map_err(|e| node_message(&e))?;
-        Ok(Self::with(Session::Server(Box::new(conn)), None))
+        let mut session = Self::with(Session::Server(Box::new(conn)), None);
+        session.requested_name = requested;
+        Ok(session)
     }
 
     fn with(session: Session, server_name: Option<rustls::pki_types::ServerName<'static>>) -> Self {
         Self {
             session,
             server_name,
+            requested_name: Arc::default(),
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -224,6 +259,11 @@ impl TlsSession {
     /// request keeps when it sends no SNI.
     pub fn server_name(&self) -> Option<&rustls::pki_types::ServerName<'static>> {
         self.server_name.as_ref()
+    }
+
+    /// The SNI host name a server session's client asked for.
+    pub fn requested_server_name(&self) -> Option<&str> {
+        self.requested_name.get().map(String::as_str)
     }
 
     pub fn is_client(&self) -> bool {

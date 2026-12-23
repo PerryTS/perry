@@ -1,0 +1,115 @@
+//! Where a client request goes, before its port is settled: a port that is
+//! named and one that is absent differ here, and no longer do in a URL string.
+
+use serde_json::Value;
+
+pub(crate) struct Target {
+    pub(crate) scheme: String,
+    pub(crate) host: String,
+    /// The port the request names. A URL that writes its scheme's own port
+    /// names none, as in `new URL()`; `options.port` names any but a falsy one.
+    pub(crate) port: Option<String>,
+    path: String,
+    /// Whether a URL or `options.protocol` chose the scheme.
+    pub(crate) names_protocol: bool,
+}
+
+impl Target {
+    /// The URL argument and the options bag, whose fields win, as in Node.
+    pub(crate) fn new(url: Option<&str>, options: &Value, module: &str) -> Self {
+        let url = url.and_then(|raw| url::Url::parse(raw).ok());
+        let text = |name: &str| options.get(name).and_then(Value::as_str);
+        let protocol = text("protocol").filter(|protocol| !protocol.is_empty());
+        let names_protocol = protocol.is_some() || url.is_some();
+        let scheme = protocol
+            .map(|protocol| protocol.trim_end_matches(':'))
+            .or(url.as_ref().map(url::Url::scheme))
+            .unwrap_or(module)
+            .to_string();
+        // `host` may carry "hostname:port"; the port is dropped.
+        let host = text("hostname")
+            .or_else(|| text("host"))
+            .map(|host| host.split(':').next().unwrap_or(host))
+            .or(url.as_ref().and_then(url::Url::host_str))
+            .unwrap_or("localhost")
+            .to_string();
+        let port = match options.get("port") {
+            Some(port) => named_port(port),
+            None => url
+                .as_ref()
+                .and_then(url::Url::port)
+                .map(|port| port.to_string()),
+        };
+        let path = text("path").map_or_else(
+            || {
+                url.as_ref().map_or("/", |url| {
+                    &url[url::Position::BeforePath..url::Position::AfterQuery]
+                })
+            },
+            |path| path,
+        );
+        Self {
+            path: path.to_string(),
+            scheme,
+            host,
+            port,
+            names_protocol,
+        }
+    }
+
+    pub(crate) fn url(&self, port: Option<&str>) -> String {
+        let Self {
+            scheme, host, path, ..
+        } = self;
+        match port {
+            Some(port) => format!("{scheme}://{host}:{port}{path}"),
+            None => format!("{scheme}://{host}{path}"),
+        }
+    }
+}
+
+fn named_port(port: &Value) -> Option<String> {
+    port.as_str()
+        .map(String::from)
+        .or_else(|| port.as_f64().map(|port| (port as u64).to_string()))
+        .filter(|text| !text.is_empty() && port.as_f64() != Some(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn port(url: Option<&str>, options: Value) -> Option<String> {
+        Target::new(url, &options, "http").port
+    }
+
+    #[test]
+    fn a_named_port_differs_from_an_absent_one() {
+        assert_eq!(port(None, json!({"port": 80})).as_deref(), Some("80"));
+        assert_eq!(port(None, json!({"port": "80"})).as_deref(), Some("80"));
+        for options in [json!({}), json!({"port": 0}), json!({"port": ""})] {
+            assert_eq!(port(None, options), None);
+        }
+        assert_eq!(port(Some("http://h:80/"), json!({})), None);
+        assert_eq!(
+            port(Some("https://h:80/"), json!({})).as_deref(),
+            Some("80")
+        );
+        let both = port(Some("http://h:7/"), json!({"port": 80}));
+        assert_eq!(both.as_deref(), Some("80"));
+    }
+
+    #[test]
+    fn options_win_over_the_url() {
+        let target = Target::new(
+            Some("http://h:7/a?b#c"),
+            &json!({"hostname": "other", "protocol": "https:"}),
+            "http",
+        );
+        assert_eq!(target.url(target.port.as_deref()), "https://other:7/a?b");
+        let target = Target::new(None, &json!({"port": 8080, "path": "/v1"}), "https");
+        assert_eq!(target.url(Some("8080")), "https://localhost:8080/v1");
+        assert!(!target.names_protocol);
+    }
+}

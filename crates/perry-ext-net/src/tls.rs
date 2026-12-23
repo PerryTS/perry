@@ -122,7 +122,11 @@ unsafe fn option_value(options: f64, secure_context: f64, name: &str) -> Option<
     }
 }
 
-unsafe fn parse_alpn(value: f64) -> Vec<Vec<u8>> {
+/// `ALPNProtocols`: an array of names, or the wire format in one buffer.
+///
+/// # Safety
+/// `value` is a live NaN-boxed JS value.
+pub unsafe fn parse_alpn(value: f64) -> Vec<Vec<u8>> {
     unsafe {
         if is_array(value) {
             let array = crate::unbox_pointer(value) as *const ArrayHeader;
@@ -459,6 +463,7 @@ pub(crate) struct HandshakeFacts {
     /// `socket.authorizationError` when `authorized` is false.
     pub(crate) authorization_error: &'static str,
     pub(crate) servername: String,
+    pub(crate) server: bool,
     /// The handshake resumed an earlier session, so no certificate was sent.
     pub(crate) resumed: bool,
     /// A client session's `checkServerIdentity` step; a server has none. It
@@ -500,7 +505,11 @@ impl HandshakeFacts {
                 .unwrap_or_default(),
             trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
             own_certificate: own_certificate(data),
-            servername: servername.to_string(),
+            servername: session
+                .requested_server_name()
+                .unwrap_or(servername)
+                .to_string(),
+            server: !session.is_client(),
             resumed: session.resumed(),
             check_identity: None,
         }

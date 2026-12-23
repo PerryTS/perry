@@ -109,6 +109,7 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
     crate::ensure_gc_scanner_registered();
     let options = crate::tls_client::TlsOptions {

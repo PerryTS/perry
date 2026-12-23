@@ -357,15 +357,6 @@ pub(super) unsafe fn install_events_registrations() {
 
 #[cfg(feature = "external-http-client-pump")]
 pub(super) unsafe fn install_http_client_registrations() {
-    {
-        unsafe extern "C" {
-            fn js_register_http_agent_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
-        }
-        unsafe extern "C" fn http_agent_probe(handle: i64) -> bool {
-            js_ext_http_agent_is_handle(handle) != 0
-        }
-        js_register_http_agent_handle_probe(http_agent_probe);
-    }
     SET_HTTP_AGENT.set(set_http_agent);
 }
 

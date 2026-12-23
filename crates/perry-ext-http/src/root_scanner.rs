@@ -51,6 +51,7 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
         visitor.visit_i64_slot(&mut req.end_callback);
         visit_value(visitor, full_mark, &mut req.abort_signal_bits, &mut named);
         visit_value(visitor, full_mark, &mut req.abort_listener_bits, &mut named);
+        visit_value(visitor, full_mark, &mut req.agent_bits, &mut named);
         visit_value(
             visitor,
             full_mark,
@@ -153,6 +154,7 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         req.request_create_connection = 0;
         req.abort_signal_bits = 0;
         req.abort_listener_bits = 0;
+        req.agent_bits = 0;
         req.connect_options_bits = 0;
         req.refused_identity_bits = 0;
         req.pending_write_callbacks.clear();

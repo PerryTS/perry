@@ -691,7 +691,16 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
         p::record_set(state.get(), "cipher", cipher.get());
     }
     p::record_set(state.get(), "protocol", events::string(facts.protocol));
-    p::record_set(state.get(), "servername", events::string(&facts.servername));
+    // Node reports `false` on a server socket whose client sent no SNI.
+    p::record_set(
+        state.get(),
+        "servername",
+        if facts.server && facts.servername.is_empty() {
+            f64::from_bits(JsValue::FALSE.bits())
+        } else {
+            events::string(&facts.servername)
+        },
+    );
     p::record_set(
         state.get(),
         "alpnProtocol",
@@ -722,6 +731,7 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     for (key, value) in [
         ("trustsDefaultRoots", facts.trusts_default_roots),
         ("chainAuthorized", facts.authorized),
+        ("sessionReused", facts.resumed),
     ] {
         p::record_set(
             state.get(),
