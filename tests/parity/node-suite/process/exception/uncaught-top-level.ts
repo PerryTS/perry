@@ -14,7 +14,7 @@ const roles = [
   "listener", "event loop goes on", "in a function", "value", "undefined", "once", "two listeners",
   "exit in the listener", "exit code", "exit code set by the listener", "listener throws",
   "no listener", "removed", "caught", "finally", "timer throws later", "rejection first",
-  "dead zone", "stack overflow",
+  "dead zone", "stack overflow", "computed name",
 ];
 
 if (role) process.on("exit", (code) => log("exit", code));
@@ -90,6 +90,12 @@ if (role === "stack overflow") {
   process.on("uncaughtException", (e: any) => log("listener", e.name));
   const forever = (n: number): number => forever(n + 1) + 1;
   forever(0);
+}
+if (role === "computed name") {
+  for (const name of ["uncaught", "warn"]) {
+    process.on((name === "warn" ? "warning" : `${name}Exception`) as any, (e: any) => log("listener", text(e)));
+  }
+  throw new Error("x");
 }
 const late = 1;
 
