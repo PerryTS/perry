@@ -36,7 +36,7 @@ crates/perry-codegen/tests/native_proof_regressions.rs	16097
 # Lowering report schema and its emitters; split emitters in a follow-up.
 crates/perry/src/commands/compile/lowering_report.rs	2321
 # CallInliner argument and return remapping share one walker; split the traversal in a follow-up.
-crates/perry-transform/src/inline/call_inliner.rs	2091
+crates/perry-transform/src/inline/call_inliner.rs	2075
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
 crates/perry-runtime/src/object/shapes.rs	5352
