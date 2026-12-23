@@ -468,26 +468,10 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "createPublicKey" => {
             f64::from_bits(JSValue::string_ptr(js_crypto_create_public_key_value(arg(0))).bits())
         }
-        "generatePrime" if args_len >= 3 => js_crypto_generate_prime_async(arg(0), arg(1), arg(2)),
-        "generatePrime"
-            if args_len == 2
-                && perry_runtime::closure::is_closure_ptr(
-                    perry_runtime::value::js_nanbox_get_pointer(arg(1)) as usize,
-                ) =>
-        {
-            js_crypto_generate_prime_async(arg(0), undefined, arg(1))
-        }
-        "generatePrime" | "generatePrimeSync" => js_crypto_generate_prime_sync(arg(0), arg(1)),
-        "checkPrime" if args_len >= 3 => js_crypto_check_prime_async(arg(0), arg(1), arg(2)),
-        "checkPrime"
-            if args_len == 2
-                && perry_runtime::closure::is_closure_ptr(
-                    perry_runtime::value::js_nanbox_get_pointer(arg(1)) as usize,
-                ) =>
-        {
-            js_crypto_check_prime_async(arg(0), undefined, arg(1))
-        }
-        "checkPrime" | "checkPrimeSync" => js_crypto_check_prime_sync(arg(0), arg(1)),
+        "generatePrime" => js_crypto_generate_prime_async(arg(0), arg(1), arg(2)),
+        "generatePrimeSync" => js_crypto_generate_prime_sync(arg(0), arg(1)),
+        "checkPrime" => js_crypto_check_prime_async(arg(0), arg(1), arg(2)),
+        "checkPrimeSync" => js_crypto_check_prime_sync(arg(0), arg(1)),
         // #11046: the inventory helpers are reached through this dispatcher
         // whenever the receiver is not a statically-known `node:crypto`
         // reference — `let crypto; crypto = require('node:crypto');
@@ -794,34 +778,6 @@ pub(super) fn nanboxed_to_usize(bits: f64) -> Option<usize> {
         return None;
     }
     Some(bits as usize)
-}
-
-pub(super) unsafe fn crypto_value_bytes(bits: f64) -> Vec<u8> {
-    bytes_from_value_bits(bits.to_bits()).unwrap_or_default()
-}
-
-pub(super) fn bytes_to_u128(bytes: &[u8]) -> Option<u128> {
-    if bytes.len() > 16 {
-        return None;
-    }
-    let mut n = 0u128;
-    for &b in bytes {
-        n = (n << 8) | b as u128;
-    }
-    Some(n)
-}
-
-pub(super) unsafe fn object_field_bool(obj_bits: u64, name: &[u8]) -> Option<bool> {
-    match object_field_value(obj_bits, name).bits() {
-        0x7FFC_0000_0000_0004 => Some(true),
-        0x7FFC_0000_0000_0003 => Some(false),
-        _ => None,
-    }
-}
-
-pub(super) unsafe fn object_field_u128(obj_bits: u64, name: &[u8]) -> Option<u128> {
-    let bits = object_field_bits(obj_bits, name)?;
-    bytes_to_u128(&crypto_value_bytes(f64::from_bits(bits)))
 }
 
 #[cfg(test)]
@@ -1160,6 +1116,28 @@ mod tests {
     fn js_str(s: &str) -> f64 {
         let ptr = perry_runtime::js_string_from_bytes(s.as_ptr(), s.len() as u32);
         f64::from_bits(perry_runtime::JSValue::string_ptr(ptr).bits())
+    }
+
+    #[test]
+    fn check_prime_with_a_callback_runs_on_the_pool() {
+        let _agent = OwnAgent::enter();
+        reset_record();
+        let method = b"checkPrime";
+        let args = [
+            boxed_ptr(unsafe { alloc_buffer_from_slice(&[7]) } as *const u8),
+            make_record_callback(),
+        ];
+        let submitted = perry_runtime::turnloop_pool::submitted_total();
+        unsafe {
+            js_crypto_native_dispatch(method.as_ptr(), method.len(), args.as_ptr(), args.len());
+        }
+        assert_eq!(
+            perry_runtime::turnloop_pool::submitted_total(),
+            submitted + 1
+        );
+        assert!(!CB_FIRED.with(|f| f.get()));
+        pump_event_loop_until_fired();
+        assert!(CB_FIRED.with(|f| f.get()) && CB_ERR_NULLISH.with(|f| f.get()));
     }
 
     #[test]

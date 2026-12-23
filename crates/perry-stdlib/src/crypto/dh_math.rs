@@ -14,11 +14,10 @@ fn residue(generator: &[u8]) -> (u32, u32) {
 }
 
 #[cfg(not(target_os = "wasi"))]
-pub(super) use openssl_backend::{is_prime, mod_exp, safe_prime};
+pub(super) use openssl_backend::{generate_prime, is_prime, mod_exp};
 
 #[cfg(not(target_os = "wasi"))]
 mod openssl_backend {
-    use super::residue;
     use openssl_sys as ffi;
     use std::ffi::c_int;
 
@@ -44,10 +43,6 @@ mod openssl_backend {
             let read = unsafe { ffi::BN_bin2bn(bytes.as_ptr(), bytes.len() as c_int, number.0) };
             assert!(!read.is_null(), "out of memory");
             number
-        }
-
-        fn from_word(word: u32) -> Self {
-            Self::from_bytes(&word.to_be_bytes())
         }
 
         /// Big-endian, padded to `len` bytes.
@@ -80,21 +75,24 @@ mod openssl_backend {
         }
     }
 
-    /// A fresh safe prime of exactly `bits` bits.
-    pub(in crate::crypto) fn safe_prime(bits: usize, generator: &[u8]) -> Option<Vec<u8>> {
-        let (add, rem) = residue(generator);
-        let (prime, add, rem) = (
-            Number::new(),
-            Number::from_word(add),
-            Number::from_word(rem),
-        );
+    /// A fresh prime of `bits` bits that is `rem` modulo `add`, at the width of
+    /// `bits`. As in Node, the search has no end when no prime fits.
+    pub(in crate::crypto) fn generate_prime(
+        bits: usize,
+        safe: bool,
+        add: Option<&[u8]>,
+        rem: Option<&[u8]>,
+    ) -> Option<Vec<u8>> {
+        let prime = Number::new();
+        let [add, rem] = [add, rem].map(|number| number.map(Number::from_bytes));
+        let raw = |number: &Option<Number>| number.as_ref().map_or(std::ptr::null(), |n| n.0 as _);
         let done = unsafe {
             ffi::BN_generate_prime_ex(
                 prime.0,
                 bits as c_int,
-                1,
-                add.0,
-                rem.0,
+                safe as c_int,
+                raw(&add),
+                raw(&rem),
                 std::ptr::null_mut(),
             )
         };
@@ -135,12 +133,15 @@ mod openssl_backend {
     }
 }
 
-#[cfg(target_os = "wasi")]
+/// A fresh safe prime of exactly `bits` bits.
 pub(super) fn safe_prime(bits: usize, generator: &[u8]) -> Option<Vec<u8>> {
     let (add, rem) = residue(generator);
-    super::prime::generate_prime_biguint(bits, true, Some(add.into()), Some(rem.into()))
-        .map(|prime| prime.to_bytes_be())
+    let (add, rem) = (add.to_be_bytes(), rem.to_be_bytes());
+    generate_prime(bits, true, Some(&add), Some(&rem))
 }
+
+#[cfg(target_os = "wasi")]
+pub(super) use super::prime::generate_prime;
 
 #[cfg(target_os = "wasi")]
 pub(super) fn is_prime(number: &[u8]) -> bool {
