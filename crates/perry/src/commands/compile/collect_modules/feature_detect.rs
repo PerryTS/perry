@@ -546,8 +546,8 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.uses_json_engine = true;
     }
 
-    // Web Streams constructors and FileHandle.readableWebStream call the
-    // stdlib factories. Select them when an API is named, including extracted
+    // Web Streams constructors, FileHandle.readableWebStream and the streams of
+    // openAsBlob's and getAssetAsBlob's blobs call the stdlib factories. Select them when an API is named, including extracted
     // methods and uses in class/function bodies, rather than for every
     // fs/promises import. The FileHandle reaches the factory through its slot.
     if globals_are_perrys
@@ -557,6 +557,8 @@ fn detect_optional_feature_usage_with_capabilities(
             "TextEncoderStream",
             "TextDecoderStream",
             "readableWebStream",
+            "openAsBlob",
+            "getAssetAsBlob",
         ]
         .iter()
         .any(|name| hir_debug.contains(name))
