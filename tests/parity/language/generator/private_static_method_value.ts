@@ -53,5 +53,16 @@ async function main(): Promise<void> {
   const A = make("a"), B = make("b");
   console.log(A.value() === A.value(), A.value() === B.value(), A.value().prototype === B.value().prototype, kind(B.value()));
   console.log(A.run(), B.run(), [...A.value().call(A)], [...B.value().call(B)]);
+  // An extracted function keeps the private names of its own evaluation.
+  const brand = () => class {
+    #x = 1;
+    static #has(o: object) { return #x in o; }
+    static value() { return this.#has; }
+  };
+  const C1 = brand(), C2 = brand();
+  for (const D of [C1, C2]) {
+    const has = D.value();
+    console.log(has(new C1()), has.call(undefined, new C2()), has.call(C1, new C2()));
+  }
 }
 main();
