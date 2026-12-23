@@ -94,6 +94,11 @@ fn an_instance_state_lives_exactly_as_long_as_its_object() {
     let kept_object = crate::object::js_object_alloc(0, 0);
     v8_class_instance_own(true, kept, kept_object as usize);
     let kept_root = scope.root_raw_mut_ptr(kept_object);
+    let reading = v8_class_deserializer_new(vec![b'T', b'F']);
+    let reading_object = crate::object::js_object_alloc(0, 0);
+    v8_class_instance_own(false, reading, reading_object as usize);
+    let reading_root = scope.root_raw_mut_ptr(reading_object);
+    assert!(v8_class_deserializer_read_value(reading).is_some());
     let dropped = v8_class_serializer_new();
     v8_class_instance_own(true, dropped, crate::object::js_object_alloc(0, 0) as usize);
     let read = v8_class_deserializer_new(vec![b'T', b'F']);
@@ -109,6 +114,11 @@ fn an_instance_state_lives_exactly_as_long_as_its_object() {
         kept_object,
         "fixture must actually move"
     );
+    assert_ne!(
+        reading_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
+        reading_object,
+        "fixture must actually move"
+    );
     // The dead ids name nothing: no bytes, and the read is the `undefined` of
     // a receiver that is no instance instead of the `F` still in the buffer.
     assert!(v8_class_serializer_release(dropped).is_empty());
@@ -118,5 +128,7 @@ fn an_instance_state_lives_exactly_as_long_as_its_object() {
     // The kept state follows its object, and an id is never given out twice.
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     assert_eq!(v8_class_serializer_release(kept), [1]);
+    let rest = v8_class_deserializer_read_value(reading).expect("the second value");
+    assert_eq!(rest.to_bits(), crate::value::TAG_FALSE);
     assert!(v8_class_serializer_new() > dropped);
 }
