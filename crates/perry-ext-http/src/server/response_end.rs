@@ -57,6 +57,7 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
             match finalize_buffered_end(response_root.get(), real_chunk, callback) {
                 Some(EndOutcome::Deferred) => return,
                 Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+                None if end_again(response_root.get(), callback) => return,
                 None => (false, Vec::new(), Vec::new()),
             };
         let write_cbs = super::response::take_write_callbacks(response_root.get());
@@ -140,6 +141,7 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
             match finalize_buffered_end(response_root.get(), chunk, callback_root.get()) {
                 Some(EndOutcome::Deferred) => return,
                 Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+                None if end_again(response_root.get(), callback_root.get()) => return,
                 None => (false, Vec::new(), Vec::new()),
             };
         let write_cbs = super::response::take_write_callbacks(response_root.get());
@@ -501,6 +503,22 @@ impl<'a> EndTail<'a> {
     fn current(rooted: &[perry_ffi::TransientRootedAddr]) -> Vec<i64> {
         rooted.iter().map(|cb| cb.get()).collect()
     }
+}
+
+/// `end(callback)` of an HTTP/2 response that already ended; whether `handle`
+/// is one. Node runs `callback` on the next tick, which comes after the first
+/// `end()`'s own only when that had nothing to send.
+fn end_again(handle: i64, callback: i64) -> bool {
+    let response = perry_ffi::get_handle_mut::<ServerResponse>(handle);
+    let Some(sr) = response.filter(|sr| sr.http2_compat) else {
+        return false;
+    };
+    match &mut sr.held_end {
+        _ if callback == 0 => {}
+        Some(end_cbs) if !sr.held_data => end_cbs.push(callback),
+        _ => unsafe { js_queue_next_tick(callback) },
+    }
+    true
 }
 
 /// Until [`run_held_tail`], ending `handle` leaves its tail for that call.
