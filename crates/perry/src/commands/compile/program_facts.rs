@@ -1573,6 +1573,11 @@ fn elision_for(
         {
             out.undef_number_inputs.insert(*id);
         }
+        if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM | prim::UNDEF {
+            if let Some(range) = b.int_range {
+                out.undef_integer_ranges.insert(*id, range);
+            }
+        }
         // The negative control `numinput` claims a Number binding for
         // anything that may hold a Number.
         if b.prims & prim::NUM != 0
