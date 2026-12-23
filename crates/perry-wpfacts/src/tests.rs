@@ -2020,6 +2020,7 @@ mod an4;
 mod an6;
 mod an8;
 mod animoom5;
+mod any_key_builtin_method;
 mod arguments_iterator;
 mod arr_absent;
 mod atomics_wait_decl;
