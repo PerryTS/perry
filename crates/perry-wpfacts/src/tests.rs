@@ -2059,6 +2059,7 @@ mod global_self_store;
 mod globget;
 mod groups_arg;
 mod default_import_namespace;
+mod match_indices;
 mod new_target_adder;
 mod gs1;
 mod gs2;

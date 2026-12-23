@@ -2653,6 +2653,9 @@ pub struct Model {
     /// Rule M8: each regex literal template whose `source` is its pattern
     /// text (`regex_tail::source_is_pattern`).
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
+    /// Each regex literal template without the `d` flag: its `exec` records
+    /// have no `indices` (`Model::regexp_may_have_indices`).
+    pub(crate) regexp_no_indices: crate::pts::FxHashSet<TmplId>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
@@ -2878,6 +2881,8 @@ pub struct Model {
     /// callback is given a groups object, and every `exec` record of a
     /// literal without group names has one (rule GROUPS-ARG off).
     pub groups_arg_sabotage: bool,
+    /// Sabotage `nomatchindices`: an `exec` record has no `indices`.
+    pub(crate) match_indices_sabotage: bool,
     /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
     /// another new target calls no `set` / `add`.
     pub(crate) new_target_adder_sabotage: bool,

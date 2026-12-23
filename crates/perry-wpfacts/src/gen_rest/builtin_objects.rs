@@ -1111,6 +1111,9 @@ impl<'a> Gen<'a> {
                     if let Some(mk) = crate::builtins::regex_tail::global_class(pattern, flags) {
                         self.m.regexp_class_of.insert(tm, mk);
                     }
+                    if !flags.contains('d') {
+                        self.m.regexp_no_indices.insert(tm);
+                    }
                 }
                 if let (&TokKind::Obj(tm, _), Some(tail)) = (
                     &self.m.toks[t as usize],
