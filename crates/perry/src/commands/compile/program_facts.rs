@@ -1511,7 +1511,7 @@ fn elision_for(
         if b.await_site {
             let sabotage = pf.sabotage.as_deref() == Some("awaitsite");
             if sabotage || !b.top {
-                let claim = if sabotage {
+                let mut claim = if sabotage {
                     perry_codegen::FactsResume::default()
                 } else {
                     perry_codegen::FactsResume {
@@ -1522,6 +1522,10 @@ fn elision_for(
                         zero_tol: b.zero_tol,
                     }
                 };
+                if pf.sabotage.as_deref() == Some("awaitsite-class") {
+                    // Classes 1 and 2 of a program, exchanged.
+                    claim.classes.iter_mut().for_each(|c| *c ^= 3);
+                }
                 out.resume_inputs.insert(*id, claim);
             }
         }
