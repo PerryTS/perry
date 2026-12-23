@@ -1067,6 +1067,7 @@ pub extern "C" fn js_fs_read_callback(
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     crate::fs::validate::validate_fd(fd_value);
+    crate::fs::validate_read_buffer(buffer_value);
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "read") {
         defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
@@ -1104,6 +1105,7 @@ pub extern "C" fn js_fs_read_callback_options(
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     crate::fs::validate::validate_fd(fd_value);
+    crate::fs::validate_read_buffer(buffer_value);
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "read") {
         defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
@@ -1140,13 +1142,12 @@ pub extern "C" fn js_fs_read_callback_options(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback: f64) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let is_buffer = |v: f64| crate::buffer::js_buffer_is_buffer(v.to_bits() as i64) != 0;
-    let (buffer, options) = if is_buffer(second) {
+    let (buffer, options) = if crate::fs::is_view(second) {
         (second, undefined)
     } else {
         let from_options = unsafe { crate::fs::dirent::options_field_value(second, b"buffer") }
             .map(|v| f64::from_bits(v.bits()))
-            .filter(|v| is_buffer(*v));
+            .filter(|v| !is_undefined_value(*v));
         let buffer = from_options.unwrap_or_else(|| {
             let fresh = crate::buffer::js_buffer_alloc(16384, 0);
             f64::from_bits(crate::value::JSValue::pointer(fresh as *const u8).bits())
@@ -1163,6 +1164,7 @@ pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback:
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     crate::fs::validate::validate_fd(fd_value);
+    crate::fs::validate_write_data(data_value);
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
         defer_fs_callback(cb, &[err_val, 0.0, data_value]);
@@ -1197,6 +1199,7 @@ pub extern "C" fn js_fs_write_buffer_callback_options(
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     crate::fs::validate::validate_fd(fd_value);
+    crate::fs::validate_write_data(buffer_value);
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
         defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
@@ -1258,6 +1261,7 @@ pub extern "C" fn js_fs_write_buffer_callback(
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     crate::fs::validate::validate_fd(fd_value);
+    crate::fs::validate_write_data(buffer_value);
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
         defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
