@@ -668,6 +668,7 @@ shrink less, proportionally.
 | `--enable-wasm-runtime` | Force-link the wasmi WebAssembly host runtime (auto-detected when `WebAssembly.*` is referenced; needed only when loading via dlopen / FFI without a static reference) |
 | `--type-check` | Enable type checking via tsgo IPC |
 | `--strict-eval` | Legacy compatibility option; current dynamic-code lowering does not enforce a general rejection gate. See [dynamic code limits](../language/limitations.md#dynamic-code-and-module-loading). |
+| `--allow-computed-builtin-writes` | Let a store under a run-time key (`obj[key] = f`) replace a built-in that the program calls directly, such as `Buffer.from` or `setTimeout`, instead of throwing a `TypeError`. Also `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`. See [replacing built-in functions](../language/limitations.md#replacing-built-in-functions). |
 | `--strict-dynamic-import` | Reject unresolved asynchronous import specifiers during module collection. Supported resolvable forms and synchronous `require()` are unaffected. `PERRY_ALLOW_EVAL=1` disables this check. |
 | `--strict-unimplemented` | Fail at compile time when a recognized but unimplemented Node/stdlib API is referenced instead of emitting a deferred runtime error. |
 | `--emit-attest` | Emit `<binary>.attest.json`; see [Binary attestation](emit-attest.md). |
