@@ -47,5 +47,9 @@ function destroyAll() {
 server.on("close", () => console.log("close", socketCloses));
 server.listen(0, "127.0.0.1", () => {
   const port = (server.address() as any).port;
-  for (let i = 0; i < total; i++) net.connect(port, "127.0.0.1");
+  // One at a time: macOS refuses connections past a backlog of 128.
+  const connect = (left: number) => {
+    if (left > 0) net.connect(port, "127.0.0.1", () => connect(left - 1));
+  };
+  connect(total);
 });
