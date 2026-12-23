@@ -1,0 +1,8 @@
+- **`https` and `http2` servers check client certificates.** `requestCert`,
+  `rejectUnauthorized` and `ca` were ignored by `https.createServer` and
+  `http2.createSecureServer`, and `request.socket.authorized` was always `true`
+  on `https`. Both now ask for the certificate, refuse with `'tlsClientError'`
+  the clients that Node refuses, and report `authorized` and
+  `authorizationError`. `minVersion`, `maxVersion`, `setSecureContext` and
+  `addContext` work on both; `crl` and `SNICallback` throw with `requestCert`.
+  A failed handshake no longer ends the process of an `http2` server.
