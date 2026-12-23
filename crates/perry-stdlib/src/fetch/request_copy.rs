@@ -87,7 +87,7 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
 
     // Read each init member once. An absent (or undefined) member inherits;
     // an explicit headers value replaces the whole header list.
-    let body_root = scope.root_nanbox_f64(field(b"body"));
+    let body_root = scope.root_nanbox_f64(js_response_body_convert(field(b"body")));
     if let Some(value) = string_field(b"cache") {
         request.cache = value;
     }
@@ -196,50 +196,33 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
     }
     if has_override_body {
         body_error = false;
-        let form_data = body_metadata::serialize_form_data(handle_id(body_root.get_nanbox_f64()));
-        let content_type = if let Some((bytes, content_type)) = form_data {
-            request.body = Some(bytes);
-            Some(content_type)
-        } else {
-            let outer_content_type = take_pending_fetch_body_content_type();
-            let ptr = js_response_body_init_ptr(body_root.get_nanbox_f64()) as *const StringHeader;
-            let pending_bytes = take_pending_fetch_body_bytes();
-            let stream = take_pending_fetch_body_stream();
-            if stream.is_some() {
-                if request.keepalive {
-                    throw_fetch_type_error("keepalive");
-                }
-                if duplex.is_none() {
-                    throw_fetch_type_error(
-                        "RequestInit: duplex option is required when sending a body.",
-                    );
-                }
-                if !matches!(request.mode.as_str(), "same-origin" | "cors") {
-                    throw_fetch_type_error("Streaming requests require same-origin or cors mode");
-                }
+        // The body's bytes are copied before a drain, whose pull may allocate.
+        let ptr = js_response_body_init_ptr(body_root.get_nanbox_f64()) as *const StringHeader;
+        let bytes = dispatch::body_bytes_from_header(ptr).or_else(take_pending_fetch_body_bytes);
+        let content_type = take_pending_fetch_body_content_type();
+        let stream = take_pending_fetch_body_stream();
+        if stream.is_some() {
+            if request.keepalive {
+                throw_fetch_type_error("keepalive");
             }
-            let content_type = take_pending_fetch_body_content_type().map(str::to_owned);
-            set_pending_fetch_body_content_type(outer_content_type);
-            // Non-body handles (e.g. Headers) are synthetic addresses, not
-            // StringHeaders. Match the URL constructor's guarded fallback.
-            // Copy real bytes before draining: a stream pull may allocate.
-            let bytes = if perry_runtime::value::addr_class::is_handle_band(ptr as usize) {
-                None
-            } else {
-                dispatch::body_bytes_from_header(ptr)
+            if duplex.is_none() {
+                throw_fetch_type_error(
+                    "RequestInit: duplex option is required when sending a body.",
+                );
             }
-            .or(pending_bytes);
-            request.body = match stream.map(drain_body_stream) {
-                Some((drained, error)) => {
-                    if let Some(error) = error {
-                        body_error = true;
-                        body_error_root.set_nanbox_f64(error);
-                    }
-                    Some(drained)
+            if !matches!(request.mode.as_str(), "same-origin" | "cors") {
+                throw_fetch_type_error("Streaming requests require same-origin or cors mode");
+            }
+        }
+        request.body = match stream.map(drain_body_stream) {
+            Some((drained, error)) => {
+                if let Some(error) = error {
+                    body_error = true;
+                    body_error_root.set_nanbox_f64(error);
                 }
-                None => bytes,
-            };
-            content_type
+                Some(drained)
+            }
+            None => bytes,
         };
         if let Some(content_type) = content_type {
             if !request.headers.has("content-type") {

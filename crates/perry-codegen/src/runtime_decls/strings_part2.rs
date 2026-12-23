@@ -1179,11 +1179,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // to its native Fetch registry handle; bare handles pass through.
     module.declare_function("js_fetch_unwrap_handle", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fetch_is_userland_object", crate::types::I32, &[DOUBLE]);
-    // Response BodyInit metadata is reset before argument evaluation so a
-    // throwing init expression cannot leak it into a later construction.
-    module.declare_function("js_response_body_init_reset", DOUBLE, &[]);
-    // js_response_body_init_ptr(body_value_f64) -> string_ptr (i64): drains a
-    // ReadableStream body to bytes, else falls back to string coercion.
+    // js_response_body_convert(body) -> the body, or its string when it is an
+    // object of no body kind.
+    module.declare_function("js_response_body_convert", DOUBLE, &[DOUBLE]);
+    // js_response_body_init_ptr(body) -> string_ptr (i64), 0 for a body that
+    // travels out of band.
     module.declare_function("js_response_body_init_ptr", I64, &[DOUBLE]);
     // new Headers() -> f64
     module.declare_function("js_headers_new", DOUBLE, &[]);

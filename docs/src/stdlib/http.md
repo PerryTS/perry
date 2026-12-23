@@ -381,6 +381,12 @@ Own properties, including an own `constructor` set to `undefined`, take
 precedence over the prototype. Replacing a global constructor does not
 change the constructor inherited by existing instances.
 
+The body of a `Response`, a `Request` or a `fetch()` call sets its
+`Content-Type`, unless the init names one: a `FormData` gives
+`multipart/form-data` with its boundary, a `Blob` or `File` its `type`, a
+`URLSearchParams` `application/x-www-form-urlencoded;charset=UTF-8`, and a
+string `text/plain;charset=UTF-8`. Bytes and streams give none.
+
 Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
 chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`
 to `new Response(stream)` and await the response’s `arrayBuffer()`.

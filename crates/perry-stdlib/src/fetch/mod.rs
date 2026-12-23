@@ -424,10 +424,8 @@ thread_local! {
     // in `take_pending_fetch_body_stream`, whose callers must not hold
     // unrooted heap pointers across the call. Visited by the fetch GC scanner.
     static PENDING_FETCH_BODY_ITERABLE: Cell<u64> = const { Cell::new(0) };
-    // Codegen coerces BodyInit to a StringHeader before js_response_new, so
-    // preserve whether the original value was a string long enough for the
-    // Response constructor to install Fetch's default Content-Type.
-    static PENDING_FETCH_BODY_CONTENT_TYPE: Cell<Option<&'static str>> =
+    // The Content-Type a BodyInit gives its Request or Response.
+    static PENDING_FETCH_BODY_CONTENT_TYPE: Cell<Option<BodyContentType>> =
         const { Cell::new(None) };
     // A binary BodyInit (Buffer / typed array / ArrayBuffer / Blob /
     // IncomingMessage) copied to its raw bytes. Carried here, like a stream
@@ -438,9 +436,11 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+pub(super) type BodyContentType = std::borrow::Cow<'static, str>;
+
 pub(super) const BODY_CONTENT_TYPE_TEXT_PLAIN: &str = "text/plain;charset=UTF-8";
 
-pub(super) fn set_pending_fetch_body_content_type(content_type: Option<&'static str>) {
+pub(super) fn set_pending_fetch_body_content_type(content_type: Option<BodyContentType>) {
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.set(content_type));
 }
 
@@ -512,7 +512,7 @@ fn visit_pending_fetch_body_iterable<V: gc::FetchRootVisitor>(visitor: &mut V) {
     });
 }
 
-fn take_pending_fetch_body_content_type() -> Option<&'static str> {
+fn take_pending_fetch_body_content_type() -> Option<BodyContentType> {
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.replace(None))
 }
 

@@ -3700,7 +3700,7 @@ js_register_foreach_render_handler	void	ptr
 js_register_foreign_promise_adapter	void	ptr
 js_register_function_metadata	void	ptr,i32s
 js_register_function_prototype_method	i32u	f64,ptr,usize,f64
-js_register_global_fetch_body_init_ptr	void	ptr
+js_register_global_fetch_body_init_ptr	void	ptr,ptr
 js_register_global_fetch_constructors	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
 js_register_global_fetch_notify_abort	void	ptr
 js_register_global_fetch_with_options	void	ptr
@@ -3798,8 +3798,8 @@ js_require_resolve_node_modules	f64	f64,f64
 js_response_array_buffer	ptr	f64
 js_response_blob	ptr	f64
 js_response_body	f64	f64
+js_response_body_convert	f64	f64
 js_response_body_init_ptr	i64	f64
-js_response_body_init_reset	f64	
 js_response_body_used	f64	f64
 js_response_bytes	ptr	f64
 js_response_clone	f64	f64

@@ -284,7 +284,10 @@ pub(super) unsafe fn install_fetch_registrations() {
             ) -> f64,
             response_static_error: extern "C" fn() -> f64,
         );
-        fn js_register_global_fetch_body_init_ptr(f: extern "C" fn(f64) -> i64);
+        fn js_register_global_fetch_body_init_ptr(
+            init_ptr: extern "C" fn(f64) -> i64,
+            convert: extern "C" fn(f64) -> f64,
+        );
         fn js_register_object_url_fns(
             create: unsafe extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
             resolve: unsafe extern "C" fn(f64) -> f64,
@@ -314,7 +317,10 @@ pub(super) unsafe fn install_fetch_registrations() {
         crate::fetch::js_response_static_redirect,
         crate::fetch::js_response_static_error,
     );
-    js_register_global_fetch_body_init_ptr(crate::fetch::js_response_body_init_ptr);
+    js_register_global_fetch_body_init_ptr(
+        crate::fetch::js_response_body_init_ptr,
+        crate::fetch::js_response_body_convert,
+    );
     js_register_object_url_fns(
         crate::fetch_blob::js_url_create_object_url,
         crate::fetch_blob::js_buffer_resolve_object_url,
