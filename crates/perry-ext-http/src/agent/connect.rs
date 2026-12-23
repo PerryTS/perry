@@ -14,8 +14,8 @@ use crate::{
 };
 use perry_ext_net::native_transport as net;
 use perry_ffi::{
-    call_value, js_function_info, runtime_call, runtime_get, runtime_set, throw_program_value,
-    JsThis, TransientRootScope, FN_BUILTIN,
+    call_value, js_function_info, runtime_call, runtime_get, runtime_get_for, runtime_set,
+    throw_program_value, JsThis, TransientRootScope, FN_BUILTIN,
 };
 
 /// Who opens a request's connection, and how far that got.
@@ -36,7 +36,8 @@ unsafe extern "C" {
     fn js_value_is_closure(value_bits: i64) -> i32;
     fn js_value_typeof_tag(value: f64) -> u32;
     fn js_object_get_prototype_of(value: f64) -> f64;
-    fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64;
+    fn js_handle_has_own_property(value: f64, name: *const u8, len: usize) -> i32;
+    fn js_object_has_own(object: f64, key: f64) -> f64;
 }
 
 unsafe extern "C-unwind" {
@@ -131,12 +132,28 @@ pub(super) fn is_function(value: f64) -> bool {
     unsafe { js_value_typeof_tag(value) == FUNCTION }
 }
 
+/// `value[name]`. An Agent without that property of its own answers from its
+/// record or its prototype, as the general read does.
+pub(crate) unsafe fn get(value: f64, name: &'static [u8]) -> f64 {
+    let handle = socket_address(value);
+    unsafe {
+        if JsValue::from_bits(value.to_bits()).is_handle()
+            && get_handle::<AgentHandle>(handle).is_some()
+            && js_handle_has_own_property(value, name.as_ptr(), name.len()) == 0
+        {
+            js_ext_http_agent_dispatch_property(handle, name.as_ptr(), name.len())
+        } else {
+            runtime_get(value, name)
+        }
+    }
+}
+
 /// `this[name](...args)` on an Agent, as Node's Agent calls its own methods.
 pub(crate) unsafe fn call_method(agent: f64, name: &'static str, args: &[f64]) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
-    let method = unsafe { runtime_get(agent.get(), name.as_bytes()) };
+    let method = unsafe { get(agent.get(), name.as_bytes()) };
     if !is_function(method) {
         let callee = format!("this.{name}");
         unsafe {
@@ -147,11 +164,20 @@ pub(crate) unsafe fn call_method(agent: f64, name: &'static str, args: &[f64]) -
     unsafe { call_value(method, JsThis::from_f64(agent.get()), &args) }
 }
 
+/// The native code behind a function value.
+fn code_of(value: f64) -> Option<*const u8> {
+    (unsafe { js_value_is_closure(value.to_bits() as i64) } != 0)
+        .then(|| unsafe { (*(*(socket_address(value) as *const RawClosureHeader)).info).code })
+}
+
+fn is_code(value: f64, code: *const u8) -> bool {
+    code_of(value) == Some(code)
+}
+
 fn is_built_in(value: f64) -> bool {
-    if unsafe { js_value_is_closure(value.to_bits() as i64) } == 0 {
+    let Some(code) = code_of(value) else {
         return false;
-    }
-    let code = unsafe { (*(*(socket_address(value) as *const RawClosureHeader)).info).code };
+    };
     [
         proto_add_request as *const u8,
         proto_create_socket as *const u8,
@@ -179,7 +205,7 @@ fn set_connection(request: Handle, connection: Connection) {
 pub(crate) unsafe fn check_agent(agent: f64) {
     let value = JsValue::from_bits(agent.to_bits());
     let none = value.is_undefined() || value.is_null() || agent.to_bits() == JsValue::FALSE.bits();
-    if !none && !is_function(unsafe { runtime_get(agent, b"addRequest") }) {
+    if !none && !is_function(unsafe { get(agent, b"addRequest") }) {
         perry_ffi::throw_with_code(
             "The \"options.agent\" property must be one of Agent-like Object, undefined, or false.",
             "ERR_INVALID_ARG_TYPE",
@@ -204,19 +230,19 @@ unsafe fn names(options: f64, keys: &[&'static [u8]]) -> bool {
 unsafe fn dials(agent: &Rooted, options: &Rooted, secure: bool) -> bool {
     let scope = TransientRootScope::enter();
     unsafe {
-        let own = scope.root_nanbox(runtime_get(agent.get(), b"options"));
+        let own = scope.root_nanbox(get(agent.get(), b"options"));
         !names(own.get(), &AGENT_DIAL)
             && !(secure && names(options.get(), &TLS_DIAL))
             && HOOKS
                 .iter()
-                .all(|name| is_built_in(runtime_get(agent.get(), name.as_bytes())))
+                .all(|name| is_built_in(get(agent.get(), name.as_bytes())))
     }
 }
 
 /// `agent.options.timeout`, throwing Node's TypeError without options.
 unsafe fn options_timeout(agent: &Rooted) -> f64 {
     unsafe {
-        let options = runtime_get(agent.get(), b"options");
+        let options = get(agent.get(), b"options");
         if crate::is_nullish(options) {
             let null = JsValue::from_bits(options.to_bits()).is_null();
             js_throw_type_error_property_access(u32::from(null), b"timeout".as_ptr(), 7);
@@ -233,7 +259,7 @@ pub(crate) unsafe fn timeout(agent: f64) -> Option<u64> {
     }
     let scope = TransientRootScope::enter();
     let timeout = unsafe {
-        let options = scope.root_nanbox(runtime_get(agent, b"options"));
+        let options = scope.root_nanbox(get(agent, b"options"));
         if !JsValue::from_bits(options.get().to_bits()).is_pointer() {
             return None;
         }
@@ -250,7 +276,7 @@ pub(crate) fn keeps_alive(agent: f64) -> bool {
     let keeps = unsafe {
         call_catching(|| {
             bool_f64(
-                truthy(runtime_get(agent.get(), b"keepAlive"))
+                truthy(get(agent.get(), b"keepAlive"))
                     || pool::setting(&agent, b"maxSockets").is_finite(),
             )
         })
@@ -267,8 +293,7 @@ pub(super) unsafe fn inherited(handle: Handle, name: &str) -> f64 {
         if !value.is_pointer() && !value.is_handle() {
             return undefined();
         }
-        let key = string_value(name);
-        js_reflect_get(proto.get(), key, handle_value(handle))
+        runtime_get_for(proto.get(), name.as_bytes(), handle_value(handle))
     }
 }
 
@@ -297,7 +322,7 @@ unsafe fn merged(agent: f64, request: Handle, options: f64) -> f64 {
     let record = scope.root_nanbox(null_record());
     unsafe {
         js_object_assign_one(record.get(), options.get());
-        let own = scope.root_nanbox(runtime_get(agent.get(), b"options"));
+        let own = scope.root_nanbox(get(agent.get(), b"options"));
         js_object_assign_one(record.get(), own.get());
         let path = scope.root_nanbox(runtime_get(record.get(), b"socketPath"));
         if truthy(path.get()) {
@@ -320,19 +345,43 @@ unsafe fn merged(agent: f64, request: Handle, options: f64) -> f64 {
     record.get()
 }
 
+/// What `getName` of `http.Agent` reads.
+const NAMED_BY: [&str; 5] = ["host", "port", "localAddress", "family", "socketPath"];
+
+/// Whether `request` can queue or find an idle socket without the merged
+/// options: `getName` is the built-in one and reads nothing that the Agent's
+/// options set, and no `createSocket` of the program will see them.
+unsafe fn names_alone(agent: &Rooted, request: Handle) -> bool {
+    let scope = TransientRootScope::enter();
+    unsafe {
+        if is_secure(request)
+            || !is_code(get(agent.get(), b"getName"), proto_get_name as _)
+            || !is_code(get(agent.get(), b"createSocket"), proto_create_socket as _)
+        {
+            return false;
+        }
+        let own = scope.root_nanbox(get(agent.get(), b"options"));
+        JsValue::from_bits(own.get().to_bits()).is_pointer()
+            && NAMED_BY.iter().all(|name| {
+                let name = scope.root_nanbox(string_value(name));
+                !truthy(js_object_has_own(own.get(), name.get()))
+            })
+    }
+}
+
 /// The options an Agent's methods get: a copy of the program's, with the host
 /// and port the request goes to and what its URL says.
-unsafe fn request_options(request: Handle, agent: f64, options: f64, from_url: bool) -> f64 {
+unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from_url: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let options = scope.root_nanbox(options);
     let record = scope.root_nanbox(empty_object_f64());
-    let url =
-        get_handle::<ClientRequestHandle>(request).and_then(|req| url::Url::parse(&req.url).ok());
     unsafe {
         if JsValue::from_bits(options.get().to_bits()).is_pointer() {
             js_object_assign_one(record.get(), options.get());
-            js_object_delete_dynamic_value(record.get(), string_value("signal"));
+            if truthy(runtime_get(record.get(), b"signal")) {
+                js_object_delete_dynamic_value(record.get(), string_value("signal"));
+            }
         }
         let Some(url) = url else {
             return record.get();
@@ -341,7 +390,7 @@ unsafe fn request_options(request: Handle, agent: f64, options: f64, from_url: b
             let text = scope.root_nanbox(string_value(text));
             runtime_set(record.get(), name, text.get());
         };
-        let host = client_turnloop::dial_host(&url).unwrap_or_default();
+        let host = client_turnloop::dial_host(url).unwrap_or_default();
         if from_url {
             set(b"hostname", &host);
             set(
@@ -362,12 +411,18 @@ unsafe fn request_options(request: Handle, agent: f64, options: f64, from_url: b
 /// Ask the Agent, or the request's own `createConnection`, for the request's
 /// connection, from its constructor. What an Agent throws is what `http.request` throws; a throwing
 /// `options.createConnection` fails the request instead, as in Node.
-pub(crate) unsafe fn begin(request: Handle, agent: f64, options: f64, from_url: bool) {
+pub(crate) unsafe fn begin(
+    request: Handle,
+    url: Option<&url::Url>,
+    agent: f64,
+    options: f64,
+    from_url: bool,
+) {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let _request = scope.root_nanbox(request_value(request));
     unsafe {
-        let options = scope.root_nanbox(request_options(request, agent.get(), options, from_url));
+        let options = scope.root_nanbox(request_options(url, agent.get(), options, from_url));
         if crate::is_nullish(agent.get()) {
             let callback =
                 scope.root_nanbox(once(socket_callback(request_value(request), undefined())));
@@ -687,21 +742,36 @@ unsafe extern "C" fn proto_add_request(
             runtime_set(record.get(), b"localAddress", local.get());
             own = record.get();
         }
-        let options = scope.root_nanbox(merged(agent.get(), request, own));
-        let key = key_of(&agent, &options);
+        let own = scope.root_nanbox(own);
+        let merge = || scope.root_nanbox(merged(agent.get(), request, own.get()));
+        let options = if request != 0 && names_alone(&agent, request) {
+            None
+        } else {
+            Some(merge())
+        };
+        let key = match &options {
+            Some(options) => key_of(&agent, options),
+            None => read_name(false, own.get()),
+        };
         // An Agent may pass the request on to another one.
         if request != 0 && connection(request) != Connection::Waiting {
             return undefined();
         }
         assign(&agent, request, &key);
         pool::ensure(&agent, List::Sockets, &key);
-        let fifo = JsValue::from_bits(runtime_get(agent.get(), b"scheduling").to_bits())
+        let fifo = JsValue::from_bits(get(agent.get(), b"scheduling").to_bits())
             .to_owned_string()
             .as_deref()
             == Some("fifo");
         while let Some(socket) = pool::take(&agent, List::Free, &key, fifo) {
             let socket = scope.root_nanbox(socket);
-            if request != 0 && !client_turnloop::usable(request, socket.get(), options.get()) {
+            if request != 0
+                && !client_turnloop::usable(
+                    request,
+                    socket.get(),
+                    options.as_ref().unwrap_or(&own).get(),
+                )
+            {
                 call_method(socket.get(), "destroy", &[]);
                 continue;
             }
@@ -716,12 +786,14 @@ unsafe extern "C" fn proto_add_request(
                 < pool::setting(&agent, b"maxTotalSockets")
         {
             let callback = scope.root_nanbox(socket_callback(req.get(), agent.get()));
+            let options = options.as_ref().unwrap_or(&own);
             let args = [req.get(), options.get(), callback.get()];
             call_method(agent.get(), "createSocket", &args);
             return undefined();
         }
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(request) {
-            req.queued_options_bits = options.get().to_bits();
+            req.queued_options_merged = options.is_some();
+            req.queued_options_bits = options.as_ref().unwrap_or(&own).get().to_bits();
         }
         pool::push(&agent, List::Requests, &key, req.get());
     }
@@ -745,6 +817,10 @@ fn is_secure(request: Handle) -> bool {
 
 /// `agent.getName(options)`.
 unsafe fn key_of(agent: &Rooted, options: &Rooted) -> String {
+    let get_name = unsafe { get(agent.get(), b"getName") };
+    if is_code(get_name, proto_get_name as _) {
+        return unsafe { read_name(false, options.get()) };
+    }
     let name = unsafe { call_method(agent.get(), "getName", &[options.get()]) };
     JsValue::from_bits(name.to_bits())
         .to_owned_string()
@@ -780,10 +856,10 @@ unsafe extern "C" fn proto_create_socket(
         assign(&agent, request, &key);
         runtime_set(options.get(), b"_agentKey", string_value(&key));
         runtime_set(options.get(), b"encoding", null());
-        let keep_alive = scope.root_nanbox(runtime_get(agent.get(), b"keepAlive"));
+        let keep_alive = scope.root_nanbox(get(agent.get(), b"keepAlive"));
         if truthy(keep_alive.get()) {
             runtime_set(options.get(), b"keepAlive", keep_alive.get());
-            let delay = scope.root_nanbox(runtime_get(agent.get(), b"keepAliveMsecs"));
+            let delay = scope.root_nanbox(get(agent.get(), b"keepAliveMsecs"));
             runtime_set(options.get(), b"keepAliveInitialDelay", delay.get());
         }
         let created = scope.root_addr(perry_ffi::alloc_closure(
@@ -858,9 +934,14 @@ unsafe extern "C" fn proto_remove_socket(
             return undefined();
         };
         let req = scope.root_nanbox(req);
-        let options = scope.root_nanbox(options);
-        if let Some(req) = get_handle_mut::<ClientRequestHandle>(request_of(req.get())) {
+        let mut options = scope.root_nanbox(options);
+        let request = request_of(req.get());
+        let whole = get_handle_mut::<ClientRequestHandle>(request).is_none_or(|req| {
             req.queued_options_bits = 0;
+            req.queued_options_merged
+        });
+        if !whole && !is_code(get(agent.get(), b"createSocket"), proto_create_socket as _) {
+            options = scope.root_nanbox(merged(agent.get(), request, options.get()));
         }
         let callback = perry_ffi::alloc_closure(
             js_function_info!(socket_replaced, 2; with_flags(FN_BUILTIN)),
@@ -898,7 +979,7 @@ pub(super) unsafe extern "C" fn proto_keep_socket_alive(
     let agent = scope.root_nanbox(this.as_f64());
     let socket = scope.root_nanbox(socket);
     unsafe {
-        let delay = runtime_get(agent.get(), b"keepAliveMsecs");
+        let delay = get(agent.get(), b"keepAliveMsecs");
         call_method(socket.get(), "setKeepAlive", &[bool_f64(true), delay]);
         call_method(socket.get(), "unref", &[]);
         let own = scope.root_nanbox(options_timeout(&agent));
@@ -1030,7 +1111,7 @@ unsafe extern "C" fn on_socket_free(
         let request = request_of(pool::message(socket.get()));
         if request == 0
             || !client_turnloop::kept(request, socket.get())
-            || !truthy(runtime_get(agent.get(), b"keepAlive"))
+            || !truthy(get(agent.get(), b"keepAlive"))
         {
             return destroy();
         }

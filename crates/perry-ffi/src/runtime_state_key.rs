@@ -17,6 +17,17 @@ unsafe extern "C-unwind" {
     ) -> f64;
 }
 
+unsafe extern "C-unwind" {
+    fn js_runtime_state_key_get_for(value: f64, key: *const u8, len: usize, receiver: f64) -> f64;
+}
+
+/// `Reflect.get(value, name, receiver)`.
+/// # Safety
+/// As [`runtime_get`]; `receiver` is a live JavaScript value.
+pub unsafe fn runtime_get_for(value: f64, name: &[u8], receiver: f64) -> f64 {
+    unsafe { js_runtime_state_key_get_for(value, name.as_ptr(), name.len(), receiver) }
+}
+
 /// `value[name]` with ordinary JavaScript semantics.
 /// # Safety
 /// Called on a JS agent; `value` is a live JavaScript value.

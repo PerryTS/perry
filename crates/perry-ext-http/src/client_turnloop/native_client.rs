@@ -117,13 +117,19 @@ pub(super) fn usable(request: Handle, owner: f64, options: f64) -> bool {
             key(opener)
         }
     };
-    let (Some(mut asked), Some(opened)) = (key(request), opened) else {
+    let Some(opened) = opened.filter(|_| !has_own_identity_check(request)) else {
         return false;
     };
-    if same_peer.is_some() {
-        (asked.host, asked.port) = (opened.host.clone(), opened.port);
+    if same_peer.is_none() {
+        return key(request) == Some(opened);
     }
-    !has_own_identity_check(request) && asked == opened
+    perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| {
+        let https = req.url.starts_with("https:");
+        opened.agent == req.agent_handle
+            && opened.https == https
+            && opened.proxy == proxy.map(|proxy| proxy.to_string())
+            && (!https || opened.tls == super::tls::identity(&req.tls))
+    })
 }
 
 /// Whether the exchange of `request` on `owner` lets another one follow. One

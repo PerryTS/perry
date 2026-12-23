@@ -69,6 +69,7 @@ pub(crate) fn request(closed: bool) -> Handle {
         abort_listener_bits: 0,
         connect_options_bits: 0,
         queued_options_bits: 0,
+        queued_options_merged: false,
         tls: crate::tls_client::TlsOptions::default(),
         program_error_bits: 0,
         incoming_handle: 0,

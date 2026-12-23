@@ -173,12 +173,19 @@ pub fn handle_expando_has_any(handle: i64) -> bool {
     !bag.is_null() && unsafe { crate::object::object_keys(bag).count() != 0 }
 }
 
-/// [`handle_expando_has_any`] for a value: 0 when it is no native handle.
+/// Whether `value` is a native handle with `name` as a property of its own.
+/// # Safety
+/// `name` is readable for `len` bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_handle_has_own_properties(value: f64) -> i32 {
+pub unsafe extern "C" fn js_handle_has_own_property(
+    value: f64,
+    name: *const u8,
+    len: usize,
+) -> i32 {
     let value = crate::JSValue::from_bits(value.to_bits());
     let handle = (value.bits() & crate::value::POINTER_MASK) as i64;
-    (value.is_handle() && handle_expando_has_any(handle)) as i32
+    let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap_or_default();
+    (value.is_handle() && handle_expando_has(handle, name)) as i32
 }
 
 #[cfg(test)]

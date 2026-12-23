@@ -48,7 +48,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod runtime_state_key;
-pub use runtime_state_key::{runtime_call, runtime_get, runtime_set};
+pub use runtime_state_key::{runtime_call, runtime_get, runtime_get_for, runtime_set};
 
 mod async_runtime;
 pub use async_runtime::{

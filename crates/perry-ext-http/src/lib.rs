@@ -471,6 +471,8 @@ pub struct ClientRequestHandle {
     /// What an Agent's `createSocket` gets for a request that waits in its
     /// queue (NaN-boxed; 0 = never queued, or already asked for).
     queued_options_bits: u64,
+    /// Whether they already have what `agent.options` says.
+    queued_options_merged: bool,
     /// Client-side TLS options (#4906): `rejectUnauthorized` / `ca` /
     /// `checkServerIdentity`. Default = no customization (pooled client).
     tls: tls_client::TlsOptions,
@@ -709,6 +711,7 @@ fn make_request_handle(
         abort_listener_bits: 0,
         connect_options_bits: 0,
         queued_options_bits: 0,
+        queued_options_merged: false,
         tls: tls_client::TlsOptions::default(),
         program_error_bits: 0,
         incoming_handle: 0,
@@ -934,7 +937,8 @@ unsafe fn open_request(
         let url = settled.url;
         let timeout = timeout_from_options(&opts).or_else(|| agent::connect::timeout(agent.get()));
         let agent_handle = request_agent::pool(agent.get(), &target.scheme);
-        let agent_key = agent::request_key(&url);
+        let parsed = url::Url::parse(&url).ok();
+        let agent_key = agent::request_key(parsed.as_ref());
         let handle = make_request_handle(
             method,
             url,
@@ -948,7 +952,13 @@ unsafe fn open_request(
         request_agent::note(handle, agent.get(), settled.single);
         attach_tls_options(handle, options.get()); // #4906
         note_connect_options(handle, options.get());
-        agent::connect::begin(handle, agent.get(), options.get(), from_url);
+        agent::connect::begin(
+            handle,
+            parsed.as_ref(),
+            agent.get(),
+            options.get(),
+            from_url,
+        );
         if get {
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
         } else {

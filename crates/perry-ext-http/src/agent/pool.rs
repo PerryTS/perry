@@ -41,7 +41,7 @@ fn lists(agent: &Rooted, list: List) -> f64 {
         List::Free => b"freeSockets",
         List::Requests => b"requests",
     };
-    unsafe { runtime_get(agent.get(), name) }
+    unsafe { connect::get(agent.get(), name) }
 }
 
 fn is_object(value: f64) -> bool {
@@ -227,7 +227,7 @@ pub(super) fn destroy_all(agent: &Rooted, list: List) {
 
 /// `agent[name]` as a number, `NaN` for any other value.
 pub(super) fn setting(agent: &Rooted, name: &'static [u8]) -> f64 {
-    number(unsafe { runtime_get(agent.get(), name) })
+    number(unsafe { connect::get(agent.get(), name) })
 }
 
 pub(super) fn count(agent: &Rooted, change: f64) {
@@ -376,11 +376,11 @@ unsafe extern "C" fn on_remove(closure: *const RawClosureHeader, _: JsThis) -> f
 
 /// `socket._httpMessage`: the request on it, `null` while it is idle.
 pub(crate) fn message(socket: f64) -> f64 {
-    net::own_get(socket, "_httpMessage")
+    unsafe { runtime_get(socket, b"_httpMessage") }
 }
 
 pub(crate) fn set_message(socket: f64, message: f64) {
-    net::own_set(socket, "_httpMessage", message);
+    unsafe { runtime_set(socket, b"_httpMessage", message) };
 }
 
 /// The request on `socket` is over. `current` is whether the socket is still

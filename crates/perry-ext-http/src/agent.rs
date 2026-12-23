@@ -441,8 +441,8 @@ pub(crate) fn allocate_agent_socket() -> Handle {
 }
 
 /// Convert a request URL into Node's per-origin Agent key.
-pub(crate) fn request_key(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else {
+pub(crate) fn request_key(url: Option<&url::Url>) -> String {
+    let Some(parsed) = url else {
         return "localhost::".to_string();
     };
     let host = parsed.host_str().unwrap_or("localhost");
@@ -846,6 +846,10 @@ pub(crate) unsafe fn js_agent_new_for_instance(options: f64, secure: bool) -> Ha
 // `lib/_http_agent.js` and, for the 20 fields https adds, `lib/https.js`.
 
 unsafe fn agent_name(is_https: bool, options: f64) -> *mut StringHeader {
+    alloc_string(&unsafe { read_name(is_https, options) }).as_raw()
+}
+
+unsafe fn read_name(is_https: bool, options: f64) -> String {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     let named = JsValue::from_bits(options.get().to_bits()).is_pointer();
@@ -904,7 +908,7 @@ unsafe fn agent_name(is_https: bool, options: f64) -> *mut StringHeader {
             }
         }
     }
-    alloc_string(&name).as_raw()
+    name
 }
 
 /// The fields `https.Agent` adds to a name, and whether any defined value of

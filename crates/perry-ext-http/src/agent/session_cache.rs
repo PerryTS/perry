@@ -66,7 +66,7 @@ unsafe fn get_session(agent: f64, key: f64) -> f64 {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let key = scope.root_nanbox(key);
-        let map = member(runtime_get(agent, b"_sessionCache"), "map");
+        let map = member(connect::get(agent, b"_sessionCache"), "map");
         entry(map, key.get())
     }
 }
@@ -77,11 +77,11 @@ unsafe fn cache_session(agent: f64, key: f64, session: f64) {
         let agent = scope.root_nanbox(agent);
         let key = scope.root_nanbox(key);
         let session = scope.root_nanbox(session);
-        let limit = number(runtime_get(agent.get(), b"maxCachedSessions"));
+        let limit = number(connect::get(agent.get(), b"maxCachedSessions"));
         if limit == Some(0.0) {
             return;
         }
-        let cache = scope.root_nanbox(runtime_get(agent.get(), b"_sessionCache"));
+        let cache = scope.root_nanbox(connect::get(agent.get(), b"_sessionCache"));
         let map = scope.root_nanbox(member(cache.get(), "map"));
         let known = entry(map.get(), key.get());
         if js_is_truthy(known) == 0 {
@@ -104,7 +104,7 @@ unsafe fn evict_session(agent: f64, key: f64) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let key = scope.root_nanbox(key);
-        let cache = scope.root_nanbox(runtime_get(agent, b"_sessionCache"));
+        let cache = scope.root_nanbox(connect::get(agent, b"_sessionCache"));
         let list = scope.root_nanbox(member(cache.get(), "list"));
         let index = runtime_call(list.get(), b"indexOf", &[key.get()]);
         if number(index) == Some(-1.0) {

@@ -86,7 +86,7 @@ pub(crate) unsafe fn settle(
     unsafe {
         let agent = scope.root_nanbox(resolve(&options, module));
         let single = option(options.get(), "agent").to_bits() == JsValue::FALSE.bits()
-            && js_is_truthy(perry_ffi::runtime_get(agent.get(), b"keepAlive")) == 0;
+            && js_is_truthy(agent::connect::get(agent.get(), b"keepAlive")) == 0;
         agent::connect::check_agent(agent.get());
         let speaks = agent_protocol(agent.get());
         let default = if speaks.as_deref() == Some("http:")
@@ -161,7 +161,7 @@ pub(crate) unsafe fn pool(agent: f64, scheme: &str) -> Handle {
             && (native(agent.get()) != 0
                 || global_agent("https").to_bits() == agent.get().to_bits())
         {
-            let limit = perry_ffi::runtime_get(agent.get(), b"maxCachedSessions");
+            let limit = agent::connect::get(agent.get(), b"maxCachedSessions");
             agent::set_max_cached_sessions(handle, limit);
         }
     }
@@ -175,7 +175,7 @@ unsafe fn agent_protocol(agent: f64) -> Option<String> {
         return None;
     }
     unsafe {
-        let protocol = perry_ffi::runtime_get(agent, b"protocol");
+        let protocol = agent::connect::get(agent, b"protocol");
         if js_is_truthy(protocol) == 0 {
             return None;
         }
@@ -235,7 +235,7 @@ unsafe fn default_port(
         if !value.is_pointer() && !value.is_handle() {
             return None;
         }
-        port = unsafe { perry_ffi::runtime_get(agent.get(), b"defaultPort") };
+        port = unsafe { agent::connect::get(agent.get(), b"defaultPort") };
     }
     let port = JsValue::from_bits(port.to_bits());
     if port.is_number() {
