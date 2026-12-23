@@ -157,11 +157,7 @@ pub extern "C" fn js_encoding_tag_from_value(value: f64) -> i32 {
 
 fn buffer_byte_from_js_value(value: f64) -> u8 {
     let number = crate::builtins::js_number_coerce(value);
-    if number.is_finite() {
-        ((number as i64) & 0xFF) as u8
-    } else {
-        0
-    }
+    super::dataview::wrap_to_u64(number, 8) as u8
 }
 
 unsafe fn buffer_from_object_value_of(
