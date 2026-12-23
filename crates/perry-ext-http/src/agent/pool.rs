@@ -116,8 +116,10 @@ pub(super) fn len(agent: &Rooted, list: List, key: &str) -> f64 {
     at(agent, list, key).map_or(0.0, length)
 }
 
-/// `lists[key] ||= []`.
+/// `lists[key] ||= []`. Without the lists this throws, as in Node: a request
+/// counted against nothing would wait for ever.
 pub(super) fn ensure(agent: &Rooted, list: List, key: &str) -> f64 {
+    super::session_cache::check_readable(lists(agent, list), key);
     at(agent, list, key).unwrap_or_else(|| {
         let scope = TransientRootScope::enter();
         let entry = handle_value(unsafe { perry_ffi::js_array_alloc(1) } as Handle);

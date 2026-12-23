@@ -130,6 +130,13 @@ A program can open the connections itself, as in Node:
 - Perry differs in when it dials: when the request has something to send, not
   when it is created. `globalAgent`'s `options.timeout` does not make a request
   emit `'timeout'`.
+- An object that inherits from an Agent (`Object.create(agent)`), at any depth, is
+  an Agent and shares its pool.
+- An Agent's `options.timeout` is a deadline of each of its requests: when it
+  passes, the request emits `'timeout'` and ends. It applies to a request whose
+  Agent opens the socket itself, too. Node only watches the socket, so there the
+  request can still be answered, and a `createConnection` that leaves `timeout`
+  out of `net.connect` turns it off.
 - `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
   what the program did to that class applies there too.
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,

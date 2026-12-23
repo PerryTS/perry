@@ -33,7 +33,7 @@ fn number(value: f64) -> Option<f64> {
 }
 
 /// Throw Node's TypeError for reading `name` of a nullish `object`.
-fn check_readable(object: f64, name: &str) {
+pub(super) fn check_readable(object: f64, name: &str) {
     if is_nullish(object) {
         unsafe {
             js_throw_type_error_property_access(

@@ -517,8 +517,8 @@ unsafe fn construct_native_http_class_with_this(
     let result = scope.root_nanbox_f64(result);
     register_this_to_handle_alias(this_root.get_nanbox_f64(), result.get_nanbox_f64(), false);
     if method == "Agent" {
-        install_agent_options(&scope, this_root.get_nanbox_f64());
         crate::node_stream::init_event_emitter_state(this_root.get_nanbox_f64());
+        install_agent_fields(&scope, this_root.get_nanbox_f64());
         listen_on_agent(module, this_root.get_nanbox_f64());
     }
     result.get_nanbox_f64()
@@ -550,24 +550,49 @@ pub(crate) unsafe fn listen_on_agent(module: &str, agent: f64) {
     );
 }
 
-/// Node's `Agent` constructor stores `this.options`, and subclasses read it:
-/// agentkeepalive's `HttpsAgent` reads `this.options.maxCachedSessions`, and
-/// its timeouts live there. The instance shares the native agent's record.
-unsafe fn install_agent_options(scope: &crate::gc::RuntimeHandleScope, this_val: f64) {
+/// What Node's `Agent` constructor stores on `this`, in its order.
+const AGENT_FIELDS: [&str; 16] = [
+    "options",
+    "defaultPort",
+    "protocol",
+    "requests",
+    "sockets",
+    "freeSockets",
+    "keepAliveMsecs",
+    "keepAlive",
+    "maxSockets",
+    "maxFreeSockets",
+    "scheduling",
+    "maxTotalSockets",
+    "totalSocketCount",
+    "agentKeepAliveTimeoutBuffer",
+    "maxCachedSessions",
+    "_sessionCache",
+];
+
+/// Store the native agent's fields on the instance, as Node's constructor does.
+/// An alias answers for its own object only, so an object that inherits from
+/// the instance finds its pool through these. The lists and `options` are the
+/// native agent's own objects.
+unsafe fn install_agent_fields(scope: &crate::gc::RuntimeHandleScope, this_val: f64) {
     let this = scope.root_nanbox_f64(this_val);
-    let Some(options) = alias_forward_property_read(this.get_nanbox_f64(), "options") else {
-        return;
-    };
-    let options = scope.root_nanbox_f64(options);
-    let key = scope.root_string_ptr(crate::string::js_string_from_bytes(b"options".as_ptr(), 7));
-    key.with_const_ptr::<crate::string::StringHeader, _>(|key| {
-        crate::object::js_object_set_field_by_name(
-            (this.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
-                as *mut crate::object::ObjectHeader,
-            key,
-            options.get_nanbox_f64(),
-        )
-    });
+    for name in AGENT_FIELDS {
+        // An http.Agent has no session cache.
+        let Some(value) = alias_forward_property_read(this.get_nanbox_f64(), name) else {
+            continue;
+        };
+        let value = scope.root_nanbox_f64(value);
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let key = scope.root_string_ptr(key);
+        key.with_const_ptr::<crate::string::StringHeader, _>(|key| {
+            crate::object::js_object_set_field_by_name(
+                (this.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
+                    as *mut crate::object::ObjectHeader,
+                key,
+                value.get_nanbox_f64(),
+            )
+        });
+    }
 }
 
 unsafe fn construct_native_server_with_this(module: &str, this_val: f64, a0: f64, a1: f64) -> f64 {
