@@ -1264,6 +1264,10 @@ pub struct LoweringContext {
     /// separate from `module_strict` because a `"use strict"` CommonJS file is
     /// strict yet still has CommonJS top-level `this`.
     pub(crate) module_goal_is_module: bool,
+    /// This code runs in a CommonJS module, whose function has the parameters
+    /// `__dirname` and `__filename`. Not in a `new Function` body, which sees
+    /// the global scope only.
+    pub(crate) commonjs_locals: bool,
     pub(crate) native_syntactic_module: bool,
     pub(crate) browser_code_type: Option<crate::BrowserCodeType>,
     pub(crate) native_completion_locals: HashMap<String, LocalId>,
