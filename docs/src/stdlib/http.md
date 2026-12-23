@@ -89,6 +89,19 @@ chains all parse). ALPN defaults to `http/1.1` only — programs that want
 HTTP/2 should reach for `node:http2`'s `createSecureServer` (which always
 advertises `[h2, http/1.1]`).
 
+### Agents
+
+`req.agent` is the agent a request runs on: `options.agent`, else the module's
+current `globalAgent`. A request whose protocol its agent does not speak throws
+`ERR_INVALID_PROTOCOL`, so `http.request("https://...")` needs an `https.Agent`,
+as in Node. An agent's `defaultPort` is the port of a request that names none.
+
+Each `https.Agent` resumes only its own TLS sessions, and `maxCachedSessions: 0`
+turns resumption off. Unlike Node, Perry keeps those sessions in the TLS library:
+`agent._sessionCache` and its methods work, but hold only what the program puts
+there. `ALPNProtocols` on the request or the agent is what the client offers;
+without it, none is.
+
 ### Server certificates a client accepts
 
 `tls.connect`, `https.request` / `https.get` and `http2.connect` accept and

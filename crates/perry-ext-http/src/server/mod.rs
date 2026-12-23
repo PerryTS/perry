@@ -85,6 +85,7 @@ pub use http2_server::*;
 pub use https_server::*;
 pub use request::*;
 pub use response::*;
+pub(crate) use server::object::enumerable_method;
 pub use server::*;
 
 // ============================================================================

@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use perry_ffi::{ArrayHeader, Handle, JsValue};
+use perry_ffi::{ArrayHeader, JsValue};
 
 use super::{
-    agent, extract_string_value, headers_from_options, is_string_value, method_from_options,
+    extract_string_value, headers_from_options, is_string_value, method_from_options,
     parse_options_object, timeout_from_options, url_from_options, POINTER_TAG, PTR_MASK,
     TAG_UNDEFINED,
 };
@@ -130,7 +130,7 @@ pub(crate) unsafe fn merge_url_and_options(
     url_f64: f64,
     opts_f64: f64,
     default_protocol: &str,
-) -> (String, HashMap<String, String>, Option<u64>, Handle) {
+) -> (String, HashMap<String, String>, Option<u64>) {
     unsafe {
         let opts = parse_options_object(opts_f64);
         let has_opts = opts.is_some();
@@ -168,13 +168,7 @@ pub(crate) unsafe fn merge_url_and_options(
         } else {
             None
         };
-        let agent_handle = if has_opts {
-            agent::agent_handle_from_options(opts_f64).unwrap_or(0)
-        } else {
-            0
-        };
-
-        (url, headers, timeout, agent_handle)
+        (url, headers, timeout)
     }
 }
 
@@ -191,6 +185,7 @@ fn merge_options_onto_url(
     let protocol = opts
         .get("protocol")
         .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches(':').to_string())
         .or_else(|| parsed.as_ref().map(|p| p.scheme().to_string()))
         .unwrap_or_else(|| default_protocol.to_string());

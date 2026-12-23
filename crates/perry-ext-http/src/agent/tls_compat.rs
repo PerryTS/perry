@@ -6,24 +6,48 @@ use super::*;
 use std::hash::{Hash, Hasher};
 
 unsafe extern "C" {
-    fn js_https_global_agent_override_value() -> f64;
     fn js_https_global_agent_sync_maps(sockets: f64, free_sockets: f64, requests: f64);
     fn js_https_global_agent_emit(event_ptr: *const u8, event_len: usize, arg0: f64, arg1: f64);
+}
+
+/// `maxCachedSessions` as a limit; a value that is no number sets none.
+fn session_limit(agent: &AgentHandle) -> f64 {
+    let limit = JsValue::from_bits(agent.max_cached_sessions.to_bits());
+    if limit.is_number() {
+        limit.to_number()
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// The store the agent's next TLS connection resumes from and saves to.
+pub(crate) fn resumption(handle: Handle) -> Option<rustls::client::Resumption> {
+    let agent = get_handle_mut::<AgentHandle>(handle)?;
+    if session_limit(agent) == 0.0 {
+        return Some(rustls::client::Resumption::disabled());
+    }
+    Some(
+        agent
+            .resumption
+            .get_or_insert_with(Default::default)
+            .clone(),
+    )
 }
 
 pub(crate) fn tls_session_for_request(handle: Handle, key: &str, port: u16) -> (u64, bool) {
     let Some(agent) = get_handle_mut::<AgentHandle>(handle) else {
         return (1, false);
     };
-    if agent.max_cached_sessions > 0 {
+    let limit = session_limit(agent);
+    if limit != 0.0 {
         if let Some((session, ..)) = agent.tls_sessions.get(key).copied() {
             return (session, true);
         }
     }
     agent.next_tls_session = agent.next_tls_session.wrapping_add(1).max(1);
     let session = agent.next_tls_session;
-    if agent.max_cached_sessions > 0 {
-        while agent.tls_sessions.len() >= agent.max_cached_sessions {
+    if limit != 0.0 {
+        while agent.tls_sessions.len() as f64 >= limit {
             if let Some(oldest) = agent.tls_session_order.pop_front() {
                 agent.tls_sessions.remove(&oldest);
             } else {
@@ -70,7 +94,7 @@ pub(crate) fn invalidate_tls_sessions_for_server_port(port: u16) {
             .retain(|key| agent.tls_sessions.contains_key(key));
     });
 }
-fn default_https_agent_handle() -> Handle {
+pub(crate) fn default_https_agent_handle() -> Handle {
     let owner = perry_ffi::agent_post::current_agent();
     let mut ids = Vec::new();
     perry_ffi::iter_handle_ids_of::<AgentHandle, _>(|id| ids.push(id));
@@ -85,33 +109,12 @@ fn default_https_agent_handle() -> Handle {
     // would make workers share Socket edges belonging to different JS heaps.
     register_handle(AgentHandle {
         default_https: true,
+        secure: true,
+        default_port: 443.0,
         protocol: Some("https:".to_string()),
         keep_alive: true,
         ..AgentHandle::default()
     })
-}
-
-/// Resolve an HTTPS request's Agent. An explicit `options.agent` wins, then a
-/// user assignment to `https.globalAgent`; otherwise use the one real pool
-/// backing Perry's runtime-owned global Agent object.
-pub(crate) unsafe fn resolve_https_agent_handle(explicit: Handle) -> Handle {
-    unsafe {
-        if explicit != 0 {
-            return explicit;
-        }
-        let override_value = js_https_global_agent_override_value();
-        let value = JsValue::from_bits(override_value.to_bits());
-        let candidate = value
-            .is_handle()
-            .then(|| (value.bits() & 0x0000_FFFF_FFFF_FFFF) as Handle);
-        if let Some(candidate) = candidate.filter(|candidate| {
-            *candidate != 0 && get_handle_mut::<AgentHandle>(*candidate).is_some()
-        }) {
-            candidate
-        } else {
-            default_https_agent_handle()
-        }
-    }
 }
 
 fn is_default_https_agent(handle: Handle) -> bool {
@@ -188,10 +191,7 @@ pub(crate) unsafe fn request_key_from_options(
         } else {
             request_key(url)
         };
-        let is_https = get_handle_mut::<AgentHandle>(handle)
-            .and_then(|agent| agent.protocol.as_deref())
-            == Some("https:");
-        if is_https {
+        if is_https(handle) {
             append_https_agent_name_fields(&mut name, opts.as_ref());
             if let Some(identity) = parsed_pfx_identity(opts.as_ref(), options_f64) {
                 name.push_str(":pfxid=");

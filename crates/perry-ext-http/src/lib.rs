@@ -98,6 +98,7 @@ use response_headers::build_response_headers_object;
 
 // Client request-header normalization (object and raw-pair forms), extracted
 // so this file stays below the workspace's 2000-line source ceiling.
+mod request_agent;
 mod request_headers;
 use request_headers::headers_from_options;
 
@@ -328,13 +329,20 @@ pub(crate) fn ensure_gc_scanner_registered() {
         // only after this crate is linked and one of its entry points runs.
         register_agent_event_pump(client_pump, client_has_active);
         unsafe extern "C" {
-            fn js_register_http_agent_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
+            fn js_register_http_client_handle_kind_probe(f: unsafe extern "C" fn(i64) -> u8);
         }
-        unsafe extern "C" fn http_agent_probe(handle: i64) -> bool {
-            agent::js_ext_http_agent_is_handle(handle) != 0
+        // The kinds of perry-runtime's `HttpClientHandleKindProbeFn`.
+        unsafe extern "C" fn kind_probe(handle: i64) -> u8 {
+            if perry_ffi::get_handle::<agent::AgentHandle>(handle).is_some() {
+                1 + u8::from(agent::is_https(handle))
+            } else if perry_ffi::get_handle::<ClientRequestHandle>(handle).is_some() {
+                3
+            } else {
+                0
+            }
         }
         unsafe {
-            js_register_http_agent_handle_probe(http_agent_probe);
+            js_register_http_client_handle_kind_probe(kind_probe);
         }
         client_dispatch_ext::ensure_registered();
     });
@@ -478,6 +486,8 @@ pub struct ClientRequestHandle {
     /// `options.agent === false` (#11452): the request asks the server to
     /// close, as Node's throwaway `keepAlive: false` agent does.
     agent_false: bool,
+    /// `req.agent` as a NaN-boxed value (`request_agent`).
+    agent_bits: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -576,6 +586,11 @@ unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
     }
 }
 
+fn is_nullish(value: f64) -> bool {
+    let value = JsValue::from_bits(value.to_bits());
+    value.is_undefined() || value.is_null()
+}
+
 fn is_string_value(val: f64) -> bool {
     let upper = val.to_bits() >> 48;
     upper == 0x7FFF || upper == 0x7FF9 // STRING_TAG or SHORT_STRING_TAG
@@ -601,6 +616,7 @@ fn url_from_options(opts: &serde_json::Value, default_protocol: &str) -> String 
     let protocol = opts
         .get("protocol")
         .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches(':').to_string())
         .unwrap_or_else(|| default_protocol.to_string());
 
@@ -630,6 +646,13 @@ fn url_from_options(opts: &serde_json::Value, default_protocol: &str) -> String 
         Some(p) if !p.is_empty() => format!("{}://{}:{}{}", protocol, hostname, p, path),
         _ => format!("{}://{}{}", protocol, hostname, path),
     }
+}
+
+/// Whether the options choose a protocol; a falsy one does not.
+fn names_protocol(opts: &serde_json::Value) -> bool {
+    opts.get("protocol")
+        .and_then(|v| v.as_str())
+        .is_some_and(|protocol| !protocol.is_empty())
 }
 
 fn timeout_from_options(opts: &serde_json::Value) -> Option<u64> {
@@ -707,6 +730,7 @@ fn make_request_handle(
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
     if callback.get() != 0 {
         let wrapper = client_request_surface::create_client_once_wrapper(
@@ -823,10 +847,6 @@ fn terminal_http_event(event: &PendingHttpEvent) -> bool {
     )
 }
 
-/// Parse the client-side TLS options (#4906) off a request options value
-/// and store them on the freshly-built request handle. A no-op for
-/// string-URL requests / plain http (parse yields the default).
-/// Record `options.agent === false` on the request (#11452).
 unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
     if is_string_value(opts_f64) || !JsValue::from_bits(opts_f64.to_bits()).is_pointer() {
         return;
@@ -839,17 +859,9 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
     });
 }
 
-unsafe fn note_agent_false(handle: Handle, opts_f64: f64) {
-    unsafe {
-        if is_string_value(opts_f64) || !agent::agent_is_false(opts_f64) {
-            return;
-        }
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-            request.agent_false = true;
-        });
-    }
-}
-
+/// Parse the client-side TLS options (#4906) off a request options value
+/// and store them on the freshly-built request handle. A no-op for
+/// string-URL requests / plain http (parse yields the default).
 unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
     unsafe {
         let mut tls = tls_client::parse_tls_options(opts_f64);
@@ -909,7 +921,6 @@ unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
             peer_certificate_cn_ptr,
             peer_certificate_cn_len,
             session_id,
-            i32::from(reused),
         );
         if !reused {
             agent::emit_client_keylog(agent_handle, socket);
@@ -1096,7 +1107,7 @@ unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) ->
         // Issue #769 — accept either a URL string or an options object. Mirrors
         // the dispatch in `get_common` so `http.request("http://…", cb)` works
         // the same as `http.request({ host, port, path }, cb)`.
-        let (method, url, headers, timeout, agent_handle) = if is_string_value(arg.get()) {
+        let (method, mut url, mut headers, timeout, named) = if is_string_value(arg.get()) {
             let raw = extract_string_value(arg.get()).unwrap_or_default();
             validate_client_url_string(&raw); // #4907
             let url = if raw.starts_with("http://") || raw.starts_with("https://") {
@@ -1106,25 +1117,24 @@ unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) ->
             } else {
                 String::new()
             };
-            ("GET".to_string(), url, HashMap::new(), None, 0)
+            ("GET".to_string(), url, HashMap::new(), None, true)
         } else {
             let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
-            validate_client_options(&opts, default_protocol); // #4907
+            validate_client_options(&opts); // #4907
             let method = method_from_options(&opts);
             let url = url_from_options(&opts, default_protocol);
             let headers = headers_from_options(&opts);
             let timeout = timeout_from_options(&opts);
-            // #2154: `options.agent` doesn't survive the JSON round-trip
-            // (pointer-tagged values get dropped) — read the field straight
-            // off the NaN-boxed object instead.
-            let agent_handle = agent::agent_handle_from_options(arg.get()).unwrap_or(0);
-            (method, url, headers, timeout, agent_handle)
+            (method, url, headers, timeout, names_protocol(&opts))
         };
-        let agent_handle = if default_protocol == "https" {
-            agent::resolve_https_agent_handle(agent_handle)
-        } else {
-            agent_handle
-        };
+        let agent = scope.root_nanbox(request_agent::settle(
+            arg.get(),
+            named,
+            default_protocol,
+            &mut url,
+            &mut headers,
+        ));
+        let agent_handle = request_agent::pool(agent.get(), default_protocol);
         let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
         let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
         let handle = make_request_handle(
@@ -1139,7 +1149,7 @@ unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) ->
         );
         client_abort::attach_request_signal(handle, arg.get());
         note_connect_options(handle, arg.get());
-        note_agent_false(handle, arg.get()); // #11452
+        request_agent::note(handle, agent.get());
         attach_tls_options(handle, arg.get()); // #4906
         continue_client::defer_arm(handle); // #5080 (next-tick head flush)
         handle
@@ -1173,7 +1183,7 @@ unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Han
         let arg = scope.root_nanbox(arg_f64);
         let callback = scope.root_addr(callback);
         ensure_gc_scanner_registered();
-        let (url, headers, timeout, agent_handle) = if is_string_value(arg.get()) {
+        let (mut url, mut headers, timeout, named) = if is_string_value(arg.get()) {
             let raw = extract_string_value(arg.get()).unwrap_or_default();
             validate_client_url_string(&raw); // #4907
             let url = if raw.starts_with("http://") || raw.starts_with("https://") {
@@ -1183,22 +1193,24 @@ unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Han
             } else {
                 String::new()
             };
-            (url, HashMap::new(), None, 0)
+            (url, HashMap::new(), None, true)
         } else {
             let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
-            validate_client_options(&opts, default_protocol); // #4907
+            validate_client_options(&opts); // #4907
             let url = url_from_options(&opts, default_protocol);
             let headers = headers_from_options(&opts);
             let timeout = timeout_from_options(&opts);
-            let agent_handle = agent::agent_handle_from_options(arg.get()).unwrap_or(0);
-            (url, headers, timeout, agent_handle)
+            (url, headers, timeout, names_protocol(&opts))
         };
 
-        let agent_handle = if default_protocol == "https" {
-            agent::resolve_https_agent_handle(agent_handle)
-        } else {
-            agent_handle
-        };
+        let agent = scope.root_nanbox(request_agent::settle(
+            arg.get(),
+            named,
+            default_protocol,
+            &mut url,
+            &mut headers,
+        ));
+        let agent_handle = request_agent::pool(agent.get(), default_protocol);
         let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
         let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
         let handle = make_request_handle(
@@ -1213,7 +1225,7 @@ unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Han
         );
         client_abort::attach_request_signal(handle, arg.get());
         note_connect_options(handle, arg.get());
-        note_agent_false(handle, arg.get()); // #11452
+        request_agent::note(handle, agent.get());
         attach_tls_options(handle, arg.get()); // #4906
                                                // GET auto-`end()`s, kicking off the request.
         js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
@@ -1260,17 +1272,22 @@ unsafe fn request_overload(args_array: i64, default_protocol: &str, force_get: b
             let raw = extract_string_value(url_arg.get()).unwrap_or_default();
             validate_client_url_string(&raw);
         }
+        let mut named = !is_nullish(url_arg.get());
         if let Some(opts) = parse_options_object(options.get()) {
-            validate_client_options(&opts, default_protocol);
+            validate_client_options(&opts);
+            named |= names_protocol(&opts);
         }
         let method = method_for_overload(options.get());
-        let (url, headers, timeout, agent_handle) =
+        let (mut url, mut headers, timeout) =
             merge_url_and_options(url_arg.get(), options.get(), default_protocol);
-        let agent_handle = if default_protocol == "https" {
-            agent::resolve_https_agent_handle(agent_handle)
-        } else {
-            agent_handle
-        };
+        let agent = scope.root_nanbox(request_agent::settle(
+            options.get(),
+            named,
+            default_protocol,
+            &mut url,
+            &mut headers,
+        ));
+        let agent_handle = request_agent::pool(agent.get(), default_protocol);
         let agent_key = agent::request_key_from_options(agent_handle, options.get(), &url);
         let request_create_connection =
             agent::request_create_connection_from_options(options.get()); // #10469
@@ -1287,7 +1304,7 @@ unsafe fn request_overload(args_array: i64, default_protocol: &str, force_get: b
         client_abort::attach_request_signal(handle, options.get());
         note_connect_options(handle, options.get());
         attach_tls_options(handle, options.get()); // #4906 — TLS options ride on the options bag
-        note_agent_false(handle, options.get()); // #11452
+        request_agent::note(handle, agent.get());
         if force_get {
             // `get()` auto-`end()`s, kicking off the request.
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));

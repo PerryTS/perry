@@ -234,14 +234,38 @@ unsafe extern "C" fn set_timeout(
     owner.get()
 }
 
+/// Install a prototype method as Node's `Class.prototype.name = function` does:
+/// enumerable.
+/// # Safety
+/// `proto` is a live prototype object and `info` describes its method's body.
+pub(crate) unsafe fn enumerable_method(
+    proto: f64,
+    name: &str,
+    info: &'static perry_ffi::JsFunctionInfo,
+    length: u32,
+) {
+    let scope = TransientRootScope::enter();
+    let proto = scope.root_nanbox(proto);
+    unsafe {
+        payload::prototype_method(object_handle(proto.get()) as *mut _, name, info, length);
+        let method =
+            perry_ffi::object_field_by_name(JsValue::from_bits(proto.get().to_bits()), name);
+        payload::PayloadPrototype::from_raw(object_handle(proto.get()) as *mut _).data(
+            name,
+            f64::from_bits(method.bits()),
+            true,
+            true,
+            true,
+        );
+    }
+}
+
 pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
     let scope = TransientRootScope::enter();
     let proto = scope.root_nanbox(proto);
     // Each member is declared on `node:http.Server.prototype`
     // (prototype_objects.rs): an undeclared one reads absent to wpfacts.
-    let method = |name, info, length| unsafe {
-        payload::prototype_method(object_handle(proto.get()) as *mut _, name, info, length)
-    };
+    let method = |name, info, length| unsafe { enumerable_method(proto.get(), name, info, length) };
     let close_info = if secure {
         perry_ffi::fn_info!(#[realm("node:https.Server.prototype.close", effects = {
             calls(native("node:net.Server.prototype.close"), this = this, args = [arg(0)]);

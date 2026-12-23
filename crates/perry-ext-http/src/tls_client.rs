@@ -33,6 +33,7 @@
 //!   `perry_ext_net::NodeVerifier`, which `tls.connect` shares.
 
 use perry_ext_net::{certificate_common_name, NodeVerifier};
+use perry_ffi::JsValue;
 use rustls::client::danger::ServerCertVerifier;
 
 static INTERNAL_HTTPS_SERVERS: std::sync::LazyLock<
@@ -128,6 +129,8 @@ pub(crate) struct TlsOptions {
     /// peer-certificate compatibility facade.
     pub(crate) client_pfx: Vec<(Vec<u8>, String)>,
     pub(crate) peer_certificate_cn: Option<String>,
+    /// `options.ALPNProtocols`, in preference order; empty offers none.
+    pub(crate) alpn_protocols: Vec<Vec<u8>>,
 }
 
 impl TlsOptions {
@@ -158,6 +161,7 @@ impl TlsOptions {
             || self.servername.is_some()
             || self.ca_pems.is_some()
             || !self.client_pfx.is_empty()
+            || !self.alpn_protocols.is_empty()
             || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
@@ -194,7 +198,9 @@ impl TlsOptions {
         } else {
             verifier
         };
-        build_node_tls_config(verifier, self.client_pfx.first())
+        let mut config = build_node_tls_config(verifier, self.client_pfx.first())?;
+        config.alpn_protocols = self.alpn_protocols.clone();
+        Ok(config)
     }
 
     /// The verifier a rejecting request with these options runs.
@@ -315,6 +321,15 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
         }
 
         tls.check_server_identity_callback = closure_field(opts_f64, "checkServerIdentity");
+        if JsValue::from_bits(opts_f64.to_bits()).is_pointer() {
+            let alpn = perry_ffi::object_field_by_name(
+                JsValue::from_bits(opts_f64.to_bits()),
+                "ALPNProtocols",
+            );
+            if alpn.is_pointer() {
+                tls.alpn_protocols = perry_ext_net::parse_alpn(f64::from_bits(alpn.bits()));
+            }
+        }
         tls.peer_certificate_cn = tls
             .client_pfx
             .iter()
@@ -427,6 +442,9 @@ pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
     }
     if agent.servername.is_some() {
         request.servername = agent.servername.clone();
+    }
+    if !agent.alpn_protocols.is_empty() {
+        request.alpn_protocols = agent.alpn_protocols.clone();
     }
     for (field, value) in &agent.session_identity {
         request.session_identity.retain(|(name, _)| name != field);

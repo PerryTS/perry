@@ -1532,7 +1532,7 @@ js_ext_net_is_socket_address_handle	i32s	i64
 js_ext_net_is_socket_handle	i32s	i64
 js_ext_net_nm_install	void	
 js_ext_net_server_listen_args	f64	i64,ptr,usize
-js_ext_net_set_tls_metadata	void	i64,ptr,usize,ptr,usize,i64,i32s
+js_ext_net_set_tls_metadata	void	i64,ptr,usize,ptr,usize,i64
 js_ext_net_socket_alloc	i64	f64
 js_ext_net_socket_connect	i64	f64,f64,f64
 js_ext_net_socket_emit	f64	i64,i64,ptr,usize
@@ -2020,7 +2020,6 @@ js_https_agent_new	i64	f64
 js_https_get	i64	f64,i64
 js_https_get_overload	i64	i64
 js_https_global_agent_emit	void	ptr,usize,f64,f64
-js_https_global_agent_override_value	f64	
 js_https_global_agent_sync_maps	void	f64,f64,f64
 js_https_request	i64	f64,i64
 js_https_request_overload	i64	i64
@@ -3711,7 +3710,7 @@ js_register_handle_property_dispatch_extension	void	ptr
 js_register_handle_property_set_dispatch	void	ptr
 js_register_handle_property_set_dispatch_extension	void	ptr
 js_register_handle_prototype_dispatch	void	ptr
-js_register_http_agent_handle_probe	void	ptr
+js_register_http_client_handle_kind_probe	void	ptr
 js_register_http_incoming_body_reader	void	ptr
 js_register_http_incoming_read_hook	void	ptr
 js_register_http_server_handle_kind_probe	void	ptr

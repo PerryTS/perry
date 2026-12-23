@@ -47,10 +47,12 @@ use perry_ffi::{
 };
 use std::collections::{HashMap, VecDeque};
 
+mod session_cache;
 mod tls_compat;
+pub(crate) use session_cache::install_prototype;
 pub(crate) use tls_compat::{
-    emit_client_keylog, invalidate_tls_sessions_for_server_port, merge_tls_defaults,
-    parsed_pfx_identity, request_key_from_options, resolve_https_agent_handle,
+    default_https_agent_handle, emit_client_keylog, invalidate_tls_sessions_for_server_port,
+    merge_tls_defaults, parsed_pfx_identity, request_key_from_options, resumption,
     set_tls_session_authorized, tls_session_authorized, tls_session_for_request,
 };
 use tls_compat::{emit_default_https_agent, sync_default_https_agent};
@@ -64,6 +66,24 @@ unsafe extern "C" {
         method_name_ptr: *const u8,
         method_name_len: usize,
     ) -> f64;
+}
+
+unsafe extern "C" {
+    fn js_is_truthy(value: f64) -> i32;
+}
+
+/// An int32-tagged number as a plain double; any other value unchanged.
+fn plain_number(value: f64) -> f64 {
+    let number = JsValue::from_bits(value.to_bits());
+    if number.is_number() {
+        number.to_number()
+    } else {
+        value
+    }
+}
+
+pub(crate) fn is_https(handle: Handle) -> bool {
+    agent_field(handle, false, |agent| agent.secure)
 }
 
 fn bool_f64(value: bool) -> f64 {
@@ -95,7 +115,13 @@ pub struct AgentHandle {
     pub(crate) owner_agent: u64,
     /// The built-in HTTPS Agent is an app record belonging to this JS heap.
     pub(crate) default_https: bool,
+    /// An `https.Agent`, whatever its writable `protocol` says.
+    pub(crate) secure: bool,
     pub protocol: Option<String>,
+    /// `agent.defaultPort`, a writable JS value.
+    pub(crate) default_port: f64,
+    /// `agent._sessionCache` once read, `undefined` before.
+    pub(crate) session_cache: f64,
     pub keep_alive: bool,
     pub keep_alive_msecs: f64,
     /// Milliseconds subtracted from a server's advertised keep-alive timeout
@@ -137,13 +163,17 @@ pub struct AgentHandle {
     /// sessions. Node exposes opaque session bytes through `TLSSocket`, while
     /// the transport keeps them inside rustls; this mirror preserves the cache and
     /// eviction semantics without exposing backend internals.
-    pub max_cached_sessions: usize,
+    /// `maxCachedSessions` as the program wrote it; a non-number sets no limit.
+    pub max_cached_sessions: f64,
     /// Opaque session id, the server port it belongs to, and whether its peer
     /// was authorized. Keeping the port structurally avoids guessing inside the
     /// colon-delimited Agent key.
     pub tls_sessions: HashMap<String, (u64, u16, bool)>,
     pub tls_session_order: VecDeque<String>,
     pub next_tls_session: u64,
+    /// The sessions this agent's connections resume, as Node keeps them per
+    /// Agent. Created by its first TLS connection.
+    pub(crate) resumption: Option<rustls::client::Resumption>,
     /// HTTPS options supplied to the Agent constructor. Request-local
     /// options override these before verifier/session selection.
     pub(crate) tls_defaults: crate::tls_client::TlsOptions,
@@ -154,7 +184,10 @@ impl Default for AgentHandle {
         AgentHandle {
             owner_agent: perry_ffi::agent_post::current_agent(),
             default_https: false,
+            secure: false,
             protocol: Some("http:".to_string()),
+            default_port: 80.0,
+            session_cache: f64::from_bits(TAG_UNDEFINED),
             keep_alive: false,
             keep_alive_msecs: 1000.0,
             agent_keep_alive_timeout_buffer: 1000.0,
@@ -172,10 +205,11 @@ impl Default for AgentHandle {
             queued_requests: HashMap::new(),
             active_socket_handles: HashMap::new(),
             free_socket_handles: HashMap::new(),
-            max_cached_sessions: 100,
+            max_cached_sessions: 100.0,
             tls_sessions: HashMap::new(),
             tls_session_order: VecDeque::new(),
             next_tls_session: 0,
+            resumption: None,
             tls_defaults: crate::tls_client::TlsOptions::default(),
         }
     }
@@ -431,35 +465,6 @@ unsafe fn read_closure_field(obj_f64: f64, field: &str) -> i64 {
 /// straight off the original object instead.
 pub(crate) unsafe fn request_create_connection_from_options(options_f64: f64) -> i64 {
     unsafe { read_closure_field(options_f64, "createConnection") }
-}
-
-/// `options.agent === false`: Node's "a fresh socket for this request, closed
-/// when it ends" — `new Agent()` with its default `keepAlive: false`, so the
-/// request goes out with `Connection: close` (#11452).
-pub(crate) unsafe fn agent_is_false(options_f64: f64) -> bool {
-    unsafe { read_field_bits(options_f64, "agent") == Some(0x7FFC_0000_0000_0003) }
-}
-
-/// Extract an `options.agent` handle from `options_f64`. Returns `None`
-/// when the field is missing or does not resolve to an AgentHandle. Canonical
-/// native handles and the existing embedding pointer carriers are accepted.
-pub(crate) unsafe fn agent_handle_from_options(options_f64: f64) -> Option<Handle> {
-    unsafe {
-        let bits = read_field_bits(options_f64, "agent")?;
-        let upper = bits >> 48;
-        let candidate = if JsValue::from_bits(bits).is_handle() || upper == 0x7FFD {
-            (bits & PTR_MASK) as Handle
-        } else if upper == 0 && bits >= 0x10000 {
-            bits as Handle
-        } else {
-            return None;
-        };
-        if get_handle_mut::<AgentHandle>(candidate).is_some() {
-            Some(candidate)
-        } else {
-            None
-        }
-    }
 }
 
 // ------------------------------------------------------------------
@@ -850,7 +855,20 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
                 visitor.visit_i64_slot(socket);
             }
         }
-        visitor.visit_nanbox_f64_slot(&mut agent.agent_keep_alive_timeout_buffer);
+        for value in [
+            &mut agent.agent_keep_alive_timeout_buffer,
+            &mut agent.default_port,
+            &mut agent.max_cached_sessions,
+            &mut agent.session_cache,
+        ] {
+            // The program may have stored a handle here, whose marking reads
+            // this registry: a full mark visits it after the walk.
+            if visitor.is_full_mark() {
+                named.push(value.to_bits());
+            } else {
+                visitor.visit_nanbox_f64_slot(value);
+            }
+        }
         if agent.create_connection != 0 {
             visitor.visit_i64_slot(&mut agent.create_connection);
         }
@@ -876,6 +894,10 @@ pub(crate) fn retire_agent_roots(owner: u64) {
         agent.requests.clear();
         agent.create_connection = 0;
         agent.create_socket = 0;
+        agent.agent_keep_alive_timeout_buffer = 1000.0;
+        agent.default_port = 0.0;
+        agent.max_cached_sessions = 0.0;
+        agent.session_cache = f64::from_bits(TAG_UNDEFINED);
         agent.tls_defaults.check_server_identity_callback = 0;
         agent.destroyed = true;
     });
@@ -939,21 +961,16 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
             "sockets" => js_http_agent_sockets(handle),
             "freeSockets" => js_http_agent_free_sockets(handle),
             "requests" => js_http_agent_requests(handle),
-            "_sessionCache" => {
-                let scope = perry_ffi::TransientRootScope::enter();
-                let map = scope.root_nanbox(empty_object_f64());
-
-                let object = perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record();
-                if object.is_null() {
-                    f64::from_bits(TAG_UNDEFINED)
-                } else {
-                    perry_ffi::js_object_set_field(
-                        object,
-                        0,
-                        JsValue::from_bits(map.get().to_bits()),
-                    );
-                    f64::from_bits(JsValue::from_object_ptr(object as *mut u8).bits())
-                }
+            "maxCachedSessions" => agent_field(handle, f64::from_bits(TAG_UNDEFINED), |agent| {
+                agent.max_cached_sessions
+            }),
+            "_sessionCache" => session_cache::of_handle(handle),
+            "_getSession" if is_https(handle) => bind_agent_method_value(handle, b"_getSession"),
+            "_cacheSession" if is_https(handle) => {
+                bind_agent_method_value(handle, b"_cacheSession")
+            }
+            "_evictSession" if is_https(handle) => {
+                bind_agent_method_value(handle, b"_evictSession")
             }
             _ => f64::from_bits(TAG_UNDEFINED),
         }
@@ -988,6 +1005,21 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
                 js_http_agent_set_keep_alive_timeout_buffer(handle, value)
             }
             "keepAlive" => js_http_agent_set_keep_alive(handle, value),
+            "protocol" => {
+                let protocol = JsValue::from_bits(value.to_bits()).to_owned_string();
+                if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+                    agent.protocol = protocol;
+                }
+            }
+            "defaultPort" | "maxCachedSessions" | "_sessionCache" => {
+                if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+                    *match property.as_ref() {
+                        "defaultPort" => &mut agent.default_port,
+                        "maxCachedSessions" => &mut agent.max_cached_sessions,
+                        _ => &mut agent.session_cache,
+                    } = plain_number(value);
+                }
+            }
             "createConnection" | "createSocket" => {
                 let bits = value.to_bits();
                 let ptr = if JsValue::from_bits(bits).is_pointer() {
@@ -1023,14 +1055,16 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
             return f64::from_bits(TAG_UNDEFINED);
         }
         let method = String::from_utf8_lossy(std::slice::from_raw_parts(method_ptr, method_len));
+        let arg = |index: usize| {
+            if !args_ptr.is_null() && index < args_len {
+                *args_ptr.add(index)
+            } else {
+                f64::from_bits(TAG_UNDEFINED)
+            }
+        };
         match method.as_ref() {
             "getName" => {
-                let options = if !args_ptr.is_null() && args_len > 0 {
-                    *args_ptr
-                } else {
-                    f64::from_bits(TAG_UNDEFINED)
-                };
-                let ptr = js_http_agent_get_name(handle, options);
+                let ptr = js_http_agent_get_name(handle, arg(0));
                 f64::from_bits(JsValue::from_string_ptr(ptr).bits())
             }
             "destroy" => handle_value(js_http_agent_destroy(handle)),
@@ -1039,27 +1073,29 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
             // this as a real socket factory matters when user code wraps the
             // method, inspects the options, and delegates with `.call(agent, ...)`.
             "createConnection" => {
-                let undefined = f64::from_bits(TAG_UNDEFINED);
-                let arg = |index: usize| {
-                    if !args_ptr.is_null() && index < args_len {
-                        *args_ptr.add(index)
-                    } else {
-                        undefined
-                    }
-                };
-                let is_https = agent_field(handle, false, |agent| {
-                    agent.protocol.as_deref() == Some("https:")
-                });
-                let socket = if is_https {
-                    perry_ext_net::js_tls_connect(arg(0), arg(1), arg(2), arg(3))
-                } else {
-                    perry_ext_net::js_net_socket_connect(arg(0), arg(1), arg(2))
-                };
-                install_connection_abort_signal(arg(0), socket);
-                handle_value(socket)
+                create_connection(is_https(handle), [arg(0), arg(1), arg(2), arg(3)])
+            }
+            name if is_https(handle) => {
+                session_cache::call(handle_value(handle), name, [arg(0), arg(1)])
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED))
             }
             _ => f64::from_bits(TAG_UNDEFINED),
         }
+    }
+}
+
+unsafe fn create_connection(secure: bool, args: [f64; 4]) -> f64 {
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(args[0]);
+        let socket = if secure {
+            perry_ext_net::js_tls_connect(args[0], args[1], args[2], args[3])
+        } else {
+            perry_ext_net::js_net_socket_connect(args[0], args[1], args[2])
+        };
+        let socket = scope.root_addr(socket);
+        install_connection_abort_signal(options.get(), socket.get());
+        handle_value(socket.get())
     }
 }
 
@@ -1072,11 +1108,17 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
         ensure_gc_scanner_registered();
 
         let mut agent = AgentHandle {
+            secure: default_protocol == "https:",
             protocol: Some(default_protocol.to_string()),
+            default_port: if default_protocol == "https:" {
+                443.0
+            } else {
+                80.0
+            },
             ..AgentHandle::default()
         };
 
-        if default_protocol == "https:" {
+        if agent.secure {
             agent.tls_defaults = crate::tls_client::parse_tls_options(options_f64);
             agent.tls_defaults.check_server_identity_from_agent =
                 agent.tls_defaults.check_server_identity_callback != 0;
@@ -1119,12 +1161,19 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
             if let Some(v) = read_number_field(options_f64, "timeout") {
                 agent.timeout_ms = Some(v);
             }
-            if let Some(v) = read_number_field(options_f64, "maxCachedSessions") {
-                agent.max_cached_sessions = if v.is_finite() && v > 0.0 {
-                    v as usize
+            if let Some(v) = read_field_bits(options_f64, "maxCachedSessions") {
+                agent.max_cached_sessions = plain_number(f64::from_bits(v));
+            }
+            if let Some(v) = read_field_bits(options_f64, "defaultPort") {
+                let value = f64::from_bits(v);
+                agent.default_port = if js_is_truthy(value) != 0 {
+                    plain_number(value)
                 } else {
-                    0
+                    80.0
                 };
+            }
+            if let Some(protocol) = read_string_field(options_f64, "protocol") {
+                agent.protocol = Some(protocol).filter(|protocol| !protocol.is_empty());
             }
             if let Some(s) = read_string_field(options_f64, "scheduling") {
                 // Node throws TypeError [ERR_INVALID_ARG_VALUE] for
@@ -1188,11 +1237,11 @@ pub unsafe extern "C" fn js_http_agent_get_name(
     handle: Handle,
     options_f64: f64,
 ) -> *mut StringHeader {
-    unsafe {
-        let is_https = get_handle_mut::<AgentHandle>(handle)
-            .and_then(|a| a.protocol.as_deref().map(|p| p == "https:"))
-            .unwrap_or(false);
+    unsafe { agent_name(is_https(handle), options_f64) }
+}
 
+unsafe fn agent_name(is_https: bool, options_f64: f64) -> *mut StringHeader {
+    unsafe {
         let opts = crate::parse_options_object(options_f64);
         let mut name = build_http_agent_name(opts.as_ref());
         if is_https {
@@ -1491,11 +1540,7 @@ pub extern "C" fn js_http_agent_destroyed(handle: Handle) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_default_port(handle: Handle) -> f64 {
-    match agent_field(handle, Some("http:".to_string()), |a| a.protocol.clone()).as_deref() {
-        Some("https:") => 443.0,
-        Some("http:") => 80.0,
-        _ => 0.0,
-    }
+    agent_field(handle, 80.0, |agent| agent.default_port)
 }
 
 /// `agent.sockets` — per-origin arrays sized to the active connection count.
@@ -1810,12 +1855,13 @@ mod tests {
             "agent",
             f64::from_bits(JsValue::from_handle(handle as u64).bits()),
         );
-        assert_eq!(
-            unsafe { agent_handle_from_options(options.get()) },
-            Some(handle)
-        );
+        let pool = || {
+            let agent = unsafe { read_field_bits(options.get(), "agent") }.unwrap();
+            crate::request_agent::pool(f64::from_bits(agent), "http")
+        };
+        assert_eq!(pool(), handle);
         drop_handle(handle);
-        assert_eq!(unsafe { agent_handle_from_options(options.get()) }, None);
+        assert_eq!(pool(), 0);
     }
 
     #[test]

@@ -113,6 +113,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
 
     let mut incoming_listeners = HashMap::new();
@@ -242,6 +243,7 @@ fn drain_streamed_body(chunks: &[&[u8]]) -> Vec<u8> {
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
 
     unsafe {
