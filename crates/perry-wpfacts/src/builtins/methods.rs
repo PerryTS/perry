@@ -758,6 +758,19 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
             unknown_method(m, call, &format!("argument of a written method {n}"));
         }
     }
+    // Rule EE-KEY: a computed key on an emitter may name any of its emitter
+    // methods (ECMA-262 13.3.6.1: the call runs what [[Get]](t, key) gives),
+    // whose effect is on the listeners `t` keeps, not on what the call's
+    // own arguments reach: each one the key can spell runs as its named
+    // call, beside the computed call below.
+    if matches!(key, Key::Any(_)) {
+        for n in emitter_methods(m, t) {
+            if m.key_may_name_str(key, n) {
+                let a = m.atom(n);
+                own_method_inner(m, t, Key::Named(a), call);
+            }
+        }
+    }
     match m.toks[t as usize].clone() {
         // Inherited Annex B methods run through the prototype-chain
         // summary. An opaque own-method summary beside it would also
@@ -906,6 +919,41 @@ fn object_proto_holds(m: &mut Model, t: Tok, native: &str, name: &str, call: Cal
     }
     m.native_missing.push((t, a, NativeMiss::Call(t, call)));
     true
+}
+
+/// Rule EE-KEY: the methods of node's `EventEmitter.prototype` the realm
+/// declares as functions of `t`, a host object (`process`, `node:cluster`'s
+/// default export) or an object a realm declaration made (an HTTP server):
+/// none unless `emit` is one, which makes `t` an emitter.
+fn emitter_methods(m: &Model, t: Tok) -> Vec<&'static str> {
+    if m.unit_mode {
+        return Vec::new();
+    }
+    let holds = |n: &str| match &m.toks[t as usize] {
+        TokKind::Builtin(ns) => m
+            .namespace_property(*ns, n)
+            .is_some_and(|p| p.native.is_some()),
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
+            TmplKind::BObj { what, .. } => members::realm_born(what).is_some_and(|born| {
+                matches!(
+                    members::realm_chain_find(born, n),
+                    members::RealmFind::Own(p, _)
+                        if matches!(p.value, perry_hir::realm_manifest::RealmOwnValue::Reference(_))
+                )
+            }),
+            _ => false,
+        },
+        _ => false,
+    };
+    if !holds("emit") {
+        return Vec::new();
+    }
+    members::realm_entry(EE_PROTO)
+        .map_or(&[][..], |e| e.own)
+        .iter()
+        .filter(|p| !p.symbol && p.key != "constructor" && holds(p.key))
+        .map(|p| p.key)
+        .collect()
 }
 
 /// Builtin methods found on the prototype chain (`Object.prototype` and
