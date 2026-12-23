@@ -350,6 +350,8 @@ unsafe fn dispatch_symbol_bound_method(
             args.len(),
             param_count,
             has_rest,
+            // Computed symbol methods never synthesize an `arguments` object.
+            0,
         );
         crate::object::static_private_owner_pop();
         result

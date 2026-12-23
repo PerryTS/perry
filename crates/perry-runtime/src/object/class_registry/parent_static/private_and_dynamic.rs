@@ -312,7 +312,18 @@ pub(crate) unsafe fn call_private_static_method_for_owner(
     crate::object::static_private_owner_push(private_brand.get_nanbox_f64());
     crate::object::private_lexical_brand_push(private_brand.get_nanbox_f64());
     crate::object::static_this_arm_if_unarmed(this_value.get_nanbox_f64());
-    let result = call_registered_static_method(func_ptr, args_ptr, args_len, param_count, has_rest);
+    let result = call_registered_static_method(
+        func_ptr,
+        args_ptr,
+        args_len,
+        param_count,
+        has_rest,
+        if has_rest {
+            own_static_method_rest_flags(owner_class_id, name)
+        } else {
+            0
+        },
+    );
     crate::object::static_this_disarm();
     crate::object::private_lexical_brand_pop();
     crate::object::static_private_owner_pop();
