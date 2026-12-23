@@ -69,6 +69,7 @@ impl Fixture {
             head_received: false,
             headers_sent: false,
             remote_end: false,
+            bodyless: false,
             local_end: false,
             dispatched: false,
             no_body: false,
@@ -161,7 +162,6 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
         request: crate::server::request::handle_to_pointer_f64(request),
         response: crate::server::request::handle_to_pointer_f64(f.response),
         route: None,
-        skip_default_response: false,
         h2_stream_handle: 0,
         h2_stream_headers: Vec::new(),
         is_check_continue: false,
@@ -180,4 +180,94 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
     assert!(get_handle::<response::ServerResponse>(f.response).is_none());
     assert!(get_handle::<String>(request).is_none());
     perry_ffi::drop_handle(server_handle);
+}
+
+/// Answered with its body still in the outbox, the pair is retired while the
+/// transport stream lives: a later reset must not abort whoever has the id now.
+#[test]
+fn a_retired_pair_is_named_by_neither_the_transport_nor_the_stream() {
+    let f = Fixture::new();
+    let request = register_handle(String::from("request fixture"));
+    let stream = crate::server::http2_server::register_turnloop_stream_handle(
+        f.session,
+        f.conn,
+        1,
+        Vec::new(),
+    );
+    with_owned(f.conn, |c| c.streams[0].request_handle = request);
+    crate::server::http2_server::server_stream::attach_exchange(stream, request, f.response, false);
+    get_handle_mut::<response::ServerResponse>(f.response)
+        .unwrap()
+        .writable_ended = true;
+    crate::server::http2_server::server_stream::detach_exchange(f.response);
+    let exchange = get_handle::<crate::server::http2_server::Http2StreamHandle>(stream)
+        .and_then(|s| s.exchange)
+        .unwrap();
+    assert_eq!((exchange.request, exchange.response), (0, 0));
+    crate::server::turnloop_serve::take_aborted();
+    with_owned(f.conn, |c| super::super::stream::on_reset(c, 1, 8));
+    assert!(crate::server::turnloop_serve::take_aborted().is_empty());
+    perry_ffi::drop_handle(stream);
+    perry_ffi::drop_handle(request);
+}
+
+/// A timer left behind would fire on whoever has the response's id next.
+#[test]
+fn a_retired_pair_has_no_timer() {
+    use crate::server::http2_server::server_stream::{detach_exchange, restart_timer};
+    let f = Fixture::new();
+    let response = || get_handle_mut::<response::ServerResponse>(f.response).unwrap();
+    restart_timer(f.response);
+    assert_eq!(response().timer, 0, "no setTimeout() asked for one");
+    response().timeout = 60_000.0;
+    restart_timer(f.response);
+    let first = response().timer;
+    assert!(first != 0);
+    restart_timer(f.response);
+    assert!(response().timer != 0 && response().timer != first);
+    detach_exchange(f.response);
+    assert_eq!((response().timer, response().timeout), (0, 0.0));
+}
+
+#[test]
+fn a_reset_stream_is_a_gone_peer_while_its_session_lives() {
+    let f = Fixture::new();
+    assert!(!response::stream_receiver_gone(f.response));
+    with_owned(f.conn, |c| super::super::stream::on_reset(c, 1, 8));
+    assert!(peek(f.conn, |_| ()).is_some());
+    assert!(response::stream_receiver_gone(f.response));
+}
+
+/// A read asked for before the request is over never runs once it is retired
+/// or destroyed, and `'end'` is not reported for a body no one took.
+#[test]
+fn a_retired_or_destroyed_request_reads_nothing() {
+    use crate::server::request::{self, IncomingMessage};
+    let message = || {
+        let mut im = IncomingMessage::new(
+            "POST".into(),
+            "/".into(),
+            Default::default(),
+            Vec::new(),
+            b"body".to_vec(),
+            String::new(),
+            0,
+        );
+        im.arrived = false;
+        im.flowing = Some(true);
+        request::alloc_incoming_message(im)
+    };
+    crate::test_runtime::initialize();
+    let destroyed = message();
+    request::message_mut(destroyed).unwrap().destroyed = true;
+    request::arrive_body(destroyed);
+    let im = request::message_mut(destroyed).unwrap();
+    assert!(!im.data_emitted && !im.end_emitted);
+
+    let retired = message();
+    request::retire_incoming_message(retired);
+    request::arrive_body(retired);
+    let im = request::message_mut(retired).unwrap();
+    assert!(!im.data_emitted && im.body_bytes.is_empty() && im.listeners.is_empty());
+    perry_ffi::drop_handle(destroyed);
 }

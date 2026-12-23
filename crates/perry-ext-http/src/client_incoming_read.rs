@@ -689,7 +689,7 @@ pub(crate) fn is_paused(handle: Handle) -> f64 {
 /// The bytes `res.unshift(chunk, encoding)` puts back, as Node's
 /// `Buffer.from(chunk, encoding)`; `None` for a value that is neither a string
 /// nor bytes.
-fn unshift_bytes(chunk: f64, encoding: f64) -> Option<Vec<u8>> {
+pub(crate) fn unshift_bytes(chunk: f64, encoding: f64) -> Option<Vec<u8>> {
     unsafe extern "C" {
         fn js_encoding_tag_from_value(value: f64) -> i32;
         fn js_buffer_from_value(value: i64, encoding: i32) -> *mut perry_ffi::BufferHeader;

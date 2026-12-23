@@ -4,6 +4,9 @@ js_argon2_verify	NR_GCPTR	crates/perry-ext-argon2/src/lib.rs	*mut Promise
 js_bcrypt_compare	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
 js_bcrypt_gen_salt	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
 js_bcrypt_hash	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
+js_better_sqlite3_close	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
+js_better_sqlite3_exec	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
+js_better_sqlite3_open	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
 js_buffer_alloc_unsafe_slow	NR_GCPTR	crates/perry-runtime/src/buffer/from.rs	*mut BufferHeader
 js_buffer_copy_bytes_from	NR_GCPTR	crates/perry-runtime/src/buffer/copy_bytes.rs	*mut BufferHeader
 js_buffer_transcode	NR_GCPTR	crates/perry-runtime/src/buffer/transcode.rs	*mut BufferHeader
@@ -116,7 +119,6 @@ js_sharp_to_buffer	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
 js_sharp_to_file	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
 js_sharp_trim	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_webp	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sqlite_open	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
 js_sqlite_prepare	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
 js_sqlite_stmt_all	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ArrayHeader
 js_sqlite_stmt_columns	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ArrayHeader

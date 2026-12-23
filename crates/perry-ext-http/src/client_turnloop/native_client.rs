@@ -878,7 +878,16 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             run(&socket, effects);
         }
         tl::NET_EOF => {
-            let effects = with_conn(&socket, protocol::on_eof).unwrap_or_default();
+            let early = net::tls_installed(socket.value())
+                && net::handshake_failed(net::state(socket.value()));
+            let effects = with_conn(&socket, |conn| {
+                if early {
+                    protocol::on_destroy(conn, "ECONNRESET", net::ENDED_BEFORE_SECURE)
+                } else {
+                    protocol::on_eof(conn)
+                }
+            })
+            .unwrap_or_default();
             net::eof(socket.value());
             run(&socket, effects);
         }

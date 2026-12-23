@@ -1,0 +1,253 @@
+//! The life of a server `Http2Stream`: one state, and the only transitions
+//! allowed on it. `server_stream` emits the events; every method there asks
+//! this table first.
+//!
+//! From Node 26.12.1's `lib/internal/http2/core.js` (`closeStream`,
+//! `onStreamClose`, `_destroy`, `kMaybeDestroy`). Node keeps two facts, the
+//! life of the stream and that of its writable side, so the state has both.
+//!
+//! | event            | life `Open`            | `Closed`          | `Destroyed`, `Gone` |
+//! |------------------|------------------------|-------------------|---------------------|
+//! | `close(code)`    | `Closed`, keeps `code` | nothing           | nothing             |
+//! | `destroy(error)` | `Destroyed`            | `Destroyed`       | nothing             |
+//! | peer's reset     | as `close(code)`; with a code also `destroy()` | nothing | nothing |
+//! | session's end    | `Destroyed`            | `Destroyed`       | nothing             |
+//! | both sides ended | `Closed`, `Destroyed`  | `Destroyed`       | nothing             |
+//! | `'close'`        | -                      | -                 | `Gone`              |
+//!
+//! | event            | writable `Open`                    | `Ending`   | `Flushing` | `Finished`, `Failed` |
+//! |------------------|------------------------------------|------------|------------|----------------------|
+//! | `end()`          | `Ending`, or `Flushing` with data  | nothing    | nothing    | nothing              |
+//! | `close(code)`    | `'aborted'`, then as `end()`       | nothing    | nothing    | nothing              |
+//! | `destroy(error)` | `'aborted'` if not closed, `Failed`| still ends | `Failed`   | nothing              |
+//! | the tail runs    | -                                  | `Finished` | `Finished` | nothing              |
+//!
+//! `Failed` runs no `'finish'`, and its callbacks get the error.
+
+/// Ordered: a stream only moves forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Life {
+    Open,
+    /// It has a code, and `stream.closed` holds.
+    Closed,
+    /// `stream.destroyed` holds; `'error'` and `'close'` are on their way.
+    Destroyed,
+    /// `'close'` was emitted.
+    Gone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Writable {
+    Open,
+    /// Nothing is left to send: `'finish'` is on the next tick.
+    Ending,
+    /// `'finish'` waits until the transport has the data.
+    Flushing,
+    Finished,
+    Failed,
+}
+
+/// What the transport last said about the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Transport {
+    Live,
+    /// It let go of the stream: both sides ended, or it was reset from here.
+    Done,
+    /// The peer reset the stream, with this code.
+    Reset(u32),
+    /// The session is over.
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StreamState {
+    life: Life,
+    writable: Writable,
+    transport: Transport,
+    /// A write's callback has not run yet.
+    pub(crate) writing: bool,
+    /// `'error'` was emitted; a stream has one.
+    errored: bool,
+}
+
+/// What a `close()` that counts has to do.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Close {
+    /// Emit `'aborted'` and end the writable side.
+    pub(crate) aborts: bool,
+    /// Reset the stream now, not after what `end()` left to send.
+    pub(crate) resets: bool,
+}
+
+/// What a `destroy()` that counts has to do.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Destroy {
+    pub(crate) aborts: bool,
+    /// The stream was not closed: its code comes from here.
+    pub(crate) sets_code: bool,
+    /// Callbacks that will not see their data sent get the error.
+    pub(crate) fails: bool,
+}
+
+impl StreamState {
+    pub(crate) fn new() -> Self {
+        Self {
+            life: Life::Open,
+            writable: Writable::Open,
+            transport: Transport::Live,
+            writing: false,
+            errored: false,
+        }
+    }
+
+    pub(crate) fn life(&self) -> Life {
+        self.life
+    }
+
+    pub(crate) fn writable(&self) -> Writable {
+        self.writable
+    }
+
+    pub(crate) fn transport(&self) -> Transport {
+        self.transport
+    }
+
+    /// The first report stands: a retired stream has no later one.
+    pub(crate) fn report(&mut self, transport: Transport) {
+        if self.transport == Transport::Live {
+            self.transport = transport;
+        }
+    }
+
+    /// `end()`: how the writable side now ends, or `None` if it already did.
+    pub(crate) fn end(&mut self, has_data: bool) -> Option<Writable> {
+        if self.writable != Writable::Open {
+            return None;
+        }
+        self.writable = if has_data || self.writing {
+            Writable::Flushing
+        } else {
+            Writable::Ending
+        };
+        Some(self.writable)
+    }
+
+    pub(crate) fn close(&mut self, code: u32) -> Option<Close> {
+        if self.life != Life::Open {
+            return None;
+        }
+        self.life = Life::Closed;
+        let aborts = self.writable == Writable::Open;
+        Some(Close {
+            aborts,
+            resets: aborts || code != 0 || self.writable == Writable::Finished,
+        })
+    }
+
+    pub(crate) fn destroy(&mut self) -> Option<Destroy> {
+        if self.life >= Life::Destroyed {
+            return None;
+        }
+        let sets_code = self.life == Life::Open;
+        self.life = Life::Destroyed;
+        let open = self.writable == Writable::Open;
+        let fails = open || self.writable == Writable::Flushing;
+        if fails {
+            self.writable = Writable::Failed;
+        }
+        Some(Destroy {
+            aborts: open && sets_code,
+            sets_code,
+            fails,
+        })
+    }
+
+    /// The tail of the writable side runs now. Data the transport took also
+    /// ended the stream, which is then closed for its callbacks.
+    pub(crate) fn finish(&mut self) -> bool {
+        match self.writable {
+            Writable::Ending => {}
+            Writable::Flushing => self.life = self.life.max(Life::Closed),
+            _ => return false,
+        }
+        self.writable = Writable::Finished;
+        true
+    }
+
+    /// `'error'` is due now, unless the stream had one.
+    pub(crate) fn error(&mut self) -> bool {
+        !std::mem::replace(&mut self.errored, true)
+    }
+
+    pub(crate) fn errored(&self) -> bool {
+        self.errored
+    }
+
+    /// `'close'` is due now.
+    pub(crate) fn gone(&mut self) -> bool {
+        std::mem::replace(&mut self.life, Life::Gone) != Life::Gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_counts_once_and_aborts_only_an_open_writable() {
+        let mut open = StreamState::new();
+        let both = Close {
+            aborts: true,
+            resets: true,
+        };
+        assert_eq!(open.close(0), Some(both));
+        assert_eq!(open.close(2), None);
+
+        let mut ending = StreamState::new();
+        assert_eq!(ending.end(true), Some(Writable::Flushing));
+        let close = ending.close(2).unwrap();
+        assert!(!close.aborts && close.resets);
+
+        let mut sending = StreamState::new();
+        sending.end(true);
+        assert!(!sending.close(0).unwrap().resets, "the body goes out first");
+    }
+
+    #[test]
+    fn a_finished_stream_is_closed_for_its_own_callbacks() {
+        let mut state = StreamState::new();
+        state.end(true);
+        assert!(state.finish());
+        assert_eq!(state.close(2), None);
+        let destroy = state.destroy().unwrap();
+        assert!(!destroy.sets_code && !destroy.fails && !destroy.aborts);
+        assert!(!state.finish());
+    }
+
+    #[test]
+    fn destroy_fails_what_waits_for_the_transport_only() {
+        let mut flushing = StreamState::new();
+        flushing.end(true);
+        assert!(flushing.destroy().unwrap().fails);
+        assert!(!flushing.finish());
+
+        let mut ending = StreamState::new();
+        ending.end(false);
+        assert!(!ending.destroy().unwrap().fails);
+        assert!(ending.finish(), "its 'finish' was already on the next tick");
+        assert_eq!(ending.life(), Life::Destroyed);
+        assert!(ending.destroy().is_none());
+    }
+
+    #[test]
+    fn close_and_error_are_emitted_once() {
+        let mut state = StreamState::new();
+        state.report(Transport::Reset(8));
+        state.report(Transport::Done);
+        assert_eq!(state.transport(), Transport::Reset(8));
+        state.destroy();
+        assert!(state.error() && !state.error());
+        assert!(state.gone() && !state.gone());
+        assert_eq!(state.end(false), None);
+    }
+}

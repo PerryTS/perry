@@ -236,6 +236,8 @@ mod fd_sync_error_tests;
 #[cfg(all(test, unix))]
 #[path = "file_mode_tests.rs"]
 mod file_mode_tests;
+#[cfg(test)]
+mod options_value_tests;
 
 pub(crate) fn scan_fs_handle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     scan_filehandle_roots_mut(visitor);
@@ -455,7 +457,7 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
     options_value: f64,
 ) -> *mut StringHeader {
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     unsafe {
         // Debug: log path on Android
         #[cfg(target_os = "android")]
@@ -546,10 +548,10 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
 crate::realm_decl! { "node:fs.readFileSync", effects = { reads(field(arg(1), encoding)); path(arg(0)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_dispatch(path_value: f64, options_value: f64) -> f64 {
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     // Read the encoding once, before path validation, preserving option getter order.
     let encoding = read_file_encoding(options_value);
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
     if let Some(encoding) = encoding {
         let str_ptr = read_file_string_with_options(path_value, options_value, &encoding)
             .unwrap_or_else(|failure| unsafe {
@@ -572,7 +574,7 @@ pub(crate) unsafe fn read_file_value_result(
     encoding: Option<&str>,
 ) -> Result<f64, crate::error::CoreError> {
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     Ok(if let Some(encoding) = encoding {
         let str_ptr = read_file_string_with_options(path_value, options_value, encoding)
             .map_err(|failure| failure.async_core_error())?;
@@ -645,16 +647,28 @@ fn read_file_flag(options_value: f64) -> String {
     if value.is_undefined() || value.is_null() || js_string_value(options_value).is_some() {
         return "r".to_string();
     }
-    unsafe {
-        for field in [b"flag".as_slice(), b"flags".as_slice()] {
-            if let Some(v) = options_field_value(options_value, field) {
-                if let Some(s) = js_string_value(f64::from_bits(v.bits())) {
-                    return s;
-                }
-            }
-        }
+    let flag = unsafe { options_field_value(options_value, b"flag") };
+    match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
+        Some(flag) => checked_flag(f64::from_bits(flag.bits()), "r"),
+        None => file_options_flag(options_value, "r"),
     }
-    "r".to_string()
+}
+
+/// A `flag` option that is present. As in node's `stringToFlags`, a value that
+/// is neither a string nor an integer throws.
+fn checked_flag(flag: f64, default_flag: &str) -> String {
+    if let Some(text) = js_string_value(flag) {
+        return if text.is_empty() {
+            default_flag.to_string()
+        } else {
+            text
+        };
+    }
+    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
+        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
+        return default_flag.to_string();
+    }
+    crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
 }
 
 fn open_file_for_read_flag(
@@ -752,7 +766,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
     options_value: f64,
 ) -> Result<(), crate::error::CoreError> {
     validate::validate_path_or_fd("path", path_value, "write");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
 
     if let Some(fd) = numeric_fd_value(path_value) {
         let content_bytes = bytes_from_value(content_value);
@@ -776,7 +790,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
 
     let content_bytes = bytes_from_value(content_value);
 
-    let flag = file_options_flag(options_value, "a");
+    let flag = write_file_flag(options_value, "a");
     let mode = write_mode_from_options(options_value);
     let mut file = match open_file_for_write_flag(&path_str, &flag, mode) {
         Ok(file) => file,
@@ -1138,7 +1152,7 @@ pub extern "C-unwind" fn js_fs_read_file_binary_options(
     options_value: f64,
 ) -> *mut crate::buffer::BufferHeader {
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     unsafe {
         match read_file_bytes_with_options(path_value, options_value) {
             Ok(bytes) => buffer_from_file_bytes(&bytes),
@@ -1520,7 +1534,17 @@ fn file_options_flag(options_value: f64, default_flag: &str) -> String {
     unsafe {
         options_string_field(options_value, b"flag")
             .or_else(|| options_string_field(options_value, b"flags"))
+            .filter(|flag| !flag.is_empty())
             .unwrap_or_else(|| default_flag.to_string())
+    }
+}
+
+/// The `flag` of `writeFile` / `appendFile`: a falsy one is absent.
+fn write_file_flag(options_value: f64, default_flag: &str) -> String {
+    let flag = unsafe { options_field_value(options_value, b"flag") };
+    match flag.map(|flag| f64::from_bits(flag.bits())) {
+        Some(flag) if crate::value::js_is_truthy(flag) != 0 => checked_flag(flag, default_flag),
+        _ => file_options_flag(options_value, default_flag),
     }
 }
 
@@ -1813,7 +1837,7 @@ pub extern "C" fn js_fs_realpath_sync(path_value: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_sync_options(path_value: f64, options_value: f64) -> i64 {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let bytes = match realpath_bytes_result(path_value, "lstat") {
         Ok(bytes) => bytes,
         Err(err) => crate::exception::throw_core(err),
@@ -1828,7 +1852,7 @@ crate::realm_decl! { "node:fs.realpathSync", effects = { path(arg(0)); reads(fie
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     match realpath_value_result(path_value, options_value, "lstat") {
         Ok(value) => value,
         Err(err) => crate::exception::throw_core(err),
@@ -1838,7 +1862,7 @@ pub extern "C" fn js_fs_realpath_dispatch(path_value: f64, options_value: f64) -
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_promises_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     match realpath_value_result(path_value, options_value, "realpath") {
         Ok(value) => value,
         Err(err) => crate::exception::throw_core(err),
@@ -1851,7 +1875,7 @@ pub(crate) fn js_fs_realpath_value_result(
     syscall: &'static str,
 ) -> Result<f64, crate::error::CoreError> {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     realpath_value_result(path_value, options_value, syscall)
 }
 
@@ -1905,7 +1929,7 @@ pub extern "C" fn js_fs_mkdtemp_disposable_sync(prefix_value: f64, options_value
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_sync_options(prefix_value: f64, options_value: f64) -> i64 {
     validate::validate_path("prefix", prefix_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let bytes = match mkdtemp_bytes_result(prefix_value) {
         Ok(bytes) => bytes,
         Err(err) => crate::exception::throw_core(err),
@@ -1920,7 +1944,7 @@ crate::realm_decl! { "node:fs.mkdtempSync", effects = { path(arg(0)); reads(fiel
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_dispatch(prefix_value: f64, options_value: f64) -> f64 {
     validate::validate_path("prefix", prefix_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let bytes = match mkdtemp_bytes_result(prefix_value) {
         Ok(bytes) => bytes,
         Err(err) => crate::exception::throw_core(err),
@@ -2151,7 +2175,8 @@ pub(crate) fn js_fs_readlink_value_result(
     options_value: f64,
 ) -> Result<f64, crate::error::CoreError> {
     crate::fs::validate::validate_path("path", path_value);
-    crate::fs::validate::validate_string_or_object_options("options", options_value);
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     readlink_value_result(path_value, options_value)
 }
 

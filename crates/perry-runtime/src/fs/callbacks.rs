@@ -22,11 +22,12 @@ pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callb
 
     let cb_ptr = callback_from_options_arg(encoding, callback);
     let encoding_is_callback = !extract_closure_ptr(encoding).is_null();
-    let text_encoding = if encoding_is_callback {
-        None
+    let encoding = if encoding_is_callback {
+        f64::from_bits(TAG_UNDEFINED)
     } else {
-        read_file_encoding(encoding)
+        crate::fs::validate::validate_string_or_object_options("options", encoding)
     };
+    let text_encoding = read_file_encoding(encoding);
     // One read decides both arms. The old pre-flight `stat` probe only saw a
     // missing path, so a directory reached the reader, whose failure became
     // `(null, undefined)` for a Buffer and a synchronous throw for a string
@@ -366,7 +367,7 @@ pub extern "C" fn js_fs_readdir_callback(path_value: f64, arg1: f64, arg2: f64) 
     // Argument errors throw synchronously, as in Node; a directory that
     // cannot be read (ENOTDIR, EACCES, ...) goes to the callback.
     crate::fs::validate::validate_path("path", path_value);
-    crate::fs::validate::validate_string_or_object_options("options", options);
+    let options = crate::fs::validate::validate_string_or_object_options("options", options);
     let entries = match crate::exception::catch_js_throw(|| js_fs_readdir_sync(path_value, options))
     {
         Ok(entries) => entries,
@@ -737,7 +738,7 @@ pub extern "C" fn js_fs_mkdtemp_callback(prefix_value: f64, arg1: f64, arg2: f64
     };
     let cb = callback_or_arg2(arg1, arg2);
     validate::validate_path("prefix", prefix_value);
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     let value = match super::mkdtemp_bytes_result(prefix_value) {
         Ok(bytes) => {
             if fs_encoding_option(options).as_deref() == Some("buffer") {

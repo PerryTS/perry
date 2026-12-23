@@ -1308,8 +1308,8 @@ fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
 }
 
 /// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2, bit 1 is TLS 1.3,
-/// and bit 2 alone means that the options allow neither. Per-call options (including a SecureContext) win over mutable
-/// module defaults.
+/// or `TLS_VERSIONS_NONE`. Per-call options (including a SecureContext) win over
+/// mutable module defaults.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1332,7 +1332,7 @@ pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
     };
     let allows = |version| i32::from((min..=max).contains(&version));
     match allows(2) | allows(3) << 1 {
-        0 => 0b100,
+        0 => perry_abi::TLS_VERSIONS_NONE,
         mask => mask,
     }
 }

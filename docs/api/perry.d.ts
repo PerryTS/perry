@@ -274,7 +274,7 @@ declare module "bcrypt" {
 
 declare module "better-sqlite3" {
   /** stdlib */
-  export default function (p0: string): any;
+  export default function (filename?: string, options?: any): any;
 }
 
 declare module "buffer" {
