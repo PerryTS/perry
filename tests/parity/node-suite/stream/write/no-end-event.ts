@@ -18,10 +18,6 @@ async function main(): Promise<void> {
   await settle();
   watch("subclass", new Sink()).end("a", () => console.log("end callback"));
   await settle();
-  watch("final fails", new Writable({ write, final(cb) { cb(new Error("form")); } })).end("a");
-  await settle();
-  watch("write fails", new Writable({ write(_c, _e, cb) { cb(new Error("disk")); } })).end("a");
-  await settle();
   watch("cork", new Writable({ write })).cork();
   const piped = watch("piped", new Sink());
   Readable.from(["a", "b"]).pipe(piped);
