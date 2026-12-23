@@ -861,6 +861,10 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
         }
         let error = scope.root_nanbox(socket::error("ERR_STREAM_DESTROYED", "Socket is closed"));
         socket::cancel_callbacks(owner.get(), state.get(), error.get());
+        socket::leave_server(owner.get());
+        if own != link {
+            socket::leave_server(parent.get());
+        }
         provider::capture_socket(state.get(), record.get());
         super::native_transport::release_codec(owner.get());
         // The driver already retired this handle. No close is submitted here.
@@ -884,6 +888,7 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
             let error =
                 scope.root_nanbox(socket::error("ERR_STREAM_DESTROYED", "Socket is closed"));
             socket::cancel_callbacks(owner.get(), state.get(), error.get());
+            socket::leave_server(owner.get());
             provider::capture_socket(state.get(), record.get());
         }
         // The driver resource belongs to the parent. Dispose the wrapper's

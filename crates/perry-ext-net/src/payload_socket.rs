@@ -753,8 +753,15 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
         "destroyed",
         f64::from_bits(JsValue::TRUE.bits()),
     );
-    // The accepted socket stops counting when it is destroyed, even when
-    // the transport still owes its close callback.
+}
+
+/// The accepted socket stops counting when it is destroyed, even when the
+/// transport still owes its close callback. This can queue the server's
+/// 'close', so the socket's callbacks and 'error' must be queued before it.
+pub(crate) fn leave_server(owner: f64) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let state = scope.root_nanbox(state(owner.get()));
     let group = scope.root_nanbox(p::record_get(state.get(), "serverGroup"));
     super::payload_server::child_closed(owner.get(), group.get());
 }
@@ -821,6 +828,7 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
         {
             events::queue_emit(owner.get(), "error", &[error_value.get()]);
         }
+        leave_server(owner.get());
         provider::capture_socket(state.get(), record.get());
         // SAFETY: The rooted owner retains these family-checked links; memory-only release follows
         // the native borrow, and owed completions retain their own cell references.
@@ -926,6 +934,10 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
     // close acknowledgement. The one-shot lifecycle owns this publication.
     if had_error {
         events::queue_emit(owner.get(), "error", &[error_value.get()]);
+    }
+    leave_server(owner.get());
+    if own != socket {
+        leave_server(parent.get());
     }
     if let Some(target) = cancelled {
         super::payload_lookup::cancel_attempt(owner.get(), &target);
