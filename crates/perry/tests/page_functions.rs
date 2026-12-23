@@ -427,3 +427,18 @@ console.log(s);
     assert_eq!(registers(&[]), 2);
     assert_eq!(registers(&[("PERRY_INT_ARG", "0")]), 1);
 }
+
+/// A function that holds a typed array zeroes no cell at its entry: the one a
+/// non-owner addresses is a constant (R-TA-HOLD-EMPTY).
+#[test]
+fn a_hold_zeroes_no_cell_at_the_entry() {
+    let clears = |ir: &str| {
+        ir.lines().any(|l| {
+            l.contains("alloca [64 x i8]") || (l.contains("@llvm.memset") && l.contains("i64 64"))
+        })
+    };
+    let on = function("lower", None);
+    assert!(!clears(&on), "{on}");
+    let off = function("lower", Some("PERRY_TA_HOLD_EMPTY"));
+    assert!(clears(&off), "{off}");
+}
