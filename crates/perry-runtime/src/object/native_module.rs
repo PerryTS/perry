@@ -88,8 +88,8 @@ pub(crate) use callable_exports::{
     module_constants_value, native_string_value, scan_tls_derived_prototype_roots_mut,
     set_bound_native_closure_metadata, set_bound_native_closure_name, set_builtin_closure_length,
     set_builtin_closure_non_constructable, timers_promises_parent_namespace,
-    tls_constructor_prototype_is_instance_of, util_inspect_default_options_value,
-    zlib_codes_object, BoundNativeParent,
+    tls_constructor_prototype_is_instance_of, util_inspect_colors,
+    util_inspect_default_options_value, util_inspect_styles, zlib_codes_object, BoundNativeParent,
 };
 pub(crate) use constants::{get_native_module_constant, native_module_constant_is_live};
 pub(crate) use constructor_exports::{

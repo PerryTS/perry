@@ -1152,7 +1152,7 @@ pub(crate) fn util_inspect_default_options_value() -> f64 {
     })
 }
 
-fn util_inspect_styles() -> f64 {
+pub(crate) fn util_inspect_styles() -> f64 {
     UTIL_INSPECT_STYLES.with(|slot| {
         let bits = slot.get();
         if bits != 0 {
@@ -1227,7 +1227,7 @@ extern "C" fn util_inspect_highlight_regexp(
     source
 }
 
-fn util_inspect_colors() -> f64 {
+pub(crate) fn util_inspect_colors() -> f64 {
     UTIL_INSPECT_COLORS.with(|slot| {
         let bits = slot.get();
         if bits != 0 {

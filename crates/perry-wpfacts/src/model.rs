@@ -3602,6 +3602,9 @@ pub struct Model {
     pub enum_lost_keys: crate::pts::FxHashSet<(Tok, EnumFiled, Atom)>,
     /// Calls the runtime makes for a protocol (ToPrimitive, iteration …).
     pub protocol_calls: crate::pts::FxHashSet<CallId>,
+    /// The `[util.inspect.custom]` calls among them, until a function that
+    /// can run them is found (`Model::inspect_hook_found`).
+    pub inspect_hook_calls: crate::pts::FxHashSet<CallId>,
     /// The `join` calls of the Array.prototype.toString model (ECMA-262
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).

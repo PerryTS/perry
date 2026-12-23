@@ -317,7 +317,7 @@ const VALID_FORMATS_MESSAGE: &str = "'reset', 'bold', 'dim', 'italic', 'underlin
     'faint', 'crossedout', 'strikeThrough', 'crossedOut', 'conceal', \
     'swapColors', 'swapcolors', 'doubleUnderline'";
 
-fn style_for(name: &str) -> Option<AnsiStyle> {
+pub(crate) fn style_for(name: &str) -> Option<AnsiStyle> {
     INSPECT_COLOR_STYLES
         .iter()
         .chain(STYLE_ALIASES.iter())

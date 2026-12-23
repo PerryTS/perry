@@ -52,6 +52,13 @@ impl<T> FrameStack<T> {
         self.0.last().map(|(_, entry)| entry)
     }
 
+    /// The value the last entry's frame roots; undefined without an owned one.
+    pub(super) fn last_root(&self) -> f64 {
+        let at = self.0.last().map_or(usize::MAX, |&(at, _)| at);
+        crate::gc::runtime_handle_nanbox(at)
+            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
+    }
+
     pub(super) fn last_mut(&mut self) -> Option<&mut T> {
         self.0.last_mut().map(|(_, entry)| entry)
     }
