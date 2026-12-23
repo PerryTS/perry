@@ -154,19 +154,8 @@ crate::perry_thread_local! {
     /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in creation order, the
     /// order `Object.keys` lists a namespace's added properties in.
     static NATIVE_NAMESPACE_OVERRIDE_ORDER: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    /// EventEmitter-compatible listeners for the two built-in global Agent
-    /// objects. They live here (rather than in ext-http) because the namespace
-    /// objects and their prototype methods are runtime-owned GC objects.
-    static GLOBAL_AGENT_LISTENERS: RefCell<HashMap<(bool, String), Vec<GlobalAgentListener>>> =
-        RefCell::new(HashMap::new());
     static NATIVE_ESM_EXPORT_VALUES: RefCell<HashMap<String, u64>> =
         RefCell::new(HashMap::new());
-}
-
-#[derive(Clone, Copy)]
-struct GlobalAgentListener {
-    callback_bits: u64,
-    once: bool,
 }
 
 /// Store a user override for a native-module namespace property
@@ -469,11 +458,6 @@ pub(crate) fn forget_image_run_values() -> usize {
         forgotten += m.len();
         m.clear();
     });
-    GLOBAL_AGENT_LISTENERS.with(|m| {
-        let mut m = m.borrow_mut();
-        forgotten += m.len();
-        m.clear();
-    });
     for cell in [
         BUFFER_CONSTRUCTOR_VALUE.erase(),
         UTIL_INSPECT_DEFAULT_OPTIONS.erase(),
@@ -519,13 +503,6 @@ pub fn scan_native_callable_export_roots_mut(visitor: &mut crate::gc::RuntimeRoo
         let mut cache = cache.borrow_mut();
         for value_bits in cache.values_mut() {
             visitor.visit_nanbox_u64_slot(value_bits);
-        }
-    });
-    GLOBAL_AGENT_LISTENERS.with(|listeners| {
-        for callbacks in listeners.borrow_mut().values_mut() {
-            for listener in callbacks {
-                visitor.visit_nanbox_u64_slot(&mut listener.callback_bits);
-            }
         }
     });
     NATIVE_ESM_EXPORT_VALUES.with(|cache| {

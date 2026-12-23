@@ -609,6 +609,7 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
             | "maxFreeSockets"
             | "maxTotalSockets"
             | "totalSocketCount"
+            | "scheduling"
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"

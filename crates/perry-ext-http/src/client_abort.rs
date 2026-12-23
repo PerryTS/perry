@@ -92,19 +92,27 @@ pub(crate) unsafe fn cleanup_request_signal(request_handle: Handle) {
 
 pub(crate) unsafe fn handle_request_signal_abort(request_handle: Handle) {
     unsafe {
-        let already_done =
+        let (already_done, socket_due) =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
                 let was = request.completed;
                 request.completed = true;
-                was
+                (was, request.socket_due)
             })
-            .unwrap_or(true);
+            .unwrap_or((true, false));
         cleanup_request_signal(request_handle);
         if already_done {
             return;
         }
-        client_events::fire_request_error_listeners(request_handle, js_abort_error_value());
-        client_events::fire_request_close_once(request_handle);
+        let error = js_abort_error_value();
+        if socket_due {
+            if let Some(request) = get_handle_mut::<ClientRequestHandle>(request_handle) {
+                request.program_error_bits = error.to_bits();
+            }
+            return;
+        }
+        if let Some(request) = get_handle_mut::<ClientRequestHandle>(request_handle) {
+            request.program_error_bits = error.to_bits();
+        }
         if let Some((pooled, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
             .map(|request| (request.agent_active, request.socket_handle))
         {
@@ -115,6 +123,6 @@ pub(crate) unsafe fn handle_request_signal_abort(request_handle: Handle) {
             }
         }
         agent::connect::discard(request_handle);
-        finish_agent_request(request_handle, false);
+        end_request(request_handle);
     }
 }

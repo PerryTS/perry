@@ -168,14 +168,18 @@ unsafe extern "C" fn proto_create_connection(
     unsafe { create_connection(true, [first, second, third, undefined()]) }
 }
 
-/// Node returns false only for a socket checked by a per-request
-/// `checkServerIdentity`, which this transport never pools.
+/// The answer a request's own `checkServerIdentity` gave holds for that request
+/// alone, so its socket is not kept.
 unsafe extern "C" fn proto_keep_socket_alive(
-    _: *const RawClosureHeader,
-    _: JsThis,
-    _socket: f64,
+    closure: *const RawClosureHeader,
+    this: JsThis,
+    socket: f64,
 ) -> f64 {
-    bool_f64(true)
+    let request = connect::request_of(pool::message(socket));
+    if crate::client_turnloop::has_own_identity_check(request) {
+        return bool_f64(false);
+    }
+    unsafe { connect::proto_keep_socket_alive(closure, this, socket) }
 }
 
 unsafe extern "C" fn proto_get_name(_: *const RawClosureHeader, _: JsThis, options: f64) -> f64 {

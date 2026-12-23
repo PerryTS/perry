@@ -118,6 +118,18 @@ A program can open the connections itself, as in Node:
   record. What the program adds to them or takes out counts, and `maxSockets`
   looks at what they hold when a request arrives: a `createSocket` that has not
   answered yet does not count.
+- An Agent is an `EventEmitter`, `http.globalAgent` and `https.globalAgent`
+  included. It emits `'free'` for each socket whose request ended, and the
+  listener that keeps, hands on or closes that socket is an ordinary one:
+  `agent.removeAllListeners("free")` takes it off. When a socket closes, the
+  Agent's `removeSocket` runs. A socket serves the next request only after the
+  program read the response before it.
+- A request that takes a kept socket just as the server closes it fails with
+  `ECONNRESET`; it is not sent again. `req.reusedSocket` tells the program that
+  it may retry.
+- Perry differs in when it dials: when the request has something to send, not
+  when it is created. `globalAgent`'s `options.timeout` does not make a request
+  emit `'timeout'`.
 - `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
   what the program did to that class applies there too.
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,

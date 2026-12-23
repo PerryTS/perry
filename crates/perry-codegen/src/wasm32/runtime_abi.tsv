@@ -2013,8 +2013,6 @@ js_http_validate_header_value	f64	f64,f64
 js_https_agent_new	i64	f64
 js_https_get	i64	f64,i64
 js_https_get_overload	i64	i64
-js_https_global_agent_emit	void	ptr,usize,f64,f64
-js_https_global_agent_sync_maps	void	f64,f64,f64
 js_https_request	i64	f64,i64
 js_https_request_overload	i64	i64
 js_https_server_construct_with_this	f64	f64,f64,f64

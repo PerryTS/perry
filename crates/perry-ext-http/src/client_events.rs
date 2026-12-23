@@ -212,6 +212,17 @@ pub(crate) unsafe fn emit_request_event(request: Handle, event: &str, args: &[f6
 
 pub(crate) unsafe fn fire_request_socket_event(request_handle: Handle) {
     unsafe {
+        let Some((due, over)) = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .map(|request| (std::mem::take(&mut request.socket_due), request.completed))
+        else {
+            return;
+        };
+        if over {
+            if due {
+                refuse_socket(request_handle);
+            }
+            return;
+        }
         let (socket, listeners) = get_handle_mut::<ClientRequestHandle>(request_handle)
             .map(|request| {
                 (
@@ -235,6 +246,20 @@ pub(crate) unsafe fn fire_request_socket_event(request_handle: Handle) {
                 let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, value);
             }
         }
+    }
+}
+
+/// The socket of a request that was destroyed, or aborted, before it came: it
+/// is free for another one, and only now does the request end, as in Node.
+unsafe fn refuse_socket(request_handle: Handle) {
+    unsafe {
+        finish_agent_request(request_handle, true);
+        let failed = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .is_some_and(|request| request.program_error_bits != 0);
+        if !failed && !client_request_surface::request_aborted(request_handle) {
+            client_request_surface::hang_up(request_handle);
+        }
+        close_request(request_handle);
     }
 }
 
@@ -270,8 +295,7 @@ unsafe fn handle_incoming_transport_abort(request_handle: Handle, incoming: Hand
         if let Some(socket) = crate::current_request_socket(request_handle) {
             perry_ext_net::native_transport::destroy(socket.value());
         }
-        finish_agent_request(request_handle, false);
-        fire_request_close_once(request_handle);
+        end_request(request_handle);
     }
 }
 
@@ -442,6 +466,8 @@ pub(crate) unsafe fn handle_response_event(
                 })
                 .unwrap_or_default();
         let scope = perry_ffi::TransientRootScope::enter();
+        let unheard = response_callback == 0 && response_listeners.is_empty();
+        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.unheard = unheard);
         let response_callback = scope.root_addr(response_callback);
         let response_listeners = scope.root_addrs(&response_listeners);
         if response_callback.get() != 0 {
@@ -464,12 +490,7 @@ pub(crate) unsafe fn handle_response_event(
         if let Some(im) = get_handle_mut::<IncomingMessageHandle>(incoming) {
             im.body = body;
         }
-        client_incoming_read::on_body_complete(incoming);
-
-        // Node emits `'close'` on the request once the response has fully
-        // ended (#4905).
-        finish_agent_request(request_handle, true);
-        fire_request_close_once(request_handle);
+        client_incoming_read::complete(incoming, request_handle);
     }
 }
 
@@ -545,6 +566,11 @@ pub(crate) unsafe fn handle_upgrade_event(
             )
         });
         let listeners = scope.root_addrs(&upgrade_listeners);
+        if listeners.is_empty() {
+            end_request(request_handle);
+            return;
+        }
+        detach_upgraded_socket(request_handle);
         // Node always hands the listener a Buffer here, even when the peer sent
         // no bytes past the header block (`Buffer.isBuffer(head) === true` for a
         // zero-length upgrade head) — never `undefined`.
@@ -566,7 +592,6 @@ pub(crate) unsafe fn handle_upgrade_event(
             }
         }
 
-        finish_upgraded_agent_request(request_handle);
         fire_request_close_once(request_handle);
     }
 }
@@ -631,6 +656,8 @@ pub(crate) unsafe fn handle_response_head_event(
             perry_ffi::JsValue::from_object_ptr(incoming as usize as *mut u8).bits(),
         );
         let scope = perry_ffi::TransientRootScope::enter();
+        let unheard = response_callback == 0 && response_listeners.is_empty();
+        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.unheard = unheard);
         let response_callback = scope.root_addr(response_callback);
         let response_listeners = scope.root_addrs(&response_listeners);
         if response_callback.get() != 0 {
@@ -693,10 +720,7 @@ pub(crate) unsafe fn handle_response_end_event(request_handle: Handle) {
         }
         client_abort::cleanup_request_signal(request_handle);
         // #10467 — `res.complete` flips before any `'end'` listener observes it.
-        client_incoming_read::on_body_complete(incoming);
-
-        finish_agent_request(request_handle, true);
-        fire_request_close_once(request_handle);
+        client_incoming_read::complete(incoming, request_handle);
     }
 }
 
@@ -731,8 +755,7 @@ pub(crate) unsafe fn handle_error_event(request_handle: Handle, error_message: &
         }
         fire_request_error_listeners(request_handle, error_event_arg(error_message));
         // Node emits `'close'` on the request after `'error'` (#4905).
-        finish_agent_request(request_handle, false);
-        fire_request_close_once(request_handle);
+        end_request(request_handle);
     }
 }
 
@@ -746,9 +769,11 @@ pub(crate) unsafe fn handle_error_event(request_handle: Handle, error_message: &
 pub(crate) unsafe fn handle_program_error_event(request_handle: Handle) {
     unsafe {
         let refusal = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            let bits = std::mem::take(&mut req.program_error_bits);
-            let incoming = req.incoming_handle;
-            (!std::mem::replace(&mut req.completed, true)).then_some((bits, incoming))
+            // An error of a request that is over waits for its socket's close.
+            (!std::mem::replace(&mut req.completed, true)).then(|| {
+                let bits = std::mem::take(&mut req.program_error_bits);
+                (bits, req.incoming_handle)
+            })
         })
         .flatten();
         let Some((bits, incoming)) = refusal else {
@@ -768,8 +793,7 @@ pub(crate) unsafe fn handle_program_error_event(request_handle: Handle) {
         let refusal = scope.root_nanbox(f64::from_bits(bits));
         client_abort::cleanup_request_signal(request_handle);
         fire_request_error_listeners(request_handle, refusal.get());
-        finish_agent_request(request_handle, false);
-        fire_request_close_once(request_handle);
+        end_request(request_handle);
     }
 }
 
@@ -805,8 +829,7 @@ pub(crate) unsafe fn handle_coded_error_event(request_handle: Handle, message: &
         }
         let error = perry_ffi::error_value_with_code(message, code, perry_ffi::ErrorKind::Error);
         fire_request_error_listeners(request_handle, f64::from_bits(error.bits()));
-        finish_agent_request(request_handle, false);
-        fire_request_close_once(request_handle);
+        end_request(request_handle);
     }
 }
 
@@ -857,8 +880,7 @@ pub(crate) unsafe fn handle_transport_error_event(
             return;
         }
         fire_request_error_listeners(request_handle, err.get());
-        finish_agent_request(request_handle, false);
-        fire_request_close_once(request_handle);
+        end_request(request_handle);
     }
 }
 
@@ -898,8 +920,7 @@ pub(crate) unsafe fn handle_timeout_event(request_handle: Handle) {
                 // In-flight exchange aborted by the transport deadline with no
                 // `'timeout'` listener — keep the legacy error surface.
                 fire_request_error_listeners(request_handle, error_event_arg("request timed out"));
-                finish_agent_request(request_handle, false);
-                fire_request_close_once(request_handle);
+                end_request(request_handle);
             }
             return;
         }
@@ -915,8 +936,7 @@ pub(crate) unsafe fn handle_timeout_event(request_handle: Handle) {
         // didn't destroy the request (destroy emits its own error + close),
         // fire `'close'` so waiters still finish — nothing else will arrive.
         if ended && !client_request_surface::request_destroyed(request_handle) {
-            finish_agent_request(request_handle, false);
-            fire_request_close_once(request_handle);
+            end_request(request_handle);
         }
     }
 }

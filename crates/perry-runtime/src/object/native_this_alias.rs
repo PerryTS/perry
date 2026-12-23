@@ -500,11 +500,17 @@ unsafe fn construct_native_http_class_with_this(
         );
         return this_root.get_nanbox_f64();
     }
+    // The listeners of an Agent go on the instance, once it is an emitter.
+    let op = if method == "Agent" {
+        "#Agent.new"
+    } else {
+        method
+    };
     let result = dispatch(
         module.as_ptr(),
         module.len(),
-        method.as_ptr(),
-        method.len(),
+        op.as_ptr(),
+        op.len(),
         args.as_ptr(),
         len,
     );
@@ -512,8 +518,36 @@ unsafe fn construct_native_http_class_with_this(
     register_this_to_handle_alias(this_root.get_nanbox_f64(), result.get_nanbox_f64(), false);
     if method == "Agent" {
         install_agent_options(&scope, this_root.get_nanbox_f64());
+        crate::node_stream::init_event_emitter_state(this_root.get_nanbox_f64());
+        listen_on_agent(module, this_root.get_nanbox_f64());
     }
     result.get_nanbox_f64()
+}
+
+/// Give `agent` the listeners Node's `Agent` constructor adds, through its own
+/// `on`. The HTTP extension has them; without it there are no requests either.
+pub(crate) unsafe fn listen_on_agent(module: &str, agent: f64) {
+    let ptr = crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
+    if ptr.is_null() {
+        return;
+    }
+    let dispatch: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const f64,
+        usize,
+    ) -> f64 = std::mem::transmute(ptr);
+    let op = "#Agent.listen";
+    dispatch(
+        module.as_ptr(),
+        module.len(),
+        op.as_ptr(),
+        op.len(),
+        &agent,
+        1,
+    );
 }
 
 /// Node's `Agent` constructor stores `this.options`, and subclasses read it:

@@ -557,6 +557,10 @@ pub fn deadline_cancel(owner: f64) {
         }
     }
 }
+/// Start the program's own `setTimeout` again, as activity does.
+pub fn deadline_refresh(owner: f64) {
+    socket::refresh_timeout(socket::link(owner));
+}
 pub fn queued_bytes(owner: f64) -> usize {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);

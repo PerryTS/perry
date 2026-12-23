@@ -15,7 +15,7 @@ use crate::tls_client::TlsOptions;
 use crate::{push_event, ClientRequestHandle, PendingHttpEvent};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{Handle, JsValue, TransientRootScope};
-pub(crate) use pool::{PoolKey, Reuse};
+pub(crate) use pool::PoolKey;
 pub(crate) use protocol::dial_host;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -116,7 +116,8 @@ pub(crate) struct Outbound {
     pub(crate) body: Vec<u8>,
     pub(crate) timeout_ms: Option<u64>,
     pub(crate) mode: Mode,
-    pub(crate) reuse: Option<Reuse>,
+    /// The connection may serve another request after this one.
+    pub(crate) reuse: bool,
     /// The program opened the connection (`agent::connect`): the exchange runs
     /// on its socket or fails. It never dials and never retries.
     pub(crate) program: bool,
@@ -262,8 +263,12 @@ fn pool_key(
 fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
     let url = url::Url::parse(request.url).map_err(|e| e.to_string())?;
     let (program, pooled) = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
-        .map_or((false, false), |req| {
-            (req.connection != Connection::Native, req.agent_active)
+        .map_or((false, None), |req| {
+            (
+                req.connection != Connection::Native,
+                req.agent_active
+                    .then(|| f64::from_bits(req.pool_agent_bits)),
+            )
         });
     let scope = TransientRootScope::enter();
     let (proxy, asked) = if program {
@@ -299,13 +304,9 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         None
     };
     let mode = mode_for(&request.headers, request.continue_mode);
-    let reuse = if mode == Mode::Normal && (pooled || !program) {
-        pool::policy_for(request.agent_handle)
-    } else {
-        None
-    };
+    let keeps = pooled.is_some_and(crate::agent::connect::keeps_alive);
     let names = |name: &str| name.eq_ignore_ascii_case("connection");
-    if program && reuse.is_none() && !request.headers.keys().any(|name| names(name)) {
+    if !keeps && !request.headers.keys().any(|name| names(name)) {
         request
             .headers
             .insert("Connection".to_string(), "close".to_string());
@@ -343,7 +344,7 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         // deadline timed the request out immediately.
         timeout_ms: request.timeout_ms.filter(|ms| *ms > 0),
         mode,
-        reuse,
+        reuse: keeps && mode == Mode::Normal,
         program,
         key,
         tls,
@@ -416,7 +417,7 @@ fn start(outbound: Outbound) {
         });
         return;
     };
-    if let Err(message) = native_client::start_on_socket(owner, outbound, false) {
+    if let Err(message) = native_client::start_on_socket(owner, outbound) {
         push_event(PendingHttpEvent::Error {
             request_handle: request,
             error_message: message,
@@ -433,24 +434,54 @@ pub(crate) fn continue_body(request: Handle, body: Vec<u8>) {
         }
     });
 }
-/// Whether `socket` waits for its next exchange, and may carry `request`'s.
-pub(crate) fn idle(request: Handle, socket: f64) -> bool {
-    native_client::idle(request, socket)
+/// Whether the `'close'` of `socket` is still to come.
+pub(crate) fn close_pending(socket: f64) -> bool {
+    native_client::close_pending(socket)
 }
 
-/// Take over the errors of a socket the program handed to a request.
-pub(crate) fn adopt(socket: f64) {
-    native_client::adopt(socket);
+/// A socket the transport dials, not connecting yet.
+pub(crate) fn new_socket() -> f64 {
+    native_client::new_socket()
 }
 
-/// Give `request` the failures of `socket` until its exchange starts.
-pub(crate) fn await_end(socket: f64, request: Handle) {
-    native_client::await_end(socket, request);
+/// Whether the transport dials `socket`, or did.
+pub(crate) fn dials(socket: f64) -> bool {
+    native_client::dials(socket)
+}
+
+/// Whether `socket` finished an exchange and waits for the next one.
+pub(crate) fn idle(socket: f64) -> bool {
+    native_client::idle(socket)
+}
+
+/// Whether `socket`, new or idle, may carry `request`'s exchange.
+pub(crate) fn usable(request: Handle, socket: f64, options: f64) -> bool {
+    native_client::usable(request, socket, options)
+}
+
+/// Whether `request` leaves `socket` open for another one.
+pub(crate) fn kept(request: Handle, socket: f64) -> bool {
+    native_client::kept(request, socket)
+}
+
+/// Note on a new socket the request it was opened for.
+pub(crate) fn opened_for(socket: f64, request: f64) {
+    native_client::opened_for(socket, request);
+}
+
+/// Take over the errors of a socket: until its exchange starts, a failure is
+/// `request`'s.
+pub(crate) fn adopt(socket: f64, request: Handle) {
+    native_client::adopt(socket, request);
 }
 
 /// Whether a request or a pool has `socket`.
 pub(crate) fn in_use(socket: f64) -> bool {
     native_client::in_use(socket)
+}
+
+pub(crate) fn has_own_identity_check(request: Handle) -> bool {
+    native_client::has_own_identity_check(request)
 }
 
 pub(crate) fn cancel(request: Handle) {
@@ -464,11 +495,6 @@ pub(crate) fn cancel(request: Handle) {
             native_client::cancel(owner, request);
         }
     });
-}
-
-pub fn purge_agent(handle: Handle) {
-    use crate::agent::pool::{destroy_all, List};
-    destroy_all(handle, List::Free);
 }
 
 /// A deferred request timeout is an ordinary runtime Timeout callback. It

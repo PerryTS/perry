@@ -25,9 +25,8 @@ fn vm_constants_value() -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_raw_mut_ptr(crate::realm_decl! { birth crate::object::js_object_alloc_null_proto(0, 2); realm { "node:vm.constants", kind = namespace, members = { USE_MAIN_CONTEXT_DEFAULT_LOADER = Symbol.for("vm_dynamic_import_main_context_default"), attrs = writable | enumerable | configurable; DONT_CONTEXTIFY = Symbol.for("vm_context_no_contextify"), attrs = writable | enumerable | configurable; }, integrity = frozen } });
     let store = |key: &str, description: &str| {
-        let symbol = scope.root_nanbox_f64(unsafe {
-            crate::symbol::js_symbol_for(global_agent_string_value(description))
-        });
+        let symbol = scope
+            .root_nanbox_f64(unsafe { crate::symbol::js_symbol_for(string_value(description)) });
         let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
             key.as_ptr(),
             key.len() as u32,
@@ -140,366 +139,102 @@ pub(crate) unsafe fn http_methods_array() -> f64 {
     value
 }
 
-fn global_agent_string_value(s: &str) -> f64 {
+fn string_value(s: &str) -> f64 {
     let ptr = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 
-unsafe fn global_agent_string_from_header(
-    ptr: *const crate::string::StringHeader,
-) -> Option<String> {
-    if ptr.is_null() {
-        return None;
-    }
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
-    std::str::from_utf8(std::slice::from_raw_parts(data, len))
-        .ok()
-        .map(|s| s.to_string())
-}
-
-unsafe fn global_agent_value_to_string(value: JSValue) -> String {
-    let ptr = crate::value::js_jsvalue_to_string(f64::from_bits(value.bits()));
-    global_agent_string_from_header(ptr).unwrap_or_default()
-}
-
-unsafe fn global_agent_object_ptr(value: f64) -> Option<*const ObjectHeader> {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    let ptr = if top16 == 0x7FFD {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader
-    } else if top16 == 0 && bits >= 0x10000 {
-        bits as *const ObjectHeader
+/// `http.globalAgent` or `https.globalAgent`: an Agent as `new Agent({keepAlive:
+/// true, scheduling: 'lifo', timeout: 5000})` leaves it, on the class's own
+/// prototype, so it is a pool like any other Agent.
+unsafe fn global_agent_object(is_https: bool) -> f64 {
+    let (module, name) = if is_https {
+        ("https", "https.globalAgent")
     } else {
-        return None;
+        ("http", "http.globalAgent")
     };
-    (!ptr.is_null()).then_some(ptr)
-}
-
-extern "C" fn global_agent_listener_thunk(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    first: f64,
-    second: f64,
-    third: f64,
-) -> f64 {
-    unsafe {
-        let is_https = crate::closure::js_closure_get_capture_ptr(closure, 0) != 0;
-        let once = crate::closure::js_closure_get_capture_ptr(closure, 1) != 0;
-        let expected_agent = if is_https {
-            https_global_agent_object()
-        } else {
-            http_global_agent_object()
-        };
-        let offset = usize::from(first.to_bits() == expected_agent.to_bits());
-        let args = [first, second, third];
-        let event_value = args
-            .get(offset)
-            .copied()
-            .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-        let callback_value = args
-            .get(offset + 1)
-            .copied()
-            .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-        let callback_bits = callback_value.to_bits();
-        let callback_ptr = (callback_bits & crate::value::POINTER_MASK) as usize;
-        if crate::closure::is_closure_ptr(callback_ptr) {
-            let event = global_agent_value_to_string(JSValue::from_bits(event_value.to_bits()));
-            GLOBAL_AGENT_LISTENERS.with(|listeners| {
-                listeners
-                    .borrow_mut()
-                    .entry((is_https, event))
-                    .or_default()
-                    .push(GlobalAgentListener {
-                        callback_bits,
-                        once,
-                    });
-            });
-        }
-        expected_agent
+    if let Some(bits) = NATIVE_MODULE_NAMESPACES.with(|cache| cache.borrow().get(name).copied()) {
+        return f64::from_bits(bits);
     }
-}
 
-extern "C" fn global_agent_destroy_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    f64::from_bits(JSValue::undefined().bits())
-}
-
-fn global_agent_method_value(
-    name: &str,
-    info: *const crate::closure::JsFunctionInfo,
-    exposed_length: u32,
-    capture: Option<i64>,
-) -> f64 {
-    let captures = if capture.is_some() { 1 } else { 0 };
-    let closure = crate::closure::js_closure_alloc(info, captures);
-    if let Some(capture) = capture {
-        crate::closure::js_closure_set_capture_ptr(closure, 0, capture);
-    }
-    set_bound_native_closure_name(closure, name);
-    set_builtin_closure_length(closure as usize, exposed_length);
-    set_builtin_closure_non_constructable(closure as usize);
-    crate::value::js_nanbox_pointer(closure as i64)
-}
-
-fn global_agent_listener_value(is_https: bool, once: bool) -> f64 {
-    let closure = crate::closure::js_closure_alloc(
-        crate::fn_info!(#[realm(realm_decl! { "node:http.globalAgent.<prototype>.on", capture = [flag_owner(global_agent_prototype, is_https, "node:http.globalAgent"), flag_property(global_agent_listener_value, once)], spec = {length = 2}, emit = metadata(realm_agent_listener_public); "node:http.globalAgent.<prototype>.once", capture = [flag_owner(global_agent_prototype, is_https, "node:http.globalAgent"), flag_property(global_agent_listener_value, once)], spec = {length = 2}, emit = metadata(realm_agent_listener_public); "node:https.globalAgent.<prototype>.on", capture = [flag_owner(global_agent_prototype, is_https, "node:https.globalAgent"), flag_property(global_agent_listener_value, once)], spec = {length = 2}, emit = metadata(realm_agent_listener_public); "node:https.globalAgent.<prototype>.once", capture = [flag_owner(global_agent_prototype, is_https, "node:https.globalAgent"), flag_property(global_agent_listener_value, once)], spec = {length = 2}, emit = metadata(realm_agent_listener_public); })] export crate::object::native_module::namespace_builders::global_agent_listener_thunk, 3; with_declared(3)),
-        2,
+    // The class is born first; the raw addresses below then outlive no move.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(
+        crate::object::object_ops::native_export_prototype_value(module, "Agent"),
     );
-    crate::closure::closure_set_capture_word(closure, 0, i64::from(is_https));
-    crate::closure::closure_set_capture_word(closure, 1, i64::from(once));
-    let name = if once { "once" } else { "on" };
-    set_bound_native_closure_name(closure, name);
-    set_builtin_closure_length(closure as usize, realm_agent_listener_public!(length));
-    set_builtin_closure_non_constructable(closure as usize);
-    crate::value::js_nanbox_pointer(closure as i64)
-}
+    let agent = {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let object = |object: *mut ObjectHeader| crate::value::js_nanbox_pointer(object as i64);
+        let set = |target: *mut ObjectHeader, name: &str, value: f64| {
+            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            js_object_set_field_by_name(target, key, value);
+        };
+        let enabled = f64::from_bits(JSValue::bool(true).bits());
+        let (port, protocol) = if is_https {
+            (443.0, "https:")
+        } else {
+            (80.0, "http:")
+        };
 
-fn agent_class_prototype(is_https: bool) -> f64 {
-    let module = if is_https { "https" } else { "http" };
-    crate::object::object_ops::native_export_prototype_value(module, "Agent")
-}
-
-unsafe fn global_agent_prototype(is_https: bool) -> f64 {
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent.<prototype>", extends = "node:http.Agent.prototype", members = { destroy; on; once; }; "node:https.globalAgent.<prototype>", extends = "node:https.Agent.prototype", members = { destroy; on; once; }; } };
-    let proto_value = crate::value::js_nanbox_pointer(proto as i64);
-    crate::object::js_object_set_prototype_of(proto_value, agent_class_prototype(is_https));
-    let attrs = super::PropertyAttrs::new(true, false, true);
-    for (name, value) in [
-        (
-            "destroy",
-            global_agent_method_value(
-                "destroy",
-                crate::fn_info!(#[realm(realm_decl! { "node:http.globalAgent.<prototype>.destroy"; "node:https.globalAgent.<prototype>.destroy"; })] export crate::object::native_module::namespace_builders::global_agent_destroy_thunk, 0; with_declared(0)),
-                0,
-                None,
-            ),
-        ),
-        ("on", global_agent_listener_value(is_https, false)),
-        ("once", global_agent_listener_value(is_https, true)),
-    ] {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        js_object_set_field_by_name(proto, key, value);
-        set_property_attrs(proto as usize, name.to_string(), attrs);
-    }
-    proto_value
-}
-
-/// Replace the built-in global Agent's public lifecycle maps with the values
-/// maintained by ext-http's real pool.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_https_global_agent_sync_maps(
-    sockets: f64,
-    free_sockets: f64,
-    requests: f64,
-) {
-    let agent = https_global_agent_object();
-    let Some(agent_ptr) = global_agent_object_ptr(agent).map(|ptr| ptr as *mut ObjectHeader) else {
-        return;
-    };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let agent = scope.root_raw_mut_ptr(agent_ptr);
-    let values = [
-        scope.root_nanbox_f64(sockets),
-        scope.root_nanbox_f64(free_sockets),
-        scope.root_nanbox_f64(requests),
-    ];
-    for (field, value) in ["sockets", "freeSockets", "requests"]
-        .into_iter()
-        .zip(values)
-    {
-        let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
-            field.as_ptr(),
-            field.len() as u32,
-        ));
-        agent.with_mut_ptr(|agent| {
-            key.with_const_ptr(|key| {
-                js_object_set_field_by_name(agent, key, value.get_nanbox_f64())
-            })
-        });
-    }
-}
-
-/// Emit one built-in global Agent event. Listener removal happens before JS is
-/// invoked so recursive emissions preserve EventEmitter `.once()` semantics.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_https_global_agent_emit(
-    event_ptr: *const u8,
-    event_len: usize,
-    arg0: f64,
-    arg1: f64,
-) {
-    if event_ptr.is_null() {
-        return;
-    }
-    let event =
-        String::from_utf8_lossy(std::slice::from_raw_parts(event_ptr, event_len)).into_owned();
-    let callbacks = GLOBAL_AGENT_LISTENERS.with(|listeners| {
-        let mut listeners = listeners.borrow_mut();
-        let entries = listeners.entry((true, event)).or_default();
-        let callbacks = entries
-            .iter()
-            .map(|entry| entry.callback_bits)
-            .collect::<Vec<_>>();
-        entries.retain(|entry| !entry.once);
-        callbacks
-    });
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callbacks = callbacks
-        .into_iter()
-        .map(|bits| scope.root_nanbox_u64(bits))
-        .collect::<Vec<_>>();
-    let arg0 = scope.root_nanbox_f64(arg0);
-    let arg1 = scope.root_nanbox_f64(arg1);
-    for callback in callbacks {
-        let callback_bits = callback.get_nanbox_u64();
-        let ptr =
-            (callback_bits & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
-        if crate::closure::is_closure_ptr(ptr as usize) {
-            let _ = crate::closure::js_closure_call2(
-                ptr,
-                crate::closure::plain_call_receiver(),
-                arg0.get_nanbox_f64(),
-                arg1.get_nanbox_f64(),
-            );
+        let options = crate::realm_decl! { birth crate::object::js_object_alloc_null_proto(0, 0); realm { "node:http.globalAgent.options", kind = namespace, members = { keepAlive = true, attrs = writable | enumerable | configurable; scheduling = "lifo", attrs = writable | enumerable | configurable; timeout = 5000.0, attrs = writable | enumerable | configurable; proxyEnv = undefined, attrs = writable | enumerable | configurable; noDelay = true, attrs = writable | enumerable | configurable; path = null, attrs = writable | enumerable | configurable; }; "node:https.globalAgent.options", kind = namespace, members = { keepAlive = true, attrs = writable | enumerable | configurable; scheduling = "lifo", attrs = writable | enumerable | configurable; timeout = 5000.0, attrs = writable | enumerable | configurable; proxyEnv = undefined, attrs = writable | enumerable | configurable; defaultPort = 443.0, attrs = writable | enumerable | configurable; protocol = "https:", attrs = writable | enumerable | configurable; noDelay = true, attrs = writable | enumerable | configurable; path = null, attrs = writable | enumerable | configurable; }; } };
+        set(options, "keepAlive", enabled);
+        set(options, "scheduling", string_value("lifo"));
+        set(options, "timeout", 5000.0);
+        set(
+            options,
+            "proxyEnv",
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+        if is_https {
+            set(options, "defaultPort", port);
+            set(options, "protocol", string_value(protocol));
         }
-    }
+        set(options, "noDelay", enabled);
+        set(options, "path", f64::from_bits(crate::value::TAG_NULL));
+
+        let agent = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent", kind = namespace, extends = "node:http.Agent.prototype", members = { options, attrs = writable | enumerable | configurable; defaultPort = 80.0, attrs = writable | enumerable | configurable; protocol = "http:", attrs = writable | enumerable | configurable; requests, attrs = writable | enumerable | configurable; sockets, attrs = writable | enumerable | configurable; freeSockets, attrs = writable | enumerable | configurable; keepAliveMsecs = 1000.0, attrs = writable | enumerable | configurable; keepAlive = true, attrs = writable | enumerable | configurable; maxSockets = Infinity, attrs = writable | enumerable | configurable; maxFreeSockets = 256.0, attrs = writable | enumerable | configurable; scheduling = "lifo", attrs = writable | enumerable | configurable; maxTotalSockets = Infinity, attrs = writable | enumerable | configurable; totalSocketCount = 0.0, attrs = writable | enumerable | configurable; agentKeepAliveTimeoutBuffer = 1000.0, attrs = writable | enumerable | configurable; }; "node:https.globalAgent", kind = namespace, extends = "node:https.Agent.prototype", members = { options, attrs = writable | enumerable | configurable; defaultPort = 443.0, attrs = writable | enumerable | configurable; protocol = "https:", attrs = writable | enumerable | configurable; requests, attrs = writable | enumerable | configurable; sockets, attrs = writable | enumerable | configurable; freeSockets, attrs = writable | enumerable | configurable; keepAliveMsecs = 1000.0, attrs = writable | enumerable | configurable; keepAlive = true, attrs = writable | enumerable | configurable; maxSockets = Infinity, attrs = writable | enumerable | configurable; maxFreeSockets = 256.0, attrs = writable | enumerable | configurable; scheduling = "lifo", attrs = writable | enumerable | configurable; maxTotalSockets = Infinity, attrs = writable | enumerable | configurable; totalSocketCount = 0.0, attrs = writable | enumerable | configurable; agentKeepAliveTimeoutBuffer = 1000.0, attrs = writable | enumerable | configurable; maxCachedSessions = 100.0, attrs = writable | enumerable | configurable; _sessionCache, attrs = writable | enumerable | configurable; }; } };
+        let value = object(agent);
+        crate::object::js_object_set_prototype_of(value, prototype.get_nanbox_f64());
+        crate::node_stream::init_event_emitter_state(value);
+        set(agent, "options", object(options));
+        set(agent, "defaultPort", port);
+        set(agent, "protocol", string_value(protocol));
+        for name in ["requests", "sockets", "freeSockets"] {
+            let list = crate::realm_decl! { birth crate::object::js_object_alloc_null_proto(0, 0); realm { "node:http.globalAgent.freeSockets", kind = namespace, members = { }; "node:http.globalAgent.requests", kind = namespace, members = { }; "node:http.globalAgent.sockets", kind = namespace, members = { }; "node:https.globalAgent.freeSockets", kind = namespace, members = { }; "node:https.globalAgent.requests", kind = namespace, members = { }; "node:https.globalAgent.sockets", kind = namespace, members = { }; } };
+            set(agent, name, object(list));
+        }
+        set(agent, "keepAliveMsecs", 1000.0);
+        set(agent, "keepAlive", enabled);
+        set(agent, "maxSockets", f64::INFINITY);
+        set(agent, "maxFreeSockets", 256.0);
+        set(agent, "scheduling", string_value("lifo"));
+        set(agent, "maxTotalSockets", f64::INFINITY);
+        set(agent, "totalSocketCount", 0.0);
+        set(agent, "agentKeepAliveTimeoutBuffer", 1000.0);
+        if is_https {
+            let cache = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache", kind = namespace, members = { map, attrs = writable | enumerable | configurable; list, attrs = writable | enumerable | configurable; }; } };
+            let map = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache.map", kind = namespace, members = { }; } };
+            let list = crate::realm_decl! { birth crate::array::realm_string_array(&[], false); realm { "node:https.globalAgent._sessionCache.list", value = dynamic, elements = string } };
+            set(cache, "map", object(map));
+            set(cache, "list", list);
+            set(agent, "maxCachedSessions", 100.0);
+            set(agent, "_sessionCache", object(cache));
+        }
+        NATIVE_MODULE_NAMESPACES.with(|cache| {
+            cache.borrow_mut().insert(name.to_string(), value.to_bits());
+        });
+        scope.root_nanbox_f64(value)
+    };
+    crate::object::native_this_alias::listen_on_agent(module, agent.get_nanbox_f64());
+    agent.get_nanbox_f64()
 }
 
 pub(crate) unsafe fn https_global_agent_object() -> f64 {
-    if let Some(bits) =
-        NATIVE_MODULE_NAMESPACES.with(|cache| cache.borrow().get("https.globalAgent").copied())
-    {
-        return f64::from_bits(bits);
-    }
-
-    // The class is born first; the raw addresses below then outlive no move.
-    agent_class_prototype(true);
-    let _no_move = crate::gc::GcSuppressScope::new();
-
-    let field_names = [
-        "defaultPort",
-        "protocol",
-        "keepAlive",
-        "maxSockets",
-        "maxFreeSockets",
-        "sockets",
-        "freeSockets",
-        "requests",
-    ];
-    let packed = field_names.join("\0");
-    let obj = crate::realm_decl! { birth js_object_alloc_with_shape(
-        0x7FFF_FF12,
-        field_names.len() as u32,
-        packed.as_ptr(),
-        packed.len() as u32,
-    ); realm { "node:https.globalAgent", kind = namespace, extends = "node:https.globalAgent.<prototype>", members = { maxCachedSessions = 100.0, attrs = writable | enumerable | configurable; _sessionCache, attrs = writable | enumerable | configurable; defaultPort = 443.0, attrs = writable | enumerable | configurable; protocol = "https:", attrs = writable | enumerable | configurable; keepAlive = true, attrs = writable | enumerable | configurable; maxSockets = Infinity, attrs = writable | enumerable | configurable; maxFreeSockets = 256.0, attrs = writable | enumerable | configurable; sockets, attrs = writable | enumerable | configurable; freeSockets, attrs = writable | enumerable | configurable; requests, attrs = writable | enumerable | configurable; }; } };
-    if obj.is_null() {
-        return f64::from_bits(JSValue::undefined().bits());
-    }
-    js_object_set_field(obj, 0, JSValue::number(443.0));
-    let protocol = crate::string::js_string_from_bytes(b"https:".as_ptr(), 6);
-    js_object_set_field(obj, 1, JSValue::string_ptr(protocol));
-    js_object_set_field(obj, 2, JSValue::bool(true));
-    js_object_set_field(obj, 3, JSValue::number(f64::INFINITY));
-    js_object_set_field(obj, 4, JSValue::number(256.0));
-    for index in 5..=7 {
-        js_object_set_field(
-            obj,
-            index,
-            JSValue::from_bits(
-                crate::value::js_nanbox_pointer(crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent.freeSockets", kind = namespace, members = { }; "node:https.globalAgent.requests", kind = namespace, members = { }; "node:https.globalAgent.sockets", kind = namespace, members = { }; } } as i64).to_bits(),
-            ),
-        );
-    }
-
-    let result = crate::value::js_nanbox_pointer(obj as i64);
-    crate::object::js_object_set_prototype_of(result, global_agent_prototype(true));
-    let cache = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache", kind = namespace, members = { map, attrs = writable | enumerable | configurable; list, attrs = writable | enumerable | configurable; }; } };
-    let map = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache.map", kind = namespace, members = { }; } };
-    let list = crate::realm_decl! { birth crate::array::realm_string_array(&[], false); realm { "node:https.globalAgent._sessionCache.list", value = dynamic, elements = string } };
-    let set = |target: *mut ObjectHeader, name: &str, value: f64| {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        js_object_set_field_by_name(target, key, value);
-    };
-    set(cache, "map", crate::value::js_nanbox_pointer(map as i64));
-    set(cache, "list", list);
-    set(obj, "maxCachedSessions", 100.0);
-    set(
-        obj,
-        "_sessionCache",
-        crate::value::js_nanbox_pointer(cache as i64),
-    );
-    NATIVE_MODULE_NAMESPACES.with(|cache| {
-        cache
-            .borrow_mut()
-            .insert("https.globalAgent".to_string(), result.to_bits());
-    });
-    result
+    global_agent_object(true)
 }
 
-/// #3712: `http.globalAgent` shape. Mirrors `https_global_agent_object` but
-/// with the http defaults (protocol "http:", defaultPort 80). Node 19+ ships
-/// the global agent with keep-alive enabled, so basic field reads match Node.
 pub(crate) unsafe fn http_global_agent_object() -> f64 {
-    if let Some(bits) =
-        NATIVE_MODULE_NAMESPACES.with(|cache| cache.borrow().get("http.globalAgent").copied())
-    {
-        return f64::from_bits(bits);
-    }
-
-    // The class is born first; the raw addresses below then outlive no move.
-    agent_class_prototype(false);
-    let _no_move = crate::gc::GcSuppressScope::new();
-
-    let field_names = [
-        "defaultPort",
-        "protocol",
-        "keepAlive",
-        "maxSockets",
-        "maxFreeSockets",
-        "sockets",
-        "freeSockets",
-        "requests",
-    ];
-    let packed = field_names.join("\0");
-    let obj = crate::realm_decl! { birth js_object_alloc_with_shape(
-        0x7FFF_FF12,
-        field_names.len() as u32,
-        packed.as_ptr(),
-        packed.len() as u32,
-    ); realm { "node:http.globalAgent", kind = namespace, extends = "node:http.globalAgent.<prototype>", members = { defaultPort = 80.0, attrs = writable | enumerable | configurable; protocol = "http:", attrs = writable | enumerable | configurable; keepAlive = true, attrs = writable | enumerable | configurable; maxSockets = Infinity, attrs = writable | enumerable | configurable; maxFreeSockets = 256.0, attrs = writable | enumerable | configurable; sockets, attrs = writable | enumerable | configurable; freeSockets, attrs = writable | enumerable | configurable; requests, attrs = writable | enumerable | configurable; }; } };
-    if obj.is_null() {
-        return f64::from_bits(JSValue::undefined().bits());
-    }
-    js_object_set_field(obj, 0, JSValue::number(80.0));
-    let protocol = crate::string::js_string_from_bytes(b"http:".as_ptr(), 5);
-    js_object_set_field(obj, 1, JSValue::string_ptr(protocol));
-    // Node 19+ enables HTTP keep-alive on the global agent by default.
-    js_object_set_field(obj, 2, JSValue::bool(true));
-    js_object_set_field(obj, 3, JSValue::number(f64::INFINITY));
-    js_object_set_field(obj, 4, JSValue::number(256.0));
-    for index in 5..=7 {
-        js_object_set_field(
-            obj,
-            index,
-            JSValue::from_bits(
-                crate::value::js_nanbox_pointer(crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent.freeSockets", kind = namespace, members = { }; "node:http.globalAgent.requests", kind = namespace, members = { }; "node:http.globalAgent.sockets", kind = namespace, members = { }; } } as i64).to_bits(),
-            ),
-        );
-    }
-
-    let result = crate::value::js_nanbox_pointer(obj as i64);
-    crate::object::js_object_set_prototype_of(result, global_agent_prototype(false));
-    NATIVE_MODULE_NAMESPACES.with(|cache| {
-        cache
-            .borrow_mut()
-            .insert("http.globalAgent".to_string(), result.to_bits());
-    });
-    result
+    global_agent_object(false)
 }
 
 /// #2519: `http.STATUS_CODES` — the standard HTTP status-code → reason-phrase

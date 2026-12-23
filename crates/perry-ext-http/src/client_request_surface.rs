@@ -206,6 +206,23 @@ pub(crate) fn request_destroyed(handle: Handle) -> bool {
     with_state_mut(handle, |state| state.destroyed)
 }
 
+/// The error of a request that ends without a response.
+pub(crate) fn hang_up(request: Handle) {
+    let error = perry_ffi::error_value_with_code(
+        "socket hang up",
+        "ECONNRESET",
+        perry_ffi::ErrorKind::Error,
+    );
+    with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+        req.program_error_bits = error.bits();
+    });
+}
+
+/// Whether the program called `req.abort()`.
+pub(crate) fn request_aborted(handle: Handle) -> bool {
+    with_state_mut(handle, |state| state.aborted)
+}
+
 fn find_header_key(req: &ClientRequestHandle, name: &str) -> Option<String> {
     req.headers
         .keys()
@@ -449,9 +466,11 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
     // the response instead (`PendingHttpEvent::ResponseDestroyed`). A request
     // that never went out, or whose response completed, just gets the
     // (once-only) `'close'`.
+    let mut socket_due = false;
     let (in_flight, incoming) = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         let was_completed = req.completed;
         req.completed = true;
+        socket_due = !was_completed && req.socket_due;
         let open = !was_completed && req.ended;
         (
             open && req.incoming_handle == 0,
@@ -459,6 +478,9 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
         )
     })
     .unwrap_or((false, 0));
+    if socket_due {
+        return handle;
+    }
     let response_open = incoming != 0
         && perry_ffi::with_handle::<IncomingMessageHandle, _, _>(incoming, |im| !im.complete)
             .unwrap_or(false);
@@ -474,26 +496,13 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
         return handle;
     }
     if in_flight {
-        unsafe {
-            client_events::fire_request_error_listeners(
-                handle,
-                f64::from_bits(
-                    perry_ffi::error_value_with_code(
-                        "socket hang up",
-                        "ECONNRESET",
-                        perry_ffi::ErrorKind::Error,
-                    )
-                    .bits(),
-                ),
-            );
-        }
+        hang_up(handle);
     }
     // Node destroys the socket: the peer sees the close, and nothing more of
     // the exchange is delivered.
     crate::client_turnloop::cancel(handle);
-    client_events::fire_request_close_once(handle);
     unsafe {
-        finish_agent_request(handle, false);
+        end_request(handle);
     }
     crate::client_payloads::park_client_exchange(handle);
     handle

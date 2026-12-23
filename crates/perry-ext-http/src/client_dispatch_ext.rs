@@ -72,7 +72,35 @@ fn agent_has(handle: i64, name: &str, listed: fn(&str) -> bool) -> bool {
 fn is_agent_method(name: &str) -> bool {
     matches!(
         name,
-        "getName" | "destroy" | "keepSocketAlive" | "reuseSocket" | "createConnection"
+        "getName"
+            | "destroy"
+            | "keepSocketAlive"
+            | "reuseSocket"
+            | "createConnection"
+            | "createSocket"
+            | "addRequest"
+            | "removeSocket"
+    ) || is_emitter_method(name)
+}
+
+/// The methods an Agent inherits from `EventEmitter.prototype`.
+fn is_emitter_method(name: &str) -> bool {
+    matches!(
+        name,
+        "on" | "once"
+            | "addListener"
+            | "prependListener"
+            | "prependOnceListener"
+            | "emit"
+            | "removeListener"
+            | "off"
+            | "removeAllListeners"
+            | "setMaxListeners"
+            | "getMaxListeners"
+            | "listeners"
+            | "rawListeners"
+            | "listenerCount"
+            | "eventNames"
     )
 }
 
@@ -89,6 +117,7 @@ fn is_agent_property(name: &str) -> bool {
             | "maxFreeSockets"
             | "maxTotalSockets"
             | "totalSocketCount"
+            | "scheduling"
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
@@ -98,7 +127,10 @@ fn is_agent_property(name: &str) -> bool {
             | "sockets"
             | "freeSockets"
             | "requests"
-    )
+            | "addRequest"
+            | "removeSocket"
+            | "options"
+    ) || is_emitter_method(name)
 }
 
 fn is_agent_writable(name: &str) -> bool {
@@ -108,6 +140,7 @@ fn is_agent_writable(name: &str) -> bool {
             | "maxFreeSockets"
             | "maxTotalSockets"
             | "totalSocketCount"
+            | "scheduling"
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"

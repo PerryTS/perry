@@ -57,29 +57,108 @@ pub(super) fn reusable(owner: f64, key: &PoolKey) -> bool {
     .unwrap_or(false)
 }
 
-/// `getName` is the program's to override, so it cannot tell whose peer an idle
-/// socket has: the key does.
-pub(super) fn idle(request: Handle, owner: f64) -> bool {
+/// On the state record of a socket the transport dials.
+const DIALS: &str = "httpClientDials";
+/// On the same record of any Agent's socket: the request it was opened for.
+const OPENED_FOR: &str = "httpClientOpenedFor";
+
+/// The socket of a request nothing of the program connects. It dials when the
+/// request's exchange starts.
+pub(crate) fn new_socket() -> f64 {
+    let _ = available();
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(net::new_socket(
+        SUBSYSTEM,
+        f64::from_bits(JsValue::UNDEFINED.bits()),
+    ));
+    let yes = f64::from_bits(JsValue::TRUE.bits());
+    net::own_set(net::state(owner.get()), DIALS, yes);
+    owner.get()
+}
+
+pub(super) fn dials(owner: f64) -> bool {
+    net::record_get(net::state(owner), DIALS).to_bits() == JsValue::TRUE.bits()
+}
+
+pub(super) fn opened_for(owner: f64, request: f64) {
+    let scope = TransientRootScope::enter();
+    let request = scope.root_nanbox(request);
+    net::own_set(net::state(owner), OPENED_FOR, request.get());
+}
+
+pub(super) fn idle(owner: f64) -> bool {
+    with_conn(&RootedSocket::new(owner), |conn| conn.reusable()).unwrap_or(false)
+}
+
+/// `getName` is the program's to override, so it cannot tell whose peer a
+/// socket has: the key does, and the host and port of the options the Agent
+/// opened it with. A new socket has the key of the request it was opened for.
+pub(super) fn usable(request: Handle, owner: f64, options: f64) -> bool {
     let socket = RootedSocket::new(owner);
+    let same_peer = crate::agent::pool::same_peer(socket.value(), options);
+    if same_peer == Some(false) || net::socket_link(socket.value()).is_err() || destroyed(&socket) {
+        return false;
+    }
     let proxy = crate::agent::env_proxy::dialed(socket.value()).map(|(proxy, _)| proxy);
-    let key = perry_ffi::get_handle::<ClientRequestHandle>(request).and_then(|req| {
+    let key = |request| {
+        let req = perry_ffi::get_handle::<ClientRequestHandle>(request)?;
         let url = url::Url::parse(&req.url).ok()?;
         super::pool_key(&url, req.agent_handle, &req.tls, proxy.as_ref()).ok()
-    });
-    !has_own_identity_check(request)
-        && !destroyed(&socket)
-        && key.is_some_and(|key| reusable(socket.value(), &key))
+    };
+    let opened = with_conn(&socket, |conn| conn.reusable().then(|| conn.key().clone()));
+    let opened = match opened {
+        Some(key) => key,
+        None => {
+            let opener = net::record_get(net::state(socket.value()), OPENED_FOR);
+            let opener = crate::agent::connect::request_of(opener);
+            if opener == request {
+                return true;
+            }
+            key(opener)
+        }
+    };
+    let (Some(mut asked), Some(opened)) = (key(request), opened) else {
+        return false;
+    };
+    if same_peer.is_some() {
+        (asked.host, asked.port) = (opened.host.clone(), opened.port);
+    }
+    !has_own_identity_check(request) && asked == opened
+}
+
+/// Whether the exchange of `request` on `owner` lets another one follow. One
+/// that never started is free at once.
+pub(super) fn kept(request: Handle, owner: f64) -> bool {
+    with_conn(&RootedSocket::new(owner), |conn| !conn.closing()).unwrap_or_else(|| {
+        perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| {
+            !req.headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close")
+            })
+        })
+    })
 }
 
 fn destroyed(socket: &RootedSocket) -> bool {
     JsValue::from_bits(net::get(socket.value(), "destroyed").to_bits()).to_bool()
 }
 
-pub(super) fn adopt(owner: f64) {
-    attach_http_errors(&RootedSocket::new(owner));
+/// The listener of [`attach_http_errors`] leaves the record when it runs.
+pub(super) fn close_pending(owner: f64) -> bool {
+    net::record_get(net::state(owner), "httpCloseListener").to_bits() != JsValue::UNDEFINED.bits()
 }
 
-/// The request a socket of the program waits for, until its exchange starts.
+pub(super) fn adopt(owner: f64, request: Handle) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let listener = net::record_get(net::state(owner.get()), "httpErrorListener");
+    if listener.to_bits() == JsValue::UNDEFINED.bits() {
+        attach_http_errors(&RootedSocket::new(owner.get()));
+    }
+    let request = f64::from_bits(crate::client_payloads::handle_word(request));
+    set_waiting(owner.get(), request);
+}
+
+/// The request a socket has, until its exchange starts.
 const WAITING: &str = "httpWaiting";
 
 fn set_waiting(owner: f64, request: f64) {
@@ -88,21 +167,13 @@ fn set_waiting(owner: f64, request: f64) {
     net::own_set(net::state(owner), WAITING, request.get());
 }
 
-/// `request` got `owner` and has not ended: a failure of the socket is the
-/// request's.
-pub(super) fn await_end(owner: f64, request: Handle) {
-    set_waiting(
-        owner,
-        f64::from_bits(crate::client_payloads::handle_word(request)),
-    );
-}
-
 fn waiting(socket: &RootedSocket) -> Option<Handle> {
     let word = net::record_get(net::state(socket.value()), WAITING);
     let request = crate::agent::connect::request_of(word);
     perry_ffi::get_handle::<ClientRequestHandle>(request)
         .filter(|req| {
-            req.connection == crate::agent::Connection::Ready
+            !req.completed
+                && req.connection != crate::agent::Connection::Started
                 && req.socket_handle
                     == JsValue::from_bits(socket.value().to_bits()).as_pointer::<u8>() as Handle
         })
@@ -124,7 +195,7 @@ fn close_error(socket: &RootedSocket) -> Option<f64> {
 
 /// The request brought its own `checkServerIdentity`, which has to judge the
 /// peer of a connection opened for it, as in Node.
-fn has_own_identity_check(request: Handle) -> bool {
+pub(super) fn has_own_identity_check(request: Handle) -> bool {
     perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| {
         req.tls.check_server_identity_callback != 0 && !req.tls.check_server_identity_from_agent
     })
@@ -187,9 +258,12 @@ unsafe fn close_parser(owner: f64) {
         with_conn(&socket, |conn| protocol::on_destroy(conn, &code, &message)).unwrap_or_default();
     let parser = scope.root_nanbox(net::record_get(state.get(), PARSER_EDGE));
     np::close(parser.get(), &PARSER);
+    // The listeners of an Agent's socket fail its request.
+    let listens = crate::agent::pool::request_on(socket.value()) != 0;
     for effect in effects {
         match effect {
             Effect::RetireRequest(request) => retire_request(request),
+            Effect::Push(_) if listens => {}
             Effect::Push(PendingHttpEvent::CodedError { request_handle, .. }) if exact => {
                 if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request_handle)
                 {
@@ -213,7 +287,7 @@ fn dispose_parser(socket: &RootedSocket) {
 /// Begin on the actual Socket assigned by request/Agent ownership. A socket
 /// of the program keeps its existing read and TLS state, and is the only one
 /// its request runs on. A fresh Socket dials once.
-pub(super) fn start_on_socket(owner: f64, outbound: Outbound, retry: bool) -> Result<(), String> {
+pub(super) fn start_on_socket(owner: f64, outbound: Outbound) -> Result<(), String> {
     let socket = RootedSocket::new(owner);
     if net::socket_link(socket.value()).is_err() {
         return Err("createConnection must return a net.Socket".into());
@@ -223,11 +297,15 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound, retry: bool) -> Re
     }
     let program = outbound.program;
     let request = outbound.request_handle;
-    if program {
-        if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
-            req.connection = crate::agent::Connection::Started;
+    set_waiting(socket.value(), f64::from_bits(JsValue::UNDEFINED.bits()));
+    let dialed = net::record_get(net::state(socket.value()), PARSER_EDGE).to_bits()
+        != JsValue::UNDEFINED.bits();
+    if program || !dialed {
+        if program {
+            if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
+                req.connection = crate::agent::Connection::Started;
+            }
         }
-        set_waiting(socket.value(), f64::from_bits(JsValue::UNDEFINED.bits()));
         if destroyed(&socket) {
             match close_error(&socket) {
                 Some(error) => crate::agent::connect::fail(request, error),
@@ -261,14 +339,10 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound, retry: bool) -> Re
     if !program && net::snapshot(socket.value()).is_some() {
         // An idle Socket with another TLS/pool identity cannot be redialed.
         // Replace the actual request/Agent edge, then close the old owner.
-        return replace_socket(&socket, outbound, retry);
+        return replace_socket(&socket, outbound);
     }
     let timeout = outbound.timeout_ms;
-    let conn = if retry {
-        Conn::retry(outbound)
-    } else {
-        Conn::new(outbound, net::tls_installed(socket.value()))
-    };
+    let conn = Conn::new(outbound, net::tls_installed(socket.value()));
     let (host, port) = conn.peer();
     let (host, port) = (host.to_owned(), port);
     let scope = TransientRootScope::enter();
@@ -358,6 +432,13 @@ pub(super) fn cancel(_owner: f64, request: Handle) {
     run(&socket, effects);
 }
 
+/// Whether the request on an Agent's socket has its whole response and the
+/// program has not seen the end of it, which closes the socket.
+fn answered(socket: &RootedSocket) -> bool {
+    let request = crate::agent::pool::request_on(socket.value());
+    perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| req.answered)
+}
+
 fn run(socket: &RootedSocket, effects: Vec<Effect>) {
     let supplied = JsValue::from_bits(
         net::record_get(net::state(socket.value()), "httpClientSupplied").to_bits(),
@@ -366,10 +447,10 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
     let mut effects = VecDeque::from(effects);
     while !effects.is_empty() {
         // Native effects cannot run JS. Keep one proven socket through the
-        // batch, then end it before close, TLS hooks, upgrade or retry.
+        // batch, then end it before close, TLS hooks or upgrade.
         let failure = if matches!(
             effects.front(),
-            Some(Effect::Write(_) | Effect::Deadline(_) | Effect::Park(_))
+            Some(Effect::Write(_) | Effect::Deadline(_))
         ) {
             unsafe {
                 socket
@@ -389,21 +470,6 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                                         unreachable!()
                                     };
                                     io.deadline(ms);
-                                }
-                                Some(Effect::Park(policy)) => {
-                                    if !io.set_ref(false) {
-                                        break;
-                                    }
-                                    let ms = policy.idle_ms;
-                                    effects.pop_front();
-                                    io.deadline(Some(ms));
-                                    #[cfg(test)]
-                                    if std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref()
-                                        == Ok("idlepark")
-                                    {
-                                        // Keep this sabotage at the same semantic boundary.
-                                        io.park_deadline();
-                                    }
                                 }
                                 _ => break,
                             }
@@ -432,10 +498,14 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
         match effect {
             Effect::RetireRequest(request) => retire_request(request),
             Effect::Push(event) => {
-                if matches!(
-                    event,
-                    PendingHttpEvent::ResponseEnd { .. } | PendingHttpEvent::Response { .. }
-                ) {
+                if let PendingHttpEvent::ResponseEnd { request_handle }
+                | PendingHttpEvent::Response { request_handle, .. } = &event
+                {
+                    if let Some(req) =
+                        perry_ffi::get_handle_mut::<ClientRequestHandle>(*request_handle)
+                    {
+                        req.answered = true;
+                    }
                     #[cfg(not(test))]
                     super::COMPLETED.fetch_add(1, Ordering::Relaxed);
                     #[cfg(test)]
@@ -501,17 +571,21 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                 }
             }
             Effect::Ciphertext(bytes) => net::receive_tls(socket.value(), &bytes),
+            // The program sees the end of the response first.
+            Effect::Close if answered(socket) => {}
             Effect::Close => net::destroy(socket.value()),
             Effect::Deadline(Some(ms)) => net::deadline_arm(socket.value(), ms),
             Effect::Deadline(None) => net::deadline_cancel(socket.value()),
-            Effect::Park(policy) => {
-                net::set_ref(socket.value(), false);
-                net::deadline_arm(socket.value(), policy.idle_ms);
+            // `keepSocketAlive` is what lets the process end meanwhile.
+            Effect::Park => {
+                net::deadline_cancel(socket.value());
+                net::deadline_refresh(socket.value());
                 #[cfg(test)]
                 if std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref() == Ok("idlepark") {
                     net::deadline_park(socket.value());
                 }
             }
+            Effect::IdleTimeout => _ = net::emit(socket.value(), "timeout", &[]),
             Effect::Upgrade {
                 request,
                 status,
@@ -559,21 +633,44 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     head,
                 });
             }
-            Effect::Redispatch(out) => retry(socket, *out),
         }
     }
 }
 
-// HTTP owns Socket errors until upgrade, just as Node's connection handler
-// does. Protocol effects already deliver the request error. The ordinary
-// Socket listener prevents a second unhandled emitter error; it leaves with
-// HTTP, so an upgraded Socket follows the user's own error listeners.
+// HTTP owns Socket errors until upgrade, just as Node's `socketErrorListener`
+// does. The ordinary Socket listener leaves with HTTP, so an upgraded Socket
+// follows the user's own error listeners.
 unsafe extern "C" fn http_socket_error(
     _: *const perry_ffi::RawClosureHeader,
-    _: perry_ffi::JsThis,
-    _: f64,
+    this: perry_ffi::JsThis,
+    error: f64,
 ) -> f64 {
+    unsafe { fail_request_on(this.as_f64(), Some(error)) };
     f64::from_bits(JsValue::UNDEFINED.bits())
+}
+
+/// End the request an Agent's socket has, which got no answer: with `error`, or
+/// a hang up. What the peer sent before comes first.
+unsafe fn fail_request_on(owner: f64, error: Option<f64>) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let error = error.map(|error| scope.root_nanbox(error));
+    if crate::agent::pool::request_on(owner.get()) != 0 {
+        unsafe { crate::js_http_process_pending() };
+    }
+    let request = crate::agent::pool::request_on(owner.get());
+    if request == 0 {
+        return;
+    }
+    if let Some(error) = error {
+        if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
+            req.program_error_bits = error.get().to_bits();
+        }
+    } else {
+        crate::client_request_surface::hang_up(request);
+    }
+    unsafe { crate::client_events::handle_program_error_event(request) };
+    crate::client_payloads::park_client_exchange(request);
 }
 
 fn detach_http_errors(socket: &RootedSocket) {
@@ -621,7 +718,8 @@ unsafe extern "C" fn http_socket_closed(
             );
         }
         let socket = RootedSocket::new(owner.get());
-        if let Some(request) = waiting(&socket) {
+        let agents = crate::agent::pool::request_on(owner.get()) != 0;
+        if let Some(request) = waiting(&socket).filter(|_| !agents) {
             let error = close_error(&socket).unwrap_or_else(|| {
                 let error = perry_ffi::error_value_with_code(
                     "socket hang up",
@@ -631,6 +729,19 @@ unsafe extern "C" fn http_socket_closed(
                 f64::from_bits(error.bits())
             });
             crate::agent::connect::fail(request, error);
+        }
+        fail_request_on(owner.get(), None);
+        let request = crate::agent::connect::request_of(crate::agent::pool::message(owner.get()));
+        // The program did not read the response before the socket closed.
+        let unread = perry_ffi::get_handle::<ClientRequestHandle>(request)
+            .is_some_and(|req| req.agent_active && req.completed && req.incoming_handle != 0);
+        if unread {
+            crate::finish_exchange(request);
+            crate::client_payloads::park_client_exchange(request);
+        }
+        if perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| req.close_due) {
+            crate::close_request(request);
+            crate::client_payloads::park_client_exchange(request);
         }
         f64::from_bits(JsValue::UNDEFINED.bits())
     }
@@ -690,49 +801,27 @@ unsafe extern "C" fn handshaken(
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-fn replace_socket(previous: &RootedSocket, outbound: Outbound, retry: bool) -> Result<(), String> {
+fn replace_socket(previous: &RootedSocket, outbound: Outbound) -> Result<(), String> {
     let request = outbound.request_handle;
-    let Some((agent, key)) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request)
-        .filter(|req| !req.completed)
-        .map(|req| (req.agent_handle, req.agent_key.clone()))
-    else {
+    if perry_ffi::get_handle::<ClientRequestHandle>(request).is_none_or(|req| req.completed) {
         return Err("request already completed".into());
-    };
+    }
     let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(net::new_socket(
-        SUBSYSTEM,
-        f64::from_bits(JsValue::UNDEFINED.bits()),
-    ));
+    let owner = scope.root_nanbox(new_socket());
     let raw = JsValue::from_bits(owner.get().to_bits()).as_pointer::<u8>() as i64;
     if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
         req.socket_handle = raw;
         req.socket_snapshot = None;
         req.reused_socket = false;
     }
-    if agent != 0 {
-        use crate::agent::pool::{finish, push, track, List};
-        finish(agent, &key, previous.value());
-        push(agent, List::Sockets, &key, owner.get());
-        track(agent, &key, owner.get());
-    }
+    crate::agent::pool::replace(previous.value(), owner.get());
     if previous.is_current() {
         net::destroy(previous.value());
     }
     push_event(PendingHttpEvent::Socket {
         request_handle: request,
     });
-    start_on_socket(owner.get(), outbound, retry)
-}
-
-fn retry(previous: &RootedSocket, outbound: Outbound) {
-    let request = outbound.request_handle;
-    if let Err(message) = replace_socket(previous, outbound, true) {
-        retire_request(request);
-        push_event(PendingHttpEvent::Error {
-            request_handle: request,
-            error_message: message,
-        });
-    }
+    start_on_socket(owner.get(), outbound)
 }
 
 extern "C" fn sink(completion: *const tl::NetCompletion) {
