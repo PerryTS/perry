@@ -185,8 +185,12 @@ pub unsafe fn parse_alpn(value: f64) -> Vec<Vec<u8>> {
 
 unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
     unsafe {
+        unsafe extern "C" {
+            fn js_tls_secure_context_fields(value: f64) -> f64;
+        }
         let secure_context = crate::get_object_value_field(options, "secureContext")
             .unwrap_or_else(|| f64::from_bits(JsValue::UNDEFINED.bits()));
+        let secure_context = js_tls_secure_context_fields(secure_context);
         let ca = trusted_ca(option_value(options, secure_context, "ca"));
         let cert = option_value(options, secure_context, "cert")
             .and_then(|value| value_bytes(value))

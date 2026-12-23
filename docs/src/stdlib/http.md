@@ -154,6 +154,13 @@ certificate with `requestCert: true`, and judge it as Node does:
   the operating system's roots.
 - `server.setSecureContext()` and `server.addContext()` replace the certificate
   and the `ca` for the connections after them. A resumed session is judged again.
+- `requestCert` and `rejectUnauthorized` count only among the server's own
+  options, not when inherited and not in `setSecureContext` or `addContext`.
+- A context given to `addContext` serves the certificate of its last `key` and
+  judges with its own `ca`, or with the default roots. Without a certificate for
+  that key it is ignored: the server's certificate and `ca` stay.
+- `setSecureContext` takes options. As in Node, a `SecureContext` has none, and
+  after it every handshake fails.
 - In a name given to `addContext`, `*` stands for any characters but a dot, and
   the last name that matches wins. A name with `(`, `)` or `|` throws
   `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.

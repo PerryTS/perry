@@ -446,8 +446,8 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         ensure_gc_scanner_registered();
 
         let scope = perry_ffi::TransientRootScope::enter();
-        let opts = scope.root_nanbox(opts_f64);
         let handler = scope.root_addr(handler);
+        let opts = scope.root_nanbox(perry_ext_net::own_options(opts_f64));
         let tls_config = perry_ext_net::ServerTls::new(perry_ext_net::ServerOptions {
             alpn: vec![b"h2".to_vec(), b"http/1.1".to_vec()],
             ..perry_ext_net::ServerOptions::read(opts.get())

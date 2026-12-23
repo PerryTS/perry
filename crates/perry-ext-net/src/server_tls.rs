@@ -42,17 +42,30 @@ pub struct ServerOptions {
     pub ticketer: Option<Arc<dyn ProducesTickets>>,
 }
 
+unsafe extern "C" {
+    fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64;
+    fn js_tls_create_secure_context(options: f64) -> f64;
+    fn js_tls_effective_version_mask(options: f64) -> i32;
+    fn js_tls_is_secure_context(value: f64) -> bool;
+    fn js_tls_secure_context_fields(value: f64) -> f64;
+}
+
+/// `{ ...options }`: `https` and `http2` count only the own options.
+///
+/// # Safety
+/// `options` is a live JS value.
+pub unsafe fn own_options(options: f64) -> f64 {
+    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    unsafe { js_object_spread_fresh(undefined, options, 0) }
+}
+
 impl ServerOptions {
-    /// Reads all but `alpn` and `ticketer`. Throws what Node throws for an
-    /// option of a wrong type.
+    /// Reads all but `alpn` and `ticketer`, each option once. Throws what Node
+    /// throws for an option of a wrong type.
     ///
     /// # Safety
-    /// `options` is a live, rooted JS value.
+    /// `options` is a live JS value.
     pub unsafe fn read(options: f64) -> Self {
-        unsafe extern "C" {
-            fn js_tls_create_secure_context(options: f64) -> f64;
-            fn js_tls_effective_version_mask(options: f64) -> i32;
-        }
         if !perry_ffi::JsValue::from_bits(options.to_bits()).is_pointer() {
             return Self::default();
         }
@@ -62,28 +75,32 @@ impl ServerOptions {
         let field = |name| unsafe { perry_ffi::runtime_get(options.get(), name) };
         let is = |name, constant: perry_ffi::JsValue| field(name).to_bits() == constant.bits();
         // SAFETY: every value read is used before the next allocation.
+        let context = unsafe { Self::of_context(js_tls_create_secure_context(options.get())) };
+        let sni = !unsafe { tls::is_empty_material(field(b"SNICallback")) };
+        Self {
+            request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
+            accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
+            unsupported: context.unsupported.or(sni.then_some("SNICallback")),
+            ..context
+        }
+    }
+
+    /// What a SecureContext holds.
+    unsafe fn of_context(context: f64) -> Self {
+        let scope = perry_ffi::TransientRootScope::enter();
+        // SAFETY: every value read is used before the next allocation.
         unsafe {
-            js_tls_create_secure_context(options.get());
-            let given = |name| !tls::is_empty_material(field(name));
-            let list = |name| {
-                let value = Some(field(name)).filter(|it| !tls::is_empty_material(*it));
-                value.and_then(|it| tls::material_list(it))
-            };
+            let context = scope.root_nanbox(js_tls_secure_context_fields(context));
+            let field = |name| perry_ffi::runtime_get(context.get(), name);
             Self {
-                key: list(b"key").unwrap_or_default(),
-                cert: list(b"cert").unwrap_or_default(),
+                key: tls::material_list(field(b"key")).unwrap_or_default(),
+                cert: tls::material_list(field(b"cert")).unwrap_or_default(),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
                 version_mask: match crate::jsvalue_to_owned_string(field(b"secureProtocol")) {
                     Some(method) if method.ends_with("_client_method") => 0b100,
-                    _ => js_tls_effective_version_mask(options.get()),
+                    _ => js_tls_effective_version_mask(context.get()),
                 },
-                request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
-                accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
-                unsupported: match (given(b"crl"), given(b"SNICallback")) {
-                    (true, _) => Some("crl"),
-                    (_, true) => Some("SNICallback"),
-                    _ => None,
-                },
+                unsupported: (!tls::is_empty_material(field(b"crl"))).then_some("crl"),
                 ..Self::default()
             }
         }
@@ -110,6 +127,7 @@ fn require_object(value: f64, name: &str) {
 struct Context {
     /// One of each type, the one that TLS 1.3 prefers first.
     keys: Vec<Arc<CertifiedKey>>,
+    current: Current,
     /// Set when the server asks clients for a certificate.
     clients: Option<Arc<NodeVerifier>>,
     tls13: bool,
@@ -120,8 +138,8 @@ struct Context {
 #[derive(Debug)]
 pub struct ServerTls {
     default: RwLock<Arc<Context>>,
-    /// `addContext`, oldest first.
-    named: RwLock<Vec<(String, Arc<Context>)>>,
+    /// `addContext`, oldest first. `None` leaves the default context in charge.
+    named: RwLock<Vec<(String, Option<Arc<Context>>)>>,
     request_cert: bool,
     accept_unauthorized: bool,
     alpn: Vec<Vec<u8>>,
@@ -158,19 +176,26 @@ impl ServerTls {
                 format!("Perry does not support \"(\", \")\" and \"|\" in a server name: {name}"),
             ));
         }
-        let context = Arc::new(self.context(options)?);
-        self.named.write().unwrap().push((name, context));
+        let context = self.context(options)?.selected_by_name();
+        self.named
+            .write()
+            .unwrap()
+            .push((name, context.map(Arc::new)));
         Ok(())
     }
 
-    /// `server.setSecureContext(options)` of a program; throws as Node does.
+    /// `server.setSecureContext(options)` of a program; throws as Node does. A
+    /// SecureContext has none of the options, so with one nobody gets in.
     ///
     /// # Safety
     /// `options` is a live JS value.
     pub unsafe fn set_context_value(&self, options: f64) {
         require_object(options, "options");
-        self.set_context(unsafe { ServerOptions::read(options) })
-            .unwrap_or_else(|error| throw_option_error(error));
+        // SAFETY: the context is read before the next allocation.
+        self.set_context(unsafe {
+            ServerOptions::of_context(js_tls_create_secure_context(options))
+        })
+        .unwrap_or_else(|error| throw_option_error(error));
     }
 
     /// `server.addContext(name, context)` of a program; throws as Node does.
@@ -187,7 +212,17 @@ impl ServerTls {
             );
         }
         require_object(context, "context");
-        self.add_context(name, unsafe { ServerOptions::read(context) })
+        let scope = perry_ffi::TransientRootScope::enter();
+        let context = scope.root_nanbox(context);
+        // SAFETY: as in `set_context_value`.
+        let context = unsafe {
+            ServerOptions::of_context(if js_tls_is_secure_context(context.get()) {
+                context.get()
+            } else {
+                js_tls_create_secure_context(context.get())
+            })
+        };
+        self.add_context(name, context)
             .unwrap_or_else(|error| throw_option_error(error));
     }
 
@@ -226,11 +261,9 @@ impl ServerTls {
 
 impl ServerOptions {
     /// As OpenSSL keeps them: a certificate of each type, and the keys that fit.
-    /// A key without a certificate of its type is ignored.
-    fn certified_keys(&self) -> Result<Vec<Arc<CertifiedKey>>, OptionError> {
-        if self.key.is_empty() || self.cert.is_empty() {
-            return Ok(Vec::new());
-        }
+    /// A key without a certificate of its type is ignored. The second result is
+    /// what the last key, or without keys the last certificate, points to.
+    fn certified_keys(&self) -> Result<(Vec<Arc<CertifiedKey>>, Current), OptionError> {
         let invalid = |text: &str| ("ERR_SSL_CTX_USE_CERTIFICATE_CHAIN", text.to_owned());
         let mut chains = Vec::new();
         for pem in &self.cert {
@@ -243,6 +276,10 @@ impl ServerOptions {
             let algorithm = permissive::key_algorithm(leaf);
             chains.push((algorithm.ok_or_else(|| invalid("bad certificate"))?, chain));
         }
+        let mut current = match chains.is_empty() {
+            true => Current::Nothing,
+            false => Current::OnlyCertificate,
+        };
         let mut keys = Vec::new();
         for pem in &self.key {
             let key = rustls_pemfile::private_key(&mut pem.as_slice());
@@ -257,6 +294,7 @@ impl ServerOptions {
                 .map_err(|error| invalid(&error.to_string()))?;
             let algorithm = key.algorithm();
             let Some((_, chain)) = chains.iter().rev().find(|(it, _)| *it == algorithm) else {
+                current = Current::Nothing;
                 continue;
             };
             let certified = CertifiedKey::new(chain.clone(), key);
@@ -268,14 +306,24 @@ impl ServerOptions {
                 ));
             }
             keys.push(Arc::new(certified));
+            current = Current::Pair(keys[keys.len() - 1].clone());
         }
         keys.sort_by_key(|it| match it.key.algorithm() {
             SignatureAlgorithm::ECDSA => 0,
             SignatureAlgorithm::RSA => 2,
             _ => 1,
         });
-        Ok(keys)
+        Ok((keys, current))
     }
+}
+
+/// OpenSSL's current certificate, the only one that Node takes of a context
+/// which a name selects.
+#[derive(Debug)]
+enum Current {
+    Nothing,
+    OnlyCertificate,
+    Pair(Arc<CertifiedKey>),
 }
 
 impl Context {
@@ -310,14 +358,27 @@ impl Context {
         if let Some(ticketer) = &options.ticketer {
             config.ticketer = ticketer.clone();
         }
+        let (keys, current) = options.certified_keys()?;
         Ok(Self {
-            keys: options.certified_keys()?,
+            keys,
+            current,
             tls13: versions.contains(&&rustls::version::TLS13),
             clients: options
                 .request_cert
                 .then(|| Arc::new(NodeVerifier::of_clients(options.ca.as_deref()))),
             config: Arc::new(config),
         })
+    }
+
+    /// Node ignores the whole context, its `ca` too, when it has no current
+    /// certificate. One without a key fails the handshake.
+    fn selected_by_name(mut self) -> Option<Self> {
+        self.keys = match &self.current {
+            Current::Nothing => return None,
+            Current::OnlyCertificate => Vec::new(),
+            Current::Pair(key) => vec![key.clone()],
+        };
+        Some(self)
     }
 
     fn certificate(&self) -> Vec<u8> {
@@ -404,7 +465,7 @@ impl ResolvesServerCert for Accepted {
                 .iter()
                 .rev()
                 .find(|(it, _)| name_matches(it.as_bytes(), name.as_bytes()));
-            found.map(|(_, context)| context.clone())
+            found.and_then(|(_, context)| context.clone())
         });
         let context = named.unwrap_or_else(|| self.default.clone());
         // The versions are those of the default context. rustls does not say

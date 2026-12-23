@@ -347,6 +347,38 @@ fn the_last_name_that_matches_selects() {
     assert_eq!(code.unwrap_err().0, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
 }
 
+#[test]
+fn a_named_context_counts_only_with_a_certificate_for_its_last_key() {
+    let _serial = crate::test_serial();
+    let (rsa, ecdsa) = (fixture("localhost-key"), ECDSA_PAIR.to_vec());
+    let rsa_cert = fixture("localhost-cert");
+    // Who gets in, by the CA that signed the client: the server's, the context's.
+    for (key, cert, expected) in [
+        (vec![], vec![], Some([true, false])),
+        (vec![&ecdsa], vec![], Some([true, false])),
+        (vec![&ecdsa, &rsa], vec![&ecdsa], Some([true, false])),
+        (vec![], vec![&ecdsa], None),
+        (vec![&ecdsa], vec![&ecdsa], Some([false, true])),
+        (vec![&ecdsa], vec![&ecdsa, &rsa_cert], Some([false, true])),
+    ] {
+        let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
+        let context = ServerOptions {
+            key: key.into_iter().cloned().collect(),
+            cert: cert.into_iter().cloned().collect(),
+            ..options(&["trust-ca"])
+        };
+        tls.add_context("b.test".into(), context).unwrap();
+        for version in VERSIONS {
+            let [server, context] = ["cause-leaf", "trust-leaf-ca"].map(|name| {
+                let connected = connect(&tls, &client(&[name], version), "b.test");
+                connected.ok().map(|(_, client)| !client.refused)
+            });
+            let expected = expected.map_or([None; 2], |it| it.map(Some));
+            assert_eq!([server, context], expected);
+        }
+    }
+}
+
 /// Node looks for the issuer in the default context; a program that pins it
 /// needs the one that judged.
 #[test]

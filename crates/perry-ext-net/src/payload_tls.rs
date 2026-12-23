@@ -559,7 +559,10 @@ fn drive(owner: f64) {
             layer.verifying |= facts
                 .as_ref()
                 .is_some_and(|facts| facts.check_identity.is_some());
-            layer.held.extend(output);
+            // As in Node, a refused client gets no Finished and no session.
+            if !facts.as_ref().is_some_and(|facts| facts.refused) {
+                layer.held.extend(output);
+            }
             let (output, end) = released(layer);
             layer.closing |= progress.peer_closed;
             Some((

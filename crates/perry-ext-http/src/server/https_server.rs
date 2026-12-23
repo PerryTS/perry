@@ -3,7 +3,7 @@
 use super::server::{object, object_handle, with_base_server, with_base_server_mut};
 use super::tls::NodeTicketKey;
 use perry_ext_net::native_transport as net;
-use perry_ext_net::{throw_option_error, ServerOptions, ServerTls};
+use perry_ext_net::{own_options, throw_option_error, ServerOptions, ServerTls};
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::sync::Arc;
 
@@ -117,21 +117,19 @@ fn json(value: f64) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-pub(super) fn configure(
-    options: f64,
-    get: impl Fn(&str) -> f64,
-    set: impl Fn(&str, f64),
-) -> HttpsTls {
+pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
     let scope = TransientRootScope::enter();
-    let options = scope.root_nanbox(options);
-    let key = scope.root_nanbox(get("key"));
-    let cert = scope.root_nanbox(get("cert"));
-    let callback = scope.root_nanbox(get("ALPNCallback"));
-    let mut protocols = scope.root_nanbox(get("ALPNProtocols"));
+    // SAFETY: the copy is rooted at once, and lives as long as `get`.
+    let options = scope.root_nanbox(unsafe { own_options(options) });
+    let get = |name| unsafe { perry_ffi::runtime_get(options.get(), name) };
+    let key = scope.root_nanbox(get(b"key"));
+    let cert = scope.root_nanbox(get(b"cert"));
+    let callback = scope.root_nanbox(get(b"ALPNCallback"));
+    let mut protocols = scope.root_nanbox(get(b"ALPNProtocols"));
     if protocols.get().to_bits() == JsValue::UNDEFINED.bits() {
-        protocols = scope.root_nanbox(get("alpnProtocols"));
+        protocols = scope.root_nanbox(get(b"alpnProtocols"));
     }
-    let timeout = json(get("sessionTimeout"))
+    let timeout = json(get(b"sessionTimeout"))
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(300);

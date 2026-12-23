@@ -941,7 +941,7 @@ fn validate_material_property(
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
     });
-    for material in materials {
+    for material in &materials {
         if material.is_empty() {
             continue;
         }
@@ -958,6 +958,13 @@ fn validate_material_property(
             );
         }
     }
+    let texts: Vec<_> = materials.iter().map(String::as_str).collect();
+    let text = match texts[..] {
+        _ if is_falsy_material(value.get_nanbox_f64()) => f64::from_bits(TAG_UNDEFINED),
+        [text] if array_ptr(value.get_nanbox_f64()).is_none() => string_value(text),
+        _ => string_array(&texts),
+    };
+    unsafe { set_rooted_object_field(obj, field, text) };
 }
 
 fn validate_algorithm_options(obj: &crate::gc::RuntimeHandle<'_>) {
@@ -1041,17 +1048,23 @@ fn validate_certificate_compression(obj: &crate::gc::RuntimeHandle<'_>) {
     }
 }
 
-fn validate_secure_context_options(options: f64) {
-    let js = JSValue::from_bits(options.to_bits());
-    if js.is_undefined() || js.is_null() {
-        return;
-    }
+/// The options of `createSecureContext`, each read once, so that the value
+/// checked is the value used; `key`, `cert` and `ca` as text.
+fn read_secure_context_options(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let Some(obj) = object_ptr(options).map(|obj| scope.root_raw_mut_ptr(obj)) else {
+    let options = scope.root_nanbox_f64(options);
+    let read = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let options = options.get_nanbox_f64();
+    let js = JSValue::from_bits(options.to_bits());
+    let result = || read.with_mut_ptr(|read: *mut ObjectHeader| ptr_value(read));
+    if js.is_undefined() || js.is_null() {
+        return result();
+    }
+    let Some(source) = object_ptr(options).map(|obj| scope.root_raw_mut_ptr(obj)) else {
         // createSecureContext treats falsy primitive options like an omitted
         // options object. This is an observable Node compatibility quirk.
         if !crate::value::js_is_truthy(options).eq(&1) {
-            return;
+            return result();
         }
         let message = format!(
             "The \"options\" argument must be of type object. Received {}",
@@ -1059,6 +1072,20 @@ fn validate_secure_context_options(options: f64) {
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     };
+    for name in SECURE_CONTEXT_FIELDS.iter().chain(&[
+        "sigalgs",
+        "ecdhCurve",
+        "ciphers",
+        "certificateCompression",
+        "passphrase",
+        "pfx",
+    ]) {
+        let value = rooted_field(&source, name);
+        if !JSValue::from_bits(value.to_bits()).is_undefined() {
+            unsafe { set_rooted_object_field(&read, name, value) };
+        }
+    }
+    let obj = read;
     if let Some(method) =
         strict_string(rooted_field(&obj, "secureProtocol")).filter(|method| !method.is_empty())
     {
@@ -1109,6 +1136,7 @@ fn validate_secure_context_options(options: f64) {
             throw_error_with_code("ERR_CRYPTO_OPERATION_FAILED", "Unable to load PFX material");
         }
     }
+    result()
 }
 
 #[unsafe(no_mangle)]
@@ -1265,7 +1293,7 @@ fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
         return Some(direct);
     }
     if let Some(context) = object_ptr(options.get_nanbox_f64())
-        .map(|object| get_field(object, "secureContext"))
+        .map(|object| js_tls_secure_context_fields(get_field(object, "secureContext")))
         .and_then(object_ptr)
     {
         let value = get_field(context, name);
@@ -1370,8 +1398,7 @@ pub extern "C" fn js_tls_create_secure_context(options: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options);
-    validate_secure_context_options(options.get_nanbox_f64());
+    let options = scope.root_nanbox_f64(read_secure_context_options(options));
     let constructor =
         scope.root_nanbox_f64(crate::object::native_module::tls_secure_context_export(0));
     attach_secure_context_constructor_prototype(constructor.get_nanbox_f64());
@@ -1403,25 +1430,52 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
             prototype.with_mut_ptr(|prototype: *mut ObjectHeader| ptr_value(prototype)),
         );
     }
-    for name in [
-        "ca",
-        "cert",
-        "crl",
-        "key",
-        "minVersion",
-        "maxVersion",
-        "secureProtocol",
-        "ALPNProtocols",
-    ] {
-        let Some(options_obj) = object_ptr(options.get_nanbox_f64()) else {
-            break;
-        };
-        let value = scope.root_nanbox_f64(get_field(options_obj, name));
-        if !JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_undefined() {
-            unsafe { set_rooted_object_field(&obj, name, value.get_nanbox_f64()) };
+    // They stand in for Node's native context, so the program does not see them.
+    let hidden = crate::object::PropertyAttrs::new(true, false, true);
+    for name in SECURE_CONTEXT_FIELDS {
+        let value = object_ptr(options.get_nanbox_f64()).map(|options| get_field(options, name));
+        if let Some(value) = value.filter(|it| it.to_bits() != TAG_UNDEFINED) {
+            unsafe { set_rooted_object_field(&context, name, value) };
+            context.with_mut_ptr(|context: *mut ObjectHeader| {
+                crate::object::set_property_attrs(context as usize, name.to_owned(), hidden)
+            });
         }
     }
     obj.with_mut_ptr(|obj: *mut ObjectHeader| ptr_value(obj))
+}
+
+/// What a SecureContext keeps of its options, in its `context`.
+const SECURE_CONTEXT_FIELDS: [&str; 8] = [
+    "ca",
+    "cert",
+    "crl",
+    "key",
+    "minVersion",
+    "maxVersion",
+    "secureProtocol",
+    "ALPNProtocols",
+];
+
+/// The object with the `SECURE_CONTEXT_FIELDS` of `value`: the `context` of a
+/// SecureContext or of an object that inherits from one, else `value`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_secure_context_fields(value: f64) -> f64 {
+    if !js_tls_is_secure_context(value) {
+        return value;
+    }
+    object_ptr(value).map_or(value, |object| get_field(object, "context"))
+}
+
+/// `value instanceof tls.SecureContext`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_is_secure_context(mut value: f64) -> bool {
+    while object_ptr(value).is_some() {
+        if is_secure_context_instance(value) {
+            return true;
+        }
+        value = crate::object::js_object_get_prototype_of(value);
+    }
+    false
 }
 
 pub(crate) unsafe fn construct_registered_tls_class(
