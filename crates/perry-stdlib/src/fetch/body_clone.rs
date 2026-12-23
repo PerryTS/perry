@@ -140,7 +140,7 @@ pub unsafe extern "C" fn js_response_text_stream(handle: f64) -> f64 {
 /// JSON-stringified body and `Content-Type: application/json`, honoring the
 /// optional `init` (#2638): `init.status` (default 200), `init.statusText`
 /// (default "" — Node does NOT derive it from the status code for this
-/// factory) and `init.headers` (a Headers handle; user headers are applied
+/// factory) and `init.headers` (any HeadersInit; user headers are applied
 /// first, then `content-type` defaults to `application/json` only if the init
 /// didn't already set it). The value is passed as NaN-boxed JSValue bits (f64).
 #[unsafe(no_mangle)]
@@ -154,14 +154,16 @@ pub unsafe extern "C" fn js_response_static_json(
     // A `toJSON` or a getter of the data can collect, and both are read below it.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let status_text = scope.root_string_ptr(init_status_text_ptr);
-    let init_headers = scope.root_nanbox_f64(headers_handle);
+    let value = scope.root_nanbox_f64(value);
+    // WebIDL converts the init before the data is serialized.
+    let mut headers = headers::headers_store_of_init(headers_handle);
     // `JSON.stringify(data)`, which answers `undefined` for a value with no
     // JSON form.
     unsafe extern "C" {
         fn js_json_stringify_full(value: f64, replacer: f64, spacer: f64) -> i64;
     }
     let undefined = f64::from_bits(TAG_UNDEFINED);
-    let json = js_json_stringify_full(value, undefined, undefined) as u64;
+    let json = js_json_stringify_full(value.get_nanbox_f64(), undefined, undefined) as u64;
     if json == TAG_UNDEFINED {
         throw_fetch_type_error("Value is not JSON serializable");
     }
@@ -172,9 +174,6 @@ pub unsafe extern "C" fn js_response_static_json(
     // rejects the always-present JSON body under a null-body status.
     let (status_u16, status_text) =
         super::response_ctor::response_init(init_status, status_text.get_raw_const_ptr(), true);
-    // Start from any user-provided headers, then add the default content-type
-    // only if the init headers didn't already set one.
-    let mut headers = headers::headers_store_of(init_headers.get_nanbox_f64()).unwrap_or_default();
     if !headers.has("content-type") {
         headers.set("content-type", "application/json");
     }

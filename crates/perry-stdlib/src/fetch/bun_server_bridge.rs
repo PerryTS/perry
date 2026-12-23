@@ -72,8 +72,7 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(
         duplex: "half".to_string(),
         signal,
         cached_headers: 0,
-        body_error: None,
-        read_body_stream_id: None,
+        body_stream: None,
     };
     gc::ensure_gc_registered();
     REQUEST_REGISTRY.lock().unwrap().insert(id, record);

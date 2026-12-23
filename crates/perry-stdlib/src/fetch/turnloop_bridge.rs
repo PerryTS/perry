@@ -78,6 +78,7 @@ pub(crate) fn dispatch_inputs(
         url,
         method,
         body,
+        body_stream: _,
         custom_headers,
         redirect,
     } = inputs;

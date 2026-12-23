@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use perry_ffi::{
-    alloc_buffer, alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
 
 use crate::response_headers::is_single_value_header;
@@ -613,53 +613,6 @@ pub extern "C" fn js_node_http_im_readable(handle: i64) -> i32 {
             }
         })
         .unwrap_or(0)
-}
-
-/// `req.rawBody` — the fully-collected request body as a `Buffer`.
-///
-/// Perry's HTTP server buffers the entire request body before invoking the
-/// handler (`req.collect().await`), so the bytes are available synchronously
-/// here. `@hono/node-server` checks `"rawBody" in incoming && incoming.rawBody
-/// instanceof Buffer` and, when present, builds the `Request` body from it via a
-/// synchronous single-chunk `ReadableStream` — avoiding the data-less
-/// `Readable.toWeb(incoming)` stub path (the #1540 Node↔WHATWG stream gap).
-/// Exposing it makes `await c.req.text()` / `.json()` / `.formData()` on a POST
-/// resolve to the real body instead of an empty/garbage value. Returns an empty
-/// Buffer when there is no body (harmless: node-server only consults it for
-/// non-GET/HEAD methods).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_raw_body(handle: i64) -> f64 {
-    let bytes = message(handle)
-        .map(|im| im.body_bytes.clone())
-        .unwrap_or_default();
-    let buf = alloc_buffer(&bytes);
-    if buf.is_null() {
-        f64::from_bits(crate::server::types::TAG_UNDEFINED)
-    } else {
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-    }
-}
-
-/// The body reader perry-ext-http registers with the runtime
-/// (`js_register_http_incoming_body_reader`) for fetch's `new Request(url,
-/// { body: req })`: a server request's buffered body as a Buffer, or
-/// `undefined` for any other value. The body stays buffered for the request's
-/// own readers.
-pub(crate) unsafe extern "C" fn incoming_body_reader(value: f64) -> f64 {
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    if !JsValue::from_bits(value.to_bits()).is_pointer() {
-        return undefined;
-    }
-    let handle = (value.to_bits() & crate::server::types::PTR_MASK) as i64;
-    let Some(im) = message(handle) else {
-        return undefined;
-    };
-    let buf = alloc_buffer(&im.body_bytes);
-    if buf.is_null() {
-        undefined
-    } else {
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-    }
 }
 
 /// `req.signal` — lazily-created AbortSignal for the request lifetime.

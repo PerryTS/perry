@@ -38,7 +38,7 @@ pub unsafe extern "C" fn js_request_new(
         throw_fetch_type_error(&format!("'{raw_method}' HTTP method is unsupported."));
     }
     let method = normalize_method(&raw_method);
-    // Copy every string argument now: taking or draining the body stream below
+    // Copy every string argument now: taking the body stream below
     // can run JS, which may move heap strings. Root `signal` for the same reason.
     let referrer = string_from_header(referrer_ptr).unwrap_or_else(|| "about:client".to_string());
     let referrer_policy = string_from_header(referrer_policy_ptr).unwrap_or_default();
@@ -65,17 +65,8 @@ pub unsafe extern "C" fn js_request_new(
     // StringHeader/Buffer pointer, so it must be resolved via the blob registry
     // first: reading it through `body_bytes_from_header` would dereference the
     // synthetic id → SIGSEGV (#6231, the Request-constructor twin).
-    // #6432: a Node `IncomingMessage` body (Next.js's `fromNodeNextRequest` hands
-    // the raw `req` to `new Request(url, { body: req })`) is a small native handle
-    // (`body_ptr` in the handle band, e.g. `0x3`) exposing its buffered bytes under
-    // `rawBody`. It must be probed in BOTH the handle-band and the pointer arm —
-    // `is_handle_band` is true for it, so a plain `if handle_band { blob } else`
-    // routed it to the Blob reader (→ `None`) and dropped the body. The
-    // `incoming_message_raw_body_bytes` probe self-gates on `addr < 0x10000`, so a
-    // real Blob / buffer / string body is untouched. Mirrors the #5437 fix already
-    // in `js_response_body_init_ptr` (the Response twin), which falls through via
-    // `or_else` rather than if/else.
-    let pending_stream_id = take_pending_fetch_body_stream();
+    let body_stream =
+        take_pending_fetch_body_stream().map(|stream| scope.root_nanbox_f64(stream.value()));
     let form_data_body = body_metadata::serialize_form_data(body_ptr as usize);
     let form_data_content_type = form_data_body
         .as_ref()
@@ -83,26 +74,21 @@ pub unsafe extern "C" fn js_request_new(
     let non_stream_body: Option<Vec<u8>> = form_data_body.map(|(body, _)| body).or_else(|| {
         if perry_runtime::value::addr_class::is_handle_band(body_ptr as usize) {
             crate::fetch::blob_bytes_clone(body_ptr as usize)
-                .or_else(|| dispatch::incoming_message_raw_body_bytes(body_ptr as usize))
         } else {
             dispatch::body_addr_buffer_bytes(body_ptr as usize)
-                // Probe the IM before the StringHeader read below, which would
-                // misread the handle id as a string pointer.
-                .or_else(|| dispatch::incoming_message_raw_body_bytes(body_ptr as usize))
                 .or_else(|| dispatch::body_bytes_from_header(body_ptr))
         }
     });
     // GET/HEAD requests may not carry a body (WHATWG fetch). Refs #2643.
-    if (pending_stream_id.is_some() || non_stream_body.is_some())
-        && (method == "GET" || method == "HEAD")
+    if (body_stream.is_some() || non_stream_body.is_some()) && (method == "GET" || method == "HEAD")
     {
         throw_fetch_type_error("Request with GET/HEAD method cannot have body.");
     }
-    let (body, body_error) = match pending_stream_id.map(drain_body_stream) {
-        Some((bytes, error)) => (Some(bytes), error),
-        None => (non_stream_body, None),
+    let body = if body_stream.is_some() {
+        Some(Vec::new())
+    } else {
+        non_stream_body
     };
-    let body_error = body_error.map(|error| scope.root_nanbox_f64(error));
     let mut headers = headers::headers_store_of(headers_handle).unwrap_or_default();
     if let Some(content_type) = form_data_content_type {
         if !headers.has("content-type") {
@@ -136,8 +122,7 @@ pub unsafe extern "C" fn js_request_new(
         duplex,
         signal,
         cached_headers: 0,
-        body_error: body_error.map(|error| error.get_nanbox_f64()),
-        read_body_stream_id: None,
+        body_stream: body_stream.map(|stream| stream.get_nanbox_u64()),
     };
     super::gc::ensure_gc_registered();
     REQUEST_REGISTRY.lock().unwrap().insert(id, record);

@@ -680,7 +680,7 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
     let body = vec![97u8; 1 << 20];
     let original = body.as_ptr();
     REQUEST_REGISTRY.lock().unwrap().get_mut(&id).unwrap().body = Some(body);
-    let Ok(read) = consume_request_body(request) else {
+    let Ok(RequestBody::Bytes(read)) = consume_request_body(id) else {
         panic!("first read must succeed");
     };
     assert_eq!(read.as_ptr(), original, "the reader owns the stored bytes");
@@ -691,8 +691,48 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
         assert_eq!(record.body.as_ref().map(Vec::capacity), Some(0));
     }
     assert!(matches!(
-        consume_request_body(request),
-        Err(RequestBodyError::Message(BODY_ALREADY_USED_MESSAGE))
+        consume_request_body(id),
+        Err(BODY_ALREADY_USED_MESSAGE)
+    ));
+    REQUEST_REGISTRY.lock().unwrap().remove(&id);
+}
+
+/// A stream body is not read by the constructor: the record keeps the stream,
+/// as a GC root, until a reader takes it.
+#[test]
+fn a_request_keeps_its_stream_body_until_it_is_read() {
+    let _band = crate::fetch::handle_band_test_lock();
+    crate::test_runtime::initialize();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream =
+        scope.root_nanbox_f64(crate::streams::alloc_readable_from_bytes(b"late".to_vec()).value());
+    let method = perry_runtime::js_string_from_bytes(b"POST".as_ptr(), 4);
+    assert_eq!(js_response_body_init_ptr(stream.get_nanbox_f64()), 0);
+    let null = std::ptr::null();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let request = unsafe {
+        js_request_new(
+            null, method, null, 0.0, null, null, null, null, null, null, null, undefined, null,
+            undefined,
+        )
+    };
+    let id = handle_id(request);
+    assert!(!request_body_is_used(id));
+    perry_runtime::gc::js_gc_collect();
+    let bits = stream.get_nanbox_u64();
+    assert_eq!(request_body_value(id).to_bits(), bits);
+    let mut roots = Vec::new();
+    gc::scan_fetch_roots(&mut |value| roots.push(value.to_bits()));
+    assert!(roots.contains(&bits), "the stream must be a root");
+
+    let Ok(RequestBody::Stream(read)) = consume_request_body(id) else {
+        panic!("the reader must get the stream");
+    };
+    assert_eq!(read.bits(), bits);
+    assert!(request_body_is_used(id));
+    assert!(matches!(
+        consume_request_body(id),
+        Err(BODY_ALREADY_USED_MESSAGE)
     ));
     REQUEST_REGISTRY.lock().unwrap().remove(&id);
 }

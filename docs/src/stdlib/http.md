@@ -387,6 +387,12 @@ The body of a `Response`, a `Request` or a `fetch()` call sets its
 `URLSearchParams` `application/x-www-form-urlencoded;charset=UTF-8`, and a
 string `text/plain;charset=UTF-8`. Bytes and streams give none.
 
+The body of a `Request` or a `Response` may be a `ReadableStream`, an async
+iterable or a Node stream, including the `req` of a `node:http` server. It is
+read when the body is consumed, up to its end, and an error of the stream, such
+as a client that aborts, rejects that read. `fetch()` reads such a body to its
+end before it sends the request.
+
 Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
 chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`
 to `new Response(stream)` and await the response’s `arrayBuffer()`.
