@@ -42,8 +42,7 @@ t("class-expr", () => { const K = class { m() { return s; } }; const r = new K()
 t("static-method", () => { class K { static m() { return s; } } const r = K.m(); const s = "b"; return r; });
 t("getter", () => { class K { get m() { return s; } } const r = new K().m; const s = "b"; return r; });
 t("arrow-field-early", () => { class K { m = () => s; } const r = new K().m(); const s = "b"; return r; });
-const s0 = "OUT";
-t("shadow-outer", () => { class K { m() { return s; } } const r = new K().m(); const s = "b"; return r; });
+t("shadow-outer", () => { const s = "outer"; return s + (() => { class K { m() { return s; } } const r = new K().m(); const s = "b"; return r; })(); });
 t("method-store", () => { class K { m() { s = "x"; } } new K().m(); let s = "b"; return s; });
 t("sub-class", () => { class A { m() { return s; } } class K extends A {} const r = new K().m(); const s = "b"; return r; });
 t("typeof", () => { class K { m() { return typeof s; } } const r = new K().m(); const s = "b"; return r; });
