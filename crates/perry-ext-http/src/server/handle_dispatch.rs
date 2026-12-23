@@ -27,7 +27,7 @@ use perry_ffi::{
     StringHeader,
 };
 
-use crate::server::http2_server::{server_stream, Http2SecureServer};
+use crate::server::http2_server::{async_iterator, server_stream, Http2SecureServer};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
@@ -731,7 +731,11 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 }
                 self_ref
             }
-            "@@asyncIterator" => crate::server::request::async_iterator(handle),
+            "@@asyncIterator" => async_iterator::create(handle, true),
+            "iterator" => {
+                let destroys = async_iterator::destroy_on_return(args.first().copied());
+                async_iterator::create(handle, destroys)
+            }
             "setEncoding" => {
                 let encoding = server_stream::encoding_arg(args.first().copied());
                 let encoding = encoding.map_or(std::ptr::null(), |name| string_value_arg(name));
@@ -761,6 +765,14 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
             }
             "resume" => {
                 js_node_http_im_resume(handle);
+                self_ref
+            }
+            "destroy"
+                if get_handle::<IncomingMessage>(handle).is_some_and(|im| im.http2_compat) =>
+            {
+                let error = args.first().copied();
+                let error = error.filter(|error| server_stream::truthy(*error));
+                crate::server::request::destroy_compat(handle, error);
                 self_ref
             }
             "destroy" => {
@@ -1611,9 +1623,8 @@ fn incoming_method_bytes(name: &str) -> Option<&'static [u8]> {
         // #4904: internal-by-convention header-merge API, exercised
         // directly by Node's own tests on standalone IncomingMessages.
         "_addHeaderLine" => Some(b"_addHeaderLine"),
-        // #6432: `req[Symbol.asyncIterator]()` — makes `for await…of req` read
-        // the buffered request body (Next.js `requestToBodyStream`).
         "@@asyncIterator" => Some(b"@@asyncIterator"),
+        "iterator" => Some(b"iterator"),
         _ => None,
     }
 }

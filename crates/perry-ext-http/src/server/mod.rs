@@ -242,6 +242,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         scan_listener_roots(&mut im.listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut im.signal_controller);
         visitor.visit_nanbox_f64_slot(&mut im.signal);
+        visitor.visit_nanbox_f64_slot(&mut im.error);
         if im.owner_agent == perry_ffi::agent_post::current_agent() {
             visitor.visit_nanbox_f64_slot(&mut im.socket_value);
         }
@@ -289,6 +290,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     });
     iter_handles_of_mut::<Http2StreamHandle, _>(|stream| {
         scan_listener_roots(&mut stream.listeners, visitor);
+        if let Some(exchange) = stream.exchange.as_mut() {
+            visitor.visit_nanbox_f64_slot(&mut exchange.error);
+        }
     });
 
     // Closures parked in the HTTP/2 pending-event queue between a JS-side
@@ -672,6 +676,8 @@ mod tests {
         let incoming_signal = young_gc_value();
         incoming.signal_controller = incoming_signal_controller;
         incoming.signal = incoming_signal;
+        let incoming_error = young_gc_value();
+        incoming.error = incoming_error;
         let incoming_handle = register_handle(incoming);
 
         let response_listener = young_gc_root();
@@ -687,9 +693,18 @@ mod tests {
         response.held_end = Some(vec![response_end_cb]);
         let response_handle = register_handle(response);
 
+        let stream_handle =
+            super::http2_server::register_turnloop_stream_handle(0, 0, 0, Vec::new());
+        super::http2_server::server_stream::attach_exchange(stream_handle, 0, 0, false);
+        let stream_error = young_gc_value();
+        super::http2_server::server_stream::set_error(stream_handle, Some(stream_error));
+
         let _ = perry_runtime::gc::gc_collect_minor();
 
         {
+            let stored = super::http2_server::server_stream::errored(stream_handle);
+            assert_nanbox_rewritten(stream_error, stored);
+
             let http = get_handle::<HttpServer>(http_handle).expect("http server");
             assert_rewritten(http_handler, http.handler);
             assert_rewritten(http_listener, http.listeners["request"][0]);
@@ -706,6 +721,7 @@ mod tests {
             assert_rewritten(incoming_listener, incoming.listeners["data"][0]);
             assert_nanbox_rewritten(incoming_signal_controller, incoming.signal_controller);
             assert_nanbox_rewritten(incoming_signal, incoming.signal);
+            assert_nanbox_rewritten(incoming_error, incoming.error);
 
             let response = get_handle::<ServerResponse>(response_handle).expect("response");
             assert_rewritten(response_listener, response.listeners["finish"][0]);
@@ -721,6 +737,7 @@ mod tests {
         drop_handle(h2_handle);
         drop_handle(incoming_handle);
         drop_handle(response_handle);
+        drop_handle(stream_handle);
     }
 
     /// CodeRabbit (flagged on #5663) — `requestTimeout` was stored as a

@@ -7,7 +7,7 @@ use crate::server::request::handle_to_pointer_f64;
 use crate::server::types::TAG_UNDEFINED;
 
 /// What only a server stream answers to (`http2_server::server_stream`).
-static SERVER_METHODS: [&[u8]; 13] = [
+static SERVER_METHODS: [&[u8]; 14] = [
     b"once",
     b"prependOnceListener",
     b"removeListener",
@@ -17,6 +17,7 @@ static SERVER_METHODS: [&[u8]; 13] = [
     b"resume",
     b"pipe",
     b"@@asyncIterator",
+    b"iterator",
     b"write",
     b"cork",
     b"uncork",

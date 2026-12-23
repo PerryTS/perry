@@ -45,6 +45,7 @@ unsafe extern "C" {
     ) -> f64;
 }
 
+pub(crate) mod async_iterator;
 mod controls;
 pub(crate) mod dispatch;
 mod pump;
@@ -223,6 +224,10 @@ pub(crate) struct StreamExchange {
     /// A `'request'` listener has the pair too. Node's compat layer then
     /// handles the stream's `'error'`.
     pub(crate) shared: bool,
+    /// Why the stream was destroyed, or `undefined`.
+    pub(crate) error: f64,
+    /// Whether all of `request` was read, once the stream let go of it.
+    pub(crate) read_to_end: bool,
 }
 
 pub struct Http2StreamHandle {

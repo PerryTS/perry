@@ -2118,7 +2118,6 @@ js_loop_turn_nonblocking	void
 js_loose_eq	i64	i64,i64
 js_lt	i64	i64,i64
 js_main_thread_notified	i32s	
-js_make_single_value_async_iterator	f64	f64
 js_map_alloc	ptr	i32u
 js_map_clear	void	ptr
 js_map_compaction_epoch	f64	f64

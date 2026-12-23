@@ -154,6 +154,7 @@ fn is_incoming_message_member(name: &str) -> bool {
             | "__set_socket"
             | "__set_connection"
             | "@@asyncIterator"
+            | "iterator"
     ) || matches!(
         name,
         "method"

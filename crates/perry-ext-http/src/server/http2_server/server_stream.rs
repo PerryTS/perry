@@ -41,6 +41,8 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
             response,
             owns_request: copy != 0,
             shared,
+            error: f64::from_bits(TAG_UNDEFINED),
+            read_to_end: false,
         });
     }
     let mut ended = None;
@@ -76,6 +78,7 @@ pub(crate) fn detach_exchange(response: i64) {
 /// Make the stream stop naming its pair. An answered stream whose body was not
 /// read still ends, as in node, which discards the body.
 pub(super) fn release_exchange(stream_handle: i64) {
+    let read_to_end = is_read_to_end(stream_handle);
     let exchange = get_handle_mut::<Http2StreamHandle>(stream_handle)
         .and_then(|stream| stream.exchange.as_mut())
         .map(|exchange| {
@@ -83,6 +86,7 @@ pub(super) fn release_exchange(stream_handle: i64) {
                 request: 0,
                 response: 0,
                 owns_request: false,
+                read_to_end,
                 ..*exchange
             };
             std::mem::replace(exchange, gone)
@@ -117,6 +121,77 @@ fn state_of(handle: i64) -> Option<StreamState> {
 
 fn exchange_of(handle: i64) -> Option<StreamExchange> {
     get_handle::<Http2StreamHandle>(handle)?.exchange
+}
+
+/// The request `handle` reads: a stream's, or itself.
+pub(super) fn reader(handle: i64) -> i64 {
+    exchange_of(handle).map_or(handle, |exchange| exchange.request)
+}
+
+/// `destroyed` of a stream or a request.
+pub(super) fn is_destroyed(handle: i64) -> bool {
+    match get_handle::<Http2StreamHandle>(handle) {
+        Some(stream) => stream.destroyed,
+        None => get_handle::<IncomingMessage>(handle).is_none_or(|im| im.destroyed),
+    }
+}
+
+/// Node's `errored` of a stream or a request, or `undefined`.
+pub(crate) fn errored(handle: i64) -> f64 {
+    let request = || get_handle::<IncomingMessage>(handle).map(|im| im.error);
+    let error = exchange_of(handle).map(|exchange| exchange.error);
+    error
+        .or_else(request)
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED))
+}
+
+fn is_read_to_end(handle: i64) -> bool {
+    match exchange_of(handle) {
+        Some(exchange) if exchange.request == 0 => exchange.read_to_end,
+        _ => crate::server::request::read_to_end(reader(handle)),
+    }
+}
+
+/// Whether nothing more comes from a stream or a request.
+pub(super) fn is_over(handle: i64) -> bool {
+    is_destroyed(handle) || !is_undefined(errored(handle)) || is_read_to_end(handle)
+}
+
+/// How a stream or a request that is over ended, as node's `eos()` tells it:
+/// `null`, or an error, also for one closed before its end.
+pub(super) fn outcome(handle: i64) -> f64 {
+    let error = errored(handle);
+    if !is_undefined(error) {
+        error
+    } else if is_read_to_end(handle) {
+        null_value()
+    } else {
+        stream_error("Premature close", "ERR_STREAM_PREMATURE_CLOSE")
+    }
+}
+
+/// Run `method` of a stream or a request.
+pub(super) unsafe fn call(handle: i64, method: &str, args: &[f64]) {
+    unsafe {
+        if dispatch(handle, method, args).is_none() {
+            request_method(
+                handle,
+                method.as_ptr(),
+                method.len(),
+                args.as_ptr(),
+                args.len(),
+            );
+        }
+    }
+}
+
+/// Destroy a stream or a request with an `AbortError`.
+pub(super) fn destroy_aborted(handle: i64, error: f64) {
+    if exchange_of(handle).is_some() {
+        destroy(handle, Some(error), Some(CANCEL));
+    } else {
+        crate::server::request::destroy_compat(handle, Some(error));
+    }
 }
 
 /// Which object keeps the listeners of an event and emits it.
@@ -207,7 +282,12 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             on_request();
             this
         }
-        "read" | "pipe" | "@@asyncIterator" => on_request(),
+        "read" | "pipe" => on_request(),
+        "@@asyncIterator" => async_iterator::create(handle, true),
+        "iterator" => {
+            let destroys = async_iterator::destroy_on_return(args.first().copied());
+            async_iterator::create(handle, destroys)
+        }
         "respond" => {
             respond(handle, exchange.response, args);
             undefined
@@ -299,7 +379,7 @@ unsafe extern "C" {
     fn js_util_types_is_any_array_buffer(value: f64) -> f64;
 }
 
-fn truthy(value: f64) -> bool {
+pub(crate) fn truthy(value: f64) -> bool {
     unsafe { js_is_truthy(value) != 0 }
 }
 
@@ -437,6 +517,9 @@ fn write_after_end(handle: i64, callback: i64, callback_first: bool) {
         "ERR_STREAM_WRITE_AFTER_END",
     ));
     let fails = state_of(handle).is_some_and(|state| state.life() < Life::Destroyed);
+    if fails {
+        set_error(handle, Some(error.get()));
+    }
     for to_callback in [callback_first, !callback_first] {
         if to_callback && callback.get() != 0 {
             unsafe { js_queue_next_tick_args(callback.get(), &error.get(), 1) };
@@ -771,6 +854,11 @@ fn is_object(value: f64) -> bool {
     JsValue::from_bits(value.to_bits()).is_pointer() && closure_arg(Some(value)) == 0
 }
 
+/// Node's `validateObject`: neither a function nor an array.
+pub(super) fn is_plain_object(value: f64) -> bool {
+    is_object(value) && !truthy(unsafe { js_array_is_array(value) })
+}
+
 /// The status and the other headers of `respond()`, as an object or a flat
 /// array, by the checks of Node's `prepareResponseHeaders`.
 fn response_headers(headers: f64) -> (u16, Vec<(String, Vec<String>)>) {
@@ -872,8 +960,7 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     }
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let options = args.get(1).copied().unwrap_or(undefined);
-    let is_array = |value: f64| truthy(unsafe { js_array_is_array(value) });
-    if !is_undefined(options) && (!is_object(options) || is_array(options)) {
+    if !is_undefined(options) && !is_plain_object(options) {
         throw_invalid_type("options", "of type object", options);
     }
     let headers = args.first().copied().unwrap_or(undefined);
@@ -928,6 +1015,7 @@ pub(super) fn close(handle: i64, code: u32) {
         }
         return reset(handle, code);
     }
+    let writing = state_of(handle).is_some_and(|state| state.writing);
     let Some(close) = transition(handle, |state| state.close(code)).flatten() else {
         return;
     };
@@ -949,6 +1037,14 @@ pub(super) fn close(handle: i64, code: u32) {
             crate::server::response_end::abandon(exchange.response);
         }
         end_writable(handle, false);
+        // Node ends the writable side first. When no write is under way that
+        // completes a response, and the reset has nothing left to stop.
+        let started = exchange.is_some_and(|e| headers_sent(handle, e.response));
+        if let Some((conn, h2_id)) =
+            turnloop_target_of_stream(handle).filter(|_| started && !writing)
+        {
+            crate::server::turnloop_h2::h2_finish_body(conn, h2_id, &[]);
+        }
     }
     if close.resets {
         reset(handle, code);
@@ -989,6 +1085,7 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     if let Some(exchange) = exchange {
         clear_timer(exchange.response);
     }
+    set_error(handle, error.as_ref().map(|error| error.get()));
     if let Some(im) = exchange.and_then(|e| get_handle_mut::<IncomingMessage>(e.request)) {
         im.destroyed = true;
     }
@@ -1002,12 +1099,27 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
             &format!("Stream closed with error code {name}"),
             "ERR_HTTP2_STREAM_ERROR",
         )));
+        set_error(handle, error.as_ref().map(|error| error.get()));
+    }
+    if let Some(exchange) = exchange {
+        crate::server::request::end_destroyed(exchange.request, error.is_none());
     }
     if let Some(exchange) = exchange.filter(|_| destroy.fails) {
         crate::server::response_end::fail(exchange.response, error.as_ref().map(|e| e.get()));
     }
     reset(handle, code);
     tick(handle, Step::Close, error.map(|error| error.get()));
+}
+
+/// Keep the first error of the stream.
+pub(crate) fn set_error(handle: i64, error: Option<f64>) {
+    let stream = get_handle_mut::<Http2StreamHandle>(handle);
+    let exchange = stream.and_then(|stream| stream.exchange.as_mut());
+    if let (Some(exchange), Some(error)) = (exchange, error) {
+        if is_undefined(exchange.error) {
+            exchange.error = error;
+        }
+    }
 }
 
 /// The last step: the `'error'` the stream owes, the end of its pair and

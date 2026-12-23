@@ -45,6 +45,8 @@ pub struct IncomingMessage {
     pub complete: bool,
     /// True once `.destroy()` has been called.
     pub destroyed: bool,
+    /// What an HTTP/2 request was destroyed with, or `undefined`.
+    pub(crate) error: f64,
     /// True if the underlying connection was aborted by the client.
     pub aborted: bool,
     /// Socket-info accessors (`req.socket.remoteAddress`, etc.).
@@ -65,8 +67,8 @@ pub struct IncomingMessage {
     undecoded: Vec<u8>,
     /// How many bytes of `text`, or else of `body_bytes`, were read.
     read_at: usize,
-    /// Node's compat request takes nothing from its stream before its first
-    /// `read()`; `waiting` is what came until then.
+    /// `read()` ran. Node's compat request takes nothing from its stream
+    /// before that; `waiting` is what came until then.
     pulled: bool,
     waiting: Vec<fn(i64)>,
     /// Node's `readableFlowing`: `None` until something chooses.
@@ -140,6 +142,7 @@ impl IncomingMessage {
             body_open: false,
             complete: false,
             destroyed: false,
+            error: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             aborted: false,
             remote_address,
             remote_port,
@@ -743,6 +746,9 @@ pub extern "C" fn js_node_http_im_destroy(handle: i64) {
         unsafe { crate::client_incoming_read::destroy(handle, None) };
         return;
     }
+    if message(handle).is_some_and(|im| im.http2_compat) {
+        return destroy_compat(handle, None);
+    }
     let socket = if let Some(im) = message_mut(handle) {
         im.destroyed = true;
         im.socket_value
@@ -1169,11 +1175,9 @@ fn read(handle: i64, size: f64) -> f64 {
     let Some(im) = message_mut(handle).filter(|im| !im.retired) else {
         return null;
     };
-    if im.pulls() {
-        im.pulled = true;
-        for arrive in std::mem::take(&mut im.waiting) {
-            next_tick(handle, arrive);
-        }
+    im.pulled = true;
+    for arrive in std::mem::take(&mut im.waiting) {
+        next_tick(handle, arrive);
     }
     if size != 0.0 {
         im.emitted_readable = false;
@@ -1214,28 +1218,71 @@ fn read(handle: i64, size: f64) -> f64 {
     chunk.get()
 }
 
-/// `req[Symbol.asyncIterator]()` — what is left of the body as one chunk, none
-/// when it is empty or was already read.
-pub(crate) fn async_iterator(handle: i64) -> f64 {
-    unsafe extern "C" {
-        fn js_make_single_value_async_iterator(value: f64) -> f64;
-    }
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    let scope = perry_ffi::TransientRootScope::enter();
-    let chunk = message_mut(handle)
-        .filter(|im| !im.destroyed)
-        .and_then(|im| {
-            if !std::mem::replace(&mut im.arrived, true) {
-                im.decode();
+/// What an iterator reads next. The body is here as a whole, so this cuts it
+/// into the frames it came in at most, as Node gets them, and leaves a
+/// surrogate pair together.
+pub(crate) fn read_chunk(handle: i64) -> f64 {
+    const FRAME: usize = 16384;
+    let Some(im) = message_mut(handle).filter(|im| im.unread() > FRAME) else {
+        return read(handle, f64::NAN);
+    };
+    let last = im.read_at + FRAME * 2 - 1;
+    let splits = im
+        .text
+        .as_ref()
+        .is_some_and(|text| (0xD8..0xDC).contains(&text[last]));
+    read(handle, (FRAME - usize::from(splits)) as f64)
+}
+
+/// Node's `isReadableFinished` of a request without an error.
+pub(crate) fn read_to_end(handle: i64) -> bool {
+    message_mut(handle).is_some_and(|im| im.end_emitted || (im.ended && im.unread() == 0))
+}
+
+/// Node's `Readable.destroy()` of a compat request. Its stream goes on.
+pub(crate) fn destroy_compat(handle: i64, error: Option<f64>) {
+    let Some(im) = message_mut(handle).filter(|im| !im.destroyed) else {
+        return;
+    };
+    im.destroyed = true;
+    im.error = error.unwrap_or(im.error);
+    next_tick(handle, |handle| {
+        let Some(im) = message_mut(handle) else {
+            return;
+        };
+        let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        let (error, this) = (im.error, handle_to_pointer_f64(handle));
+        let listeners = im.listeners.get("error").cloned().unwrap_or_default();
+        let uncaught = if error.to_bits() == undefined.to_bits() {
+            None
+        } else if listeners.is_empty() {
+            Some(error)
+        } else {
+            crate::server::http2_server::emit_catching(this, &listeners, || [error])
+        };
+        if let Some(error) = uncaught {
+            return perry_ext_net::native_transport::uncaught(error);
+        }
+        let listeners = message_mut(handle).and_then(|im| im.listeners.get("close").cloned());
+        emit_no_arg_to_listeners(&listeners.unwrap_or_default());
+    });
+}
+
+/// The stream of a request was destroyed, which ends its body as in Node:
+/// `'end'` still comes when the body was flowing and nothing is left of it.
+pub(crate) fn end_destroyed(handle: i64, clean: bool) {
+    let Some(im) = message_mut(handle) else {
+        return;
+    };
+    im.ended = true;
+    let reads = im.end_scheduled || (im.flowing == Some(true) && im.pulled);
+    if clean && reads && im.unread() == 0 {
+        next_tick(handle, |handle| {
+            if message_mut(handle).is_some_and(|im| !im.end_emitted && !im.retired) {
+                emit_end(handle);
             }
-            im.decode_end();
-            let unread = im.unread();
-            (unread > 0).then(|| im.take(unread))
         });
-    let chunk = scope.root_nanbox(chunk.unwrap_or(undefined));
-    // The iterator reads on until the end.
-    js_node_http_im_resume(handle);
-    unsafe { js_make_single_value_async_iterator(chunk.get()) }
+    }
 }
 
 // ============================================================================
@@ -1388,13 +1435,16 @@ fn emit_end(handle: i64) {
 }
 
 /// The request was answered. Node discards a body nobody asked for, which ends
-/// the stream; a paused one keeps it.
+/// the stream; a paused one keeps it, and so does a compat request that was
+/// read from and left.
 pub(crate) fn end_unread(handle: i64) {
     if super::request_payload::is_request(handle) {
         return;
     }
-    let unread = message_mut(handle)
-        .is_some_and(|im| !im.end_emitted && !im.destroyed && im.flowing != Some(false));
+    let unread = message_mut(handle).is_some_and(|im| {
+        let left = im.http2_compat && im.h2_stream == 0 && im.pulled && im.flowing.is_none();
+        !im.end_emitted && !im.destroyed && im.flowing != Some(false) && !left
+    });
     if unread {
         emit_end(handle);
     }
