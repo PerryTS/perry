@@ -126,9 +126,14 @@ fn a_program_class_with_the_export_name_leaves_the_parent_to_its_binding() {
             }
         }
         for form in forms("E") {
-            let other = format!("import type {{ {export} }} from \"./own\";");
-            let program = format!("{import}\n{other}\nclass Other {{}}\n{form}");
-            assert!(q(&program).native_extends.is_some(), "{program}");
+            for types in [
+                format!("import type {{ {export} }} from \"./own\";"),
+                format!("import {{ type {export}, own }} from \"./own\";"),
+                format!("import {{ type {export} as Own, own }} from \"./own\";"),
+            ] {
+                let program = format!("{import}\n{types}\nclass Other {{}}\n{form}");
+                assert!(q(&program).native_extends.is_some(), "{program}");
+            }
         }
     }
 }

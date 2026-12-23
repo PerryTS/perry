@@ -103,14 +103,15 @@ pub(crate) fn pre_scan_class_decl_names(ast_module: &ast::Module, ctx: &mut Lowe
                 return;
             }
             for specifier in &import.specifiers {
-                self.program.insert(specifier.local().sym.to_string());
-                if let ast::ImportSpecifier::Named(ast::ImportNamedSpecifier {
-                    imported: Some(imported),
-                    ..
-                }) = specifier
-                {
-                    self.program.insert(imported.atom().to_string());
+                if let ast::ImportSpecifier::Named(named) = specifier {
+                    if named.is_type_only {
+                        continue;
+                    }
+                    if let Some(imported) = &named.imported {
+                        self.program.insert(imported.atom().to_string());
+                    }
                 }
+                self.program.insert(specifier.local().sym.to_string());
             }
         }
     }
