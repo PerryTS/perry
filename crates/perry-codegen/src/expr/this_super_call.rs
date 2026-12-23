@@ -142,6 +142,28 @@ pub(crate) fn check_derived_this_initialized(ctx: &mut FnCtx<'_>) {
     }
 }
 
+/// May `super(...)` from a class whose parent is `parent` reach an imported
+/// constructor that takes its trailing arguments as an array? Packing them
+/// collects, so the arguments are rooted across it.
+fn parent_chain_packs_ctor_args(ctx: &FnCtx<'_>, parent: &str) -> bool {
+    let mut name = Some(parent);
+    for _ in 0..64 {
+        let Some(current) = name else { return false };
+        if ctx
+            .imported_class_ctors
+            .get(current)
+            .is_some_and(|ctor| ctor.has_rest || ctor.has_synthetic_arguments)
+        {
+            return true;
+        }
+        name = ctx
+            .classes
+            .get(current)
+            .and_then(|class| class.extends_name.as_deref());
+    }
+    true
+}
+
 /// Private-member guards use the receiver slot to recover the lexical class
 /// evaluation. This is compiler bookkeeping, not a JavaScript `this` access:
 /// `C.#x`, `other.#x`, and `#x in other` are legal before `super()`. The actual
@@ -1488,8 +1510,9 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
             };
 
             // Lower the super-call args.
-            let (mut lowered_args, args_group) =
-                crate::lower_call::lower_call_args_rooted(ctx, super_args)?;
+            let packs_args = parent_chain_packs_ctor_args(ctx, &parent_name);
+            let (mut lowered_args, mut args_group) =
+                crate::lower_call::lower_call_args_rooted_across(ctx, super_args, packs_args)?;
 
             // #6326: the parent is a real user class, but the chain BOTTOMS OUT
             // in a native base whose surface perry stamps onto the instance —
@@ -1738,7 +1761,13 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 // ctx.classes), so neither inline nor cross-module-ctor
                 // path fires and `super(msg)` becomes a no-op.
                 let mut found: Option<String> = None;
-                let mut cur = Some(effective_parent_name.clone());
+                // An imported constructor that owns the construction runs its own
+                // `super(...)` to Error, and its body after it.
+                let mut cur = Some(effective_parent_name.clone()).filter(|parent| {
+                    !ctx.imported_class_ctors
+                        .get(parent)
+                        .is_some_and(|ctor| ctor.stops_constructor_walk())
+                });
                 let mut depth = 0usize;
                 while let Some(pname) = cur {
                     if matches!(
@@ -1822,32 +1851,19 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 // `fetch = (...) => ...`) onto `this`. Without this branch, perry
                 // silently drops `super(...)` for imported parents and the subclass
                 // ends up with only its own fields, breaking hono-base inheritance.
-                let undef_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                while lowered_args.len() < ctor.param_count {
-                    lowered_args.push(undef_lit.clone());
-                }
-                let this_slot = ctx.this_stack.last().cloned();
-                let this_box = if let Some(slot) = this_slot {
-                    ctx.block().load(DOUBLE, &slot)
-                } else {
-                    undef_lit.clone()
-                };
-                let ctor_param_types: Vec<crate::types::LlvmType> = std::iter::once(DOUBLE)
-                    .chain(lowered_args.iter().map(|_| DOUBLE))
-                    .collect();
-                let mut ctor_args: Vec<(crate::types::LlvmType, &str)> =
-                    Vec::with_capacity(1 + lowered_args.len());
-                ctor_args.push((DOUBLE, &this_box));
-                for la in &lowered_args {
-                    ctor_args.push((DOUBLE, la.as_str()));
-                }
-                // `super(...)` to an imported parent: the parent ctor's return
-                // override does not replace the derived `this`, so discard the
-                // return. Declared DOUBLE to match the symbol's real signature
-                // (the source standalone ctor returns DOUBLE — see codegen/mod.rs).
-                ctx.pending_declares
-                    .push((ctor.symbol.clone(), DOUBLE, ctor_param_types));
-                let _ = ctx.block().call(DOUBLE, &ctor.symbol, &ctor_args);
+                let this_slot = ctx.this_stack.last().cloned().unwrap_or_else(|| {
+                    let slot = ctx.func.alloca_entry(DOUBLE);
+                    let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                    ctx.block().store(DOUBLE, &undef, &slot);
+                    slot
+                });
+                crate::lower_call::call_imported_parent_ctor(
+                    ctx,
+                    &ctor,
+                    super_args.len(),
+                    &mut args_group,
+                    &this_slot,
+                )?;
             }
 
             // After the parent body has run (which may have set `this.config`
