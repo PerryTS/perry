@@ -228,6 +228,7 @@ fn imported_archetype() -> ImportedClass {
         setter_names: Vec::new(),
         parent_name: None,
         field_names: vec!["componentTypeSet".to_string()],
+        unlisted_fields: Vec::new(),
         field_types: vec![Type::Generic {
             base: "ReadonlySet".to_string(),
             type_args: vec![Type::Number],

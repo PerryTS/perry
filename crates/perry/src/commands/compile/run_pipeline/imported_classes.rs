@@ -138,10 +138,27 @@ pub(super) fn imported_class_from_hir(
             .filter(|field| field.key_expr.is_none() && !field.is_private)
             .map(|field| field.ty.clone())
             .collect(),
+        unlisted_fields: unlisted_fields(&class.fields),
         source_class_id: Some(class.id),
         return_shape_imports: Vec::new(),
         object_literal: None,
     }
+}
+
+/// `ImportedClass::unlisted_fields` of a class declared with `fields`.
+fn unlisted_fields(fields: &[perry_hir::ClassField]) -> Vec<(u32, Option<String>)> {
+    let mut listed = 0;
+    let mut out = Vec::new();
+    for field in fields {
+        if field.is_private {
+            out.push((listed, Some(field.name.clone())));
+        } else if field.key_expr.is_some() {
+            out.push((listed, None));
+        } else {
+            listed += 1;
+        }
+    }
+    out
 }
 
 pub(super) fn imported_object_literal_from_capability(
@@ -188,6 +205,7 @@ pub(super) fn imported_object_literal_from_capability(
         parent_name: None,
         field_names: capability.field_names.clone(),
         field_types: vec![perry_hir::types::Type::Any; capability.field_names.len()],
+        unlisted_fields: Vec::new(),
         source_class_id: Some(capability.class_id),
         return_shape_imports: Vec::new(),
         object_literal: Some(perry_codegen::ImportedObjectLiteral {
