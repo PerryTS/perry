@@ -345,11 +345,11 @@ fn sqlite_preparation_handles_keep_flags_and_reset_bindings_after_errors() {
         js_sqlite_stmt_raw(raw);
         js_sqlite_stmt_safe_integers(raw, f64::from_bits(JsValue::UNDEFINED.bits()));
         assert_eq!(field_number(get(record, params(11)), 0), 11.0);
-        assert!(get(record, std::ptr::null()).is_undefined());
-        assert_eq!(
-            js_array_length(js_sqlite_stmt_all(record, std::ptr::null())),
-            0
-        );
+        // A refused call leaves no binding behind: the next one binds its own.
+        for first_only in [true, false] {
+            let few = Failure::Range("Too few parameter values were provided".into());
+            assert_eq!(query_owned_rows(record, &[], first_only), Err(few));
+        }
         assert_eq!(field_number(get(record, params(23)), 0), 23.0);
         let row = get(raw, params(31)).as_pointer::<ArrayHeader>();
         assert_eq!(js_array_length(row), 1);
