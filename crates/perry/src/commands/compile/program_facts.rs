@@ -1317,6 +1317,7 @@ fn elision_for(
             .collect()
     };
     out.new_classes.extend(mb.new_classes.iter().copied());
+    out.constructed.extend(mb.constructed.iter().copied());
     for (offset, iv) in &mb.call_arg_ranges {
         out.call_arg_ranges.insert(*offset, iv.clone());
     }
@@ -1510,7 +1511,7 @@ fn elision_for(
         if b.await_site {
             let sabotage = pf.sabotage.as_deref() == Some("awaitsite");
             if sabotage || !b.top {
-                let claim = if sabotage {
+                let mut claim = if sabotage {
                     perry_codegen::FactsResume::default()
                 } else {
                     perry_codegen::FactsResume {
@@ -1521,6 +1522,10 @@ fn elision_for(
                         zero_tol: b.zero_tol,
                     }
                 };
+                if pf.sabotage.as_deref() == Some("awaitsite-class") {
+                    // Classes 1 and 2 of a program, exchanged.
+                    claim.classes.iter_mut().for_each(|c| *c ^= 3);
+                }
                 out.resume_inputs.insert(*id, claim);
             }
         }
@@ -1758,26 +1763,35 @@ fn elision_for(
             if refused.contains(&at) {
                 continue;
             }
-            let named: Option<Vec<(u32, String)>> = (!s.class_targets.is_empty())
-                .then(|| {
-                    s.class_targets
-                        .iter()
-                        .map(|t| {
-                            pf.module_paths
-                                .get(t.module as usize)
-                                .and_then(|p| {
-                                    holder_symbol(p, t.holder, t.function, &s.key, Member::Method)
-                                })
-                                .map(|(symbol, _)| (t.class, symbol))
-                        })
-                        .collect()
-                })
-                .flatten();
-            match (named, out.class_method_calls.get(&at)) {
-                (Some(n), None) => {
-                    out.class_method_calls.insert(at, n);
+            const NULLISH: u16 =
+                perry_wpfacts::model::prim::NULL | perry_wpfacts::model::prim::UNDEF;
+            let nullish =
+                (!s.top && s.receiver_prims & !NULLISH == 0).then_some(s.receiver_prims != 0);
+            let named: Option<Vec<(u32, String, perry_codegen::DirectAbi)>> = (!s
+                .class_targets
+                .is_empty())
+            .then(|| {
+                s.class_targets
+                    .iter()
+                    .map(|t| {
+                        pf.module_paths
+                            .get(t.module as usize)
+                            .and_then(|p| {
+                                holder_symbol(p, t.holder, t.function, &s.key, Member::Method)
+                            })
+                            .map(|(symbol, abi)| (t.class, symbol, abi))
+                    })
+                    .collect()
+            })
+            .flatten();
+            match (named, out.class_method_calls.get_mut(&at)) {
+                (Some(targets), None) => {
+                    let call = perry_codegen::ClassMethodCall { nullish, targets };
+                    out.class_method_calls.insert(at, call);
                 }
-                (Some(n), Some(prev)) if *prev == n => {}
+                (Some(n), Some(prev)) if prev.targets == n => {
+                    prev.nullish = prev.nullish.zip(nullish).map(|(a, b)| a || b);
+                }
                 _ => {
                     out.class_method_calls.remove(&at);
                     refused.insert(at);

@@ -1334,9 +1334,17 @@ fn plain_array_index_set_guard(
         if flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
             return false;
         }
+        // Filling a hole adds a property as much as an index past `length`
+        // does: OrdinaryDefineOwnProperty refuses both on a non-extensible
+        // array (ECMA-262 10.1.6.3 step 2.a). The caller stores into a hole
+        // below `length` without asking again; `false` takes the exact store.
         let arr = raw_addr as *const ArrayHeader;
-        if index >= (*arr).length
-            && flags & (crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND) != 0
+        if flags & (crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND) != 0
+            && (index >= (*arr).length
+                || index >= (*arr).capacity
+                || std::ptr::read(
+                    crate::array::array_elements_ptr(arr).add(index as usize) as *const u64
+                ) == crate::value::TAG_HOLE)
         {
             return false;
         }

@@ -153,3 +153,33 @@ fn object_create_defines_the_map_keys() {
         );
     }
 }
+
+/// A map copied from one with unnamed keys (`Object.getOwnPropertyDescriptors`
+/// of a literal, a getter's result) or numeric ones holds them: the copy
+/// writes the any-key field, no store names them. Each defines on `a`.
+#[test]
+fn a_copied_map_defines_the_keys_it_copied() {
+    for map in [
+        "{ ...Object.getOwnPropertyDescriptors(lit) }",
+        "Object.assign({}, Object.getOwnPropertyDescriptors(lit))",
+        "(({ length, ...r }: any) => r)(Object.getOwnPropertyDescriptors(lit))",
+        "{ ...{ get slice() { return { get() { return () => 0; } }; } } }",
+    ] {
+        let src = format!(
+            r#"const lit = {{ get slice() {{ return () => 0; }} }};
+const a: any = [1, 2];
+const map: any = {map};
+Object.defineProperties(a, map);
+console.log(a.slice(1));
+"#
+        );
+        let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+        let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+        let pf = compute(&[("t.ts".to_string(), &hir)], &FactsConfig::default());
+        let member = pf.bindings[0]
+            .method_sites
+            .iter()
+            .any(|(_, k, f)| k == "slice" && f & perry_hir::folded_call::SITE_ARRAY_MEMBER != 0);
+        assert!(!member, "{map}: `a.slice` is the map's");
+    }
+}

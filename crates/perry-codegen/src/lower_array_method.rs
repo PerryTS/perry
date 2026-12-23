@@ -121,14 +121,24 @@ fn emit_fill_with_writeback(
     callee: &str,
     rest: &[(crate::types::LlvmType, &str)],
 ) -> Result<String> {
-    let call = |ctx: &mut FnCtx<'_>| {
+    emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
         let blk = ctx.block();
         let recv_handle = unbox_to_i64(blk, recv_box);
         let mut call_args = vec![(I64, recv_handle.as_str())];
         call_args.extend_from_slice(rest);
         let result = blk.call(I64, callee, &call_args);
         nanbox_pointer_inline(blk, &result)
-    };
+    })
+}
+
+/// [`emit_fill_with_writeback`] for any mutator `call` that returns the
+/// receiver's (possibly new) head, boxed: `push` and the mutators below.
+fn emit_mutator_with_writeback(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    recv_box: &str,
+    call: impl FnOnce(&mut FnCtx<'_>) -> String,
+) -> Result<String> {
     let Expr::LocalGet(array_id) = object else {
         // Non-local receiver (property chain): nothing to write back.
         return Ok(call(ctx));
@@ -152,6 +162,59 @@ fn emit_fill_with_writeback(
         ctx.block().br(&done_label);
         ctx.current_block = done_idx;
         Ok(new_box)
+    })
+}
+
+/// The length of the array head `array_box`, the value `push` and `unshift`
+/// return.
+fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
+    let handle = unbox_to_i64(ctx.block(), array_box);
+    let len = crate::expr::array_length::emit_array_length_i32(ctx, &handle);
+    ctx.block().uitofp(I32, &len, DOUBLE)
+}
+
+/// `recv.push(..args)` with a spread, where the facts prove the member the
+/// realm's `Array.prototype.push` (R3): the arguments become one list
+/// (13.3.8.1), then one call pushes it. `None`: any other call.
+pub(crate) fn try_lower_proven_spread_push(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[perry_hir::CallArg],
+) -> Result<Option<String>> {
+    use perry_hir::folded_call::{named_callee, Site, SITE_ARRAY_MEMBER};
+    let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if ctx.wpfacts_off
+        || property != "push"
+        || !named_callee(callee)
+        || !ctx
+            .wpfacts
+            .method_sites
+            .get(&(Site::Callee(*byte_offset), property.clone()))
+            .is_some_and(|flags| flags & SITE_ARRAY_MEMBER != 0)
+    {
+        return Ok(None);
+    }
+    rooting::with_rooted_group(ctx, 1, |ctx, group| {
+        let recv = group.lower(ctx, object, true)?;
+        crate::expr::call_spread::bundle_args_rooted(ctx, args, false, |ctx, list| {
+            let recv_box = group.reread(ctx, recv)?;
+            let new_box = emit_fill_with_writeback(
+                ctx,
+                object,
+                &recv_box,
+                "js_array_push_list",
+                &[(I64, list)],
+            )?;
+            Ok(Some(emit_new_length(ctx, &new_box)))
+        })
     })
 }
 
@@ -229,13 +292,61 @@ pub(crate) fn lower_array_method(
     property: &str,
     args: &[Expr],
 ) -> Result<String> {
+    lower_array_arms(ctx, object, property, args, None, false)
+}
+
+/// Whether [`lower_array_member`] runs `property` with `argc` arguments as a
+/// direct runtime call that evaluates every argument: the arms below, each
+/// at the arities it lowers without the by-name dispatcher. A surplus
+/// argument an arm would not evaluate is no direct form.
+pub(crate) fn has_direct_form(property: &str, argc: usize) -> bool {
+    match property {
+        "pop" | "shift" | "entries" | "keys" | "values" | "concat" => true,
+        "reverse" => argc == 0,
+        "join" | "flat" | "sort" | "at" | "toReversed" | "toSorted" => argc <= 1,
+        // With a `thisArg` the arm needs the static type.
+        "some" | "every" | "find" | "findIndex" | "findLast" | "findLastIndex" | "map"
+        | "filter" | "forEach" | "flatMap" => argc <= 1,
+        "reduce" | "reduceRight" | "includes" | "indexOf" | "lastIndexOf" | "slice" => argc <= 2,
+        "with" => argc == 2,
+        "fill" | "copyWithin" => (1..=3).contains(&argc),
+        "push" | "toSpliced" | "unshift" | "splice" => true,
+        _ => false,
+    }
+}
+
+/// The call of a member the facts prove the realm's `Array.prototype`
+/// built-in, with the receiver's `nullish` test, if it has one, before the
+/// arguments (`lower_call::member_call`).
+pub(crate) fn lower_array_member(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    args: &[Expr],
+    nullish: crate::lower_call::member_call::NullishEdge,
+) -> Result<String> {
+    lower_array_arms(ctx, object, property, args, nullish, true)
+}
+
+/// The arms. `proven`: the member is the built-in. A static Array type alone
+/// says nothing about an own `push` or a relinked prototype, so the `push`
+/// arms need the proof; without it the call is by name.
+fn lower_array_arms(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    args: &[Expr],
+    nullish: crate::lower_call::member_call::NullishEdge,
+    proven: bool,
+) -> Result<String> {
     // The receiver and every argument this arm consumes, lowered left to right
     // with each already-evaluated value rooted across the ones that follow and
     // re-read below the last of them. Before the migration the receiver was
     // lowered above the `match` and held in a register across every argument
     // lowering — #7453's window, in every arm at once.
     let operands = operand_exprs(object, property, args);
-    rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
+    use crate::lower_call::member_call::with_receiver_tested;
+    with_receiver_tested(ctx, property, nullish, &operands, |ctx, vals| {
         let recv_box = &vals[0];
         let arg_vals = &vals[1..];
 
@@ -849,6 +960,30 @@ pub(crate) fn lower_array_method(
                     ),
                 }
             }
+            // R3: one call does the whole algorithm (23.1.3.23: one length
+            // read, the Sets, one length Set), so `push(a, b)` is not two
+            // pushes.
+            "push" if proven && arg_vals.len() == 1 => {
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    recv_box,
+                    "js_array_push_f64_spec",
+                    &[(DOUBLE, &arg_vals[0])],
+                )?;
+                Ok(emit_new_length(ctx, &new_box))
+            }
+            "push" if proven => {
+                let (buf_ptr, count_str) = lower_js_args_array(ctx, &arg_vals);
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    recv_box,
+                    "js_array_push_variadic",
+                    &[(PTR, &buf_ptr), (I32, &count_str)],
+                )?;
+                Ok(emit_new_length(ctx, &new_box))
+            }
             "unshift" => {
                 // #2814 + Issue #656: returns the new array length per ECMA-262.
                 // 0 args -> no mutation per spec, but frozen/non-writable guards
@@ -860,27 +995,19 @@ pub(crate) fn lower_array_method(
                 // so in-place mutation stays visible to the receiver slot.
                 // #10463: an entry-block buffer (null/0 for no arguments).
                 let (buf_ptr, count_str) = lower_js_args_array(ctx, &arg_vals);
-                let recv_handle = {
-                    let blk = ctx.block();
-                    unbox_to_i64(blk, recv_box)
-                };
-                let new_handle = ctx.block().call(
-                    I64,
-                    "js_array_unshift_variadic",
-                    &[(I64, &recv_handle), (PTR, &buf_ptr), (I32, &count_str)],
-                );
                 // #6229: write the (possibly reallocated) header back to the
                 // receiver's storage. Growth installs a forwarding stub on the old
                 // header, but a boxed async/closure local is read through its box
                 // cell and never observes that forwarding, so a growing `unshift`
-                // inside an async fn left the variable reading `undefined`. Route
-                // through the same storage resolution `ArrayPush` uses.
-                if let Expr::LocalGet(array_id) = object {
-                    let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-                    emit_grow_mutator_writeback(ctx, *array_id, &new_box)?;
-                }
-                let len_i32 = crate::expr::array_length::emit_array_length_i32(ctx, &new_handle);
-                Ok(ctx.block().uitofp(I32, &len_i32, DOUBLE))
+                // inside an async fn left the variable reading `undefined`.
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    recv_box,
+                    "js_array_unshift_variadic",
+                    &[(PTR, &buf_ptr), (I32, &count_str)],
+                )?;
+                Ok(emit_new_length(ctx, &new_box))
             }
             // Issue #655 (chained-receiver path): without this arm, a
             // chained `obj.field.splice(...)` resolved through `is_array_expr`
@@ -917,33 +1044,34 @@ pub(crate) fn lower_array_method(
                 let out_slot = ctx.func.alloca_entry(I64);
                 let blk = ctx.block();
                 blk.store(I64, "0", &out_slot);
-                let recv_handle = unbox_to_i64(blk, recv_box);
                 // The runtime converts both operands (clamped: `fptosi` of an
                 // infinite index is poison, test262 splice/S15.4.4.12_A2.1_T3),
                 // with the array, the count and the items rooted.
                 let (items_ptr, items_count_str) = lower_js_args_array(ctx, &item_vals);
-                let deleted_handle = ctx.block().call(
-                    I64,
-                    "js_array_splice_values",
-                    &[
-                        (I64, &recv_handle),
-                        (DOUBLE, &start_d),
-                        (DOUBLE, &count_d),
-                        (PTR, &items_ptr),
-                        (I32, &items_count_str),
-                        (PTR, &out_slot),
-                    ],
-                );
+                let mut deleted_handle = String::new();
                 // Best-effort writeback when the receiver is a single local
                 // — mirrors the `Expr::ArraySplice` lowering. For
                 // property-chained receivers we leave the parent pointing
                 // at the original header; growth-induced reallocation is
                 // a corner case that doesn't fire on queue-shrink usage.
-                if let Expr::LocalGet(array_id) = object {
-                    let modified_handle = ctx.block().load(I64, &out_slot);
-                    let modified_box = nanbox_pointer_inline(ctx.block(), &modified_handle);
-                    emit_grow_mutator_writeback(ctx, *array_id, &modified_box)?;
-                }
+                emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
+                    let blk = ctx.block();
+                    let recv_handle = unbox_to_i64(blk, recv_box);
+                    deleted_handle = blk.call(
+                        I64,
+                        "js_array_splice_values",
+                        &[
+                            (I64, &recv_handle),
+                            (DOUBLE, &start_d),
+                            (DOUBLE, &count_d),
+                            (PTR, &items_ptr),
+                            (I32, &items_count_str),
+                            (PTR, &out_slot),
+                        ],
+                    );
+                    let modified_handle = blk.load(I64, &out_slot);
+                    nanbox_pointer_inline(blk, &modified_handle)
+                })?;
                 Ok(nanbox_pointer_inline(ctx.block(), &deleted_handle))
             }
             // #2384: build a real `.next()`-bearing iterator OBJECT (not an eager

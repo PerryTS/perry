@@ -21,6 +21,46 @@ use super::index_get::guarded_array::{
     HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
 };
 
+/// Check mode, on the arm that fills a hole below `length` with the in-bounds
+/// store: the store adds a property, so the array's three integrity bits are
+/// clear (ECMA-262 10.1.6.3 step 2.a). The hot tier tests them in its guard
+/// word; the out-of-line guard is what admits a locked array here.
+fn witness_hole_fill(
+    ctx: &mut FnCtx<'_>,
+    can_fill: &str,
+    reserved: &str,
+    value: &str,
+    inbounds_label: &str,
+    fallback_label: &str,
+) {
+    let test = ctx.new_block("idxset.hole.verify");
+    let miss = ctx.new_cold_block("idxset.hole.verify_miss");
+    let (test_l, miss_l) = (ctx.block_label(test), ctx.block_label(miss));
+    ctx.block().cond_br(can_fill, &test_l, fallback_label);
+    ctx.current_block = test;
+    crate::verify_facts::tick(ctx);
+    let blk = ctx.block();
+    // `FROZEN | SEALED | NO_EXTEND` in `_reserved`.
+    let bits = blk.and(I16, reserved, "7");
+    let open = blk.icmp_eq(I16, &bits, "0");
+    blk.cond_br(&open, inbounds_label, &miss_l);
+    ctx.current_block = miss;
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        "hole store into a locked array",
+        crate::verify_facts::Fact::Presence,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, value)],
+        &site,
+    );
+    ctx.block().unreachable();
+}
+
 /// Inline fast-path lowering for `local_arr[i] = v`.
 ///
 /// Compiles to:
@@ -426,7 +466,18 @@ pub(crate) fn lower_index_set_fast(
         let below_length = blk.icmp_ult(I32, &idx_i32, &length);
         let in_bounds = blk.and(I1, &allocated, &below_length);
         let can_fill = blk.and(I1, &in_bounds, &default_prototype_chain);
-        blk.cond_br(&can_fill, &inbounds_label, &guard_fallback_label);
+        if crate::verify_facts::enabled() {
+            witness_hole_fill(
+                ctx,
+                &can_fill,
+                &reserved,
+                val_double,
+                &inbounds_label,
+                &guard_fallback_label,
+            );
+        } else {
+            blk.cond_br(&can_fill, &inbounds_label, &guard_fallback_label);
+        }
     }
 
     // Helper: compute element_ptr = arr_ptr + 8 + idx*8.

@@ -5,8 +5,8 @@
 //! family's `is_method_info`). Each Intl function's identity is the static
 //! info its own declaration site defines; this list names those statics,
 //! by their image link name (`fn_info!(import ..)`, resolved by the linker)
-//! or, for the four sites whose spelling an exported prototype method already
-//! takes, through their module's accessor. Constant data: no runtime table,
+//! or, for the one site whose spelling an exported prototype method already
+//! takes, through its module's accessor. Constant data: no runtime table,
 //! no lock, nothing recorded at allocation; a name that no longer matches a
 //! declaration is a link error, not a silent miss.
 use crate::closure::JsFunctionInfo;
@@ -15,8 +15,7 @@ use crate::closure::JsFunctionInfo;
 /// their `supportedLocalesOf`, prototype methods and getters, and the
 /// per-instance (bound) methods.
 #[rustfmt::skip]
-pub(crate) fn infos() -> [*const JsFunctionInfo; 83] {
-    let [format, to_parts, resolved] = super::duration_format::instance_methods();
+pub(crate) fn infos() -> [*const JsFunctionInfo; 80] {
     [
         crate::fn_info!(import crate::intl::number_format::number_format_bound_format_thunk, 1; with_declared(1)),
         crate::fn_info!(import crate::intl::date_collator::date_time_format_bound_format_thunk, 1; with_declared(1)),
@@ -97,9 +96,6 @@ pub(crate) fn infos() -> [*const JsFunctionInfo; 83] {
         crate::fn_info!(import crate::intl::locale::getter_numbering_system, 0; with_name("get numberingSystem"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
         crate::fn_info!(import crate::intl::segmenter::segmenter_containing_thunk, 1; with_declared(1)),
         crate::fn_info!(import crate::intl::segmenter::segments_iterator_thunk, 0; with_declared(0)),
-        format.1,
-        to_parts.1,
-        resolved.1,
         super::list_relative_plural::instance_select_range_info(),
     ]
 }

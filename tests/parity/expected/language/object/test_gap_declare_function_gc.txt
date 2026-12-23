@@ -1,0 +1,3 @@
+function function true function
+undefined undefined 3
+called true

@@ -1966,7 +1966,7 @@ pub(crate) extern "C" fn global_this_eval_thunk(
     // *wrapper object*) is returned unchanged — eval does not evaluate it. This
     // must run before any ToString coercion. (test262
     // language/eval-code/indirect/non-string-{object,primitive})
-    if !crate::value::JSValue::from_bits(source.to_bits()).is_string() {
+    if !crate::value::JSValue::from_bits(source.to_bits()).is_any_string() {
         return source;
     }
     let source = crate::builtins::js_string_coerce(source);

@@ -819,7 +819,8 @@ fn infer_type_from_expr_inner(expr: &ast::Expr, ctx: &LoweringContext) -> Type {
                     // user classes. Typing them `Named` sends property reads
                     // down the native-class path; leave them `Any` so reads
                     // route through handle dispatch, matching createECDH().
-                    "X509Certificate" | "DiffieHellman" | "DiffieHellmanGroup" => Type::Any,
+                    "X509Certificate" => Type::Any,
+                    _ if ctx.crypto_handle_constructor(&name).is_some() => Type::Any,
                     _ => Type::Named(name),
                 }
             } else {

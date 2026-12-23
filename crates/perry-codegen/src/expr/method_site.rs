@@ -276,7 +276,7 @@ pub(crate) fn emit_site_key(ctx: &mut FnCtx<'_>, property: &str) -> (String, Str
 /// Pushes each call's (result, end label); every call block branches to
 /// `merge_l`.
 #[allow(clippy::too_many_arguments)]
-fn emit_function_value_call(
+pub(crate) fn emit_function_value_call(
     ctx: &mut FnCtx<'_>,
     value_bits: &str,
     recv_box: &str,
@@ -460,9 +460,14 @@ pub(crate) fn try_lower_proven_has_own_method(
 
 /// OHOP: the member read's RequireObjectCoercible step on `recv_box`
 /// (`undefined` or `null` exactly: every other receiver of the site is a
-/// proven object): the nullish edge throws the complete read's TypeError
+/// proven object, or a proven primitive string): the nullish edge throws the complete read's TypeError
 /// and never returns; the current block is left on the other edge.
-fn emit_nullish_member_throw(ctx: &mut FnCtx<'_>, recv_box: &str, property: &str, offset: u32) {
+pub(crate) fn emit_nullish_member_throw(
+    ctx: &mut FnCtx<'_>,
+    recv_box: &str,
+    property: &str,
+    offset: u32,
+) {
     crate::expr::calls::emit_call_location_at(ctx, offset);
     let nullish_idx = ctx.new_block("ohop.nullish");
     let obj_idx = ctx.new_block("ohop.obj");

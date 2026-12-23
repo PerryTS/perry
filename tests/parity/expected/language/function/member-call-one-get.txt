@@ -1,0 +1,336 @@
+own data undefined [] TypeError: own.z is not a function
+own data arg undefined [arg] TypeError: own.z is not a function
+own getter undefined [get] TypeError: acc.z is not a function
+own getter arg undefined [get,arg] TypeError: acc.z is not a function
+own getter 0 undefined [get] TypeError: acc.z is not a function
+inherited getter undefined [get] TypeError: inh.z is not a function
+inherited data undefined [] TypeError: inhd.z is not a function
+null proto getter undefined [get] TypeError: nul.z is not a function
+null proto data undefined [] TypeError: nuld.z is not a function
+class getter undefined [get] TypeError: k.z is not a function
+class getter arg undefined [get,arg] TypeError: k.z is not a function
+static getter undefined [get] TypeError: s.z is not a function
+class field undefined [] TypeError: f.z is not a function
+proxy undefined [trap z] TypeError: p.z is not a function
+proxy arg undefined [trap z,arg] TypeError: p.z is not a function
+proxy on chain undefined [trap z] TypeError: ip.z is not a function
+array relinked undefined [get] TypeError: a.z is not a function
+weakmap relinked undefined [get] TypeError: w.z is not a function
+map relinked undefined [get] TypeError: m.z is not a function
+date relinked undefined [get] TypeError: d.z is not a function
+typed array relinked undefined [get] TypeError: u.z is not a function
+error relinked undefined [get] TypeError: e.z is not a function
+function relinked undefined [get] TypeError: g.z is not a function
+regexp relinked undefined [get] TypeError: r.z is not a function
+promise relinked undefined [get] TypeError: pr.z is not a function
+buffer relinked undefined [get] TypeError: b.z is not a function
+optional member undefined [] = undefined
+optional getter undefined [get] = undefined
+optional getter arg undefined [get] = undefined
+optional receiver undefined [get] TypeError: acc?.z is not a function
+computed undefined [get] TypeError: acc[key] is not a function
+spread undefined [get] TypeError: acc.z is not a function
+own data null [] TypeError: own.z is not a function
+own data arg null [arg] TypeError: own.z is not a function
+own getter null [get] TypeError: acc.z is not a function
+own getter arg null [get,arg] TypeError: acc.z is not a function
+own getter 0 null [get] TypeError: acc.z is not a function
+inherited getter null [get] TypeError: inh.z is not a function
+inherited data null [] TypeError: inhd.z is not a function
+null proto getter null [get] TypeError: nul.z is not a function
+null proto data null [] TypeError: nuld.z is not a function
+class getter null [get] TypeError: k.z is not a function
+class getter arg null [get,arg] TypeError: k.z is not a function
+static getter null [get] TypeError: s.z is not a function
+class field null [] TypeError: f.z is not a function
+proxy null [trap z] TypeError: p.z is not a function
+proxy arg null [trap z,arg] TypeError: p.z is not a function
+proxy on chain null [trap z] TypeError: ip.z is not a function
+array relinked null [get] TypeError: a.z is not a function
+weakmap relinked null [get] TypeError: w.z is not a function
+map relinked null [get] TypeError: m.z is not a function
+date relinked null [get] TypeError: d.z is not a function
+typed array relinked null [get] TypeError: u.z is not a function
+error relinked null [get] TypeError: e.z is not a function
+function relinked null [get] TypeError: g.z is not a function
+regexp relinked null [get] TypeError: r.z is not a function
+promise relinked null [get] TypeError: pr.z is not a function
+buffer relinked null [get] TypeError: b.z is not a function
+optional member null [] = undefined
+optional getter null [get] = undefined
+optional getter arg null [get] = undefined
+optional receiver null [get] TypeError: acc?.z is not a function
+computed null [get] TypeError: acc[key] is not a function
+spread null [get] TypeError: acc.z is not a function
+own data number [] TypeError: own.z is not a function
+own data arg number [arg] TypeError: own.z is not a function
+own getter number [get] TypeError: acc.z is not a function
+own getter arg number [get,arg] TypeError: acc.z is not a function
+own getter 0 number [get] TypeError: acc.z is not a function
+inherited getter number [get] TypeError: inh.z is not a function
+inherited data number [] TypeError: inhd.z is not a function
+null proto getter number [get] TypeError: nul.z is not a function
+null proto data number [] TypeError: nuld.z is not a function
+class getter number [get] TypeError: k.z is not a function
+class getter arg number [get,arg] TypeError: k.z is not a function
+static getter number [get] TypeError: s.z is not a function
+class field number [] TypeError: f.z is not a function
+proxy number [trap z] TypeError: p.z is not a function
+proxy arg number [trap z,arg] TypeError: p.z is not a function
+proxy on chain number [trap z] TypeError: ip.z is not a function
+array relinked number [get] TypeError: a.z is not a function
+weakmap relinked number [get] TypeError: w.z is not a function
+map relinked number [get] TypeError: m.z is not a function
+date relinked number [get] TypeError: d.z is not a function
+typed array relinked number [get] TypeError: u.z is not a function
+error relinked number [get] TypeError: e.z is not a function
+function relinked number [get] TypeError: g.z is not a function
+regexp relinked number [get] TypeError: r.z is not a function
+promise relinked number [get] TypeError: pr.z is not a function
+buffer relinked number [get] TypeError: b.z is not a function
+optional member number [] TypeError: own.z is not a function
+optional getter number [get] TypeError: acc.z is not a function
+optional getter arg number [get,arg] TypeError: acc.z is not a function
+optional receiver number [get] TypeError: acc?.z is not a function
+computed number [get] TypeError: acc[key] is not a function
+spread number [get] TypeError: acc.z is not a function
+own data string [] TypeError: own.z is not a function
+own data arg string [arg] TypeError: own.z is not a function
+own getter string [get] TypeError: acc.z is not a function
+own getter arg string [get,arg] TypeError: acc.z is not a function
+own getter 0 string [get] TypeError: acc.z is not a function
+inherited getter string [get] TypeError: inh.z is not a function
+inherited data string [] TypeError: inhd.z is not a function
+null proto getter string [get] TypeError: nul.z is not a function
+null proto data string [] TypeError: nuld.z is not a function
+class getter string [get] TypeError: k.z is not a function
+class getter arg string [get,arg] TypeError: k.z is not a function
+static getter string [get] TypeError: s.z is not a function
+class field string [] TypeError: f.z is not a function
+proxy string [trap z] TypeError: p.z is not a function
+proxy arg string [trap z,arg] TypeError: p.z is not a function
+proxy on chain string [trap z] TypeError: ip.z is not a function
+array relinked string [get] TypeError: a.z is not a function
+weakmap relinked string [get] TypeError: w.z is not a function
+map relinked string [get] TypeError: m.z is not a function
+date relinked string [get] TypeError: d.z is not a function
+typed array relinked string [get] TypeError: u.z is not a function
+error relinked string [get] TypeError: e.z is not a function
+function relinked string [get] TypeError: g.z is not a function
+regexp relinked string [get] TypeError: r.z is not a function
+promise relinked string [get] TypeError: pr.z is not a function
+buffer relinked string [get] TypeError: b.z is not a function
+optional member string [] TypeError: own.z is not a function
+optional getter string [get] TypeError: acc.z is not a function
+optional getter arg string [get,arg] TypeError: acc.z is not a function
+optional receiver string [get] TypeError: acc?.z is not a function
+computed string [get] TypeError: acc[key] is not a function
+spread string [get] TypeError: acc.z is not a function
+own data boolean [] TypeError: own.z is not a function
+own data arg boolean [arg] TypeError: own.z is not a function
+own getter boolean [get] TypeError: acc.z is not a function
+own getter arg boolean [get,arg] TypeError: acc.z is not a function
+own getter 0 boolean [get] TypeError: acc.z is not a function
+inherited getter boolean [get] TypeError: inh.z is not a function
+inherited data boolean [] TypeError: inhd.z is not a function
+null proto getter boolean [get] TypeError: nul.z is not a function
+null proto data boolean [] TypeError: nuld.z is not a function
+class getter boolean [get] TypeError: k.z is not a function
+class getter arg boolean [get,arg] TypeError: k.z is not a function
+static getter boolean [get] TypeError: s.z is not a function
+class field boolean [] TypeError: f.z is not a function
+proxy boolean [trap z] TypeError: p.z is not a function
+proxy arg boolean [trap z,arg] TypeError: p.z is not a function
+proxy on chain boolean [trap z] TypeError: ip.z is not a function
+array relinked boolean [get] TypeError: a.z is not a function
+weakmap relinked boolean [get] TypeError: w.z is not a function
+map relinked boolean [get] TypeError: m.z is not a function
+date relinked boolean [get] TypeError: d.z is not a function
+typed array relinked boolean [get] TypeError: u.z is not a function
+error relinked boolean [get] TypeError: e.z is not a function
+function relinked boolean [get] TypeError: g.z is not a function
+regexp relinked boolean [get] TypeError: r.z is not a function
+promise relinked boolean [get] TypeError: pr.z is not a function
+buffer relinked boolean [get] TypeError: b.z is not a function
+optional member boolean [] TypeError: own.z is not a function
+optional getter boolean [get] TypeError: acc.z is not a function
+optional getter arg boolean [get,arg] TypeError: acc.z is not a function
+optional receiver boolean [get] TypeError: acc?.z is not a function
+computed boolean [get] TypeError: acc[key] is not a function
+spread boolean [get] TypeError: acc.z is not a function
+own data object [] TypeError: own.z is not a function
+own data arg object [arg] TypeError: own.z is not a function
+own getter object [get] TypeError: acc.z is not a function
+own getter arg object [get,arg] TypeError: acc.z is not a function
+own getter 0 object [get] TypeError: acc.z is not a function
+inherited getter object [get] TypeError: inh.z is not a function
+inherited data object [] TypeError: inhd.z is not a function
+null proto getter object [get] TypeError: nul.z is not a function
+null proto data object [] TypeError: nuld.z is not a function
+class getter object [get] TypeError: k.z is not a function
+class getter arg object [get,arg] TypeError: k.z is not a function
+static getter object [get] TypeError: s.z is not a function
+class field object [] TypeError: f.z is not a function
+proxy object [trap z] TypeError: p.z is not a function
+proxy arg object [trap z,arg] TypeError: p.z is not a function
+proxy on chain object [trap z] TypeError: ip.z is not a function
+array relinked object [get] TypeError: a.z is not a function
+weakmap relinked object [get] TypeError: w.z is not a function
+map relinked object [get] TypeError: m.z is not a function
+date relinked object [get] TypeError: d.z is not a function
+typed array relinked object [get] TypeError: u.z is not a function
+error relinked object [get] TypeError: e.z is not a function
+function relinked object [get] TypeError: g.z is not a function
+regexp relinked object [get] TypeError: r.z is not a function
+promise relinked object [get] TypeError: pr.z is not a function
+buffer relinked object [get] TypeError: b.z is not a function
+optional member object [] TypeError: own.z is not a function
+optional getter object [get] TypeError: acc.z is not a function
+optional getter arg object [get,arg] TypeError: acc.z is not a function
+optional receiver object [get] TypeError: acc?.z is not a function
+computed object [get] TypeError: acc[key] is not a function
+spread object [get] TypeError: acc.z is not a function
+own data array [] TypeError: own.z is not a function
+own data arg array [arg] TypeError: own.z is not a function
+own getter array [get] TypeError: acc.z is not a function
+own getter arg array [get,arg] TypeError: acc.z is not a function
+own getter 0 array [get] TypeError: acc.z is not a function
+inherited getter array [get] TypeError: inh.z is not a function
+inherited data array [] TypeError: inhd.z is not a function
+null proto getter array [get] TypeError: nul.z is not a function
+null proto data array [] TypeError: nuld.z is not a function
+class getter array [get] TypeError: k.z is not a function
+class getter arg array [get,arg] TypeError: k.z is not a function
+static getter array [get] TypeError: s.z is not a function
+class field array [] TypeError: f.z is not a function
+proxy array [trap z] TypeError: p.z is not a function
+proxy arg array [trap z,arg] TypeError: p.z is not a function
+proxy on chain array [trap z] TypeError: ip.z is not a function
+array relinked array [get] TypeError: a.z is not a function
+weakmap relinked array [get] TypeError: w.z is not a function
+map relinked array [get] TypeError: m.z is not a function
+date relinked array [get] TypeError: d.z is not a function
+typed array relinked array [get] TypeError: u.z is not a function
+error relinked array [get] TypeError: e.z is not a function
+function relinked array [get] TypeError: g.z is not a function
+regexp relinked array [get] TypeError: r.z is not a function
+promise relinked array [get] TypeError: pr.z is not a function
+buffer relinked array [get] TypeError: b.z is not a function
+optional member array [] TypeError: own.z is not a function
+optional getter array [get] TypeError: acc.z is not a function
+optional getter arg array [get,arg] TypeError: acc.z is not a function
+optional receiver array [get] TypeError: acc?.z is not a function
+computed array [get] TypeError: acc[key] is not a function
+spread array [get] TypeError: acc.z is not a function
+own data symbol [] TypeError: own.z is not a function
+own data arg symbol [arg] TypeError: own.z is not a function
+own getter symbol [get] TypeError: acc.z is not a function
+own getter arg symbol [get,arg] TypeError: acc.z is not a function
+own getter 0 symbol [get] TypeError: acc.z is not a function
+inherited getter symbol [get] TypeError: inh.z is not a function
+inherited data symbol [] TypeError: inhd.z is not a function
+null proto getter symbol [get] TypeError: nul.z is not a function
+null proto data symbol [] TypeError: nuld.z is not a function
+class getter symbol [get] TypeError: k.z is not a function
+class getter arg symbol [get,arg] TypeError: k.z is not a function
+static getter symbol [get] TypeError: s.z is not a function
+class field symbol [] TypeError: f.z is not a function
+proxy symbol [trap z] TypeError: p.z is not a function
+proxy arg symbol [trap z,arg] TypeError: p.z is not a function
+proxy on chain symbol [trap z] TypeError: ip.z is not a function
+array relinked symbol [get] TypeError: a.z is not a function
+weakmap relinked symbol [get] TypeError: w.z is not a function
+map relinked symbol [get] TypeError: m.z is not a function
+date relinked symbol [get] TypeError: d.z is not a function
+typed array relinked symbol [get] TypeError: u.z is not a function
+error relinked symbol [get] TypeError: e.z is not a function
+function relinked symbol [get] TypeError: g.z is not a function
+regexp relinked symbol [get] TypeError: r.z is not a function
+promise relinked symbol [get] TypeError: pr.z is not a function
+buffer relinked symbol [get] TypeError: b.z is not a function
+optional member symbol [] TypeError: own.z is not a function
+optional getter symbol [get] TypeError: acc.z is not a function
+optional getter arg symbol [get,arg] TypeError: acc.z is not a function
+optional receiver symbol [get] TypeError: acc?.z is not a function
+computed symbol [get] TypeError: acc[key] is not a function
+spread symbol [get] TypeError: acc.z is not a function
+own data bigint [] TypeError: own.z is not a function
+own data arg bigint [arg] TypeError: own.z is not a function
+own getter bigint [get] TypeError: acc.z is not a function
+own getter arg bigint [get,arg] TypeError: acc.z is not a function
+own getter 0 bigint [get] TypeError: acc.z is not a function
+inherited getter bigint [get] TypeError: inh.z is not a function
+inherited data bigint [] TypeError: inhd.z is not a function
+null proto getter bigint [get] TypeError: nul.z is not a function
+null proto data bigint [] TypeError: nuld.z is not a function
+class getter bigint [get] TypeError: k.z is not a function
+class getter arg bigint [get,arg] TypeError: k.z is not a function
+static getter bigint [get] TypeError: s.z is not a function
+class field bigint [] TypeError: f.z is not a function
+proxy bigint [trap z] TypeError: p.z is not a function
+proxy arg bigint [trap z,arg] TypeError: p.z is not a function
+proxy on chain bigint [trap z] TypeError: ip.z is not a function
+array relinked bigint [get] TypeError: a.z is not a function
+weakmap relinked bigint [get] TypeError: w.z is not a function
+map relinked bigint [get] TypeError: m.z is not a function
+date relinked bigint [get] TypeError: d.z is not a function
+typed array relinked bigint [get] TypeError: u.z is not a function
+error relinked bigint [get] TypeError: e.z is not a function
+function relinked bigint [get] TypeError: g.z is not a function
+regexp relinked bigint [get] TypeError: r.z is not a function
+promise relinked bigint [get] TypeError: pr.z is not a function
+buffer relinked bigint [get] TypeError: b.z is not a function
+optional member bigint [] TypeError: own.z is not a function
+optional getter bigint [get] TypeError: acc.z is not a function
+optional getter arg bigint [get,arg] TypeError: acc.z is not a function
+optional receiver bigint [get] TypeError: acc?.z is not a function
+computed bigint [get] TypeError: acc[key] is not a function
+spread bigint [get] TypeError: acc.z is not a function
+good class getter [get] = 4
+good class getter arg [get,arg] = 4
+good literal getter [get] = 5
+good proxy [trap z] = 2
+good optional [get] = 6
+class chain [up] TypeError: down.z is not a function
+getter throws [get] RangeError: mine
+getter throws arg [get] RangeError: mine
+setter only [] TypeError: setOnly.z is not a function
+absent [] TypeError: ob.z is not a function
+absent nested [] TypeError: {(intermediate value)}.q.z is not a function
+primitive absent number [] TypeError: v.z is not a function
+primitive absent string [] TypeError: v.z is not a function
+primitive absent boolean [] TypeError: v.z is not a function
+primitive absent symbol [] TypeError: v.z is not a function
+primitive absent bigint [] TypeError: v.z is not a function
+name computed forEach [get] TypeError: c[kk] is not a function
+name computed push [get] TypeError: c[kk] is not a function
+name computed get [get] TypeError: c[kk] is not a function
+name computed has [get] TypeError: c[kk] is not a function
+name computed toString [get] TypeError: c[kk] is not a function
+name computed then [get] TypeError: c[kk] is not a function
+name computed next [get] TypeError: c[kk] is not a function
+name computed map [get] TypeError: c[kk] is not a function
+name computed sort [get] TypeError: c[kk] is not a function
+name computed getTime [get] TypeError: c[kk] is not a function
+name computed toJSON [get] TypeError: c[kk] is not a function
+name computed valueOf [get] TypeError: c[kk] is not a function
+name computed hasOwnProperty [get] TypeError: c[kk] is not a function
+name computed constructor [get] TypeError: c[kk] is not a function
+next [get] TypeError: nx.next is not a function
+get [get] TypeError: gt.get is not a function
+push [get] TypeError: ps.push is not a function
+forEach [get] TypeError: fe.forEach is not a function
+toString [get] TypeError: ts.toString is not a function
+class toString [get] TypeError: tsi.toString is not a function
+proxy push [trap push] TypeError: pp.push is not a function
+proxy map [trap map] TypeError: pp.map is not a function
+proxy join [trap join] TypeError: pp.join is not a function
+array subclass map [get] TypeError: ar.map is not a function
+map size [] TypeError: mp.size is not a function
+map size 0 [] TypeError: mp.size is not a function
+map size read [] = 1
+set size [] TypeError: st.size is not a function
+set size 0 [] TypeError: st.size is not a function
+map subclass size [] TypeError: sm.size is not a function
+map subclass size read [] = 2
+map subclass own size [] = 11

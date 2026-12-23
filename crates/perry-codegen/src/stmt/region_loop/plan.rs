@@ -1048,6 +1048,23 @@ pub(super) fn accesses(ss: &[Stmt]) -> Vec<(Recv, String, bool, usize, Option<&E
             }
             return;
         }
+        // Nor is the guard of `o.m?.(...)`, which tests the method read.
+        if let Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } = e
+        {
+            if crate::lower_call::lookup_first::optional_member_call(
+                condition, then_expr, else_expr,
+            )
+            .is_some()
+            {
+                e_walk(else_expr, out);
+                return;
+            }
+        }
         perry_hir::walker::walk_expr_children(e, &mut |c| e_walk(c, out));
     }
     fn s_walk<'e>(s: &'e Stmt, out: &mut Vec<(Recv, String, bool, usize, Option<&'e Expr>)>) {

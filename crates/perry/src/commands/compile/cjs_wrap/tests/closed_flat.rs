@@ -13,6 +13,7 @@ fn wrap(source: &str, path: &Path, closed_program: bool) -> String {
         None,
         None,
         closed_program,
+        Default::default(),
         &mut Vec::new(),
         None,
     )

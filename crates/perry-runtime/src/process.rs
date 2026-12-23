@@ -212,6 +212,7 @@ pub(crate) fn builtin_submodule_key(module_name: &str) -> Option<&'static str> {
         "fs/promises" => Some("fs_promises"),
         "readline/promises" => Some("readline_promises"),
         "stream/consumers" => Some("stream_consumers"),
+        "stream/promises" => Some("stream_promises"),
         "stream/web" => Some("stream_web"),
         "test/reporters" => Some("test_reporters"),
         "timers/promises" => Some("timers_promises"),

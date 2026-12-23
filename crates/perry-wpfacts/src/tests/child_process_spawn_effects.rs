@@ -201,7 +201,7 @@ fn spawn_sync_result_fields_have_their_kinds() {
     );
     let qo = site(&pf, "qo");
     assert!(
-        !qo.top && qo.receivers.iter().all(|r| r.contains("Buffer.prototype")),
+        !qo.top && qo.receivers.iter().all(|r| r.starts_with("obj:Buffer@")),
         "{qo:?}"
     );
     let qa = site(&pf, "qa");
@@ -236,7 +236,7 @@ fn exec_file_callback_params_have_their_kinds() {
         ));
         let qo = site(&pf, "qo");
         assert!(
-            !qo.top && qo.receivers.iter().all(|r| r.contains("Buffer.prototype")),
+            !qo.top && qo.receivers.iter().all(|r| r.starts_with("obj:Buffer@")),
             "{call}: {qo:?}\n{}",
             pf.dump_text()
         );

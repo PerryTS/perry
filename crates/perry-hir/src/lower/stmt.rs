@@ -1738,6 +1738,12 @@ fn lower_stmt_inner(
                                         true,
                                         false,
                                     )?;
+                                    for stmt in &stmts {
+                                        crate::lower_decl::collect_let_decls_in_stmt(
+                                            stmt,
+                                            &mut ctx.classic_for_lexical_bindings,
+                                        );
+                                    }
                                     module.init.extend(stmts);
                                     None
                                 } else {

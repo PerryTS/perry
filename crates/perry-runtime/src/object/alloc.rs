@@ -1429,9 +1429,17 @@ pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
     {
         let scope = crate::gc::RuntimeHandleScope::new();
         let dst_h = scope.root_raw_mut_ptr(dst);
-        if super::native_module::copy_native_module_exports(src, |key_ptr, value| {
-            js_object_set_field_by_name(dst_h.get_raw_mut_ptr::<ObjectHeader>(), key_ptr, value);
-        }) {
+        if super::native_module::copy_native_module_exports(
+            src,
+            |_| false,
+            |key_ptr, value| {
+                js_object_set_field_by_name(
+                    dst_h.get_raw_mut_ptr::<ObjectHeader>(),
+                    key_ptr,
+                    value,
+                );
+            },
+        ) {
             return;
         }
     }

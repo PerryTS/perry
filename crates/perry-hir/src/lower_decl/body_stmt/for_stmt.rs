@@ -164,6 +164,12 @@ pub(super) fn lower_for_stmt(
                                 true,
                                 false,
                             )?;
+                            for stmt in &stmts {
+                                crate::lower_decl::collect_let_decls_in_stmt(
+                                    stmt,
+                                    &mut ctx.classic_for_lexical_bindings,
+                                );
+                            }
                             result.extend(stmts);
                             None
                         } else {

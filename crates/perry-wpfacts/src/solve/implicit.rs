@@ -21,9 +21,53 @@ impl Model {
             }
             return;
         }
+        self.instanceof_prototype(t);
         let arg = self.has_instance_node(t);
         self.edge(lhs, arg);
         self.implicit(t, reason, Protocol::HasInstance, self.thrown);
+    }
+
+    /// Rule R-INST-PROTO: OrdinaryHasInstance (ECMA-262 7.3.22) step 4,
+    /// `Get(C, "prototype")` on a callable right side `t`: the program's
+    /// Load of the key, whose getter runs with `C` as `this`. The property
+    /// is an accessor only where the program defined one: a function without
+    /// an own `prototype` (arrow, method, async or builtin function) takes
+    /// one by defineProperty or inherits it. The value is compared only
+    /// (step 6): it goes nowhere. A right side with no [[Call]] ends at step
+    /// 1; a bound function at step 2 (its target's InstanceofOperator); a
+    /// Proxy's is its own [[Get]] (`implicit`). Once per right side; a
+    /// superset where its `@@hasInstance` is another function than
+    /// Function.prototype's.
+    pub(crate) fn instanceof_prototype(&mut self, t: Tok) {
+        if self.no_inst_proto_sabotage
+            || matches!(self.toks[t as usize], TokKind::Proxy(_) | TokKind::Bound(_))
+            || !self.typeof_function_tok(t)
+            || !self
+                .idx_done
+                .insert((NO_NODE, t, NO_NODE, IDX_INSTANCEOF_PROTO))
+        {
+            return;
+        }
+        let home = self.fam_home(t);
+        let (recv, dst) = self.per_token_nodes(|m| {
+            (
+                m.node_l("instanceof-right"),
+                m.node_l("instanceof-prototype"),
+            )
+        });
+        self.nodes[recv as usize].frame = home;
+        self.nodes[dst as usize].frame = home;
+        self.nodes[dst as usize].sink = true;
+        let key = Key::Named(self.atom("prototype"));
+        self.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: self.thrown,
+            },
+        );
+        self.add_tok(recv, t);
     }
 
     /// OrdinaryHasInstance (7.3.22 steps 5-6) walks the left side's chain

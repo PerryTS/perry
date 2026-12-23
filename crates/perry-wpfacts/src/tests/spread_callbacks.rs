@@ -45,18 +45,6 @@ const HEAD: &str = "function hit(...a: any[]): any { return 1; }\nconst xs: any[
 const HOLES: &[(&str, &str)] = &[
     ("forEach", "xs.forEach(...[(x: any) => { hit(x); }]);"),
     (
-        "findIndex",
-        "console.log(xs.findIndex(...[(x: any) => hit(x) > 5]));",
-    ),
-    (
-        "findLast",
-        "console.log(xs.findLast(...[(x: any) => hit(x) > 5]));",
-    ),
-    (
-        "findLastIndex",
-        "console.log(xs.findLastIndex(...[(x: any) => hit(x) > 5]));",
-    ),
-    (
         "flatMap",
         "console.log(xs.flatMap(...[(x: any) => [hit(x)]]).length);",
     ),
@@ -129,6 +117,20 @@ const HOLES: &[(&str, &str)] = &[
 /// Calls a spread argument already reached (declared effects, the opaque
 /// summary, a rule that falls back on a spread): they stay reached.
 const COVERED: &[(&str, &str)] = &[
+    // Declared effects.
+    ("find", "console.log(xs.find(...[(x: any) => hit(x) > 5]));"),
+    (
+        "findIndex",
+        "console.log(xs.findIndex(...[(x: any) => hit(x) > 5]));",
+    ),
+    (
+        "findLast",
+        "console.log(xs.findLast(...[(x: any) => hit(x) > 5]));",
+    ),
+    (
+        "findLastIndex",
+        "console.log(xs.findLastIndex(...[(x: any) => hit(x) > 5]));",
+    ),
     // A direct argument beside a spread is read at its index.
     (
         "forEach with a callback after the spread",
@@ -151,7 +153,6 @@ const COVERED: &[(&str, &str)] = &[
         "every",
         "console.log(xs.every(...[(x: any) => hit(x) > 5]));",
     ),
-    ("find", "console.log(xs.find(...[(x: any) => hit(x) > 5]));"),
     (
         "sort",
         "console.log(xs.sort(...[(a: any, b: any) => hit(a) - b]).length);",

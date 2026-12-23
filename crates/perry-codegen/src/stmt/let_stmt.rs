@@ -1,6 +1,6 @@
 use super::let_buffer_views::{math_min_length_buffer_ids, register_noalias_buffer_view};
 use super::let_object_facts::record_imported_object_alias;
-use super::let_scalar_new::{is_scalar_split, scalar_rebind, scalar_slot};
+use super::let_scalar_new::{is_scalar_split, replaced_type, scalar_rebind, scalar_slot};
 use super::let_stmt_facts::{
     buffer_local_alias_source, is_global_this_value, native_i32_alias_source,
     pod_view_count_source, record_array_length_snapshot, record_pod_rejection,
@@ -306,11 +306,12 @@ pub(crate) fn lower_let(
     }
 
     // Issue #50: row-alias detection. When `let krow = X[i]` where
-    // `X` is a folded flat-const 2D int array, record
-    // `krow_id → (X_id, i)` so a later `krow[j]` can lower through
-    // the same flat `[N x i32]` load path as an inline `X[i][j]`.
-    // Only fires for non-mutable lets (reassignment would invalidate
-    // the alias relationship).
+    // `X` is a folded flat-const 2D int array, evaluate the row `i`
+    // here (once, before anything can change its operands) and record
+    // `krow_id → (X_id, row slot)` so a later `krow[j]` can lower
+    // through the same flat `[N x i32]` load path as an inline
+    // `X[i][j]`. Only fires for non-mutable lets (reassignment would
+    // invalidate the alias relationship).
     if !mutable {
         if let Some(
             perry_hir::Expr::IndexGet { object, index, .. }
@@ -319,8 +320,7 @@ pub(crate) fn lower_let(
         {
             if let perry_hir::Expr::LocalGet(const_id) = object.as_ref() {
                 if ctx.flat_const_arrays.contains_key(const_id) {
-                    ctx.array_row_aliases
-                        .insert(id, (*const_id, Box::new((**index).clone())));
+                    crate::expr::bind_flat_const_row(ctx, id, *const_id, index)?;
                 }
             }
         }
@@ -374,6 +374,14 @@ pub(crate) fn lower_let(
             perry_hir::types::Type::Object(Default::default())
         }
         _ => refined_ty,
+    };
+
+    // A row alias of a folded constant table is read from the table and its own
+    // slot holds `undefined`, so a typed-array annotation must not select it.
+    let refined_ty = if ctx.array_row_aliases.contains_key(&id) {
+        replaced_type(refined_ty, perry_hir::types::Type::Any)
+    } else {
+        refined_ty
     };
 
     // Keep runtime-derived evidence separate from the erased declaration.
@@ -811,7 +819,9 @@ pub(crate) fn lower_let(
                 ctx.scalar_replaced_split_part_lengths
                     .insert(id, length_slots);
             }
-            ctx.local_types.insert(id, refined_ty);
+            let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
+            ctx.local_types
+                .insert(id, replaced_type(refined_ty, actual));
             if !ctx.locals.contains_key(&id) {
                 let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                 ctx.locals.insert(id, dummy_slot);
@@ -897,7 +907,9 @@ pub(crate) fn lower_let(
             // expression shapes the collector conservatively rejected)
             // still resolves; the actual scalar-replaced reads short-
             // circuit before hitting this slot.
-            ctx.local_types.insert(id, refined_ty);
+            let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
+            ctx.local_types
+                .insert(id, replaced_type(refined_ty, actual));
             if !ctx.locals.contains_key(&id) {
                 let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                 ctx.locals.insert(id, dummy_slot);
@@ -976,7 +988,9 @@ pub(crate) fn lower_let(
             // (conservative collector rejects are possible) resolves
             // — the scalar-replaced PropertyGet/Set paths short-
             // circuit before loading this slot.
-            ctx.local_types.insert(id, refined_ty);
+            let actual = perry_hir::types::Type::Object(Default::default());
+            ctx.local_types
+                .insert(id, replaced_type(refined_ty, actual));
             if !ctx.locals.contains_key(&id) {
                 let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                 ctx.locals.insert(id, dummy_slot);
@@ -1014,6 +1028,8 @@ pub(crate) fn lower_let(
         }
         if let Some(init_expr) = init {
             let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
+            // R-NUM-GLOBAL: the declarator is a store of the binding.
+            let v = crate::codegen::facts_number_locals::accept_let_value(ctx, id, init_expr, v);
             let g_ref = format!("@{}", global_name);
             emit_root_nanbox_store_for_expr(ctx, &v, &g_ref, init_expr);
 

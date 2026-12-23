@@ -28,10 +28,6 @@ use crate::server::ensure_gc_scanner_registered;
 use crate::server::http2_session_settings::Http2SettingsState;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::server::HttpServer;
-use crate::server::tls::{
-    build_server_config, has_pem_material, json_value_to_pem_bytes, parse_cert_chain,
-    parse_private_key,
-};
 use crate::server::types::{
     js_value_is_closure, jsvalue_to_owned_string, PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED,
 };
@@ -67,7 +63,7 @@ pub(crate) use session::{
     start_client_request,
 };
 pub(crate) use turnloop_glue::{
-    bind_turnloop_client_port, bind_turnloop_session, bind_turnloop_stream_id,
+    announce_session, bind_turnloop_client_port, bind_turnloop_session, bind_turnloop_stream_id,
     complete_turnloop_ping, complete_turnloop_settings, detach_turnloop_session,
     mark_turnloop_client_connected, mark_turnloop_session_closed, mark_turnloop_session_ended,
     mark_turnloop_settings_acked, mark_turnloop_stream_closed, queue_turnloop_client_body,
@@ -146,32 +142,10 @@ pub(crate) fn next_stream_id() -> i64 {
     NEXT_H2_STREAM_ID.fetch_add(2, Ordering::SeqCst)
 }
 
-/// Decode `{ key, cert }` from a NaN-boxed JsValue object. Mirrors
-/// the helper in `https_server.rs` (including Buffer-typed PEM
-/// support, #2132) but omits the alpnProtocols flag since http2
-/// server always advertises `[h2, http/1.1]`.
-unsafe fn parse_h2_opts(opts_f64: f64) -> (Vec<u8>, Vec<u8>) {
-    use perry_ffi::JsValue;
-    let v = JsValue::from_bits(opts_f64.to_bits());
-    if !v.is_pointer() {
-        return (Vec::new(), Vec::new());
-    }
-    let json = match perry_ffi::json_stringify(v) {
-        Some(j) => j,
-        None => return (Vec::new(), Vec::new()),
-    };
-    let parsed: serde_json::Value = match serde_json::from_str(&json) {
-        Ok(p) => p,
-        Err(_) => return (Vec::new(), Vec::new()),
-    };
-    let key_pem = json_value_to_pem_bytes(parsed.get("key"));
-    let cert_pem = json_value_to_pem_bytes(parsed.get("cert"));
-    (key_pem, cert_pem)
-}
 /// Backing struct for `http2.Http2SecureServer` JS-side handle.
 pub struct Http2SecureServer {
     pub handler: i64,
-    pub tls_config: Option<Arc<rustls::ServerConfig>>,
+    pub tls_config: Option<Arc<perry_ext_net::ServerTls>>,
     pub plaintext: bool,
     pub base: HttpServer,
     /// `options.settings`, merged over the defaults at construction because the
@@ -471,31 +445,21 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
     unsafe {
         ensure_gc_scanner_registered();
 
-        let (key_pem, cert_pem) = parse_h2_opts(opts_f64);
-        let cert_chain = parse_cert_chain(&cert_pem);
-        let has_tls_material = has_pem_material(&key_pem, &cert_pem);
-        let private_key = parse_private_key(&key_pem);
-
-        let tls_config = match private_key {
-            Some(k) => match build_server_config(cert_chain, k, true) {
-                Ok(c) => Some(c),
-                Err(e) => {
-                    eprintln!("[node:http2] {}", e);
-                    None
-                }
-            },
-            None => {
-                if has_tls_material {
-                    eprintln!("[node:http2] no recognized PEM private key");
-                }
-                None
-            }
-        };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let handler = scope.root_addr(handler);
+        let opts = scope.root_nanbox(perry_ext_net::own_options(opts_f64));
+        let tls_config = perry_ext_net::ServerTls::new(perry_ext_net::ServerOptions {
+            alpn: vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+            ..perry_ext_net::ServerOptions::read(opts.get())
+        })
+        .unwrap_or_else(|error| perry_ext_net::throw_option_error(error));
+        let opts_f64 = opts.get();
 
         let (settings, allow_http1) = turnloop_listen::server_options(opts_f64);
+        let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
-            tls_config,
+            tls_config: Some(tls_config),
             plaintext: false,
             base: HttpServer::with_handler(handler),
             settings,
@@ -524,7 +488,10 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         } else {
             first_arg
         };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let handler = scope.root_addr(handler);
         let (settings, allow_http1) = turnloop_listen::server_options(options);
+        let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
             tls_config: None,

@@ -465,6 +465,7 @@ pub(super) fn birth_at(
     let mut integrity = Integrity::Extensible;
     let mut native_namespace = None;
     let mut module = None;
+    let mut lock = None;
     let mut seen = BTreeSet::new();
     for clause in &clauses[1..] {
         if clause.len() < 3 || clause[1].text != "=" || !seen.insert(clause[0].text) {
@@ -515,6 +516,11 @@ pub(super) fn birth_at(
                 }
                 declared = Some(table_members(&name, source, clause[2].text)?);
             }
+            // DEC 250 (`perry_abi::lock::InstanceReads`).
+            "lock" if clause.len() == 3 => match clause[2].text {
+                kind @ ("chain" | "own" | "name") => lock = Some(kind.to_owned()),
+                _ => return Err("`lock` takes only `chain`, `own` or `name`".into()),
+            },
             "integrity" if clause.len() == 3 => {
                 integrity = super::derive::integrity(clause[2].text)?;
                 if integrity == Integrity::Extensible {
@@ -531,6 +537,9 @@ pub(super) fn birth_at(
     }
     if !matches!(kind.as_str(), "prototype" | "namespace" | "exotic") {
         return Err("object birth kind must be prototype, namespace or exotic".into());
+    }
+    if lock.is_some() && kind != "prototype" {
+        return Err(format!("{kind}: `lock` declares a prototype"));
     }
     let mut members = declared.ok_or("object birth needs its members")?;
     if native && integrity != Integrity::Extensible {
@@ -656,6 +665,9 @@ pub(super) fn birth_at(
     }
     if let Some(module) = module {
         map.insert("module".into(), string(module));
+    }
+    if let Some(lock) = lock {
+        map.insert("lock".into(), string(lock));
     }
     if let Some(values) = values {
         if kind != "exotic" {
@@ -800,6 +812,23 @@ mod tests {
 
     use super::super::tokens;
     use super::*;
+    #[test]
+    fn a_lock_is_one_of_three_kinds_on_a_prototype() {
+        let row = |facts: &str| {
+            birth(
+                &tokens("js_object_alloc(0, 0)").unwrap(),
+                &tokens(&format!("A.prototype, {facts}members = {{ m; }}")).unwrap(),
+            )
+        };
+        for kind in ["chain", "own", "name"] {
+            let row = row(&format!("lock = {kind}, ")).unwrap();
+            assert_eq!(row.get("lock").and_then(Value::string), Some(kind));
+        }
+        assert!(row("").unwrap().get("lock").is_none());
+        assert!(row("lock = open, ").is_err());
+        assert!(row("kind = exotic, lock = own, ").is_err());
+    }
+
     #[test]
     fn never_move_is_a_declared_header_fact_and_not_repeatable_from_derivation() {
         let d = birth(

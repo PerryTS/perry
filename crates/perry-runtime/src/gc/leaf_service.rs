@@ -337,6 +337,7 @@ pub(crate) unsafe fn remember_promoted_large_container_into<const DIAGNOSTICS: b
     h: *mut GcHeader,
 ) {
     if (*h).gc_flags & GC_FLAG_FORWARDED != 0 {
+        drop_freed_stub_target(h);
         remember_evacuated_old_to_young_slot(sticky, h, (h as *mut u8).add(GC_HEADER_SIZE).cast());
         return;
     }
@@ -356,8 +357,37 @@ pub(crate) unsafe fn remember_promoted_large_container_into<const DIAGNOSTICS: b
     });
 }
 
-/// [`remember_promoted_large_container_into`] for a cycle that keeps the
-/// remembered set (a sweep): the entries are published at once.
+/// A growth stub this cycle leaves old names a live old array, a young one
+/// its remembered bit covers, or nothing. The third case is a stub the trace
+/// did not reach: it stays (a promoted block keeps its dead, a full keeps the
+/// stubs of the recent blocks) while the cycle frees the young large array it
+/// forwards to. That storage goes back to the block pool, and the next young
+/// large array may be born at the same address: the word would then name an
+/// object the stub never forwarded to. Runs after the cycle's young large
+/// storage is finished, so a freed target no longer classifies. A stub the
+/// trace reached marked its target, so its word is never dropped.
+///
+/// # Safety
+/// `h` is a forwarded header on an arena page.
+pub(crate) unsafe fn drop_freed_stub_target(h: *mut GcHeader) {
+    #[cfg(test)]
+    if KEEP_FREED_STUB_TARGET.with(std::cell::Cell::get) {
+        return;
+    }
+    let target = forwarding_address(h) as usize;
+    if crate::arena::classify_heap_generation(target) == crate::arena::HeapGeneration::Unknown {
+        // GC_STORE_AUDIT(POINTER_FREE): null names no object.
+        set_forwarding_address(h, std::ptr::null_mut());
+    }
+}
+
+// Test twin: leave the freed address in the stub's word, as before the rule.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static KEEP_FREED_STUB_TARGET: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// R-STUB-SLOT, the mutator's half: array chain compression
 /// (`array::forwarding`) rewrites the first stub's forwarding word to the
 /// live head. An in-place promotion leaves the stubs of an Eden chain old and
@@ -374,6 +404,8 @@ pub(crate) unsafe fn remember_rewritten_growth_stub(h: *mut GcHeader) {
     sticky.restore();
 }
 
+/// [`remember_promoted_large_container_into`] for a cycle that keeps the
+/// remembered set (a sweep): the entries are published at once.
 pub(crate) unsafe fn remember_promoted_large_container(h: *mut GcHeader) {
     let mut sticky = StickyRememberedSet::default();
     remember_promoted_large_container_into::<false>(&mut sticky, h);

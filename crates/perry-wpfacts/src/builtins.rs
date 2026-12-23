@@ -94,7 +94,9 @@ pub(crate) use collections::name_fold_own;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
-pub(crate) use constructors::{construct_realm, realm_global_constructor, super_collection_adder};
+pub(crate) use constructors::{
+    construct_realm, new_target_collection_adder, realm_global_constructor, super_collection_adder,
+};
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
@@ -107,6 +109,8 @@ pub(crate) use effects::{host_construct_birth, run_host_construct};
 pub(crate) use effects::{internal_atom, DeclaredArm};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
+#[cfg(test)]
+pub(crate) use intrinsic::locked_chain::lock_key;
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
     locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
@@ -153,9 +157,7 @@ pub(crate) use namespace_calls::modules::{
 #[cfg(test)]
 pub(crate) use namespace_calls::statics::PROCESS_EVENTS_WITH_ARGS;
 use namespace_calls::statics::{ns_method, ns_method_inner};
-pub(crate) use namespace_calls::statics::{
-    process_emit, process_emitter_call, process_listener_registered,
-};
+pub(crate) use namespace_calls::statics::{process_emitter_call, process_listener_registered};
 use namespace_lookup::{
     builtin_module_names, builtin_module_names_of, node_module, same_builtin, vm_member,
 };

@@ -48,10 +48,28 @@ pub(super) fn b2c_sabotage(fault: &str) -> bool {
     std::env::var("PERRY_B2C_SABOTAGE").ok().as_deref() == Some(fault)
 }
 
-pub(super) use crate::common::bytes_from_header as string_from_header;
+/// The UTF-8 bytes of a string argument, a lone surrogate as U+FFFD.
+pub(super) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<Vec<u8>> {
+    crate::common::map_string_header_bytes(ptr, |text| {
+        decode_string_bytes_with_tag(text, EncodingTag::Utf8)
+    })
+}
 
-/// Copy a byte value through the scoped API, or read a crypto string argument.
+/// Copy a byte value through the scoped API, or read a crypto string argument
+/// as it is stored: a caller that knows its encoding decodes it.
 pub(super) unsafe fn bytes_from_ptr(ptr: i64) -> Vec<u8> {
+    argument_from_ptr(ptr, <[u8]>::to_vec)
+}
+
+/// [`bytes_from_ptr`] for an argument without an encoding: a string is UTF-8,
+/// where a lone surrogate is U+FFFD.
+pub(super) unsafe fn utf8_bytes_from_ptr(ptr: i64) -> Vec<u8> {
+    argument_from_ptr(ptr, |text| {
+        decode_string_bytes_with_tag(text, EncodingTag::Utf8)
+    })
+}
+
+unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let addr = ptr as usize;
     if addr < 0x1000 {
         return Vec::new();
@@ -82,13 +100,13 @@ pub(super) unsafe fn bytes_from_ptr(ptr: i64) -> Vec<u8> {
     let hdr = ptr as *const StringHeader;
     let len = (*hdr).byte_len as usize;
     let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
-    std::slice::from_raw_parts(data, len).to_vec()
+    read_text(std::slice::from_raw_parts(data, len))
 }
 
-/// [`bytes_from_ptr`] for an argument that carries key material: the native
+/// [`utf8_bytes_from_ptr`] for an argument that carries key material: the native
 /// copy is cleared when it drops.
 pub(super) unsafe fn secret_bytes_from_ptr(ptr: i64) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(bytes_from_ptr(ptr))
+    Zeroizing::new(utf8_bytes_from_ptr(ptr))
 }
 
 /// Allocate a new Buffer, copy `bytes` into it, return the registered pointer.
@@ -631,6 +649,65 @@ pub(super) fn decode_string_bytes_with_tag(str_bytes: &[u8], tag: EncodingTag) -
     perry_runtime::buffer::string_bytes_in_encoding(str_bytes, tag as i32).into_owned()
 }
 
+/// node's `getStringOption(options, "encoding")`: `undefined` when absent.
+/// Reading an option can run a getter, so a caller roots what it holds.
+pub(super) unsafe fn encoding_option(options: f64) -> f64 {
+    let Some(encoding) = object_field_bits(options.to_bits(), b"encoding") else {
+        return f64::from_bits(JSValue::undefined().bits());
+    };
+    let encoding = f64::from_bits(encoding);
+    perry_runtime::validators::validate_string(encoding, "options.encoding");
+    encoding
+}
+
+/// node's `getUIntOption(options, name)`.
+pub(super) unsafe fn uint_option(options: f64, name: &str) -> Option<usize> {
+    let value = JSValue::from_bits(object_field_bits(options.to_bits(), name.as_bytes())?);
+    Some(int_option(value, &format!("options.{name}"), 0.0..=u32::MAX as f64) as usize)
+}
+
+/// The encoding of a string argument. As in Node's `Buffer.from`, anything but a
+/// non-empty string is UTF-8.
+pub(super) unsafe fn string_argument_encoding(
+    value: f64,
+) -> Result<EncodingTag, super::ecdh::EcdhError> {
+    let Some(name) = name_bytes(value) else {
+        return Ok(EncodingTag::Utf8);
+    };
+    if name.is_empty() || name == b"buffer" {
+        return Ok(EncodingTag::Utf8);
+    }
+    std::str::from_utf8(&name)
+        .ok()
+        .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
+        .ok_or(super::ecdh::EcdhError::Encoding(value))
+}
+
+/// How to decode `value`, an argument that comes with an `encoding`: `None`
+/// when it is no string, as the encoding applies to a string only. An unknown
+/// one throws, so this runs before the caller copies a secret.
+pub(super) unsafe fn string_encoding(value: f64, encoding: f64) -> Option<EncodingTag> {
+    if !JSValue::from_bits(value.to_bits()).is_any_string() {
+        return None;
+    }
+    match string_argument_encoding(encoding) {
+        Ok(tag) => Some(tag),
+        Err(error) => error.throw(),
+    }
+}
+
+/// The bytes of an argument whose [`string_encoding`] is `tag`.
+pub(super) unsafe fn encoded_argument_bytes(
+    value: f64,
+    tag: Option<EncodingTag>,
+) -> Zeroizing<Vec<u8>> {
+    let bytes = Zeroizing::new(bytes_from_ptr(perry_runtime::value::js_ffi_arg_ptr(value)));
+    match tag {
+        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&bytes, tag)),
+        None => bytes,
+    }
+}
+
 /// Encode raw `bytes` into a JS string per `tag`, reusing the runtime's
 /// `Buffer#toString(encoding)` codec. Returns a NaN-boxed STRING_TAG value.
 pub(super) unsafe fn encode_bytes_with_tag(bytes: &[u8], tag: EncodingTag) -> f64 {
@@ -775,24 +852,48 @@ pub(crate) unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
     js_object_get_field_by_name(obj.get_raw_const_ptr(), key_ptr)
 }
 
-/// `obj[name]`, `None` for `undefined`, `null` and booleans.
+/// `obj[name]`, `None` for `undefined` and `null`.
 pub(super) unsafe fn object_field_bits(obj_bits: u64, name: &[u8]) -> Option<u64> {
-    let bits = object_field_value(obj_bits, name).bits();
-    if (bits >> 48) as u16 == 0x7FFC {
-        None
-    } else {
-        Some(bits)
-    }
+    let value = object_field_value(obj_bits, name);
+    (!value.is_undefined() && !value.is_null()).then(|| value.bits())
 }
 
+/// The option `field`, which node checks with `validateUint32` as `name`.
+pub(super) unsafe fn uint32_option(options: f64, field: &[u8], name: &str) -> Option<u32> {
+    let value = object_field_value(options.to_bits(), field);
+    (!value.is_undefined())
+        .then(|| perry_runtime::validators::validate_uint32(f64::from_bits(value.bits()), name))
+}
+
+/// node's `getIntOption` / `getUIntOption`: `value` unless it is no integer in
+/// `range`.
+pub(super) unsafe fn int_option(
+    value: JSValue,
+    name: &str,
+    range: std::ops::RangeInclusive<f64>,
+) -> f64 {
+    if value.is_number() {
+        let number = value.as_number();
+        if number.fract() == 0.0 && range.contains(&number) {
+            return number;
+        }
+    }
+    let received = super::mac::inspected(f64::from_bits(value.bits()));
+    perry_runtime::validators::throw_invalid_arg_value(name, "is invalid", &received)
+}
+
+#[cfg(test)]
 pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<String> {
     string_from_jsvalue(object_field_bits(obj_bits, name)?)
 }
 
-/// The bytes of a string of either form (heap or inline), or of a Buffer,
+/// The UTF-8 bytes of a string of either form (heap or inline), or those of a Buffer,
 /// typed array, DataView or ArrayBuffer; `None` for every other value.
 pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
-    js_string_bytes(bits).or_else(|| super::mac::buffer_source_bytes(f64::from_bits(bits)))
+    match js_string_bytes(bits).map(Zeroizing::new) {
+        Some(text) => Some(decode_string_bytes_with_tag(&text, EncodingTag::Utf8)),
+        None => super::mac::buffer_source_bytes(f64::from_bits(bits)),
+    }
 }
 
 /// Whether [`bytes_from_value_bits`] reads `value`.
@@ -816,7 +917,7 @@ pub(super) unsafe fn throw_not_bytes(value: f64, name: &str) -> ! {
 /// Rejects an argument `name` that holds no bytes. It copies nothing: a throw
 /// skips destructors, so a caller checks every argument before it owns any.
 pub(super) unsafe fn check_bytes_argument(value: f64, name: &str) {
-    if !is_byte_source(value) {
+    if !is_byte_source(value) || perry_runtime::validators::is_key(value) {
         throw_not_bytes(value, name);
     }
 }
@@ -1465,15 +1566,30 @@ pub(super) struct KeyOptions {
 
 impl KeyOptions {
     pub(super) unsafe fn read(key: &perry_runtime::gc::RuntimeHandle) -> Self {
-        let bits = || key.get_nanbox_f64().to_bits();
-        let number = |name| object_field_bits(bits(), name).map(|v| f64::from_bits(v) as i32);
+        let option = |name: &[u8]| object_field_value(key.get_nanbox_f64().to_bits(), name);
+        let number = |field: &[u8], name| {
+            let value = option(field);
+            (!value.is_undefined())
+                .then(|| int_option(value, name, i32::MIN as f64..=i32::MAX as f64))
+        };
         Self {
-            rsa_pss: number(b"padding") == Some(6),
-            salt_len: number(b"saltLength")
-                .filter(|&length| length > 0)
+            rsa_pss: number(b"padding", "options.padding") == Some(6.0),
+            salt_len: number(b"saltLength", "options.saltLength")
+                .filter(|&length| length > 0.0)
                 .map(|length| length as usize),
-            ieee_p1363: object_field_string(bits(), b"dsaEncoding")
-                .is_some_and(|encoding| encoding.eq_ignore_ascii_case("ieee-p1363")),
+            ieee_p1363: {
+                let encoding = f64::from_bits(option(b"dsaEncoding").bits());
+                match name_bytes(encoding).as_deref() {
+                    Some(b"ieee-p1363") => true,
+                    Some(b"der") => false,
+                    None if JSValue::from_bits(encoding.to_bits()).is_undefined() => false,
+                    _ => perry_runtime::validators::throw_invalid_arg_value(
+                        "options.dsaEncoding",
+                        "is invalid",
+                        &super::mac::inspected(encoding),
+                    ),
+                }
+            },
         }
     }
 

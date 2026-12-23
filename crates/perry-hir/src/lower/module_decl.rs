@@ -445,6 +445,18 @@ pub(crate) fn lower_module_decl(
                                 source.clone(),
                                 native_method,
                             );
+                            // The default export is `EventEmitter` itself; a
+                            // class that extends it needs its cell
+                            // (`prune_unused_named_cells`).
+                            if source == "events" {
+                                init_named_cell(
+                                    module,
+                                    &source,
+                                    "EventEmitter",
+                                    None,
+                                    default.span.lo.0,
+                                );
+                            }
                             // #5257: a CJS-style Node builtin's default import
                             // binds the whole module namespace — `const cp =
                             // require('child_process')` is adopted as `import cp
@@ -789,13 +801,15 @@ pub(crate) fn lower_module_decl(
                                         ("StringDecoder", Some("string_decoder"))
                                         | ("Recoverable" | "REPLServer", Some("repl"))
                                         | (
-                                            "DiffieHellman" | "DiffieHellmanGroup",
-                                            Some("crypto" | "node:crypto"),
-                                        )
-                                        | (
                                             "ClientRequest" | "IncomingMessage" | "ServerResponse",
                                             Some("http" | "node:http"),
                                         ) => None,
+                                        _ if ctx
+                                            .crypto_handle_constructor(class_ident.sym.as_ref())
+                                            .is_some() =>
+                                        {
+                                            None
+                                        }
                                         _ => module_name,
                                     };
                                     if let Some(native_module) = module_name {
@@ -847,14 +861,16 @@ pub(crate) fn lower_module_decl(
                                             ("StringDecoder", Some("string_decoder"))
                                             | ("Recoverable" | "REPLServer", Some("repl"))
                                             | (
-                                                "DiffieHellman" | "DiffieHellmanGroup",
-                                                Some("crypto" | "node:crypto"),
-                                            )
-                                            | (
                                                 "ClientRequest" | "IncomingMessage"
                                                 | "ServerResponse",
                                                 Some("http" | "node:http"),
                                             ) => None,
+                                            _ if ctx
+                                                .crypto_handle_constructor(class_ident.sym.as_ref())
+                                                .is_some() =>
+                                            {
+                                                None
+                                            }
                                             _ => module_name,
                                         };
                                         if let Some(native_module) = module_name {
@@ -1094,11 +1110,10 @@ pub(crate) fn lower_module_decl(
                                             ) | (
                                                 "Recoverable" | "REPLServer",
                                                 "repl" | "node:repl"
-                                            ) | (
-                                                "DiffieHellman" | "DiffieHellmanGroup",
-                                                "crypto" | "node:crypto"
                                             )
-                                        );
+                                        ) || ctx
+                                            .crypto_handle_constructor(class_name_str)
+                                            .is_some();
                                         if !is_handle_backed_constructor {
                                             ctx.register_native_instance(
                                                 name.clone(),

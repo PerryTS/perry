@@ -1416,12 +1416,13 @@ pub(crate) fn standalone_message() -> IncomingMessage {
     im
 }
 
-/// `req.socket` / `req.connection` read override. `None` means the request
-/// is server-attached and untouched — dispatch falls back to the legacy
-/// self-pointer placeholder.
+/// The socket `req.socket` / `req.connection` read. `None` means a
+/// server-attached request without one, and dispatch falls back to the
+/// request itself.
 pub(crate) fn incoming_socket_override(handle: i64) -> Option<f64> {
     message(handle).and_then(|im| {
-        if im.standalone || im.socket_overridden {
+        let attached = !perry_ffi::JsValue::from_bits(im.socket_value.to_bits()).is_undefined();
+        if im.standalone || im.socket_overridden || attached {
             Some(im.socket_value)
         } else {
             None

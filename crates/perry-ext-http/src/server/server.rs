@@ -47,7 +47,7 @@ pub(crate) mod limits;
 mod turnloop_listen;
 use turnloop_listen::try_listen_on_turnloop;
 pub(crate) use turnloop_listen::{
-    emit_connection, idle_close, idle_close_ms, note_turnloop_request_aborted,
+    emit_to_listeners, idle_close, idle_close_ms, note_turnloop_request_aborted,
     queue_turnloop_upgrade, turnloop_connection_closed,
 };
 
@@ -56,7 +56,7 @@ const CONNECTIONS_CHECKING_INTERVAL: std::time::Duration = std::time::Duration::
 
 /// Backing struct for an `http.Server` JS-side handle.
 pub struct HttpServer {
-    pub(super) tls: Option<Box<super::https_server::ServerTls>>,
+    pub(super) tls: Option<Box<super::https_server::HttpsTls>>,
     next_exchange_slot: usize,
     free_exchange_slots: Vec<usize>,
     pub async_id: u64,
@@ -148,6 +148,8 @@ pub struct HttpServer {
     /// Optional `Bun.serve({ error })` callback. `handler` stores the required
     /// `fetch` callback; both raw closure addresses are pinned by the scanner.
     pub bun_error_handler: i64,
+    /// `Bun.serve({ maxRequestBodySize })`, `None` for a `node:http` server.
+    pub(crate) bun_body_limit: Option<usize>,
     /// Observable `Server.development` option.
     pub bun_development: bool,
     /// The JS agent that created this server (#11433). Its handler and
@@ -231,6 +233,7 @@ impl HttpServer {
             refed: true,
             is_bun_server: false,
             bun_error_handler: 0,
+            bun_body_limit: None,
             bun_development: false,
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
@@ -1731,6 +1734,8 @@ fn process_pending(mut pending: HttpPendingRequest) {
 /// Finish a fully supplied Bun Response (or its explicit error response).
 /// Node handlers are parked separately until they actually call res.end().
 pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
+    let roots = perry_ffi::TransientRootScope::enter();
+    let response = roots.root_addr(response_handle);
     if let Some(sr) = crate::server::response::response_state_mut(response_handle) {
         if !sr.writable_ended {
             sr.writable_ended = true;
@@ -1768,6 +1773,10 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
                 let conn = conn.root(crate::server::response::response_socket(response_handle));
                 crate::server::turnloop_route::send_response(&conn, seq, shape);
             }
+            // The exchange is over: with `'close'` latched it leaves the
+            // server's in-flight list now, not when its connection closes.
+            // The program never sees this response, so nothing listens.
+            crate::server::response_payload::mark_closed(response.get());
         }
     }
 }

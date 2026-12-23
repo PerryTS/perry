@@ -60,6 +60,8 @@ mod test_async_shims;
 #[unsafe(no_mangle)]
 unsafe extern "C" fn js_bun_http_request_from_json(
     _snapshot: *const perry_ffi::StringHeader,
+    _body: *const u8,
+    _body_len: usize,
 ) -> f64 {
     // TAG_UNDEFINED; see the NaN-boxing table in CLAUDE.md.
     f64::from_bits(0x7FFC_0000_0000_0001)

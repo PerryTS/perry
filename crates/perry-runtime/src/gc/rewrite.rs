@@ -136,12 +136,21 @@ pub(super) fn rewrite_heap_objects<const DIAGNOSTICS: bool>(valid_ptrs: &ValidPo
         }
     };
     crate::arena::arena_walk_objects(|hp| rewrite_one(hp as *mut GcHeader));
-    MALLOC_STATE.with(|s| {
-        let s = s.borrow();
-        for &h in s.objects.iter() {
-            rewrite_one(h);
-        }
-    });
+    // One borrow per step, none across the rewrite: checking a child that is
+    // not in the arena asks `gc_malloc_header_is_tracked`, which borrows
+    // `MALLOC_STATE` mutably. The rewrite neither allocates nor frees, so the
+    // list keeps its order and length.
+    let len_before = MALLOC_STATE.with(|s| s.borrow().objects.len());
+    let mut index = 0;
+    while let Some(header) = MALLOC_STATE.with(|s| s.borrow().objects.get(index).copied()) {
+        rewrite_one(header);
+        index += 1;
+    }
+    debug_assert_eq!(
+        MALLOC_STATE.with(|s| s.borrow().objects.len()),
+        len_before,
+        "the evacuation rewrite changed the malloc list"
+    );
 }
 
 pub(super) fn rewrite_remembered_dirty_ranges<const DIAGNOSTICS: bool>(

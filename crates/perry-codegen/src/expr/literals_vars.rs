@@ -13,7 +13,6 @@ use crate::lower_string_concat::{
     lower_string_self_append_chain,
 };
 use crate::nanbox::double_literal;
-use crate::type_analysis::{is_map_expr, is_set_expr, receiver_class_name};
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
@@ -421,105 +420,6 @@ fn persistent_binding(ctx: &FnCtx<'_>, id: u32) -> bool {
     ctx.closure_captures.contains_key(&id)
         || ctx.boxed_vars.contains(&id)
         || ctx.module_globals.contains_key(&id)
-}
-
-/// Set operations still recognized by the legacy `typeof` fold.
-fn is_set_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "has" | "add" | "delete" | "clear" | "forEach" | "entries" | "values" | "keys"
-    )
-}
-
-/// #1380: method names addressable on a `Map` instance, used by the
-/// `typeof map.<name>` fold (same rationale as `is_set_method_name`).
-fn is_map_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "has" | "get" | "set" | "delete" | "clear" | "forEach" | "entries" | "values" | "keys"
-    )
-}
-
-fn is_headers_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "append"
-            | "delete"
-            | "entries"
-            | "forEach"
-            | "get"
-            | "getSetCookie"
-            | "has"
-            | "keys"
-            | "set"
-            | "Symbol.iterator"
-            | "@@iterator"
-            | "values"
-    )
-}
-
-fn is_headers_instance_method(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> bool {
-    is_headers_method_name(property)
-        && matches!(receiver_class_name(ctx, object).as_deref(), Some("Headers"))
-        // #6003: a user-defined `class Headers` owns the receiver type —
-        // its members are ordinary class members, not the native surface.
-        && !ctx.classes.contains_key("Headers")
-}
-
-fn is_classic_stream_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "on" | "addListener"
-            | "once"
-            | "prependListener"
-            | "prependOnceListener"
-            | "emit"
-            | "listeners"
-            | "rawListeners"
-            | "eventNames"
-            | "listenerCount"
-            | "removeListener"
-            | "off"
-            | "removeAllListeners"
-            | "setMaxListeners"
-            | "getMaxListeners"
-    )
-}
-
-fn is_classic_stream_instance_method(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> bool {
-    if !is_classic_stream_method_name(property) {
-        return false;
-    }
-    matches!(
-        receiver_class_name(ctx, object).as_deref(),
-        Some("Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough" | "Stream")
-    )
-}
-
-fn fs_lchmod_callable_on_target(target_triple: &str) -> bool {
-    matches!(
-        crate::codegen::target_os_of(target_triple),
-        Some("macos" | "ios" | "freebsd" | "netbsd" | "openbsd" | "dragonfly")
-    )
-}
-
-#[cfg(test)]
-mod target_os_tests {
-    use super::fs_lchmod_callable_on_target;
-
-    #[test]
-    fn lchmod_availability_uses_the_classified_target_os() {
-        for target in [
-            "aarch64-apple-darwin",
-            "arm64-apple-macosx15.0.0",
-            "x86_64-unknown-freebsd",
-        ] {
-            assert!(fs_lchmod_callable_on_target(target), "{target}");
-        }
-        for target in ["aarch64-unknown-linux-android", "x86_64-pc-windows-msvc"] {
-            assert!(!fs_lchmod_callable_on_target(target), "{target}");
-        }
-    }
 }
 
 /// `value_discarded`: the expression is a statement's own expression
@@ -1491,13 +1391,6 @@ pub(crate) fn typeof_compile_time_answer(ctx: &FnCtx<'_>, operand: &Expr) -> Opt
         Expr::ExternFuncRef { name, .. } if ctx.namespace_imports.contains(name) => Some("object"),
         Expr::ExternFuncRef { name, .. } if ctx.class_ids.contains_key(name) => Some("function"),
         Expr::ClassRef(_) => Some("function"),
-        Expr::NativeMethodCall {
-            module,
-            class_name: None,
-            object: Some(_),
-            method,
-            ..
-        } if module == "Headers" && is_headers_method_name(method) => Some("function"),
         // Issue #623: native-module default-imports (`import process
         // from "node:process"`) lower as `NativeModuleRef`, which the
         // codegen represents as a `0.0` stub double. `js_value_typeof`
@@ -1508,98 +1401,26 @@ pub(crate) fn typeof_compile_time_answer(ctx: &FnCtx<'_>, operand: &Expr) -> Opt
         // global object as `GlobalGet(0)` lowering to `0.0`, same
         // misclassification.
         Expr::GlobalGet(_) => Some("object"),
+        // A class exported by a compiled module, read through its namespace.
+        //
+        // No other member read is answered here: `typeof o.m` is the type of
+        // the value the read gives (OrdinaryGet: the receiver's own property,
+        // then its actual prototype). A method name on a builtin receiver or a
+        // native module says nothing about that value: an own property may
+        // shadow the method, the prototype may be replaced.
         Expr::PropertyGet {
             object, property, ..
-        } => {
-            // #1380: `typeof set.has` / `typeof map.get` → "function".
-            // Set/Map methods aren't materialized as real function
-            // objects — a bare `set.has` read returns the (absent)
-            // data property, so `js_value_typeof` would report
-            // "undefined". The receiver type is known here via
-            // `is_set_expr`/`is_map_expr` (the same routing that makes
-            // `set.size` resolve to a number), so fold known method
-            // names to "function". Covers
-            // `process.allowedNodeEnvironmentFlags` (lowered to a Set)
-            // whose `.has`/`.size` callers feature-detect with typeof.
-            if (is_set_expr(ctx, object) && is_set_method_name(property))
-                || (is_map_expr(ctx, object) && is_map_method_name(property))
-            {
-                Some("function")
-            } else if is_headers_instance_method(ctx, object, property) {
-                Some("function")
-            } else if is_classic_stream_instance_method(ctx, object, property) {
-                Some("function")
-            } else if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
+        } => match object.as_ref() {
+            Expr::ExternFuncRef { name, .. }
                 if ctx.namespace_imports.contains(name)
                     && ctx
                         .class_ids
-                        .contains_key(&crate::namespace_member_class_key(name, property))
-                {
-                    Some("function")
-                } else {
-                    None
-                }
-            } else if let Expr::NativeModuleRef(module) = object.as_ref() {
-                // #1343: `typeof <nativeModule>.<member>` (e.g.
-                // `typeof crypto.randomBytes`, `typeof process.cwd`).
-                // A method is only addressable through the call-
-                // dispatch arms, so reading it as a plain value yields
-                // the module's `0.0` stub and `js_value_typeof` reports
-                // "undefined"/"number". Short-circuit only methods and
-                // exported classes to "function". Properties fall
-                // through (`None`): their value is materialized for
-                // real, so the generic typeof already reports the right
-                // primitive/object kind (`process.pid` → "number",
-                // `os.EOL` → "string", `crypto.constants` → "object").
-                if ctx.target_triple.contains("windows")
-                    && matches!(
-                        module.as_str(),
-                        "process" | "node:process" | "process.namespace" | "process.default"
-                    )
-                    && matches!(
-                        property.as_str(),
-                        "getuid"
-                            | "geteuid"
-                            | "getgid"
-                            | "getegid"
-                            | "getgroups"
-                            | "setuid"
-                            | "seteuid"
-                            | "setgid"
-                            | "setegid"
-                            | "setgroups"
-                            | "initgroups"
-                    )
-                {
-                    None
-                } else if matches!(module.as_str(), "fs" | "node:fs")
-                    && matches!(property.as_str(), "lchmod" | "lchmodSync")
-                    && !fs_lchmod_callable_on_target(ctx.target_triple)
-                {
-                    None
-                } else {
-                    match perry_api_manifest::module_has_symbol(module, property) {
-                        Some(e)
-                            if matches!(
-                                e.kind,
-                                perry_api_manifest::ApiKind::Method { .. }
-                                    | perry_api_manifest::ApiKind::Class
-                            ) =>
-                        {
-                            Some("function")
-                        }
-                        _ => None,
-                    }
-                }
-            } else {
-                // A class static method is an own property of the class
-                // function object (charter step 3f): the generic read returns
-                // its current value, so `typeof C.m` after `delete C.m` or
-                // `C.m = 5` must come from that read, never from the
-                // declaration list.
-                None
+                        .contains_key(&crate::namespace_member_class_key(name, property)) =>
+            {
+                Some("function")
             }
-        }
+            _ => None,
+        },
         _ => None,
     }
 }

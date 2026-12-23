@@ -847,7 +847,10 @@ unsafe fn linked_chain_may_hook(
     hi_sym: usize,
 ) -> bool {
     let Some(mut bits) = crate::closure::closure_static_prototype(closure as usize) else {
-        return false;
+        // A lazy family's constructor gets its link at the family's birth, so
+        // an unborn `Uint8Array` does not name `%TypedArray%` yet. The full
+        // read births it.
+        return crate::object::global_this::is_unborn_lazy_constructor(closure as usize);
     };
     // `%Function.prototype%` itself, by identity (no by-name realm lookup).
     let fp = crate::value::js_nanbox_pointer(crate::array::intrinsic_prototype_addr(

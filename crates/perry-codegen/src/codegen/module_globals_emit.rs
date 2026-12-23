@@ -31,7 +31,7 @@ pub(crate) struct ModuleGlobals {
 /// Runtime kinds established without consulting a TypeScript annotation.
 /// This deliberately covers only the module-global values the thread transfer
 /// check can safely permit; every unrecognized expression stays hazardous.
-fn module_global_runtime_type(
+pub(crate) fn module_global_runtime_type(
     init: &perry_hir::Expr,
     shared_array_buffer_is_intrinsic: bool,
 ) -> Option<perry_hir::types::Type> {

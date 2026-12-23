@@ -1,0 +1,127 @@
+literal key undefinedfalse [get] TypeError: o[5] is not a function
+number key undefinedfalse [get] TypeError: o[i] is not a function
+number key arg undefinedfalse [get,arg] TypeError: o[i] is not a function
+inherited undefinedfalse [get] TypeError: inh[i] is not a function
+inherited arg undefinedfalse [get,arg] TypeError: inh[i] is not a function
+data undefinedfalse [] TypeError: d[i] is not a function
+data arg undefinedfalse [arg] TypeError: d[i] is not a function
+class undefinedfalse [get] TypeError: k[i] is not a function
+class arg undefinedfalse [get,arg] TypeError: k[i] is not a function
+proxy undefinedfalse [trap 5] TypeError: p[i] is not a function
+proxy arg undefinedfalse [trap 5,arg] TypeError: p[i] is not a function
+map arg undefinedfalse [get,arg] TypeError: r.z is not a function
+map undefinedfalse [get] TypeError: r.z is not a function
+set arg undefinedfalse [get,arg] TypeError: r.z is not a function
+set undefinedfalse [get] TypeError: r.z is not a function
+date arg undefinedfalse [get,arg] TypeError: r.z is not a function
+date undefinedfalse [get] TypeError: r.z is not a function
+promise arg undefinedfalse [get,arg] TypeError: r.z is not a function
+promise undefinedfalse [get] TypeError: r.z is not a function
+error arg undefinedfalse [get,arg] TypeError: r.z is not a function
+error undefinedfalse [get] TypeError: r.z is not a function
+regexp arg undefinedfalse [get,arg] TypeError: r.z is not a function
+regexp undefinedfalse [get] TypeError: r.z is not a function
+weakset arg undefinedfalse [get,arg] TypeError: r.z is not a function
+weakset undefinedfalse [get] TypeError: r.z is not a function
+typed arg undefinedfalse [get,arg] TypeError: r.z is not a function
+typed undefinedfalse [get] TypeError: r.z is not a function
+float arg undefinedfalse [get,arg] TypeError: r.z is not a function
+float undefinedfalse [get] TypeError: r.z is not a function
+array arg undefinedfalse [get,arg] TypeError: r.z is not a function
+array undefinedfalse [get] TypeError: r.z is not a function
+literal key objecttrue [get] TypeError: o[5] is not a function
+number key objecttrue [get] TypeError: o[i] is not a function
+number key arg objecttrue [get,arg] TypeError: o[i] is not a function
+inherited objecttrue [get] TypeError: inh[i] is not a function
+inherited arg objecttrue [get,arg] TypeError: inh[i] is not a function
+data objecttrue [] TypeError: d[i] is not a function
+data arg objecttrue [arg] TypeError: d[i] is not a function
+class objecttrue [get] TypeError: k[i] is not a function
+class arg objecttrue [get,arg] TypeError: k[i] is not a function
+proxy objecttrue [trap 5] TypeError: p[i] is not a function
+proxy arg objecttrue [trap 5,arg] TypeError: p[i] is not a function
+map arg objecttrue [get,arg] TypeError: r.z is not a function
+map objecttrue [get] TypeError: r.z is not a function
+set arg objecttrue [get,arg] TypeError: r.z is not a function
+set objecttrue [get] TypeError: r.z is not a function
+date arg objecttrue [get,arg] TypeError: r.z is not a function
+date objecttrue [get] TypeError: r.z is not a function
+promise arg objecttrue [get,arg] TypeError: r.z is not a function
+promise objecttrue [get] TypeError: r.z is not a function
+error arg objecttrue [get,arg] TypeError: r.z is not a function
+error objecttrue [get] TypeError: r.z is not a function
+regexp arg objecttrue [get,arg] TypeError: r.z is not a function
+regexp objecttrue [get] TypeError: r.z is not a function
+weakset arg objecttrue [get,arg] TypeError: r.z is not a function
+weakset objecttrue [get] TypeError: r.z is not a function
+typed arg objecttrue [get,arg] TypeError: r.z is not a function
+typed objecttrue [get] TypeError: r.z is not a function
+float arg objecttrue [get,arg] TypeError: r.z is not a function
+float objecttrue [get] TypeError: r.z is not a function
+array arg objecttrue [get,arg] TypeError: r.z is not a function
+array objecttrue [get] TypeError: r.z is not a function
+literal key numberfalse [get] TypeError: o[5] is not a function
+number key numberfalse [get] TypeError: o[i] is not a function
+number key arg numberfalse [get,arg] TypeError: o[i] is not a function
+inherited numberfalse [get] TypeError: inh[i] is not a function
+inherited arg numberfalse [get,arg] TypeError: inh[i] is not a function
+data numberfalse [] TypeError: d[i] is not a function
+data arg numberfalse [arg] TypeError: d[i] is not a function
+class numberfalse [get] TypeError: k[i] is not a function
+class arg numberfalse [get,arg] TypeError: k[i] is not a function
+proxy numberfalse [trap 5] TypeError: p[i] is not a function
+proxy arg numberfalse [trap 5,arg] TypeError: p[i] is not a function
+map arg numberfalse [get,arg] TypeError: r.z is not a function
+map numberfalse [get] TypeError: r.z is not a function
+set arg numberfalse [get,arg] TypeError: r.z is not a function
+set numberfalse [get] TypeError: r.z is not a function
+date arg numberfalse [get,arg] TypeError: r.z is not a function
+date numberfalse [get] TypeError: r.z is not a function
+promise arg numberfalse [get,arg] TypeError: r.z is not a function
+promise numberfalse [get] TypeError: r.z is not a function
+error arg numberfalse [get,arg] TypeError: r.z is not a function
+error numberfalse [get] TypeError: r.z is not a function
+regexp arg numberfalse [get,arg] TypeError: r.z is not a function
+regexp numberfalse [get] TypeError: r.z is not a function
+weakset arg numberfalse [get,arg] TypeError: r.z is not a function
+weakset numberfalse [get] TypeError: r.z is not a function
+typed arg numberfalse [get,arg] TypeError: r.z is not a function
+typed numberfalse [get] TypeError: r.z is not a function
+float arg numberfalse [get,arg] TypeError: r.z is not a function
+float numberfalse [get] TypeError: r.z is not a function
+array arg numberfalse [get,arg] TypeError: r.z is not a function
+array numberfalse [get] TypeError: r.z is not a function
+literal key functionfalse [get] = 2
+number key functionfalse [get] = 2
+number key arg functionfalse [get,arg] = 2
+inherited functionfalse [get] = 2
+inherited arg functionfalse [get,arg] = 2
+data functionfalse [] = 2
+data arg functionfalse [arg] = 2
+class functionfalse [get] = 2
+class arg functionfalse [get,arg] = 2
+proxy functionfalse [trap 5] = 2
+proxy arg functionfalse [trap 5,arg] = 2
+map arg functionfalse [get,arg] = 2
+map functionfalse [get] = 2
+set arg functionfalse [get,arg] = 2
+set functionfalse [get] = 2
+date arg functionfalse [get,arg] = 2
+date functionfalse [get] = 2
+promise arg functionfalse [get,arg] = 2
+promise functionfalse [get] = 2
+error arg functionfalse [get,arg] = 2
+error functionfalse [get] = 2
+regexp arg functionfalse [get,arg] = 2
+regexp functionfalse [get] = 2
+weakset arg functionfalse [get,arg] = 2
+weakset functionfalse [get] = 2
+typed arg functionfalse [get,arg] = 2
+typed functionfalse [get] = 2
+float arg functionfalse [get,arg] = 2
+float functionfalse [get] = 2
+array arg functionfalse [get,arg] = 2
+array functionfalse [get] = 2
+numeric method [] = three
+array element [] = zero
+array hole [] TypeError: fns[q] is not a function

@@ -500,7 +500,8 @@ fn a_certificate_outlives_the_allocation_of_its_raw_bytes() {
             -----END CERTIFICATE-----";
         let create = |_| unsafe {
             let text = perry_runtime::js_string_from_bytes(PEM.as_ptr(), PEM.len() as u32);
-            let cert = crate::crypto::js_crypto_x509_new(text as i64);
+            let cert =
+                crate::crypto::js_crypto_x509_new(perry_runtime::js_nanbox_string(text as i64));
             perry_runtime::js_array_push_f64(array(certs), cert);
             perry_runtime::js_nanbox_get_pointer(cert) ^ HIDE
         };

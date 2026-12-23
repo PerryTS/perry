@@ -627,6 +627,7 @@ pub(crate) fn lower_ident_assignment(
                 *ty = Type::Any;
             }
         }
+        let value = Box::new(ctx.guard_store(id, &name, *value, byte_offset));
         let local_set = Expr::LocalSet(id, value);
         let mirrors_script_var = super::lower_expr::global_script_this_enabled()
             && ctx.script_var_decl_names.contains(&name)

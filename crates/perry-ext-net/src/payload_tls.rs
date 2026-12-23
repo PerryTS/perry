@@ -54,12 +54,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     }
 }
 
-/// A listening TLS server's configuration, installed on each accepted socket.
-pub(crate) struct ServerTls(pub std::sync::Arc<rustls::ServerConfig>);
-
-impl p::TlsAcceptor for ServerTls {
+impl p::TlsAcceptor for std::sync::Arc<crate::server_tls::ServerTls> {
     fn install(&self, socket: f64) -> Result<(), String> {
-        install_server(socket, self.0.clone())
+        install_server(socket, self)
     }
 }
 
@@ -241,7 +238,7 @@ pub(crate) fn install_client_config(
 
 pub(crate) fn install_server(
     owner: f64,
-    config: std::sync::Arc<rustls::ServerConfig>,
+    tls: &std::sync::Arc<crate::server_tls::ServerTls>,
 ) -> Result<(), String> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -250,7 +247,7 @@ pub(crate) fn install_server(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
-    let session = crate::turnloop_tls::TlsSession::server(config)?;
+    let session = crate::turnloop_tls::TlsSession::server(tls)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
             .ext
@@ -270,6 +267,14 @@ pub(crate) fn install_server(
             closing: false,
             server: true,
         }));
+    }
+    // What a listener reads of a client that never finishes the handshake.
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    for (key, value) in [
+        ("authorized", JsValue::FALSE),
+        ("authorizationError", JsValue::NULL),
+    ] {
+        p::record_set(state.get(), key, f64::from_bits(value.bits()));
     }
     attach_tls_prototype(owner.get());
     Ok(())
@@ -554,7 +559,10 @@ fn drive(owner: f64) {
             layer.verifying |= facts
                 .as_ref()
                 .is_some_and(|facts| facts.check_identity.is_some());
-            layer.held.extend(output);
+            // As in Node, a refused client gets no Finished and no session.
+            if !facts.as_ref().is_some_and(|facts| facts.refused) {
+                layer.held.extend(output);
+            }
             let (output, end) = released(layer);
             layer.closing |= progress.peer_closed;
             Some((
@@ -584,6 +592,16 @@ fn drive(owner: f64) {
     }
     if let Some(facts) = facts {
         publish(owner.get(), &facts);
+        if facts.refused {
+            p::record_set(
+                socket::state(owner.get()),
+                "identityRefused",
+                f64::from_bits(JsValue::TRUE.bits()),
+            );
+            let hang_up = socket::error("ECONNRESET", "socket hang up");
+            socket::destroy(owner.get(), hang_up);
+            return;
+        }
         if let Some(check_identity) = facts.check_identity {
             let checked = check_identity(owner.get(), facts.resumed);
             let threw = checked.is_err();
@@ -713,11 +731,9 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     p::record_set(
         state.get(),
         "authorizationError",
-        if facts.authorized {
-            f64::from_bits(JsValue::NULL.bits())
-        } else {
-            events::string(facts.authorization_error)
-        },
+        facts
+            .authorization_error
+            .map_or_else(|| f64::from_bits(JsValue::NULL.bits()), events::string),
     );
     for (key, der) in [
         ("peerCertificateDer", &facts.peer),

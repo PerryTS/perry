@@ -83,6 +83,10 @@ pub const IDX_ENUM_CHAIN: u16 = 66;
 pub const IDX_HOLE_IN: u16 = 67;
 /// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
 pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
+pub const IDX_INSTANCEOF_PROTO: u16 = 75;
+/// `builtins::concat_operand`: the Gets of one `concat` argument.
+pub const IDX_CONCAT_OPERAND: u16 = 76;
 /// R-B1-CONV: the watch of one view's buffer (`Model::conv_buffer_watch`).
 pub const IDX_CONV_BUFFER_WATCH: u16 = 74;
 pub const IDX_OWN_PRIM: u16 = 46;
@@ -2653,6 +2657,9 @@ pub struct Model {
     /// Rule M8: each regex literal template whose `source` is its pattern
     /// text (`regex_tail::source_is_pattern`).
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
+    /// Each regex literal template without the `d` flag: its `exec` records
+    /// have no `indices` (`Model::regexp_may_have_indices`).
+    pub(crate) regexp_no_indices: crate::pts::FxHashSet<TmplId>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
@@ -2682,6 +2689,11 @@ pub struct Model {
     /// sentinel visits the sentinel's own token, as before the rule
     /// (`Model::global_holder`).
     pub globget_sabotage: bool,
+    /// Negative control of rule NS-OWN-ACC (`PERRY_FACTS_SABOTAGE=nsownacc`,
+    /// verify-facts must stop): a read of a builtin object's own declared
+    /// property ends at the realm's value and asks no accessor the program
+    /// defined over it, as before the rule (`Model::load_from`).
+    pub ns_own_acc_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nsinherit`, verify-facts must
     /// stop): a builtin constructor counts a key its parent constructor or
     /// its chain holds as its own, as before `builtins::namespace_inherits`.
@@ -2713,6 +2725,10 @@ pub struct Model {
     /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
     /// lacks the accessor names of its object.
     pub desckey_wrong: bool,
+    /// Negative control of rule R-DESC-OBJ (`PERRY_FACTS_SABOTAGE=descobj`):
+    /// a declared own value that is a record has no representation, so the
+    /// descriptor read of its holder is unknown.
+    pub desc_obj_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
@@ -2869,6 +2885,14 @@ pub struct Model {
     /// callback is given a groups object, and every `exec` record of a
     /// literal without group names has one (rule GROUPS-ARG off).
     pub groups_arg_sabotage: bool,
+    /// Sabotage `argsiterator`: `@@iterator` of an arguments object returns
+    /// nothing.
+    pub(crate) args_iterator_sabotage: bool,
+    /// Sabotage `nomatchindices`: an `exec` record has no `indices`.
+    pub(crate) match_indices_sabotage: bool,
+    /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
+    /// another new target calls no `set` / `add`.
+    pub(crate) new_target_adder_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
@@ -2957,6 +2981,13 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noabsent`): a builtin's Get
+    /// of an index yields the elements only (`index_get`), a wrong claim the
+    /// callback's input witness must catch.
+    pub no_absent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=slicehole`): a `slice` birth
+    /// is dense whatever its receiver holds (`bindings::tok_arr_rep`).
+    pub slice_hole_sabotage: bool,
     /// Verify that every named delete on an intrinsic records absence.
     pub verify_named_delete: bool,
     /// Negative control: omit the named absence effect.
@@ -2990,6 +3021,9 @@ pub struct Model {
     pub declined_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
     pub chan_sabotage: bool,
+    /// Tests only (`sabotage: protorecv`): `builtins::methods::object_proto_holds`
+    /// takes every declared key as `Object.prototype`'s, the prototype's own too.
+    pub proto_recv_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved
@@ -2997,6 +3031,9 @@ pub struct Model {
     pub require_spec_done: crate::pts::FxHashSet<(CallId, Option<Atom>)>,
     /// `builtins::arr_iterated`: what iterating Array `t` yields.
     pub arr_iterated: FxHashMap<Tok, NodeId>,
+    /// `Model::index_get`: what a builtin's Get of an index below its entry
+    /// length reads from `t`, one node per token.
+    pub index_gets: FxHashMap<Tok, NodeId>,
     /// `builtins::species_from`: the `constructor` ArraySpeciesCreate
     /// reads off receiver `t`.
     pub species_ctor: FxHashMap<Tok, NodeId>,
@@ -3101,6 +3138,12 @@ pub struct Model {
     /// the layout holds keeps the layout claims (negative control of
     /// `layout_exit`; verify-facts must stop).
     pub defcls_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noinstproto`): `instanceof`
+    /// does not read the right side's `prototype` (`instanceof_prototype`).
+    pub no_inst_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noconcatget`): `concat` reads
+    /// nothing of an argument but its elements (`builtins::concat_operand`).
+    pub no_concat_get_sabotage: bool,
     /// Rule BD-A: the attribute entry of each birth key a class's
     /// constructor defines with a literal data descriptor
     /// (`CtorPhase::birth_defines`), on the defining class's template.
@@ -4640,6 +4683,10 @@ pub struct Model {
     /// a key the model does not name on a builtin object makes no property
     /// write record (rule ASSIGN-KEY off: `Model::note_copied_key`).
     pub assign_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sharedcapture`): a store of a
+    /// shared closure body stays off the creating frame's binding
+    /// (`gen::shared_closures`).
+    pub shared_capture_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,

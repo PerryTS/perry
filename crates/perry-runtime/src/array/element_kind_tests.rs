@@ -127,6 +127,24 @@ fn copy_within_over_a_hole_lowers_the_prefix() {
 }
 
 #[test]
+fn push_variadic_appends_every_item_across_growth() {
+    unsafe {
+        let arr = pushed(&[1.0]);
+        let items: Vec<f64> = (0..200).map(f64::from).collect();
+        let arr = js_array_push_variadic(arr, items.as_ptr(), 200);
+        assert_eq!((*arr).length, 201);
+        assert_eq!(*(array_elements_ptr(arr) as *const f64).add(200), 199.0);
+        let arr = js_array_push_list(arr, pushed(&[7.0, 8.0]));
+        assert_eq!((*arr).length, 203);
+        assert_eq!(*(array_elements_ptr(arr) as *const f64).add(202), 8.0);
+        assert_eq!(
+            (*js_array_push_variadic(arr, std::ptr::null(), 0)).length,
+            203
+        );
+    }
+}
+
+#[test]
 fn unshift_moves_the_prefix_up_by_the_item_count() {
     unsafe {
         // [1,·], P = 1; unshift(8, 9) gives [8,9,1,·]: P = 3, slot 3 a hole.

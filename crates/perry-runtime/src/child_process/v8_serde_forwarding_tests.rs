@@ -47,7 +47,7 @@ fn an_array_that_grew_between_two_writes_is_written_as_a_reference() {
     let arr = js_array_alloc(1);
     let ser = v8_class_serializer_new();
     v8_class_serializer_write_value(ser, crate::value::js_nanbox_pointer(arr as i64));
-    let written = v8_class_serializer_release(ser);
+    v8_class_serializer_release(ser);
     let mut live = arr;
     while live == arr {
         live = js_array_push_f64(live, 1.0);
@@ -55,8 +55,5 @@ fn an_array_that_grew_between_two_writes_is_written_as_a_reference() {
     for head in [live, arr] {
         v8_class_serializer_write_value(ser, crate::value::js_nanbox_pointer(head as i64));
     }
-    assert_eq!(
-        v8_class_serializer_release(ser)[written.len()..],
-        [b'^', 0, b'^', 0]
-    );
+    assert_eq!(v8_class_serializer_release(ser), [b'^', 0, b'^', 0]);
 }

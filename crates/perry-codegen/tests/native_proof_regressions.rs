@@ -8590,6 +8590,53 @@ fn compiler_private_async_iter_result_i32_slot_uses_typed_handoff() {
     );
 }
 
+/// The slot is read back as the settled value: an i32 chain whose Number is
+/// no int32 (a 33-bit sum) or is `-0` keeps its Number.
+#[test]
+fn compiler_private_async_iter_result_i32_slot_takes_only_an_exact_int32() {
+    let bin = |op, left, right| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    let int32 = |n| bin(BinaryOp::BitOr, Expr::Integer(n), Expr::Integer(0));
+    let masked = || {
+        bin(
+            BinaryOp::BitAnd,
+            Expr::IterResultGetValue,
+            Expr::Integer(15),
+        )
+    };
+    let wide = || bin(BinaryOp::BitOr, Expr::IterResultGetValue, Expr::Integer(0));
+    let settle = |name: &str, value: Expr| {
+        compile_ir(
+            name,
+            vec![
+                Stmt::Expr(Expr::IterResultSet(Box::new(int32(17)), false)),
+                Stmt::Expr(Expr::IterResultSet(Box::new(value), true)),
+            ],
+        )
+        .matches("call double @js_iter_result_set_i32")
+        .count()
+    };
+    // A sum of two masked bytes is an int32; one of two int32s has 33 bits.
+    assert_eq!(
+        settle("exact.ts", bin(BinaryOp::Add, masked(), masked())),
+        2
+    );
+    assert_eq!(settle("wide.ts", bin(BinaryOp::Add, wide(), wide())), 1);
+    assert_eq!(settle("wide_sub.ts", bin(BinaryOp::Sub, wide(), wide())), 1);
+    // `0 * -1` is -0, which an int32 cannot carry.
+    assert_eq!(
+        settle(
+            "neg_zero.ts",
+            bin(BinaryOp::Mul, masked(), Expr::Integer(-1))
+        ),
+        1
+    );
+}
+
 #[test]
 fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() {
     let ir = compile_ir_for_module_with_opts(

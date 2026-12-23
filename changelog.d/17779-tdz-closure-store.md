@@ -1,0 +1,1 @@
+A closure that assigns a `let` or `const` before the declaration has run, and an assignment in a `switch` case that skipped the declaration, now throw `Cannot access 'x' before initialization` instead of storing. The right-hand side is evaluated first. A closure created before a `const` declaration can no longer assign that `const` after it: it throws the TypeError (#17143).

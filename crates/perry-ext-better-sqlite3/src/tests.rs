@@ -234,6 +234,13 @@ unsafe fn params(value: i32) -> *mut ArrayHeader {
     unsafe { js_array_push(js_array_alloc(1), JsValue::from_int32(value)) }
 }
 
+fn sqlite_failure(message: &str, code: i32) -> Failure {
+    Failure::Sqlite {
+        message: message.into(),
+        code,
+    }
+}
+
 unsafe fn get(stmt: Handle, params: *const ArrayHeader) -> JsValue {
     unsafe { JsValue::from_bits(js_sqlite_stmt_get(stmt, params).to_bits()) }
 }
@@ -250,7 +257,10 @@ fn sqlite_preparation_run_dml_reuses_validation_and_preserves_results() {
     let counter = PrepareCounter::install_action(db, rusqlite::ffi::SQLITE_INSERT);
     let insert = prepare(db, "INSERT INTO t(value) VALUES (?1)");
     unsafe {
-        assert!(js_sqlite_stmt_run(insert, std::ptr::null()).is_null());
+        assert_eq!(
+            run_statement(insert, &[]),
+            Err(Failure::Type("Missing named parameters"))
+        );
         for n in 1..=3 {
             let result = js_sqlite_stmt_run(insert, params(n * 10));
             assert!(!result.is_null());
@@ -292,12 +302,8 @@ fn sqlite_preparation_all_aborts_instead_of_returning_rows_read_before_an_error(
         db,
         "SELECT 1 AS a UNION ALL SELECT abs(-9223372036854775808) AS a",
     );
-    unsafe {
-        assert_eq!(
-            js_array_length(js_sqlite_stmt_all(stmt, std::ptr::null())),
-            0
-        );
-    }
+    let failure = query_owned_rows(stmt, &[], false).unwrap_err();
+    assert_eq!(failure, sqlite_failure("integer overflow", 1));
     assert_eq!(js_sqlite_close(db), 1);
     drop_handle(stmt);
 }
@@ -313,7 +319,8 @@ fn sqlite_preparation_run_reports_step_errors_of_row_returning_statements() {
     unsafe {
         // The drain must surface the failed step instead of reporting a
         // completed run, and the rejected row must not be stored.
-        assert!(js_sqlite_stmt_run(duplicate, std::ptr::null()).is_null());
+        let unique = sqlite_failure("UNIQUE constraint failed: u.id", 1555);
+        assert_eq!(run_statement(duplicate, &[]), Err(unique));
         let row = JsValue::from_bits(js_sqlite_stmt_get(count, std::ptr::null()).to_bits())
             .as_pointer::<ObjectHeader>();
         assert_eq!(js_object_get_field(row, 0).to_number(), 1.0);
@@ -336,11 +343,11 @@ fn sqlite_preparation_handles_keep_flags_and_reset_bindings_after_errors() {
         js_sqlite_stmt_raw(raw);
         js_sqlite_stmt_safe_integers(raw, f64::from_bits(JsValue::UNDEFINED.bits()));
         assert_eq!(field_number(get(record, params(11)), 0), 11.0);
-        assert!(get(record, std::ptr::null()).is_undefined());
-        assert_eq!(
-            js_array_length(js_sqlite_stmt_all(record, std::ptr::null())),
-            0
-        );
+        // A refused call leaves no binding behind: the next one binds its own.
+        for first_only in [true, false] {
+            let missing = Failure::Type("Missing named parameters");
+            assert_eq!(query_owned_rows(record, &[], first_only), Err(missing));
+        }
         assert_eq!(field_number(get(record, params(23)), 0), 23.0);
         let row = get(raw, params(31)).as_pointer::<ArrayHeader>();
         assert_eq!(js_array_length(row), 1);
@@ -465,9 +472,7 @@ fn sqlite_preparation_b1_rejects_unicode_boundaries_cold_and_warm() {
                     }
                     drop_handle(stmt);
                 }
-                let text = alloc_string(&sql);
-                let stmt = unsafe { js_sqlite_prepare(db, text.as_raw()) };
-                if stmt != -1 {
+                if let Ok(stmt) = prepare_handle(db, Some(sql.clone())) {
                     accepted.push((sql.clone(), warm));
                     drop_handle(stmt);
                 }
@@ -535,4 +540,95 @@ fn sqlite_preparation_b1_preserves_unicode_aliases_comments_and_ascii_whitespace
         mismatches.is_empty(),
         "cached SQL changed column names: {mismatches:?}"
     );
+}
+
+/// `typeof` and `quote` of the value each parameter binds.
+fn bound(value: JsValue) -> (String, String) {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.query_row(
+        "SELECT typeof(v), quote(v) FROM (SELECT ? AS v)",
+        [parameter_value(value).unwrap()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_string_binds_text_however_the_runtime_stores_it() {
+    perry_ffi::initialize_runtime_fixture();
+    // Up to five bytes after the tag 0x7FF9 and a length byte, low byte first.
+    let inline = |text: &str| {
+        let bytes = text.bytes().rev().fold(0, |all, b| all << 8 | u64::from(b));
+        let value = JsValue::from_bits(0x7FF9 << 48 | (text.len() as u64) << 40 | bytes);
+        assert!(value.is_short_string());
+        assert_eq!(value.to_owned_string().as_deref(), Some(text));
+        value
+    };
+    for text in ["", "x", "yes", "abcde", "\u{53f0}"] {
+        let expected = ("text".to_string(), format!("'{text}'"));
+        assert_eq!(bound(inline(text)), expected, "inline {text:?}");
+        let heap = JsValue::from_string_ptr(alloc_string(text).as_raw());
+        assert!(heap.is_string());
+        assert_eq!(bound(heap), expected, "heap {text:?}");
+    }
+}
+
+#[test]
+fn bigints_and_buffers_bind_their_value() {
+    perry_ffi::initialize_runtime_fixture();
+    for n in [
+        "0",
+        "5",
+        "-1",
+        "9223372036854775807",
+        "-9223372036854775808",
+    ] {
+        let value = bigint_value(alloc_bigint_from_str(n));
+        assert_eq!(
+            parameter_value(value),
+            Ok(SqliteValue::Integer(n.parse().unwrap()))
+        );
+    }
+    let bytes = perry_ffi::bytes::from_slice(perry_ffi::bytes::Brand::Buffer, b"ab");
+    assert_eq!(
+        parameter_value(bytes),
+        Ok(SqliteValue::Blob(b"ab".to_vec()))
+    );
+    assert_eq!(limbs_to_i64(&[1 << 63, 0]), None);
+    assert_eq!(limbs_to_i64(&[u64::MAX, 0]), None);
+    assert_eq!(limbs_to_i64(&[0, u64::MAX]), None);
+}
+
+#[test]
+fn a_value_without_a_sqlite_type_is_an_error() {
+    perry_ffi::initialize_runtime_fixture();
+    let array = JsValue::from_object_ptr(unsafe { js_array_alloc(0) });
+    let buffer = perry_ffi::bytes::from_slice(perry_ffi::bytes::Brand::ArrayBuffer, b"ab");
+    for value in [array, perry_ffi::alloc_object(), buffer] {
+        assert_eq!(parameter_value(value), Err(Failure::Type(NO_SQLITE_TYPE)));
+    }
+}
+
+#[test]
+fn a_failed_call_names_its_error() {
+    let db = make_in_memory_db();
+    let syntax = sqlite_failure("near \"selec\": syntax error", 1);
+    assert_eq!(prepare_handle(db, Some("selec".into())), Err(syntax));
+    for sql in ["", "-- nothing"] {
+        let empty = Failure::Range("The supplied SQL string contains no statements".into());
+        assert_eq!(prepare_handle(db, Some(sql.into())), Err(empty));
+    }
+    let two = prepare(db, "SELECT ?, ?");
+    let one = [SqliteValue::Integer(1)];
+    let few = Failure::Range("Too few parameter values were provided".into());
+    assert_eq!(query_owned_rows(two, &one, true), Err(few));
+    let many = Failure::Range("Too many parameter values were provided".into());
+    assert_eq!(
+        query_owned_rows(two, &[one.clone(), one.clone(), one].concat(), true),
+        Err(many)
+    );
+    assert_eq!(js_sqlite_close(db), 1);
+    let closed = Failure::Type(DATABASE_NOT_OPEN);
+    assert_eq!(query_owned_rows(two, &[], true), Err(closed));
+    drop_handle(two);
 }

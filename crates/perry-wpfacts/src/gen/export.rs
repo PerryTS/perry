@@ -28,6 +28,19 @@ impl<'a> Gen<'a> {
         n
     }
 
+    /// Whether `import x from` program module `t` binds its namespace: the
+    /// compiler's own test (`perry_hir::default_import_binds_namespace`), on
+    /// the modules it compiles (a unit's view included: the import's binding
+    /// is the whole module's).
+    pub(crate) fn default_binds_namespace(&self, t: u32) -> bool {
+        !self.default_ns_sabotage
+            && perry_hir::default_import_binds_namespace(
+                &t,
+                &|&mi| Some(self.modules[mi as usize].1),
+                &|&mi, source| self.resolve_source(mi, self.modules[mi as usize].1, source),
+            )
+    }
+
     /// Connect every module's export declarations to their export nodes.
     pub fn link_exports(&mut self) {
         let modules = self.modules.clone();

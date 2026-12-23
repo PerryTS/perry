@@ -78,6 +78,23 @@ fn export_begin(
     }
 }
 
+/// Gives `value` this export's own body when a runtime read minted it on the
+/// generic one, which only runs through the module's installed bucket: without
+/// it, `new` of the export fails. Both bodies keep the namespace and the name
+/// in captures 0 to 2, so the function object stays the same.
+fn adopt_export_body(value: f64, info: &'static JsFunctionInfo) {
+    let closure = crate::value::js_nanbox_get_pointer(value) as *mut crate::closure::ClosureHeader;
+    if !crate::closure::is_closure_ptr(closure as usize) {
+        return;
+    }
+    // SAFETY: a live closure cell; every one of them carries an info record.
+    unsafe {
+        if (*(*closure).info).code == crate::closure::BOUND_METHOD_FUNC_PTR {
+            (*closure).info = info;
+        }
+    }
+}
+
 /// Everything before decoration: cache hits, the intrinsic and the freshly
 /// published (undecorated) callable. One copy serves every export.
 #[inline(never)]
@@ -107,6 +124,7 @@ fn installed_export_begin(
     let existing = NATIVE_CALLABLE_EXPORTS.with(|v| v.borrow().get(&callable_key).copied());
     let scope = crate::gc::RuntimeHandleScope::new();
     if let Some(bits) = existing {
+        adopt_export_body(f64::from_bits(bits), info);
         return ExportStep::Existing(f64::from_bits(bits));
     }
     // The export's one callable, minted on its first read whichever init
@@ -327,6 +345,45 @@ mod messaging_constructor_ownership_tests {
     use super::*;
     use crate::gc::RuntimeHandleScope;
     use crate::value::{js_nanbox_get_pointer, JSValue};
+
+    #[test]
+    fn a_runtime_read_first_keeps_the_exports_construct() {
+        crate::gc::gc_init();
+        let scope = RuntimeHandleScope::new();
+        let exports: [(&str, &str, extern "C" fn(i32) -> f64); 4] = [
+            (
+                "fs",
+                "WriteStream",
+                js_native_export_6673_577269746553747265616d,
+            ),
+            (
+                "fs",
+                "Utf8Stream",
+                js_native_export_6673_5574663853747265616d,
+            ),
+            ("net", "Socket", js_native_export_6e6574_536f636b6574),
+            ("vm", "Script", js_native_export_766d_536372697074),
+        ];
+        let flags = |value: f64| unsafe {
+            let ptr = js_nanbox_get_pointer(value) as *const crate::closure::ClosureHeader;
+            (*(*ptr).info).flags
+        };
+        for (module, name, own) in exports {
+            let read = scope.root_nanbox_f64(bound_native_callable_export_value(module, name));
+            assert_eq!(
+                flags(read.get_nanbox_f64()) & crate::codegen_abi::FN_NATIVE_EXPORT,
+                0,
+                "{module}.{name}: the runtime read must mint the generic body"
+            );
+            let value = own(0);
+            assert_eq!(value.to_bits(), read.get_nanbox_u64(), "{module}.{name}");
+            assert_ne!(
+                flags(value) & crate::codegen_abi::FN_NATIVE_EXPORT,
+                0,
+                "{module}.{name} lost its own body"
+            );
+        }
+    }
 
     #[test]
     fn generated_worker_bodies_dispatch_without_enabling_partial_vm_movement() {

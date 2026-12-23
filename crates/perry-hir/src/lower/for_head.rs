@@ -167,9 +167,11 @@ pub(crate) fn for_head_binding_stmts(
             if ctx.is_local_immutable(*id) {
                 return Ok(vec![Stmt::Expr(Expr::Sequence(vec![
                     source,
+                    Expr::LocalGet(*id),
                     super::expr_assign::throw_type_error_const_assignment(name, 0),
                 ]))]);
             }
+            let source = ctx.guard_store(*id, name, source, 0);
             Ok(vec![Stmt::Expr(Expr::LocalSet(*id, Box::new(source)))])
         }
         ForHeadBinding::AssignMember { member } => {

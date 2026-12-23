@@ -12,7 +12,6 @@ struct BunHttpRequestSnapshot {
     url: String,
     method: String,
     headers: Vec<(String, String)>,
-    body: Option<Vec<u8>>,
 }
 
 #[derive(serde::Serialize)]
@@ -25,12 +24,19 @@ struct BunHttpResponseSnapshot {
 
 /// Construct a Fetch `Request` from a server-side HTTP request snapshot.
 ///
+/// The `body_len` bytes at `body` are copied; an empty body is no body.
 /// Returns `undefined` when `snapshot_ptr` is null or malformed.
 ///
 /// # Safety
-/// `snapshot_ptr` must be null or a live Perry `StringHeader`.
+/// `snapshot_ptr` must be null or a live Perry `StringHeader`, and `body`
+/// readable for `body_len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64 {
+pub unsafe extern "C" fn js_bun_http_request_from_json(
+    snapshot_ptr: *const StringHeader,
+    body: *const u8,
+    body_len: usize,
+) -> f64 {
+    let body = (body_len != 0).then(|| std::slice::from_raw_parts(body, body_len).to_vec());
     let Some(snapshot_json) = string_from_header(snapshot_ptr) else {
         return f64::from_bits(TAG_UNDEFINED);
     };
@@ -51,7 +57,7 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(snapshot_ptr: *const Stri
         props: 0,
         url: snapshot.url,
         method: snapshot.method,
-        body: snapshot.body,
+        body,
         body_used: false,
         headers,
         destination: String::new(),

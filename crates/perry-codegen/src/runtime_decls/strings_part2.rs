@@ -592,12 +592,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_pbkdf2_bytes",
         I64,
-        &[I64, I64, DOUBLE, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_pbkdf2_async_alg",
         DOUBLE,
-        &[I64, I64, DOUBLE, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_argon2_sync", I64, &[I64, DOUBLE]);
     module.declare_function("js_crypto_argon2_async", DOUBLE, &[I64, DOUBLE, DOUBLE]);
@@ -612,12 +612,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_hkdf_bytes_alg",
         I64,
-        &[I64, I64, I64, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_hkdf_async_alg",
         DOUBLE,
-        &[I64, I64, I64, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_scrypt_bytes", I64, &[I64, I64, DOUBLE, DOUBLE]);
     module.declare_function(
@@ -772,7 +772,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_create_hash", DOUBLE, &[I64]);
     module.declare_function("js_crypto_create_hash_options", DOUBLE, &[I64, DOUBLE]);
     // #1367: `new X509Certificate(pem|der)` — parses to a NaN-boxed handle.
-    module.declare_function("js_crypto_x509_new", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_x509_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_verify_spkac", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_public_key", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_challenge", DOUBLE, &[DOUBLE]);
@@ -796,6 +796,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Same handle protocol as `js_crypto_create_hash` — POINTER_TAG box, then
     // HANDLE_METHOD_DISPATCH routes `.update` / `.digest` to `dispatch_hmac`.
     module.declare_function("js_crypto_create_hmac", DOUBLE, &[I64, I64]);
+    module.declare_function(
+        "js_crypto_create_hmac_options",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE],
+    );
     // #11516: handle-free hash/HMAC chains — the digest state lives in a
     // caller-provided frame slot; the "state" value is that slot's address.
     module.declare_function("js_crypto_chain_hash_init", DOUBLE, &[PTR, I64, DOUBLE]);
@@ -1147,6 +1152,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_unshift_f64", I64, &[I64, DOUBLE]);
     // #2814: variadic unshift (insert N items at front, in order).
     module.declare_function("js_array_unshift_variadic", I64, &[I64, PTR, I32]);
+    module.declare_function("js_array_push_variadic", I64, &[I64, PTR, I32]);
+    module.declare_function("js_array_push_list", I64, &[I64, I64]);
     module.declare_function("js_array_entries", I64, &[I64]);
     module.declare_function("js_array_keys", I64, &[I64]);
     module.declare_function("js_array_values", I64, &[I64]);

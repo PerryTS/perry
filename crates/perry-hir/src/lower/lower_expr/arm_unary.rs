@@ -46,80 +46,8 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             }
             _ => None,
         };
-        // #677: bare `typeof Function` — Function is a JS built-in
-        // constructor, so typeof is "function". Without this fold,
-        // the bare ident lowers to `GlobalGet(0)` and typeof reads
-        // "object" via the global-this short-circuit.
         if let Some(id) = typeof_ident {
-            if id.sym.as_ref() == "Function" && ctx.lookup_local("Function").is_none() {
-                return Ok(Expr::String("function".to_string()));
-            }
-            // #2874: global `Iterator` (TC39 iterator-helpers) is a
-            // constructor function in Node 22+.
-            if id.sym.as_ref() == "Iterator"
-                && ctx.lookup_local("Iterator").is_none()
-                && ctx.lookup_func("Iterator").is_none()
-            {
-                return Ok(Expr::String("function".to_string()));
-            }
-            // #1454: global timer builtins and fetch are functions.
-            // Timers lower bare reads to ExternFuncRef; fetch
-            // resolves through globalThis for value identity.
-            // Fold both shapes to "function".
-            //
-            // `gc` is included here. Unlike Node — where `gc` exists only
-            // under `--expose-gc`, so `typeof gc === "undefined"` otherwise —
-            // Perry's `gc()` is ALWAYS a real, callable builtin (a
-            // call-intrinsic routed to `js_gc_collect`), so `typeof gc` is "function" and the idiomatic
-            // guard `if (typeof gc === "function") gc()` runs the collector.
             let n = id.sym.as_ref();
-            if matches!(
-                n,
-                "setTimeout"
-                    | "setInterval"
-                    | "setImmediate"
-                    | "clearTimeout"
-                    | "clearInterval"
-                    | "clearImmediate"
-                    | "fetch"
-                    // Callable global helpers that otherwise resolve to
-                    // `GlobalGet(0)` (globalThis) for a bare read, so a
-                    // value `typeof` reported "object" despite being
-                    // fully callable. (#3986)
-                    | "queueMicrotask"
-                    | "structuredClone"
-                    | "btoa"
-                    | "atob"
-                    | "gc"
-            ) && ctx.lookup_local(n).is_none()
-                && !crate::patched_builtins::global_function_patched(n)
-            {
-                return Ok(Expr::String("function".to_string()));
-            }
-            // #1535: `import Stream from "node:stream"` should make
-            // `typeof Stream === "function"` (legacy Stream
-            // constructor with class statics hung off it). Perry
-            // resolves the default import to a native-module
-            // namespace today, so the read defaulted to typeof
-            // "object". Fold when the local ident is bound as the
-            // default import of a node module whose default export
-            // Node exposes as a constructor function. (Other
-            // modules whose default is a non-callable namespace —
-            // `node:os`, `node:path` — stay typeof "object".)
-            // Only the DEFAULT import (`import Stream from …`) folds to
-            // "function". A namespace import (`import * as nsStream …`)
-            // also registers as a native module with method `None`, but
-            // it is a module namespace object — `typeof nsStream` must
-            // stay "object" (#1535). Namespace imports additionally
-            // register a builtin-module alias; default imports do not,
-            // so the alias absence is the discriminator.
-            if ctx.lookup_local(n).is_none() && ctx.lookup_builtin_module_alias(n).is_none() {
-                if let Some((module_name, None)) = ctx.lookup_native_module(n) {
-                    if matches!(module_name, "stream" | "node:stream") {
-                        return Ok(Expr::String("function".to_string()));
-                    }
-                }
-            }
             // #5373: in compiled external / compilePackages modules a
             // bare `require` is bound to a createRequire-backed closure
             // (see the ident-read arm), so `typeof require` is
@@ -202,40 +130,6 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 if let ast::MemberProp::Ident(prop_ident) = &member.prop {
                     let obj_name = obj_ident.sym.as_ref();
                     let prop_name = prop_ident.sym.as_ref();
-                    if matches!(prop_name, "encode" | "encodeInto")
-                        && ctx
-                            .lookup_local_type(obj_name)
-                            .map(|ty| matches!(ty, Type::Named(name) if name == "TextEncoder"))
-                            .unwrap_or(false)
-                    {
-                        return Ok(Expr::String("function".to_string()));
-                    }
-                    if prop_name == "decode"
-                        && ctx
-                            .lookup_local_type(obj_name)
-                            .map(|ty| matches!(ty, Type::Named(name) if name == "TextDecoder"))
-                            .unwrap_or(false)
-                    {
-                        return Ok(Expr::String("function".to_string()));
-                    }
-                    // #2143: `typeof Promise.resolve`, `typeof Math.min`,
-                    // `typeof JSON.parse`, etc. — namespace static methods
-                    // that Perry implements as codegen direct-call
-                    // intrinsics. A bare value-read of these lowers to a
-                    // numeric fallback (typeof "number"), but Node treats
-                    // them as real functions. Folding to "function" here
-                    // unblocks feature-detection idioms and the
-                    // `.bind`/`.call`/`.apply` chain fold below. The
-                    // existing Object/Array static method lists are
-                    // subsumed by `is_known_namespace_static_function`.
-                    if ctx.lookup_local(obj_name).is_none()
-                        && ctx.lookup_func(obj_name).is_none()
-                        && is_known_namespace_static_function(obj_name, prop_name)
-                    {
-                        if let Some(folded) = namespace_typeof_fold(obj_name, prop_name, None) {
-                            return Ok(folded);
-                        }
-                    }
                     let is_process_object = ctx.lookup_local(obj_name).is_none()
                         && (obj_name == "process"
                             || matches!(
@@ -254,62 +148,9 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                                     None
                                 ))
                             ));
-                    if is_process_object && prop_name == "sourceMapsEnabled" {
-                        return Ok(Expr::String("boolean".to_string()));
-                    }
-                    // #1410 / #1400 / #1398 / #1409: `typeof
-                    // process.ref` / `typeof process.unref` /
-                    // `typeof process.setSourceMapsEnabled` /
-                    // `typeof process.getBuiltinModule` /
-                    // `typeof process.dlopen`. These methods
-                    // lower to `Expr::Undefined` / no-ops when
-                    // called; a bare member read still falls
-                    // through to the generic process member path
-                    // (returns 0 / "number" typeof), so fold to
-                    // "function" here to match Node.
-                    if is_process_object
-                        && matches!(
-                            prop_name,
-                            "ref"
-                                | "unref"
-                                | "setSourceMapsEnabled"
-                                | "getBuiltinModule"
-                                | "dlopen"
-                                | "hasUncaughtExceptionCaptureCallback"
-                                | "setUncaughtExceptionCaptureCallback"
-                                | "loadEnvFile"
-                        )
-                    {
-                        return Ok(Expr::String("function".to_string()));
-                    }
-                    if matches!(
-                        ctx.lookup_native_instance(obj_name),
-                        Some(("async_hooks", "AsyncHook"))
-                    ) && matches!(prop_name, "enable" | "disable")
-                    {
-                        return Ok(Expr::String("function".to_string()));
-                    }
-                    if matches!(
-                        ctx.lookup_native_instance(obj_name),
-                        Some(("async_hooks", "AsyncResource"))
-                    ) && matches!(
-                        prop_name,
-                        "asyncId" | "triggerAsyncId" | "runInAsyncScope" | "emitDestroy" | "bind"
-                    ) {
-                        return Ok(Expr::String("function".to_string()));
-                    }
-                    // #1320: `typeof obs.observe` on a PerformanceObserver
-                    // instance. A bare member read on a native-class
-                    // instance lowers to a 0-arg NativeMethodCall (getter
-                    // semantics), so `typeof` evaluated `observe()` and
-                    // reported "undefined". These are methods, not
-                    // getters — fold to "function" (the call form
-                    // `obs.observe(...)` is unaffected).
-                    if matches!(
-                        ctx.lookup_native_instance(obj_name),
-                        Some(("perf_hooks", _))
-                    ) && matches!(prop_name, "observe" | "disconnect" | "takeRecords")
-                    {
+                    // `loadEnvFile` has no value export yet: the call form
+                    // lowers directly and a value read gives `undefined`.
+                    if is_process_object && prop_name == "loadEnvFile" {
                         return Ok(Expr::String("function".to_string()));
                     }
                     // `readline.Interface` is a native handle whose
@@ -343,10 +184,12 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                             return Ok(Expr::String("boolean".to_string()));
                         }
                     }
-                    // A literal `req.json` read takes the typed Web-Fetch
-                    // codegen path, which calls the body method, while the
-                    // computed form `req["json"]` reads the live property
-                    // (the bound method, or an own override).
+                    // A dotted read of a native instance's method takes a
+                    // direct-call path (`req.json` calls the body method,
+                    // `obs.observe` is a zero-argument native call), while the
+                    // computed form `req["json"]` reads the live property: an
+                    // own override, else the prototype's method. `typeof` is
+                    // the type of that value.
                     let native_instance = ctx.lookup_native_instance(obj_name);
                     if matches!(
                         native_instance,
@@ -356,6 +199,12 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                         "json" | "text" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
                     ) || native_instance == Some(("fetch", "Response"))
                         && prop_name == "textStream"
+                        || matches!(
+                            native_instance,
+                            Some(("async_hooks", "AsyncHook" | "AsyncResource"))
+                        )
+                        || matches!(native_instance, Some(("perf_hooks", _)))
+                            && matches!(prop_name, "observe" | "disconnect" | "takeRecords")
                     {
                         return Ok(Expr::TypeOf(Box::new(Expr::IndexGet {
                             object: Box::new(lower_expr(ctx, member.obj.as_ref())?),
@@ -364,138 +213,6 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                             byte_end: 0,
                             element_offset: 0,
                         })));
-                    }
-                    // #677: `typeof Function.prototype` → "object".
-                    // `Function.prototype` is the (immutable) prototype
-                    // chain root for all functions; in Node typeof is
-                    // "object". Other `Function.<X>` reads (`Function.name`,
-                    // etc.) fall through to GlobalGet member-access,
-                    // which today returns `undefined`.
-                    if obj_name == "Function"
-                        && prop_name == "prototype"
-                        && ctx.lookup_local("Function").is_none()
-                    {
-                        return Ok(Expr::String("object".to_string()));
-                    }
-                }
-            }
-            // `typeof "".methodName === "function"` — feature
-            // detection idiom. Generic PropertyGet on a string
-            // literal returns undefined in Perry today, so the
-            // typeof would be "undefined" and the test branch
-            // gets skipped. Fold to "function" when the property
-            // name is a known String.prototype method that the
-            // runtime actually dispatches.
-            if let (ast::Expr::Lit(ast::Lit::Str(_)), ast::MemberProp::Ident(prop_ident)) =
-                (member.obj.as_ref(), &member.prop)
-            {
-                let prop_name = prop_ident.sym.as_ref();
-                if is_known_string_prototype_method(prop_name) {
-                    return Ok(Expr::String("function".to_string()));
-                }
-            }
-            // #1777: `typeof Array.prototype.slice` / `typeof [].slice`
-            // (and String/Number/Boolean prototypes). The method value
-            // read lowers to `undefined` today, so typeof was
-            // "undefined" — but these are real functions in Node and the
-            // `.call`/`.apply` dispatch is now wired (see
-            // `try_builtin_prototype_method_apply_call`). Fold to
-            // "function" for known prototype methods so feature
-            // detection (`typeof X.slice === "function"`) agrees.
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                let prop_name = prop_ident.sym.as_ref();
-                // `<Ctor>.prototype.<method>`
-                if let ast::Expr::Member(proto) = member.obj.as_ref() {
-                    if let (ast::Expr::Ident(base), ast::MemberProp::Ident(proto_prop)) =
-                        (proto.obj.as_ref(), &proto.prop)
-                    {
-                        let ctor = base.sym.as_ref();
-                        if proto_prop.sym.as_ref() == "prototype"
-                            && ctx.lookup_local(ctor).is_none()
-                        {
-                            // #2058: every built-in prototype inherits the
-                            // universal `Object.prototype` methods
-                            // (`isPrototypeOf`, `hasOwnProperty`,
-                            // `toString`, …), so `typeof
-                            // Object.prototype.isPrototypeOf` /
-                            // `typeof Number.prototype.hasOwnProperty` are
-                            // "function" in Node. Plus each ctor's own
-                            // prototype methods (and `Function.prototype`'s
-                            // `call`/`apply`/`bind`).
-                            let is_obj_proto = is_known_object_prototype_method(prop_name);
-                            let is_fn = match ctor {
-                                "Object" => is_obj_proto,
-                                "Function" => {
-                                    is_obj_proto || matches!(prop_name, "call" | "apply" | "bind")
-                                }
-                                "Array" => {
-                                    is_obj_proto || is_known_array_prototype_method(prop_name)
-                                }
-                                "String" => {
-                                    is_obj_proto || is_known_string_prototype_method(prop_name)
-                                }
-                                // Number/Boolean prototypes: the handful of
-                                // ctor-specific methods plus the inherited
-                                // Object.prototype methods are all functions.
-                                "Number" => {
-                                    is_obj_proto
-                                        || matches!(
-                                            prop_name,
-                                            "toFixed" | "toPrecision" | "toExponential"
-                                        )
-                                }
-                                "Boolean" => is_obj_proto,
-                                "TextEncoder" => {
-                                    is_obj_proto || matches!(prop_name, "encode" | "encodeInto")
-                                }
-                                "TextDecoder" => is_obj_proto || prop_name == "decode",
-                                _ => false,
-                            };
-                            if is_fn {
-                                return Ok(Expr::String("function".to_string()));
-                            }
-                        }
-                    }
-                }
-                // `[].<method>` — array-literal prototype borrow.
-                if matches!(member.obj.as_ref(), ast::Expr::Array(_))
-                    && is_known_array_prototype_method(prop_name)
-                {
-                    return Ok(Expr::String("function".to_string()));
-                }
-                // #2143: `typeof Promise.resolve.bind` /
-                // `typeof Math.min.call` / `typeof JSON.parse.apply`.
-                // Built-in function values don't inherit
-                // `Function.prototype` in Perry's representation, so the
-                // chained `.bind`/`.call`/`.apply` read falls through to
-                // a numeric fallback (typeof "number"). Node treats
-                // these as real functions — fold here when the inner
-                // member names a known namespace static so feature
-                // detection (Test262 `propertyHelper.js`, the Promise
-                // tests cited in #793) sees callable values.
-                if matches!(prop_name, "bind" | "call" | "apply") {
-                    if let ast::Expr::Member(inner) = member.obj.as_ref() {
-                        if let (ast::Expr::Ident(inner_obj), ast::MemberProp::Ident(inner_prop)) =
-                            (inner.obj.as_ref(), &inner.prop)
-                        {
-                            let inner_obj_name = inner_obj.sym.as_ref();
-                            let inner_prop_name = inner_prop.sym.as_ref();
-                            if ctx.lookup_local(inner_obj_name).is_none()
-                                && ctx.lookup_func(inner_obj_name).is_none()
-                                && is_known_namespace_static_function(
-                                    inner_obj_name,
-                                    inner_prop_name,
-                                )
-                            {
-                                if let Some(folded) = namespace_typeof_fold(
-                                    inner_obj_name,
-                                    inner_prop_name,
-                                    Some(prop_name),
-                                ) {
-                                    return Ok(folded);
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -626,6 +343,7 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             }
         }
     }
+    let uses_fetch = ctx.uses_fetch;
     let operand = Box::new(lower_expr(ctx, &unary.arg)?);
     match unary.op {
         ast::UnaryOp::Minus => {
@@ -672,6 +390,12 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             ) {
                 return Ok(Expr::String("symbol".to_string()));
             }
+            if is_fixed_builtin_function(ctx, &unary.arg, &operand) {
+                // The constant reads no global: `typeof fetch` alone links no
+                // HTTP client.
+                ctx.uses_fetch = uses_fetch;
+                return Ok(Expr::String("function".to_string()));
+            }
             Ok(Expr::TypeOf(operand))
         }
         ast::UnaryOp::Delete => {
@@ -709,44 +433,56 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
     }
 }
 
-/// `typeof NS.m` (or `typeof NS.m.<then>`) for a namespace static the runtime
-/// implements: `"function"`, unless the member may have been replaced. A
-/// program write leaves the read to the ordinary path (`None`); one dynamic
-/// code may perform is guarded by `Pristine(NS)` (#12643), reading the live
-/// value only when the namespace's shadow bit is set.
-fn namespace_typeof_fold(ns: &str, member: &str, then: Option<&str>) -> Option<Expr> {
-    if !crate::patched_builtins::is_builtin_namespace(ns) {
-        return Some(Expr::String("function".to_string()));
-    }
-    if crate::patched_builtins::namespace_member_patched(ns, member) {
-        return None;
-    }
-    if !crate::patched_builtins::namespace_call_guarded_by_scan() {
-        return Some(Expr::String("function".to_string()));
-    }
-    let mut live = Expr::PropertyGet {
-        byte_end: 0,
-        byte_offset: 0,
-        object: Box::new(Expr::PropertyGet {
-            byte_end: 0,
-            byte_offset: 0,
-            object: Box::new(Expr::GlobalThisExpr),
-            property: ns.to_string(),
-        }),
-        property: member.to_string(),
+/// Does `arg`, lowered to `operand`, read a builtin function that no store of
+/// the program can reach (`crate::patched_builtins`, `reach`)? Its `typeof`
+/// is a constant, so `typeof fetch` links no HTTP client. `operand` says that
+/// the name resolved to the global: a local, an import, a declared name or a
+/// `with` object lowers to another node.
+fn is_fixed_builtin_function(ctx: &LoweringContext, arg: &ast::Expr, operand: &Expr) -> bool {
+    use crate::patched_builtins::{
+        array_prototype_function_fixed, global_function_fixed, namespace_function_fixed, peel,
+        static_member_name,
     };
-    if let Some(then) = then {
-        live = Expr::PropertyGet {
-            byte_end: 0,
-            byte_offset: 0,
-            object: Box::new(live),
-            property: then.to_string(),
-        };
+    let global = |name: &str| {
+        // A native host's realm has its own globals.
+        #[cfg(feature = "native-frontend-host")]
+        if super::super::native_host::global_reference(ctx, name) {
+            return false;
+        }
+        !ctx.shadows_unqualified_global(name)
+            && ctx.lookup_native_module(name).is_none()
+            && ctx.resolve_class_inner_binding(name).is_none()
+            && !ctx.forward_class_names.contains(name)
+            && ctx.active_with_envs_for_ident(name).is_empty()
+    };
+    match (peel(arg), operand) {
+        (ast::Expr::Ident(id), operand) => {
+            let name = id.sym.as_ref();
+            let reads_global = match operand {
+                Expr::ExternFuncRef { name: read, .. } => read == name,
+                Expr::PropertyGet {
+                    object, property, ..
+                } => property == name && matches!(**object, Expr::GlobalGet(0)),
+                _ => false,
+            };
+            reads_global && global(name) && global_function_fixed(name)
+        }
+        (ast::Expr::Member(m), Expr::PropertyGet { property, .. })
+            if static_member_name(&m.prop).as_ref() == Some(property) =>
+        {
+            match peel(&m.obj) {
+                ast::Expr::Ident(ns) => {
+                    global(&ns.sym) && namespace_function_fixed(&ns.sym, property)
+                }
+                ast::Expr::Member(proto) => {
+                    matches!(peel(&proto.obj), ast::Expr::Ident(id) if id.sym == "Array")
+                        && static_member_name(&proto.prop).as_deref() == Some("prototype")
+                        && global("Array")
+                        && array_prototype_function_fixed(property)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
     }
-    Some(Expr::Conditional {
-        byte_offset: 0, /*HPOS*/
-        condition: Box::new(Expr::NamespacePatched(ns.to_string())),
-        then_expr: Box::new(Expr::TypeOf(Box::new(live))),
-        else_expr: Box::new(Expr::String("function".to_string())),
-    })
 }

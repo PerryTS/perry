@@ -131,6 +131,7 @@ fn lower_generators(module: &mut Module) {
     // Every synthetic body this lowering mints keeps its authored source
     // lineage (`native_function_provenance`), with or without private frames.
     let provenance = crate::native_function_provenance::Session::start();
+    crate::suspension_order::scan_module(module);
     // #3664: reset the per-thread async-generator accumulator for this module.
     ASYNC_GENERATOR_FUNC_IDS.with(|s| s.borrow_mut().clear());
     // Load the param-prologue lengths recorded by lowering so the transform can

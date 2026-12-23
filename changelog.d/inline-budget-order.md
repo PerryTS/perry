@@ -1,0 +1,1 @@
+The same program compiles to the same binary again: when the budget for inlined copies did not reach every call that is equally worth one, which of them got a copy depended on memory addresses. They are now taken in program order.

@@ -101,6 +101,8 @@ fn is_http_server_method(name: &str) -> bool {
             | "ref"
             | "unref"
             | "setTicketKeys"
+            | "setSecureContext"
+            | "addContext"
             | "@@__perry_wk_asyncDispose"
     )
 }

@@ -10,6 +10,7 @@
 //! re-exported only inside this module for sibling shards.
 mod certificate;
 mod cipher;
+mod cipher_modes;
 mod dh;
 mod dh_groups;
 mod dh_math;
@@ -39,8 +40,8 @@ mod x509;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
 use self::{
-    cipher::*, ec_sign::*, ecdh_curve::*, kdf::*, key_encoding::*, key_material::*, keys::*,
-    random::*, rsa_keygen::*, util::*, x509::*,
+    cipher::*, cipher_modes::*, ec_sign::*, ecdh_curve::*, kdf::*, key_encoding::*,
+    key_material::*, keys::*, random::*, rsa_keygen::*, util::*, x509::*,
 };
 
 // Public re-exports preserve the parent module surface for FFI entry points.

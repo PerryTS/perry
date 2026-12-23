@@ -1062,6 +1062,18 @@ impl Model {
                 let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let f = builtins::global_field(self, g, a);
                 self.edge(src, f);
+                // NS-OWN-ACC: a [[Set]] of the key finds the accessor the
+                // program defined under it on the global object
+                // (`Object.defineProperty(globalThis, "parseInt", { set })`)
+                // and calls its setter with the receiver as `this`
+                // (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
+                // now or once it is installed (`accessor_walk` files the
+                // visit). A definition is no [[Set]] (`own_define_site`).
+                if !self.own_define_site(site) && !self.ns_own_acc_sabotage {
+                    let origin = self.store_recv.unwrap_or(t);
+                    let region = self.store_region.unwrap_or(self.thrown);
+                    self.accessor_walk(origin, t, key, ChainAct::Store(src, region));
+                }
                 // A key the global-store escape rule keeps (owner 11-24;
                 // a run-time-read name is not one: its runtime call hangs
                 // on this field, `Gen::runtime_global_handlers`) hands the

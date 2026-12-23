@@ -209,3 +209,49 @@ fn a_layout_without_optional_keys_keeps_no_fixed_slots() {
         assert_eq!(js_object_get_field_by_name_f64(plain, key("dlane_c")), 3.0);
     }
 }
+
+/// The verifier's class test (`perry_wpfacts_is_class_object`) follows a
+/// literal family's object through a delete, a fill-last sibling and off the
+/// family, and refuses another class.
+#[test]
+fn the_fact_check_knows_a_literal_family_object_with_class_id_0() {
+    use crate::object::class_registry::declarations as classes;
+    const CLASS: u32 = 60_305;
+    /// Another class whose objects carry class id 0.
+    const OTHER: u32 = 60_307;
+    static OTHER_DECLARATION: classes::ClassDeclaration = classes::ClassDeclaration {
+        instance_layout: std::ptr::addr_of!(LITERAL_OPTIONAL),
+        ..classes::ClassDeclaration::native(&[])
+    };
+    use crate::wpfacts_check::perry_wpfacts_is_class_object;
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let is = |obj: *mut ObjectHeader, class: u32| {
+            let value = f64::from_bits(crate::JSValue::pointer(obj.cast()).bits());
+            perry_wpfacts_is_class_object(value, class as i32)
+        };
+        classes::js_register_class_declaration(OTHER, &OTHER_DECLARATION);
+        let deleted = literal(CLASS);
+        js_object_set_field_by_name(deleted, H_B.string as _, 2.0);
+        assert_eq!((*deleted).class_id, 0);
+        assert_eq!((is(deleted, CLASS), is(deleted, CLASS + 1)), (1, 0));
+        assert_eq!(js_object_delete_field(deleted, H_B.string as _), 1);
+        assert_eq!((is(deleted, CLASS), is(deleted, CLASS + 1)), (1, 0));
+        assert_eq!(is(deleted, OTHER), 0);
+
+        let sibling = literal(CLASS);
+        for (key, value) in [(&H_D, 4.0), (&H_B, 2.0), (&H_A, 1.0), (&H_C, 3.0)] {
+            js_object_set_field_by_name(sibling, key.string as _, value);
+        }
+        assert_eq!((is(sibling, CLASS), is(sibling, CLASS + 1)), (1, 0));
+        assert_eq!(is(sibling, OTHER), 0);
+
+        // An object that names no class: any literal-family class, no other.
+        let plain = crate::object::js_object_alloc(0, 1);
+        assert_eq!((is(plain, CLASS), is(plain, CLASS + 1)), (1, 0));
+        assert_eq!(is(plain, OTHER), 1);
+        assert_eq!(perry_wpfacts_is_class_object(1.0, CLASS as i32), 0);
+    }
+}

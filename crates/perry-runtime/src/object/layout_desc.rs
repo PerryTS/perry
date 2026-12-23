@@ -1890,9 +1890,10 @@ pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
         return false;
     };
     let desc = declaration.instance_layout;
-    if desc.is_null() {
-        return false;
-    }
+    !desc.is_null() && word_is_family_sibling(word, desc)
+}
+
+fn word_is_family_sibling(word: u32, desc: *const PerryLayoutDesc) -> bool {
     let Some(own) = registered_layout_id(unsafe { load_layout_id(desc) }) else {
         return false;
     };
@@ -1911,6 +1912,16 @@ pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
 pub(crate) fn word_is_on_class_family(word: u32, class_id: u32) -> bool {
     let word = layout_id_of_word(word);
     word_is_class_family_layout(word, class_id) || word_is_class_family_sibling(word, class_id)
+}
+
+/// Does `word` name no class family, by itself or as a fill-last sibling of a
+/// literal family? A definition over a present key takes a family object to an
+/// ordinary layout, which names neither its class nor its family. The walk
+/// over the image's literal families is for the fact check only.
+pub(crate) fn word_is_off_families(word: u32) -> bool {
+    let word = layout_id_of_word(word);
+    family_for_word(word).is_none()
+        && !literal_birth::families().any(|desc| word_is_family_sibling(word, desc))
 }
 
 /// Does class `class_id` own a literal family (its declaration's instance

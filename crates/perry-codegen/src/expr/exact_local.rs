@@ -285,11 +285,16 @@ fn witness(ctx: &mut FnCtx<'_>, id: u32, int: &str, own: &str) {
     let a = blk.bitcast_double_to_i64(&lane);
     let b = blk.bitcast_double_to_i64(own);
     let same = blk.icmp_eq(I64, &a, &b);
+    witness_that(ctx, id, &same, own);
+}
+
+/// Check mode: `same` holds, or the run ends naming local `id` and `own`.
+pub(super) fn witness_that(ctx: &mut FnCtx<'_>, id: u32, same: &str, own: &str) {
     crate::verify_facts::tick(ctx);
     let miss = ctx.new_cold_block("u32.local.verify_miss");
     let next = ctx.new_block("u32.local.verified");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
-    ctx.block().cond_br(&same, &next_l, &miss_l);
+    ctx.block().cond_br(same, &next_l, &miss_l);
     ctx.current_block = miss;
     crate::verify_facts::lane_local_checked(id);
     let site = crate::verify_facts::site_arg(

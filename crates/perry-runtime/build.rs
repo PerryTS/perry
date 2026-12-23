@@ -698,6 +698,62 @@ fn write_constructor_statics(realm: &perry_runtime_manifest::realm_json::Value, 
     std::fs::write(out.join("constructor_statics.rs"), text).expect("emit constructor statics");
 }
 
+/// DEC 250: the prototypes whose realm row declares `lock`, by constructor
+/// name, with their members whose rows declare `member = replaceable`
+/// (`phase_rows::prototype_lock`, read at compile time beside each installer).
+fn write_prototype_locks(realm: &perry_runtime_manifest::realm_json::Value, out: &Path) {
+    use perry_runtime_manifest::realm_json::Value;
+    let declarations = realm
+        .get("declarations")
+        .and_then(Value::array)
+        .expect("realm declarations");
+    let replaceable: std::collections::BTreeSet<&str> = declarations
+        .iter()
+        .filter(|d| matches!(d.get("replaceable"), Some(Value::Bool(true))))
+        .filter_map(|d| d.get("name").and_then(Value::string))
+        .collect();
+    let mut text =
+        String::from("pub(crate) const PROTOTYPE_LOCKS: &[(&str, PrototypeLock)] = &[\n");
+    for declaration in declarations {
+        let Some(lock) = declaration.get("lock").and_then(Value::string) else {
+            continue;
+        };
+        let reads = match lock {
+            "chain" => "Chain",
+            "own" => "Own",
+            "name" => "Name",
+            _ => panic!("unknown prototype lock {lock}"),
+        };
+        let name = declaration
+            .get("name")
+            .and_then(Value::string)
+            .expect("a declaration's name");
+        let ctor = name
+            .strip_suffix(".prototype")
+            .expect("`lock` declares a constructor's prototype");
+        let members: Vec<&str> = declaration
+            .get("properties")
+            .and_then(Value::array)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|p| {
+                p.get("get")
+                    .and_then(Value::string)
+                    .or_else(|| p.get("value")?.get("value")?.string())
+                    .is_some_and(|member| replaceable.contains(member))
+            })
+            .filter_map(|p| p.get("key").and_then(Value::string))
+            .collect();
+        writeln!(
+            text,
+            "    ({ctor:?}, PrototypeLock {{ reads: InstanceReads::{reads}, replaceable: &{members:?} }}),"
+        )
+        .unwrap();
+    }
+    text.push_str("];\n");
+    std::fs::write(out.join("prototype_locks.rs"), text).expect("emit prototype locks");
+}
+
 fn main() {
     static_exports_build::emit(Path::new(&std::env::var("OUT_DIR").unwrap()));
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -708,6 +764,7 @@ fn main() {
     write_family_bits(&out);
     write_worker_shape(&out);
     write_constructor_statics(&realm, &out);
+    write_prototype_locks(&realm, &out);
 
     println!("cargo:rerun-if-env-changed=PERRY_CHECK_CONTRACTS");
     println!("cargo:rustc-check-cfg=cfg(wasm_discard)");

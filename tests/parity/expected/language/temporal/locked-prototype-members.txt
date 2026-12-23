@@ -1,0 +1,30 @@
+Temporal.PlainDate.prototype.add =: TypeError: Cannot replace built-in member Temporal.PlainDate.prototype.add: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.PlainDate.prototype.add define: TypeError: Cannot redefine built-in member Temporal.PlainDate.prototype.add: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Temporal.PlainDate.prototype.add: TypeError: Cannot delete built-in member Temporal.PlainDate.prototype.add: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.PlainDate.prototype.add still built-in: true
+2020-01-02
+Temporal.PlainDate.prototype call: ok
+added Temporal.PlainDate.prototype
+Temporal.Duration.prototype.negated =: TypeError: Cannot replace built-in member Temporal.Duration.prototype.negated: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.Duration.prototype.negated define: TypeError: Cannot redefine built-in member Temporal.Duration.prototype.negated: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Temporal.Duration.prototype.negated: TypeError: Cannot delete built-in member Temporal.Duration.prototype.negated: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.Duration.prototype.negated still built-in: true
+-P1Y
+Temporal.Duration.prototype call: ok
+added Temporal.Duration.prototype
+Temporal.ZonedDateTime.prototype.toString =: TypeError: Cannot replace built-in member Temporal.ZonedDateTime.prototype.toString: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.ZonedDateTime.prototype.toString define: TypeError: Cannot redefine built-in member Temporal.ZonedDateTime.prototype.toString: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Temporal.ZonedDateTime.prototype.toString: TypeError: Cannot delete built-in member Temporal.ZonedDateTime.prototype.toString: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.ZonedDateTime.prototype.toString still built-in: true
+1970-01-01T00:00:00+00:00[UTC]
+Temporal.ZonedDateTime.prototype call: ok
+added Temporal.ZonedDateTime.prototype
+Temporal.Instant.prototype.equals =: TypeError: Cannot replace built-in member Temporal.Instant.prototype.equals: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.Instant.prototype.equals define: TypeError: Cannot redefine built-in member Temporal.Instant.prototype.equals: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Temporal.Instant.prototype.equals: TypeError: Cannot delete built-in member Temporal.Instant.prototype.equals: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Temporal.Instant.prototype.equals still built-in: true
+true
+Temporal.Instant.prototype call: ok
+added Temporal.Instant.prototype
+polyfill Temporal.PlainTime.prototype.round (test passes): ok
+polyfill Temporal.PlainTime.prototype.toString (test fails): TypeError: Cannot replace built-in member Temporal.PlainTime.prototype.toString: built-in objects are read-only in a compiled program (adding a new member is allowed)

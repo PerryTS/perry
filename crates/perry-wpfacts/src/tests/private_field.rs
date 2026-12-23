@@ -173,3 +173,40 @@ fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
         false => crate::compute(&list, &cfg),
     }
 }
+
+/// A computed key takes a slot at its declaration: the fields before it keep
+/// theirs, every field after it has none, in its own class and in a subclass
+/// another module declares.
+#[test]
+fn a_field_after_a_computed_key_has_no_slot() {
+    let base = r#"
+export class P { a: number = 1; [Symbol.toStringTag]: string = "P"; b: number = 2;
+  sum(): number { return this.a + this.b; } }
+"#;
+    let main = r#"
+import { P } from './a';
+class C extends P { c: number = 3; own(): number { return this.c; } }
+class N { a: number = 1; b: number = 2; sum(): number { return this.a + this.b; } }
+const p = new P(), c = new C(), n = new N();
+console.log(p.sum(), c.sum(), c.own(), n.sum());
+"#;
+    for per_unit in [false, true] {
+        let pf = modules(&[("a", base), ("m", main)], per_unit);
+        let slot = |class: &str, key: &str| {
+            let t = pf
+                .templates
+                .iter()
+                .find(|t| t.display.ends_with(&format!(":{class}")))
+                .expect(class);
+            t.fields.iter().find(|f| f.key == key).expect(key).slot
+        };
+        let dump = pf.dump_text();
+        assert_eq!(slot("P", "b"), None, "{dump}");
+        assert_eq!(slot("C", "b"), None, "{dump}");
+        assert_eq!(slot("C", "c"), None, "{dump}");
+        assert_eq!(slot("N", "b"), Some(1), "{dump}");
+        if !per_unit {
+            assert_eq!(slot("P", "a"), Some(0), "{dump}");
+        }
+    }
+}

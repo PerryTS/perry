@@ -37,6 +37,18 @@ fn a_transferred_array_buffer_is_written_as_its_id_and_read_as_the_given_buffer(
 }
 
 #[test]
+fn release_hands_the_bytes_over_and_keeps_the_references() {
+    let _gc = GcSuppressGuard::new();
+    let object = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    let ser = v8_class_serializer_new();
+    v8_class_serializer_write_value(ser, object);
+    assert_eq!(v8_class_serializer_release(ser), [b'o', b'{', 0]);
+    assert!(v8_class_serializer_release(ser).is_empty());
+    v8_class_serializer_write_value(ser, object);
+    assert_eq!(v8_class_serializer_release(ser), [b'^', 0]);
+}
+
+#[test]
 fn reads_past_the_end_report_failure() {
     let de = v8_class_deserializer_new(Vec::new());
     assert_eq!(v8_class_deserializer_read_uint32(de), None);
@@ -52,7 +64,7 @@ fn reads_past_the_end_report_failure() {
 #[test]
 fn a_deserializer_drops_its_values_once_it_read_everything() {
     let _gc = GcSuppressGuard::new();
-    let held = |id: usize| DESERIALIZERS.with(|d| d.borrow()[id].id_table.len());
+    let held = |id: usize| DESERIALIZERS.with(|d| d.borrow().get(id).unwrap().id_table.len());
     let de = v8_class_deserializer_new(vec![TAG_BEGIN_JS_OBJECT, TAG_END_JS_OBJECT, 0, b'^', 0]);
     assert!(v8_class_deserializer_read_value(de).is_some());
     assert_eq!(held(de), 1);

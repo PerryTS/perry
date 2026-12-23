@@ -249,30 +249,19 @@ pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> b
     if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
         return false;
     }
-    process_emitter(m, name, call, true)
-}
-
-/// `process.emit(e, ..args)` as the HIR names it, receiver-less (codegen
-/// lowers it to perry-runtime `js_process_emit`; the realm declares no
-/// `process.emit` property and the runtime's process object owns none): the
-/// contract's `emit` on the process object (`emit_process_event`).
-/// `event_may_be_error`: false when the event name is a string literal other
-/// than `"error"` (`emit_process_event` throws only for an `error` event
-/// with no listener: `throw_unhandled_error_event`).
-pub(crate) fn process_emit(m: &mut Model, call: CallId, event_may_be_error: bool) {
-    let handled = process_emitter(m, "emit", call, event_may_be_error);
-    debug_assert!(handled);
+    process_emitter(m, name, call)
 }
 
 /// The EventEmitter contract on the process object: the event name of a
 /// method that takes one is ToString'd (os_process_emitter.rs
 /// `coerce_event_name`), the listeners run with `this` undefined.
-fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: bool) -> bool {
+fn process_emitter(m: &mut Model, name: &str, call: CallId) -> bool {
     if !matches!(name, "setMaxListeners" | "getMaxListeners" | "eventNames") {
         if let Some(&e) = m.calls[call as usize].arg(0) {
             string_methods::to_prim(m, e, "process event name");
         }
     }
+    let event_may_be_error = native_protocol::emit_event_may_be_error(m, call);
     let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
     // Its listeners are the runtime's registry (`PROCESS_EMITTER`), no `_events`.
     native_protocol::event_emitter_method(

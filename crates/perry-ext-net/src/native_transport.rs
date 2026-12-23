@@ -297,7 +297,7 @@ pub fn listen_tcp(
     backlog: u32,
     reuse_port: bool,
     no_delay: bool,
-    tls_config: Option<std::sync::Arc<rustls::ServerConfig>>,
+    tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
     crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
 }
@@ -681,9 +681,9 @@ pub fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
 }
 pub fn install_server_tls(
     owner: f64,
-    config: std::sync::Arc<rustls::ServerConfig>,
+    tls: &std::sync::Arc<crate::ServerTls>,
 ) -> Result<(), String> {
-    crate::payload_tls::install_server(owner, config)
+    crate::payload_tls::install_server(owner, tls)
 }
 
 /// Owned certificate facts for a prebuilt client configuration. Callback
@@ -734,6 +734,12 @@ pub(crate) fn set_identity_host(state: f64, host: &str) {
     let state = scope.root_nanbox(state);
     let host = scope.root_nanbox(crate::payload_events::string(host));
     p::record_set(state.get(), "identityHost", host.get());
+}
+/// Whether the TLS socket with this `state` never got to talk: the handshake
+/// failed, or completed with a peer this side refuses.
+pub fn handshake_failed(state: f64) -> bool {
+    let is_set = |key| p::record_get(state, key).to_bits() == JsValue::TRUE.bits();
+    !is_set("tlsConnected") || is_set("identityRefused")
 }
 /// Whether the socket's bytes go through TLS, or will once it connects.
 pub fn tls_installed(owner: f64) -> bool {

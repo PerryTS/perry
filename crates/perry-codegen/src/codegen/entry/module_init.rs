@@ -771,13 +771,6 @@ pub(super) fn compile_module_init(
         late_exposed_buffer_locals: init_native_facts.late_exposed_buffer_locals(),
         buffer_alias_scopes,
     };
-    // Register every module-level global's ADDRESS as a GC root —
-    // same reason as the entry-module branch above (issue #36). For
-    // non-entry modules the registration runs inside their __init
-    // function, which the entry main calls in topological order
-    // right after js_gc_init, so by the time any user code executes
-    // every module's globals are already GC-rooted.
-    register_module_globals_as_gc_roots(&mut ctx, module_globals);
     // Issue #894: split into early/late around top-level lowering so a
     // computed-Symbol-key static field whose key/init reference
     // top-level module lets (e.g. effect's `make()` factory:
@@ -967,8 +960,8 @@ pub(super) fn compile_module_init(
 /// shared by the guarded evaluate record and the browser V2 eval entry.
 fn emit_module_eval_prologue(blk: &mut crate::block::LlBlock, module_prefix: &str) {
     // Cyclic dependencies may call our hoisted functions before
-    // our body. Prepare literal infrastructure without evaluating
-    // declared classes or any user statement ahead of dependencies.
+    // our body. Prepare the module's literals, class records and roots
+    // without evaluating any user statement ahead of dependencies.
     let prepare_addr = format!(
         "ptrtoint (ptr @__perry_prepare_literals_{} to i64)",
         module_prefix

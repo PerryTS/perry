@@ -550,7 +550,7 @@ fn object_property_get_expr(
                 byte_end: 0,
                 byte_offset: key.span().lo.0,
                 object: Box::new(source),
-                property: n.value.to_string(),
+                property: crate::js_number_to_string(n.value),
             },
         )),
         ast::PropName::Computed(computed) => {

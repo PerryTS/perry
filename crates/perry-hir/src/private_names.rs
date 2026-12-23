@@ -73,20 +73,21 @@ pub fn construction_entries<'f>(
         .filter(|f| f.key_expr.is_none())
 }
 
-/// Does a private field's entry come before `target`'s in the construction
-/// order of `chain_fields` (`construction_entries`)? Then `target`'s slot is
-/// past a claimed private entry: a layout that lists only the chain's public
-/// keys (codegen's packed class keys, its birth rep and birth ShapeId) has no
-/// slot for it that an instance is on.
-pub fn private_entry_precedes<'f>(
+/// Does a private field's entry, or the entry of a field with a computed key,
+/// come before `target`'s in the construction order of `chain_fields`
+/// (`construction_entries`)? Then `target`'s slot is past an entry that a
+/// layout of the chain's named public keys (codegen's packed class keys, its
+/// birth rep and birth ShapeId, the facts' birth slots) does not list, so no
+/// such layout has a slot for it that an instance is on.
+pub fn unlisted_entry_precedes<'f>(
     chain_fields: impl IntoIterator<Item = &'f [ClassField]>,
     target: &ClassField,
 ) -> bool {
-    for f in construction_entries(chain_fields) {
+    for f in chain_fields.into_iter().flatten() {
         if std::ptr::eq(f, target) {
             return false;
         }
-        if f.is_private {
+        if f.is_private || f.key_expr.is_some() {
             return true;
         }
     }

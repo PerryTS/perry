@@ -39,7 +39,9 @@ pub enum ArrayLikeSource {
 pub enum WithSetFallback {
     Local(LocalId),
     ThrowReferenceError,
-    ThrowConstAssignment,
+    /// The binding is a `const`: a ReferenceError in its dead zone, the
+    /// TypeError after it.
+    ThrowConstAssignment(LocalId),
     Ignore,
     SloppyImplicit(LocalId),
 }

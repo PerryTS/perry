@@ -172,6 +172,77 @@ fn an_optional_call_reads_the_method_once() {
     assert!(f.find(LOOKUP).unwrap() < named, "lookup first:\n{f}");
 }
 
+/// `callee == null ? undefined : call`, the optional-chain lowering of
+/// `callee?.(args)`.
+fn optional(callee: Expr, call: Expr) -> Module {
+    module_with(Expr::Conditional {
+        byte_offset: 0,
+        condition: Box::new(Expr::Compare {
+            byte_offset: 0,
+            op: CompareOp::LooseEq,
+            left: Box::new(callee),
+            right: Box::new(Expr::Null),
+        }),
+        then_expr: Box::new(Expr::Undefined),
+        else_expr: Box::new(call),
+    })
+}
+
+/// A computed key and a spread list have no method site: the value the guard
+/// read is the one called, so no second read follows the arguments.
+#[test]
+fn an_optional_keyed_or_spread_call_calls_the_value_its_guard_read() {
+    let keyed = || Expr::IndexGet {
+        object: Box::new(Expr::LocalGet(RECV)),
+        index: Box::new(Expr::LocalGet(G)),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: 0,
+    };
+    let named = || Expr::PropertyGet {
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(RECV)),
+        property: "m".to_string(),
+        byte_offset: 0,
+    };
+    let call = Expr::Call {
+        byte_end: 0,
+        callee: Box::new(keyed()),
+        args: vec![effectful_arg()],
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    };
+    let spread = |callee| Expr::CallSpread {
+        byte_end: 0,
+        callee: Box::new(callee),
+        args: vec![CallArg::Spread(Expr::LocalGet(G))],
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    };
+    for (module, entry) in [
+        (optional(keyed(), call), "js_method_call_value("),
+        (
+            optional(keyed(), spread(keyed())),
+            "js_method_call_value_apply(",
+        ),
+        (
+            optional(named(), spread(named())),
+            "js_method_call_value_apply(",
+        ),
+    ] {
+        let ir = ir_for(module);
+        let f = f_body(&ir);
+        let short = f.find("optread.short").expect("the guard tests the read");
+        let value_call = f.find(entry).unwrap_or_else(|| panic!("{entry}:\n{f}"));
+        assert!(short < value_call, "{f}");
+        for second in ["js_method_prepare(", "js_native_call_method", LOOKUP] {
+            assert!(!f.contains(second), "a second read ({second}):\n{f}");
+        }
+    }
+}
+
 /// `function f(o, xs: number[]) { return o.m(...spread); }`.
 fn spread_module(spread: Expr) -> Module {
     let mut m = module_with(Expr::CallSpread {
