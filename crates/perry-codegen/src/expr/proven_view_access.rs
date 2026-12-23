@@ -166,6 +166,7 @@ fn proven_view_for(
             ctx.clamp_u8_functions,
             ctx.integer_returning_functions,
             ctx.i32_identity_functions,
+            ctx.unsigned_i32_locals,
         ) {
             return None;
         }
