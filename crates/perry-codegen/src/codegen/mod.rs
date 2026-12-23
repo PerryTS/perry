@@ -149,6 +149,7 @@ mod method;
 mod method_registry;
 mod method_trampolines;
 mod module_globals_emit;
+pub(crate) use module_globals_emit::module_global_runtime_type;
 pub(crate) mod namespace_value_getters;
 mod native_browser_entry;
 mod native_class_image;
