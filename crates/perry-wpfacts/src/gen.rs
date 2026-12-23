@@ -428,9 +428,10 @@ pub struct Gen<'a> {
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
-    /// R-NEW-CLASS: `(module, byte offset, callee node)` of each `new f(..)`
-    /// whose callee is a value (`Expr::NewDynamic`;
-    /// `bindings::ModuleBindings::new_classes`).
+    /// `(module, byte offset, callee node)` of each `new f(..)` whose callee
+    /// is a value (`bindings::ModuleBindings::constructed`). R-NEW-CLASS
+    /// (`new_classes`) takes the `Expr::NewDynamic` sites, whose offset is
+    /// not 0.
     pub(crate) new_callees_at: Vec<(u32, u32, NodeId)>,
     /// Rule R-OWNER-CV (`gen/owner_cv.rs`), per module, computed on first use.
     pub(crate) owner_facts: FxHashMap<u32, owner_cv::OwnerFacts>,

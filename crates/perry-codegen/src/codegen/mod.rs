@@ -1658,6 +1658,8 @@ fn lower_module(
 
     crate::layout_desc::function_families::collect(
         hir,
+        &cross_module.wpfacts.constructed,
+        &func_names,
         &module_prefix,
         &module_globals,
         &closures,
