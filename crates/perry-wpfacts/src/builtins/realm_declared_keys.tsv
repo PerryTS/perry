@@ -10229,6 +10229,7 @@ native	process	constructor	Object
 native	process	cpuUsage	process.cpuUsage
 native	process	cwd	process.cwd
 native	process	dlopen	process.dlopen
+native	process	emit	process.emit
 native	process	emitWarning	node:process.emitWarning
 native	process	eventNames	process.eventNames
 native	process	execve	process.execve
@@ -13420,6 +13421,7 @@ ns	process	debugPort
 ns	process	disconnect
 ns	process	dlopen
 ns	process	domain
+ns	process	emit
 ns	process	emitWarning
 ns	process	env
 ns	process	eventNames

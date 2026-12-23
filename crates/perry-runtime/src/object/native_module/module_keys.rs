@@ -516,6 +516,7 @@ const PROCESS_DEFAULT_KEYS: &[&[u8]] = &[
     b"disconnect",
     b"dlopen",
     b"domain",
+    b"emit",
     b"env",
     b"eventNames",
     b"execve",

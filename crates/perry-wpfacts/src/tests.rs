@@ -2032,6 +2032,7 @@ mod delsym_walk;
 mod diag_channel_model;
 mod dyn_src;
 mod elems1;
+mod emitter_value;
 mod env1;
 mod et1;
 mod ev1;
