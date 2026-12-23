@@ -93,6 +93,7 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
         req.agent_bits,
         req.pool_agent_bits,
         req.connect_options_bits,
+        req.queued_options_bits,
         req.program_error_bits,
     ]);
     out.extend(

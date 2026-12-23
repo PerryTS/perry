@@ -467,6 +467,9 @@ pub struct ClientRequestHandle {
     /// `Socket#connect`. When the program connects, the options its Agent's
     /// `createSocket` gets.
     connect_options_bits: u64,
+    /// What an Agent's `createSocket` gets if the program replaced a method
+    /// while the request waited in the queue (NaN-boxed; 0 = never queued).
+    queued_options_bits: u64,
     /// Client-side TLS options (#4906): `rejectUnauthorized` / `ca` /
     /// `checkServerIdentity`. Default = no customization (pooled client).
     tls: tls_client::TlsOptions,
@@ -703,6 +706,7 @@ fn make_request_handle(
         abort_signal_bits: 0,
         abort_listener_bits: 0,
         connect_options_bits: 0,
+        queued_options_bits: 0,
         tls: tls_client::TlsOptions::default(),
         program_error_bits: 0,
         incoming_handle: 0,
@@ -991,6 +995,7 @@ unsafe fn open_request(
         attach_tls_options(handle, options.get()); // #4906
         if connection == agent::Connection::Native {
             note_connect_options(handle, options.get());
+            agent::connect::note_queued(handle, agent.get(), options.get(), from_url);
         } else {
             agent::connect::begin(handle, agent.get(), options.get(), from_url);
         }

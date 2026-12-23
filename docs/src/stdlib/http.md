@@ -111,7 +111,8 @@ A program can open the connections itself, as in Node:
   `removeSocket`, `keepSocketAlive`, `reuseSocket`, `getName` and `destroy`. A
   request calls the method its Agent answers with, however the program put it
   there: a subclass, an assignment, `Object.assign`, `Object.setPrototypeOf` or a
-  patched prototype. One that is not a function throws a `TypeError`.
+  patched prototype. One that is not a function throws a `TypeError`. A request
+  that waits for `maxSockets` calls the methods as they are when its turn comes.
   `createConnection` returns the socket or passes it to its callback.
 - `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
   what the program did to that class applies there too.

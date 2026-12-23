@@ -144,6 +144,12 @@ fn set_connection(request: Handle, connection: Connection) {
 /// agent can be asked for a connection, as Node's `ClientRequest` does;
 /// `undefined`, `null` and `false` name no agent.
 pub(crate) unsafe fn connects(agent: f64) -> bool {
+    unsafe { hooked(agent, true) }
+}
+
+/// [`connects`], where `adding` is whether `addRequest` is still to be called:
+/// a request that waited in the queue is past it.
+unsafe fn hooked(agent: f64, adding: bool) -> bool {
     let value = JsValue::from_bits(agent.to_bits());
     if value.is_undefined() || value.is_null() || agent.to_bits() == JsValue::FALSE.bits() {
         return false;
@@ -167,15 +173,20 @@ pub(crate) unsafe fn connects(agent: f64) -> bool {
             runtime_get(agent.get(), name.as_bytes())
         }
     };
-    let add_request = method("addRequest");
-    if !is_function(add_request) {
-        perry_ffi::throw_with_code(
-            "The \"options.agent\" property must be one of Agent-like Object, undefined, or false.",
-            "ERR_INVALID_ARG_TYPE",
-            ErrorKind::TypeError,
-        );
+    if adding {
+        let add_request = method("addRequest");
+        if !is_function(add_request) {
+            perry_ffi::throw_with_code(
+                "The \"options.agent\" property must be one of Agent-like Object, undefined, or false.",
+                "ERR_INVALID_ARG_TYPE",
+                ErrorKind::TypeError,
+            );
+        }
+        if !is_built_in(add_request) {
+            return true;
+        }
     }
-    !is_built_in(add_request) || HOOKS.iter().any(|name| !is_built_in(method(name)))
+    HOOKS.iter().any(|name| !is_built_in(method(name)))
 }
 
 /// What an Agent handle inherits as `name`, from whatever prototype it has now.
@@ -316,6 +327,43 @@ pub(crate) unsafe fn begin(request: Handle, agent: f64, options: f64, from_url: 
             abandon(request);
             throw_program_value(error.get());
         }
+    }
+}
+
+/// Keep what a request in the queue would connect with, for [`hand_over`].
+pub(crate) unsafe fn note_queued(request: Handle, agent: f64, options: f64, from_url: bool) {
+    if !get_handle::<ClientRequestHandle>(request).is_some_and(|req| req.agent_queued) {
+        return;
+    }
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    let _request = scope.root_nanbox(request_value(request));
+    let options = unsafe { request_options(request, agent.get(), options, from_url) };
+    let options = unsafe { merged(agent.get(), request, options) };
+    if let Some(req) = get_handle_mut::<ClientRequestHandle>(request) {
+        req.queued_options_bits = options.to_bits();
+    }
+}
+
+/// `request` leaves the queue without a socket. The Agent's methods open its
+/// connection as they are now, so one replaced while it waited is the one that
+/// decides.
+pub(super) fn hand_over(request: Handle) {
+    let Some(agent) = get_handle::<ClientRequestHandle>(request)
+        .filter(|req| req.connection == Connection::Native && !req.completed)
+        .map(|req| f64::from_bits(req.agent_bits))
+    else {
+        return;
+    };
+    // A getter that throws does so again in `create`, which fails the request.
+    let check = unsafe { call_catching(|| bool_f64(hooked(agent, false))) };
+    if check.thrown.is_none() && !truthy(check.value) {
+        return;
+    }
+    if let Some(req) = get_handle_mut::<ClientRequestHandle>(request) {
+        req.connection = Connection::Waiting;
+        req.pool_agent_bits = req.agent_bits;
+        req.connect_options_bits = req.queued_options_bits;
     }
 }
 

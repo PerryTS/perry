@@ -795,6 +795,11 @@ pub(crate) fn release_request(
     };
     if let Some(request) = next {
         let reused = keep_alive;
+        let _request =
+            scope.root_nanbox(f64::from_bits(crate::client_payloads::handle_word(request)));
+        if !reused {
+            connect::hand_over(request);
+        }
         let next_socket = scope.root_addr(if reused {
             socket.get()
         } else if dials(request) {
