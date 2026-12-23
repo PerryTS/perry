@@ -20,7 +20,7 @@ thread_local! {
 }
 
 /// Every thread reads the process's directory again at its next [`cwd`].
-pub(crate) fn process_dir_changed() {
+pub fn process_dir_changed() {
     PROCESS_DIR_CHANGES.fetch_add(1, Ordering::Release);
 }
 
