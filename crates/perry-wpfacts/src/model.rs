@@ -2981,6 +2981,10 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noabsent`): a builtin's Get
+    /// of an index yields the elements only (`index_get`), a wrong claim the
+    /// callback's input witness must catch.
+    pub no_absent_sabotage: bool,
     /// Verify that every named delete on an intrinsic records absence.
     pub verify_named_delete: bool,
     /// Negative control: omit the named absence effect.
@@ -3024,6 +3028,9 @@ pub struct Model {
     pub require_spec_done: crate::pts::FxHashSet<(CallId, Option<Atom>)>,
     /// `builtins::arr_iterated`: what iterating Array `t` yields.
     pub arr_iterated: FxHashMap<Tok, NodeId>,
+    /// `Model::index_get`: what a builtin's Get of an index below its entry
+    /// length reads from `t`, one node per token.
+    pub index_gets: FxHashMap<Tok, NodeId>,
     /// `builtins::species_from`: the `constructor` ArraySpeciesCreate
     /// reads off receiver `t`.
     pub species_ctor: FxHashMap<Tok, NodeId>,

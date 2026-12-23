@@ -414,6 +414,8 @@ def main():
         # A read the facts call absent is the constant `undefined`: check mode
         # asks the receiver and its chain for the key.
         ("absent-key-negative", "absentkey", "absent key"),
+        # An absent index a builtin reads by Get alone reaches the callback.
+        ("absent-index-negative", "noabsent", "number input"),
         # Activation reach, members on a built-in prototype (class H): the
         # arm turns the rule off, and the body the program enters through
         # the member reports "inactive body".
