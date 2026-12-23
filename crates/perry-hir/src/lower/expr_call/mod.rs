@@ -168,6 +168,7 @@ mod nested_namespace;
 mod object_static;
 mod os;
 mod patched_builtin_call;
+pub(in crate::lower) use patched_builtin_call::report_written_builtin;
 mod patched_proto_call;
 mod post_args_dispatch;
 mod prescans;

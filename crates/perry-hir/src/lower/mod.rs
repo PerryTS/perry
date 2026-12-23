@@ -66,6 +66,8 @@ pub fn native_frontend_host_constructor_name(name: &str) -> bool {
     }
 }
 
+pub(crate) use expr_new::written_global::constructs_written_global;
+
 /// `new <callee>` constructs with the host realm's constructor
 /// ([`native_host::host_constructs`]); never without a native host.
 pub(crate) fn native_host_constructs(ctx: &LoweringContext, callee: &swc_ecma_ast::Expr) -> bool {

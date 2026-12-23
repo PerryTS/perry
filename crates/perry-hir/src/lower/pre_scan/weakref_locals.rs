@@ -22,7 +22,9 @@ pub(crate) fn pre_scan_weakref_locals(ast_module: &ast::Module, ctx: &mut Loweri
             // `new <name>()` constructs the USER binding — don't track the
             // result as a weak/proxy intrinsic instance. Name-keyed and
             // scope-blind, matching this scan's own granularity.
-            if shadowed.contains(name) {
+            // So does a constructor the program replaces on the global object.
+            if shadowed.contains(name) || crate::patched_builtins::global_constructor_written(name)
+            {
                 return None;
             }
             match name {

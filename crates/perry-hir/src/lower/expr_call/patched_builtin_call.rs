@@ -403,7 +403,7 @@ pub(super) fn try_written_static_call(
                 if !global_binding_written(&method) {
                     return Ok(None);
                 }
-                report(&format!("globalThis.{method}"), None, &method);
+                report_written_builtin(&format!("globalThis.{method}"), None, &method);
                 let args = lower_args(ctx)?;
                 return Ok(Some(dynamic_member_call(
                     call,
@@ -437,7 +437,7 @@ pub(super) fn try_written_static_call(
             let Some(object) = global_binding_read(object, bare) else {
                 return Ok(None);
             };
-            report(&format!("{holder}.{method}"), Some(&holder), &method);
+            report_written_builtin(&format!("{holder}.{method}"), Some(&holder), &method);
             let args = lower_args(ctx)?;
             Ok(Some(dynamic_member_call(
                 call, member, object, method, args,
@@ -455,7 +455,7 @@ pub(super) fn try_written_static_call(
             let Some(value) = global_binding_read(super::lower_expr(ctx, callee)?, true) else {
                 return Ok(None);
             };
-            report(name, None, name);
+            report_written_builtin(name, None, name);
             let args = lower_args(ctx)?;
             // `(0, n)(..)`: the binding's value, called with `this`
             // undefined like any unqualified call.
@@ -496,7 +496,7 @@ fn global_binding_read(lowered: Expr, bare: bool) -> Option<Expr> {
 
 /// `PERRY_STATIC_WRITE_REPORT=1`: one line per call STATICWRITE1 sends
 /// through the written value.
-fn report(what: &str, holder: Option<&str>, member: &str) {
+pub(in crate::lower) fn report_written_builtin(what: &str, holder: Option<&str>, member: &str) {
     if std::env::var_os("PERRY_STATIC_WRITE_REPORT").is_some() {
         let why = crate::patched_builtins::static_write_reason(holder, member);
         eprintln!("static-write-call {what} {why}");
