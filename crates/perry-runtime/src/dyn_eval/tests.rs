@@ -1368,3 +1368,21 @@ fn class_declaration_statement_remains_unsupported() {
 
 #[path = "block_scope_tests.rs"]
 mod block_scope_tests;
+
+/// A source of up to five ASCII bytes is an inline string, and direct eval
+/// runs it like any other.
+#[test]
+fn direct_eval_runs_an_inline_source() {
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let source = f64::from_bits(
+        crate::value::JSValue::try_short_string(b"1+1")
+            .unwrap()
+            .bits(),
+    );
+    let own = f64::from_bits(
+        crate::value::JSValue::pointer(crate::object::js_object_alloc(0, 0).cast()).bits(),
+    );
+    let run = |v| js_eval_in_scope(v, own, undefined, undefined, undefined, undefined);
+    assert_eq!(run(source), 2.0);
+    assert_eq!(run(num(5.0)), 5.0);
+}
