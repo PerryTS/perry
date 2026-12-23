@@ -563,7 +563,13 @@ pub(crate) fn lower_native_method_call(
     // crypto), so an actual `NativeMethodCall` for this exact class is
     // unambiguously a call.  Route it through the non-property dispatcher just
     // like the Console instance arm above.
-    if module == "crypto" && class_name == Some("X509Certificate") {
+    //
+    // The same holds for a better-sqlite3 method without a table row:
+    // `stmt.pluck()` must not read as the method without running it.
+    if module == "crypto" && class_name == Some("X509Certificate")
+        || module == "better-sqlite3"
+            && native_module_lookup(module, true, method, class_name).is_none()
+    {
         if let Some(recv) = object {
             // #11789 sweep: the receiver is held across every argument, each
             // of which is held across the ones after it.

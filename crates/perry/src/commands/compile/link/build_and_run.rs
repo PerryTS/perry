@@ -532,9 +532,9 @@ pub(crate) fn build_and_run_link(
                 )
             {
                 if is_cross_macos {
-                    cmd.args(["-u", "_js_sqlite_stmt_safe_integers"]);
+                    cmd.args(["-u", "_js_better_sqlite3_open"]);
                 } else {
-                    cmd.arg("-Wl,-u,_js_sqlite_stmt_safe_integers");
+                    cmd.arg("-Wl,-u,_js_better_sqlite3_open");
                 }
             }
             (prepared.paths, prepared.safe_to_precede_stdlib)

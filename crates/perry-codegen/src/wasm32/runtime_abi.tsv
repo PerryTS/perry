@@ -4050,7 +4050,6 @@ js_sqlite_stmt_columns	ptr	i64
 js_sqlite_stmt_get	f64	i64,ptr
 js_sqlite_stmt_raw	i64	i64
 js_sqlite_stmt_run	ptr	i64,ptr
-js_sqlite_stmt_safe_integers	i64	i64,f64
 js_sqlite_transaction	ptr	i64,i64
 js_stack_overflow	void	
 js_state_get	f64	f64
