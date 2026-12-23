@@ -1,6 +1,6 @@
 //! A literal `require` of a compiled CommonJS module is a static edge
 //! (design CJS_LINK 2026-10-26 §2.2, §7).
-use super::wrap::wrap_commonjs;
+use super::wrap::{wrap_commonjs, wrap_commonjs_for_target};
 
 fn wrapped(source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
@@ -82,7 +82,7 @@ fn an_unconditional_require_of_an_es_module_is_deferred_to_the_call() {
     let source = wrapped(
         "console.log('before');\nconst ns = require('./esm.mjs');\nconsole.log(ns.value);\n",
     );
-    assert!(source.contains("import _lazyreq_0 from "), "{source}");
+    assert!(source.contains("import * as _lazyreq_0 from "), "{source}");
     assert!(!source.contains("import ns from "), "{source}");
     assert!(
         source.contains("const ns = require('./esm.mjs');"),
@@ -101,8 +101,57 @@ fn an_unconditional_require_of_an_absolute_es_module_path_is_deferred() {
         esm.to_str().unwrap()
     );
     let wrapped = wrap_commonjs(&source, &dir.path().join("entry.cjs"));
-    assert!(wrapped.contains("import _lazyreq_0 from "), "{wrapped}");
+    assert!(
+        wrapped.contains("import * as _lazyreq_0 from "),
+        "{wrapped}"
+    );
     assert!(!wrapped.contains("import ns from "), "{wrapped}");
+}
+
+/// `require()` of an ES module is its namespace wherever the call is: its
+/// default export alone would lose the named ones.
+#[test]
+fn a_deferred_require_of_an_es_module_binds_its_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"pkg","exports":{"require":"./r.mjs","import":"./i.mjs"}}"#,
+    )
+    .unwrap();
+    let esm = "export const value = 1; export default function f() {}";
+    for file in ["r.mjs", "i.mjs"] {
+        std::fs::write(package.join(file), esm).unwrap();
+    }
+    std::fs::write(dir.path().join("esm.mjs"), esm).unwrap();
+    std::fs::write(dir.path().join("data.json"), "{}").unwrap();
+    let entry = dir.path().join("entry.cjs");
+    let packages = std::collections::HashSet::from(["*".to_string()]);
+    let import_of = |source: &str| {
+        let wrapped = wrap_commonjs_for_target(source, &entry, None, false, Some(&packages));
+        let line = wrapped.lines().find(|l| l.contains("_lazyreq_0 from "));
+        line.unwrap_or_else(|| panic!("{wrapped}")).to_string()
+    };
+    for (call, target) in [
+        ("require('./esm.mjs')", "esm.mjs"),
+        ("require('pkg')", "r.mjs"),
+    ] {
+        for source in [
+            format!("function f() {{ return {call}; }}\nf();\n"),
+            format!("let m; try {{ m = {call}; }} catch {{}}\n"),
+            format!("if (process.argv[2]) {{ {call}; }}\n"),
+        ] {
+            let import = import_of(&source);
+            assert!(
+                import.starts_with("import * as _lazyreq_0 from ") && import.contains(target),
+                "{source}: {import}"
+            );
+        }
+    }
+    // No other file has a namespace of its own: JSON stays a default import.
+    let import = import_of("function f() { return require('./data.json'); }\nf();\n");
+    assert!(import.starts_with("import _lazyreq_0 from "), "{import}");
 }
 
 #[test]

@@ -152,6 +152,16 @@ fn is_es_module_target(target: &Path) -> bool {
     }
 }
 
+/// Does a relative or absolute `require(specifier)` name an ES module file?
+fn requires_es_module_file(specifier: &str, source_path: &Path) -> bool {
+    let absolute = Path::new(specifier);
+    if absolute.is_absolute() {
+        return is_es_module_target(absolute);
+    }
+    super::super::resolve::resolve_relative_import_path(specifier, source_path)
+        .is_some_and(|target| is_es_module_target(&target))
+}
+
 /// Is `name` declared at the module body's top level (brace depth 0) as a
 /// `function`, `class`, `var`, `let` or `const` binding? Comments and strings
 /// are masked first; nested declarations (inside any function, block or
@@ -626,14 +636,7 @@ fn wrap_form(
     lazy_specs.extend(
         require_specs
             .iter()
-            .filter(|spec| {
-                let absolute = Path::new(spec.as_str());
-                if absolute.is_absolute() {
-                    return is_es_module_target(absolute);
-                }
-                super::super::resolve::resolve_relative_import_path(spec, source_path)
-                    .is_some_and(|target| is_es_module_target(&target))
-            })
+            .filter(|spec| requires_es_module_file(spec, source_path))
             .cloned(),
     );
 
@@ -815,12 +818,14 @@ fn wrap_form(
             // `export default` value: `@platformatic/globals` exports named
             // functions plus `export default getGlobal`, so a CommonJS
             // consumer's `require(..).getGlobal` read a property off the
-            // function. A deferred spec is loaded through the path registry,
-            // not this binding.
-            let namespace_binding = !lazy_specs.contains(spec)
-                && resolved_require_path
+            // function. A deferred spec too: the path registry runs an ES
+            // module but holds no exports for it, so the shim returns this
+            // binding (`__perry_cjs_require_deferred`'s `fallback`).
+            let namespace_binding = edge.is_none()
+                && (resolved_require_path
                     .as_deref()
-                    .is_some_and(is_es_module_target);
+                    .is_some_and(is_es_module_target)
+                    || requires_es_module_file(spec, source_path));
             let binding = if namespace_binding {
                 format!("* as {local}")
             } else {
@@ -843,7 +848,7 @@ fn wrap_form(
                         .expect("CJS import specifier is JSON encodable"),
                 )
             } else {
-                (local.clone(), format!("'{import_spec}'"))
+                (binding, format!("'{import_spec}'"))
             };
             // A static edge reads the target's record binding; the default
             // binding stays for class identity and named re-exports.
