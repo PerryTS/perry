@@ -334,6 +334,57 @@ pub struct Module {
 }
 
 impl Module {
+    /// The function declarations this module exports as a mutable binding,
+    /// as `(module local, function)`: the bindings that hold their function
+    /// before any module of the program is evaluated.
+    ///
+    /// 16.2.1.7.3.1 InitializeEnvironment instantiates every function
+    /// declaration of a module and initializes its binding at link time
+    /// (step 24.a.iii), so a cycle partner evaluated first already reads the
+    /// function. An unassigned declaration is exported as the function itself
+    /// and needs no storage; an assigned one is exported as its module local,
+    /// whose hoisting seed is the `Let` this recognizes. No other statement of
+    /// a module has the shape: a module-level function name cannot be declared
+    /// a second time (16.2.1.1), so a `Let` of that name initialized with that
+    /// function is the declaration.
+    pub fn link_time_function_bindings(&self) -> Vec<(crate::types::LocalId, FuncId)> {
+        self.link_time_function_bindings_in(&self.init)
+    }
+
+    /// [`Self::link_time_function_bindings`] over `entry`, the top-level
+    /// statements of the module where they are not `self.init` itself.
+    pub fn link_time_function_bindings_in<'a>(
+        &self,
+        entry: impl IntoIterator<Item = &'a Stmt>,
+    ) -> Vec<(crate::types::LocalId, FuncId)> {
+        let mut bindings = Vec::new();
+        for stmt in entry {
+            let Stmt::Let {
+                lexical: false,
+                mutable: true,
+                id,
+                name,
+                init: Some(Expr::FuncRef(func)),
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            let declares = self
+                .functions
+                .iter()
+                .any(|f| f.id == *func && f.name == *name && !f.is_exported);
+            let exported = self
+                .exports
+                .iter()
+                .any(|e| matches!(e, Export::Named { local, .. } if local == name));
+            if declares && exported && !bindings.iter().any(|(seen, _)| seen == id) {
+                bindings.push((*id, *func));
+            }
+        }
+        bindings
+    }
+
     /// Whether exported `name` is only an erased TypeScript declaration (an
     /// interface or type alias, or the local of a type-only import:
     /// `import type { X }`, or a declaration of only `type` specifiers) and

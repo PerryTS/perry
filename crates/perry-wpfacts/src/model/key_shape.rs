@@ -652,6 +652,25 @@ impl Model {
         }
     }
 
+    /// May a [[Set]] under `key` run the `%Object.prototype%` `__proto__`
+    /// setter (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7 with
+    /// the accessor of B.2.2.1; B.2.2.1.2 runs O.[[SetPrototypeOf]](V))?
+    /// With `--allow-computed-proto-writes` the program runs every computed
+    /// store as Node does, so a key that MAY be the String `"__proto__"`
+    /// (7.1.19 ToPropertyKey: an unknown String, a glob that can spell it)
+    /// is one that may relink its receiver. Without the flag only a key
+    /// whose KNOWN strings include it is one (DECISIONS 217: the program
+    /// checks every other computed key and stops before the write).
+    pub fn store_key_names_proto(&self, key: Key) -> bool {
+        // The `assignpairs` control isolates rule U8's pair bookkeeping: the
+        // copy's own any-key store reaches the same relink by this rule.
+        let off = self.proto_may_sabotage || self.assign_pairs_sabotage;
+        match self.computed_proto_writes && !off {
+            true => self.key_may_name_str(key, "__proto__"),
+            false => self.key_names_known_str(key, "__proto__"),
+        }
+    }
+
     pub fn key_may_name_str(&self, key: Key, name: &str) -> bool {
         match key {
             Key::Named(a) if self.runtime_symbol_ids.contains_key(&a) => false,

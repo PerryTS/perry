@@ -134,9 +134,9 @@ pub(crate) use intrinsic::writes::{intrinsic_miss_for, intrinsic_miss_on};
 #[cfg(test)]
 pub(crate) use loads::declared_any;
 pub use loads::*;
-pub(crate) use members::realm_parent_constructor;
 pub use members::Family;
 use members::Mem;
+pub(crate) use members::{ns_ctor_lacks, realm_parent_constructor};
 pub use methods::*;
 pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
 use namespace_calls::dispatch::error_tok;
@@ -164,7 +164,7 @@ pub(crate) use namespace_lookup::{
 };
 pub(crate) use namespace_members::natives::{
     declared_present, host_native, host_of, host_written, namespace_native, namespace_owns,
-    native_constructible, native_namespace_call, ns_native, ns_pure_member,
+    native_constructible, native_namespace_call, ns_chain_unstored, ns_native, ns_pure_member,
 };
 use namespace_members::own_loads::namespace_getter_load;
 pub(crate) use namespace_members::own_loads::{

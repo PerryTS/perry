@@ -868,7 +868,7 @@ fn console_label_from_value(value: f64) -> *const StringHeader {
 /// event before the store coerces it again for its key.
 fn console_timer_label_from_value(value: f64) -> *const StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
-    if !jsval.is_pointer() || jsval.is_any_string() {
+    if !jsval.is_reference() {
         return console_label_from_value(value);
     }
     // The first `toString` can collect and move the label: reload it.
@@ -1782,12 +1782,15 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let getters = decode_dir_bool_option(options_value, "getters").unwrap_or(false);
     let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
-    let _depth_guard = InspectDepthLimitGuard::new(max_depth);
-    let _hidden_guard = InspectShowHiddenGuard::new(show_hidden);
-    let _custom_guard = InspectCustomInspectGuard::new(custom_inspect);
-    let _getters_guard = InspectGettersGuard::new(getters);
-    let _sorted_guard = InspectSortedGuard::new(sorted);
-    let _compact_guard = InspectCompactGuard::new(compact);
+    let _settings = InspectSettingsGuard::new(InspectSettings {
+        depth: max_depth,
+        show_hidden,
+        custom_inspect,
+        getters,
+        sorted,
+        compact,
+        ..InspectSettings::DEFAULT
+    });
     println!("{}", format_jsvalue(value, 0));
 }
 

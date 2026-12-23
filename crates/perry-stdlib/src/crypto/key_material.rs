@@ -1,0 +1,175 @@
+//! The key a key argument holds, and what it can do.
+use super::*;
+
+pub(super) const UNSUPPORTED_OPERATION: KeyRefusal = (
+    "Unsupported crypto operation",
+    "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+);
+pub(super) const NOT_FOR_THIS_KEY: KeyRefusal = (
+    "error:03000096:digital envelope routines::operation not supported for this keytype",
+    "ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE",
+);
+pub(super) const TOO_LARGE_FOR_KEY: KeyRefusal = (
+    "error:0200006E:rsa routines::data too large for key size",
+    "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
+);
+const DIGEST_TOO_BIG: KeyRefusal = (
+    "error:02000070:rsa routines::digest too big for rsa key",
+    "ERR_OSSL_RSA_DIGEST_TOO_BIG_FOR_RSA_KEY",
+);
+
+pub(super) enum PrivateKeyMaterial {
+    Rsa(RsaPrivateKey),
+    Ec(EcSigningKey),
+    Ed25519(ed25519_dalek::SigningKey),
+    X25519(Zeroizing<[u8; 32]>),
+    Pq(PqAlgorithm, Zeroizing<Vec<u8>>),
+}
+
+pub(super) enum PublicKeyMaterial {
+    Rsa(RsaPublicKey),
+    Ec(EcPublicKey),
+    Ed25519(ed25519_dalek::VerifyingKey),
+    X25519([u8; 32]),
+    Pq(PqAlgorithm, Vec<u8>),
+}
+
+/// The refusal of `createSign` / `createVerify` for a key that is neither RSA
+/// nor EC: one that signs the message itself, or one that does not sign.
+fn no_prehash(signs: bool) -> KeyRefusal {
+    if signs {
+        UNSUPPORTED_OPERATION
+    } else {
+        NOT_FOR_THIS_KEY
+    }
+}
+
+impl PrivateKeyMaterial {
+    pub(super) fn parse(pem: &str) -> Option<Self> {
+        if let Some(key) = parse_ed25519_private_surrogate(pem) {
+            Some(Self::Ed25519(key))
+        } else if let Some(key) = parse_x25519_private_surrogate(pem) {
+            Some(Self::X25519(Zeroizing::new(key)))
+        } else if let Some((algorithm, der)) = pq_private_key_from_pem(pem) {
+            Some(Self::Pq(algorithm, der))
+        } else if let Some(key) = parse_ec_signing_key_pem(pem) {
+            Some(Self::Ec(key))
+        } else {
+            parse_rsa_private_key_pem(pem).map(Self::Rsa)
+        }
+    }
+
+    /// The private key of a key argument. As
+    /// [`crypto_key_input_to_private_pem`], it can run getters and throw, and
+    /// it throws for a value that holds no private key.
+    pub(super) unsafe fn from_argument(value: f64, arg: KeyArg) -> Self {
+        let key = Self::parse(&crypto_key_input_to_private_pem(value, arg));
+        key.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
+    }
+
+    pub(super) fn asym_type(&self) -> u8 {
+        match self {
+            Self::Rsa(_) => 1,
+            Self::Ec(key) => key.asym_type(),
+            Self::Ed25519(_) => 3,
+            Self::X25519(_) => 4,
+            Self::Pq(algorithm, _) => algorithm.asym_type(),
+        }
+    }
+
+    /// Whether the key signs at all.
+    pub(super) fn signs(&self) -> bool {
+        match self {
+            Self::X25519(_) => false,
+            Self::Pq(algorithm, _) => algorithm.is_signature(),
+            _ => true,
+        }
+    }
+
+    /// The signature of `alg`'s digest of `data`.
+    pub(super) fn sign_digest(
+        self,
+        alg: RsaDigestKind,
+        data: &[u8],
+        options: &KeyOptions,
+    ) -> Result<Vec<u8>, KeyRefusal> {
+        match self {
+            Self::Ec(key) => key
+                .sign(alg, data, options.ieee_p1363)
+                .ok_or(UNSUPPORTED_OPERATION),
+            Self::Rsa(key) if options.rsa_pss => {
+                sign_rsa_pss_data(alg, key, data, options.salt_len(alg)).ok_or(TOO_LARGE_FOR_KEY)
+            }
+            Self::Rsa(key) => sign_rsa_data(alg, key, data).ok_or(DIGEST_TOO_BIG),
+            key => Err(no_prehash(key.signs())),
+        }
+    }
+}
+
+impl PublicKeyMaterial {
+    pub(super) fn parse(pem: &str) -> Option<Self> {
+        if let Some(key) = parse_ed25519_public_surrogate(pem) {
+            Some(Self::Ed25519(key))
+        } else if let Some(key) = parse_x25519_public_surrogate(pem) {
+            Some(Self::X25519(key))
+        } else if let Some((algorithm, der)) = pq_public_key_from_pem(pem) {
+            Some(Self::Pq(algorithm, der))
+        } else if let Some(key) = parse_ec_public_key_pem(pem) {
+            Some(Self::Ec(key))
+        } else {
+            parse_rsa_public_key_pem(pem).map(Self::Rsa)
+        }
+    }
+
+    /// [`PrivateKeyMaterial::from_argument`] for the public key, which a
+    /// private one also names.
+    pub(super) unsafe fn from_argument(value: f64, arg: KeyArg) -> Self {
+        let key = Self::parse(&crypto_key_input_to_public_pem(value, arg));
+        key.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
+    }
+
+    pub(super) fn asym_type(&self) -> u8 {
+        match self {
+            Self::Rsa(_) => 1,
+            Self::Ec(key) => key.asym_type(),
+            Self::Ed25519(_) => 3,
+            Self::X25519(_) => 4,
+            Self::Pq(algorithm, _) => algorithm.asym_type(),
+        }
+    }
+
+    /// Whether the key verifies signatures at all.
+    pub(super) fn verifies(&self) -> bool {
+        match self {
+            Self::X25519(_) => false,
+            Self::Pq(algorithm, _) => algorithm.is_signature(),
+            _ => true,
+        }
+    }
+
+    /// Whether `signature` signs `alg`'s digest of `data`.
+    pub(super) fn verify_digest(
+        self,
+        alg: RsaDigestKind,
+        data: &[u8],
+        signature: &[u8],
+        options: &KeyOptions,
+    ) -> Result<bool, KeyRefusal> {
+        match self {
+            Self::Ec(key) => Ok(key.verify(alg, data, signature, options.ieee_p1363)),
+            Self::Rsa(key) if options.rsa_pss => Ok(RsaPssSignature::from_bytes_with_max_len(
+                signature,
+                RSA_MAX_SIGNATURE_LEN,
+            )
+            .is_ok_and(|signature| {
+                verify_rsa_pss_data(alg, key, data, &signature, options.salt_len(alg))
+            })),
+            Self::Rsa(key) => Ok(RsaPkcs1v15Signature::from_bytes_with_max_len(
+                signature,
+                RSA_MAX_SIGNATURE_LEN,
+            )
+            .is_ok_and(|signature| verify_rsa_data(alg, key, data, &signature))),
+            key => Err(no_prehash(key.verifies())),
+        }
+    }
+}

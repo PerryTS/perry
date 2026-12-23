@@ -258,14 +258,16 @@ unsafe fn client_servername(options: f64) -> Option<String> {
 
 /// `options.ca` — a PEM string, a Buffer, or an array of either.
 ///
-/// Node's `ca` REPLACES the platform roots rather than adding to them, so an
-/// absent option has to stay an empty list here and mean "keep the defaults"
-/// downstream; returning a single empty blob would trust nothing.
-unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
+/// Node's `ca` REPLACES the platform roots rather than adding to them. A falsy
+/// one is absent and keeps them; `[]` trusts nothing.
+unsafe fn client_ca_material(options: f64) -> Option<Vec<Vec<u8>>> {
     unsafe {
+        unsafe extern "C" {
+            fn js_is_truthy(value: f64) -> i32;
+        }
         let value = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "ca");
-        if value.is_undefined() || value.is_null() {
-            return Vec::new();
+        if js_is_truthy(f64::from_bits(value.bits())) == 0 {
+            return None;
         }
         let mut out = Vec::new();
         let array = value.as_pointer::<perry_ffi::ArrayHeader>();
@@ -274,10 +276,10 @@ unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
             for index in 0..len {
                 out.push(pem_bytes(perry_ffi::js_array_get(array, index)));
             }
-            return out;
+            return Some(out);
         }
         out.push(pem_bytes(value));
-        out
+        Some(out)
     }
 }
 
@@ -492,6 +494,31 @@ pub(crate) mod tests {
             unsafe { pem_bytes(JsValue::from_bits(1.0f64.to_bits())) },
             Vec::<u8>::new()
         );
+    }
+
+    /// The options object of `http2.connect(url, { ca })`.
+    fn ca_of(ca: JsValue) -> Option<Vec<Vec<u8>>> {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let ca = scope.root_nanbox(f64::from_bits(ca.bits()));
+        let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        unsafe {
+            perry_ffi::runtime_set(options.get(), b"ca", ca.get());
+            client_ca_material(options.get())
+        }
+    }
+
+    #[test]
+    fn only_a_falsy_ca_keeps_the_platform_roots() {
+        for absent in [
+            JsValue::UNDEFINED,
+            JsValue::NULL,
+            JsValue::FALSE,
+            JsValue::from_number(0.0),
+        ] {
+            assert_eq!(ca_of(absent), None);
+        }
+        let empty = JsValue::from_object_ptr(unsafe { perry_ffi::js_array_alloc(0) });
+        assert_eq!(ca_of(empty), Some(Vec::new()));
     }
 
     /// The events queued for one handle, without draining the global queue —

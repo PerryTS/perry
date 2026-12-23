@@ -2005,6 +2005,18 @@ pub(super) fn emit_string_pool(
     for cname in &literal_chunks {
         blk.call_void(cname, &[]);
     }
+    // 16.2.1.7.3.1 InitializeEnvironment: a function declaration is
+    // instantiated and its binding initialized before any module is
+    // evaluated. The bindings that have storage are stored here, with the
+    // value a read of the function gives (`Expr::FuncRef`).
+    let mut linked: Vec<_> = strings.link_function_bindings.iter().collect();
+    linked.sort_by_key(|(local, _)| **local);
+    for (_, (_, global, wrapper)) in linked {
+        let info = blk.fn_info_ref(wrapper);
+        let closure = blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &info)]);
+        let value = crate::expr::nanbox_pointer_inline_pub(blk, &closure);
+        crate::expr::emit_root_nanbox_store_on_block(blk, &value, &format!("@{global}"));
+    }
     blk.store(I8, "1", &format!("@{}", prepared));
     blk.br(&done_label);
     prepare_fn.block_mut(2).unwrap().ret_void();

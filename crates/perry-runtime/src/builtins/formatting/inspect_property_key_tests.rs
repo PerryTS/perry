@@ -4,6 +4,7 @@ use super::format_inspect_property_key;
 fn keeps_node_style_ascii_identifiers_bare() {
     assert_eq!(format_inspect_property_key("alpha_2"), "alpha_2");
     assert_eq!(format_inspect_property_key("_header"), "_header");
+    assert_eq!(format_inspect_property_key("__proto__"), "['__proto__']");
 }
 
 #[test]

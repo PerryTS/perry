@@ -56,6 +56,11 @@ fn declare(id: u32, name: &str, lexical: bool, init: Expr) -> Stmt {
 
 /// The IR of `f(a: Int16Array, b: Uint8Array, i: number, j: number)`.
 fn compile(stmts: Vec<Stmt>) -> String {
+    compile_with(stmts, &[])
+}
+
+/// [`compile`] with R-TA-KEY-MISS published for the sites `key_miss`.
+fn compile_with(stmts: Vec<Stmt>, key_miss: &[usize]) -> String {
     let f = function(
         10,
         "f",
@@ -76,6 +81,9 @@ fn compile(stmts: Vec<Stmt>) -> String {
         elision
             .ta_elements
             .insert(*site, if n % 2 == 0 { 2 } else { 1 });
+    }
+    for &n in key_miss {
+        elision.ta_key_miss.insert(SITES[n]);
     }
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
@@ -347,4 +355,116 @@ fn a_bitwise_node_over_an_operand_that_is_none_keeps_its_own_lowering() {
     };
     let selected = with(binary(BinaryOp::Add, or12, Expr::LocalGet(5)));
     assert!(labels(&selected, "tael.iom.slow") >= 1, "{selected}");
+}
+
+/// `(a[b[1]] + 1) | 0`: the key `b[1]` may be `undefined`.
+fn keyed_by_a_read() -> Vec<Stmt> {
+    vec![or_zero(binary(
+        BinaryOp::Add,
+        read(0, A, read(1, B, Expr::Integer(1))),
+        Expr::Integer(1),
+    ))]
+}
+
+/// R-TA-KEY-MISS: with the fact the key is a pair, a missed key is -1, and
+/// the read's bounds test is one unsigned compare of that full-width value;
+/// no block is added beside the two reads' own.
+#[test]
+fn a_key_that_may_be_undefined_is_a_pair_with_the_fact() {
+    let f = compile_with(keyed_by_a_read(), &[0]);
+    assert_eq!(labels(&f, "tael.iom.slow"), 2, "{f}");
+    let key = f
+        .lines()
+        .find_map(|l| {
+            let (name, rest) = l.trim().split_once(" = select i1 ")?;
+            rest.contains(", i64 -1, i64 ").then_some(name)
+        })
+        .unwrap_or_else(|| panic!("the missed key is -1:\n{f}"));
+    assert_eq!(count(&f, ", i64 -1, i64 "), 1, "{f}");
+    assert_eq!(
+        count(&f, &format!("icmp ult i64 {key},")),
+        1,
+        "the bounds test compares the selected key itself:\n{f}"
+    );
+    // Nothing narrows or converts the key ahead of its test.
+    for l in f
+        .lines()
+        .take_while(|l| !l.contains(&format!("icmp ult i64 {key},")))
+    {
+        assert!(
+            !l.contains(&format!("{key} to ")) && !l.contains(&format!("@llvm.assume(i1 {key}")),
+            "{l}\n{f}"
+        );
+    }
+    assert_eq!(count(&f, " fadd "), 0, "{f}");
+}
+
+/// Without the fact the key `undefined` may name a property: the read is no
+/// node and nothing of the pair key is emitted.
+#[test]
+fn a_key_that_may_be_undefined_is_no_pair_without_the_fact() {
+    let f = compile(keyed_by_a_read());
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+    // The fact of another site does not carry over.
+    let f = compile_with(keyed_by_a_read(), &[2]);
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+}
+
+/// `return (a[b[1]] || 12) + b[2]`, with no local of this module: the tree
+/// is lowered for the pair key alone, and only its result is a Number.
+#[test]
+fn a_value_over_a_pair_key_read_needs_no_local() {
+    let stmts = || {
+        vec![Stmt::Return(
+            Some(binary(
+                BinaryOp::Add,
+                Expr::Logical {
+                    op: LogicalOp::Or,
+                    left: Box::new(read(0, A, read(1, B, Expr::Integer(1)))),
+                    right: Box::new(Expr::Integer(12)),
+                    byte_offset: 0,
+                },
+                read(3, B, Expr::Integer(2)),
+            )),
+            0,
+        )]
+    };
+    let f = compile_with(stmts(), &[0]);
+    assert_eq!(count(&f, ", i64 -1, i64 "), 1, "{f}");
+    assert_eq!(count(&f, " fadd "), 0, "{f}");
+    // The result, and the key of the cold `[[Get]]`; the key's own value is
+    // never made a Number on the inline path.
+    assert_eq!(count(&f, " sitofp i64 "), 2, "{f}");
+    let f = compile(stmts());
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+}
+
+/// The fact does not rule out a BigInt key: a key whose own site has no
+/// proven integer kind (a BigInt kind is never published) is no pair.
+#[test]
+fn a_key_of_no_proven_integer_kind_is_no_pair_with_the_fact() {
+    let key = Expr::IndexGet {
+        element_offset: 39,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(B)),
+        index: Box::new(Expr::Integer(1)),
+    };
+    let f = compile_with(
+        vec![or_zero(binary(
+            BinaryOp::Add,
+            read(0, A, key),
+            Expr::Integer(1),
+        ))],
+        &[0],
+    );
+    assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
+}
+
+/// A key that is a Number here keeps its lowering with the fact present.
+#[test]
+fn a_number_key_ignores_the_key_miss_fact() {
+    let with = compile_with(vec![or_zero(a_plus_b())], &[0, 1]);
+    let without = compile(vec![or_zero(a_plus_b())]);
+    assert_eq!(with, without);
 }

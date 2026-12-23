@@ -37,8 +37,7 @@ pub(crate) fn lower_arguments_length(
         return Ok(None);
     }
     if let Expr::LocalGet(id) = object {
-        if matches!(ctx.local_type_hint(id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
-        {
+        if slot_is_argument_count(ctx, *id) {
             return crate::expr::lower_expr(ctx, object).map(Some);
         }
         if let Some(length) = lower_elided_arguments_length(ctx, *id) {
@@ -966,10 +965,16 @@ pub(crate) fn count_params(params: &[Param]) -> Vec<Param> {
     params
 }
 
+/// Whether the slot of local `id` holds the call's argument count itself
+/// ([`count_params`]): `id.length` is the slot's value.
+pub(crate) fn slot_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
+    matches!(ctx.local_type_hint(&id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
+}
+
 /// Whether `id.length` on this local is the argument count an elided
 /// `arguments` binding answers: a Number, whatever form its slot has.
 pub(crate) fn local_length_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
-    matches!(ctx.local_type_hint(&id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
+    slot_is_argument_count(ctx, id)
         || ctx
             .elided_arguments
             .get(&id)

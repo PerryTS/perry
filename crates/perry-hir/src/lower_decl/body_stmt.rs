@@ -533,9 +533,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             // `lower_block_stmt` — re-bind their pre-registered
             // forward-captured lets here (all cases up front: one scope), and
             // (#9466) disambiguate the `class` declarations they hold for the
-            // same reason. Every case shares ONE lexical scope, so they take
-            // one shared scope key: a second case re-declaring the name is a
-            // redeclaration, not a shadow.
+            // same reason. Every case shares ONE lexical scope.
             let mut saved_class_renames = Vec::new();
             let mut saved_forward_classes = Vec::new();
             let mut tdz_boxes = Vec::new();
@@ -544,11 +542,8 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 tdz_boxes.extend(crate::lower_decl::rebind_nested_forward_scope_lets(
                     ctx, &case.cons,
                 ));
-                saved_class_renames.extend(crate::lower_decl::enter_class_rename_scope(
-                    ctx,
-                    switch_stmt.span.lo.0,
-                    &case.cons,
-                ));
+                saved_class_renames
+                    .extend(crate::lower_decl::enter_class_rename_scope(ctx, &case.cons));
                 saved_forward_classes.extend(crate::lower_decl::enter_forward_class_scope(
                     ctx, &case.cons,
                 ));

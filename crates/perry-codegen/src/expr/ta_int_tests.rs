@@ -6,6 +6,7 @@
 use super::body;
 use crate::codegen::{ElisionFacts, ProgramFactsView};
 use crate::compile_module;
+use crate::testing::past_stack_guard;
 use perry_hir::{Expr, Module, Stmt};
 
 fn element_sites(e: &Expr, out: &mut Vec<u32>) {
@@ -48,42 +49,7 @@ fn ir(source: &str, kind: u8) -> String {
 
 /// `br i1 %c, label %<then>.N, label %<miss>.M` lines: a guarded edge into
 /// `then` whose failing edge is `miss`.
-/// The block a branch target reaches: the call emission puts a stack guard
-/// (`stack_guard.call` -> `stack_guard.ok` -> the call's block) in front of a
-/// slow arm, so a miss edge is followed through those blocks.
-fn reached(f: &str, label: &str) -> String {
-    let mut at = label.to_string();
-    while at.starts_with("stack_guard.") {
-        let body: Vec<&str> = f
-            .lines()
-            .skip_while(|l| l.trim_end() != format!("{at}:"))
-            .skip(1)
-            .take_while(|l| !l.trim_end().ends_with(':'))
-            .collect();
-        let Some(br) = body.iter().rev().find(|l| l.trim().starts_with("br ")) else {
-            break;
-        };
-        let targets: Vec<&str> = br
-            .split("label %")
-            .skip(1)
-            .map(|t| {
-                t.split(|c: char| c == ',' || c.is_whitespace())
-                    .next()
-                    .unwrap_or("")
-            })
-            .collect();
-        // A guard's branch: overflow (unreachable) or ok; follow ok.
-        let Some(next) = targets
-            .iter()
-            .find(|t| !t.starts_with("stack_guard.overflow."))
-        else {
-            break;
-        };
-        at = next.to_string();
-    }
-    at
-}
-
+/// A miss edge is followed through the stack check in front of a slow arm.
 fn guarded_edges(f: &str, then: &str, miss: &str) -> usize {
     f.lines()
         .filter(|l| {
@@ -102,7 +68,7 @@ fn guarded_edges(f: &str, then: &str, miss: &str) -> usize {
                 .collect();
             targets.len() == 2
                 && targets[0].starts_with(&format!("{then}."))
-                && reached(f, targets[1]).starts_with(&format!("{miss}."))
+                && past_stack_guard(f, targets[1]).starts_with(&format!("{miss}."))
         })
         .count()
 }

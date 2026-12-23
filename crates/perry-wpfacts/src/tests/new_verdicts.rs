@@ -210,15 +210,21 @@ fn own_or_absent_control_getter_defined() {
     none(src, "FOO", false, "OwnDataOrAbsent");
 }
 
-/// The brief's input-key store: `k` is an unknown string. OPTIMISTIC
-/// (owner 2026-11-16): an unknown string key of a store is never
-/// "__proto__", so the store runs no `__proto__` setter (B.2.2.1.2) and
-/// `a`'s chain stays Object.prototype: `a.FOO` is own data or absent.
+/// The brief's input-key store: `k` is an unknown string. Without
+/// `--allow-computed-proto-writes` the program checks the key (DECISIONS
+/// 217): the store runs no `__proto__` setter (B.2.2.1.2) and `a`'s chain
+/// stays Object.prototype: `a.FOO` is own data or absent. With the flag the
+/// unknown String may be "__proto__": the stored object may be the chain.
 #[test]
 fn own_or_absent_control_input_key_object_value() {
     let src =
         "const a: any = {};\nconst k = process.argv[2];\na[k] = { n: 1 };\nconsole.log(a.FOO);";
-    all(src, "FOO", false, "OwnDataOrAbsent");
+    let path = "t.ts".to_string();
+    let module = perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", &fixture_source_path(&path)).expect("lowers");
+    let checked = crate::compute(&[(path, &hir)], &FactsConfig::default());
+    all_pf(&checked, src, "FOO", false, "OwnDataOrAbsent");
+    none(src, "FOO", false, "OwnDataOrAbsent");
 }
 
 /// KEEP: a key whose known strings include "__proto__" still runs the

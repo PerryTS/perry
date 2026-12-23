@@ -614,7 +614,10 @@ pub(crate) fn lower_module_decl(
                         return Ok(());
                     }
                     let mut func = lower_fn_decl(ctx, fn_decl)?;
-                    func.is_exported = true;
+                    // A written binding is exported as that binding (its
+                    // mutable local, `lower_module_fn.rs`), not as the function.
+                    let written = ctx.declaration_binding_is_written(&func.name);
+                    func.is_exported = !written;
                     let func_name = func.name.clone();
                     let func_id = func.id;
                     // Register return type for call-site inference
@@ -657,7 +660,9 @@ pub(crate) fn lower_module_decl(
                         exported: func_name.clone(),
                     });
                     // Track exported function for cross-module value passing
-                    module.exported_functions.push((func_name, func_id));
+                    if !written {
+                        module.exported_functions.push((func_name, func_id));
+                    }
                 }
                 ast::Decl::Var(var_decl) => {
                     // Handle exported variables
@@ -784,13 +789,15 @@ pub(crate) fn lower_module_decl(
                                         ("StringDecoder", Some("string_decoder"))
                                         | ("Recoverable" | "REPLServer", Some("repl"))
                                         | (
-                                            "DiffieHellman" | "DiffieHellmanGroup",
-                                            Some("crypto" | "node:crypto"),
-                                        )
-                                        | (
                                             "ClientRequest" | "IncomingMessage" | "ServerResponse",
                                             Some("http" | "node:http"),
                                         ) => None,
+                                        _ if ctx
+                                            .crypto_handle_constructor(class_ident.sym.as_ref())
+                                            .is_some() =>
+                                        {
+                                            None
+                                        }
                                         _ => module_name,
                                     };
                                     if let Some(native_module) = module_name {
@@ -842,14 +849,16 @@ pub(crate) fn lower_module_decl(
                                             ("StringDecoder", Some("string_decoder"))
                                             | ("Recoverable" | "REPLServer", Some("repl"))
                                             | (
-                                                "DiffieHellman" | "DiffieHellmanGroup",
-                                                Some("crypto" | "node:crypto"),
-                                            )
-                                            | (
                                                 "ClientRequest" | "IncomingMessage"
                                                 | "ServerResponse",
                                                 Some("http" | "node:http"),
                                             ) => None,
+                                            _ if ctx
+                                                .crypto_handle_constructor(class_ident.sym.as_ref())
+                                                .is_some() =>
+                                            {
+                                                None
+                                            }
                                             _ => module_name,
                                         };
                                         if let Some(native_module) = module_name {
@@ -1089,11 +1098,10 @@ pub(crate) fn lower_module_decl(
                                             ) | (
                                                 "Recoverable" | "REPLServer",
                                                 "repl" | "node:repl"
-                                            ) | (
-                                                "DiffieHellman" | "DiffieHellmanGroup",
-                                                "crypto" | "node:crypto"
                                             )
-                                        );
+                                        ) || ctx
+                                            .crypto_handle_constructor(class_name_str)
+                                            .is_some();
                                         if !is_handle_backed_constructor {
                                             ctx.register_native_instance(
                                                 name.clone(),
@@ -1385,11 +1393,23 @@ pub(crate) fn lower_module_decl(
                     }
                 }
                 ast::Decl::Class(class_decl) => {
-                    let mut class = lower_class_decl(ctx, class_decl, true)?;
+                    // A written binding is exported as that binding: the
+                    // class itself is not what importers read.
+                    let binding_name = class_decl.ident.sym.to_string();
+                    let written = ctx.declaration_binding_is_written(&binding_name);
+                    let mut class = lower_class_decl(ctx, class_decl, !written)?;
                     super::stmt::push_class_start(ctx, module, &class, class_decl.class.span.lo.0);
                     // R9BIRTH6: the init index its evaluation starts at.
                     class.decl_stmt = (!class.is_nested).then_some(module.init.len() as u32);
                     let class_name = class.name.clone();
+                    super::stmt::push_written_class_binding(
+                        ctx,
+                        module,
+                        &binding_name,
+                        &class,
+                        class_decl.ident.span,
+                        export.span.lo.0,
+                    );
                     // Issue #711: dynamic parent-class registration at the
                     // source position (see non-export class arm below for
                     // rationale).
@@ -1427,9 +1447,10 @@ pub(crate) fn lower_module_decl(
                     );
                     append_legacy_decorator_init_for_class(ctx, &mut module.init, &class);
                     push_class_dedup(module, class);
+                    let local = if written { binding_name } else { class_name };
                     module.exports.push(Export::Named {
-                        local: class_name.clone(),
-                        exported: class_name,
+                        local: local.clone(),
+                        exported: local,
                     });
                 }
                 ast::Decl::TsEnum(enum_decl) => {
@@ -1727,8 +1748,13 @@ pub(crate) fn lower_module_decl(
                         // Foo()` from another module fell through to the
                         // empty-object placeholder. Flip the class's
                         // is_exported bit when an export clause names it.
+                        //
+                        // A written class or function declaration is exported
+                        // as its mutable local (registered with the variable
+                        // exports), so neither declaration is flipped.
+                        let written = ctx.declaration_binding_is_written(&local);
                         for class in module.classes.iter_mut() {
-                            if class.name == local {
+                            if class.name == local && !written {
                                 class.is_exported = true;
                                 break;
                             }
@@ -1750,7 +1776,7 @@ pub(crate) fn lower_module_decl(
                         // f64::from_bits(N) value, e.g. 1.26e-321), so the
                         // body's `if (p === undefined) p = default` desugar
                         // never fires.
-                        if let Some(func_id) = ctx.lookup_func(&local) {
+                        if let Some(func_id) = ctx.lookup_func(&local).filter(|_| !written) {
                             for func in module.functions.iter_mut() {
                                 if func.id == func_id {
                                     func.is_exported = true;
@@ -1809,7 +1835,8 @@ pub(crate) fn lower_module_decl(
                                 function: fn_expr.function.clone(),
                             };
                             let mut func = lower_fn_decl(ctx, &synth_fn_decl)?;
-                            func.is_exported = true;
+                            let written = ctx.declaration_binding_is_written(&func_name);
+                            func.is_exported = !written;
                             let func_id = func.id;
                             if !matches!(func.return_type, Type::Any) {
                                 ctx.register_func_return_type(
@@ -1852,9 +1879,11 @@ pub(crate) fn lower_module_decl(
                                 local: func_name.clone(),
                                 exported: "default".to_string(),
                             });
-                            module
-                                .exported_functions
-                                .push(("default".to_string(), func_id));
+                            if !written {
+                                module
+                                    .exported_functions
+                                    .push(("default".to_string(), func_id));
+                            }
                         } else {
                             // Body-less form (declaration-only) — keep
                             // historical behavior of only recording the
@@ -1965,9 +1994,26 @@ pub(crate) fn lower_module_decl(
                         declare: false,
                         class: class_expr.class.clone(),
                     };
-                    let class = lower_class_decl(ctx, &synth_class_decl, true)?;
+                    // `export default class X` exports the binding `X`
+                    // (16.2.1.6.3: local name X, export name "default"); a
+                    // written one is read through its local.
+                    let binding_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
+                    let written = binding_name
+                        .as_ref()
+                        .is_some_and(|name| ctx.declaration_binding_is_written(name));
+                    let class = lower_class_decl(ctx, &synth_class_decl, !written)?;
                     super::stmt::push_class_start(ctx, module, &class, class_expr.class.span.lo.0);
                     let class_name = class.name.clone();
+                    if let Some(name) = binding_name.as_ref().filter(|_| written) {
+                        super::stmt::push_written_class_binding(
+                            ctx,
+                            module,
+                            name,
+                            &class,
+                            synth_class_decl.ident.span,
+                            export_default.span.lo.0,
+                        );
+                    }
                     // Issue #711: dynamic parent-class registration at the
                     // source position (see non-export class arm for
                     // rationale).
@@ -2011,7 +2057,7 @@ pub(crate) fn lower_module_decl(
                     // metadata (same machinery the working `class X {};
                     // export default X` form uses via #665).
                     module.exports.push(Export::Named {
-                        local: class_name,
+                        local: binding_name.filter(|_| written).unwrap_or(class_name),
                         exported: "default".to_string(),
                     });
                 }

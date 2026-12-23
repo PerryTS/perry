@@ -177,9 +177,10 @@ pub(crate) fn install_client(
     verify: bool,
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
+    let config = config.with_verifier();
     let client_config = crate::tls::build_client_config(verify, Some(&config))?;
-    let server_name = crate::turnloop_tls::server_name(&servername)?;
-    let config = if verify { config } else { config.with_audit() };
+    let name = config.host_without_sni.as_deref().unwrap_or(&servername);
+    let server_name = crate::turnloop_tls::server_name(name)?;
     install_client_config(
         owner,
         client_config,
@@ -545,7 +546,7 @@ fn drive(owner: f64) {
                     layer.verify,
                     Some(&layer.config),
                 );
-                layer.config.drop_audit();
+                layer.config.drop_verifier();
                 Some(facts)
             } else {
                 None
@@ -690,7 +691,16 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
         p::record_set(state.get(), "cipher", cipher.get());
     }
     p::record_set(state.get(), "protocol", events::string(facts.protocol));
-    p::record_set(state.get(), "servername", events::string(&facts.servername));
+    // Node reports `false` on a server socket whose client sent no SNI.
+    p::record_set(
+        state.get(),
+        "servername",
+        if facts.server && facts.servername.is_empty() {
+            f64::from_bits(JsValue::FALSE.bits())
+        } else {
+            events::string(&facts.servername)
+        },
+    );
     p::record_set(
         state.get(),
         "alpnProtocol",
@@ -709,18 +719,26 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
             events::string(facts.authorization_error)
         },
     );
-    p::record_set(
-        state.get(),
-        "peerCertificateDer",
-        f64::from_bits(JsValue::from_object_ptr(perry_ffi::alloc_buffer(&facts.peer)).bits()),
-    );
-    p::record_set(
-        state.get(),
-        "ownCertificateDer",
-        f64::from_bits(
-            JsValue::from_object_ptr(perry_ffi::alloc_buffer(&facts.own_certificate)).bits(),
-        ),
-    );
+    for (key, der) in [
+        ("peerCertificateDer", &facts.peer),
+        ("sentIssuersDer", &facts.sent_issuers),
+        ("trustedIssuersDer", &facts.trusted_issuers),
+        ("ownCertificateDer", &facts.own_certificate),
+    ] {
+        let buffer = JsValue::from_object_ptr(perry_ffi::alloc_buffer(der));
+        p::record_set(state.get(), key, f64::from_bits(buffer.bits()));
+    }
+    for (key, value) in [
+        ("trustsDefaultRoots", facts.trusts_default_roots),
+        ("chainAuthorized", facts.authorized),
+        ("sessionReused", facts.resumed),
+    ] {
+        p::record_set(
+            state.get(),
+            key,
+            f64::from_bits(JsValue::from_bool(value).bits()),
+        );
+    }
 }
 
 pub(crate) fn settle_upgrade(owner: f64, failure: Option<&str>) {

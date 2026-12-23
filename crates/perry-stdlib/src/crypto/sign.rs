@@ -61,12 +61,12 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
 /// private keys, a large asymmetric-crypto area exercised by Node/Bun parity
 /// suites and many real packages.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_sign_rsa_sha256(
+pub unsafe extern "C-unwind" fn js_crypto_sign_rsa_sha256(
     algorithm: f64,
-    data_ptr: i64,
+    data: f64,
     key_val: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    sign_one_shot(algorithm, data_ptr, key_val).unwrap_or_else(|refusal| refusal.throw())
+    sign_one_shot(algorithm, data, key_val).unwrap_or_else(|refusal| refusal.throw())
 }
 
 /// The digest names OpenSSL resolves, in lower case: node's `getHashes()`, the
@@ -96,141 +96,166 @@ const OPENSSL_DIGEST_NAMES: &str = "\
     1.3.36.3.3.1.2 1.2.156.10197.1.401 1.2.156.10197.1.504 1.3.6.1.4.1.1722.12.2.1.16 \
     1.3.6.1.4.1.1722.12.2.2.8 1.0.10118.3.0.55 2.5.8.3.101";
 
-/// The `algorithm` of a one-shot `sign` / `verify`: `None` for `null` and
-/// `undefined`; any other value that is not a string throws, as in node.
-unsafe fn one_shot_algorithm(algorithm: f64) -> Option<Vec<u8>> {
+/// Rejects the `algorithm` of a one-shot `sign` / `verify` that is not a
+/// string, `null` or `undefined`, as node does.
+unsafe fn check_algorithm(algorithm: f64) {
     let value = JSValue::from_bits(algorithm.to_bits());
-    if value.is_undefined() || value.is_null() {
-        return None;
+    if !value.is_undefined() && !value.is_null() {
+        perry_runtime::validators::validate_string(algorithm, "algorithm");
     }
-    perry_runtime::validators::validate_string(algorithm, "algorithm");
-    js_string_bytes(algorithm.to_bits())
 }
 
-/// node's refusal of a digest named with an Ed25519 key, which signs the
-/// message itself: a digest OpenSSL knows fails as `invalid digest`, any other
-/// name as `ERR_CRYPTO_INVALID_DIGEST`.
-struct DigestRefusal {
-    type_error: bool,
-    code: &'static str,
-    message: String,
+/// Why a one-shot call failed once it owned bytes. A throw skips destructors,
+/// so the exported function throws it, after they have dropped.
+enum OneShotError {
+    InvalidDigest(String),
+    Refused(KeyRefusal),
+    ContextTooLong,
 }
 
-impl DigestRefusal {
-    /// `None` when no algorithm was given. OpenSSL reads a name up to its
-    /// first NUL.
-    fn for_ed25519(algorithm: Option<&[u8]>) -> Option<Self> {
-        let name = algorithm?;
-        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-        let lower = name[..end].to_ascii_lowercase();
-        let known = OPENSSL_DIGEST_NAMES
-            .split(' ')
-            .any(|known| known.as_bytes() == lower);
-        Some(if known {
-            Self {
-                type_error: false,
-                code: "ERR_OSSL_INVALID_DIGEST",
-                message: "error:1C80007A:Provider routines::invalid digest".to_string(),
+impl OneShotError {
+    unsafe fn throw(&self) -> ! {
+        match self {
+            Self::InvalidDigest(name) => perry_runtime::fs::validate::throw_type_error_with_code(
+                &format!("Invalid digest: {name}"),
+                "ERR_CRYPTO_INVALID_DIGEST",
+            ),
+            Self::Refused(refusal) => throw_key_refusal(*refusal),
+            Self::ContextTooLong => {
+                let message = "context string must be at most 255 bytes";
+                let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+                perry_runtime::exception::throw_core(perry_runtime::error::CoreError::range_error(
+                    message,
+                ))
             }
-        } else {
-            Self {
-                type_error: true,
-                code: "ERR_CRYPTO_INVALID_DIGEST",
-                message: format!("Invalid digest: {}", String::from_utf8_lossy(name)),
-            }
-        })
-    }
-
-    fn throw(&self) -> ! {
-        if self.type_error {
-            perry_runtime::fs::validate::throw_type_error_with_code(&self.message, self.code)
-        } else {
-            perry_runtime::fs::validate::throw_error_with_code(&self.message, self.code)
         }
     }
 
-    /// The callback form's error: an unknown name is an argument error, thrown
-    /// before any job is queued; OpenSSL's refusal reaches the callback.
+    /// The callback form's error. What OpenSSL refuses reaches the callback; an
+    /// argument error is thrown before any job is queued.
     unsafe fn callback_error(&self) -> f64 {
-        if self.type_error {
-            self.throw();
-        }
+        let Self::Refused((message, code)) = self else {
+            self.throw()
+        };
         perry_runtime::error::js_error_value_with_code(
-            self.message.as_ptr(),
-            self.message.len(),
-            self.code.as_ptr(),
-            self.code.len(),
+            message.as_ptr(),
+            message.len(),
+            code.as_ptr(),
+            code.len(),
             0,
         )
     }
 }
 
+/// The digest a one-shot call names. An RSA or EC key signs a digest, SHA-256
+/// by default; any other signs the message itself and takes none.
+struct NamedDigest(Option<Vec<u8>>);
+
+impl NamedDigest {
+    /// Refuses a name that OpenSSL, which reads it up to its first NUL, does
+    /// not resolve.
+    fn new(name: Option<Vec<u8>>) -> Result<Self, OneShotError> {
+        let digest = Self(name);
+        let known = digest.0.as_ref().is_none_or(|name| {
+            let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            let lower = name[..end].to_ascii_lowercase();
+            OPENSSL_DIGEST_NAMES
+                .split(' ')
+                .any(|known| known.as_bytes() == lower)
+        });
+        if known {
+            Ok(digest)
+        } else {
+            Err(digest.invalid())
+        }
+    }
+
+    fn invalid(&self) -> OneShotError {
+        let name = self.0.as_deref().unwrap_or_default();
+        OneShotError::InvalidDigest(String::from_utf8_lossy(name).into_owned())
+    }
+
+    /// For an RSA or EC key. A digest Perry does not implement is refused.
+    fn prehash(&self) -> Result<RsaDigestKind, OneShotError> {
+        match &self.0 {
+            None => Ok(RsaDigestKind::Sha256),
+            Some(name) => normalize_sign_algorithm(name).ok_or_else(|| self.invalid()),
+        }
+    }
+
+    /// For a key that signs the message itself.
+    fn none(&self) -> Result<(), OneShotError> {
+        match self.0 {
+            None => Ok(()),
+            Some(_) => Err(OneShotError::Refused((
+                "error:1C80007A:Provider routines::invalid digest",
+                "ERR_OSSL_INVALID_DIGEST",
+            ))),
+        }
+    }
+}
+
+/// The checked bytes of [`ml_dsa_context`].
+unsafe fn context_bytes(context: f64) -> Result<Vec<u8>, OneShotError> {
+    let context = argument_bytes(context);
+    if context.len() > 255 {
+        return Err(OneShotError::ContextTooLong);
+    }
+    Ok(context)
+}
+
 unsafe fn sign_one_shot(
     algorithm: f64,
-    data_ptr: i64,
+    data: f64,
     key_val: f64,
-) -> Result<*mut perry_runtime::buffer::BufferHeader, DigestRefusal> {
-    let alg = one_shot_algorithm(algorithm);
-    let data = bytes_from_ptr(data_ptr);
-    let key_bits = key_val.to_bits();
-    let pem = match crypto_key_input_to_private_pem(key_bits) {
-        Some(pem) => pem,
-        None => return Ok(alloc_buffer_from_slice(&[])),
-    };
-    if let Some(signing_key) = parse_ed25519_private_surrogate(&pem) {
-        use ed25519_dalek::Signer as _;
-        if let Some(refusal) = DigestRefusal::for_ed25519(alg.as_deref()) {
-            return Err(refusal);
+) -> Result<*mut perry_runtime::buffer::BufferHeader, OneShotError> {
+    check_algorithm(algorithm);
+    check_bytes_argument(data, "data");
+    check_sign_key(key_val);
+    // Reading a key option can run a getter, which can collect or throw, so
+    // nothing is copied before the key is read.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let [algorithm, data, key] = [algorithm, data, key_val].map(|v| scope.root_nanbox_f64(v));
+    let options = KeyOptions::read(&key);
+    let context = scope.root_nanbox_f64(ml_dsa_context(&key));
+    let key = PrivateKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PRIVATE);
+    let digest = NamedDigest::new(js_string_bytes(algorithm.get_nanbox_f64().to_bits()))?;
+    if !key.signs() {
+        return Err(OneShotError::Refused(NOT_FOR_THIS_KEY));
+    }
+    let data = argument_bytes(data.get_nanbox_f64());
+    let signature = match key {
+        PrivateKeyMaterial::Ed25519(key) => {
+            use ed25519_dalek::Signer as _;
+            digest.none()?;
+            key.sign(&data).to_bytes().to_vec()
         }
-        let signature = signing_key.sign(&data);
-        return Ok(alloc_buffer_from_slice(&signature.to_bytes()));
-    }
-    if let Some((algorithm, private_der)) = pq_private_key_from_pem(&pem) {
-        // ML-DSA signs the message itself; `{ key, context }` carries the
-        // FIPS 204 context string. An ML-KEM key cannot sign.
-        let context = ml_dsa_context(key_bits);
-        let signature = if algorithm.is_signature() {
-            pq_sign(algorithm, &private_der, &data, &context)
-        } else {
-            None
-        };
-        return Ok(alloc_buffer_from_slice(&signature.unwrap_or_default()));
-    }
-    let alg = match normalize_sign_algorithm(&alg.unwrap_or_default()) {
-        Some(alg) => alg,
-        None => return Ok(alloc_buffer_from_slice(&[])),
-    };
-    if let Some(signing_key) = parse_ec_signing_key_pem(&pem) {
-        let signature = signing_key
-            .sign(alg, &data, key_input_uses_ieee_p1363(key_bits))
-            .unwrap_or_default();
-        return Ok(alloc_buffer_from_slice(&signature));
-    }
-    let private_key = match parse_rsa_private_key_pem(&pem) {
-        Some(key) => key,
-        None => return Ok(alloc_buffer_from_slice(&[])),
-    };
-
-    let signature = if key_input_uses_rsa_pss(key_bits) {
-        let salt_len = key_input_pss_salt_len(key_bits, alg);
-        sign_rsa_pss_data(alg, private_key, &data, salt_len)
-    } else {
-        sign_rsa_data(alg, private_key, &data)
+        PrivateKeyMaterial::Pq(algorithm, der) => {
+            digest.none()?;
+            let context = context_bytes(context.get_nanbox_f64())?;
+            pq_sign(algorithm, &der, &data, &context)
+                .ok_or(OneShotError::Refused(UNSUPPORTED_OPERATION))?
+        }
+        key => key
+            .sign_digest(digest.prehash()?, &data, &options)
+            .map_err(OneShotError::Refused)?,
     };
     Ok(alloc_buffer_from_slice(&signature))
 }
 
-/// The FIPS 204 context string of `crypto.sign` / `crypto.verify`'s
-/// `{ key, context }` key argument (empty when absent). node rejects one
-/// longer than 255 bytes with a RangeError.
-unsafe fn ml_dsa_context(key_bits: u64) -> Vec<u8> {
-    let context = object_field_bytes(key_bits, b"context").unwrap_or_default();
-    if context.len() > 255 {
-        let message = "context string must be at most 255 bytes";
-        let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-        perry_runtime::exception::throw_core(perry_runtime::error::CoreError::range_error(message));
+/// The `context` of a one-shot call's `{ key, context }` key argument: bytes,
+/// or `undefined`. Only an ML-DSA key uses it, as its FIPS 204 context string.
+unsafe fn ml_dsa_context(key: &perry_runtime::gc::RuntimeHandle) -> f64 {
+    let context = object_field_value(key.get_nanbox_f64().to_bits(), b"context");
+    let value = f64::from_bits(context.bits());
+    if !context.is_undefined() && (context.is_any_string() || !is_byte_source(value)) {
+        perry_runtime::validators::throw_invalid_arg_type(
+            "options.context",
+            "an instance of Buffer, TypedArray, or DataView",
+            value,
+        );
     }
-    context
+    value
 }
 
 /// `crypto.sign(algorithm, data, key, callback)` callback form.
@@ -239,14 +264,14 @@ unsafe fn ml_dsa_context(key_bits: u64) -> Vec<u8> {
 /// `(err, signature)` on a later turn and returns `undefined` — code after the
 /// call runs before the callback.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_sign_async(
+pub unsafe extern "C-unwind" fn js_crypto_sign_async(
     algorithm: f64,
-    data_ptr: i64,
+    data: f64,
     key_val: f64,
     callback_bits: f64,
 ) -> f64 {
     let undefined = f64::from_bits(JSValue::undefined().bits());
-    let (err, value) = match sign_one_shot(algorithm, data_ptr, key_val) {
+    let (err, value) = match sign_one_shot(algorithm, data, key_val) {
         Ok(buf) if buf.is_null() => (f64::from_bits(JSValue::null().bits()), undefined),
         Ok(buf) => (
             f64::from_bits(JSValue::null().bits()),
@@ -260,95 +285,67 @@ pub unsafe extern "C" fn js_crypto_sign_async(
 
 /// crypto.verify("RSA-SHA256", data, publicOrPrivateKeyPem, signature) -> boolean.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_verify_rsa_sha256(
+pub unsafe extern "C-unwind" fn js_crypto_verify_rsa_sha256(
     algorithm: f64,
-    data_ptr: i64,
+    data: f64,
     key_val: f64,
-    sig_ptr: i64,
+    signature: f64,
 ) -> f64 {
-    verify_one_shot(algorithm, data_ptr, key_val, sig_ptr).unwrap_or_else(|refusal| refusal.throw())
+    verify_one_shot(algorithm, data, key_val, signature).unwrap_or_else(|refusal| refusal.throw())
 }
 
 unsafe fn verify_one_shot(
     algorithm: f64,
-    data_ptr: i64,
+    data: f64,
     key_val: f64,
-    sig_ptr: i64,
-) -> Result<f64, DigestRefusal> {
-    let alg = one_shot_algorithm(algorithm);
-    let data = bytes_from_ptr(data_ptr);
-    let key_bits = key_val.to_bits();
-    let sig_bytes = bytes_from_ptr(sig_ptr);
-    let pem = match crypto_key_input_to_public_pem(key_bits) {
-        Some(pem) => pem,
-        None => return Ok(js_bool(false)),
-    };
-    if let Some(verifying_key) = parse_ed25519_public_surrogate(&pem) {
-        use ed25519_dalek::Verifier as _;
-        if let Some(refusal) = DigestRefusal::for_ed25519(alg.as_deref()) {
-            return Err(refusal);
+    signature: f64,
+) -> Result<f64, OneShotError> {
+    check_algorithm(algorithm);
+    check_bytes_argument(data, "data");
+    // As in `sign_one_shot`: nothing is copied before the key is read.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let [algorithm, data, key, signature] =
+        [algorithm, data, key_val, signature].map(|v| scope.root_nanbox_f64(v));
+    let options = KeyOptions::read(&key);
+    let context = scope.root_nanbox_f64(ml_dsa_context(&key));
+    check_bytes_argument(signature.get_nanbox_f64(), "signature");
+    let key = PublicKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PUBLIC);
+    let digest = NamedDigest::new(js_string_bytes(algorithm.get_nanbox_f64().to_bits()))?;
+    if !key.verifies() {
+        return Err(OneShotError::Refused(NOT_FOR_THIS_KEY));
+    }
+    let data = argument_bytes(data.get_nanbox_f64());
+    let signature = argument_bytes(signature.get_nanbox_f64());
+    let valid = match key {
+        PublicKeyMaterial::Ed25519(key) => {
+            use ed25519_dalek::Verifier as _;
+            digest.none()?;
+            ed25519_dalek::Signature::try_from(signature.as_slice())
+                .is_ok_and(|signature| key.verify(&data, &signature).is_ok())
         }
-        let signature = match ed25519_dalek::Signature::try_from(sig_bytes.as_slice()) {
-            Ok(sig) => sig,
-            Err(_) => return Ok(js_bool(false)),
-        };
-        return Ok(js_bool(verifying_key.verify(&data, &signature).is_ok()));
-    }
-    if let Some((algorithm, public_der)) = pq_public_key_from_pem(&pem) {
-        let context = ml_dsa_context(key_bits);
-        return Ok(js_bool(
-            algorithm.is_signature()
-                && pq_verify(algorithm, &public_der, &data, &context, &sig_bytes),
-        ));
-    }
-    let alg = match normalize_sign_algorithm(&alg.unwrap_or_default()) {
-        Some(alg) => alg,
-        None => return Ok(js_bool(false)),
+        PublicKeyMaterial::Pq(algorithm, der) => {
+            digest.none()?;
+            let context = context_bytes(context.get_nanbox_f64())?;
+            pq_verify(algorithm, &der, &data, &context, &signature)
+        }
+        key => key
+            .verify_digest(digest.prehash()?, &data, &signature, &options)
+            .map_err(OneShotError::Refused)?,
     };
-    if let Some(public_key) = parse_ec_public_key_pem(&pem) {
-        let p1363 = key_input_uses_ieee_p1363(key_bits);
-        return Ok(js_bool(public_key.verify(alg, &data, &sig_bytes, p1363)));
-    }
-    let public_key = match parse_rsa_public_key_pem(&pem) {
-        Some(key) => key,
-        None => return Ok(js_bool(false)),
-    };
-    if key_input_uses_rsa_pss(key_bits) {
-        let signature = match RsaPssSignature::from_bytes_with_max_len(
-            sig_bytes.as_slice(),
-            RSA_MAX_SIGNATURE_LEN,
-        ) {
-            Ok(sig) => sig,
-            Err(_) => return Ok(js_bool(false)),
-        };
-        let salt_len = key_input_pss_salt_len(key_bits, alg);
-        return Ok(js_bool(verify_rsa_pss_data(
-            alg, public_key, &data, &signature, salt_len,
-        )));
-    }
-    let signature = match RsaPkcs1v15Signature::from_bytes_with_max_len(
-        sig_bytes.as_slice(),
-        RSA_MAX_SIGNATURE_LEN,
-    ) {
-        Ok(sig) => sig,
-        Err(_) => return Ok(js_bool(false)),
-    };
-
-    let ok = verify_rsa_data(alg, public_key, &data, &signature);
-    Ok(js_bool(ok))
+    Ok(js_bool(valid))
 }
 
 /// `crypto.verify(algorithm, data, key, signature, callback)` callback form,
 /// delivered on a later turn like `crypto.sign`'s.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_verify_async(
+pub unsafe extern "C-unwind" fn js_crypto_verify_async(
     algorithm: f64,
-    data_ptr: i64,
+    data: f64,
     key_val: f64,
-    sig_ptr: i64,
+    signature: f64,
     callback_bits: f64,
 ) -> f64 {
-    let (err, ok) = match verify_one_shot(algorithm, data_ptr, key_val, sig_ptr) {
+    let (err, ok) = match verify_one_shot(algorithm, data, key_val, signature) {
         Ok(ok) => (f64::from_bits(JSValue::null().bits()), ok),
         Err(refusal) => (
             refusal.callback_error(),
@@ -359,103 +356,116 @@ pub unsafe extern "C" fn js_crypto_verify_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-/// crypto.publicEncrypt(publicOrPrivateKeyPem, data) -> Buffer.
-///
-/// Matches Node's default RSA_PKCS1_OAEP_PADDING with SHA-1 for PEM keys.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_public_encrypt(
-    key_ptr: i64,
-    data_ptr: i64,
-) -> *mut perry_runtime::buffer::BufferHeader {
-    let key_bytes = bytes_from_ptr(key_ptr);
-    let pem = match String::from_utf8(key_bytes) {
-        Ok(pem) => pem,
-        Err(_) => return alloc_buffer_from_slice(&[]),
-    };
-    let public_key = match parse_rsa_public_key_pem(&pem) {
-        Some(key) => key,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let data = bytes_from_ptr(data_ptr);
-    let mut rng = rand::rngs::SysRng;
-    match public_key.encrypt(&mut rng, Oaep::<Sha1>::new(), &data) {
-        Ok(ciphertext) => alloc_buffer_from_slice(&ciphertext),
-        Err(_) => alloc_buffer_from_slice(&[]),
+/// The key text of an RSA transform and the bytes of its `buffer`. As in Node,
+/// both types are checked before the key is parsed.
+unsafe fn rsa_arguments(
+    key: f64,
+    buffer: f64,
+    arg: KeyArg,
+    private: bool,
+) -> (Zeroizing<String>, Zeroizing<Vec<u8>>) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let buffer = scope.root_nanbox_f64(buffer);
+    let pem = key_input_pem_after(key, arg, private, || {
+        check_bytes_argument(buffer.get_nanbox_f64(), "buffer");
+    });
+    (pem, Zeroizing::new(argument_bytes(buffer.get_nanbox_f64())))
+}
+
+unsafe fn rsa_public_arguments(
+    key: f64,
+    buffer: f64,
+) -> Result<(RsaPublicKey, Zeroizing<Vec<u8>>), KeyRefusal> {
+    let (pem, buffer) = rsa_arguments(key, buffer, KeyArg::PUBLIC, false);
+    match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
+        Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer)),
+        Some(_) => Err(NOT_FOR_THIS_KEY),
+        None => Err(UNSUPPORTED_KEY),
     }
 }
 
-/// crypto.privateDecrypt(privateKeyPem, ciphertext) -> Buffer.
-///
-/// Matches Node's default RSA_PKCS1_OAEP_PADDING with SHA-1 for PEM keys.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_private_decrypt(
-    key_ptr: i64,
-    data_ptr: i64,
-) -> *mut perry_runtime::buffer::BufferHeader {
-    let key_bytes = bytes_from_ptr(key_ptr);
-    let pem = match String::from_utf8(key_bytes) {
-        Ok(pem) => pem,
-        Err(_) => return alloc_buffer_from_slice(&[]),
-    };
-    let private_key = match parse_rsa_private_key_pem(&pem) {
-        Some(key) => key,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let ciphertext = bytes_from_ptr(data_ptr);
-    let mut rng = rand::rngs::SysRng;
-    match private_key.decrypt_blinded(&mut rng, Oaep::<Sha1>::new(), &ciphertext) {
-        Ok(plaintext) => alloc_buffer_from_slice(&plaintext),
-        Err(_) => alloc_buffer_from_slice(&[]),
+unsafe fn rsa_private_arguments(
+    key: f64,
+    buffer: f64,
+) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>), KeyRefusal> {
+    let arg = KeyArg::PRIVATE.named("privateKey");
+    let (pem, buffer) = rsa_arguments(key, buffer, arg, true);
+    match PrivateKeyMaterial::parse(&private_pem_or_surrogate(pem)) {
+        Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer)),
+        Some(_) => Err(NOT_FOR_THIS_KEY),
+        None => Err(UNSUPPORTED_KEY),
     }
 }
 
-/// crypto.privateEncrypt(privateKeyPem, data) -> Buffer.
-///
-/// Implements Node's default RSA_PKCS1_PADDING using the same PKCS#1 v1.5
-/// type-1 block shape as unprefixed RSA signatures. Paired with
-/// `publicDecrypt` below for the RSA public/private transform tests present
-/// in Node and Bun.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_private_encrypt(
-    key_ptr: i64,
-    data_ptr: i64,
+/// The result of an RSA transform. The key has dropped before this throws.
+unsafe fn transform_result(
+    result: Result<Vec<u8>, KeyRefusal>,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let key_bytes = bytes_from_ptr(key_ptr);
-    let pem = match String::from_utf8(key_bytes) {
-        Ok(pem) => pem,
-        Err(_) => return alloc_buffer_from_slice(&[]),
-    };
-    let private_key = match parse_rsa_private_key_pem(&pem) {
-        Some(key) => key,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let data = bytes_from_ptr(data_ptr);
-    match private_key.sign(Pkcs1v15Sign::new_unprefixed(), &data) {
-        Ok(ciphertext) => alloc_buffer_from_slice(&ciphertext),
-        Err(_) => alloc_buffer_from_slice(&[]),
+    match result {
+        Ok(bytes) => alloc_buffer_from_slice(&Zeroizing::new(bytes)),
+        Err(refusal) => throw_key_refusal(refusal),
     }
 }
 
-/// crypto.publicDecrypt(publicOrPrivateKeyPem, ciphertext) -> Buffer.
+/// `crypto.publicEncrypt(key, buffer)`, with node's default padding:
+/// RSA_PKCS1_OAEP_PADDING with SHA-1.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_public_decrypt(
-    key_ptr: i64,
-    data_ptr: i64,
+pub unsafe extern "C-unwind" fn js_crypto_public_encrypt(
+    key: f64,
+    buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let key_bytes = bytes_from_ptr(key_ptr);
-    let pem = match String::from_utf8(key_bytes) {
-        Ok(pem) => pem,
-        Err(_) => return alloc_buffer_from_slice(&[]),
-    };
-    let public_key = match parse_rsa_public_key_pem(&pem) {
-        Some(key) => key,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let ciphertext = bytes_from_ptr(data_ptr);
-    match rsa_public_unpad_pkcs1_type1(&public_key, &ciphertext) {
-        Some(plaintext) => alloc_buffer_from_slice(&plaintext),
-        None => alloc_buffer_from_slice(&[]),
-    }
+    transform_result(rsa_public_arguments(key, buffer).and_then(|(key, buffer)| {
+        key.encrypt(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &buffer)
+            .map_err(|_| TOO_LARGE_FOR_KEY)
+    }))
+}
+
+/// `crypto.privateDecrypt(key, buffer)`, with `publicEncrypt`'s padding.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_crypto_private_decrypt(
+    key: f64,
+    buffer: f64,
+) -> *mut perry_runtime::buffer::BufferHeader {
+    transform_result(
+        rsa_private_arguments(key, buffer).and_then(|(key, buffer)| {
+            key.decrypt_blinded(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &buffer)
+                .map_err(|_| {
+                    (
+                        "error:02000079:rsa routines::oaep decoding error",
+                        "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
+                    )
+                })
+        }),
+    )
+}
+
+/// `crypto.privateEncrypt(key, buffer)`: node's default RSA_PKCS1_PADDING is the
+/// type-1 block of an unprefixed RSA signature.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_crypto_private_encrypt(
+    key: f64,
+    buffer: f64,
+) -> *mut perry_runtime::buffer::BufferHeader {
+    transform_result(
+        rsa_private_arguments(key, buffer).and_then(|(key, buffer)| {
+            key.sign(Pkcs1v15Sign::new_unprefixed(), &buffer)
+                .map_err(|_| TOO_LARGE_FOR_KEY)
+        }),
+    )
+}
+
+/// `crypto.publicDecrypt(key, buffer)`, the inverse of `privateEncrypt`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_crypto_public_decrypt(
+    key: f64,
+    buffer: f64,
+) -> *mut perry_runtime::buffer::BufferHeader {
+    transform_result(rsa_public_arguments(key, buffer).and_then(|(key, buffer)| {
+        rsa_public_unpad_pkcs1_type1(&key, &buffer).ok_or((
+            "error:0200006A:rsa routines::block type is not 01",
+            "ERR_OSSL_RSA_BLOCK_TYPE_IS_NOT_01",
+        ))
+    }))
 }
 
 /// crypto.createPublicKey(key) minimal PEM-KeyObject surrogate.
@@ -490,16 +500,10 @@ pub unsafe extern "C" fn js_crypto_create_public_key(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *mut StringHeader {
-    let pem = match crypto_key_input_to_private_pem(key_bits.to_bits()) {
-        Some(pem) => pem,
-        None => {
-            perry_runtime::fs::validate::throw_type_error_with_code(
-                "Invalid key object type, expected private key material",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
-    };
+pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
+    key_bits: f64,
+) -> *mut StringHeader {
+    let pem = crypto_key_input_to_private_pem(key_bits, KeyArg::CREATE_PRIVATE);
     let pem = match curve25519_surrogate_from_pem(&pem) {
         Some((surrogate, true)) => Zeroizing::new(surrogate),
         _ => pem,
@@ -518,11 +522,11 @@ pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *m
     // private key, or that carry a PEM `-----BEGIN ... PRIVATE KEY-----` header
     // (covers encrypted / DER-in-PEM forms the surrogate parsers may not cover);
     // reject everything else.
-    if asym_type.is_none() && !pem.contains("PRIVATE KEY") {
-        perry_runtime::fs::validate::throw_type_error_with_code(
-            "Invalid PEM formatted message.",
-            "ERR_OSSL_PEM_NO_START_LINE",
-        );
+    let unusable = !pem.contains("PRIVATE KEY") || is_sec1_without_curve(&pem);
+    if asym_type.is_none() && unusable {
+        // The text may be a secret of another kind.
+        drop(pem);
+        throw_key_refusal(UNSUPPORTED_KEY);
     }
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     if let Some(asym_type) = asym_type {
@@ -532,16 +536,10 @@ pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *m
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_public_key_value(key_bits: f64) -> *mut StringHeader {
-    let pem = match crypto_key_input_to_public_pem(key_bits.to_bits()) {
-        Some(pem) => pem,
-        None => {
-            perry_runtime::fs::validate::throw_type_error_with_code(
-                "Invalid key object type, expected public key material",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
-    };
+pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
+    key_bits: f64,
+) -> *mut StringHeader {
+    let pem = crypto_key_input_to_public_pem(key_bits, KeyArg::PUBLIC);
     let asym_type = classify_public_key_surrogate(&pem);
     // Mirror `createPrivateKey`: Node throws on non-key material rather than
     // producing a `type === undefined` key. jsonwebtoken's verify() does
@@ -551,10 +549,7 @@ pub unsafe extern "C" fn js_crypto_create_public_key_value(key_bits: f64) -> *mu
     // an HS256 token with "invalid algorithm"). Accept only classifiable public
     // keys or PEM-headed input; reject everything else.
     if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
-        perry_runtime::fs::validate::throw_type_error_with_code(
-            "Invalid PEM formatted message.",
-            "ERR_OSSL_PEM_NO_START_LINE",
-        );
+        throw_key_refusal(UNSUPPORTED_KEY);
     }
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     if let Some(asym_type) = asym_type {
@@ -609,7 +604,7 @@ pub(super) unsafe fn generate_named_key_pair(
     alg_ptr: i64,
     options_bits: f64,
 ) -> Result<*mut ObjectHeader, RsaKeygenError> {
-    let name = String::from_utf8(bytes_from_ptr(alg_ptr)).unwrap_or_default();
+    let name = String::from_utf8(name_argument(alg_ptr, "type")).unwrap_or_default();
     generate_key_pair(&name, options_bits)
 }
 
@@ -734,18 +729,23 @@ fn x25519_dhkem_shared_secret(dh: &[u8; 32], enc: &[u8; 32], recipient: &[u8; 32
     shared
 }
 
-/// The KEM operation `encapsulate` / `decapsulate` could not complete: node
-/// reports it as `ERR_CRYPTO_OPERATION_FAILED`, thrown by the synchronous form
-/// and passed to the callback by the asynchronous one.
-struct KemFailed;
+/// Why a KEM call failed.
+enum KemError {
+    /// The argument holds no key: thrown by both forms.
+    NoKey,
+    /// node's `ERR_CRYPTO_OPERATION_FAILED`: thrown by the synchronous form and
+    /// passed to the callback by the asynchronous one.
+    Failed,
+}
 
-/// node's `ERR_CRYPTO_OPERATION_FAILED` for a key `encapsulate` /
-/// `decapsulate` cannot use, or a ciphertext of the wrong length.
-fn throw_kem_failed(operation: &str) -> ! {
-    perry_runtime::fs::validate::throw_error_with_code(
-        &format!("{operation} failed"),
-        "ERR_CRYPTO_OPERATION_FAILED",
-    )
+fn throw_kem_error(error: KemError, operation: &str) -> ! {
+    match error {
+        KemError::NoKey => throw_key_refusal(UNSUPPORTED_KEY),
+        KemError::Failed => perry_runtime::fs::validate::throw_error_with_code(
+            &format!("{operation} failed"),
+            "ERR_CRYPTO_OPERATION_FAILED",
+        ),
+    }
 }
 
 /// Delivers a KEM job's `(err, value)` on a later turn, as node's
@@ -753,7 +753,7 @@ fn throw_kem_failed(operation: &str) -> ! {
 /// failure reaches the callback instead of the caller.
 unsafe fn schedule_kem_callback(
     callback_bits: f64,
-    outcome: Result<f64, KemFailed>,
+    outcome: Result<f64, KemError>,
     operation: &str,
 ) {
     const CODE: &str = "ERR_CRYPTO_OPERATION_FAILED";
@@ -761,7 +761,8 @@ unsafe fn schedule_kem_callback(
     let undefined = f64::from_bits(JSValue::undefined().bits());
     let (err, value) = match outcome {
         Ok(value) => (null, value),
-        Err(KemFailed) => {
+        Err(error @ KemError::NoKey) => throw_kem_error(error, operation),
+        Err(KemError::Failed) => {
             let message = format!("{operation} failed");
             let error = perry_runtime::error::js_error_value_with_code(
                 message.as_ptr(),
@@ -781,15 +782,12 @@ unsafe fn schedule_kem_callback(
 /// Node returns `{ sharedKey, ciphertext }` where the ciphertext is the
 /// ephemeral public key and `sharedKey` is the RFC 9180 DHKEM shared secret.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeader {
-    encapsulate(key_val).unwrap_or_else(|KemFailed| throw_kem_failed("Encapsulation"))
+pub unsafe extern "C-unwind" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeader {
+    encapsulate(key_val).unwrap_or_else(|error| throw_kem_error(error, "Encapsulation"))
 }
 
-unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
-    let public_value = match crypto_key_input_to_public_pem(key_val.to_bits()) {
-        Some(value) => value,
-        None => return Ok(js_object_alloc(0, 0)),
-    };
+unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemError> {
+    let public_value = crypto_key_input_to_public_pem(key_val, KeyArg::PUBLIC);
     if let Some((algorithm, public_der)) = pq_public_key_from_pem(&public_value) {
         // ML-KEM.Encaps (FIPS 203). An ML-DSA key cannot encapsulate.
         let encapsulated = if algorithm.is_signature() {
@@ -797,10 +795,10 @@ unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
         } else {
             pq_encapsulate(algorithm, &public_der)
         };
-        let (ciphertext, shared) = encapsulated.ok_or(KemFailed)?;
+        let (ciphertext, shared) = encapsulated.ok_or(KemError::Failed)?;
         return Ok(encapsulation_object(&shared, &ciphertext));
     }
-    let public = parse_x25519_public_surrogate(&public_value).ok_or(KemFailed)?;
+    let public = parse_x25519_public_surrogate(&public_value).ok_or(KemError::Failed)?;
     let mut seed = [0u8; 32];
     rand::rng().fill_bytes(&mut seed);
     let private = x25519_dalek::StaticSecret::from(seed);
@@ -808,7 +806,7 @@ unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
     let peer_public = x25519_dalek::PublicKey::from(public);
     let shared = private.diffie_hellman(&peer_public);
     if !shared.was_contributory() {
-        return Err(KemFailed);
+        return Err(KemError::Failed);
     }
     let shared =
         x25519_dhkem_shared_secret(shared.as_bytes(), ephemeral_public.as_bytes(), &public);
@@ -828,7 +826,10 @@ unsafe fn encapsulation_object(shared: &[u8], ciphertext: &[u8]) -> *mut ObjectH
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_encapsulate_async(key_val: f64, callback_bits: f64) -> f64 {
+pub unsafe extern "C-unwind" fn js_crypto_encapsulate_async(
+    key_val: f64,
+    callback_bits: f64,
+) -> f64 {
     let outcome =
         encapsulate(key_val).map(|obj| f64::from_bits(JSValue::pointer(obj as *const u8).bits()));
     schedule_kem_callback(callback_bits, outcome, "Encapsulation");
@@ -837,41 +838,46 @@ pub unsafe extern "C" fn js_crypto_encapsulate_async(key_val: f64, callback_bits
 
 /// `crypto.decapsulate(privateKey, ciphertext)` for X25519 ciphertexts.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_decapsulate(
+pub unsafe extern "C-unwind" fn js_crypto_decapsulate(
     key_val: f64,
     ciphertext_val: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     decapsulate(key_val, ciphertext_val)
-        .unwrap_or_else(|KemFailed| throw_kem_failed("Decapsulation"))
+        .unwrap_or_else(|error| throw_kem_error(error, "Decapsulation"))
 }
 
 unsafe fn decapsulate(
     key_val: f64,
     ciphertext_val: f64,
-) -> Result<*mut perry_runtime::buffer::BufferHeader, KemFailed> {
-    let private_value = match crypto_key_input_to_private_pem(key_val.to_bits()) {
-        Some(value) => value,
-        None => return Ok(alloc_buffer_from_slice(&[])),
-    };
-    if let Some((algorithm, private_der)) = pq_private_key_from_pem(&private_value) {
-        let ciphertext = crypto_value_bytes(ciphertext_val);
-        let shared = if algorithm.is_signature() {
-            None
-        } else {
-            pq_decapsulate(algorithm, &private_der, &ciphertext)
-        };
-        return shared
-            .map(|shared| alloc_buffer_from_slice(&shared))
-            .ok_or(KemFailed);
+) -> Result<*mut perry_runtime::buffer::BufferHeader, KemError> {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let ciphertext = scope.root_nanbox_f64(ciphertext_val);
+    let private_value = crypto_key_input_to_private_pem(key_val, KeyArg::PRIVATE);
+    let ciphertext = ciphertext.get_nanbox_f64();
+    if !is_byte_source(ciphertext) {
+        drop(private_value);
+        throw_not_bytes(ciphertext, "ciphertext");
     }
-    let private = parse_x25519_private_surrogate(&private_value).ok_or(KemFailed)?;
-    let ciphertext = crypto_value_bytes(ciphertext_val);
-    let ciphertext: [u8; 32] = ciphertext.as_slice().try_into().map_err(|_| KemFailed)?;
-    let private = x25519_dalek::StaticSecret::from(private);
+    let ciphertext = argument_bytes(ciphertext);
+    let private = match PrivateKeyMaterial::parse(&private_value) {
+        Some(PrivateKeyMaterial::X25519(private)) => private,
+        Some(PrivateKeyMaterial::Pq(algorithm, der)) if !algorithm.is_signature() => {
+            return pq_decapsulate(algorithm, &der, &ciphertext)
+                .map(|shared| alloc_buffer_from_slice(&shared))
+                .ok_or(KemError::Failed);
+        }
+        Some(_) => return Err(KemError::Failed),
+        None => return Err(KemError::NoKey),
+    };
+    let ciphertext: [u8; 32] = ciphertext
+        .as_slice()
+        .try_into()
+        .map_err(|_| KemError::Failed)?;
+    let private = x25519_dalek::StaticSecret::from(*private);
     let recipient = x25519_dalek::PublicKey::from(&private);
     let secret = private.diffie_hellman(&x25519_dalek::PublicKey::from(ciphertext));
     if !secret.was_contributory() {
-        return Err(KemFailed);
+        return Err(KemError::Failed);
     }
     Ok(alloc_buffer_from_slice(&x25519_dhkem_shared_secret(
         secret.as_bytes(),
@@ -881,7 +887,7 @@ unsafe fn decapsulate(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_decapsulate_async(
+pub unsafe extern "C-unwind" fn js_crypto_decapsulate_async(
     key_val: f64,
     ciphertext_val: f64,
     callback_bits: f64,

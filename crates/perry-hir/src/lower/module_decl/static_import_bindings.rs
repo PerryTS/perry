@@ -56,6 +56,17 @@ pub(crate) fn pre_register_static_import_bindings(
         let raw_source = import_decl.src.value.as_str().unwrap_or("").to_string();
         let source = canonicalize_native_import_source(&raw_source);
 
+        for specifier in &import_decl.specifiers {
+            let (local, type_only) = match specifier {
+                ast::ImportSpecifier::Named(named) => (&named.local, named.is_type_only),
+                ast::ImportSpecifier::Default(default) => (&default.local, false),
+                ast::ImportSpecifier::Namespace(namespace) => (&namespace.local, false),
+            };
+            if !import_decl.type_only && !type_only {
+                ctx.import_declaration_names.insert(local.sym.to_string());
+            }
+        }
+
         // Native imports need their module/method-specific registration, which
         // the ordinary declaration pass performs. This pass fixes source
         // modules, whose value bindings all share the imported-function path.

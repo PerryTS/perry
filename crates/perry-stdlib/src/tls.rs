@@ -39,6 +39,7 @@ mod module_api;
 mod socket_api;
 pub(crate) use dispatch::install_client_socket_arm;
 pub(crate) use module_api::install_ext_net_connect;
+mod signed_by;
 mod turnloop_server;
 #[cfg(all(test, feature = "turnloop-http-client"))]
 mod turnloop_server_tests;
@@ -176,6 +177,8 @@ struct TlsSocketState {
     alpn_protocol: Option<String>,
     servername: Option<String>,
     peer_certificate: Vec<u8>,
+    /// The rest of the chain the peer sent, as DER one after another.
+    peer_issuers: Vec<u8>,
     own_certificate: Vec<u8>,
     server_handle: Option<i64>,
 }
@@ -880,6 +883,7 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
             alpn_protocol: None,
             servername,
             peer_certificate: Vec::new(),
+            peer_issuers: Vec::new(),
             own_certificate: servers()
                 .lock()
                 .unwrap()
@@ -1183,6 +1187,7 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
             alpn_protocol: None,
             servername: None,
             peer_certificate: Vec::new(),
+            peer_issuers: Vec::new(),
             own_certificate: Vec::new(),
             server_handle: None,
         },

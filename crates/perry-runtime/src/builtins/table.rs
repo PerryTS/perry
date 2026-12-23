@@ -183,7 +183,15 @@ fn own_property(object: &crate::gc::RuntimeHandle<'_>, name: &str) -> Option<f64
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
     let owned = crate::object::js_object_has_own(object.get_nanbox_f64(), key.get_nanbox_f64());
-    (crate::value::js_is_truthy(owned) != 0)
+    // For a native handle that answers only for keys the program added; its
+    // built-in ones (`StringDecoder.encoding`) are in the key list alone.
+    let listed = || {
+        JSValue::from_bits(object.get_nanbox_u64()).is_handle()
+            && own_key_names(object.get_nanbox_f64())
+                .iter()
+                .any(|key| key == name)
+    };
+    (crate::value::js_is_truthy(owned) != 0 || listed())
         .then(|| crate::value::js_dyn_index_get(object.get_nanbox_f64(), key.get_nanbox_f64()))
 }
 
@@ -194,9 +202,10 @@ fn is_row_object(value: f64) -> bool {
 }
 
 /// Node's walk of a table of rows: one line per own key of `data`, one column
-/// per key of its rows (or per name in `properties`), and a `Values` column for
-/// the rows that are primitives. Reading or formatting a cell can run a getter
-/// or an inspect hook that moves `data` and its rows.
+/// per key of its rows, and a `Values` column for the rows that are primitives.
+/// With `properties` the columns are those names, whatever the rows are.
+/// Reading or formatting a cell can run a getter or an inspect hook that moves
+/// `data` and its rows.
 fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<String>>) {
     let indices = own_key_names(data.get_nanbox_f64());
     let mut columns: Vec<(String, Vec<(usize, String)>)> = Vec::new();
@@ -206,7 +215,8 @@ fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<Str
         let scope = crate::gc::RuntimeHandleScope::new();
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
         let row = scope.root_nanbox_f64(own_property(data, index).unwrap_or(undefined));
-        if !is_row_object(row.get_nanbox_f64()) {
+        let is_object = is_row_object(row.get_nanbox_f64());
+        if !is_object && properties.is_none() {
             values.push((line, format_table_cell(row.get_nanbox_f64())));
             continue;
         }
@@ -218,6 +228,9 @@ fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<Str
                 columns.push((name.clone(), Vec::new()));
                 columns.len() - 1
             });
+            if !is_object {
+                continue;
+            }
             if let Some(cell) = own_property(&row, &name) {
                 columns[column].1.push((line, format_table_cell(cell)));
             }
@@ -269,8 +282,17 @@ fn table_of_entries(entry_headers: &[&str], entries: &[Vec<crate::gc::RuntimeHan
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) {
     unsafe {
+        let is_array = crate::array::js_array_is_array(properties);
+        if !JSValue::from_bits(properties.to_bits()).is_undefined()
+            && crate::value::js_is_truthy(is_array) == 0
+        {
+            crate::fs::validate::throw_received_type_error(
+                "The \"properties\" argument must be an instance of Array. Received ",
+                properties,
+            );
+        }
         let jsval = JSValue::from_bits(value.to_bits());
-        if !jsval.is_pointer() {
+        if !jsval.is_reference() {
             // Primitives just print via the dynamic logger.
             js_console_log_dynamic(value);
             return;
@@ -280,8 +302,20 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
         let only_properties = table_properties_from_value(properties);
         let value = data.get_nanbox_f64();
         let jsval = JSValue::from_bits(value.to_bits());
+        if jsval.is_handle() {
+            // An id, not an address: nothing below may read it.
+            table_of_rows(&data, only_properties);
+            return;
+        }
         let raw_addr = jsval.as_pointer::<u8>() as usize;
-        if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some() {
+        let is_typed_array =
+            crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some();
+        let is_view = is_typed_array || crate::buffer::is_uint8_view_buffer(raw_addr);
+        if is_view && only_properties.is_some() {
+            table_of_rows(&data, only_properties);
+            return;
+        }
+        if is_typed_array {
             let ta = raw_addr as *const crate::typedarray_hook_slots::TypedArrayHeader;
             let length = crate::typedarray_hook_slots::js_typed_array_length(ta).max(0) as usize;
             let headers = vec!["(index)".to_string(), "Values".to_string()];
@@ -297,7 +331,7 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
             render_table(&headers, &rows);
             return;
         }
-        if crate::buffer::is_uint8_view_buffer(raw_addr) {
+        if is_view {
             let buf = raw_addr as *const crate::buffer::BufferHeader;
             let length = crate::buffer::store::length(buf as usize);
             let headers = vec!["(index)".to_string(), "Values".to_string()];

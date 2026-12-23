@@ -592,12 +592,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_pbkdf2_bytes",
         I64,
-        &[I64, I64, DOUBLE, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_pbkdf2_async_alg",
         DOUBLE,
-        &[I64, I64, DOUBLE, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_argon2_sync", I64, &[I64, DOUBLE]);
     module.declare_function("js_crypto_argon2_async", DOUBLE, &[I64, DOUBLE, DOUBLE]);
@@ -612,12 +612,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_hkdf_bytes_alg",
         I64,
-        &[I64, I64, I64, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_hkdf_async_alg",
         DOUBLE,
-        &[I64, I64, I64, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_scrypt_bytes", I64, &[I64, I64, DOUBLE, DOUBLE]);
     module.declare_function(
@@ -625,26 +625,26 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, I64, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, I64, DOUBLE]);
+    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function(
         "js_crypto_sign_async",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_rsa_sha256",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_async",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_public_encrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_private_decrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_private_encrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_public_decrypt", I64, &[I64, I64]);
+    module.declare_function("js_crypto_public_encrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_private_decrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_create_public_key", I64, &[I64]);
     module.declare_function("js_crypto_create_private_key_value", I64, &[DOUBLE]);
     module.declare_function("js_crypto_create_public_key_value", I64, &[DOUBLE]);
@@ -698,7 +698,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     );
     // `crypto.createSecretKey(key, encoding?)` — returns Uint8Array-marked
     // BufferHeader of the key bytes (jose accepts Uint8Array for HS*).
-    module.declare_function("js_crypto_create_secret_key", I64, &[I64, I64]);
+    module.declare_function("js_crypto_create_secret_key", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_generate_key_sync", I64, &[I64, DOUBLE]);
     module.declare_function(
         "js_crypto_generate_key_async",
@@ -772,12 +772,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_create_hash", DOUBLE, &[I64]);
     module.declare_function("js_crypto_create_hash_options", DOUBLE, &[I64, DOUBLE]);
     // #1367: `new X509Certificate(pem|der)` — parses to a NaN-boxed handle.
-    module.declare_function("js_crypto_x509_new", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_x509_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_verify_spkac", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_public_key", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_challenge", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_crypto_create_sign", DOUBLE, &[I64]);
-    module.declare_function("js_crypto_create_verify", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_create_sign", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_verify", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_create_ecdh", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_crypto_create_diffie_hellman",
@@ -796,6 +796,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Same handle protocol as `js_crypto_create_hash` — POINTER_TAG box, then
     // HANDLE_METHOD_DISPATCH routes `.update` / `.digest` to `dispatch_hmac`.
     module.declare_function("js_crypto_create_hmac", DOUBLE, &[I64, I64]);
+    module.declare_function(
+        "js_crypto_create_hmac_options",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE],
+    );
     // #11516: handle-free hash/HMAC chains — the digest state lives in a
     // caller-provided frame slot; the "state" value is that slot's address.
     module.declare_function("js_crypto_chain_hash_init", DOUBLE, &[PTR, I64, DOUBLE]);
@@ -806,7 +811,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_string_from_wtf8_bytes", I64, &[I64, I32]);
     // Buffer.alloc(size, fill) — returns raw *mut BufferHeader.
     module.declare_function("js_buffer_alloc", I64, &[I32, I32]);
-    module.declare_function("js_buffer_alloc_fill_value", I64, &[I32, DOUBLE, I32]);
+    module.declare_function("js_buffer_alloc_fill_value", I64, &[I32, DOUBLE, DOUBLE]);
     // Issue #579: `new ArrayBuffer(size)` — zero-filled BufferHeader of `size`
     // bytes that subsequent `new Uint8Array(ab)` views ALIAS via shared pointer.
     module.declare_function("js_array_buffer_new", I64, &[I32]);

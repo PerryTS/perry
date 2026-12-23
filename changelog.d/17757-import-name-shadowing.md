@@ -1,0 +1,3 @@
+A class, function, enum or local declared nearer than an import of the same name is now what the name refers to inside its scope, for native modules and for the program's own files, and the import is the binding again after it. `{ class EventEmitter {} new EventEmitter() }` built the imported class, and after `{ const Dep = class {} }` an imported `Dep` built the block's class (#17725).
+
+`new C()` in a closure that runs before the block's `class C` now throws the dead-zone `ReferenceError` also when an outer class or an import is called `C`. A parameter or local named like an enum now hides the enum in member reads (`function f(Color) { return Color.Red; }`).

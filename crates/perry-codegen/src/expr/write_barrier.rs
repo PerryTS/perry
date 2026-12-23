@@ -456,8 +456,10 @@ pub(crate) fn emit_write_barrier_slot_generation_tested(
 /// false edge goes to the numeric arm ([`emit_satb_numeric_arm`]): the
 /// marking byte, then the same parent gate, into the same barrier block.
 /// `SlotStore::Init` (a fresh object's field, a slot above the array's length)
-/// drops nothing the snapshot holds: no numeric arm, and the caller may store
-/// first.
+/// drops nothing the snapshot holds: no numeric arm. An array append still
+/// emits it before its store, like every element store: the barrier is a call,
+/// and no call may stand between an element write and the length that
+/// publishes it.
 pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     ctx: &mut FnCtx<'_>,
     parent_handle: &str,
@@ -752,6 +754,9 @@ pub(crate) fn emit_layout_note_slot_aware_on_block(
 /// The write barrier rides inside the same arm: it is a no-op unless the NEW
 /// value is pointer-bearing, so an arm entered whenever EITHER is
 /// pointer-bearing is a superset of what it needs.
+///
+/// Every call comes before the slot write (barrier, then note, then the store
+/// in a block of its own).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx: &mut FnCtx<'_>,
@@ -769,9 +774,6 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
         let blk = ctx.block();
         let old_double = blk.load(DOUBLE, slot_ptr);
         let old_bits = blk.bitcast_double_to_i64(&old_double);
-        // GC_STORE_AUDIT(BARRIERED): the slot write is unconditional; the
-        // bookkeeping below is what the pointer test gates.
-        blk.store(DOUBLE, value_double, slot_ptr);
         let value_bits = blk.bitcast_double_to_i64(value_double);
         (old_bits, value_bits)
     };
@@ -784,6 +786,9 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     // collector then skipped the slot and `a = [undefined]; a[0] = f` read a
     // stale pointer after the next scavenge.
     if !layout_note_needed && !write_barrier_emitted {
+        // GC_STORE_AUDIT(POINTER_FREE): the caller proved that neither a note
+        // nor a barrier is owed here (it emits its own barrier first).
+        ctx.block().store(DOUBLE, value_double, slot_ptr);
         return value_bits;
     }
     let book_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
@@ -800,6 +805,9 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
+        if write_barrier_emitted {
+            emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
+        }
         if layout_note_needed {
             emit_layout_note_slot_aware_on_block(
                 blk,
@@ -809,12 +817,12 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
                 &old_bits,
             );
         }
-        if write_barrier_emitted {
-            emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
-        }
         blk.br(&done_label);
     }
     ctx.current_block = done_idx;
+    // GC_STORE_AUDIT(BARRIERED): the slot write is unconditional; the
+    // bookkeeping above is what the pointer test gates.
+    ctx.block().store(DOUBLE, value_double, slot_ptr);
     value_bits
 }
 
@@ -836,8 +844,10 @@ const APPEND_LAYOUT_NOTE_HEADER_BITS_I16: &str = "14336"; // 0x3800
 /// told there was nothing to note (#13491).
 ///
 /// `arr_handle` must be a live, non-forwarded array head (the caller's guard
-/// already read its `_reserved` word), and the caller must bump `length` only
-/// after this returns: an append is noted at `slot_index == length`.
+/// already read its `_reserved` word). The caller stores the slot and then the
+/// length in the continuation this leaves current, with no call in between: an
+/// append is noted at `slot_index == length`, and the note describes
+/// the array with that element in it.
 pub(crate) fn emit_append_layout_note_gated(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
@@ -891,116 +901,24 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
     slot_addr: &str,
     write_barrier_needed: bool,
 ) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        false,
-        None,
-    )
-}
-
-/// As [`emit_jsvalue_slot_store_on_block`] with a caller-supplied `value_bits`
-/// (the array push, #7469).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    value_bits: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        false,
-        Some(value_bits),
-    )
-}
-
-/// As [`emit_jsvalue_slot_store_on_block`], but for an **in-place element
-/// overwrite** of a slot that already holds a valid value: routes the layout
-/// note through `js_gc_note_slot_layout_aware`, which loads the previous slot
-/// value and skips the thread-local layout hashmap when old and new have the
-/// same heap-pointer classification. Array element-shape bookkeeping still
-/// runs for pointer-over-pointer. Use only where the slot is guaranteed
-/// initialized (array `arr[i] = …` overwrites), not for fresh-slot
-/// appends/literals or object field writes (which are POINTER_FREE-dominated
-/// and only pay the extra load).
-/// This is the dominant per-write cost on downgraded `any[]` numeric loops
-/// (#5094) and gives ~9× on `bench_numeric_array_downgrade` without regressing
-/// `bench_object_property`.
-pub(crate) fn emit_jsvalue_slot_store_scalar_aware_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        true,
-        None,
-    )
-}
-
-/// The scalar-aware slot store with its layout note DEFERRED to the caller:
-/// loads the slot's previous value, writes the new one through the shared
-/// (audited) store, and returns `(value_bits, old_bits)` so the caller can
-/// decide inline whether the runtime note would act at all before calling it.
-/// The caller owns the note and the barrier.
-pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-) -> (String, String) {
-    let old_double = blk.load(DOUBLE, slot_ptr);
-    let old_bits = blk.bitcast_double_to_i64(&old_double);
-    let value_bits = emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        "",
-        "",
-        false,
-        "",
-        "",
-        false,
-        false,
-        None,
-    )
-    .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double));
-    (value_bits, old_bits)
+    let value_bits = (layout_note_needed || write_barrier_needed)
+        .then(|| blk.bitcast_double_to_i64(value_double));
+    // GCCONC slice 3: the barrier runs before the store so the runtime entry
+    // reads the word the store drops (SATB). It is a GC leaf; its remembered
+    // half reads only the slot's address, so the order is otherwise free.
+    if write_barrier_needed {
+        let bits = value_bits.as_deref().expect("value bits for the barrier");
+        emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, bits);
+    }
+    // The note reads the value, never the slot: like every element store, all
+    // bookkeeping precedes the write.
+    if layout_note_needed {
+        let bits = value_bits.as_deref().expect("value bits for the note");
+        emit_layout_note_slot_on_block(blk, layout_parent_bits, slot_index, bits);
+    }
+    // GC_STORE_AUDIT(BARRIERED): generated heap JSValue stores route through this shared emitter.
+    blk.store(DOUBLE, value_double, slot_ptr);
+    value_bits
 }
 
 /// #7511 — emit the `i1` predicate "these NaN-boxed bits MAY carry a heap
@@ -1311,68 +1229,6 @@ pub(crate) fn emit_jsvalue_slot_store_value_tested(
     // barrier above ran first unless the stored bits carry no heap pointer and
     // no cycle marks.
     ctx.block().store(DOUBLE, value_double, slot_ptr);
-    Some(value_bits)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_jsvalue_slot_store_on_block_inner(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-    scalar_aware: bool,
-    value_bits_override: Option<&str>,
-) -> Option<String> {
-    // The scalar-aware layout note needs the slot's PREVIOUS value to decide
-    // whether the slot's pointer-ness actually changed; load it before the
-    // store overwrites it. Only when both a note is needed and the caller opted
-    // into the scalar-aware path (the slot is a valid in-place overwrite).
-    let old_bits = if scalar_aware && layout_note_needed {
-        let old_double = blk.load(DOUBLE, slot_ptr);
-        Some(blk.bitcast_double_to_i64(&old_double))
-    } else {
-        None
-    };
-    let value_bits = (layout_note_needed || write_barrier_needed).then(|| {
-        value_bits_override
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double))
-    });
-    // GCCONC slice 3: the barrier runs before the store so the runtime entry
-    // reads the word the store drops (SATB). It is a GC leaf; its remembered
-    // half reads only the slot's address, so the order is otherwise free.
-    if write_barrier_needed {
-        let bits = value_bits.as_deref().expect("value bits for the barrier");
-        emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, bits);
-    }
-    // GC_STORE_AUDIT(BARRIERED): generated heap JSValue stores route through this shared emitter.
-    blk.store(DOUBLE, value_double, slot_ptr);
-    let Some(value_bits) = value_bits else {
-        return None;
-    };
-    if layout_note_needed {
-        match old_bits.as_deref() {
-            // Same-classification overwrites leave the GC slot mask unchanged.
-            // The aware note skips the general layout pipeline; its runtime
-            // pointer-over-pointer arm still maintains Array element-shape
-            // metadata (#5094).
-            Some(old) => emit_layout_note_slot_aware_on_block(
-                blk,
-                layout_parent_bits,
-                slot_index,
-                &value_bits,
-                old,
-            ),
-            None => {
-                emit_layout_note_slot_on_block(blk, layout_parent_bits, slot_index, &value_bits)
-            }
-        }
-    }
     Some(value_bits)
 }
 

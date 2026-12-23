@@ -24,6 +24,7 @@ mod hash_chain;
 mod hash_handles;
 mod kdf;
 pub(crate) mod key_encoding;
+mod key_material;
 mod keys;
 mod mac;
 mod pkcs12;
@@ -38,8 +39,8 @@ mod x509;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
 use self::{
-    cipher::*, ec_sign::*, ecdh_curve::*, kdf::*, key_encoding::*, keys::*, random::*,
-    rsa_keygen::*, util::*, x509::*,
+    cipher::*, ec_sign::*, ecdh_curve::*, kdf::*, key_encoding::*, key_material::*, keys::*,
+    random::*, rsa_keygen::*, util::*, x509::*,
 };
 
 // Public re-exports preserve the parent module surface for FFI entry points.

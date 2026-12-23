@@ -127,6 +127,30 @@ impl Endpoint for rustls::server::UnbufferedServerConnection {
     }
 }
 
+/// Reports the name each ClientHello asks for. rustls exposes a server's SNI
+/// only on its buffered connection; certificate selection sees it on both.
+#[derive(Debug)]
+struct SniObserver {
+    inner: Arc<dyn rustls::server::ResolvesServerCert>,
+    requested: Arc<std::sync::OnceLock<String>>,
+}
+
+impl rustls::server::ResolvesServerCert for SniObserver {
+    fn resolve(
+        &self,
+        hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        if let Some(name) = hello.server_name() {
+            let _ = self.requested.set(name.to_owned());
+        }
+        self.inner.resolve(hello)
+    }
+
+    fn only_raw_public_keys(&self) -> bool {
+        self.inner.only_raw_public_keys()
+    }
+}
+
 enum Session {
     Client(Box<rustls::client::UnbufferedClientConnection>),
     Server(Box<rustls::server::UnbufferedServerConnection>),
@@ -137,6 +161,8 @@ pub struct TlsSession {
     session: Session,
     /// The name a client verifies its peer against; a server has none.
     server_name: Option<rustls::pki_types::ServerName<'static>>,
+    /// The SNI a server's client sent; never set on a client session.
+    requested_name: Arc<std::sync::OnceLock<String>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -175,15 +201,24 @@ impl TlsSession {
 
     /// A server session for an accepted `https` / `tls` connection.
     pub fn server(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
-        let conn = rustls::server::UnbufferedServerConnection::new(config)
+        let requested = Arc::new(std::sync::OnceLock::new());
+        let mut config = (*config).clone();
+        config.cert_resolver = Arc::new(SniObserver {
+            inner: config.cert_resolver.clone(),
+            requested: requested.clone(),
+        });
+        let conn = rustls::server::UnbufferedServerConnection::new(Arc::new(config))
             .map_err(|e| node_message(&e))?;
-        Ok(Self::with(Session::Server(Box::new(conn)), None))
+        let mut session = Self::with(Session::Server(Box::new(conn)), None);
+        session.requested_name = requested;
+        Ok(session)
     }
 
     fn with(session: Session, server_name: Option<rustls::pki_types::ServerName<'static>>) -> Self {
         Self {
             session,
             server_name,
+            requested_name: Arc::default(),
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -224,6 +259,11 @@ impl TlsSession {
     /// request keeps when it sends no SNI.
     pub fn server_name(&self) -> Option<&rustls::pki_types::ServerName<'static>> {
         self.server_name.as_ref()
+    }
+
+    /// The SNI host name a server session's client asked for.
+    pub fn requested_server_name(&self) -> Option<&str> {
+        self.requested_name.get().map(String::as_str)
     }
 
     pub fn is_client(&self) -> bool {
@@ -524,7 +564,7 @@ pub fn node_message(error: &rustls::Error) -> String {
             expected,
             presented,
         }) => altname_reason(expected, presented),
-        _ => None,
+        _ => crate::tls::node_cause(error).map(|(_, text)| text.to_string()),
     };
     let text = text.unwrap_or_else(|| error.to_string());
     format!("{}: {text}", node_code(error))
@@ -622,17 +662,20 @@ pub fn node_failure(failure: &str) -> (&str, String) {
 
 /// Node's cause code alone, for `err.code`.
 pub fn node_code(error: &rustls::Error) -> &'static str {
-    crate::tls::node_cause_code(error).unwrap_or_else(|| turnloop_tls::node_error_code(error))
+    crate::tls::node_cause(error)
+        .map(|(code, _)| code)
+        .unwrap_or_else(|| turnloop_tls::node_error_code(error))
 }
 
 /// Construct a pure client codec for an independently owned phase-C transport.
 /// The caller stores this session in its existing connection record and owns
 /// all driver submissions; this function has no transport or JS side effects.
+/// Without a `ca` the platform's roots are trusted; an empty one trusts nothing.
 pub fn open_client_session(
     servername: &str,
     verify: bool,
     alpn: Vec<Vec<u8>>,
-    ca: Vec<Vec<u8>>,
+    ca: Option<Vec<Vec<u8>>>,
 ) -> Result<TlsSession, String> {
     let config = crate::tls::TlsClientConfigData::for_alpn(alpn, ca);
     let config = crate::tls::build_client_config(verify, Some(&config))?;

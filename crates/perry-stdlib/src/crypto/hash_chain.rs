@@ -200,13 +200,20 @@ impl DigestEncoding {
             };
         }
         let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-        // `object_field_bits` rejects non-object payloads itself.
         if (bits >> 48) as u16 == 0x7FFD && !perry_runtime::buffer::is_registered_buffer(addr) {
-            let output_len = object_field_bits(bits, b"outputLength")
-                .and_then(|b| nanboxed_to_usize(f64::from_bits(b)));
-            let kind = object_field_string(bits, b"outputEncoding")
-                .map(|name| digest_kind(&name))
-                .unwrap_or(DigestKind::Hex);
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let options = scope.root_nanbox_f64(arg);
+            let encoding = object_field_bits(bits, b"outputEncoding");
+            if let Some(encoding) = encoding {
+                let encoding = f64::from_bits(encoding);
+                perry_runtime::validators::validate_string(encoding, "outputEncoding");
+            }
+            let kind = encoding
+                .and_then(|encoding| string_from_jsvalue(encoding))
+                .map_or(DigestKind::Hex, |name| digest_kind(&name));
+            let output_len =
+                uint32_option(options.get_nanbox_f64(), b"outputLength", "outputLength")
+                    .map(|length| length as usize);
             return DigestEncoding { kind, output_len };
         }
         buffer

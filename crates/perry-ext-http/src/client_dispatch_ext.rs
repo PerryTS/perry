@@ -53,6 +53,22 @@ pub(crate) fn ensure_registered() {
     });
 }
 
+/// The members only an `https.Agent` has.
+fn is_https_agent_member(name: &str) -> bool {
+    matches!(
+        name,
+        "_getSession" | "_cacheSession" | "_evictSession" | "_sessionCache" | "maxCachedSessions"
+    )
+}
+
+/// Whether the handle is an agent that has a listed member called `name`.
+fn agent_has(handle: i64, name: &str, listed: fn(&str) -> bool) -> bool {
+    if is_https_agent_member(name) {
+        return crate::agent::is_https(handle);
+    }
+    listed(name) && crate::js_ext_http_agent_is_handle(handle) != 0
+}
+
 fn is_agent_method(name: &str) -> bool {
     matches!(
         name,
@@ -82,7 +98,6 @@ fn is_agent_property(name: &str) -> bool {
             | "sockets"
             | "freeSockets"
             | "requests"
-            | "_sessionCache"
     )
 }
 
@@ -95,6 +110,8 @@ fn is_agent_writable(name: &str) -> bool {
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
+            | "defaultPort"
+            | "protocol"
             | "createConnection"
             | "createSocket"
     )
@@ -136,6 +153,7 @@ fn is_client_request_property(name: &str) -> bool {
         || matches!(
             name,
             "method"
+                | "agent"
                 | "protocol"
                 | "host"
                 | "path"
@@ -317,7 +335,7 @@ unsafe extern "C" fn http_client_method_dispatch_ext(
         if name.is_empty() {
             return 0;
         }
-        if is_agent_method(name) && crate::js_ext_http_agent_is_handle(handle) != 0 {
+        if agent_has(handle, name, is_agent_method) {
             let v = crate::js_ext_http_agent_dispatch_method(
                 handle, method_ptr, method_len, args_ptr, args_len,
             );
@@ -354,7 +372,7 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
         if name.is_empty() {
             return 0;
         }
-        if is_agent_property(name) && crate::js_ext_http_agent_is_handle(handle) != 0 {
+        if agent_has(handle, name, is_agent_property) {
             let v = crate::js_ext_http_agent_dispatch_property(handle, property_ptr, property_len);
             return claim(out, v);
         }
@@ -412,11 +430,10 @@ unsafe extern "C" fn http_client_property_set_dispatch_ext(
 ) -> i32 {
     unsafe {
         let name = name_str(property_ptr, property_len);
-        if !is_agent_writable(name) || crate::js_ext_http_agent_is_handle(handle) == 0 {
+        if !agent_has(handle, name, is_agent_writable) {
             return 0;
         }
-        crate::js_ext_http_agent_dispatch_property_set(handle, property_ptr, property_len, value);
-        1
+        crate::js_ext_http_agent_dispatch_property_set(handle, property_ptr, property_len, value)
     }
 }
 

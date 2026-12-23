@@ -350,7 +350,15 @@ pub fn map_cons(
             key,
             act: act_map(act, &mut n, &mut k),
         },
-        UnnamedSet { target, site } => UnnamedSet { target, site },
+        UnnamedSet {
+            target,
+            site,
+            index,
+        } => UnnamedSet {
+            target,
+            site,
+            index,
+        },
         PlainKey { origin, act } => PlainKey {
             origin,
             act: act_map(act, &mut n, &mut k),

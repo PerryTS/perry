@@ -1179,13 +1179,11 @@ fn util_inspect_styles() -> f64 {
         let styles = scope.root_nanbox_f64(value);
         let regexp = scope.root_nanbox_f64(util_inspect_highlight_regexp_value());
         let key = crate::string::js_string_from_bytes(b"regexp".as_ptr(), 6);
-        unsafe {
-            js_object_set_field_by_name(
-                crate::value::js_nanbox_get_pointer(styles.get_nanbox_f64()) as *mut ObjectHeader,
-                key,
-                regexp.get_nanbox_f64(),
-            );
-        }
+        js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(styles.get_nanbox_f64()) as *mut ObjectHeader,
+            key,
+            regexp.get_nanbox_f64(),
+        );
         let value = styles.get_nanbox_f64();
         slot.set(value.to_bits());
         value

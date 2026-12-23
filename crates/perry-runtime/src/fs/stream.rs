@@ -1062,6 +1062,7 @@ pub(crate) extern "C" fn write_stream_write_impl(
     cb: f64,
 ) -> f64 {
     let id = stream_id_of(closure);
+    crate::validators::refuse_key_chunk(chunk);
     let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
     let Some(chunk_value) = chunk_value else {
         call_stream_callback0(callback.unwrap_or_else(undefined_value));
@@ -1105,6 +1106,7 @@ pub(crate) extern "C" fn write_stream_end_impl(
     cb: f64,
 ) -> f64 {
     let id = stream_id_of(closure);
+    crate::validators::refuse_key_chunk(chunk);
     let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback.unwrap_or_else(undefined_value));

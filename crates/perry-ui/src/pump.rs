@@ -4,7 +4,7 @@
 
 unsafe extern "C" {
     safe fn js_loop_settle_once();
-    safe fn js_run_stdlib_pump();
+    fn js_run_stdlib_pump();
     safe fn js_loop_turn_nonblocking();
     safe fn js_await_loop_tick_timers() -> i32;
     safe fn js_frame_pump_default() -> i32;
@@ -24,7 +24,7 @@ pub const INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
 /// `frames` runs the due `onFrame` callbacks (see [`frames`]).
 pub fn turn(frames: impl FnOnce()) {
     js_loop_settle_once();
-    js_run_stdlib_pump();
+    unsafe { js_run_stdlib_pump() };
     js_loop_turn_nonblocking();
     // Like await, a host turn yields the enclosing callback's dispatch guard.
     // One phase covers timeouts and intervals. The final drain only runs jobs.

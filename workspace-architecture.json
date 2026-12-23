@@ -84,7 +84,8 @@
       "perry-update-manifest",
       "perry-updater",
       "perry-wasm-host",
-      "perry-wpfacts"
+      "perry-wpfacts",
+      "perry-x509"
     ],
     "perry_dependency_closure": [
       "perry",
@@ -415,6 +416,10 @@
     },
     "perry-wpfacts": {
       "category": "compiler-core",
+      "decision": "keep"
+    },
+    "perry-x509": {
+      "category": "runtime-core",
       "decision": "keep"
     }
   }

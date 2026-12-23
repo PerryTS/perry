@@ -218,7 +218,11 @@ impl Model {
             Cons::AnyAccessors { origin, key, act } => {
                 format!("anyaccessors {n} {origin} {} {act:?}", self.key_name(*key))
             }
-            Cons::UnnamedSet { target, site } => format!("unnamedset {n} {target} {site}"),
+            Cons::UnnamedSet {
+                target,
+                site,
+                index,
+            } => format!("unnamedset {n} {target} {site} {index}"),
             Cons::StoreTopProto { origin, src } => format!("storetopproto {n} {origin} {src}"),
             Cons::ChainSet { origin, key, of } => format!("chainset {n} {origin} {key:?} {of}"),
             Cons::ChainRecv { origin } => format!("chainrecv {n} {origin}"),

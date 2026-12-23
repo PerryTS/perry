@@ -1028,6 +1028,15 @@ impl Model {
                 && (!self.global_any_off || self.symbol_only_shape(shape))
                 && !self.key_names_known_str(key, "__proto__")
             {
+                // With `--allow-computed-proto-writes` the unknown String
+                // may be `"__proto__"` (`store_key_names_proto`): that one
+                // case is the named store, which runs the setter on the
+                // global object (B.2.2.1.2); every other String is the own
+                // property below.
+                if !num_only && !self.own_define_site(site) && self.store_key_names_proto(key) {
+                    let pk = Key::Named(self.atom("__proto__"));
+                    self.store_into(t, pk, src, site);
+                }
                 let (ga, replay) = if num_only {
                     (builtins::global_num_field(self), self.elem_key())
                 } else {
@@ -1220,11 +1229,15 @@ impl Model {
             self.json_key_fired.push((true, src));
         }
         // An element store's key is a number: it never names `__proto__`.
-        // OPTIMISTIC (owner 2026-11-16): an unknown string key of a store is
-        // never "__proto__" (DECISIONS 217, as for computed reads). Only a
-        // key whose KNOWN strings include it runs the setter, and only with
-        // `--allow-computed-proto-writes` or at a site the program does not
-        // check: at a checked site no computed key does (`proto_checked`).
+        // OPTIMISTIC (owner 2026-11-16): without
+        // `--allow-computed-proto-writes` an unknown string key of a store
+        // is never "__proto__" (DECISIONS 217, as for computed reads): only
+        // a key whose KNOWN strings include it runs the setter, and only at
+        // a site the program does not check: at a checked site no computed
+        // key does (`proto_checked`). With the flag no site is checked and
+        // the program stores as Node does: every key that MAY be the String
+        // "__proto__" may run the setter (`store_key_names_proto`), so each
+        // value it stores may become the receiver's prototype.
         if (key.is_any()
             && (self.computed_proto_writes
                 || !self
@@ -1233,7 +1246,7 @@ impl Model {
                     .is_some_and(|s| s.proto_checked))
             && !num_only
             && !json_key
-            && self.key_names_known_str(key, "__proto__")
+            && self.store_key_names_proto(key)
             || matches!(key, Key::Named(a) if self.is_proto_key(Key::Named(a))))
             && !self.own_define_site(site)
         {

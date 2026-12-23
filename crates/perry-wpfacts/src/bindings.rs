@@ -922,6 +922,15 @@ pub struct ModuleBindings {
     pub quiet_ta_store_keys: Vec<u32>,
     /// Canonical numeric keys only. A quiet expando still stores the original RHS.
     pub numeric_ta_store_keys: Vec<u32>,
+    /// Rule R-TA-KEY-MISS (`quiet_sites`, `derive::ta_key_miss`): element
+    /// reads, by `element_offset`, whose key is a Number or `undefined` at
+    /// every copy and may be `undefined`, where no receiver and no object on
+    /// a receiver's prototype chain can hold a property named "undefined"
+    /// (data or accessor) at any time of the run. ECMA-262 7.1.19, 10.4.5.4,
+    /// 10.1.8.1: the read under the key `undefined` gives `undefined` and
+    /// runs no code; under a Number it is TypedArrayGetElement. The site's
+    /// receivers are R-TA-SITE's to prove (`ta_elements`). Sorted.
+    pub ta_key_miss: Vec<u32>,
     /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
     /// `element_offset`, the one owner kind every receiver value has at
     /// every copy, with bit `ta_elements::NULLISH` when the receiver may

@@ -435,3 +435,115 @@ fn a_weakmap_self_cycle_does_not_keep_its_key_id() {
         );
     });
 }
+
+/// A key exchange object holds a private key, so it must not outlive its last
+/// reference.
+#[cfg(feature = "crypto")]
+#[test]
+fn an_unreachable_key_exchange_object_is_dropped() {
+    on_mutator(|| {
+        let string = |text: &str| {
+            let text = perry_runtime::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+            f64::from_bits(perry_runtime::JSValue::string_ptr(text).bits())
+        };
+        let objects = unsafe {
+            [
+                crate::crypto::js_crypto_create_ecdh(string("prime256v1")),
+                crate::crypto::js_crypto_get_diffie_hellman(string("modp5")),
+            ]
+        };
+        let ids = objects.map(|object| perry_runtime::js_nanbox_get_pointer(object));
+        for id in ids {
+            assert!(handle_exists(id));
+        }
+        collect();
+        for id in ids {
+            assert!(!handle_exists(id), "the private key outlived its object");
+        }
+    });
+}
+
+/// Reading `raw` allocates while it borrows the certificate, so a certificate
+/// that nothing else holds must outlive a full trace in that allocation.
+#[cfg(feature = "crypto")]
+#[test]
+fn a_certificate_outlives_the_allocation_of_its_raw_bytes() {
+    /// Hides the ids from the conservative scan of this test's frames.
+    const HIDE: Handle = 0x5a5a_5a5a_5a5a;
+    const CERTS: u32 = 60;
+    // Keep only the certificate's own frame below the read.
+    #[inline(never)]
+    fn read_raw(hidden: Handle) -> f64 {
+        unsafe { crate::crypto::dispatch_x509_property(std::hint::black_box(hidden ^ HIDE), "raw") }
+    }
+    #[inline(never)]
+    fn create(certs: f64) -> Vec<Handle> {
+        const PEM: &str = "-----BEGIN CERTIFICATE-----\n\
+            MIIDQTCCAimgAwIBAgIUdM+DrVg0qioOfxnnJUQ14DHSQcAwDQYJKoZIhvcNAQEL\n\
+            BQAwHjEcMBoGA1UEAwwTdW51c2VkLXN1YmplY3QudGVzdDAeFw0yNjA2MDMyMzAz\n\
+            MjhaFw0yNzA2MDMyMzAzMjhaMB4xHDAaBgNVBAMME3VudXNlZC1zdWJqZWN0LnRl\n\
+            c3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCyPe7y2KXjojSt4kCi\n\
+            Cw4uLwKbM4P9pfG37XfJpPkMjOloI8dTKOlw5wUokg5wDYjZg3+4etfj3RyMyweo\n\
+            168rkbXZHC21v5zw34FWBthCj3bLl/B2KU76Ki0DrFSQ3XHmuMTzYieLhryewQfC\n\
+            5B2u7TINIuugFWXGh/9qB3WqJn4XAJ3V4POhy9sak52Cggb8gUKVOdm1rqiXP5Xa\n\
+            TioaTJqsXNrM7vJ01CioL50uBdkzrokqeZASd1/Ouo+iELPLARjmdgY1t0qsus4I\n\
+            cYsHYk6SjBQspUSut6WY1bU6DjaeiD7RaIhET1RUe8OC+uagIoMimNs1xHJlJzkt\n\
+            M/03AgMBAAGjdzB1MFQGA1UdEQRNMEuCDiouZXhhbXBsZS50ZXN0gg9mKi5wYXJ0\n\
+            aWFsLnRlc3SCFCoubXVsdGkuZXhhbXBsZS50ZXN0ghJleGFjdC5leGFtcGxlLnRl\n\
+            c3QwHQYDVR0OBBYEFMrzNiJDY7M2fpUFtLH5xvt9bHDdMA0GCSqGSIb3DQEBCwUA\n\
+            A4IBAQAbV7JZllcIGWs/QZIo6f3yVyA4dzmyKEG+7PIS+SPUi5h/R9+6h5+Ess1E\n\
+            7+n+IW5EP8UNq4kFJaoQRwNWRxiELUghxJKe96dsGah3NnkADTJv9hksw9x2GEtb\n\
+            0r9R20cFOb6pQxL/bvNHXWUkac+OSWUeG0/7ya/lhXKwy82BP0dC7bmsPyOmc9VF\n\
+            fDesTnn9TS09mCm5dIvrqx6Cv+oIyzsjm7bx4tWYGKr655r22Grmftr2hj0JQpjH\n\
+            sTpZDRKnqL+RSjqPykoAaHVgEOz87TwLbtnmxbTRVjaxC2nwm+08gQnvabO4PS6z\n\
+            JNYX4btmoYsWnMu+LjpBMYBf/TKz\n\
+            -----END CERTIFICATE-----";
+        let create = |_| unsafe {
+            let text = perry_runtime::js_string_from_bytes(PEM.as_ptr(), PEM.len() as u32);
+            let cert =
+                crate::crypto::js_crypto_x509_new(perry_runtime::js_nanbox_string(text as i64));
+            perry_runtime::js_array_push_f64(array(certs), cert);
+            perry_runtime::js_nanbox_get_pointer(cert) ^ HIDE
+        };
+        (0..CERTS).map(create).collect()
+    }
+    fn array(value: f64) -> *mut perry_runtime::ArrayHeader {
+        perry_runtime::js_nanbox_get_pointer(value) as *mut _
+    }
+    fn new_array(capacity: u32) -> f64 {
+        perry_runtime::value::js_nanbox_pointer(perry_runtime::js_array_alloc(capacity) as i64)
+    }
+    // Collect at the allocation itself, not at a later safepoint.
+    unsafe { std::env::set_var("PERRY_GC_MOVING_LOOP_POLLS", "0") };
+    on_mutator(|| {
+        let scope = RuntimeHandleScope::new();
+        let certs = scope.root_nanbox_f64(new_array(CERTS));
+        let hidden = create(certs.get_nanbox_f64());
+        // Ages the ids: the next full trace decides them.
+        perry_runtime::gc::js_gc_collect();
+        let mut traced = 0;
+        for (index, hidden) in (0..).zip(hidden) {
+            perry_runtime::array::js_array_set_f64(
+                array(certs.get_nanbox_f64()),
+                index,
+                f64::from_bits(UNDEFINED),
+            );
+            let scope = RuntimeHandleScope::new();
+            let copies = scope.root_nanbox_f64(new_array(3000));
+            if !handle_exists(hidden ^ HIDE) {
+                continue;
+            }
+            let traces = full_traces();
+            for _ in 0..3000 {
+                let raw = read_raw(hidden);
+                if full_traces() != traces {
+                    assert!(handle_exists(hidden ^ HIDE), "freed while it was read");
+                    traced += 1;
+                    break;
+                }
+                perry_runtime::js_array_push_f64(array(copies.get_nanbox_f64()), raw);
+            }
+        }
+        assert!(traced > 0, "no full trace ran inside a read");
+    });
+}

@@ -118,6 +118,17 @@ fn rep_ir_kept(
     number: bool,
     kept: Option<bool>,
 ) -> String {
+    rep_ir_for(None, rep, key, number, kept)
+}
+
+/// [`rep_ir_kept`] for `target` (`None`: the host).
+fn rep_ir_for(
+    target: Option<&str>,
+    rep: FactsArrRep,
+    key: Option<(i64, i64)>,
+    number: bool,
+    kept: Option<bool>,
+) -> String {
     let m = lower(REP_SRC);
     let mut elision = ElisionFacts::default();
     for f in &m.functions {
@@ -137,6 +148,7 @@ fn rep_ir_kept(
         }
     }
     let opts = CompileOptions {
+        target: target.map(str::to_string),
         emit_ir_only: true,
         program_facts: ProgramFactsView {
             elision: Arc::new(elision),
@@ -248,6 +260,13 @@ fn a_key_outside_the_floor_is_bounded_by_the_capacity() {
 
 #[test]
 fn an_at_rest_receiver_decodes_its_i32_word() {
+    for target in crate::testing::NATIVE_TARGETS {
+        the_at_rest_word_is_decoded(target);
+    }
+}
+
+fn the_at_rest_word_is_decoded(target: &str) {
+    let rep_ir = |rep, key, number| rep_ir_for(Some(target), rep, key, number, None);
     // I32 at rest B2: the rep-keyed tier addresses an at-rest Array's slot
     // as a double Array's and decodes the I32 word (`rest_elems::decode`).
     let rest = FactsArrRep {
@@ -256,11 +275,16 @@ fn an_at_rest_receiver_decodes_its_i32_word() {
         noptr: false,
         ..BOARD
     };
-    // The loaded slot word itself is truncated to its low half.
+    // The loaded slot word itself is truncated to its low half. `f` holds the
+    // read's clones, and each numbers its registers from the start: a load
+    // and a truncation belong together only within one of them.
     let decodes = |f: &str| {
-        f.lines()
-            .filter_map(|l| l.trim().split_once(" = load i64, ptr "))
-            .any(|(word, _)| f.contains(&format!("trunc i64 {word} to i32")))
+        f.split("\ndefine ").any(|clone| {
+            clone
+                .lines()
+                .filter_map(|l| l.trim().split_once(" = load i64, ptr "))
+                .any(|(word, _)| clone.contains(&format!("trunc i64 {word} to i32")))
+        })
     };
     let ir = rep_ir(rest, Some((0, 127)), true);
     let f = body(&ir, "__at").join("\n");

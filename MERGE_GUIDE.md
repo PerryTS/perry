@@ -198,7 +198,7 @@ python3 scripts/native_export_collisions.py --no-raise-vs origin/main
 The lock check prints every changed package on a pass and names the consumer
 whose pin moved backwards on a failure. Removing a package with all its
 consumers is reported as removal. The export inventory covers runtime, stdlib,
-ffi and every remaining `perry-ext-*` crate, including name-argument macros.
+ffi and every remaining `perry-ext-*` crate, with their export macros expanded.
 Existing alternate providers are recorded by exact source path; adding a third
 provider or increasing that record in the same PR fails. Removing a duplicate
 requires pruning its record too. See `docs/native-export-audit.md` for the

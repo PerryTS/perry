@@ -175,68 +175,6 @@ fn downgrade_unknown_call_args(ctx: &mut FnCtx<'_>, args: &[Expr]) {
     }
 }
 
-/// `p.call(thisArg, ...rest)` / `p.apply(thisArg, argsArray)` where `p` is a
-/// Proxy (#3656). The HIR lowers the callee to `ProxyGet(p, "call"|"apply")`,
-/// which would otherwise read `.call`/`.apply` off the *target* and invoke the
-/// target directly. Per `Function.prototype.{call,apply}` semantics the `this`
-/// of the invocation is the proxy, so the call must route through the proxy's
-/// `[[Call]]` (the `apply` trap) with `thisArg` bound. Returns `None` when the
-/// callee isn't a proxy `.call`/`.apply` so the normal dispatch proceeds.
-pub(crate) fn try_lower_proxy_fn_call_apply(
-    ctx: &mut FnCtx<'_>,
-    callee: &Expr,
-    args: &[Expr],
-) -> Result<Option<String>> {
-    let Expr::ProxyGet { proxy, key } = callee else {
-        return Ok(None);
-    };
-    let is_apply = match key.as_ref() {
-        Expr::String(s) if s == "apply" => true,
-        Expr::String(s) if s == "call" => false,
-        _ => return Ok(None),
-    };
-    downgrade_unknown_call_expr(ctx, proxy);
-    downgrade_unknown_call_args(ctx, args);
-    // The proxy is live across `thisArg`'s lowering AND across the argument
-    // array's construction, and `thisArg` across the latter; the array is the
-    // #7154 accumulator on top of that. One group holds all three.
-    let rest: Vec<&Expr> = if is_apply {
-        Vec::new()
-    } else {
-        args.iter().skip(1).collect()
-    };
-    let this_expr = args.first();
-    let apply_array_expr = if is_apply { args.get(1) } else { None };
-    let result = with_rooted_group(ctx, 2, |ctx, g| {
-        let p = g.lower(ctx, proxy, true)?;
-        let this_slot = match this_expr {
-            Some(a) => Some(g.lower(ctx, a, true)?),
-            None => None,
-        };
-        let arr_box = match apply_array_expr {
-            // 2nd arg is the already-built argument array (a JSValue), and it
-            // is the LAST lowering in the arm — only the two group re-reads
-            // below it, which are loads.
-            Some(a) => lower_expr(ctx, a)?,
-            None => {
-                let arr = build_args_array(ctx, g, &rest)?;
-                nanbox_pointer_inline(ctx.block(), &arr)
-            }
-        };
-        let p = g.reread(ctx, p)?;
-        let this_arg = match this_slot {
-            Some(i) => g.reread(ctx, i)?,
-            None => undefined_literal(),
-        };
-        Ok(ctx.block().call(
-            DOUBLE,
-            "js_function_apply_proxy",
-            &[(DOUBLE, &p), (DOUBLE, &this_arg), (DOUBLE, &arr_box)],
-        ))
-    })?;
-    Ok(Some(result))
-}
-
 /// Build a NaN-boxed argument array inside `group`'s scope.
 ///
 /// Replaces `expr::helpers::proxy_build_args_array`, which threaded the array's
@@ -290,11 +228,6 @@ pub(crate) fn try_lower_proxy_method_call(
         downgrade_unknown_call_args(ctx, args);
         return crate::lower_call::lower_computed_key_call(ctx, proxy, key, args).map(Some);
     };
-    // `.call`/`.apply` route through the proxy's [[Call]] (apply trap) and are
-    // handled by `try_lower_proxy_fn_call_apply`, which runs first.
-    if method_name == "call" || method_name == "apply" {
-        return Ok(None);
-    }
     downgrade_unknown_call_expr(ctx, proxy);
     downgrade_unknown_call_args(ctx, args);
     // #11910: the `get` trap runs before arguments that can observe it.

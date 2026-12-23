@@ -312,7 +312,6 @@ struct RuntimeArchive<'a> {
 }
 
 struct RuntimeMember<'a> {
-    archive: usize,
     member: Member<'a>,
     globals: HashMap<&'a str, (SectionIndex, u64)>,
     /// The units where the walk stops: the definitions of the runtime's
@@ -439,7 +438,6 @@ impl<'a> Runtime<'a> {
                         }
                     }
                     self.members.push(RuntimeMember {
-                        archive: ai,
                         member,
                         globals: by_name,
                         stops,

@@ -6,7 +6,20 @@ pub fn lower_async_module_body(module: &mut Module) {
         return;
     }
     let id = crate::generator::compute_max_func_id(module) + 1;
+    // A function binding initialized at link time stays a declaration: the
+    // body never assigns it (16.2.1.7.3.1 InitializeEnvironment).
+    let linked = module.link_time_function_bindings();
     let mut body = std::mem::take(&mut module.init);
+    body.retain(|stmt| {
+        let seed = matches!(
+            stmt,
+            Stmt::Let { id, init: Some(Expr::FuncRef(func)), .. } if linked.contains(&(*id, *func))
+        );
+        if seed {
+            module.init.push(stmt.clone());
+        }
+        !seed
+    });
     lift_bindings(&mut body, &mut module.init);
     module.functions.push(Function {
         byte_offset: module.byte_offset,
