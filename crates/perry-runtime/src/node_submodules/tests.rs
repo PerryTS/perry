@@ -402,7 +402,7 @@ fn zlib_codes_export_resolves_to_return_code_map() {
 }
 
 #[test]
-fn stream_promises_default_export_exposes_namespace() {
+fn stream_promises_default_export_is_the_commonjs_object() {
     let value = unsafe {
         js_node_submodule_export_as_function(
             b"stream_promises".as_ptr(),
@@ -416,10 +416,7 @@ fn stream_promises_default_export_exposes_namespace() {
 
     assert!(get_object_property(ns_value, b"pipeline").is_some());
     assert!(get_object_property(ns_value, b"finished").is_some());
-    assert_eq!(
-        get_object_property(ns_value, b"default").unwrap().to_bits(),
-        ns_value.to_bits()
-    );
+    assert_eq!(commonjs_value("stream_promises").to_bits(), value.to_bits());
 }
 
 #[test]

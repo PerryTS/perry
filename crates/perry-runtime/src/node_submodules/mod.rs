@@ -116,7 +116,6 @@ use registry_backed::native_namespace_as_default;
 pub(crate) use registry_backed::{
     registry_backed_module_callable, registry_backed_module_export, stream_promises_export_callable,
 };
-use stream_promises::value_from_ptr;
 #[cfg(test)]
 use stream_promises::{thunk_streamP_finished, thunk_streamP_pipeline};
 use timers::{
@@ -1198,10 +1197,6 @@ pub unsafe extern "C" fn js_node_submodule_export_as_function(
             return value;
         }
     }
-    if submod.key == "stream_promises" && name == "default" {
-        let obj = ensure_namespace_singleton(submod);
-        return f64::from_bits(JSValue::pointer(obj as *const u8).bits());
-    }
     if submod.key == "fs_promises" && name == "constants" {
         return fs_promises_constants_value();
     }
@@ -1286,10 +1281,6 @@ pub unsafe extern "C" fn js_node_submodule_namespace_member(
                 name.len(),
             )
         };
-    }
-    if submod.key == "stream_promises" && name == "default" {
-        let obj = ensure_namespace_singleton(submod);
-        return f64::from_bits(JSValue::pointer(obj as *const u8).bits());
     }
     if submod.key == "fs_promises" && name == "constants" {
         return fs_promises_constants_value();
