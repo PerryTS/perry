@@ -2008,6 +2008,7 @@ mod birth_field_own;
 mod birthdef1;
 mod bns_recv;
 mod bool_value;
+mod buffer_births;
 mod buffer_callee;
 mod builtin_ctor_number_key;
 mod callregion;
