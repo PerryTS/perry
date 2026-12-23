@@ -285,10 +285,12 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
         tee_error_branches(id, reason.to_bits());
         return f64::from_bits(TAG_UNDEFINED);
     }
-    // A closed stream cannot error, and its parked BYOB reads still wait for
-    // `respond(0)`.
-    if with_rs(RsRef(id), |s| {
-        s.state == ReadableState::Closed && s.chunks_empty()
+    // A closed or errored stream cannot error, and the parked BYOB reads of a
+    // closed one still wait for `respond(0)`.
+    if with_rs(RsRef(id), |s| match s.state {
+        ReadableState::Readable => false,
+        ReadableState::Closed => s.chunks_empty(),
+        ReadableState::Errored => true,
     }) != Some(true)
     {
         error_readable_stream(id, reason.to_bits());

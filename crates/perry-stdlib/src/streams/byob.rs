@@ -775,7 +775,7 @@ unsafe fn invalid_value(name: &str, value: f64) -> String {
 
 /// Controller `enqueue(chunk)` on a byte stream while BYOB reads are parked:
 /// the chunk goes through the queue, which serves them in order. Returns true
-/// when the chunk was consumed.
+/// when the chunk was consumed; the caller asks for the next pull.
 pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u64) -> bool {
     if !has_pending(stream_id) {
         return false;
@@ -785,9 +785,6 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
     let size = live_byte_len(f64::from_bits(chunk_bits)) as f64;
     with_rs(RsRef(held.id()), |s| s.push_chunk(chunk_bits, size));
     process_pending_using_queue(&held, true);
-    if has_pending(held.id()) {
-        maybe_pull(held.id());
-    }
     true
 }
 
@@ -795,9 +792,7 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
 /// transferred buffer when the stream closed, with undefined (`views` false)
 /// when it was cancelled.
 pub(super) unsafe fn close_pending_byob(stream_id: usize, views: bool) {
-    let Some((extents, drained)) = with_rs(RsRef(stream_id), |s| {
-        (std::mem::take(&mut s.byob_extents), s.take_byob_pending())
-    }) else {
+    let Some((drained, extents)) = with_rs(RsRef(stream_id), |s| s.take_byob_pending()) else {
         return;
     };
     // The detached [promise, view, ..] array keeps every entry alive while
@@ -821,7 +816,7 @@ pub(super) unsafe fn close_pending_byob(stream_id: usize, views: bool) {
 
 /// Stream errored: outstanding BYOB reads reject with the stored reason.
 pub(super) unsafe fn error_pending_byob(stream_id: usize, reason_bits: u64) {
-    let Some(drained) = with_rs(RsRef(stream_id), |s| s.take_byob_pending()) else {
+    let Some((drained, _)) = with_rs(RsRef(stream_id), |s| s.take_byob_pending()) else {
         return;
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();

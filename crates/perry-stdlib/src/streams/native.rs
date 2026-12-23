@@ -242,6 +242,9 @@ pub(crate) unsafe fn native_enqueue(stream: RsRef, bytes: &[u8]) {
         f64::from_bits(chunk.get_nanbox_u64()),
         false,
     );
+    if super::byob::has_pending(held.id()) {
+        super::maybe_pull(held.id());
+    }
 }
 
 pub(super) fn collect_bytes(id: usize, bytes: &[u8]) -> bool {

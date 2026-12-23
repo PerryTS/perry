@@ -39,7 +39,12 @@ pub(super) unsafe fn tee_deliver(branch: usize, chunk_bits: u64, is_byte: bool) 
     }
     // A parked BYOB read takes the bytes directly (mirrors the
     // default-reader-vs-BYOB order in `js_readable_stream_controller_enqueue`).
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = super::state::Held::new(&scope, branch);
     if is_byte && byob::service_pending_with_chunk(branch, chunk_bits) {
+        if byob::has_pending(held.id()) {
+            super::maybe_pull(held.id());
+        }
         return;
     }
     let popped = {

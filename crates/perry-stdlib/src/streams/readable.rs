@@ -4,12 +4,11 @@ use super::{
     acquire_reader, alloc_readable, alloc_readable_with_strategy, alloc_readable_with_type,
     alloc_uint8array_from_bytes, byob, close_pending, closure_from_bits, ensure_gc_registered,
     invoke_start, js_promise_new, js_promise_reject, js_promise_resolve, js_stream_unwrap_handle,
-    js_writable_stream_abort_inner, make_type_error_with_code, maybe_pull, native,
-    pull::settle_read_requests, rs_rec, settle_stream_action_promise,
-    strategy::size_then_high_water_mark, stream_action_promise, stream_id, stream_object_field,
-    stream_value, tee, throw_type_error, throw_type_error_with_code,
-    transform_writable_for_readable, try_call_stream_action, with_rs, AcquireError, JSValue,
-    Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
+    js_writable_stream_abort_inner, make_type_error_with_code, native, pull::settle_read_requests,
+    rs_rec, settle_stream_action_promise, strategy::size_then_high_water_mark,
+    stream_action_promise, stream_id, stream_object_field, stream_value, tee, throw_type_error,
+    throw_type_error_with_code, transform_writable_for_readable, try_call_stream_action, with_rs,
+    AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
 };
 use super::{state, ClosureHeader};
 
@@ -49,9 +48,7 @@ pub unsafe extern "C" fn js_readable_stream_new_with_source_type(
         hwm,
         value_string_equals(source_type, b"bytes"),
     );
-    let id = invoke_start(id);
-    maybe_pull(id);
-    stream_value(id)
+    stream_value(invoke_start(id))
 }
 
 /// Runtime registration target for APIs like
@@ -110,9 +107,7 @@ pub unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_type(
         is_byte_stream,
         size_cb,
     );
-    let stream = state::Held::new(&scope, invoke_start(id));
-    maybe_pull(stream.id());
-    stream_value(stream.id())
+    stream_value(invoke_start(id))
 }
 
 #[unsafe(no_mangle)]
@@ -160,9 +155,7 @@ pub(super) unsafe fn from_source_object(
             },
         ],
     );
-    let stream = state::Held::new(&scope, invoke_start(stream.0));
-    maybe_pull(stream.id());
-    stream_value(stream.id())
+    stream_value(invoke_start(stream.0))
 }
 
 /// Internal helper: build a single-chunk readable stream from an owned

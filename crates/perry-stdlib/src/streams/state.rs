@@ -260,7 +260,9 @@ pub(super) struct ReadableStreamData {
     pub(super) pull_returns_byte_chunk: bool,
     pub(super) pulling: bool,
     /// Byte stream: its `pull()` runs and the stream asked for more since.
+    /// Before `started`: a forced pull waits for it.
     pub(super) pull_again: bool,
+    /// `start()` returned and its result settled: `pull()` may run.
     pub(super) started: bool,
     /// Per-controller cancel reason captured when `cancel()` is called.
     pub(super) canceled: bool,
@@ -653,11 +655,13 @@ impl ReadableStreamData {
             .then(|| objects::queue_get(obj, rs_slot::BYOB_PENDING, 1).to_bits())
     }
     /// Detach every pending BYOB read: a flat JS array value of
-    /// (promise, view) pairs.
-    pub(super) fn take_byob_pending(&mut self) -> f64 {
+    /// (promise, view) pairs, and their extents.
+    pub(super) fn take_byob_pending(&mut self) -> (f64, VecDeque<ByobExtent>) {
         self.drop_byob_request();
-        self.byob_extents.clear();
-        objects::queue_take(self.obj(), rs_slot::BYOB_PENDING)
+        (
+            objects::queue_take(self.obj(), rs_slot::BYOB_PENDING),
+            std::mem::take(&mut self.byob_extents),
+        )
     }
 
     // ── native producer / body consumer promises ──
