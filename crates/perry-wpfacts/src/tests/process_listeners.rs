@@ -52,9 +52,9 @@ fn a_signal_listener_beside_a_request_handler_creates_no_top() {
     assert!(stops.is_empty(), "{stops:#?}");
 }
 
-/// The signal listener gets no argument from the host (os_process_emitter.rs
-/// `js_process_signal_drain`: `emit_process_event(event, &[])`): its
-/// parameter holds no reported value.
+/// The signal listener gets the signal's name and number from the host
+/// (os_process_emitter.rs `js_process_signal_drain`): its parameter holds no
+/// reported value.
 #[test]
 fn a_signal_listener_is_handed_no_report() {
     let pf = facts(
@@ -72,6 +72,34 @@ fn a_signal_listener_is_handed_no_report() {
             s.top,
             pf.dump_text()
         );
+    }
+}
+
+/// A signal listener's parameters hold the signal's name and number, however
+/// the listener is registered.
+#[test]
+fn a_signal_listener_is_handed_the_name_and_the_number() {
+    for register in ["on(\"SIGTERM\", ", "once(\"SIGINT\", ", "on(name, "] {
+        let pf = facts(&format!(
+            r#"
+            class Seen {{ signal: any = null; code: any = null; }}
+            const seen = new Seen();
+            const name: any = process.argv[2];
+            process.{register}(signal: any, code: any) => {{ seen.signal = signal; seen.code = code; }});
+            setTimeout(() => console.log(seen.signal, seen.code), 10);
+        "#
+        ));
+        for (key, prim) in [
+            ("signal", crate::model::prim::STR),
+            ("code", crate::model::prim::NUM),
+        ] {
+            let kind = &field(tmpl(&pf, "Seen"), key).kind;
+            assert!(
+                kind.top || kind.prims & prim != 0,
+                "{register}{key}: {kind:?}\n{}",
+                pf.dump_text()
+            );
+        }
     }
 }
 

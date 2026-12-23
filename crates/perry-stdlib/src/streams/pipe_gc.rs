@@ -4,7 +4,8 @@ use perry_runtime::gc::{self, RuntimeHandleScope};
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Point {
+pub(crate) enum Point {
+    NativeReadable,
     PipeClosure,
     SecondHandler,
     Backpressure,
@@ -28,6 +29,15 @@ pub(super) fn collect_at(point: Point) {
         // word, whatever `PERRY_GC_PROTECT_FROMSPACE` says.
         perry_runtime::arena::gc_collect_minor_poisoning_from_space();
     }
+}
+
+/// Collect the next time `point` is reached on this thread.
+pub(crate) fn arm(point: Point) {
+    POINT.set(Some(point));
+}
+
+pub(crate) fn armed() -> bool {
+    POINT.get().is_some()
 }
 
 /// `v8.promiseHooks` JS runs inside a promise's birth and settlement and can

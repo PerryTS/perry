@@ -1,6 +1,6 @@
-//! tsgo IPC client for TypeScript type checking
+//! IPC client for TypeScript type checking
 //!
-//! Spawns Microsoft's native TypeScript checker (`tsgo --api`) and communicates
+//! Spawns the native compiler of the `typescript` package (`tsc --api`) and communicates
 //! over stdin/stdout using the msgpack-based IPC protocol.
 
 use anyhow::{anyhow, Result};
@@ -9,14 +9,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-/// Client for communicating with tsgo's IPC API
+/// Client for communicating with TypeScript's IPC API
 pub struct TsGoClient {
     process: Child,
     snapshot: Option<u64>,
-    project: Option<String>,
+    project: Option<u64>,
 }
 
-/// Type information returned by tsgo
+/// Type information returned by TypeScript
 #[derive(Debug, Clone)]
 pub struct TypeInfo {
     /// TypeScript TypeFlags bitmask
@@ -28,22 +28,22 @@ pub struct TypeInfo {
 mod wire;
 use wire::ApiError;
 
-// The preview API has no protocol-version handshake. Only builds whose wire,
+// The IPC protocol has no version handshake. Only releases whose wire,
 // handles and TypeFlags have been verified are safe to use for lowering.
-const SUPPORTED_TSGO_VERSION: &str = "7.0.0-dev.20260612.1";
+const SUPPORTED_TYPESCRIPT_VERSION: &str = "7.1.2";
 
 impl TsGoClient {
     pub fn spawn(project_dir: &Path) -> Result<Self> {
-        let tsgo_path = find_tsgo_binary(project_dir)?;
-        let version = Command::new(&tsgo_path).arg("--version").output()?;
+        let project_dir = project_dir.canonicalize()?;
+        let tsc_path = find_typescript_binary(&project_dir)?;
+        let version = Command::new(&tsc_path).arg("--version").output()?;
         let version_text = String::from_utf8_lossy(&version.stdout);
         if !version.status.success()
-            || version_text.trim().strip_prefix("Version ") != Some(SUPPORTED_TSGO_VERSION)
+            || version_text.trim().strip_prefix("Version ") != Some(SUPPORTED_TYPESCRIPT_VERSION)
         {
             return Err(ApiError::UnsupportedVersion(version_text.trim().to_owned()).into());
         }
-        let project_dir = project_dir.canonicalize()?;
-        let process = Command::new(&tsgo_path)
+        let process = Command::new(&tsc_path)
             .args(["--api", "--cwd"])
             .arg(&project_dir)
             .current_dir(&project_dir)
@@ -57,8 +57,7 @@ impl TsGoClient {
             project: None,
         };
         let init = client.send_request("initialize", &serde_json::Value::Null)?;
-        if !init["useCaseSensitiveFileNames"].is_boolean() || !init["currentDirectory"].is_string()
-        {
+        if !init["caseSensitivity"].is_u64() || !init["currentDirectory"].is_string() {
             return Err(ApiError::Protocol("invalid initialize response".into()).into());
         }
         Ok(client)
@@ -82,13 +81,13 @@ impl TsGoClient {
             .process
             .stdin
             .as_mut()
-            .ok_or_else(|| anyhow!("tsgo stdin closed"))?;
+            .ok_or_else(|| anyhow!("TypeScript stdin closed"))?;
         wire::write_request(stdin, method, &serde_json::to_vec(params)?)?;
         let stdout = self
             .process
             .stdout
             .as_mut()
-            .ok_or_else(|| anyhow!("tsgo stdout closed"))?;
+            .ok_or_else(|| anyhow!("TypeScript stdout closed"))?;
         Ok(wire::read_response(stdout, method)?)
     }
 
@@ -96,8 +95,8 @@ impl TsGoClient {
     pub fn load_project(&mut self, tsconfig: &Path) -> Result<()> {
         let tsconfig = tsconfig.canonicalize()?;
         let result = self.send_request(
-            "updateSnapshot",
-            &serde_json::json!({"openProject": tsconfig}),
+            "createSnapshot",
+            &serde_json::json!({"openProjects": [tsconfig]}),
         )?;
         let snapshot = result["snapshot"]
             .as_u64()
@@ -112,17 +111,17 @@ impl TsGoClient {
                     .as_str()
                     .is_some_and(|name| Path::new(name) == tsconfig)
             })
-            .and_then(|p| p["id"].as_str())
+            .and_then(|p| p["handle"].as_u64())
             .ok_or_else(|| ApiError::Protocol("requested project missing from snapshot".into()))?;
         self.snapshot = Some(snapshot);
-        self.project = Some(project.to_owned());
+        self.project = Some(project);
         Ok(())
     }
 
     fn project_params(&self) -> Result<serde_json::Value> {
         Ok(serde_json::json!({
-            "snapshot": self.snapshot.ok_or_else(|| anyhow!("tsgo project not open"))?,
-            "project": self.project.as_ref().ok_or_else(|| anyhow!("tsgo project not open"))?,
+            "snapshot": self.snapshot.ok_or_else(|| anyhow!("TypeScript project not open"))?,
+            "project": self.project.ok_or_else(|| anyhow!("TypeScript project not open"))?,
         }))
     }
 
@@ -131,6 +130,7 @@ impl TsGoClient {
         let mut diagnostics = Vec::new();
         for method in [
             "getConfigFileParsingDiagnostics",
+            "getProgramDiagnostics",
             "getSyntacticDiagnostics",
             "getSemanticDiagnostics",
         ] {
@@ -146,7 +146,7 @@ impl TsGoClient {
         Ok(diagnostics)
     }
 
-    /// Positions in tsgo's API are zero-based UTF-8 byte offsets.
+    /// Positions are zero-based UTF-16 offsets, not counting a BOM.
     pub fn get_types_at_positions(
         &mut self,
         file: &str,
@@ -202,7 +202,14 @@ impl Drop for TsGoClient {
     }
 }
 
-/// Native API diagnostics use UTF-8 byte offsets and flattened message text.
+/// A zero-based line and UTF-16 column.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct DiagnosticPosition {
+    pub line: usize,
+    pub character: usize,
+}
+
+/// A diagnostic with flattened message text.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostic {
@@ -210,6 +217,8 @@ pub struct Diagnostic {
     pub file_name: Option<String>,
     #[serde(default)]
     pub pos: usize,
+    #[serde(default)]
+    pub start_position: Option<DiagnosticPosition>,
     pub code: u32,
     pub category: u32,
     pub text: String,
@@ -218,18 +227,11 @@ pub struct Diagnostic {
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(file) = &self.file_name {
-            let source = std::fs::read_to_string(file).unwrap_or_default();
-            let offset = self.pos.min(source.len());
-            let prefix = source.get(..offset).unwrap_or("");
-            let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
-            let column = prefix
-                .rsplit('\n')
-                .next()
-                .unwrap_or("")
-                .encode_utf16()
-                .count()
-                + 1;
-            write!(f, "{file}({line},{column}): ")?;
+            write!(f, "{file}")?;
+            if let Some(DiagnosticPosition { line, character }) = &self.start_position {
+                write!(f, "({},{})", line + 1, character + 1)?;
+            }
+            write!(f, ": ")?;
         }
         let category = if self.category == 1 {
             "error"
@@ -242,7 +244,7 @@ impl std::fmt::Display for Diagnostic {
 
 /// Convert TypeScript TypeFlags to Perry's Type enum
 pub fn ts_flags_to_perry_type(flags: u32, type_string: &str) -> Type {
-    // Native-preview TypeFlags (different from the JavaScript tsc enum)
+    // Native TypeFlags (different from the JavaScript tsc enum)
     const STRING: u32 = 32;
     const NUMBER: u32 = 64;
     const BOOLEAN: u32 = 256;
@@ -339,34 +341,72 @@ fn parse_type_string(s: &str) -> Type {
     }
 }
 
-/// Find the tsgo binary, checking several locations
-fn find_tsgo_binary(project_dir: &Path) -> Result<PathBuf> {
-    // 1. Check if tsgo is in PATH
-    if let Ok(output) = Command::new("which").arg("tsgo").output() {
-        if output.status.success() {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !path.is_empty() {
-                return Ok(PathBuf::from(path));
-            }
+/// The native compiler of the nearest `node_modules/typescript`, else of the
+/// `tsc` in PATH.
+fn find_typescript_binary(project_dir: &Path) -> Result<PathBuf> {
+    for dir in project_dir.ancestors() {
+        let package = dir.join("node_modules/typescript");
+        if package.is_dir() {
+            return native_binary_of(&package);
         }
     }
 
-    // 2. Check project's node_modules/.bin/tsgo
-    let local_bin = project_dir.join("node_modules/.bin/tsgo");
-    if local_bin.exists() {
-        return Ok(local_bin);
-    }
-
-    // 3. Check for npx-style path
-    let npx_path = project_dir.join("node_modules/@typescript/native-preview/bin/tsgo");
-    if npx_path.exists() {
-        return Ok(npx_path);
+    if let Ok(output) = Command::new("which").arg("tsc").output() {
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if output.status.success() && !path.is_empty() {
+            let tsc = PathBuf::from(path).canonicalize()?;
+            // npm links `tsc` to `typescript/bin/tsc`; other installers put the
+            // native executable itself in PATH.
+            return match tsc.parent().and_then(Path::parent) {
+                Some(package) if package.join("package.json").is_file() => {
+                    native_binary_of(package)
+                }
+                _ => Ok(tsc),
+            };
+        }
     }
 
     Err(anyhow!(
-        "tsgo not found. Install with: npm install -g @typescript/native-preview\n\
-         or locally: npm install --save-dev @typescript/native-preview"
+        "TypeScript not found; continuing without type checking. \
+         Install with: npm install --save-dev typescript@{SUPPORTED_TYPESCRIPT_VERSION}"
     ))
+}
+
+/// `typescript` ships the compiler in a per-platform dependency, installed
+/// beside the package or in a `node_modules` above its real path (pnpm).
+fn native_binary_of(package: &Path) -> Result<PathBuf> {
+    let package = package.canonicalize()?;
+    let relative = format!(
+        "node_modules/@typescript/{}/lib/tsc{}",
+        platform_package(),
+        std::env::consts::EXE_SUFFIX
+    );
+    package
+        .ancestors()
+        .map(|dir| dir.join(&relative))
+        .find(|exe| exe.is_file())
+        .ok_or_else(|| {
+            anyhow!(
+                "{} has no native compiler for this platform; continuing without type checking. \
+                 Install typescript@{SUPPORTED_TYPESCRIPT_VERSION}",
+                package.display()
+            )
+        })
+}
+
+/// The platform package name, in Node's `process.platform`/`process.arch` terms.
+fn platform_package() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        arch => arch,
+    };
+    format!("typescript-{os}-{arch}")
 }
 
 /// Collect byte positions of all untyped variable declarations from an SWC AST module.
@@ -462,30 +502,52 @@ fn collect_untyped_from_var_decl(
     }
 }
 
-/// Resolve types for all untyped positions in a file using the tsgo client.
+/// Convert SWC positions, one-based UTF-8 byte offsets into `source`
+/// without its BOM, to the UTF-16 offsets TypeScript takes. `None` for a
+/// position that is not in the source, such as one in generated code.
+fn utf16_offsets(source: &str, positions: &[(u32, String)]) -> Vec<Option<u32>> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let (mut byte, mut utf16) = (0, 0);
+    positions
+        .iter()
+        .map(|(pos, _)| {
+            let target = pos.checked_sub(1)? as usize;
+            if target < byte {
+                (byte, utf16) = (0, 0);
+            }
+            utf16 += source.get(byte..target)?.encode_utf16().count();
+            byte = target;
+            Some(utf16 as u32)
+        })
+        .collect()
+}
+
+/// Resolve types for all untyped positions in a file using TypeScript.
 /// Returns a HashMap from byte position to Perry Type.
 pub fn resolve_types_for_file(
     client: &mut TsGoClient,
     file_path: &str,
+    source: &str,
     positions: &[(u32, String)],
 ) -> Result<HashMap<u32, Type>> {
     if positions.is_empty() {
         return Ok(HashMap::new());
     }
 
-    let byte_positions: Vec<u32> = positions
+    let (keys, offsets): (Vec<u32>, Vec<u32>) = positions
         .iter()
-        .map(|(pos, _)| pos.saturating_sub(1))
-        .collect();
+        .zip(utf16_offsets(source, positions))
+        .filter_map(|((pos, _), offset)| Some((*pos, offset?)))
+        .unzip();
 
-    let type_infos = client.get_types_at_positions(file_path, &byte_positions)?;
+    let type_infos = client.get_types_at_positions(file_path, &offsets)?;
 
     let mut resolved = HashMap::new();
-    for (i, info) in type_infos.into_iter().enumerate() {
+    for (key, info) in keys.into_iter().zip(type_infos) {
         if let Some(info) = info {
             let ty = ts_flags_to_perry_type(info.flags, &info.type_string);
             if !matches!(ty, Type::Any) {
-                resolved.insert(positions[i].0, ty);
+                resolved.insert(key, ty);
             }
         }
     }

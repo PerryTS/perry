@@ -677,6 +677,10 @@ fn infer_type_from_expr_inner(expr: &ast::Expr, ctx: &LoweringContext) -> Type {
         // Unshadowed `new Map`, unlike the others, reads the live global
         // constructor and has no reliable instance-brand proof (#11869).
         ast::Expr::New(new_expr) => {
+            // A constructor the program replaces may construct any object.
+            if crate::lower::constructs_written_global(ctx, new_expr) {
+                return Type::Any;
+            }
             if let Some(ty) = url_encoding_constructor_type(ctx, new_expr.callee.as_ref()) {
                 return ty;
             }

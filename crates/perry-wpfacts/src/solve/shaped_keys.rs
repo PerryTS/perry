@@ -36,6 +36,21 @@ impl Model {
 
     pub(crate) fn shape_splits(&self, t: Tok, key: Key) -> Option<KeyShapeId> {
         match key {
+            // R-FNPROTO-NOENUM: a key of the shape "every String but
+            // `prototype`" (`enum_self_key`: an enumerated key of the
+            // function itself) writes no `prototype`: its store is kept
+            // apart from the any-key field every named field reads.
+            Key::Any(s)
+                if s != 0
+                    && !self.unit_mode
+                    && self.born_proto_fn(t)
+                    && self.key_shapes[s as usize]
+                        .except
+                        .iter()
+                        .any(|n| n == "prototype") =>
+            {
+                Some(s)
+            }
             Key::Any(s)
                 if s != 0
                     && !self.unit_mode

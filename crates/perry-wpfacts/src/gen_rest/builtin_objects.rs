@@ -813,7 +813,7 @@ impl<'a> Gen<'a> {
                     let p = r#gen.m.tok(TokKind::Proto(tm));
                     let gt = r#gen.m.funcs[g as usize].token;
                     let pa = r#gen.m.atom("prototype");
-                    let gf = r#gen.m.field(gt, pa);
+                    let gf = r#gen.m.field_r(gt, pa);
                     r#gen.m.add_tok(gf, p);
                     // Every token of `g` (one per closure context, made later by
                     // `closure_tok`) feeds its own `prototype` field here.

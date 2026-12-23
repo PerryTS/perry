@@ -201,6 +201,22 @@ pub(crate) fn array_store_needs_write_barrier(ctx: &FnCtx<'_>, value: &Expr) -> 
     !expr_produces_non_pointer_bits_by_construction(ctx, value)
 }
 
+/// A setter can return void, a boolean or the new array head. Keep the
+/// assignment result separately on the calling edge in those cases.
+pub(super) fn store_keeping_value<T>(
+    ctx: &mut FnCtx<'_>,
+    value: &str,
+    protect: bool,
+    store: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> (T, String) {
+    let mut group = crate::rooting::open_rooted_group(1);
+    let slot = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, value, protect);
+    let result = store(ctx);
+    let kept = group.reread_emitted(ctx, slot);
+    group.release(ctx);
+    (result, kept)
+}
+
 /// `js_string_addref_if_heap_string(v)` with the helper's own tag test hoisted
 /// into IR: the call is taken only when `v` carries `STRING_TAG`. Its callers
 /// are the compiled read of a string append target and a used append value

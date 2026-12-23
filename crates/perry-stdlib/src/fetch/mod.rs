@@ -625,9 +625,9 @@ pub unsafe extern "C" fn js_fetch_get(url_ptr: *const StringHeader) -> *mut perr
             method: "GET".to_string(),
             headers: Vec::new(),
             body: None,
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -665,9 +665,9 @@ pub unsafe extern "C" fn js_fetch_get_with_auth(
                 .then(Vec::new)
                 .unwrap_or_else(|| vec![("authorization".to_string(), auth_header)]),
             body: None,
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -708,9 +708,9 @@ pub unsafe extern "C" fn js_fetch_post_with_auth(
             method: "POST".to_string(),
             headers,
             body: Some(body.into_bytes()),
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -760,9 +760,9 @@ pub unsafe extern "C" fn js_fetch_post(
             method: "POST".to_string(),
             headers: vec![("content-type".to_string(), content_type)],
             body: Some(body),
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -778,21 +778,19 @@ pub unsafe extern "C" fn js_fetch_with_options(
     method_ptr: *const StringHeader,
     body_ptr: *const StringHeader,
 ) -> *mut perry_runtime::Promise {
-    // Consume the pending `AbortSignal` (stashed by the fetch thunk / codegen)
-    // on the main thread BEFORE allocating the promise, so a GC during the
-    // allocation can't move the still-TLS-stashed signal before we read it.
-    let abort_state = abort_bridge::take_pending_signal_watch();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let abort_watch = abort_bridge::take_pending_signal_watch(&scope);
     let pending_redirect = js_fetch_take_pending_redirect();
 
     let promise = perry_runtime::js_promise_new_cross_thread();
     let promise_ptr = promise as usize;
 
-    // An already-aborted signal rejects the request up front; otherwise keep the
-    // optional watch to race the request against.
-    let abort_watch = match abort_bridge::watch_or_reject(abort_state, promise_ptr) {
-        Some(watch) => watch,
-        None => return promise,
-    };
+    if abort_watch
+        .as_ref()
+        .is_some_and(|signal| abort_bridge::reject_if_aborted(signal, promise_ptr))
+    {
+        return promise;
+    }
 
     // `fetch(Request)` form: callers (axios/gaxios / any WHATWG-fetch) build a
     // `Request` object and call `fetch(request, init)`; its handle id lands in
@@ -833,12 +831,7 @@ pub unsafe extern "C" fn js_fetch_with_options(
         inputs.default_header("content-type", &content_type);
     }
 
-    // The watch's only job from here on is its key: the engine owns
-    // cancellation, and `js_fetch_notify_signal_aborted` reaches it directly.
-    let abort_key = abort_watch
-        .as_ref()
-        .map(abort_bridge::FetchAbortWatch::signal_ptr);
-    turnloop_bridge::dispatch_inputs(inputs, abort_key, promise_ptr);
+    turnloop_bridge::dispatch_inputs(inputs, abort_watch.as_ref(), promise_ptr);
 
     promise
 }

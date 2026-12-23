@@ -33,7 +33,7 @@ fn number(value: f64) -> Option<f64> {
 }
 
 /// Throw Node's TypeError for reading `name` of a nullish `object`.
-fn check_readable(object: f64, name: &str) {
+pub(super) fn check_readable(object: f64, name: &str) {
     if is_nullish(object) {
         unsafe {
             js_throw_type_error_property_access(
@@ -66,7 +66,7 @@ unsafe fn get_session(agent: f64, key: f64) -> f64 {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let key = scope.root_nanbox(key);
-        let map = member(runtime_get(agent, b"_sessionCache"), "map");
+        let map = member(connect::get(agent, b"_sessionCache"), "map");
         entry(map, key.get())
     }
 }
@@ -77,11 +77,11 @@ unsafe fn cache_session(agent: f64, key: f64, session: f64) {
         let agent = scope.root_nanbox(agent);
         let key = scope.root_nanbox(key);
         let session = scope.root_nanbox(session);
-        let limit = number(runtime_get(agent.get(), b"maxCachedSessions"));
+        let limit = number(connect::get(agent.get(), b"maxCachedSessions"));
         if limit == Some(0.0) {
             return;
         }
-        let cache = scope.root_nanbox(runtime_get(agent.get(), b"_sessionCache"));
+        let cache = scope.root_nanbox(connect::get(agent.get(), b"_sessionCache"));
         let map = scope.root_nanbox(member(cache.get(), "map"));
         let known = entry(map.get(), key.get());
         if js_is_truthy(known) == 0 {
@@ -104,7 +104,7 @@ unsafe fn evict_session(agent: f64, key: f64) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let key = scope.root_nanbox(key);
-        let cache = scope.root_nanbox(runtime_get(agent, b"_sessionCache"));
+        let cache = scope.root_nanbox(connect::get(agent, b"_sessionCache"));
         let list = scope.root_nanbox(member(cache.get(), "list"));
         let index = runtime_call(list.get(), b"indexOf", &[key.get()]);
         if number(index) == Some(-1.0) {
@@ -168,14 +168,18 @@ unsafe extern "C" fn proto_create_connection(
     unsafe { create_connection(true, [first, second, third, undefined()]) }
 }
 
-/// Node returns false only for a socket checked by a per-request
-/// `checkServerIdentity`, which this transport never pools.
+/// The answer a request's own `checkServerIdentity` gave holds for that request
+/// alone, so its socket is not kept.
 unsafe extern "C" fn proto_keep_socket_alive(
-    _: *const RawClosureHeader,
-    _: JsThis,
-    _socket: f64,
+    closure: *const RawClosureHeader,
+    this: JsThis,
+    socket: f64,
 ) -> f64 {
-    bool_f64(true)
+    let request = connect::request_of(pool::message(socket));
+    if crate::client_turnloop::has_own_identity_check(request) {
+        return bool_f64(false);
+    }
+    unsafe { connect::proto_keep_socket_alive(closure, this, socket) }
 }
 
 unsafe extern "C" fn proto_get_name(_: *const RawClosureHeader, _: JsThis, options: f64) -> f64 {
@@ -204,6 +208,15 @@ unsafe extern "C" fn proto_evict_session(
 ) -> f64 {
     unsafe { evict_session(this.as_f64(), key) };
     undefined()
+}
+
+pub(super) fn is_built_in(code: *const u8) -> bool {
+    [
+        proto_create_connection as *const u8,
+        proto_keep_socket_alive as *const u8,
+        proto_get_name as *const u8,
+    ]
+    .contains(&code)
 }
 
 /// Fill `https.Agent.prototype`. Each member is declared on

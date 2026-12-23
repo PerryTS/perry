@@ -143,6 +143,10 @@ pub enum RealmProtocol {
     /// `[util.inspect.custom]` hook and the few labels printed before the
     /// depth check; no own value is read.
     ShallowInspect,
+    /// Node's `util.inspect(v)` at its default depth (the received value in
+    /// an `ERR_OUT_OF_RANGE` message that is no Number or BigInt): the
+    /// `[util.inspect.custom]` hook of the value and of each value shown.
+    Inspect,
     /// HTML 2.7.3 StructuredSerialize, the poster's side of a message
     /// (`postMessage(v)`, `structuredClone(v)`): a [[Get]] of every own
     /// enumerable String key, deep, so own getters run at the posting

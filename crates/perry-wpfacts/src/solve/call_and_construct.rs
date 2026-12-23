@@ -210,6 +210,9 @@ impl Model {
         if !self.bind_done.insert((call, t, key_this)) {
             return;
         }
+        if !self.inspect_hook_calls.is_empty() {
+            self.inspect_hook_found(call, t);
+        }
         match self.toks[t as usize] {
             TokKind::Top | TokKind::BuiltinFn(_) => unreachable!(),
             // Rule PXAPPLY: a direct call of a Proxy is its [[Call]]
@@ -1975,13 +1978,13 @@ impl Model {
         }
         let tm = self.fn_inst_template(f);
         let a = self.atom("prototype");
-        let fp = self.field(ftok, a);
+        let fp = self.field_r(ftok, a);
         let p = self.tok(TokKind::Proto(tm));
         self.add_tok(fp, p);
         let pn = self.proto_node(inst);
         self.edge(fp, pn);
         let ca = self.atom("constructor");
-        let cf = self.field(p, ca);
+        let cf = self.field_r(p, ca);
         self.add_tok(cf, ftok);
     }
 

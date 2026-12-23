@@ -24,6 +24,7 @@ pub extern "C" fn perry_macos_bundle_chdir() {
             if let Some(resources) = bundle_resources_dir(&exe) {
                 if resources.is_dir() {
                     let _ = std::env::set_current_dir(&resources);
+                    crate::agent_state::process_dir_changed();
                 }
             }
         }

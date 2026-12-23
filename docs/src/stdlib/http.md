@@ -105,6 +105,59 @@ sessions, and only for the same server name, port and TLS options. A request wit
 there. `ALPNProtocols` on the request or the agent is what the client offers;
 without it, none is.
 
+A program can open the connections itself, as in Node:
+
+- `http.Agent.prototype` has `addRequest`, `createSocket`, `createConnection`,
+  `removeSocket`, `keepSocketAlive`, `reuseSocket`, `getName` and `destroy`. A
+  request calls the method its Agent answers with, however the program put it
+  there: a subclass, an assignment, `Object.assign`, `Object.setPrototypeOf` or a
+  patched prototype. One that is not a function throws a `TypeError`. A request
+  that waits for `maxSockets` calls the methods as they are when its turn comes.
+  `createConnection` returns the socket or passes it to its callback.
+- `agent.sockets`, `agent.freeSockets` and `agent.requests` are the Agent's own
+  record. What the program adds to them or takes out counts, and `maxSockets`
+  looks at what they hold when a request arrives: a `createSocket` that has not
+  answered yet does not count.
+- An Agent is an `EventEmitter`, `http.globalAgent` and `https.globalAgent`
+  included. It emits `'free'` for each socket whose request ended, and the
+  listener that keeps, hands on or closes that socket is an ordinary one:
+  `agent.removeAllListeners("free")` takes it off. When a socket closes, the
+  Agent's `removeSocket` runs. A socket serves the next request only after the
+  program read the response before it.
+- A request that takes a kept socket just as the server closes it fails with
+  `ECONNRESET`; it is not sent again. `req.reusedSocket` tells the program that
+  it may retry.
+- Perry differs in when it dials: when the request has something to send, not
+  when it is created. `globalAgent`'s `options.timeout` does not make a request
+  emit `'timeout'`.
+- An object that inherits from an Agent (`Object.create(agent)`), at any depth, is
+  an Agent and shares its pool.
+- An Agent's `options.timeout` is a deadline of each of its requests: when it
+  passes, the request emits `'timeout'` and ends. It applies to a request whose
+  Agent opens the socket itself, too. Node only watches the socket, so there the
+  request can still be answered, and a `createConnection` that leaves `timeout`
+  out of `net.connect` turns it off.
+- `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
+  what the program did to that class applies there too.
+- An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
+  which answers with `req.onSocket(socket)`. Without one the request throws
+  `ERR_INVALID_ARG_TYPE`.
+- `options.createConnection` serves a request that names no agent.
+- An Agent's own options win over the request's, as in Node: `lookup`, `family`,
+  `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
+  `key`, `cert`, `secureContext`, TLS versions and `ciphers` are the ones it
+  offers.
+
+Such a request runs only on the socket it is given. A thrown error, an error
+passed to the callback or no answer at all never makes Perry connect by itself.
+`NODE_USE_ENV_PROXY=1` applies when the Agent leaves the connection to the
+built-in `createConnection`, inherited or called through `super`, and not to a
+socket the program opens. An idle socket is reused only for the host, port and TLS
+options it was opened for, whatever `getName` returns. The socket has to be a `net.Socket` or a
+`tls.TLSSocket`: another `Duplex` fails the request with
+`ERR_INVALID_RETURN_VALUE`. For an `https:` request Perry puts TLS on a socket
+that has none.
+
 ### Server certificates a client accepts
 
 `tls.connect`, `https.request` / `https.get` and `http2.connect` accept and
@@ -316,6 +369,12 @@ Perry's Fastify implementation is API-compatible with the npm package. Routes, r
 ```typescript,no-test
 {{#include ../../examples/stdlib/http/snippets.ts:fetch-api}}
 ```
+
+`response.url` omits the fragment from the final URL, including after a
+redirect. The original `request.url` and the `Location` header retain theirs.
+
+For `blob:` and `data:` URLs, `fetch()` copies the bytes when called. Aborting
+before the promise settles rejects it with `signal.reason`.
 
 Fetch objects expose their inherited `constructor` and symbol properties.
 Own properties, including an own `constructor` set to `undefined`, take

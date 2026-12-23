@@ -26,7 +26,8 @@ pub(crate) fn provider_linked() -> bool {
     OPERATIONS.get().is_some()
 }
 
-/// An empty native form, for `super()` of `class X extends FormData`.
+/// An empty native form: `super()` of `class X extends FormData`, and `new` of
+/// the constructor's value.
 pub(crate) fn new_form_data() -> Option<f64> {
     FORM_DATA_NEW.get().map(|new| new())
 }

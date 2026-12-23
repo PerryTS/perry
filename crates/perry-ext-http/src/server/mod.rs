@@ -81,6 +81,7 @@ mod turnloop_serve;
 mod types;
 mod upgrade;
 
+pub(crate) use bun_server::call_catching;
 pub use http2_server::*;
 pub use https_server::*;
 pub use request::*;

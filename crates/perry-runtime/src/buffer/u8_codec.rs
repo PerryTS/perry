@@ -14,17 +14,19 @@
 //! rather than accepting both. Interior/trailing ASCII whitespace is
 //! tolerated in base64 input.
 
-use super::header::{buffer_alloc, BufferHeader};
+use super::header::BufferHeader;
 fn codec_output_alloc(len: u32) -> *mut BufferHeader {
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
         return crate::typedarray::typed_array_alloc(crate::typedarray::KIND_UINT8, len);
     }
-    buffer_alloc(len)
+    super::js_uint8array_alloc(len as i32)
 }
 
 use crate::object::{js_object_alloc, js_object_set_field_by_name};
-use crate::string::{js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader};
+use crate::string::{
+    compute_utf16_len_wtf8, js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader,
+};
 use crate::value::JSValue;
 
 const HEX_ENCODE: &[u8; 16] = b"0123456789abcdef";
@@ -224,22 +226,20 @@ struct DecodeResult {
 }
 
 /// Strict TC39 hex decode. Throws SyntaxError on odd length or invalid char.
-/// Writes up to `dst.len()` bytes; returns chars-read / bytes-written.
+/// Writes up to `dst.len()` bytes; returns chars-read / bytes-written. The
+/// length is in code units, and characters past a full `dst` are not looked at.
 fn hex_decode_strict(input: &[u8], dst: &mut [u8]) -> Result<DecodeResult, &'static [u8]> {
-    if !input.len().is_multiple_of(2) {
+    if !compute_utf16_len_wtf8(input).is_multiple_of(2) {
         return Err(b"Input string must contain hex characters in even length");
     }
     let mut written = 0usize;
     let mut read = 0usize;
     let mut i = 0usize;
-    while i + 2 <= input.len() {
+    while i + 2 <= input.len() && written < dst.len() {
         let hi = HEX_DECODE[input[i] as usize];
         let lo = HEX_DECODE[input[i + 1] as usize];
         if hi == 255 || lo == 255 {
             return Err(b"Input string must contain only hex characters");
-        }
-        if written >= dst.len() {
-            break;
         }
         dst[written] = (hi << 4) | lo;
         written += 1;
@@ -253,7 +253,8 @@ fn hex_decode_strict(input: &[u8], dst: &mut [u8]) -> Result<DecodeResult, &'sta
 ///
 /// `bounded` controls the partial-final-chunk behavior for `setFromBase64`:
 /// when true, a final group whose decoded bytes would overflow `dst` is not
-/// written at all (matching Node's chunk-boundary `{read, written}`).
+/// written at all (matching Node's chunk-boundary `{read, written}`), and
+/// an empty `dst` ends the decode before the input is looked at.
 fn base64_decode_strict(
     input: &[u8],
     url: bool,
@@ -265,6 +266,12 @@ fn base64_decode_strict(
     // Collect the 6-bit values of significant characters, tracking input
     // offsets so `read` reflects characters consumed from the source string.
     let mut written = 0usize;
+    if bounded && dst.is_empty() {
+        return Ok(DecodeResult {
+            read: 0,
+            written: 0,
+        });
+    }
     // Sextet accumulator for the current 4-char group.
     let mut group: [u8; 4] = [0; 4];
     let mut group_len = 0usize;
@@ -443,6 +450,7 @@ pub extern "C" fn js_u8_to_hex(addr: i64) -> *mut StringHeader {
 }
 
 /// `Uint8Array.fromBase64(str, { alphabet?, lastChunkHandling? })`.
+/// `str_handle` is the argument's value bits, whatever its type.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut BufferHeader {
     unsafe {
@@ -466,7 +474,7 @@ pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut Buf
     }
 }
 
-/// `Uint8Array.fromHex(str)`.
+/// `Uint8Array.fromHex(str)`. `str_handle` is the argument's value bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_from_hex(str_handle: i64) -> *mut BufferHeader {
     unsafe {
@@ -487,7 +495,9 @@ pub extern "C" fn js_u8_from_hex(str_handle: i64) -> *mut BufferHeader {
 }
 
 /// `Uint8Array.prototype.setFromBase64(str, { alphabet?, lastChunkHandling? })`.
-/// Returns `{ read, written }`.
+/// Returns `{ read, written }`. `str_handle` is the argument's value bits. The
+/// receiver's bytes are looked up after the option getters, which can detach
+/// or resize its buffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_set_from_base64(addr: i64, str_handle: i64, opts_bits: f64) -> f64 {
     unsafe {
@@ -514,6 +524,7 @@ pub extern "C" fn js_u8_set_from_base64(addr: i64, str_handle: i64, opts_bits: f
 }
 
 /// `Uint8Array.prototype.setFromHex(str)`. Returns `{ read, written }`.
+/// `str_handle` is the argument's value bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_set_from_hex(addr: i64, str_handle: i64) -> f64 {
     unsafe {

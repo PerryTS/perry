@@ -35,6 +35,9 @@ pub(super) fn encoder_call(
 }
 
 fn new_callee_name<'a>(ctx: &LoweringContext, new_expr: &'a ast::NewExpr) -> Option<&'a str> {
+    if crate::lower::constructs_written_global(ctx, new_expr) {
+        return None;
+    }
     match new_expr.callee.as_ref() {
         ast::Expr::Ident(class_ident) => Some(class_ident.sym.as_ref()),
         ast::Expr::Member(member)

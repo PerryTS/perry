@@ -147,7 +147,7 @@ pub(crate) fn lower_index_set_fast(
     // and a silent no-op.
     assignment_strict: bool,
     feedback_site_id: &str,
-) -> Result<()> {
+) -> Result<String> {
     // #8583-followup: if evaluating an operand diverged — a throwing
     // sub-expression (e.g. a TDZ access on a captured `let`) emitted a
     // `js_throw_error_with_code` + `unreachable` — the current block is
@@ -158,7 +158,7 @@ pub(crate) fn lower_index_set_fast(
     // "register %rN used but never defined". The index-set is unreachable on
     // this path, so emit nothing.
     if ctx.block().is_terminated() {
-        return Ok(());
+        return Ok(val_double.to_owned());
     }
 
     // Capture the local slot for the realloc path.
@@ -350,19 +350,23 @@ pub(crate) fn lower_index_set_fast(
 
     ctx.current_block = guard_fallback_idx;
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_FALLBACK);
+    let (fallback_box, fallback_value) =
+        super::helpers::store_keeping_value(ctx, val_double, write_barrier_needed, |ctx| {
+            let strict_flag = if assignment_strict { "1" } else { "0" };
+            ctx.block().call(
+                DOUBLE,
+                "js_typed_feedback_array_index_set_fallback_boxed",
+                &[
+                    (I64, feedback_site_id),
+                    (DOUBLE, arr_box),
+                    (DOUBLE, idx_double),
+                    (DOUBLE, val_double),
+                    (I32, strict_flag),
+                ],
+            )
+        });
+    let fallback_end = ctx.current_block_label();
     {
-        let strict_flag = if assignment_strict { "1" } else { "0" };
-        let fallback_box = ctx.block().call(
-            DOUBLE,
-            "js_typed_feedback_array_index_set_fallback_boxed",
-            &[
-                (I64, feedback_site_id),
-                (DOUBLE, arr_box),
-                (DOUBLE, idx_double),
-                (DOUBLE, val_double),
-                (I32, strict_flag),
-            ],
-        );
         ctx.block().store(DOUBLE, &fallback_box, &slot);
         ctx.block().br(&merge_label);
         if require_numeric_layout {
@@ -587,6 +591,7 @@ pub(crate) fn lower_index_set_fast(
         let stored_bits = ctx.block().bitcast_double_to_i64(&stored_value);
         ctx.note_ek_frontier(&arr_handle, &idx_i32, &stored_bits);
     }
+    let fast_end = ctx.current_block_label();
     ctx.block().br(&merge_label);
     if require_numeric_layout {
         let stored = LoweredValue {
@@ -875,8 +880,10 @@ pub(crate) fn lower_index_set_fast(
     }
 
     // SLOW: realloc needed. Call the runtime, write new ptr to local.
+    let extend_end = ctx.current_block_label();
     ctx.current_block = realloc_idx;
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_FALLBACK);
+    let realloc_value;
     {
         let blk = ctx.block();
         crate::expr::emit_typed_feedback_record_call(
@@ -892,25 +899,42 @@ pub(crate) fn lower_index_set_fast(
         // entry's `Throw` argument is unobservable. The strict entry is kept
         // because it is the one that carries the fused key/policy/store
         // path (#9394 left this arm alone deliberately).
-        let new_handle = blk.call(
-            I64,
-            "js_array_set_f64_extend_strict",
-            &[
-                (I64, &pre_grow_handle),
-                (I32, &idx_i32),
-                (DOUBLE, val_double),
-            ],
-        );
+        let (new_handle, kept) =
+            super::helpers::store_keeping_value(ctx, val_double, write_barrier_needed, |ctx| {
+                ctx.block().call(
+                    I64,
+                    "js_array_set_f64_extend_strict",
+                    &[
+                        (I64, &pre_grow_handle),
+                        (I32, &idx_i32),
+                        (DOUBLE, val_double),
+                    ],
+                )
+            });
+        let blk = ctx.block();
         let new_box = nanbox_pointer_inline(blk, &new_handle);
         blk.store(DOUBLE, &new_box, &slot);
-        let val_bits = blk.bitcast_double_to_i64(val_double);
+        let val_bits = blk.bitcast_double_to_i64(&kept);
         // #7640 section E: the grow helper can return a replacement allocation.
         // The pre-call raw handle then names the forwarding source, not the array
         // that received the value. Use the returned live head for the barrier.
         emit_write_barrier_slot_on_block(blk, &new_handle, "0", &val_bits);
+        realloc_value = kept;
         blk.br(&merge_label);
     }
 
+    let realloc_end = ctx.current_block_label();
     ctx.current_block = merge_idx;
-    Ok(())
+    if !write_barrier_needed {
+        return Ok(val_double.to_owned());
+    }
+    Ok(ctx.block().phi(
+        DOUBLE,
+        &[
+            (val_double, &fast_end),
+            (val_double, &extend_end),
+            (&fallback_value, &fallback_end),
+            (&realloc_value, &realloc_end),
+        ],
+    ))
 }

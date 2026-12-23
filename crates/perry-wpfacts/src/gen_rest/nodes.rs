@@ -261,13 +261,20 @@ impl<'a> Gen<'a> {
 
     /// A primitive container whose operands were already evaluated and are
     /// coerced by nothing.
-    pub(super) fn primbox_kids_none(&mut self, fx: &Fx, why: &str) -> NodeId {
-        self.prim_box_op(fx, &[], why, Protocol::OwnKeys)
+    pub(super) fn primbox_kids_none(&mut self, fx: &Fx, why: &str, nested: bool) -> NodeId {
+        self.prim_box_op(fx, &[], why, Protocol::OwnKeys, nested)
     }
 
-    pub(super) fn primbox_kids(&mut self, fx: &Fx, e: &Expr, why: &str, proto: Protocol) -> NodeId {
+    pub(super) fn primbox_kids(
+        &mut self,
+        fx: &Fx,
+        e: &Expr,
+        why: &str,
+        proto: Protocol,
+        nested: bool,
+    ) -> NodeId {
         let ks = kids(e);
-        self.prim_box_op(fx, &ks, why, proto)
+        self.prim_box_op(fx, &ks, why, proto, nested)
     }
 
     pub(crate) fn bobj(&mut self, mi: u32, what: &'static str) -> (Tok, NodeId) {

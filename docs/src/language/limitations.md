@@ -170,8 +170,9 @@ these prototypes either (`Object.defineProperty(Array.prototype, "__proto__",
 returns `false`): a `__proto__` lookup that reaches one of them always finds the
 `Object.prototype` accessor. The typed-array, `TypeError` and `URL`
 prototypes are outside the lock set.
-Namespace and constructor members stay patchable (`Math.random = …`,
-`Date.now = …`, `JSON.stringify = …`), as do the global bindings, `console`,
+Namespace and constructor members stay patchable by name (`Math.random = …`,
+`Date.now = …`, `JSON.stringify = …`; for a run-time key see
+[below](#replacing-built-in-functions)), as do the global bindings, `console`,
 `process`, `fetch`, `globalThis` and the prototypes of the Node API classes
 (`URL`, `EventEmitter`, …). Polyfills that only add keep working; a shim that
 overwrites an existing prototype method must be removed or guarded.
@@ -186,6 +187,33 @@ Math.random = () => 0.5;       // works (namespace members stay patchable)
                                // Array.prototype.push: built-in objects are read-only in a
                                // compiled program (adding a new member is allowed)
 ```
+
+### Replacing built-in functions (mocks) {#replacing-built-in-functions}
+
+A built-in function replaced by its name in the source is called, as in Node.
+A generic helper such as `spyOn(obj, key)` or `stub(obj, key)` stores under a
+key that only exists at run time, and that store throws a `TypeError` when it
+would replace a built-in that the program calls directly:
+
+```typescript,no-test
+Buffer.from = fake;            // works: the source names the member
+spyOn(Math, "random");         // works
+spyOn(Buffer, "from");         // TypeError: Cannot replace built-in member from … through a
+                               // computed or copied key (when the program calls Buffer.from)
+```
+
+- **Work through a helper:** members of `Math`, `Date`, `JSON`, `Object`,
+  `Number`, `String`, `Symbol`, `Array`, `Reflect`, `Promise`, `BigInt` and
+  `Error`, `console.*`, `fetch`, and members of the program's own objects and classes.
+- **Throw through a helper:** global functions such as `setTimeout` and
+  `parseInt`, statics such as `Buffer.from`, `URL.canParse` and
+  `Response.json`, and `crypto.randomUUID`.
+- **Ignored without an error:** `process.*` (a mocked `process.exit` still
+  exits), and `new Date()` after `globalThis[key] = FakeDate`.
+
+Write the name in the source, or compile with
+[`--allow-computed-builtin-writes`](../cli/flags.md#runtime-flags), to make the
+stores that throw work.
 
 ## Weak references and finalization
 

@@ -4,6 +4,7 @@
 //! file-size gate; the shared per-tag value formatter (`format_jsvalue` /
 //! `format_jsvalue_for_json`) and the deep-equal machinery stay in the parent.
 
+use super::hook_arguments::{boolean, overlay_user_options};
 use super::*;
 
 /// #1002: `util.format(fmt, ...args)` / `util.formatWithOptions(opts,
@@ -368,11 +369,19 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                         // Node: `inspect(value, { …opts, depth: 0,
                         // colors: false, compact: 3 })` — note depth 0, so a
                         // nested object collapses to `[Object]` (#9463).
-                        let _settings = InspectSettingsGuard::new(InspectSettings {
-                            depth: 0,
-                            ..inspect_settings()
-                        });
-                        out.push_str(&format_jsvalue(val, 0));
+                        let _settings = InspectSettingsGuard::with_options(
+                            InspectSettings {
+                                depth: 0,
+                                ..inspect_settings()
+                            },
+                            overlay_user_options(&[
+                                ("depth", 0.0),
+                                ("colors", boolean(false)),
+                                ("compact", 3.0),
+                            ]),
+                        );
+                        // Read again: the options can allocate and collect.
+                        out.push_str(&format_jsvalue(arg(arg_idx - 1), 0));
                     } else {
                         out.push_str(&jsvalue_as_owned_string(val));
                     }
@@ -443,13 +452,20 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                 b'o' => {
                     // Node's `%o` overlays util.inspect options with
                     // showHidden/showProxy and depth: 4.
-                    let _settings = InspectSettingsGuard::new(InspectSettings {
-                        depth: 4,
-                        show_hidden: true,
-                        show_proxy: true,
-                        ..inspect_settings()
-                    });
-                    out.push_str(&inspect_format_arg(val));
+                    let _settings = InspectSettingsGuard::with_options(
+                        InspectSettings {
+                            depth: 4,
+                            show_hidden: true,
+                            show_proxy: true,
+                            ..inspect_settings()
+                        },
+                        overlay_user_options(&[
+                            ("showHidden", boolean(true)),
+                            ("showProxy", boolean(true)),
+                            ("depth", 4.0),
+                        ]),
+                    );
+                    out.push_str(&inspect_format_arg(arg(arg_idx - 1)));
                 }
                 b'O' => {
                     // `%O` keeps the default depth cap (2) — matching
@@ -513,7 +529,7 @@ pub extern "C" fn js_util_format_with_options(
         .unwrap_or(false);
     let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
         .unwrap_or(true);
-    let _settings = InspectSettingsGuard::new(InspectSettings {
+    let settings = InspectSettings {
         depth: max_depth,
         show_hidden,
         show_proxy,
@@ -522,7 +538,8 @@ pub extern "C" fn js_util_format_with_options(
         sorted,
         compact,
         ..InspectSettings::DEFAULT
-    });
+    };
+    let _settings = InspectSettingsGuard::with_options(settings, options);
     js_util_format(arr_ptr)
 }
 
@@ -542,7 +559,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let getters = inspect_bool_option(options, default_options, "getters").unwrap_or(false);
     let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
-    let _settings = InspectSettingsGuard::new(InspectSettings {
+    let settings = InspectSettings {
         depth: max_depth,
         show_hidden,
         show_proxy,
@@ -551,7 +568,8 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         sorted,
         compact,
         ..InspectSettings::DEFAULT
-    });
+    };
+    let _settings = InspectSettingsGuard::with_options(settings, options);
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     let out = if jv.is_any_string() {
         let s = jsvalue_string_content(value).unwrap_or_default();

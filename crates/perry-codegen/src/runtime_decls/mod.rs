@@ -46,6 +46,9 @@ pub fn declare_phase1(module: &mut LlModule) {
     // DECISIONS 217 prototype-pollution guard (`expr/proto_key_guard.rs`).
     module.declare_function("js_proto_key_guard_arm", VOID, &[]);
     module.declare_function("js_proto_key_guard", VOID, &[DOUBLE]);
+    // The built-in-member write guard (`expr/builtin_write_guard.rs`).
+    module.declare_function("js_builtin_write_guard_arm", VOID, &[PTR, I64]);
+    module.declare_function("js_builtin_write_check", VOID, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_typed_feedback_maybe_dump_trace", VOID, &[]);
     // Executable entry metadata: generated `main` seeds the source module path
     // before any module init can observe `process.argv`.

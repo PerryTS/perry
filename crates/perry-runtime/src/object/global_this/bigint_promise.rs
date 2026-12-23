@@ -216,7 +216,11 @@ pub(crate) extern "C" fn object_define_property_thunk(
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, obj),
-        || super::super::js_object_define_property(obj, key, descriptor),
+        || {
+            let [obj, key, descriptor] =
+                crate::builtin_write_guard::checked_call([obj, key, descriptor], None);
+            super::super::js_object_define_property(obj, key, descriptor)
+        },
     )
 }
 
@@ -581,7 +585,11 @@ pub(crate) extern "C" fn reflect_set_thunk(
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, target),
-        || crate::proxy::js_reflect_set(target, key, value, receiver),
+        || {
+            let [target, key, value, receiver] =
+                crate::builtin_write_guard::checked_reflect_set([target, key, value, receiver]);
+            crate::proxy::js_reflect_set(target, key, value, receiver)
+        },
     )
 }
 
@@ -603,7 +611,10 @@ pub(crate) extern "C" fn reflect_delete_property_thunk(
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, target),
-        || crate::proxy::js_reflect_delete(target, key),
+        || {
+            let [target, key] = crate::builtin_write_guard::checked_call([target, key], None);
+            crate::proxy::js_reflect_delete(target, key)
+        },
     )
 }
 
@@ -617,7 +628,11 @@ pub(crate) extern "C" fn reflect_define_property_thunk(
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, target),
-        || crate::proxy::js_reflect_define_property(target, key, descriptor),
+        || {
+            let [target, key, descriptor] =
+                crate::builtin_write_guard::checked_call([target, key, descriptor], None);
+            crate::proxy::js_reflect_define_property(target, key, descriptor)
+        },
     )
 }
 

@@ -219,6 +219,13 @@ impl<'a> Gen<'a> {
                     }
                     let mut subj = self.enum_key_subject(fx, index);
                     let copy = self.same_key_copy(fx, index, value, named, &mut subj);
+                    // R-FNPROTO-NOENUM (b): `X[k] = v` in `for (k in X)`,
+                    // `X` the never-written local the loop enumerates and
+                    // `k` its key as yielded (ENUM1): the receiver is the
+                    // enumerated object itself.
+                    if copy.is_none() && self.enum_delete_subject(fx.module, object, index) {
+                        self.m.enum_self_sites.insert(site);
+                    }
                     self.m.cons(
                         kp,
                         Cons::StoreKeyed {
