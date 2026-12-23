@@ -81,9 +81,9 @@ FORCE_NO_AUTO = {"test_gap_11174_http_runtime_defaults", "test_gap_11301_namespa
 EXT_ROUTED = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(http|https|http2|net|ws|zlib|events)["']""")
 WASM = re.compile(r"WebAssembly|\.wasm\b")
-# Port binding, process spawning and timer ordering are corrupted by sharing
-# the machine, so these cases run one at a time after the parallel pool. Their
-# compiles share nothing, so batches of them run in the pool first.
+# Port binding, process spawning and timer ordering can be corrupted by sharing
+# the machine, so an unexpected verdict on one of these cases counts only from a
+# run alone, after the pool drains.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
     "child_process", "worker_threads", "inspector", "inspector-promises",
@@ -379,16 +379,24 @@ def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
     hdr = parse_headers(text)
     if hdr["skip"] or re.sub(r"\.(m|c)?ts$", "", path.name) in SKIP_TESTS:
         return None
-    work = Path(tempfile.mkdtemp(prefix="perry-parity-"))
-    try:
-        compile_cmd = ["compile"] if path.suffix == ".cjs" else []
-        return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
-    except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
-        raise
+    work = Path(tempfile.mkdtemp(dir=ctx["scratch"]))
+    compile_cmd = ["compile"] if path.suffix == ".cjs" else []
+    return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
 
 
-def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tuple[str, str]:
+def run_shared(ctx: dict, cid: str, path: Path, expected: str) -> tuple[tuple[str, str], tuple | None]:
+    """The verdict beside other cases, and the build when the case must run again alone."""
+    built = precompile(ctx, cid, path)
+    verdict = run_case(ctx, cid, path, built, keep=True)
+    # A failed compile is repeated too: the machine may have run out of memory or time.
+    if built and (verdict[0] == expected or built[2][0] is None):
+        shutil.rmtree(built[0], ignore_errors=True)
+        built = None
+    return verdict, built
+
+
+def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
+             keep: bool = False) -> tuple[str, str]:
     root, mode = ctx["root"], ctx["mode"]
     text = path.read_text(encoding="utf-8", errors="replace")
     name = re.sub(r"\.(m|c)?ts$", "", path.name)
@@ -397,7 +405,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
         return "skipped", hdr["skip"]
     if name in SKIP_TESTS:
         return "skipped", "suite skip list"
-    work = built[0] if built else Path(tempfile.mkdtemp(prefix="perry-parity-"))
+    work = built[0] if built else Path(tempfile.mkdtemp(dir=ctx["scratch"]))
     try:
         limits = [sys.executable, "-B", str(SCRIPTS / "parity_fixture_limits.py")]
         if hdr["rlimit"] and subprocess.run([*limits, "--print-limit", str(path)],
@@ -458,7 +466,8 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
                       if a != b), f"want {len(want.splitlines())} lines, got {len(got.splitlines())}")
         return "parity_fail", f"exit want {want_exit} got {perry_exit}; {first}"
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 # --- snapshots ---------------------------------------------------------------
@@ -631,6 +640,11 @@ def write_report(path: Path, plat: str, mode: str, node: str, override: bool, re
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+class CasePool(ThreadPoolExecutor):
+    def __exit__(self, *exc):
+        self.shutdown(cancel_futures=True)  # An interrupted run starts no queued case.
+
+
 def cmd_run(args, root: Path) -> int:
     shard = None
     if args.shard:
@@ -664,6 +678,13 @@ def cmd_run(args, root: Path) -> int:
     ordered = sorted(cases, key=lambda c: not c[0].startswith("npm/"))
     serial = [c for c in ordered if runs_serially(c[0], texts[c[0]])]
     parallel = [c for c in ordered if c not in serial]
+    # A case of the serial lane shares the machine first. The verdict its snapshot
+    # expects stands; any other one may be a neighbour's doing, so it runs again alone.
+    snapshots = {subject: load_snapshot(snapshot_path(root, plat, args.mode, subject))
+                 for subject in {subject_of(cid) for cid, _ in serial}}
+    expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
+                for cid, _ in serial}
+    disturbed, held = set(), {}
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
     results, done = {}, 0
@@ -677,32 +698,38 @@ def cmd_run(args, root: Path) -> int:
 
     companions = start_companions(root, cases)
     try:
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        # Leaving the directory removes the builds a failed or interrupted run still holds.
+        with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \
+                CasePool(max_workers=args.jobs) as pool:
+            ctx["scratch"] = scratch
             futures = {pool.submit(run_case, ctx, cid, path): cid for cid, path in parallel}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
+            futures = {pool.submit(run_shared, ctx, cid, path, expected[cid]): cid
+                       for cid, path in serial}
+            for future in as_completed(futures):
+                cid, ((status, detail), built) = futures[future], future.result()
+                if status in ("skipped", expected[cid]):
+                    record(cid, status, detail)
+                    continue
+                disturbed.add(cid)
+                if built and len(held) < batch:
+                    held[cid] = built
+                elif built:
+                    shutil.rmtree(built[0], ignore_errors=True)
+            serial = [c for c in serial if c[0] not in results]
             # A whole batch compiles before any of its cases runs, so a serial
             # run never shares the machine with a compile.
             for start in range(0, len(serial), batch):
                 chunk = serial[start:start + batch]
-                ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk}
-                consumed = set()
-                try:
-                    # The whole batch settles before any case runs, and a
-                    # failed or interrupted batch still removes every build.
-                    wait(ahead.values())
-                    for future in ahead.values():
-                        future.result()
-                    for cid, path in chunk:
-                        consumed.add(cid)
-                        record(cid, *run_case(ctx, cid, path, ahead[cid].result()))
-                finally:
-                    for cid, future in ahead.items():
-                        future.cancel()
-                        if cid in consumed or future.cancelled() or future.exception() is not None:
-                            continue
-                        if future.result():
-                            shutil.rmtree(future.result()[0], ignore_errors=True)
+                ahead = {cid: pool.submit(precompile, ctx, cid, path)
+                         for cid, path in chunk if cid not in held}
+                wait(ahead.values())
+                for future in ahead.values():
+                    future.result()
+                for cid, path in chunk:
+                    built = held.get(cid) or ahead[cid].result()
+                    record(cid, *run_case(ctx, cid, path, built))
     finally:
         for proc in companions:
             proc.kill()
@@ -715,6 +742,10 @@ def cmd_run(args, root: Path) -> int:
         for cid in crashes:
             print(f"  - {cid}", file=sys.stderr)
     counts = {s: sum(1 for v in results.values() if v == s) for s in STATUSES}
+    if disturbed:
+        rescued = sorted(cid for cid in disturbed if results[cid] == "pass")
+        print(f"\n{len(disturbed)} cases ran again alone, {len(rescued)} of them passed"
+              + "".join(f"\n  - {cid}" for cid in rescued))
     print("\n" + ", ".join(f"{s}={n}" for s, n in counts.items() if n))
     code = gate(root, results, plat, args.mode, args.update)
     print("snapshot " + ("updated" if args.update else "matches" if code == 0 else "DIVERGES")

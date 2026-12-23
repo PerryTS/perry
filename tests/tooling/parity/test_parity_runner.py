@@ -731,23 +731,63 @@ class Lanes(unittest.TestCase):
 
 
 class SerialLane(Repo):
-    def test_serial_cases_compile_before_any_of_them_runs(self):
+    def case(self, name, *directives):
+        return write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                     'import "node:timers";\n' + "".join(f"// {d}\n" for d in directives))
+
+    def logged_run(self, *argv, disturbed=()):
+        """Run the CLI; `disturbed` cases fail whenever they share the machine."""
+        runs, compiles, real_run, real_compile = [], [], parity.run_case, parity.compile_case
+
+        def run_case(ctx, cid, path, built=None, keep=False):
+            runs.append((cid, "shared" if keep else "alone"))
+            verdict = real_run(ctx, cid, path, built, keep)
+            return ("parity_fail", "neighbour") if keep and cid in disturbed else verdict
+
+        def compile_case(ctx, cid, *rest):
+            compiles.append(cid)
+            return real_compile(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_case", run_case), \
+                mock.patch.object(parity, "compile_case", compile_case):
+            code, data = self.run_cli("--unpinned-oracle", *argv)
+        return code, self.statuses(data), runs, compiles
+
+    def test_a_disturbed_case_is_judged_by_its_run_alone(self):
         for name in ("test_a", "test_b", "test_c"):
-            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
-                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
-        steps, real = [], parity.run
+            self.case(name, "node-out: hi", "perry-out: hi")
+        code, statuses, runs, compiles = self.logged_run(disturbed=("test_a",))
+        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+        self.assertEqual(sorted(runs[:3]), [(c, "shared") for c in ("test_a", "test_b", "test_c")])
+        self.assertEqual(runs[3:], [("test_a", "alone")])
+        self.assertEqual(sorted(compiles), ["test_a", "test_b", "test_c"])  # The build is reused.
 
-        def logged(cmd, timeout, cwd, env, out_path):
-            steps.append(out_path.name)
-            return real(cmd, timeout, cwd, env, out_path)
+    def test_only_the_verdict_the_snapshot_expects_stands_without_a_run_alone(self):
+        for name in ("test_known", "test_fixed"):
+            self.case(name, "node-out: a", "perry-out: b")
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
+        self.case("test_fixed", "node-out: a", "perry-out: a")
+        self.case("test_new", "node-out: a", "perry-out: b")
+        code, statuses, runs, _ = self.logged_run()
+        self.assertEqual(code, 1)
+        self.assertEqual(statuses, {"test_known": "parity_fail", "test_fixed": "pass",
+                                    "test_new": "parity_fail"})
+        self.assertEqual(sorted(cid for cid, lane in runs if lane == "alone"),
+                         ["test_fixed", "test_new"])
 
-        with mock.patch.object(parity, "run", logged):
-            code, data = self.run_cli("--unpinned-oracle")
-        self.assertEqual(code, 0)
-        self.assertEqual(set(self.statuses(data).values()), {"pass"})
-        # Three compiles ahead, then node and the binary per case.
-        self.assertEqual(steps[:3], ["compile"] * 3)
-        self.assertEqual(steps[3:], ["node", "perry"] * 3)
+    def test_builds_beyond_the_bound_compile_again_before_any_case_runs_alone(self):
+        names = [f"test_{n}" for n in range(6)]
+        for name in names:
+            self.case(name, "node-out: hi", "perry-out: hi")
+        code, statuses, runs, compiles = self.logged_run("--jobs", "1", disturbed=names)
+        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+        self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
+        self.assertEqual(len(compiles), 6 + 2)  # One worker holds a batch of four.
+
+    def test_a_failed_compile_is_repeated(self):
+        self.case("test_a", "perry-compile-fail")
+        code, statuses, _, compiles = self.logged_run()
+        self.assertEqual((code, statuses["test_a"], len(compiles)), (1, "compile_fail", 2))
 
     def test_packages_compiled_from_source_start_each_lane(self):
         for cid in ("language/a/test_a", "npm/b/test_b"):
@@ -755,16 +795,16 @@ class SerialLane(Repo):
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
         ran, real = [], parity.run_case
 
-        def logged(ctx, cid, *rest):
+        def logged(ctx, cid, *rest, **kwargs):
             ran.append(cid)
-            return real(ctx, cid, *rest)
+            return real(ctx, cid, *rest, **kwargs)
 
         with mock.patch.object(parity, "run_case", logged):
-            code, _ = self.run_cli("--unpinned-oracle")
+            code, _ = self.run_cli("--unpinned-oracle", "--jobs", "1")
         self.assertEqual(code, 0)
         self.assertEqual(ran, ["npm/b/test_b", "language/a/test_a"])
 
-    def test_a_failed_ahead_compile_leaves_no_work_directory(self):
+    def test_a_failed_harness_step_leaves_no_work_directory(self):
         for name in ("test_a", "test_b", "test_c"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
@@ -782,7 +822,7 @@ class SerialLane(Repo):
         self.assertEqual(code, 2)
         self.assertEqual(list(scratch.iterdir()), [])
 
-    def test_an_interrupted_batch_leaves_no_work_directory(self):
+    def test_an_interrupted_run_leaves_no_work_directory(self):
         for name in ("test_a", "test_b"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
@@ -792,7 +832,7 @@ class SerialLane(Repo):
         def interrupted(futures):
             raise KeyboardInterrupt
 
-        with mock.patch.object(parity, "wait", interrupted), \
+        with mock.patch.object(parity, "as_completed", interrupted), \
                 mock.patch.object(parity.tempfile, "tempdir", str(scratch)), \
                 self.assertRaises(KeyboardInterrupt):
             self.run_cli("--unpinned-oracle")
