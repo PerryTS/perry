@@ -2,6 +2,7 @@
 mod alloc;
 mod append;
 pub use append::js_array_append_set;
+pub(crate) use append::try_append;
 #[cfg(test)]
 mod append_tests;
 mod buffer_receiver;

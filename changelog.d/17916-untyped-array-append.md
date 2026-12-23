@@ -1,0 +1,1 @@
+Runtime: `a[a.length] = value` through the general property store appends directly when `a` is a plain, extensible array, instead of making a string key, searching the prototype chain and defining the element. The compiler emits that store where it does not know that `a` is an array, for example when minified code uses one variable for an array and a `for...in` key.
