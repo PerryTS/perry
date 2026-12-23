@@ -406,7 +406,7 @@ fn the_context_that_judged_names_the_issuers() {
 #[test]
 fn options_that_allow_no_version_do_not_make_a_server() {
     let error = ServerTls::new(ServerOptions {
-        version_mask: 0b100,
+        version_mask: perry_ffi::TLS_VERSIONS_NONE,
         ..options(&["cause-ca"])
     });
     assert_eq!(error.unwrap_err().0, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
@@ -478,5 +478,22 @@ fn a_client_of_another_version_gets_its_own_code() {
         let error = connect(&tls, &client(&[], version), "localhost").unwrap_err();
         let code = crate::turnloop_tls::node_code(&error);
         assert_eq!(code, "ERR_SSL_UNSUPPORTED_PROTOCOL");
+    }
+}
+
+#[test]
+fn another_key_does_not_change_whom_a_name_trusts() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
+    tls.set_key(Some("a.test".into()), options(&["trust-ca"]))
+        .unwrap();
+    for version in VERSIONS {
+        for (names, expected) in [
+            (&["cause-leaf"], TRUSTED),
+            (&["trust-leaf-ca"], untrusted(UNKNOWN, true)),
+        ] {
+            let client = client(names, version);
+            assert_eq!(connect(&tls, &client, "a.test").unwrap().1, expected);
+        }
     }
 }

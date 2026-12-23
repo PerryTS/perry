@@ -143,19 +143,20 @@ Not supported: certificates with a P-521 or Ed448 key are never authorized.
 
 ### Client certificates a server accepts
 
-`https.createServer` and `http2.createSecureServer` ask a client for a
-certificate with `requestCert: true`, and judge it as Node does:
+`https.createServer`, `http2.createSecureServer` and `tls.createServer` ask a
+client for a certificate with `requestCert: true`, and judge it as Node does:
 
 - A client without a certificate, or with one that does not lead to `ca`, is
   refused with `'tlsClientError'`. With `rejectUnauthorized: false` it is let
-  in: check `request.socket.authorized` and `authorizationError`.
+  in: check `authorized` and `authorizationError` on its socket.
 - Without `requestCert`, `authorized` is always `false`.
 - `ca` follows the rules above, and without it a client certificate must lead to
   the operating system's roots.
 - `server.setSecureContext()` and `server.addContext()` replace the certificate
   and the `ca` for the connections after them. A resumed session is judged again.
-- `requestCert` and `rejectUnauthorized` count only among the server's own
-  options, not when inherited and not in `setSecureContext` or `addContext`.
+- `requestCert` and `rejectUnauthorized` do not count in `setSecureContext` or
+  `addContext`. `https` and `http2` servers take only own options; `tls` servers
+  also take inherited ones.
 - A context given to `addContext` serves the certificate of its last `key` and
   judges with its own `ca`, or with the default roots. Without a certificate for
   that key it is ignored: the server's certificate and `ca` stay.
@@ -177,8 +178,8 @@ in the server's first context.
 allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
 starts such a server, which refuses every modern client.
 
-Not supported with `requestCert`: `crl` and `SNICallback` throw
-`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
+Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
+a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
 that Node refuses. These options are ignored, so a server that uses them to
 restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
 `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and

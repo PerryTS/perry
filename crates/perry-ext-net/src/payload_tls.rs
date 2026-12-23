@@ -737,15 +737,15 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     );
     for (key, der) in [
         ("peerCertificateDer", &facts.peer),
-        ("sentIssuersDer", &facts.sent_issuers),
-        ("trustedIssuersDer", &facts.trusted_issuers),
+        ("sentIssuersDer", &facts.issuers.sent),
+        ("trustedIssuersDer", &facts.issuers.trusted),
         ("ownCertificateDer", &facts.own_certificate),
     ] {
         let buffer = JsValue::from_object_ptr(perry_ffi::alloc_buffer(der));
         p::record_set(state.get(), key, f64::from_bits(buffer.bits()));
     }
     for (key, value) in [
-        ("trustsDefaultRoots", facts.trusts_default_roots),
+        ("trustsDefaultRoots", facts.issuers.trusts_default_roots),
         ("chainAuthorized", facts.authorized),
         ("sessionReused", facts.resumed),
     ] {

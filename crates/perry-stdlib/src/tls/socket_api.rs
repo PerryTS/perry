@@ -62,22 +62,21 @@ pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, detaile
     if perry_runtime::tls::is_tls_client_handle(handle) {
         return perry_runtime::tls::js_tls_client_certificate(handle, 0, detailed);
     }
-    let certificates = sockets()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .map(|socket| (socket.peer_certificate.clone(), socket.peer_issuers.clone()));
-    let (certificate, issuers) = certificates.unwrap_or_default();
-    if perry_runtime::value::js_is_truthy(detailed) == 0 {
+    let detailed = perry_runtime::value::js_is_truthy(detailed) != 0;
+    let peer = sockets().lock().unwrap().get(&handle).map(|socket| {
+        let certificate = socket.peer_certificate.clone();
+        (certificate, socket.peer_issuers.clone(), socket.authorized)
+    });
+    let (certificate, issuers, authorized) = peer.unwrap_or_default();
+    if !detailed {
         return certificate_object(&certificate);
     }
     let trusted = Trusted {
-        certificates: &[],
-        default_roots: false,
-        // The server refuses a client whose chain it cannot verify.
-        authorized: true,
+        certificates: &issuers.trusted,
+        default_roots: issuers.trusts_default_roots,
+        authorized,
     };
-    certificate_chain_object(&certificate, &issuers, trusted)
+    certificate_chain_object(&certificate, &issuers.sent, trusted)
 }
 
 #[unsafe(no_mangle)]
@@ -293,46 +292,33 @@ pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> 
                 "ERR_INVALID_ARG_TYPE",
             );
         }
-        let _ = perry_runtime::tls::js_tls_create_secure_context(value);
     }
-    if let Ok((_config, resolver)) = build_server_config_from_options(value) {
-        let selected = resolver.default.lock().unwrap().clone();
-        let (server_handle, servername, pending_handshake) = sockets()
-            .lock()
-            .unwrap()
-            .get_mut(&handle)
-            .map(|socket| {
-                socket.own_certificate = selected.1.clone();
-                (
-                    socket.server_handle,
-                    socket.servername.clone(),
-                    !socket.live_transport,
-                )
-            })
-            .unwrap_or((None, None, false));
-        if let Some(server_handle) = server_handle {
-            if let Some(server_resolver) = servers()
-                .lock()
-                .unwrap()
-                .get(&server_handle)
-                .and_then(|server| server.cert_resolver.clone())
-            {
-                if pending_handshake {
-                    // ALPNCallback runs before rustls receives ClientHello. Its
-                    // setKeyCert selection is for this connection even when an
-                    // IP endpoint omits SNI, so make it the resolver's active
-                    // default. Every callback-bearing connection repeats the
-                    // preflight and can replace this selection again.
-                    *server_resolver.default.lock().unwrap() = selected;
-                } else if let Some(servername) = servername {
-                    server_resolver
-                        .contexts
-                        .lock()
-                        .unwrap()
-                        .push((servername, selected.0, selected.1));
-                }
-            }
-        }
+    let options = ServerOptions::read_context(value);
+    let Ok(context) = ServerTls::new(options.clone()) else {
+        return undefined();
+    };
+    let selected = sockets().lock().unwrap().get_mut(&handle).map(|socket| {
+        socket.own_certificate = context.certificate();
+        (
+            socket.server_handle,
+            socket.servername.clone(),
+            !socket.live_transport,
+        )
+    });
+    let Some((Some(server), servername, pending_handshake)) = selected else {
+        return undefined();
+    };
+    if let Some(tls) = server_tls(server) {
+        // ALPNCallback runs before rustls receives ClientHello. Its setKeyCert
+        // selection is for this connection even when an IP endpoint omits SNI,
+        // so it becomes the server's certificate. Every callback-bearing
+        // connection repeats the preflight and can replace it again.
+        let selected = match servername {
+            _ if pending_handshake => tls.set_key(None, options),
+            Some(servername) => tls.set_key(Some(servername), options),
+            None => Ok(()),
+        };
+        selected.unwrap_or_else(|error| throw_option_error(error));
     }
     undefined()
 }

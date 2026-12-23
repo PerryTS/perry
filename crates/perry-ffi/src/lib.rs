@@ -436,6 +436,7 @@ pub fn initialize_runtime_fixture() {
 // Providers share the owning function-info mechanism without linking runtime.
 #[doc(hidden)]
 pub use perry_abi as __fn_info_abi;
+pub use perry_abi::TLS_VERSIONS_NONE;
 /// Declare a provider body's immutable, externally named function-info record.
 /// The symbol derives from its fully qualified body path and ABI builders.
 #[macro_export]

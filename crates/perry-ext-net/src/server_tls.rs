@@ -17,7 +17,7 @@ use rustls::{
     CipherSuite, DigitallySignedStruct, ServerConfig, SignatureAlgorithm, SignatureScheme,
 };
 
-use crate::tls::{self, permissive, NodeVerifier};
+use crate::tls::{self, permissive, NodeVerifier, PeerIssuers};
 
 /// An option that cannot be used: Node's `err.code` and a text.
 pub type OptionError = (&'static str, String);
@@ -31,7 +31,7 @@ pub struct ServerOptions {
     pub cert: Vec<Vec<u8>>,
     /// PEM texts; `None` trusts the default roots.
     pub ca: Option<Vec<Vec<u8>>>,
-    /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; zero allows both, bit 2 neither.
+    /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; zero allows both, `TLS_VERSIONS_NONE` neither.
     pub version_mask: i32,
     pub request_cert: bool,
     /// `rejectUnauthorized: false`.
@@ -85,6 +85,24 @@ impl ServerOptions {
         }
     }
 
+    /// Reads the `context` of `addContext`: a SecureContext, or options for one.
+    /// A falsy one stands for no options.
+    ///
+    /// # Safety
+    /// `context` is a live JS value.
+    pub unsafe fn read_context(context: f64) -> Self {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let context = scope.root_nanbox(context);
+        // SAFETY: the new context is read before the next allocation.
+        unsafe {
+            Self::of_context(if js_tls_is_secure_context(context.get()) {
+                context.get()
+            } else {
+                js_tls_create_secure_context(context.get())
+            })
+        }
+    }
+
     /// What a SecureContext holds.
     unsafe fn of_context(context: f64) -> Self {
         let scope = perry_ffi::TransientRootScope::enter();
@@ -97,7 +115,9 @@ impl ServerOptions {
                 cert: tls::material_list(field(b"cert")).unwrap_or_default(),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
                 version_mask: match crate::jsvalue_to_owned_string(field(b"secureProtocol")) {
-                    Some(method) if method.ends_with("_client_method") => 0b100,
+                    Some(method) if method.ends_with("_client_method") => {
+                        perry_ffi::TLS_VERSIONS_NONE
+                    }
                     _ => js_tls_effective_version_mask(context.get()),
                 },
                 unsupported: (!tls::is_empty_material(field(b"crl"))).then_some("crl"),
@@ -211,19 +231,45 @@ impl ServerTls {
                 perry_ffi::ErrorKind::Error,
             );
         }
-        require_object(context, "context");
-        let scope = perry_ffi::TransientRootScope::enter();
-        let context = scope.root_nanbox(context);
-        // SAFETY: as in `set_context_value`.
-        let context = unsafe {
-            ServerOptions::of_context(if js_tls_is_secure_context(context.get()) {
-                context.get()
-            } else {
-                js_tls_create_secure_context(context.get())
-            })
-        };
-        self.add_context(name, context)
+        self.add_context(name, unsafe { ServerOptions::read_context(context) })
             .unwrap_or_else(|error| throw_option_error(error));
+    }
+
+    /// Serves another certificate to the clients that ask for `name`, or to
+    /// those without a context of their own. Whom to trust does not change: this
+    /// outlives the connection, for which alone Node replaces that too.
+    pub fn set_key(&self, name: Option<String>, options: ServerOptions) -> Result<(), OptionError> {
+        let (keys, current) = options.certified_keys()?;
+        let old = self.context_for(name.as_deref());
+        let context = Context {
+            keys,
+            current,
+            tls13: old.tls13,
+            clients: old.clients.clone(),
+            config: old.config.clone(),
+        };
+        let Some(context) = context.selected_by_name().map(Arc::new) else {
+            return Ok(());
+        };
+        match name {
+            Some(name) => self.named.write().unwrap().push((name, Some(context))),
+            None => *self.default.write().unwrap() = context,
+        }
+        Ok(())
+    }
+
+    fn named_context(&self, name: &str) -> Option<Arc<Context>> {
+        let named = self.named.read().unwrap();
+        let found = named
+            .iter()
+            .rev()
+            .find(|(it, _)| name_matches(it.as_bytes(), name.as_bytes()));
+        found.and_then(|(_, context)| context.clone())
+    }
+
+    fn context_for(&self, name: Option<&str>) -> Arc<Context> {
+        name.and_then(|name| self.named_context(name))
+            .unwrap_or_else(|| self.default.read().unwrap().clone())
     }
 
     /// Whom to ask for a certificate belongs to the server, not to a context.
@@ -444,6 +490,11 @@ impl Accepted {
         self.selected.get().and_then(|it| it.clients.as_deref())
     }
 
+    /// What `getPeerCertificate(true)` looks for the issuers of `chain` in.
+    pub fn issuers(&self, chain: &[Vec<u8>]) -> PeerIssuers {
+        PeerIssuers::of(chain, self.trust())
+    }
+
     /// The certificate this connection was served, as DER.
     pub fn certificate(&self) -> Vec<u8> {
         self.served.get().map(|key| leaf(key)).unwrap_or_default()
@@ -460,12 +511,7 @@ impl ResolvesServerCert for Accepted {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         let named = hello.server_name().and_then(|name| {
             let _ = self.requested_name.set(name.to_owned());
-            let named = self.server.named.read().unwrap();
-            let found = named
-                .iter()
-                .rev()
-                .find(|(it, _)| name_matches(it.as_bytes(), name.as_bytes()));
-            found.and_then(|(_, context)| context.clone())
+            self.server.named_context(name)
         });
         let context = named.unwrap_or_else(|| self.default.clone());
         // The versions are those of the default context. rustls does not say

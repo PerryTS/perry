@@ -476,12 +476,7 @@ pub(crate) struct HandshakeFacts {
     pub(crate) cipher: Option<(String, String)>,
     pub(crate) alpn: Vec<u8>,
     pub(crate) peer: Vec<u8>,
-    /// The rest of what the peer sent that can be an issuer, as DER one after
-    /// another.
-    pub(crate) sent_issuers: Vec<u8>,
-    /// Those of `ca` that issued the chain, as DER one after another.
-    pub(crate) trusted_issuers: Vec<u8>,
-    pub(crate) trusts_default_roots: bool,
+    pub(crate) issuers: PeerIssuers,
     pub(crate) own_certificate: Vec<u8>,
     pub(crate) authorized: bool,
     /// `socket.authorizationError` when `authorized` is false.
@@ -497,6 +492,30 @@ pub(crate) struct HandshakeFacts {
     pub(crate) check_identity: Option<fn(f64, bool) -> Result<f64, f64>>,
 }
 
+/// What `getPeerCertificate(true)` looks for the issuers of a peer in, as DER
+/// one after another.
+#[derive(Clone, Default)]
+pub struct PeerIssuers {
+    /// The certificates after the leaf that can be an issuer.
+    pub sent: Vec<u8>,
+    /// Those of `ca` that issued the chain.
+    pub trusted: Vec<u8>,
+    pub trusts_default_roots: bool,
+}
+
+impl PeerIssuers {
+    pub(crate) fn of(chain: &[Vec<u8>], verifier: Option<&NodeVerifier>) -> Self {
+        lend_verifier();
+        Self {
+            sent: openssl_chain::sent_issuers(chain),
+            trusted: verifier
+                .map(|verifier| verifier.trusted_issuers(chain))
+                .unwrap_or_default(),
+            trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
+        }
+    }
+}
+
 impl HandshakeFacts {
     pub(crate) fn from_session(
         session: &crate::turnloop_tls::TlsSession,
@@ -504,7 +523,6 @@ impl HandshakeFacts {
         verify: bool,
         data: Option<&TlsClientConfigData>,
     ) -> Self {
-        lend_verifier();
         let chain = session.peer_certificates().unwrap_or_default();
         let accepted = session.accepted();
         let verifier = match accepted {
@@ -541,11 +559,7 @@ impl HandshakeFacts {
             authorization_error: client.error,
             refused: client.refused,
             peer: chain.first().cloned().unwrap_or_default(),
-            sent_issuers: openssl_chain::sent_issuers(&chain),
-            trusted_issuers: verifier
-                .map(|verifier| verifier.trusted_issuers(&chain))
-                .unwrap_or_default(),
-            trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
+            issuers: PeerIssuers::of(&chain, verifier),
             own_certificate: accepted
                 .map_or_else(|| own_certificate(data), |accepted| accepted.certificate()),
             servername: accepted
