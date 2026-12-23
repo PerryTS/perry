@@ -1,6 +1,6 @@
 //! Array.prototype methods, on arrays and on array-likes.
 
-use super::calls::{cb_call, maybe_absent, recv_call, to_prim};
+use super::calls::{cb_call, maybe_absent, recv_call, shared_result_to_prim, to_prim};
 use super::iteration::{entry_pairs, iter_over, WK_ITERATOR, WK_PREFIX};
 use super::species::species_from;
 use crate::builtins::effects;
@@ -798,16 +798,8 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                             call: nested,
                         },
                     );
-                    let r = m.calls[nested as usize].ret;
-                    let why = m.reason("array join (locale element ToString)");
-                    m.cons(
-                        r,
-                        Cons::Implicit {
-                            reason: why,
-                            proto: Protocol::ToPrimitive,
-                            region: m.thrown,
-                        },
-                    );
+                    let why = "array join (locale element ToString)";
+                    shared_result_to_prim(m, nested, why);
                 },
             );
             let params = m.calls[nested as usize].args.clone();

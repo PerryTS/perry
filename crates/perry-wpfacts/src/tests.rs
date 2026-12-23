@@ -471,6 +471,7 @@ mod rx_match_all;
 mod set_proto_result;
 mod setproto_noseed;
 mod shaped_key_accessors;
+mod shared_native_call;
 mod shared_run_site;
 mod sitew_literal_iife;
 mod slice_call_array_like;

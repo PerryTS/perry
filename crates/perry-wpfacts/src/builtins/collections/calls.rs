@@ -267,6 +267,26 @@ pub(crate) fn to_prim(m: &mut Model, v: NodeId, why: &str) {
         },
     );
 }
+
+/// ToPrimitive on the result of call `c`, asked for once by the callee
+/// closure of `Model::chain_call`: every maker that joins `c` runs it. The
+/// conversion completes where `c` itself completes (ECMA-262 7.4: `? ToString(?
+/// Invoke(..))`), so its throw extent is `c`'s region, which reaches the
+/// region of every maker, and not the native call that made `c` first.
+pub(in crate::builtins) fn shared_result_to_prim(m: &mut Model, c: CallId, why: &str) {
+    let (r, region) = (m.calls[c as usize].ret, m.calls[c as usize].region);
+    let region = m.extent_region(region);
+    let reason = m.reason(why);
+    m.cons(
+        r,
+        Cons::Implicit {
+            reason,
+            proto: Protocol::ToPrimitive,
+            region,
+        },
+    );
+}
+
 /// `recv[name](...args)` where the algorithm looks the method up as a
 /// property: a method the program stored on the receiver runs, with the
 /// receiver as `this`.
