@@ -964,6 +964,9 @@ unsafe fn open_request(
             options.get(),
             from_url,
         );
+        if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
+            req.surface.parsed_url = parsed;
+        }
         if get {
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
         } else {

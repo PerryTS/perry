@@ -1870,9 +1870,9 @@ js_globalthis_seed_async_local_storage	void
 js_gt	i64	i64,i64
 js_handle_array_get	f64	f64,i32s
 js_handle_array_length	i32s	f64
+js_handle_bag_holds_only_listeners	i32s	ptr
 js_handle_clear_side_tables	void	i64
 js_handle_count	i64	
-js_handle_has_own_property	i32s	f64,ptr,usize
 js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
 js_handle_own_property_names_dispatch	f64	i64
 js_handle_property_dispatch	f64	i64,ptr,usize
@@ -2043,6 +2043,7 @@ js_instanceof_noncallable_rhs	f64
 js_interval_timer_has_pending	i32s	
 js_interval_timer_next_deadline	f64	
 js_interval_timer_tick	i32s	
+js_is_emitter_emit	i32s	f64,f64
 js_is_finite	f64	f64
 js_is_nan	f64	f64
 js_is_promise	i32s	ptr

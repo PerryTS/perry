@@ -261,7 +261,14 @@ fn pool_key(
 /// Build the owned request. `Err` is the message for a request that cannot be
 /// sent at all (an unparseable URL, bad TLS material, an unusable proxy).
 fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
-    let url = url::Url::parse(request.url).map_err(|e| e.to_string())?;
+    // The program may have changed the request since its constructor.
+    let url = match perry_ffi::get_handle_mut::<ClientRequestHandle>(request.request_handle)
+        .and_then(|req| req.surface.parsed_url.take())
+        .filter(|url| url.as_str() == request.url)
+    {
+        Some(url) => url,
+        None => url::Url::parse(request.url).map_err(|e| e.to_string())?,
+    };
     let (program, pooled) = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
         .map_or((false, None), |req| {
             (

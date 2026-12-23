@@ -4,6 +4,8 @@ use super::*;
 pub(super) struct ClientRequestSurfaceState {
     aborted: bool,
     destroyed: bool,
+    /// `url` as the constructor parsed it, until the transport takes it.
+    pub(super) parsed_url: Option<url::Url>,
 }
 
 unsafe extern "C" {
