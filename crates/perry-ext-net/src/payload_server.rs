@@ -429,7 +429,7 @@ pub(crate) fn listen_tcp(
     backlog: u32,
     reuse_port: bool,
     no_delay: bool,
-    tls_config: Option<std::sync::Arc<rustls::ServerConfig>>,
+    tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -440,8 +440,7 @@ pub(crate) fn listen_tcp(
         (*p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss))
             .ext
             .tls_config = tls_config.map(|config| {
-            std::sync::Arc::new(super::payload_tls::ServerTls(config))
-                as std::sync::Arc<dyn super::payload_transport::TlsAcceptor>
+            std::sync::Arc::new(config) as std::sync::Arc<dyn super::payload_transport::TlsAcceptor>
         });
     }
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and

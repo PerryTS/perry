@@ -1,4 +1,4 @@
-//! The verdict OpenSSL's `X509_verify_cert` reaches on a server's chain, and
+//! The verdict OpenSSL's `X509_verify_cert` reaches on a peer's chain, and
 //! Node's code for it.
 //!
 //! webpki searches every path and names the first problem of the last one it
@@ -55,7 +55,14 @@ const MAY_NOT_SIGN: Cause = (
 );
 const UNHANDLED_EXTENSION: Cause = ("UNSPECIFIED", "unhandled critical extension");
 
-/// What a client trusts.
+/// Which side of the connection the chain belongs to.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Purpose {
+    Server,
+    Client,
+}
+
+/// Whom one side trusts to be the other.
 #[derive(Debug)]
 pub(super) struct Trusted {
     /// The certificates of `ca`. As in OpenSSL's store, one that is not
@@ -63,6 +70,7 @@ pub(super) struct Trusted {
     pub(super) certificates: Vec<Certificate>,
     /// The built-in roots, of which only the name and key are kept.
     pub(super) anchors: std::sync::Arc<rustls::RootCertStore>,
+    pub(super) purpose: Purpose,
 }
 
 pub(super) struct Verdict {
@@ -165,7 +173,7 @@ pub(super) fn judge<'a>(
         }
     }
 
-    verdict.check_extensions(&chain);
+    verdict.check_extensions(&chain, trusted.purpose);
     verdict.internal_verify(&chain, self_signed, anchor.as_ref(), now);
     if verdict.unchecked && verdict.failure.is_none() {
         verdict.fail(UNVERIFIED_LEAF);
@@ -205,7 +213,11 @@ impl Verdict {
         self.failure = Some(cause);
     }
 
-    fn check_extensions(&mut self, chain: &[&Certificate]) {
+    fn check_extensions(&mut self, chain: &[&Certificate], purpose: Purpose) {
+        let (wanted, may_be_leaf): (_, fn(KeyUsage) -> bool) = match purpose {
+            Purpose::Server => (SERVER_AUTH, KeyUsage::may_serve),
+            Purpose::Client => (CLIENT_AUTH, KeyUsage::may_be_client),
+        };
         let mut path_length = 0;
         for (depth, certificate) in chain.iter().enumerate() {
             let is_issuer = depth > 0;
@@ -221,14 +233,14 @@ impl Verdict {
             if is_issuer && !may_issue {
                 self.fail(INVALID_CA);
             }
-            let for_servers = extension::<ExtendedKeyUsage>(certificate)
-                .is_none_or(|usage| usage.0.contains(&SERVER_AUTH));
+            let for_purpose = extension::<ExtendedKeyUsage>(certificate)
+                .is_none_or(|usage| usage.0.contains(&wanted));
             let usable = if is_issuer {
                 may_issue
             } else {
-                extension::<KeyUsage>(certificate).is_none_or(KeyUsage::may_serve)
+                extension::<KeyUsage>(certificate).is_none_or(may_be_leaf)
             };
-            if !for_servers || !usable {
+            if !for_purpose || !usable {
                 self.fail(INVALID_PURPOSE);
             }
             if is_issuer {
@@ -283,6 +295,7 @@ impl Verdict {
 }
 
 const SERVER_AUTH: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.1");
+const CLIENT_AUTH: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.2");
 
 /// OpenSSL's `X509_supported_extension`, without the obsolete ones.
 const HANDLED_EXTENSIONS: [ObjectIdentifier; 10] = [

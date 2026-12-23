@@ -141,6 +141,25 @@ the last certificate when `ca` is not set.
 
 Not supported: certificates with a P-521 or Ed448 key are never authorized.
 
+### Client certificates a server accepts
+
+`https.createServer` and `http2.createSecureServer` ask a client for a
+certificate with `requestCert: true`, and judge it as Node does:
+
+- A client without a certificate, or with one that does not lead to `ca`, is
+  refused with `'tlsClientError'`. With `rejectUnauthorized: false` it is let
+  in: check `request.socket.authorized` and `authorizationError`.
+- Without `requestCert`, `authorized` is always `false`.
+- `ca` follows the rules above, and without it a client certificate must lead to
+  the operating system's roots.
+- `server.setSecureContext()` and `server.addContext()` replace the certificate
+  and the `ca` for the connections after them. A resumed session is judged again.
+
+Not supported with `requestCert`: `crl` and `SNICallback` throw
+`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
+that Node refuses. `ciphers`, `honorCipherOrder`, `sigalgs` and `ecdhCurve` do
+not change what these servers negotiate.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test

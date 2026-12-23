@@ -82,7 +82,7 @@ unsafe fn value_bytes(value: f64) -> Option<Vec<u8>> {
     }
 }
 
-unsafe fn material_list(value: f64) -> Option<Vec<Vec<u8>>> {
+pub(crate) unsafe fn material_list(value: f64) -> Option<Vec<Vec<u8>>> {
     unsafe {
         let js = JsValue::from_bits(value.to_bits());
         if js.is_undefined() || js.is_null() {
@@ -102,11 +102,32 @@ unsafe fn material_list(value: f64) -> Option<Vec<Vec<u8>>> {
     }
 }
 
-unsafe fn is_empty_material(value: f64) -> bool {
+pub(crate) unsafe fn is_empty_material(value: f64) -> bool {
     let js = JsValue::from_bits(value.to_bits());
     js.is_undefined()
         || js.is_null()
         || (js.is_any_string() && unsafe { value_bytes(value) }.is_some_and(|text| text.is_empty()))
+}
+
+/// The PEM texts a `ca` option trusts, or the configured default ones. `None`
+/// leaves the system's roots.
+pub(crate) unsafe fn trusted_ca(option: Option<f64>) -> Option<Vec<Vec<u8>>> {
+    unsafe extern "C" {
+        fn js_tls_default_ca_is_configured() -> i32;
+        fn js_tls_get_ca_certificates(ca_type: f64) -> f64;
+    }
+    unsafe {
+        // Node reads a falsy `ca` as absent; an empty array trusts nothing.
+        option
+            .filter(|value| !is_empty_material(*value))
+            .and_then(|value| material_list(value))
+            .or_else(|| {
+                (js_tls_default_ca_is_configured() != 0).then(|| {
+                    let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
+                    material_list(js_tls_get_ca_certificates(undefined))
+                })?
+            })
+    }
 }
 
 unsafe fn option_value(options: f64, secure_context: f64, name: &str) -> Option<f64> {
@@ -159,21 +180,7 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
     unsafe {
         let secure_context = crate::get_object_value_field(options, "secureContext")
             .unwrap_or_else(|| f64::from_bits(JsValue::UNDEFINED.bits()));
-        // Node reads a falsy `ca` as absent; an empty array trusts nothing.
-        let mut ca = option_value(options, secure_context, "ca")
-            .filter(|value| !is_empty_material(*value))
-            .and_then(|value| material_list(value));
-        if ca.is_none() {
-            unsafe extern "C" {
-                fn js_tls_default_ca_is_configured() -> i32;
-                fn js_tls_get_ca_certificates(ca_type: f64) -> f64;
-            }
-            if js_tls_default_ca_is_configured() != 0 {
-                ca = material_list(js_tls_get_ca_certificates(f64::from_bits(
-                    JsValue::UNDEFINED.bits(),
-                )));
-            }
-        }
+        let ca = trusted_ca(option_value(options, secure_context, "ca"));
         let cert = option_value(options, secure_context, "cert")
             .and_then(|value| value_bytes(value))
             .unwrap_or_default();
@@ -203,7 +210,7 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
     }
 }
 
-fn protocol_versions(mask: i32) -> Vec<&'static rustls::SupportedProtocolVersion> {
+pub(crate) fn protocol_versions(mask: i32) -> Vec<&'static rustls::SupportedProtocolVersion> {
     let mask = if mask == 0 { 0b11 } else { mask };
     let mut versions = Vec::new();
     if mask & 0b10 != 0 {
@@ -274,7 +281,7 @@ mod node_verifier;
 pub(crate) use node_verifier::node_cause;
 pub use node_verifier::{certificate_common_name, NodeVerifier};
 mod openssl_chain;
-mod permissive;
+pub(crate) mod permissive;
 pub use permissive::AcceptAnyChain;
 
 fn signature_algorithms() -> rustls::crypto::WebPkiSupportedAlgorithms {
@@ -320,9 +327,15 @@ impl TlsClientConfigData {
 /// `ca` option when given, else the system's roots.
 fn node_verifier(data: Option<&TlsClientConfigData>) -> NodeVerifier {
     let skip_hostname = data.is_some_and(|data| data.custom_identity);
-    match data.and_then(|data| data.ca.as_deref()) {
-        Some(ca) => NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname),
-        None => NodeVerifier::new(system_root_store(), &[], skip_hostname),
+    let (built_in, ca) = trust(data.and_then(|data| data.ca.as_deref()));
+    NodeVerifier::new(built_in, ca, skip_hostname)
+}
+
+/// The built-in roots and the PEM texts to trust with this `ca`.
+fn trust(ca: Option<&[Vec<u8>]>) -> (Arc<rustls::RootCertStore>, &[Vec<u8>]) {
+    match ca {
+        Some(ca) => (rustls::RootCertStore::empty().into(), ca),
+        None => (system_root_store(), &[]),
     }
 }
 
@@ -461,7 +474,9 @@ pub(crate) struct HandshakeFacts {
     pub(crate) own_certificate: Vec<u8>,
     pub(crate) authorized: bool,
     /// `socket.authorizationError` when `authorized` is false.
-    pub(crate) authorization_error: &'static str,
+    pub(crate) authorization_error: Option<&'static str>,
+    /// The server does not take this client.
+    pub(crate) refused: bool,
     pub(crate) servername: String,
     pub(crate) server: bool,
     /// The handshake resumed an earlier session, so no certificate was sent.
@@ -481,32 +496,46 @@ impl HandshakeFacts {
         lend_verifier();
         let chain = session.peer_certificates().unwrap_or_default();
         let verifier = data.and_then(|data| data.verifier.as_deref());
-        // A rejecting session has already verified its peer; a server's
-        // `verify` is always set.
-        let verdict = match session.server_name().filter(|_| !verify) {
-            Some(name) => permissive::verdict(
-                verifier.map(|verifier| verifier as _),
-                &chain,
-                name,
-                rustls::pki_types::UnixTime::now(),
-            ),
-            None => Ok(()),
+        let accepted = session.accepted();
+        // A rejecting client session has already verified its peer.
+        let client = match (accepted, session.server_name().filter(|_| !verify)) {
+            (Some(accepted), _) => accepted.client(&chain),
+            (None, Some(name)) => {
+                let verdict = permissive::verdict(
+                    verifier.map(|verifier| verifier as _),
+                    &chain,
+                    name,
+                    rustls::pki_types::UnixTime::now(),
+                );
+                crate::server_tls::Client {
+                    authorized: verdict.is_ok(),
+                    error: verdict.err(),
+                    refused: false,
+                }
+            }
+            (None, None) => crate::server_tls::Client {
+                authorized: session.is_client(),
+                error: None,
+                refused: false,
+            },
         };
         Self {
             protocol: session.protocol_version(),
             cipher: session.cipher_names(),
             alpn: session.alpn_protocol().unwrap_or_default(),
-            authorized: verdict.is_ok(),
-            authorization_error: verdict.err().unwrap_or_default(),
+            authorized: client.authorized,
+            authorization_error: client.error,
+            refused: client.refused,
             peer: chain.first().cloned().unwrap_or_default(),
             sent_issuers: openssl_chain::sent_issuers(&chain),
             trusted_issuers: verifier
                 .map(|verifier| verifier.trusted_issuers(&chain))
                 .unwrap_or_default(),
             trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
-            own_certificate: own_certificate(data),
-            servername: session
-                .requested_server_name()
+            own_certificate: accepted
+                .map_or_else(|| own_certificate(data), |accepted| accepted.certificate()),
+            servername: accepted
+                .and_then(|accepted| accepted.requested_name())
                 .unwrap_or(servername)
                 .to_string(),
             server: !session.is_client(),

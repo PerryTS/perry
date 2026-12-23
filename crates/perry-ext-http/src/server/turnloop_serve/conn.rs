@@ -507,7 +507,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         );
     }
     if announce {
-        crate::server::server::emit_connection(server.address(), socket.value());
+        crate::server::server::emit_to_listeners(server.address(), "connection", &[socket.value()]);
     }
     if socket.is_current() {
         refresh_deadline(&socket);

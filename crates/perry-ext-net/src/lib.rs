@@ -12,7 +12,9 @@ use perry_ffi::{alloc_buffer, alloc_string, JsValue, StringHeader, TransientRoot
 mod bun_tcp;
 mod ip;
 mod native_dispatch;
+mod server_tls;
 mod tls;
+pub use server_tls::{throw_option_error, Accepted, Client, OptionError, ServerOptions, ServerTls};
 pub use tls::{
     certificate_common_name, js_ext_tls_connect, js_tls_connect, parse_alpn, AcceptAnyChain,
     NodeVerifier,

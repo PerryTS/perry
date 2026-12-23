@@ -47,7 +47,7 @@ pub(crate) mod limits;
 mod turnloop_listen;
 use turnloop_listen::try_listen_on_turnloop;
 pub(crate) use turnloop_listen::{
-    emit_connection, idle_close, idle_close_ms, note_turnloop_request_aborted,
+    emit_to_listeners, idle_close, idle_close_ms, note_turnloop_request_aborted,
     queue_turnloop_upgrade, turnloop_connection_closed,
 };
 
@@ -56,7 +56,7 @@ const CONNECTIONS_CHECKING_INTERVAL: std::time::Duration = std::time::Duration::
 
 /// Backing struct for an `http.Server` JS-side handle.
 pub struct HttpServer {
-    pub(super) tls: Option<Box<super::https_server::ServerTls>>,
+    pub(super) tls: Option<Box<super::https_server::HttpsTls>>,
     next_exchange_slot: usize,
     free_exchange_slots: Vec<usize>,
     pub async_id: u64,
