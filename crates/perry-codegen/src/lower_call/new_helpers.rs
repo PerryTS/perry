@@ -805,33 +805,31 @@ pub(crate) fn ctor_chain_has_value_return(
     false
 }
 
+/// The node:stream base `class` inherits through constructor-less parents. A
+/// parent resolved to a program class (`Class::extends`) is that class,
+/// whatever its name.
 pub(super) fn node_stream_parent_kind(
     ctx: &FnCtx<'_>,
     class: &perry_hir::Class,
 ) -> Option<&'static str> {
-    let mut cur = class.extends_name.as_deref();
-    let mut depth = 0usize;
-    while let Some(name) = cur {
-        match name {
-            "Readable" => return Some("readable"),
-            "Duplex" => return Some("duplex"),
-            "Transform" => return Some("transform"),
-            "PassThrough" => return Some("passthrough"),
-            _ => {}
+    let mut cur = class;
+    for _ in 0..=32 {
+        let name = cur.extends_name.as_deref()?;
+        if cur.extends.is_none() {
+            match name {
+                "Readable" => return Some("readable"),
+                "Duplex" => return Some("duplex"),
+                "Transform" => return Some("transform"),
+                "PassThrough" => return Some("passthrough"),
+                _ => {}
+            }
         }
         if ctx.imported_class_ctors.contains_key(name) {
             return None;
         }
-        let Some(parent) = ctx.classes.get(name).copied() else {
+        cur = ctx.classes.get(name).copied()?;
+        if cur.constructor.is_some() {
             return None;
-        };
-        if parent.constructor.is_some() {
-            return None;
-        }
-        cur = parent.extends_name.as_deref();
-        depth += 1;
-        if depth > 32 {
-            break;
         }
     }
     None

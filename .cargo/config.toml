@@ -90,7 +90,7 @@ rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes", "-Z",
 #   `std::sys::backtrace::_print_fmt`) links std's DWARF symbolizer (gimli,
 #   addr2line, miniz_oxide, object, rustc-demangle) into every program perry
 #   links: ~170 KB of .text no perry program runs. Without it a panic prints
-#   its message and location as before; RUST_BACKTRACE has no effect and
+#   its message; RUST_BACKTRACE has no effect and
 #   `Backtrace::capture()` returns raw frames without symbols.
 # - `panic-unwind`: every build is panic=abort; build-std builds
 #   `panic_abort` only.
@@ -118,6 +118,7 @@ rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes", "-Z",
 build-std = ["std", "panic_abort"]
 build-std-features = []
 panic-abort-tests = true
+profile-rustflags = true
 
 # Standalone fixture workspaces inherit this config, but not the root
 # Cargo.toml's profiles. Keep their panic strategy paired with the std build
@@ -126,8 +127,35 @@ panic-abort-tests = true
 [profile.dev]
 panic = "abort"
 
+# Panic locations retain paths and per-call-site records in every linked
+# program. Apply this to release archives (including rebuilt std), in
+# addition to the target flags above. Keep the message in all profiles.
 [profile.release]
 panic = "abort"
+rustflags = ["-Zlocation-detail=none"]
+
+# The compiler uses caller locations as data. In particular, wpfacts
+# keys native model nodes by source site, and codegen records the site of
+# each fallback. Keep locations in the compiler-only crates.
+[profile.release.package.perry]
+rustflags = []
+[profile.release.package.perry-codegen]
+rustflags = []
+[profile.release.package.perry-codegen-wasm]
+rustflags = []
+[profile.release.package.perry-hir]
+rustflags = []
+[profile.release.package.perry-transform]
+rustflags = []
+[profile.release.package.perry-wpfacts]
+rustflags = []
+
+# These development profiles inherit release, unlike dev and test.
+[profile.perry-dev]
+rustflags = []
+
+[profile.gcaudit]
+rustflags = []
 
 # The bundled SQLite is built as node's is in this one respect: node compiles
 # it with SQLITE_DEFAULT_MEMSTATUS=0 (`PRAGMA compile_options` on node 26),
@@ -155,16 +183,11 @@ build-perry = [
     "-p", "perry-wasm-host",
     "-p", "perry-ext-ads",
     "-p", "perry-ext-argon2",
-    "-p", "perry-ext-bcrypt",
     "-p", "perry-ext-better-sqlite3",
-    "-p", "perry-ext-http",
-    "-p", "perry-ext-net",
     "-p", "perry-ext-parcel-watcher",
     "-p", "perry-ext-pdf",
     "-p", "perry-ext-sharp",
     "-p", "perry-ext-bun",
-    "-p", "perry-ext-ws",
-    "-p", "perry-ext-zlib",
 ]
 
 # The instrumented prebuilt variant (`scripts/build_instr_runtime.sh`): the
@@ -177,14 +200,9 @@ build-perry-instr = [
     "-p", "perry-stdlib-static",
     "-p", "perry-ext-ads",
     "-p", "perry-ext-argon2",
-    "-p", "perry-ext-bcrypt",
     "-p", "perry-ext-better-sqlite3",
-    "-p", "perry-ext-http",
-    "-p", "perry-ext-net",
     "-p", "perry-ext-parcel-watcher",
     "-p", "perry-ext-pdf",
     "-p", "perry-ext-sharp",
     "-p", "perry-ext-bun",
-    "-p", "perry-ext-ws",
-    "-p", "perry-ext-zlib",
 ]

@@ -34,6 +34,7 @@ fn imported_class() -> ImportedClass {
         setter_names: Vec::new(),
         parent_name: None,
         field_names: Vec::new(),
+        unlisted_fields: Vec::new(),
         field_types: Vec::new(),
         source_class_id: Some(42),
         return_shape_imports: Vec::new(),
@@ -90,6 +91,21 @@ fn name_registrations(ir: &str) -> Vec<&str> {
     ir.lines()
         .filter(|line| line.contains("call void @js_register_class_name("))
         .collect()
+}
+
+#[test]
+fn self_namespace_import_shares_the_local_keys_global() {
+    let mut module = Module::new("source.ts");
+    module.classes.push(local_class(42, "Original"));
+    let mut imported = imported_class();
+    imported.namespace = Some("self".to_string());
+    let ir = ir(&module, vec![imported]);
+    let globals: Vec<_> = ir
+        .lines()
+        .filter_map(|line| line.strip_prefix("@perry_class_keys_")?.split_once(" = "))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(globals, ["source_ts__Original"]);
 }
 
 #[test]

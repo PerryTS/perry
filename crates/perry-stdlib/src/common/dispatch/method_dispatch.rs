@@ -84,7 +84,29 @@ unsafe fn try_dispatch_external_http_client(
 
     if matches!(
         method_name,
-        "getName" | "destroy" | "keepSocketAlive" | "reuseSocket" | "createConnection"
+        "getName"
+            | "destroy"
+            | "keepSocketAlive"
+            | "reuseSocket"
+            | "createConnection"
+            | "createSocket"
+            | "addRequest"
+            | "removeSocket"
+            | "on"
+            | "once"
+            | "addListener"
+            | "prependListener"
+            | "prependOnceListener"
+            | "emit"
+            | "removeListener"
+            | "off"
+            | "removeAllListeners"
+            | "setMaxListeners"
+            | "getMaxListeners"
+            | "listeners"
+            | "rawListeners"
+            | "listenerCount"
+            | "eventNames"
     ) && js_ext_http_agent_is_handle(handle) != 0
     {
         return Some(js_ext_http_agent_dispatch_method(
@@ -343,26 +365,15 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
         return Some(crate::crypto::dispatch_ecdh(handle, method_name, &args));
     }
 
-    if matches!(
-        method_name,
-        "generateKeys"
-            | "dhGenerateKeys"
-            | "computeSecret"
-            | "dhComputeSecret"
-            | "getPrime"
-            | "dhGetPrime"
-            | "getGenerator"
-            | "dhGetGenerator"
-            | "getPublicKey"
-            | "dhGetPublicKey"
-            | "getPrivateKey"
-            | "dhGetPrivateKey"
-            | "setPublicKey"
-            | "setPrivateKey"
-            | "verifyError"
-    ) && with_handle::<crate::crypto::DiffieHellmanHandle, bool, _>(handle, |_| true)
-        .unwrap_or(false)
-    {
+    if let Some(exists) = crate::crypto::diffie_hellman_method(handle, method_name) {
+        if !exists {
+            perry_runtime::error::js_throw_type_error_not_a_function(
+                std::ptr::null(),
+                0,
+                method_name.as_ptr(),
+                method_name.len(),
+            );
+        }
         return Some(crate::crypto::dispatch_diffie_hellman(
             handle,
             method_name,

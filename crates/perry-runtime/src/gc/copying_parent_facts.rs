@@ -341,7 +341,19 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             }
             // An unclassifiable NaN-boxed word is still a reference to the
             // remembering arm, which never classified NaN-boxed words.
-            return Some(match self.mark_addr::<DIAGNOSTICS>(addr) {
+            // R-EXACT-EDGE: a tagged word names an object start, so a young
+            // child this minor moves is classified from its region and its
+            // ARENA flag alone. Everything else is the full classifier's.
+            let marked = match self.heap.ptrs.classify_exact_young(addr) {
+                Some(ptr) => {
+                    if DIAGNOSTICS && self.heap.verify_exact_edges {
+                        self.heap.ptrs.assert_exact_is_full(addr, ptr);
+                    }
+                    Some(self.mark_classified_addr::<DIAGNOSTICS>(addr, ptr))
+                }
+                None => self.mark_addr::<DIAGNOSTICS>(addr),
+            };
+            return Some(match marked {
                 Some(new_addr) if new_addr != addr => {
                     let new_bits = tag | (new_addr as u64 & POINTER_MASK);
                     ((new_bits & POINTER_MASK) as usize, Some(new_bits), false)
@@ -376,7 +388,23 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                 true,
             ));
         }
+        #[cfg(not(test))]
         let ptr = self.heap.ptrs.classify_inline(addr)?;
+        // A raw word can be an interior address: only the full classifier
+        // may answer it. The sabotaged twin offers it to the exact one.
+        #[cfg(test)]
+        let ptr = {
+            use super::copying_pointer_set::exact_edge_sabotage as sabotage;
+            let exact = if sabotage::is(sabotage::RAW_FAST) {
+                self.heap.ptrs.classify_exact_young(addr)
+            } else {
+                None
+            };
+            match exact {
+                Some(ptr) => ptr,
+                None => self.heap.ptrs.classify_inline(addr)?,
+            }
+        };
         #[cfg(test)]
         if copy_decode_sabotage::forgetting(copy_decode_sabotage::RAW_MARK) {
             return None;

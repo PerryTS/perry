@@ -257,7 +257,6 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | Expr::ObjectCoerce(v)
         | Expr::BooleanCoerce(v)
         | Expr::IsNaN(v)
-        | Expr::IsUndefinedOrBareNan(v)
         | Expr::IsFinite(v)
         | Expr::NumberIsNaN(v)
         | Expr::NumberIsFinite(v)
@@ -308,10 +307,10 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | Expr::DateGetTimezoneOffset(v)
         | Expr::DateToJSON(v)
         | Expr::ErrorMessage(v)
-        | Expr::TypeErrorNew(v)
-        | Expr::RangeErrorNew(v)
-        | Expr::ReferenceErrorNew(v)
-        | Expr::SyntaxErrorNew(v)
+        | Expr::TypeErrorNew(v, _)
+        | Expr::RangeErrorNew(v, _)
+        | Expr::ReferenceErrorNew(v, _)
+        | Expr::SyntaxErrorNew(v, _)
         | Expr::UrlGetHref(v)
         | Expr::UrlGetPathname(v)
         | Expr::UrlGetProtocol(v)
@@ -1087,12 +1086,12 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         }
 
         // ─── Error constructors ───────────────────────────────────────────
-        Expr::ErrorNew(opt) => {
+        Expr::ErrorNew(opt, _) => {
             if let Some(v) = opt {
                 f(v);
             }
         }
-        Expr::ErrorNewWithCause { message, cause } => {
+        Expr::ErrorNewWithCause { message, cause, .. } => {
             f(message);
             f(cause);
         }
@@ -1106,6 +1105,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             errors,
             message,
             options,
+            ..
         } => {
             f(errors);
             f(message);
@@ -1218,6 +1218,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             f(value);
             f(step_closure);
         }
+        Expr::AwaitSite { value, .. } => f(value),
         Expr::AsyncStepAdmitted { resumed, awaited } => {
             f(resumed);
             f(awaited);
@@ -1343,7 +1344,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             f(buffer);
             f(other);
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             f(buffer);
             f(index);
         }
@@ -1351,6 +1352,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             buffer,
             index,
             value,
+            ..
         } => {
             f(buffer);
             f(index);
@@ -1368,7 +1370,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 f(v);
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             f(array);
             f(index);
         }
@@ -1376,6 +1378,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             array,
             index,
             value,
+            ..
         } => {
             f(array);
             f(index);
@@ -1546,31 +1549,6 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         }
 
         // ─── Fetch / Net ─────────────────────────────────────────────────
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            f(url);
-            f(method);
-            f(body);
-            for (_, v) in headers {
-                f(v);
-            }
-            if let Some(hd) = headers_dynamic {
-                f(hd);
-            }
-            if let Some(s) = signal {
-                f(s);
-            }
-            if let Some(r) = redirect {
-                f(r);
-            }
-        }
         Expr::FetchGetWithAuth { url, auth_header } => {
             f(url);
             f(auth_header);

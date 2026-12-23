@@ -125,6 +125,14 @@ impl Model {
     /// root only merge their value sets in the shared call (sound,
     /// monotone); what the call births (`site_tmpl` keys templates by the
     /// call) is finite with it.
+    ///
+    /// UNREAD-OPERAND: a maker states what it has of its own. `cs.ret` is
+    /// `NO_NODE` when it reads no result, or reads it on the call it gets
+    /// back; an entry of `cs.args` is `NO_NODE` when it writes that argument
+    /// on the call it gets back. A JOIN then makes neither node nor edge for
+    /// it: the copy would have no reader, or no writer. The first call of a
+    /// ROOTKEY key makes the nodes left out (`own_call_nodes`), so every
+    /// call holds nodes at every place.
     #[track_caller]
     pub(crate) fn chain_call(
         &mut self,
@@ -165,6 +173,8 @@ impl Model {
                     disc,
                     cs.args.len() as u32,
                     cs.spread.len() as u32,
+                    cs.arg_list,
+                    self.chain_root.contains_key(&by),
                     undef,
                     target,
                 );
@@ -172,6 +182,7 @@ impl Model {
                     self.chain_join(c, tg, target, &cs);
                     return c;
                 }
+                let cs = self.own_call_nodes(by, cs);
                 let cs = self.own_call_operands(cs);
                 let id = self.solver_call_raw(by, cs);
                 self.chain_calls.insert(k, (id, target));
@@ -187,6 +198,8 @@ impl Model {
             disc,
             cs.args.len() as u32,
             cs.spread.len() as u32,
+            cs.arg_list,
+            self.chain_root.contains_key(&by),
             undef,
             crate::model::NO_NODE,
         );
@@ -218,6 +231,7 @@ impl Model {
                 self.solver_call_raw(
                     by,
                     CallSite {
+                        arg_list: cs.arg_list,
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: cs.first_arg_fixed,
                         spread_pos: None,
@@ -228,7 +242,6 @@ impl Model {
                         site,
                         region: raise,
                         fwd_of: None,
-                        top_recv: false,
                     },
                 );
                 self.chain_calls.insert(k, (id, tg));
@@ -246,11 +259,27 @@ impl Model {
         c
     }
 
+    /// The result and argument nodes a maker left out (`NO_NODE`), made for
+    /// the call `cs` it makes for `by`: nodes of `by`'s run.
+    fn own_call_nodes(&mut self, by: CallId, mut cs: CallSite) -> CallSite {
+        let run = self.call_run(by);
+        let operands = cs.args.iter_mut().map(|a| (a, "native-call-arg"));
+        for (n, label) in operands.chain([(&mut cs.ret, "native-call-ret")]) {
+            if *n == crate::model::NO_NODE {
+                *n = self.node_l(label);
+                self.set_native_frame(*n, run);
+            }
+        }
+        cs
+    }
+
     /// `chain_call`'s JOIN: the caller's `this`, arguments, spreads and
     /// `target` into the shared call `c`'s (target `tg`), the shared result
-    /// and throw node into the caller's.
+    /// and throw node into the caller's. Nothing where the caller has no node
+    /// of its own (UNREAD-OPERAND).
     fn chain_join(&mut self, c: CallId, tg: NodeId, target: NodeId, cs: &CallSite) {
         let sc = self.calls[c as usize].clone();
+        debug_assert_eq!(sc.arg_list, cs.arg_list);
         if let crate::model::ThisArg::Node(th) = sc.this {
             match cs.this {
                 crate::model::ThisArg::Node(n) => self.edge(n, th),
@@ -259,12 +288,14 @@ impl Model {
             }
         }
         for (&a, &p) in cs.args.iter().zip(sc.args.iter()) {
-            self.edge(a, p);
+            if a != crate::model::NO_NODE {
+                self.edge(a, p);
+            }
         }
         for (&a, &p) in cs.spread.iter().zip(sc.spread.iter()) {
             self.edge(a, p);
         }
-        if sc.ret != cs.ret {
+        if cs.ret != crate::model::NO_NODE && sc.ret != cs.ret {
             self.edge(sc.ret, cs.ret);
         }
         // The shared call's own throw node reaches every joining maker's
@@ -353,7 +384,7 @@ impl Model {
     /// summaries counts as a program call and keeps its own id.
     /// TERMINATES only with finitely many roots: a root is also a call the
     /// solver pushes itself (a protocol touch, one per (token, protocol);
-    /// an accessor group's call, one per (holder, key, value); a Proxy
+    /// an accessor group's calls, two per (holder, key, receiver layout); a Proxy
     /// forward; `bound_merged`), so in the precise solve the roots grow
     /// with the tokens and nothing here bounds them: the precise solve ends
     /// at its work and size bounds (`FactsConfig::max_work`, `max_pts`,
@@ -529,6 +560,10 @@ impl Model {
             key.2,
             cs.args.len() as u32,
             cs.spread.len() as u32,
+            cs.arg_list,
+            // A made root can reach the same maker with and without a
+            // chain. The latter does not get R-UNSTATED at bind time.
+            self.chain_root.contains_key(&by),
         );
         if let Some(&(m, tgt)) = self.solver_keyed.get(&k) {
             let mc = self.calls[m as usize].clone();
@@ -615,6 +650,7 @@ impl Model {
             }
             self.add_tok(joined, list);
         }
+        cs.arg_list = crate::model::ArgList::Projected;
         cs.spread = vec![joined];
         cs.ordered_spreads.clear();
         cs.spread_pos = None;

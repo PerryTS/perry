@@ -6,15 +6,14 @@
 //! URLs, codec dispatch, and SystemMediaTransportControls integration
 //! (lock-screen) natively. Same handle-based pattern as the AVPlayer
 //! macOS impl. State is polled at 10 Hz (matches macOS / Android /
-//! GStreamer). EOS detection uses both `MediaEnded` event AND a
-//! `position ≥ duration - 0.25s` fallback (issue #351 acroyear comment).
+//! GStreamer).
 //!
 //! Thread model: WinRT is COM-based. We MUST initialise apartment-
 //! threaded COM (`RoInitialize`) on the calling thread, but can call
 //! into MediaPlayer from any thread once initialised. The poll thread
 //! does its own RoInitialize.
 
-use perry_ui::media::{MediaState, Player, Players};
+use perry_ui::media::{Activity, Engine, MediaState, Players};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -27,15 +26,18 @@ use windows::Storage::Streams::RandomAccessStreamReference;
 
 struct NativePlayer {
     player: MediaPlayer,
-    /// Set by the MediaEnded event handler OR by the position-vs-duration
-    /// fallback (belt-and-braces per acroyear's #351 comment).
-    ended: Arc<AtomicBool>,
-    /// Set by the MediaFailed event handler.
-    error: Arc<AtomicBool>,
+    signals: Arc<Signals>,
     /// Last `MediaPlaybackStatus` we pushed to SMTC. Avoids redundant
     /// vtable calls when the derived state hasn't changed buckets.
     smtc_installed: bool,
     last_smtc_status: Option<MediaPlaybackStatus>,
+}
+
+/// What the events of the player said, on threads of the system.
+#[derive(Default)]
+struct Signals {
+    ended: AtomicBool,
+    failed: AtomicBool,
 }
 
 thread_local! {
@@ -47,9 +49,7 @@ thread_local! {
     static PUMP_LAST_TICK_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) fn scan_windows_media_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PLAYERS.with(|p| p.scan_gc_roots(visitor));
-}
+perry_ui::media_player!(PLAYERS);
 
 // ---------------------------------------------------------------------------
 // String helpers
@@ -83,114 +83,76 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
         return 0;
     }
 
-    let ended = Arc::new(AtomicBool::new(false));
-    let error = Arc::new(AtomicBool::new(false));
-    install_event_handlers(&player, Arc::clone(&ended), Arc::clone(&error));
+    let signals = Arc::default();
+    install_event_handlers(&player, Arc::clone(&signals));
 
     let native = NativePlayer {
         player,
-        ended,
-        error,
+        signals,
         smtc_installed: false,
         last_smtc_status: None,
     };
 
-    let handle = PLAYERS.with(|p| p.insert(native));
-
-    handle
+    PLAYERS.with(|p| p.insert(native))
 }
 
-pub fn play(handle: f64) {
-    PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            let _ = entry.native.player.Play();
-            entry.has_started = true;
-        })
-    });
-}
+/// A `TimeSpan` counts tenths of a microsecond.
+const TICKS_PER_SECOND: f64 = 1e7;
 
-pub fn pause(handle: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| {
-            let _ = entry.native.player.Pause();
-        })
-    });
-}
+impl Engine for NativePlayer {
+    fn play(&self) {
+        let _ = self.player.Play();
+    }
 
-pub fn stop(handle: f64) {
-    PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            let _ = entry.native.player.Pause();
-            if let Ok(session) = entry.native.player.PlaybackSession() {
-                let _ = session.SetPosition(TimeSpan { Duration: 0 });
-            }
-            entry.has_started = false;
-        })
-    });
-}
+    fn pause(&self) {
+        let _ = self.player.Pause();
+    }
 
-pub fn seek(handle: f64, seconds: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| {
-            if let Ok(session) = entry.native.player.PlaybackSession() {
-                let ticks = (seconds.max(0.0) * 10_000_000.0) as i64;
-                let _ = session.SetPosition(TimeSpan { Duration: ticks });
-            }
-        })
-    });
-}
+    fn seek(&self, seconds: f64) {
+        if let Ok(session) = self.player.PlaybackSession() {
+            let _ = session.SetPosition(TimeSpan {
+                Duration: (seconds * TICKS_PER_SECOND) as i64,
+            });
+        }
+    }
 
-pub fn set_volume(handle: f64, volume: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| {
-            let _ = entry.native.player.SetVolume(volume.clamp(0.0, 1.0));
-        })
-    });
-}
+    fn set_volume(&self, volume: f64) {
+        let _ = self.player.SetVolume(volume);
+    }
 
-pub fn set_rate(handle: f64, rate: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| {
-            if let Ok(session) = entry.native.player.PlaybackSession() {
-                let _ = session.SetPlaybackRate(rate);
-            }
-        })
-    });
-}
+    fn set_rate(&self, rate: f64) {
+        if let Ok(session) = self.player.PlaybackSession() {
+            let _ = session.SetPlaybackRate(rate);
+        }
+    }
 
-pub fn get_current_time(handle: f64) -> f64 {
-    PLAYERS
-        .with(|p| p.with(handle, |entry| position_seconds(&entry.native)))
-        .unwrap_or(0.0)
-}
+    fn position(&self) -> f64 {
+        let session = self.player.PlaybackSession();
+        let position = session.and_then(|session| session.Position());
+        position.map_or(0.0, |time| time.Duration as f64 / TICKS_PER_SECOND)
+    }
 
-fn position_seconds(native: &NativePlayer) -> f64 {
-    native
-        .player
-        .PlaybackSession()
-        .and_then(|s| s.Position())
-        .map(|t| t.Duration as f64 / 10_000_000.0)
-        .unwrap_or(0.0)
-}
+    fn duration(&self) -> f64 {
+        let session = self.player.PlaybackSession();
+        let duration = session.and_then(|session| session.NaturalDuration());
+        duration.map_or(0.0, |time| time.Duration as f64 / TICKS_PER_SECOND)
+    }
 
-pub fn get_duration(handle: f64) -> f64 {
-    PLAYERS.with(|p| p.duration(handle))
-}
+    fn activity(&self) -> Activity {
+        if self.signals.failed.load(Ordering::Relaxed) {
+            return Activity::Failed;
+        }
+        let session = self.player.PlaybackSession();
+        match session.and_then(|session| session.PlaybackState()) {
+            Ok(MediaPlaybackState::Playing) => Activity::Playing,
+            Ok(MediaPlaybackState::Paused) => Activity::Still,
+            _ => Activity::Loading,
+        }
+    }
 
-pub fn get_state(handle: f64) -> i64 {
-    PLAYERS.with(|p| p.state_string(handle))
-}
-
-pub fn is_playing(handle: f64) -> f64 {
-    PLAYERS.with(|p| p.is_playing(handle))
-}
-
-pub fn on_state_change(handle: f64, closure: f64) {
-    PLAYERS.with(|p| p.on_state_change(handle, closure));
-}
-
-pub fn on_time_update(handle: f64, closure: f64) {
-    PLAYERS.with(|p| p.on_time_update(handle, closure));
+    fn take_ended(&self) -> bool {
+        self.signals.ended.swap(false, Ordering::Relaxed)
+    }
 }
 
 /// Wires `MediaPlayer.SystemMediaTransportControls` so the metadata shows
@@ -215,8 +177,10 @@ pub fn set_now_playing(
     let album = unsafe { str_from_header(album_ptr) };
     let artwork = unsafe { str_from_header(artwork_ptr) };
 
-    PLAYERS.with(|p| p.with_mut(handle, |entry| {
-        let smtc = match entry.native.player.SystemMediaTransportControls() {
+    PLAYERS.with(|p| {
+        let state = p.state(handle);
+        p.with(handle, |native| {
+        let smtc = match native.player.SystemMediaTransportControls() {
             Ok(s) => s,
             Err(_) => return,
         };
@@ -265,7 +229,7 @@ pub fn set_now_playing(
         // dispatch via `thread_local!` PLAYERS, which is empty on the
         // worker thread. So the handler enqueues into BUTTON_QUEUE
         // (cross-thread) and the main-thread `pump_tick` drains it.
-        if !entry.native.smtc_installed {
+        if !native.smtc_installed {
             use windows::Foundation::TypedEventHandler;
             let player_handle = handle;
             let _ = smtc.ButtonPressed(&TypedEventHandler::new(
@@ -281,17 +245,18 @@ pub fn set_now_playing(
                     Ok(())
                 },
             ));
-            entry.native.smtc_installed = true;
+            native.smtc_installed = true;
         }
 
         // Initial status push so the system UI doesn't open with stale
         // "Stopped". Mirrors the state poller's mapping.
-        let status = state_to_smtc_status(entry.state);
-        if entry.native.last_smtc_status != Some(status) {
+        let status = state_to_smtc_status(state);
+        if native.last_smtc_status != Some(status) {
             let _ = smtc.SetPlaybackStatus(status);
-            entry.native.last_smtc_status = Some(status);
+            native.last_smtc_status = Some(status);
         }
-    }));
+        })
+    });
 }
 
 fn state_to_smtc_status(state: MediaState) -> MediaPlaybackStatus {
@@ -350,24 +315,19 @@ pub fn destroy(handle: f64) {
 }
 
 // ---------------------------------------------------------------------------
-// Internals
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Event handlers (MediaEnded / MediaFailed)
 // ---------------------------------------------------------------------------
 
-fn install_event_handlers(player: &MediaPlayer, ended: Arc<AtomicBool>, error: Arc<AtomicBool>) {
+fn install_event_handlers(player: &MediaPlayer, signals: Arc<Signals>) {
     use windows::Foundation::TypedEventHandler;
 
-    let ended_clone = Arc::clone(&ended);
+    let ended = Arc::clone(&signals);
     let _ = player.MediaEnded(&TypedEventHandler::new(move |_, _| {
-        ended_clone.store(true, Ordering::Relaxed);
+        ended.ended.store(true, Ordering::Relaxed);
         Ok(())
     }));
-    let error_clone = Arc::clone(&error);
     let _ = player.MediaFailed(&TypedEventHandler::new(move |_, _| {
-        error_clone.store(true, Ordering::Relaxed);
+        signals.failed.store(true, Ordering::Relaxed);
         Ok(())
     }));
 }
@@ -410,68 +370,15 @@ pub fn pump_tick() {
 
 fn poll_tick() {
     PLAYERS.with(|p| {
-        p.poll(|_, entry| {
-            if entry.duration_seconds == 0.0 {
-                if let Ok(dur) = entry
-                    .native
-                    .player
-                    .PlaybackSession()
-                    .and_then(|s| s.NaturalDuration())
-                {
-                    entry.duration_seconds = (dur.Duration as f64 / 10_000_000.0).max(0.0);
-                }
-            }
-            let state = derive_state(entry);
+        p.poll(|_, native, sample| {
+            let status = state_to_smtc_status(sample.state);
             // The system controls show only once `set_now_playing` installed them.
-            if state != entry.state && entry.native.smtc_installed {
-                let status = state_to_smtc_status(state);
-                if entry.native.last_smtc_status != Some(status) {
-                    if let Ok(smtc) = entry.native.player.SystemMediaTransportControls() {
-                        let _ = smtc.SetPlaybackStatus(status);
-                    }
-                    entry.native.last_smtc_status = Some(status);
+            if native.smtc_installed && native.last_smtc_status != Some(status) {
+                if let Ok(smtc) = native.player.SystemMediaTransportControls() {
+                    let _ = smtc.SetPlaybackStatus(status);
                 }
+                native.last_smtc_status = Some(status);
             }
-            (state, position_seconds(&entry.native))
         });
     });
-}
-
-fn derive_state(entry: &Player<NativePlayer>) -> MediaState {
-    if entry.native.error.load(Ordering::Relaxed) {
-        return MediaState::Error;
-    }
-    if entry.native.ended.load(Ordering::Relaxed) {
-        return MediaState::Ended;
-    }
-    if entry.at_end(position_seconds(&entry.native)) {
-        entry.native.ended.store(true, Ordering::Relaxed);
-        return MediaState::Ended;
-    }
-
-    let session_state = entry
-        .native
-        .player
-        .PlaybackSession()
-        .and_then(|s| s.PlaybackState())
-        .unwrap_or(MediaPlaybackState::None);
-    match session_state {
-        MediaPlaybackState::Playing => MediaState::Playing,
-        MediaPlaybackState::Paused => {
-            if entry.has_started {
-                MediaState::Paused
-            } else {
-                MediaState::Ready
-            }
-        }
-        MediaPlaybackState::Buffering | MediaPlaybackState::Opening => MediaState::Loading,
-        MediaPlaybackState::None => {
-            if entry.has_started {
-                MediaState::Paused
-            } else {
-                MediaState::Loading
-            }
-        }
-        _ => MediaState::Loading,
-    }
 }

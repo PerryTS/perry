@@ -156,8 +156,12 @@ fn collect_region(
     if element_facts.callback_param_sites().next().is_none() {
         return;
     }
-    let not_bigint =
-        super::not_bigint_locals::collect_not_bigint_locals(stmts, params, binding_types);
+    let not_bigint = super::not_bigint_locals::collect_not_bigint_locals(
+        stmts,
+        params,
+        binding_types,
+        module_dispatch.globals_written_by_functions(module_globals),
+    );
     let shape_facts = super::ptr_shape::collect_shape_proven_ptr_locals(
         stmts,
         boxed_vars,

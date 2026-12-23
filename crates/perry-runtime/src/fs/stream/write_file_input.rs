@@ -470,7 +470,7 @@ pub(crate) unsafe fn write_file_to_fd_result(
     options: f64,
     force_append: bool,
 ) -> Result<(), f64> {
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     validate_write_file_data_source(data)?;
     consume_write_file_input(data, options, true, |bytes| {
         write_fd_chunk_result(fd, bytes, force_append).map_err(|error| error.value())
@@ -482,7 +482,7 @@ pub(crate) unsafe fn write_file_path_or_fd_result(
     data: f64,
     options: f64,
 ) -> Result<(), f64> {
-    write_file_path_or_fd(path_value, data, options, true)
+    write_file_path_or_fd(path_value, data, options, true, false)
 }
 
 /// node's `writeFileSync`: the data is a string, Buffer or typed array
@@ -496,12 +496,12 @@ pub(crate) unsafe fn write_file_sync_result(
     options: f64,
 ) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     if !is_direct_write_data(data) {
         return Err(write_file_data_type_error(data));
     }
     write_file_signal_from_options(options)?;
-    write_file_path_or_fd(path_value, data, options, false)
+    write_file_path_or_fd(path_value, data, options, false, true)
 }
 
 /// The write a request already submitted performs at exit. Its signal was
@@ -511,7 +511,50 @@ pub(crate) unsafe fn write_file_submitted_at_exit(
     data: f64,
     options: f64,
 ) -> Result<(), f64> {
-    write_file_path_or_fd(path_value, data, options, false)
+    write_file_path_or_fd(path_value, data, options, false, false)
+}
+
+/// writeFileSync's loop over an ArrayBufferView, after the open: `length =
+/// data.byteLength`, then `writeSync(fd, data, offset, length)` while `length
+/// > 0`, each bounded by the length the accessor reported. A throw from an
+/// accessor or a range check is the call's, and leaves the file to be closed.
+fn write_file_sync_view<W>(data: f64, mut write: W) -> Result<(), f64>
+where
+    W: FnMut(&[u8]) -> Result<(), f64>,
+{
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    let mut outcome = Ok(());
+    crate::exception::catch_js_throw(|| {
+        let first = scope.root_nanbox_f64(crate::fs::view_byte_length_get(data.get_nanbox_f64()));
+        // Only the first length can be a heap value; the rest are numbers.
+        let mut remaining: Option<f64> = None;
+        let mut offset = 0usize;
+        loop {
+            let length = remaining.unwrap_or_else(|| first.get_nanbox_f64());
+            if crate::builtins::js_rel_gt(length, 0.0).to_bits() != crate::value::TAG_TRUE {
+                return;
+            }
+            let length = remaining.unwrap_or_else(|| first.get_nanbox_f64());
+            let (start, count) = crate::fs::view_write_extent(&data, offset as f64, length);
+            let bytes = match write_file_chunk_bytes(data.get_nanbox_f64(), 0) {
+                Ok(bytes) => bytes,
+                Err(error) => return outcome = Err(error),
+            };
+            let end = start.saturating_add(count).min(bytes.len());
+            let chunk = &bytes[start.min(end)..end];
+            if let Err(error) = write(chunk) {
+                return outcome = Err(error);
+            }
+            offset = start + chunk.len();
+            let length = remaining.unwrap_or_else(|| first.get_nanbox_f64());
+            remaining = Some(crate::builtins::js_number_coerce(length) - chunk.len() as f64);
+            if chunk.is_empty() {
+                return;
+            }
+        }
+    })?;
+    outcome
 }
 
 unsafe fn write_file_path_or_fd(
@@ -519,16 +562,23 @@ unsafe fn write_file_path_or_fd(
     data: f64,
     options: f64,
     check_signal: bool,
+    sync_byte_length_reads: bool,
 ) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     validate_write_file_data_source(data)?;
     if check_signal {
         let signal = write_file_signal_from_options(options)?;
         check_write_file_aborted(signal)?;
     }
 
+    let is_view = sync_byte_length_reads && crate::object::view_brand::view_brand(data).is_some();
     if let Some(fd) = numeric_fd_value(path_value) {
+        if is_view {
+            return write_file_sync_view(data, |bytes| {
+                write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
+            });
+        }
         return consume_write_file_input(data, options, check_signal, |bytes| {
             write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
         });
@@ -538,12 +588,18 @@ unsafe fn write_file_path_or_fd(
         Some(path) => path,
         None => validate::throw_invalid_path_arg("path", path_value),
     };
-    let flag = file_options_flag(options, "w");
+    let flag = write_file_flag(options, "w");
     let mode = write_mode_from_options(options);
     let mut file = match open_file_for_write_flag(&path, &flag, mode) {
         Ok(file) => file,
         Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
     };
+    if is_view {
+        return write_file_sync_view(data, |bytes| {
+            file.write_all(bytes)
+                .map_err(|err| build_fs_error_value(&err, "write", &path))
+        });
+    }
     consume_write_file_input(data, options, check_signal, |bytes| {
         file.write_all(bytes)
             .map_err(|err| build_fs_error_value(&err, "write", &path))

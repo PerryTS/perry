@@ -400,19 +400,7 @@ crate::perry_thread_local! {
     /// usages: bitset matching WebCrypto usage names
     static CRYPTO_KEY_META_REGISTRY: RefCell<PtrHashMap<usize, CryptoKeyMeta>> =
         RefCell::new(new_ptr_hash_map());
-    /// String-backed asymmetric KeyObject surrogates returned by crypto
-    /// helpers. They intentionally keep PEM/internal-string storage so the
-    /// stdlib crypto routines can parse/read them directly, while runtime
-    /// property dispatch can expose Node's KeyObject metadata surface. A string
-    /// has no buffer brand to carry this; it goes when KeyObject becomes an
-    /// ordinary object (#11919).
-    static ASYMMETRIC_KEY_REGISTRY: RefCell<PtrHashMap<usize, (u8, u8)>> =
-        RefCell::new(new_ptr_hash_map());
 }
-
-use crate::registry_latch::RegistryLatch;
-
-static ASYMMETRIC_KEY_EVER_MARKED: RegistryLatch = RegistryLatch::new();
 
 #[inline]
 pub fn is_array_buffer(addr: usize) -> bool {
@@ -533,6 +521,15 @@ pub fn is_secret_key(addr: usize) -> bool {
     buffer_family_type(addr) == Some(GC_TYPE_BUFFER_SECRET_KEY)
 }
 
+/// A KeyObject or CryptoKey kept in a byte cell. Its methods are answered by
+/// name; no prototype chain is modeled for it.
+pub fn is_key_cell(addr: usize) -> bool {
+    matches!(
+        buffer_family_type(addr),
+        Some(GC_TYPE_BUFFER_SECRET_KEY | GC_TYPE_BUFFER_CRYPTO_KEY)
+    )
+}
+
 pub fn set_crypto_key_meta(addr: usize, algo: u8, hash: u8, kind: u8) {
     set_crypto_key_meta_with_flags(
         addr,
@@ -642,25 +639,6 @@ fn default_crypto_key_usages(algo: u8, kind: u8) -> u32 {
         (30..=32, 3) => ENCAPSULATE_BITS | ENCAPSULATE_KEY,
         _ => 0,
     }
-}
-
-/// `kind`: 1 public, 2 private. `asym_type`: 1 rsa, 2 ec (P-256), 3 ed25519,
-/// 4 x25519, 5 ec (P-384), 6 ec (P-521), 7/8/9 ML-KEM-512/768/1024,
-/// 10/11/12 ML-DSA-44/65/87.
-pub fn mark_as_asymmetric_key(addr: usize, kind: u8, asym_type: u8) {
-    // A non-byte-view brand revokes inline element admission (#10515).
-    ASYMMETRIC_KEY_EVER_MARKED.arm();
-    ASYMMETRIC_KEY_REGISTRY.with(|r| {
-        r.borrow_mut().insert(addr, (kind, asym_type));
-    });
-}
-
-#[inline]
-pub fn asymmetric_key_meta(addr: usize) -> Option<(u8, u8)> {
-    if ASYMMETRIC_KEY_EVER_MARKED.is_idle() {
-        return None;
-    }
-    ASYMMETRIC_KEY_REGISTRY.with(|r| r.borrow().get(&addr).copied())
 }
 
 /// Is `addr` Uint8Array-backed storage whose JS value is not a Node
@@ -828,16 +806,45 @@ pub(crate) fn alloc_backing(
     length: u32,
 ) -> *mut BufferHeader {
     assert!(length <= backing.capacity());
-    let capacity = backing.capacity();
     let accounted = backing.accounted_capacity();
     let ptr = alloc_foreign(brand, backing.data(), length);
-    unsafe {
-        (*ptr).capacity = capacity;
-        (*(ptr as *mut ForeignBuffer)).owned = Some(backing);
-    }
+    unsafe { install_backing(ptr, backing) };
     note_array_buffer_backing(brand, accounted, 0);
     crate::gc::gc_note_external_side_alloc(accounted);
     ptr
+}
+
+unsafe fn install_backing(ptr: *mut BufferHeader, backing: super::super::backing::Backing) {
+    let cell = ptr as *mut ForeignBuffer;
+    (*cell).header.capacity = backing.capacity();
+    (*cell).data = backing.data();
+    (*cell).owned = Some(backing);
+}
+
+/// Move the native bytes `source` owns to a fresh ArrayBuffer cell of the same
+/// byte length, or `None`, changing nothing, when they cannot leave `source`:
+/// inline, borrowed from an addon, or pinned. The caller roots `source` and
+/// detaches it before anything else can read it.
+///
+/// The new cell exists before the bytes leave `source`, so a cell owns them
+/// whenever an allocation can throw. They stay accounted from their first
+/// owner: counting each move as an allocation and a release would make moving
+/// one large buffer in a loop force full collections.
+pub(crate) fn move_owned_backing(source: usize) -> Option<*mut BufferHeader> {
+    if !has_owned_backing(source) || super::super::bytes::has_pins(source) {
+        return None;
+    }
+    let fresh = super::super::store::store_alloc(
+        GC_TYPE_BUFFER_ARRAY_BUFFER,
+        0,
+        super::super::store::Init::Foreign(std::ptr::null_mut()),
+    );
+    let backing = release_owned_backing(source)?;
+    unsafe {
+        install_backing(fresh, backing);
+        (*fresh).length = super::super::store::owner_byte_length(source) as u32;
+    }
+    Some(fresh)
 }
 
 /// Whether this foreign-shaped cell owns bytes whose release Perry controls.
@@ -846,6 +853,16 @@ pub(crate) fn has_owned_backing(addr: usize) -> bool {
 }
 
 pub(crate) fn take_owned_backing(addr: usize) -> Option<super::super::backing::Backing> {
+    let backing = release_owned_backing(addr)?;
+    let brand = unsafe { (*((addr - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
+    note_array_buffer_backing(brand, 0, backing.accounted_capacity());
+    crate::gc::gc_note_external_side_free(backing.accounted_capacity());
+    Some(backing)
+}
+
+/// The bytes `addr` owns, leaving the cell without any. The accounting is the
+/// caller's.
+fn release_owned_backing(addr: usize) -> Option<super::super::backing::Backing> {
     #[cfg(test)]
     let defer = !super::super::bytes::sabotage("detach_free")
         && !super::super::bytes::sabotage("arena_free");
@@ -854,20 +871,14 @@ pub(crate) fn take_owned_backing(addr: usize) -> Option<super::super::backing::B
     if !is_foreign_backed_buffer(addr) || (defer && super::super::bytes::has_pins(addr)) {
         return None;
     }
-    let backing = unsafe {
+    unsafe {
         let cell = addr as *mut ForeignBuffer;
         let backing = (*cell).owned.take();
         if backing.is_some() {
             (*cell).data = std::ptr::null_mut();
         }
         backing
-    };
-    if let Some(ref backing) = backing {
-        let brand = unsafe { (*((addr - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
-        note_array_buffer_backing(brand, 0, backing.accounted_capacity());
-        crate::gc::gc_note_external_side_free(backing.accounted_capacity());
     }
-    backing
 }
 
 /// TLS destruction cannot consult ownership tables or GC accounting. Both

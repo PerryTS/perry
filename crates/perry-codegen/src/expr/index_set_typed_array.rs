@@ -21,6 +21,7 @@ use anyhow::Result;
 
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 
+use super::byte_cell::{lane_store, LaneMem, Owners};
 use super::FnCtx;
 
 /// Access uses the common cell header and current owner storage. Any derived
@@ -70,7 +71,7 @@ pub(super) fn lower_inline_dyn_typed_array_set(
     // tier declined, so the site carries it once.
     let ta_idx = ctx.new_block("dynarr.ta");
     let array_idx = ctx.new_block("dynarr.array");
-    let slow_idx = ctx.new_block("dynarr.slow");
+    let slow_idx = ctx.new_cold_block("dynarr.slow");
     let done_idx = ctx.new_block("dynarr.done");
     let ta_label = ctx.block_label(ta_idx);
     let array_label = ctx.block_label(array_idx);
@@ -78,7 +79,8 @@ pub(super) fn lower_inline_dyn_typed_array_set(
     let done_label = ctx.block_label(done_idx);
     // One header admission decides whether to attempt the typed-array tier.
     let brands: Vec<u8> = (0..8).map(super::byte_cell::brand_for_kind).collect();
-    let access = super::byte_cell::resolve_write(ctx, obj_box, &brands, &array_label);
+    let access =
+        super::byte_cell::resolve_write(ctx, obj_box, &brands, Owners::MaybeShared, &array_label);
     ctx.block().br(&ta_label);
     ctx.current_block = ta_idx;
     emit_inline_ta_set(
@@ -89,6 +91,7 @@ pub(super) fn lower_inline_dyn_typed_array_set(
         Some(&slow_label),
         Some(access),
     );
+    let ta_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
 
     ctx.current_block = array_idx;
@@ -106,15 +109,43 @@ pub(super) fn lower_inline_dyn_typed_array_set(
         super::index_set_guarded::AppendGrow::forwarded(),
         |ctx| {
             ctx.block().br(&slow_label);
-            Ok(())
+            Ok(val_double.to_owned())
         },
     )?;
+    let array_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = slow_idx;
-    emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
+    let kept = emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
+    let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = done_idx;
-    Ok(val_double.to_string())
+    Ok(ctx.block().phi(
+        DOUBLE,
+        &[
+            (val_double, &ta_end),
+            (val_double, &array_end),
+            (&kept, &slow_end),
+        ],
+    ))
+}
+
+/// A byte declaration alone cannot justify passing an unboxed receiver
+/// to an element helper. Keep the original operands for the guard's miss.
+pub(super) fn lower_dynamic_byte_store(
+    ctx: &mut FnCtx<'_>,
+    object: &perry_hir::Expr,
+    index: &perry_hir::Expr,
+    value: &perry_hir::Expr,
+    strict: bool,
+) -> Result<String> {
+    crate::rooting::with_operands_rooted(ctx, &[object, index, value], |ctx, vals| {
+        if ctx.block().is_terminated() {
+            return Ok(vals[2].clone());
+        }
+        Ok(emit_dyn_index_set_runtime(
+            ctx, &vals[0], &vals[1], &vals[2], strict,
+        ))
+    })
 }
 
 /// The complete dynamic `[[Set]]`, preserving the source function's
@@ -126,20 +157,21 @@ fn emit_dyn_index_set_runtime(
     idx_d: &str,
     val_double: &str,
     strict: bool,
-) {
+) -> String {
     super::u8_buffer_read::emit_u8_cached_dyn_set(ctx, obj_box, idx_d, val_double, |ctx| {
         emit_dyn_index_set_full(ctx, obj_box, idx_d, val_double, strict)
-    });
+    })
 }
 
-/// The runtime's complete dynamic `[[Set]]`.
-fn emit_dyn_index_set_full(
+/// The runtime's complete dynamic `[[Set]]`. Returns the value the runtime
+/// kept across the program code a store can run.
+pub(super) fn emit_dyn_index_set_full(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     idx_d: &str,
     val_double: &str,
     strict: bool,
-) {
+) -> String {
     let strict = if strict { "1" } else { "0" };
     let _fallback_decision = crate::fallback_diag::decision(
         "typed element guard declined; complete dynamic indexed semantics required",
@@ -154,7 +186,7 @@ fn emit_dyn_index_set_full(
             (DOUBLE, val_double),
             (I32, strict),
         ],
-    );
+    )
 }
 
 /// What the caller knows statically about an untyped `obj[i] = v` store's
@@ -179,8 +211,7 @@ fn emit_inline_ta_set_then_runtime(
 ) -> String {
     emit_inline_ta_set(ctx, obj_box, idx_d, val_double, None, None)
         .expect("a typed-array store without a shared decline emits its own")
-        .emit(ctx, obj_box, idx_d, val_double, strict);
-    val_double.to_string()
+        .emit(ctx, obj_box, idx_d, val_double, strict)
 }
 
 /// The decline block [`emit_inline_ta_set`] opened for itself, still to be
@@ -191,13 +222,28 @@ struct OwnDecline {
 }
 
 impl OwnDecline {
-    fn emit(self, ctx: &mut FnCtx<'_>, obj_box: &str, idx_d: &str, val_double: &str, strict: bool) {
+    /// Returns the assignment's value at the merge.
+    fn emit(
+        self,
+        ctx: &mut FnCtx<'_>,
+        obj_box: &str,
+        idx_d: &str,
+        val_double: &str,
+        strict: bool,
+    ) -> String {
         // ---- slow: preserve the source function's assignment strictness ----
         let merge_label = ctx.block_label(self.merge_idx);
         ctx.current_block = self.slow_idx;
-        emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
-        ctx.block().br(&merge_label);
+        let kept = emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
+        let slow_end = ctx.block().label.clone();
+        let done_idx = ctx.new_block("tav.set.done");
+        let done_label = ctx.block_label(done_idx);
+        ctx.block().br(&done_label);
         ctx.current_block = self.merge_idx;
+        ctx.block().br(&done_label);
+        ctx.current_block = done_idx;
+        ctx.block()
+            .phi(DOUBLE, &[(val_double, &merge_label), (&kept, &slow_end)])
     }
 }
 
@@ -216,7 +262,9 @@ fn emit_inline_ta_set(
 ) -> Option<OwnDecline> {
     let fast_idx = ctx.new_block("tav.set.fast");
     let store_idx = ctx.new_block("tav.set.store");
-    let own_slow_idx = decline.is_none().then(|| ctx.new_block("tav.set.slow"));
+    let own_slow_idx = decline
+        .is_none()
+        .then(|| ctx.new_cold_block("tav.set.slow"));
     let merge_idx = ctx.new_block("tav.set.merge");
     let fast_label = ctx.block_label(fast_idx);
     let store_label = ctx.block_label(store_idx);
@@ -228,8 +276,9 @@ fn emit_inline_ta_set(
     let merge_label = ctx.block_label(merge_idx);
 
     let brands: Vec<u8> = (0..8).map(super::byte_cell::brand_for_kind).collect();
-    let access = admitted
-        .unwrap_or_else(|| super::byte_cell::resolve_write(ctx, obj_box, &brands, &slow_label));
+    let access = admitted.unwrap_or_else(|| {
+        super::byte_cell::resolve_write(ctx, obj_box, &brands, Owners::MaybeShared, &slow_label)
+    });
     let h = access.word.clone();
     let (kind, _) = super::byte_cell::kind_and_width(ctx.block(), &h);
     let entry_guard = {
@@ -397,7 +446,7 @@ fn emit_inline_ta_set(
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
         let f = blk.fptrunc(DOUBLE, val_double, F32);
-        blk.store(F32, &f, &ptr);
+        lane_store(blk, LaneMem::shared(), F32, &f, &ptr);
         blk.br(&merge_label);
     }
     // F64: store the double raw.
@@ -407,7 +456,7 @@ fn emit_inline_ta_set(
         let off = blk.shl(I64, &idx_i64, "3");
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
-        blk.store(DOUBLE, val_double, &ptr);
+        lane_store(blk, LaneMem::shared(), DOUBLE, val_double, &ptr);
         blk.br(&merge_label);
     }
 
@@ -447,6 +496,6 @@ fn emit_inline_ta_int_store(
     } else {
         blk.trunc(I32, val_i32, elem_ty)
     };
-    blk.store(elem_ty, &narrowed, &ptr);
+    lane_store(blk, LaneMem::shared(), elem_ty, &narrowed, &ptr);
     blk.br(merge_label);
 }

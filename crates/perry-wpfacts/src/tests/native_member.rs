@@ -826,7 +826,10 @@ fn import_only_preserves_the_map_until_a_foreign_call_receives_it() {
 /// family beside the view and a method no accessor names are none.
 #[test]
 fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
-    for (key, call) in [("getUint32", "v.getUint32(0, true)"), ("setFloat64", "v.setFloat64(0, 1.5)")] {
+    for (key, call) in [
+        ("getUint32", "v.getUint32(0, true)"),
+        ("setFloat64", "v.setFloat64(0, 1.5)"),
+    ] {
         let src = |w: &str| {
             format!(
                 "function main() {{ const v = new DataView(new ArrayBuffer(8)); {w} return {call}; }}\nconsole.log(main());"
@@ -840,9 +843,17 @@ fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
             let pf = facts_with(&src(""), cfg.clone());
             let control = verdicts_in(&pf, 0, key, true);
             if unit {
-                assert!(matches!(control.as_slice(), [Verdict::No(_)]), "{key}: {control:?}");
+                assert!(
+                    matches!(control.as_slice(), [Verdict::No(_)]),
+                    "{key}: {control:?}"
+                );
             } else {
-                assert_eq!(control, [Verdict::NativeMember], "{key}\n{}", pf.dump_text());
+                assert_eq!(
+                    control,
+                    [Verdict::NativeMember],
+                    "{key}\n{}",
+                    pf.dump_text()
+                );
             }
         }
         for write in [
@@ -863,11 +874,21 @@ fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
     }
     // A receiver that may be another family is none.
     let mixed = "function main(i: number) { const v: any = i > 0 ? new DataView(new ArrayBuffer(8)) : new Uint8Array(8); return v.getUint32(0); }\nconsole.log(main(process.argv.length));";
-    let v = verdicts_in(&facts_with(mixed, FactsConfig::default()), 0, "getUint32", true);
+    let v = verdicts_in(
+        &facts_with(mixed, FactsConfig::default()),
+        0,
+        "getUint32",
+        true,
+    );
     assert!(matches!(v.as_slice(), [Verdict::No(_)]), "mixed: {v:?}");
     // A DataView member that is no accessor keeps its other reason.
     let other = "function main() { const v: any = new DataView(new ArrayBuffer(8)); return v.toString(); }\nconsole.log(main());";
-    let v = verdicts_in(&facts_with(other, FactsConfig::default()), 0, "toString", true);
+    let v = verdicts_in(
+        &facts_with(other, FactsConfig::default()),
+        0,
+        "toString",
+        true,
+    );
     assert!(!v.contains(&Verdict::NativeMember), "toString: {v:?}");
 }
 
@@ -897,18 +918,44 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
         format!("function main(i: number) {{ {make} return {use_}; }}\nconsole.log(main(process.argv.length));")
     };
     let dv = "new DataView(new ArrayBuffer(8))";
-    for (nn, arm) in [("null", "primitive:null (TypeError)"), ("undefined", "primitive:undefined (TypeError)")] {
+    for (nn, arm) in [
+        ("null", "primitive:null (TypeError)"),
+        ("undefined", "primitive:undefined (TypeError)"),
+    ] {
         for (make, use_, key, call) in [
-            (format!("const v: any = i > 5 ? {nn} : {dv};"), "v.getUint32(0)", "getUint32", true),
-            (format!("const v: any = i > 5 ? {nn} : {dv};"), "v.setUint32(0, 7)", "setUint32", true),
-            (format!("const a: any = i > 5 ? {nn} : new Uint8Array(4);"), "a.length", "length", false),
-            (format!("const a: any = i > 5 ? {nn} : new Float64Array(4);"), "a.byteOffset", "byteOffset", false),
+            (
+                format!("const v: any = i > 5 ? {nn} : {dv};"),
+                "v.getUint32(0)",
+                "getUint32",
+                true,
+            ),
+            (
+                format!("const v: any = i > 5 ? {nn} : {dv};"),
+                "v.setUint32(0, 7)",
+                "setUint32",
+                true,
+            ),
+            (
+                format!("const a: any = i > 5 ? {nn} : new Uint8Array(4);"),
+                "a.length",
+                "length",
+                false,
+            ),
+            (
+                format!("const a: any = i > 5 ? {nn} : new Float64Array(4);"),
+                "a.byteOffset",
+                "byteOffset",
+                false,
+            ),
         ] {
             let src = prog(&make, use_);
             let (v, r) = site(&src, key, call, false);
             assert_eq!(v, Verdict::NativeMember, "{src}: {r:?}");
             assert!(r.iter().any(|r| r == arm), "{src}: {r:?}");
-            assert!(r.iter().any(|r| !r.ends_with("(TypeError)")), "{src}: {r:?}");
+            assert!(
+                r.iter().any(|r| !r.ends_with("(TypeError)")),
+                "{src}: {r:?}"
+            );
             // Unit mode never proves a DataView/typed-array member beside nullish.
             if call {
                 let (v, _) = site(&src, key, call, true);

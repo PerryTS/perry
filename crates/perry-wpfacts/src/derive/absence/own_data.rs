@@ -187,7 +187,8 @@ fn own_data_or_absent_why(m: &Model, t: Tok, key: &str, a: Atom) -> Result<(), S
             if m.tmpls[tm as usize]
                 .accessor_keys
                 .iter()
-                .any(|&k| k == a || Some(k) == star) =>
+                .any(|&k| k == a || Some(k) == star)
+                || m.accessor_key_in(&m.tmpls[tm as usize].accessor_keys, a) =>
         {
             return Err("the template has an accessor under the key".into());
         }

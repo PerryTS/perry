@@ -48,6 +48,8 @@ use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
 mod attempt;
+#[cfg(all(test, windows))]
+mod pipe_ref_tests;
 use attempt::{
     attempt_next_address, connect_addr, connect_failed, disarm_attempt_timer,
     dispatch_attempt_timer,
@@ -664,6 +666,18 @@ pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResu
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// The sink borrows an unclaimed accept slot only for its dispatch.
+pub(super) unsafe fn accepted_addr(slot: i64, peer: bool) -> Option<SocketAddr> {
+    // SAFETY: the caller holds the link accept completion that lent the slot.
+    let slot = unsafe { &*(slot as *const AcceptSlot) };
+    let conn = slot.conn?;
+    if peer {
+        slot.peer
+    } else {
+        with_driver(|driver| driver.local_addr(conn).ok()).flatten()
+    }
+}
+
 /// Install the connection an accept completion carries into a fresh payload's
 /// core. Valid only inside the sink call that received `completion`; a
 /// connection the sink does not install is closed by the runtime after the
@@ -1170,9 +1184,12 @@ fn holds_loop(entry: &Entry, backlog: &Backlog, referenced: bool) -> bool {
     owes_request(entry, backlog) || (referenced && (entry.read_op.is_some() || entry.listener))
 }
 
+/// A Windows pipe's drain counts while it is in flight, like libuv's shutdown
+/// request. Its EOF timer is not a request: libuv `uv_unref`s it, so it holds
+/// the loop only through the stream's reading state.
 fn owes_request(entry: &Entry, backlog: &Backlog) -> bool {
     #[cfg(windows)]
-    if entry.pipe_drain.is_some() || entry.pipe_eof_timer.is_some() {
+    if entry.pipe_drain.is_some() {
         return true;
     }
     entry.connecting
@@ -2238,6 +2255,9 @@ unsafe fn dispatch_pipe_drain(
                 let Some(c) = core_of(link) else {
                     return;
                 };
+                if let Some(entry) = c.entry.as_mut() {
+                    entry.pipe_drain = None;
+                }
                 let user = retire(c, OP_SHUTDOWN).first().map_or(0, |r| r.0);
                 sink::emit(route, NetCompletion::shutdown(link.0 as i64, user).linked());
                 let armed = core_of(link)
@@ -2262,6 +2282,9 @@ unsafe fn dispatch_pipe_drain(
                 close_stream(link, name);
             }
             _ => {}
+        }
+        if let Some(c) = core_of(link) {
+            with_driver(|driver| settle_ref(driver, c));
         }
     }
     if terminal {
@@ -2290,6 +2313,8 @@ unsafe fn close_stream(link: OwnerLink, name: Name) {
     }
     census::note_submit(OP_CLOSE);
     let handle = entry.handle;
+    // The close is owed even when the stream is `unref()`'d.
+    let _ = with_driver(|driver| settle_ref(driver, c));
     if with_driver(|driver| driver.close(handle, name.token(OP_CLOSE)).is_ok()) == Some(true) {
         // The binding keeps this payload until the `Closed` is delivered.
         if closing::queue(link, route, Some(handle), false) {

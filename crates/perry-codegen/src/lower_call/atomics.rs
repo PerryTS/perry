@@ -60,17 +60,26 @@ pub fn try_lower_atomics_static_call(
         })
         .collect();
 
-    // The `js_atomics_*` natives are JS bodies (the function objects
-    // `Atomics.load` &c. run): no environment, and they never read their
-    // receiver.
-    let this_bits = crate::expr::body_call::JS_THIS_UNDEFINED;
-    let result = crate::expr::body_call::emit_js_body_call(
+    let mut runtime_call = |ctx: &mut FnCtx<'_>| runtime_call(ctx, runtime_fn, &lowered);
+    // R-ATOMICS-INLINE: an element operation on a declared integer typed
+    // array is one seq_cst instruction behind the receiver, index and operand
+    // tests; every miss makes the call below with the same arguments.
+    let result = super::atomics_inline::try_emit(ctx, property, args, &lowered, &mut runtime_call)
+        .unwrap_or_else(|| runtime_call(ctx));
+    group.release(ctx);
+    Ok(Some(result))
+}
+
+/// The call of the runtime body `runtime_fn` (`js_atomics_*`) with the
+/// evaluated arguments. The natives are JS bodies (the function objects
+/// `Atomics.load` &c. run): no environment, and they never read their
+/// receiver.
+pub(crate) fn runtime_call(ctx: &mut FnCtx<'_>, runtime_fn: &str, lowered: &[String]) -> String {
+    crate::expr::body_call::emit_js_body_call(
         ctx.block(),
         crate::expr::body_call::JsBody::Symbol(runtime_fn),
         "0",
-        this_bits,
-        &lowered,
-    );
-    group.release(ctx);
-    Ok(Some(result))
+        crate::expr::body_call::JS_THIS_UNDEFINED,
+        lowered,
+    )
 }

@@ -864,6 +864,20 @@ fn console_label_from_value(value: f64) -> *const StringHeader {
     js_string_coerce(value) as *const StringHeader
 }
 
+/// Node's timers read an object label twice: `time::${label}` names the trace
+/// event before the store coerces it again for its key.
+fn console_timer_label_from_value(value: f64) -> *const StringHeader {
+    let jsval = JSValue::from_bits(value.to_bits());
+    if !jsval.is_reference() {
+        return console_label_from_value(value);
+    }
+    // The first `toString` can collect and move the label: reload it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let label = scope.root_nanbox_f64(value);
+    console_label_from_value(label.get_nanbox_f64());
+    console_label_from_value(label.get_nanbox_f64())
+}
+
 fn undefined_value() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -1293,17 +1307,17 @@ pub(crate) unsafe fn try_console_instance_method_dispatch(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_time_value(label_value: f64) {
-    js_console_time(console_label_from_value(label_value));
+    js_console_time(console_timer_label_from_value(label_value));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_time_end_value(label_value: f64) {
-    js_console_time_end(console_label_from_value(label_value));
+    js_console_time_end(console_timer_label_from_value(label_value));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_time_log_value(label_value: f64) {
-    js_console_time_log(console_label_from_value(label_value));
+    js_console_time_log(console_timer_label_from_value(label_value));
 }
 
 #[unsafe(no_mangle)]
@@ -1362,7 +1376,7 @@ pub extern "C" fn js_console_time_log_spread(
     label_value: f64,
     args_arr: *const crate::array::ArrayHeader,
 ) {
-    let label_ptr = console_label_from_value(label_value);
+    let label_ptr = console_timer_label_from_value(label_value);
     console_time_log(unsafe { label_from_str_ptr(label_ptr) }, args_arr);
 }
 
@@ -1768,12 +1782,24 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let getters = decode_dir_bool_option(options_value, "getters").unwrap_or(false);
     let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
-    let _depth_guard = InspectDepthLimitGuard::new(max_depth);
-    let _hidden_guard = InspectShowHiddenGuard::new(show_hidden);
-    let _custom_guard = InspectCustomInspectGuard::new(custom_inspect);
-    let _getters_guard = InspectGettersGuard::new(getters);
-    let _sorted_guard = InspectSortedGuard::new(sorted);
-    let _compact_guard = InspectCompactGuard::new(compact);
+    let settings = InspectSettings {
+        depth: max_depth,
+        show_hidden,
+        custom_inspect,
+        getters,
+        sorted,
+        compact,
+        ..InspectSettings::DEFAULT
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let options = if custom_inspect {
+        super::formatting::primitive_options(options_value)
+    } else {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    };
+    let _settings = InspectSettingsGuard::with_options(settings, options);
+    let value = value.get_nanbox_f64();
     println!("{}", format_jsvalue(value, 0));
 }
 

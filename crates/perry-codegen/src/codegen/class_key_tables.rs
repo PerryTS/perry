@@ -26,6 +26,7 @@ pub(super) fn build_class_key_tables(
     module_prefix: &String,
     llmod: &mut LlModule,
     strings: &mut StringPool,
+    class_ids: &HashMap<String, u32>,
     imported_class_stubs: &[perry_hir::Class],
     imported_stub_prefixes: &[String],
     shadowed_parent_stubs: &[(String, String, Option<String>, Vec<perry_hir::ClassField>)],
@@ -133,6 +134,15 @@ pub(super) fn build_class_key_tables(
         std::collections::HashSet::new();
     let mut keys_class_ids: HashMap<String, u32> = HashMap::new();
     for c in &hir.classes {
+        if c.is_declared_keys_record() {
+            declared_keys_record_tables(
+                c,
+                &mut class_field_counts_map,
+                &mut class_init_chains_map,
+                true,
+            );
+            continue;
+        }
         let global_name = helpers::unique_class_keys_global(
             &module_prefix,
             &c.name,
@@ -267,24 +277,8 @@ pub(super) fn build_class_key_tables(
                 parent_chain.iter().rev().cloned().collect();
             chain.push((c.name.clone(), c.fields.clone()));
             class_init_chains_map.insert(c.name.clone(), chain.clone());
-            for alias in &c.aliases {
-                class_init_chains_map
-                    .entry(alias.clone())
-                    .or_insert_with(|| chain.clone());
-            }
             chain
         };
-        // Refs #486: register self-binding aliases (`_X` from `var X = class _X`)
-        // so the inline-alloc fast path at lower_call.rs:2532 finds the keys
-        // global when the class is referenced by its inner name. Without this,
-        // `new _X()` would fall into the slower `js_object_alloc_class_with_keys`
-        // path that builds packed_keys at the call site — which works but is
-        // unnecessarily slow.
-        for alias in &c.aliases {
-            class_keys_globals_map
-                .entry(alias.clone())
-                .or_insert_with(|| global_name.clone());
-        }
         // Refs #5094: derive the GC raw-f64/pointer masks from the SAME
         // prefix-disambiguated chain that built `packed_keys` above, so mask
         // bits stay aligned with the actual slot layout when same-named
@@ -292,7 +286,21 @@ pub(super) fn build_class_key_tables(
         // walk picks whichever stub won the bare-name race).
         let typed_layout = crate::typed_shape::class_typed_layout_from_chain(&chain);
         class_field_counts_map.insert(c.name.clone(), total_field_count);
-        for alias in &c.aliases {
+        // A self-import can name this class through a namespace or a
+        // renamed binding. Its resolved HIR id, not the stub's spelling,
+        // makes it an alias. Give it the same layout as a self-binding
+        // (#486) so the stub loop below emits no second keys global.
+        let imported_aliases = imported_class_stubs
+            .iter()
+            .map(|stub| &stub.name)
+            .filter(|name| class_ids.get(*name) == Some(&c.id));
+        for alias in c.aliases.iter().chain(imported_aliases) {
+            class_keys_globals_map
+                .entry(alias.clone())
+                .or_insert_with(|| global_name.clone());
+            class_init_chains_map
+                .entry(alias.clone())
+                .or_insert_with(|| chain.clone());
             class_field_counts_map
                 .entry(alias.clone())
                 .or_insert(total_field_count);
@@ -325,6 +333,15 @@ pub(super) fn build_class_key_tables(
         // would emit `@perry_class_keys_<modprefix>__<name>` twice and
         // clang would reject the IR with "redefinition of global". See #336.
         if class_keys_globals_map.contains_key(&c.name) {
+            continue;
+        }
+        if c.is_declared_keys_record() {
+            declared_keys_record_tables(
+                c,
+                &mut class_field_counts_map,
+                &mut class_init_chains_map,
+                false,
+            );
             continue;
         }
         let global_name = helpers::unique_class_keys_global(
@@ -448,5 +465,43 @@ pub(super) fn build_class_key_tables(
         class_field_counts_map,
         class_init_chains_map,
         defined_class_keys_len,
+    }
+}
+
+/// A declared-keys record (`perry_hir::Class::is_declared_keys_record`,
+/// the synthesized class of a CommonJS `exports` object or of
+/// `require.cache`) is born from its layout family descriptor and runs no
+/// code (`lower_call::new::lower_declared_keys_birth`), so it gets no keys
+/// global, no module-init keys array and no class birth: no birth row, no
+/// empty-key `$deferred` row (both derive from `class_keys_init_data`), and
+/// its family row is its only static row. Type analysis still reads its
+/// field count and its (one-class) init chain; it has no parent, so the chain
+/// is the class alone. A local class overrides an imported stub of the same
+/// name (`overwrite`).
+fn declared_keys_record_tables(
+    c: &perry_hir::Class,
+    counts: &mut HashMap<String, u32>,
+    chains: &mut HashMap<String, Vec<(String, Vec<perry_hir::ClassField>)>>,
+    overwrite: bool,
+) {
+    debug_assert!(c.extends_name.is_none());
+    let count = c
+        .fields
+        .iter()
+        .filter(|f| f.key_expr.is_none() && !f.is_private)
+        .count() as u32;
+    let chain = vec![(c.name.clone(), c.fields.clone())];
+    if overwrite {
+        counts.insert(c.name.clone(), count);
+        chains.insert(c.name.clone(), chain.clone());
+    } else {
+        counts.entry(c.name.clone()).or_insert(count);
+        chains
+            .entry(c.name.clone())
+            .or_insert_with(|| chain.clone());
+    }
+    for alias in &c.aliases {
+        counts.entry(alias.clone()).or_insert(count);
+        chains.entry(alias.clone()).or_insert_with(|| chain.clone());
     }
 }

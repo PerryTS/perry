@@ -257,13 +257,12 @@ pub(super) unsafe fn install_fetch_registrations() {
                 *const perry_runtime::StringHeader,
                 *const perry_runtime::StringHeader,
                 *const perry_runtime::StringHeader,
-                *const perry_runtime::StringHeader,
             ) -> *mut perry_runtime::Promise,
         );
         fn js_register_global_fetch_notify_abort(f: extern "C" fn(i64));
         fn js_register_global_fetch_constructors(
-            blob_new: unsafe extern "C" fn(f64, f64) -> f64,
-            file_new: unsafe extern "C" fn(f64, f64, f64, f64) -> f64,
+            blob_new: unsafe extern "C" fn(f64, f64, f64) -> f64,
+            file_new: unsafe extern "C" fn(f64, f64, f64, f64, f64) -> f64,
             headers_new: extern "C" fn() -> f64,
             headers_init_from_value: unsafe extern "C" fn(f64, f64) -> f64,
             request_new: unsafe extern "C" fn(f64, f64) -> f64,
@@ -285,7 +284,10 @@ pub(super) unsafe fn install_fetch_registrations() {
             ) -> f64,
             response_static_error: extern "C" fn() -> f64,
         );
-        fn js_register_global_fetch_body_init_ptr(f: extern "C" fn(f64) -> i64);
+        fn js_register_global_fetch_body_init_ptr(
+            init_ptr: extern "C" fn(f64) -> i64,
+            convert: extern "C" fn(f64) -> f64,
+        );
         fn js_register_object_url_fns(
             create: unsafe extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
             resolve: unsafe extern "C" fn(f64) -> f64,
@@ -295,13 +297,7 @@ pub(super) unsafe fn install_fetch_registrations() {
         fn js_register_global_headers_entries_json(
             f: extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
         );
-        // Headers → flat `{name:value}` object-JSON producer for the
-        // `fetch(url, { headers: Headers })` request path (avoids the
-        // `js_json_stringify`-on-handle SIGSEGV).
         fn js_register_global_headers_prototype(f: extern "C" fn(*mut perry_runtime::ObjectHeader));
-        fn js_register_global_headers_object_json(
-            f: extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
-        );
     }
     js_sea_install_blob_factory(crate::fetch_blob::js_blob_from_raw_bytes_v1 as *const () as usize);
     js_register_global_fetch_with_options(crate::fetch::js_fetch_with_options);
@@ -321,7 +317,10 @@ pub(super) unsafe fn install_fetch_registrations() {
         crate::fetch::js_response_static_redirect,
         crate::fetch::js_response_static_error,
     );
-    js_register_global_fetch_body_init_ptr(crate::fetch::js_response_body_init_ptr);
+    js_register_global_fetch_body_init_ptr(
+        crate::fetch::js_response_body_init_ptr,
+        crate::fetch::js_response_body_convert,
+    );
     js_register_object_url_fns(
         crate::fetch_blob::js_url_create_object_url,
         crate::fetch_blob::js_buffer_resolve_object_url,
@@ -329,7 +328,14 @@ pub(super) unsafe fn install_fetch_registrations() {
     );
     js_register_global_headers_entries_json(crate::fetch::js_headers_setheaders_entries_json);
     js_register_global_headers_prototype(crate::fetch::install_headers_prototype);
-    js_register_global_headers_object_json(crate::fetch::js_headers_fetch_object_json);
+    perry_runtime::builtins::INSPECT_FETCH_OBJECT.set(crate::fetch::inspect::describe);
+    // A response's body prints as a stream, streams install or not.
+    perry_runtime::builtins::INSPECT_WEB_STREAM.set(crate::streams::inspect::describe);
+    perry_runtime::object::register_blob_prototype(crate::fetch::blob::install_prototype);
+    perry_runtime::object::register_fetch_prototypes(
+        crate::fetch::prototypes::install_prototype,
+        crate::fetch::js_form_data_new,
+    );
     // `instanceof` for WHATWG fetch handles
     // (Response/Request/Headers/Blob/File).
     // They are pointer-tagged small-integer ids, not heap objects, so the
@@ -357,15 +363,6 @@ pub(super) unsafe fn install_events_registrations() {
 
 #[cfg(feature = "external-http-client-pump")]
 pub(super) unsafe fn install_http_client_registrations() {
-    {
-        unsafe extern "C" {
-            fn js_register_http_agent_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
-        }
-        unsafe extern "C" fn http_agent_probe(handle: i64) -> bool {
-            js_ext_http_agent_is_handle(handle) != 0
-        }
-        js_register_http_agent_handle_probe(http_agent_probe);
-    }
     SET_HTTP_AGENT.set(set_http_agent);
 }
 
@@ -523,6 +520,7 @@ pub(super) unsafe fn install_streams_registrations() {
         false
     }
     STREAM_PROPERTY_BAG.set(stream_property_bag);
+    perry_runtime::builtins::INSPECT_WEB_STREAM.set(crate::streams::inspect::describe);
 
     // RSTREAM R5: the ReadableStream families' prototype members and
     // `ReadableStream.from`, both installed by the family's lazy birth.
@@ -572,6 +570,20 @@ pub(super) unsafe fn install_streams_registrations() {
     }
 }
 
+/// By-value `CompressionStream` / `DecompressionStream` construction. Its own
+/// install: the constructors reach every codec (the Brotli encoder alone is
+/// ~820 KB), so a program that uses Web streams but cannot name either class
+/// must not reference them.
+#[cfg(feature = "streams-compression")]
+pub(super) unsafe fn install_stream_compression_registrations() {
+    unsafe {
+        perry_runtime::node_stream::js_register_web_compression_stream_constructors(
+            crate::streams::js_stream_web_compression_stream_new,
+            crate::streams::js_stream_web_decompression_stream_new,
+        );
+    }
+}
+
 #[cfg(feature = "external-http-server-pump")]
 unsafe fn set_http_server_status(handle: i64, property_name: &str, value: f64) -> bool {
     if matches!(
@@ -596,18 +608,17 @@ unsafe fn set_http_server_status(handle: i64, property_name: &str, value: f64) -
 
 #[cfg(feature = "external-http-client-pump")]
 unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
-    // #4904: Agent tunables (`agent.maxSockets = 4`) and the
-    // `agent.createConnection = fn` monkeypatch pattern Node's tests use.
+    // #4904: Agent settings its native record keeps (`agent.maxSockets = 4`).
     if matches!(
         property_name,
         "maxSockets"
             | "maxFreeSockets"
             | "maxTotalSockets"
+            | "totalSocketCount"
+            | "scheduling"
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
-            | "createConnection"
-            | "createSocket"
     ) {
         if unsafe { js_ext_http_agent_is_handle(handle) } != 0 {
             unsafe {
@@ -649,8 +660,7 @@ unsafe fn prototype_crypto(handle: i64) -> Option<f64> {
     if crate::common::handle::with_handle::<crate::crypto::X509Handle, bool, _>(handle, |_| true)
         .unwrap_or(false)
     {
-        let constructor =
-            perry_runtime::object::bound_native_callable_export_value("crypto", "X509Certificate");
+        let constructor = perry_runtime::object::x509_certificate_export_value(0);
         let constructor = perry_runtime::JSValue::from_bits(constructor.to_bits());
         if constructor.is_pointer() {
             return Some(perry_runtime::closure::closure_get_dynamic_prop(

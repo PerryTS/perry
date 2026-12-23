@@ -189,6 +189,57 @@ impl Drop for UserCodeResolutionBoundary {
     }
 }
 
+/// Held while a read of an exotic receiver asks its program side, so the reads
+/// that answer it do not ask the receiver again (`web_ffi::members`). `marker`
+/// is never a NaN-boxed pointer, so the root scanner and the repeated-owner
+/// test pass over it; a throw pops it with the stack, and an accessor body
+/// starts a segment that does not see it.
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+pub(crate) struct ResolutionMarker {
+    depth_before: usize,
+}
+
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+impl ResolutionMarker {
+    /// `#[inline(always)]`: the frame mark must be read in the owner.
+    #[inline(always)]
+    pub(crate) fn enter(marker: u64) -> Self {
+        debug_assert!(!crate::value::JSValue::from_bits(marker).is_pointer());
+        let mark = crate::exception::frame_mark();
+        let depth_before = PROTOTYPE_RESOLUTION_STACK.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            let depth = stack.len();
+            stack.push(mark, marker);
+            depth
+        });
+        Self { depth_before }
+    }
+
+    /// Whether the current `[[Get]]` holds `marker`.
+    pub(crate) fn is_held(marker: u64) -> bool {
+        PROTOTYPE_RESOLUTION_STACK.with(|stack| {
+            stack
+                .borrow()
+                .iter()
+                .rev()
+                .take_while(|&&bits| bits != USER_CODE_BOUNDARY)
+                .any(|&bits| bits == marker)
+        })
+    }
+}
+
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+impl Drop for ResolutionMarker {
+    fn drop(&mut self) {
+        PROTOTYPE_RESOLUTION_STACK.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            if stack.len() > self.depth_before {
+                stack.truncate(self.depth_before);
+            }
+        });
+    }
+}
+
 pub(crate) fn resolution_stack_depth() -> usize {
     PROTOTYPE_RESOLUTION_STACK.with(|stack| stack.borrow().len())
 }
@@ -1072,6 +1123,11 @@ pub(crate) fn resolve_inherited_field_from_prototype(
         }
     }
     let top16 = proto_bits >> 48;
+    // `Object.create(handle)`: the handle's own [[Get]] answers.
+    if top16 == crate::value::HANDLE_TAG >> 48 {
+        let value = super::js_object_get_field_by_name(proto_bits as *const _, key);
+        return (!value.is_undefined()).then_some(value);
+    }
     let proto_ptr = if top16 == 0x7FFD {
         (proto_bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if top16 == 0 && crate::value::addr_class::is_above_handle_band(proto_bits as usize) {

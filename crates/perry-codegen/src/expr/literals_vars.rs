@@ -13,15 +13,13 @@ use crate::lower_string_concat::{
     lower_string_self_append_chain,
 };
 use crate::nanbox::double_literal;
-use crate::type_analysis::{is_map_expr, is_set_expr, receiver_class_name};
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
     can_lower_expr_as_i32_in_current_region, emit_gated_root_nanbox_store,
     emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block, emit_shadow_slot_clear,
-    emit_shadow_slot_update_for_expr, emit_write_barrier, lower_expr, lower_expr_as_i32,
-    lower_pod_local_reassignment, materialize_pod_value_copy, nanbox_string_inline, FnCtx,
-    TrustedBoxCapturePtr,
+    emit_shadow_slot_update_for_expr, lower_expr, lower_expr_as_i32, lower_pod_local_reassignment,
+    materialize_pod_value_copy, nanbox_string_inline, FnCtx, TrustedBoxCapturePtr,
 };
 
 pub(super) mod facts_const_number;
@@ -99,12 +97,19 @@ fn emit_local_box_read(ctx: &mut FnCtx<'_>, id: u32, box_ptr: &str) -> String {
         blk.cond_br(&is_box, &value_label, &slow_label);
     }
     ctx.current_block = value_idx;
+    // A cell no `PreallocateTdzBoxes` seeds never holds the dead-zone
+    // sentinel (`codegen::tdz_names`): its value needs no test.
+    let may_tdz = ctx.strings.tdz_seeded.contains(&id);
     let bits = {
         let blk = ctx.block();
         let value_ptr = emit_field_ptr(blk, &biased, 0);
         let bits = blk.load(I64, &value_ptr);
-        let is_tdz = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_TDZ_I64);
-        blk.cond_br(&is_tdz, &slow_label, &merge_label);
+        if may_tdz {
+            let is_tdz = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_TDZ_I64);
+            blk.cond_br(&is_tdz, &slow_label, &merge_label);
+        } else {
+            blk.br(&merge_label);
+        }
         bits
     };
     let value_end = ctx.block().label.clone();
@@ -124,12 +129,19 @@ fn emit_local_box_read(ctx: &mut FnCtx<'_>, id: u32, box_ptr: &str) -> String {
 /// to the existing trusted accessor only for the reserved sentinel; that
 /// helper owns both ReferenceError construction and Perry's internal TDZ
 /// suppression window semantics.
+///
+/// A binding no `PreallocateTdzBoxes` seeds (a `var`, a function
+/// declaration, a lexical binding no hoisted closure can read early) has no
+/// dead zone in its cell: the read is the load alone.
 fn load_trusted_box_capture_bits(
     ctx: &mut FnCtx<'_>,
     id: u32,
     capture: &TrustedBoxCapturePtr,
 ) -> String {
     let bits = ctx.block().load(I64, &capture.ptr);
+    if !ctx.strings.tdz_seeded.contains(&id) {
+        return bits;
+    }
     let is_tdz = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TDZ_I64);
     let slow_idx = ctx.new_block("trusted_box.tdz");
     let merge_idx = ctx.new_block("trusted_box.read");
@@ -151,6 +163,31 @@ fn load_trusted_box_capture_bits(
     ctx.current_block = merge_idx;
     ctx.block()
         .phi(I64, &[(&bits, &fast_label), (&slow_bits, &slow_end)])
+}
+
+/// Store `bits` into a compiler-proven raw box capture's cell. The cell holds
+/// a live value, so the slot barrier runs BEFORE the store: its SATB half logs
+/// the word the store drops (a marking cycle reaches nothing else that does),
+/// and its generational half remembers the cell for a young child. The parent
+/// is the box, or the scope object that holds the binding's slot; the same
+/// shape as `scope_env::access::write_bits`.
+fn store_captured_cell(ctx: &mut FnCtx<'_>, capture: &TrustedBoxCapturePtr, bits: &str) {
+    // Abrupt RHS completion performed no store (see `emit_write_barrier`).
+    if ctx.block().is_terminated() {
+        return;
+    }
+    super::emit_write_barrier_slot_value_and_generation_tested(
+        ctx,
+        &capture.bits,
+        &capture.bits,
+        &capture.cell_bits,
+        bits,
+        "capture_set",
+        super::SlotStore::Overwrite,
+    );
+    let ptr = ctx.block().inttoptr(I64, &capture.cell_bits);
+    // GC_STORE_AUDIT(BARRIERED): the `capture_set` slot barrier above ran first.
+    ctx.block().store(I64, bits, &ptr);
 }
 
 /// A box, closure cell, or module root is the storage for the source binding,
@@ -385,105 +422,6 @@ fn persistent_binding(ctx: &FnCtx<'_>, id: u32) -> bool {
         || ctx.module_globals.contains_key(&id)
 }
 
-/// Set operations still recognized by the legacy `typeof` fold.
-fn is_set_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "has" | "add" | "delete" | "clear" | "forEach" | "entries" | "values" | "keys"
-    )
-}
-
-/// #1380: method names addressable on a `Map` instance, used by the
-/// `typeof map.<name>` fold (same rationale as `is_set_method_name`).
-fn is_map_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "has" | "get" | "set" | "delete" | "clear" | "forEach" | "entries" | "values" | "keys"
-    )
-}
-
-fn is_headers_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "append"
-            | "delete"
-            | "entries"
-            | "forEach"
-            | "get"
-            | "getSetCookie"
-            | "has"
-            | "keys"
-            | "set"
-            | "Symbol.iterator"
-            | "@@iterator"
-            | "values"
-    )
-}
-
-fn is_headers_instance_method(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> bool {
-    is_headers_method_name(property)
-        && matches!(receiver_class_name(ctx, object).as_deref(), Some("Headers"))
-        // #6003: a user-defined `class Headers` owns the receiver type —
-        // its members are ordinary class members, not the native surface.
-        && !ctx.classes.contains_key("Headers")
-}
-
-fn is_classic_stream_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "on" | "addListener"
-            | "once"
-            | "prependListener"
-            | "prependOnceListener"
-            | "emit"
-            | "listeners"
-            | "rawListeners"
-            | "eventNames"
-            | "listenerCount"
-            | "removeListener"
-            | "off"
-            | "removeAllListeners"
-            | "setMaxListeners"
-            | "getMaxListeners"
-    )
-}
-
-fn is_classic_stream_instance_method(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> bool {
-    if !is_classic_stream_method_name(property) {
-        return false;
-    }
-    matches!(
-        receiver_class_name(ctx, object).as_deref(),
-        Some("Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough" | "Stream")
-    )
-}
-
-fn fs_lchmod_callable_on_target(target_triple: &str) -> bool {
-    matches!(
-        crate::codegen::target_os_of(target_triple),
-        Some("macos" | "ios" | "freebsd" | "netbsd" | "openbsd" | "dragonfly")
-    )
-}
-
-#[cfg(test)]
-mod target_os_tests {
-    use super::fs_lchmod_callable_on_target;
-
-    #[test]
-    fn lchmod_availability_uses_the_classified_target_os() {
-        for target in [
-            "aarch64-apple-darwin",
-            "arm64-apple-macosx15.0.0",
-            "x86_64-unknown-freebsd",
-        ] {
-            assert!(fs_lchmod_callable_on_target(target), "{target}");
-        }
-        for target in ["aarch64-unknown-linux-android", "x86_64-pc-windows-msvc"] {
-            assert!(!fs_lchmod_callable_on_target(target), "{target}");
-        }
-    }
-}
-
 /// `value_discarded`: the expression is a statement's own expression
 /// (`FnCtx::discard_this_expr`), so its value reaches no one.
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
@@ -601,6 +539,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             crate::codegen::arguments::ensure_arguments_object(ctx, *id);
             if let Some(value) = facts_const_number::read(ctx, *id) {
                 return Ok(value);
+            }
+            // R-INT-CELL: before every capture arm (the trusted-capture arm
+            // included), so an int cell's word is never read as a value.
+            if crate::scope_env::int_cell::is_int_cell(ctx, *id) {
+                return crate::scope_env::int_cell::lower_get_double(ctx, *id);
             }
             if let Some(value) = crate::array_record_stack::read_local(ctx, *id) {
                 return Ok(value);
@@ -724,6 +667,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 }
                 let value = ctx.block().load(DOUBLE, &slot);
                 demote_extracted_string_binding(ctx, *id, &value);
+                // R-U32-LANE: the binding's integer, beside its Number.
+                crate::expr::exact_local::note_read(ctx, *id, &value);
                 Ok(value)
             } else if let Some(global_name) = ctx.module_globals.get(id).cloned() {
                 let value =
@@ -752,9 +697,30 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // iteration `str = str + "a"` build loop, this turns O(n²) total
         // work into O(n) and is the difference between 700 ms and 200 ms
         // on bench_string_ops.
+        Expr::LocalSet(id, value) if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            // R-INT-CELL: before every capture arm (see `LocalGet`).
+            let lowered = crate::scope_env::int_cell::lower_set(ctx, *id, value)?;
+            Ok(crate::native_value::materialize_js_value(
+                ctx,
+                lowered,
+                crate::native_value::MaterializationReason::RuntimeApi,
+            ))
+        }
         Expr::LocalSet(id, value) => {
+            if crate::opt_report::enabled()
+                && super::local_is_canonical_str(ctx, *id)
+                && !crate::type_analysis::string_value_is_runtime_guaranteed(ctx, value)
+            {
+                crate::opt_report::unprove_local(*id);
+            }
             super::invalidate_local_write_facts(ctx, *id);
             super::record_local_value_alias_for_write(ctx, *id, value.as_ref());
+            // INT64D: an i64-slot local takes the integer, or one exact
+            // conversion of the double (`int64_local`).
+            if let Some(v) = super::int64_local::lower_set(ctx, *id, value, value_discarded)? {
+                super::record_int_facts_for_local_set(ctx, *id, value);
+                return Ok(v);
+            }
             // Unboxed accumulator redirect (packed fast clones): the matcher
             // proved every in-clone write numeric-preserving, so the store is
             // a bare F64 alloca store — no shadow bookkeeping (the real slot
@@ -949,8 +915,17 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // `i++` / `++i` / `i--` / `--i`. Postfix returns the OLD value,
         // prefix returns the NEW value. Closure captures, locals, then
         // module globals.
+        Expr::Update { id, op, prefix } if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            // R-INT-CELL: an i32 step, before every capture arm.
+            crate::scope_env::int_cell::lower_update(ctx, *id, op, *prefix)
+        }
         Expr::Update { id, op, prefix } => {
             super::invalidate_local_write_facts(ctx, *id);
+            // INT64D: one integer step in the i64 slot (`int64_local`).
+            if let Some(v) = super::int64_local::lower_update(ctx, *id, *op, *prefix) {
+                super::record_int_facts_for_update(ctx, *id, *op);
+                return Ok(v);
+            }
             // Spec ToNumeric: `x++`/`++x` coerce the operand (ToNumber on
             // bool/null/string/object-with-valueOf, or BigInt passthrough)
             // before the add/sub, and the *returned* value (postfix) is the
@@ -971,10 +946,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // identity this inline arm computes: `js_to_numeric` routes a
             // non-BigInt through `js_number_coerce` (identity on a Number) and
             // `js_numeric_step`'s non-BigInt arm is exactly `numeric ± 1.0`.
-            // Boxed and captured locals are never in the set, so the capture
-            // arms below keep their calls.
+            // Boxed and captured locals are never in that set. A boxed or
+            // captured binding the facts prove Number (R-NUM-CELL,
+            // `ctx.facts_number_cells`) skips both calls the same way, in
+            // every capture arm below, and its store takes no write barrier:
+            // the dropped and the stored word are both Numbers.
+            let number_cell = ctx.facts_number_cells.contains(id);
             let needs_numeric_coerce = !ctx.integer_locals.contains(id)
                 && !ctx.unsigned_i32_locals.contains(id)
+                && !number_cell
                 && !crate::type_analysis::local_is_number(ctx, *id);
             let is_increment_arg = match op {
                 UpdateOp::Increment => "1",
@@ -998,11 +978,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         keep_old,
                     )
                 } else {
-                    let new = match op {
-                        UpdateOp::Increment => ctx.block().fadd(old_num, "1.0"),
-                        UpdateOp::Decrement => ctx.block().fsub(old_num, "1.0"),
+                    let old_num = if number_cell {
+                        // The read is where the cell proof is consumed.
+                        crate::codegen::facts_number_locals::accept_cell_value(ctx, *id, old_num);
+                        crate::codegen::facts_number_locals::cell_to_number(ctx, *id, old_num)
+                    } else {
+                        old_num.to_string()
                     };
-                    (old_num.to_string(), new)
+                    let new = match op {
+                        UpdateOp::Increment => ctx.block().fadd(&old_num, "1.0"),
+                        UpdateOp::Decrement => ctx.block().fsub(&old_num, "1.0"),
+                    };
+                    (old_num, new)
                 }
             };
             // Closure capture path: runtime get + add/sub + runtime set.
@@ -1045,9 +1032,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                             let slow_old = coerce_old(ctx.block(), &old);
                             let (slow_old, slow_new) = step_update(ctx, &slow_old);
                             let slow_new_bits = ctx.block().bitcast_double_to_i64(&slow_new);
-                            ctx.block().store(I64, &slow_new_bits, &capture.ptr);
-                            // Only the cold arm can produce a BigInt pointer.
-                            emit_write_barrier(ctx, &capture.bits, &slow_new_bits);
+                            // The cold arm's old word was no Number: it may be a pointer.
+                            store_captured_cell(ctx, &capture, &slow_new_bits);
                             let slow_end = ctx.block().label.clone();
                             ctx.block().br(&merge_label);
 
@@ -1062,11 +1048,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         }
                         let old = coerce_old(ctx.block(), &old);
                         let (old, new) = step_update(ctx, &old);
+                        if number_cell {
+                            // A Number replaces a Number: a load, an add and
+                            // a store, kept in the double domain.
+                            ctx.block().store(DOUBLE, &new, &capture.ptr);
+                            return Ok(if *prefix { new } else { old });
+                        }
                         let new_bits = ctx.block().bitcast_double_to_i64(&new);
-                        ctx.block().store(I64, &new_bits, &capture.ptr);
-                        // Gen-GC Phase C2: `++`/`--` on a BigInt yields a heap
-                        // pointer via js_numeric_step — barrier the box parent.
-                        emit_write_barrier(ctx, &capture.bits, &new_bits);
+                        // `++`/`--` on a BigInt yields a heap pointer via
+                        // js_numeric_step, and the old word may be one.
+                        store_captured_cell(ctx, &capture, &new_bits);
                         return Ok(if *prefix { new } else { old });
                     }
                     if let Some((slot, base)) = crate::scope_env::access::load_base(ctx, *id)? {
@@ -1079,16 +1070,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         // The coercion can collect: reload the base.
                         let (slot, base) = crate::scope_env::access::load_base(ctx, *id)?
                             .expect("scoped base reloads");
-                        crate::scope_env::access::write_bits(ctx, slot, &base, &new_bits);
+                        crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, &new_bits);
                         return Ok(if *prefix { new } else { old });
                     }
                     let closure_ptr =
                         super::current_closure_ptr_value(ctx, "captured boxed local update")?;
-                    let setter = if ctx.trusted_box_captures {
-                        "js_box_set_bits_trusted_no_barrier"
-                    } else {
-                        "js_box_set_bits"
-                    };
                     let blk = ctx.block();
                     let box_ptr = blk.call(
                         I64,
@@ -1115,12 +1101,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     let box_ptr = ctx
                         .block()
                         .and(I64, &box_ptr, crate::nanbox::POINTER_MASK_I64);
+                    // The checked setter logs the dropped word before its
+                    // store (SATB) and barriers the box. A trusted body never
+                    // reaches here: its every boxed capture is cached at entry.
                     ctx.block()
-                        .call_void(setter, &[(I64, &box_ptr), (I64, &new_bits)]);
-                    // Only the trusted setter omits its own precise barrier.
-                    if ctx.trusted_box_captures {
-                        emit_write_barrier(ctx, &box_ptr, &new_bits);
-                    }
+                        .call_void("js_box_set_bits", &[(I64, &box_ptr), (I64, &new_bits)]);
                     return Ok(if *prefix { new } else { old });
                 }
                 anyhow::ensure!(
@@ -1184,7 +1169,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     // The coercion can collect: reload the base.
                     let (slot, base) = crate::scope_env::access::load_base(ctx, *id)?
                         .expect("scoped base reloads");
-                    crate::scope_env::access::write_bits(ctx, slot, &base, &new_bits);
+                    crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, &new_bits);
                     return Ok(if *prefix { new } else { old });
                 }
                 if let Some(slot) = ctx.locals.get(id).cloned() {
@@ -1289,7 +1274,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 // double, so its root store needs no barrier.
                 let plain = crate::codegen::emit_plain_number_test(ctx.block(), &raw_old);
                 let fast_idx = ctx.new_block("update.num.fast");
-                let slow_idx = ctx.new_block("update.num.slow");
+                let slow_idx = ctx.new_cold_block("update.num.slow");
                 let merge_idx = ctx.new_block("update.num.merge");
                 let fast_label = ctx.block_label(fast_idx);
                 let slow_label = ctx.block_label(slow_idx);
@@ -1406,13 +1391,6 @@ pub(crate) fn typeof_compile_time_answer(ctx: &FnCtx<'_>, operand: &Expr) -> Opt
         Expr::ExternFuncRef { name, .. } if ctx.namespace_imports.contains(name) => Some("object"),
         Expr::ExternFuncRef { name, .. } if ctx.class_ids.contains_key(name) => Some("function"),
         Expr::ClassRef(_) => Some("function"),
-        Expr::NativeMethodCall {
-            module,
-            class_name: None,
-            object: Some(_),
-            method,
-            ..
-        } if module == "Headers" && is_headers_method_name(method) => Some("function"),
         // Issue #623: native-module default-imports (`import process
         // from "node:process"`) lower as `NativeModuleRef`, which the
         // codegen represents as a `0.0` stub double. `js_value_typeof`
@@ -1423,98 +1401,26 @@ pub(crate) fn typeof_compile_time_answer(ctx: &FnCtx<'_>, operand: &Expr) -> Opt
         // global object as `GlobalGet(0)` lowering to `0.0`, same
         // misclassification.
         Expr::GlobalGet(_) => Some("object"),
+        // A class exported by a compiled module, read through its namespace.
+        //
+        // No other member read is answered here: `typeof o.m` is the type of
+        // the value the read gives (OrdinaryGet: the receiver's own property,
+        // then its actual prototype). A method name on a builtin receiver or a
+        // native module says nothing about that value: an own property may
+        // shadow the method, the prototype may be replaced.
         Expr::PropertyGet {
             object, property, ..
-        } => {
-            // #1380: `typeof set.has` / `typeof map.get` → "function".
-            // Set/Map methods aren't materialized as real function
-            // objects — a bare `set.has` read returns the (absent)
-            // data property, so `js_value_typeof` would report
-            // "undefined". The receiver type is known here via
-            // `is_set_expr`/`is_map_expr` (the same routing that makes
-            // `set.size` resolve to a number), so fold known method
-            // names to "function". Covers
-            // `process.allowedNodeEnvironmentFlags` (lowered to a Set)
-            // whose `.has`/`.size` callers feature-detect with typeof.
-            if (is_set_expr(ctx, object) && is_set_method_name(property))
-                || (is_map_expr(ctx, object) && is_map_method_name(property))
-            {
-                Some("function")
-            } else if is_headers_instance_method(ctx, object, property) {
-                Some("function")
-            } else if is_classic_stream_instance_method(ctx, object, property) {
-                Some("function")
-            } else if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
+        } => match object.as_ref() {
+            Expr::ExternFuncRef { name, .. }
                 if ctx.namespace_imports.contains(name)
                     && ctx
                         .class_ids
-                        .contains_key(&crate::namespace_member_class_key(name, property))
-                {
-                    Some("function")
-                } else {
-                    None
-                }
-            } else if let Expr::NativeModuleRef(module) = object.as_ref() {
-                // #1343: `typeof <nativeModule>.<member>` (e.g.
-                // `typeof crypto.randomBytes`, `typeof process.cwd`).
-                // A method is only addressable through the call-
-                // dispatch arms, so reading it as a plain value yields
-                // the module's `0.0` stub and `js_value_typeof` reports
-                // "undefined"/"number". Short-circuit only methods and
-                // exported classes to "function". Properties fall
-                // through (`None`): their value is materialized for
-                // real, so the generic typeof already reports the right
-                // primitive/object kind (`process.pid` → "number",
-                // `os.EOL` → "string", `crypto.constants` → "object").
-                if ctx.target_triple.contains("windows")
-                    && matches!(
-                        module.as_str(),
-                        "process" | "node:process" | "process.namespace" | "process.default"
-                    )
-                    && matches!(
-                        property.as_str(),
-                        "getuid"
-                            | "geteuid"
-                            | "getgid"
-                            | "getegid"
-                            | "getgroups"
-                            | "setuid"
-                            | "seteuid"
-                            | "setgid"
-                            | "setegid"
-                            | "setgroups"
-                            | "initgroups"
-                    )
-                {
-                    None
-                } else if matches!(module.as_str(), "fs" | "node:fs")
-                    && matches!(property.as_str(), "lchmod" | "lchmodSync")
-                    && !fs_lchmod_callable_on_target(ctx.target_triple)
-                {
-                    None
-                } else {
-                    match perry_api_manifest::module_has_symbol(module, property) {
-                        Some(e)
-                            if matches!(
-                                e.kind,
-                                perry_api_manifest::ApiKind::Method { .. }
-                                    | perry_api_manifest::ApiKind::Class
-                            ) =>
-                        {
-                            Some("function")
-                        }
-                        _ => None,
-                    }
-                }
-            } else {
-                // A class static method is an own property of the class
-                // function object (charter step 3f): the generic read returns
-                // its current value, so `typeof C.m` after `delete C.m` or
-                // `C.m = 5` must come from that read, never from the
-                // declaration list.
-                None
+                        .contains_key(&crate::namespace_member_class_key(name, property)) =>
+            {
+                Some("function")
             }
-        }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1560,7 +1466,17 @@ pub(crate) fn bind_lowered_value_to_local(
     v: &str,
     value: &Expr,
 ) -> Result<()> {
+    // R-INT-CELL: before every capture arm (the trusted-capture arm included).
+    if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+        return crate::scope_env::int_cell::bind_double(ctx, id, v, value);
+    }
     let v = &crate::codegen::facts_number_locals::accept_let_value(ctx, id, value, v.to_string());
+    // R-NUM-CELL: a store into a Number cell consumes the proof (the HIR's
+    // `undefined` release of a destructuring temp is not a value; see
+    // `accept_let_value`).
+    if ctx.facts_number_cells.contains(&id) && !matches!(value, Expr::Undefined) {
+        crate::codegen::facts_number_locals::accept_cell_value(ctx, id, v);
+    }
     crate::codegen::arguments::note_arguments_assignment(ctx, id);
     if crate::array_record_stack::write_local(ctx, id, v, value) {
         return Ok(());
@@ -1575,21 +1491,19 @@ pub(crate) fn bind_lowered_value_to_local(
         // the box pointer, not the value.
         if ctx.boxed_vars.contains(&id) {
             if let Some(capture) = ctx.trusted_box_capture_ptrs.get(&id).cloned() {
-                let v_bits = ctx.block().bitcast_double_to_i64(v);
-                ctx.block().store(I64, &v_bits, &capture.ptr);
-                // Gen-GC Phase C2: barrier — box is the parent.
-                emit_write_barrier(ctx, &capture.bits, &v_bits);
+                if ctx.facts_number_cells.contains(&id) {
+                    // R-NUM-CELL: a Number replaces a Number; no barrier, nothing dropped to log.
+                    ctx.block().store(DOUBLE, v, &capture.ptr);
+                } else {
+                    let v_bits = ctx.block().bitcast_double_to_i64(v);
+                    store_captured_cell(ctx, &capture, &v_bits);
+                }
             } else if crate::scope_env::access::slot(ctx, id).is_some() {
                 let v_bits = ctx.block().bitcast_double_to_i64(v);
                 crate::scope_env::access::write_scoped(ctx, id, &v_bits)?;
             } else {
                 let closure_ptr =
                     super::current_closure_ptr_value(ctx, "captured boxed local set")?;
-                let setter = if ctx.trusted_box_captures {
-                    "js_box_set_bits_trusted_no_barrier"
-                } else {
-                    "js_box_set_bits"
-                };
                 let blk = ctx.block();
                 let box_ptr = blk.call(
                     I64,
@@ -1598,11 +1512,10 @@ pub(crate) fn bind_lowered_value_to_local(
                 );
                 let box_ptr = blk.and(I64, &box_ptr, crate::nanbox::POINTER_MASK_I64);
                 let v_bits = blk.bitcast_double_to_i64(v);
-                blk.call_void(setter, &[(I64, &box_ptr), (I64, &v_bits)]);
-                // Only the trusted setter omits its own precise barrier.
-                if ctx.trusted_box_captures {
-                    emit_write_barrier(ctx, &box_ptr, &v_bits);
-                }
+                // The checked setter logs the dropped word before its store
+                // (SATB) and barriers the box. A trusted body never reaches
+                // here: its every boxed capture is cached at entry.
+                blk.call_void("js_box_set_bits", &[(I64, &box_ptr), (I64, &v_bits)]);
             }
         } else {
             if super::resume_locals::write_value(ctx, id, v) {
@@ -1655,8 +1568,22 @@ pub(crate) fn bind_lowered_value_to_local(
         // Use fptosi→i64 + trunc→i32 to safely handle unsigned values
         // (e.g. xorshift state `s = ... >>> 0` where double > INT32_MAX).
         if let Some(i32_slot) = ctx.i32_counter_slots.get(&id).cloned() {
-            let v_i64 = ctx.block().fptosi(DOUBLE, v, crate::types::I64);
-            let v_i32 = ctx.block().trunc(crate::types::I64, &v_i64, I32);
+            // INTSUM1: the exact i64 a `sitofp` double was made from.
+            let v_i32 = if let Some(k) = super::exact_sum::source_of(ctx, v) {
+                ctx.block().trunc(crate::types::I64, &k, I32)
+            } else if ctx.native_facts.int_valued_ta_locals().contains(&id)
+                && !super::is_known_i32_range(ctx, value)
+            {
+                // A write of such a local may be an out-of-bounds element
+                // read (`undefined`), whose `fptosi` is poison: the slot takes
+                // ToInt32 of it, as the declaration's store does
+                // (`stmt::let_stmt`). A declaration lowered again in a loop
+                // copy (`stmt::loops::nopoll_clone`) arrives here.
+                ctx.toint32_wrap(v)
+            } else {
+                let v_i64 = ctx.block().fptosi(DOUBLE, v, crate::types::I64);
+                ctx.block().trunc(crate::types::I64, &v_i64, I32)
+            };
             ctx.block().store(I32, &v_i32, &i32_slot);
         }
     } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {

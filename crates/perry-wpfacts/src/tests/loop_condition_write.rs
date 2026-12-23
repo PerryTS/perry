@@ -75,6 +75,8 @@ fn a_numeric_sum_with_a_described_parameter_keeps_its_number_rep() {
     m.cons(
         a,
         Cons::Plus {
+            nested: [false; 2],
+            key: false,
             str: str_n,
             num: num_n,
             other: b,

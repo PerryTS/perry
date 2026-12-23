@@ -170,7 +170,7 @@ fn emit_gc_loop_poll_if_needed(
     let needs_poll = {
         let guarded_byte_index =
             super::number_local_loop::has_guarded_byte_index(ctx, body, controls);
-        let is_inert = |e: &perry_hir::Expr| crate::rooting::expr_is_inert_primitive(ctx, e);
+        let is_inert = |e: &perry_hir::Expr| crate::quiet::inert_operation(ctx, e);
         let body = if region_loop::body_cannot_collect(ctx, body) {
             &[][..]
         } else {
@@ -182,6 +182,55 @@ fn emit_gc_loop_poll_if_needed(
         return false;
     }
     emit_armed_gc_loop_safepoint(ctx);
+    true
+}
+
+/// R-LOOP-NOPOLL-STRIDE: the back edges a `while` loop's call-free copy
+/// runs between two looks at the runtime's arming word.
+pub(crate) const NOPOLL_STRIDE: u32 = 65_536;
+
+/// The test of a `while` loop's call-free copy (`nopoll_clone::lower_while`),
+/// whose condition lowered to `cond`: count down the copy's stride slot and
+/// branch to `body` only while both `cond` holds and the count is not
+/// spent, one `and` the loop's own branch tests. A spent count is the cold
+/// arm: there the condition decides whether the loop ends; when it does not,
+/// the slot is reloaded and, when a collection is pending
+/// (`PERRY_GC_POLL_ARMED`, the poll's own test), the copy leaves for the
+/// generic copy, whose polls drain it. The generic copy starts at the same
+/// condition, which only reads: the iteration runs once, there. The current
+/// block is recorded as a counting block (`nopoll_clone` proves every cycle
+/// of the copy passes one); the copy still holds no call. False (nothing
+/// emitted) outside such a copy.
+pub(crate) fn emit_stride_test(ctx: &mut FnCtx<'_>, cond: &str, body: &str, exit: &str) -> bool {
+    let Some((slot, generic, _)) = ctx.nopoll_stride.clone() else {
+        return false;
+    };
+    let spent_idx = ctx.new_cold_block("nopoll.stride.spent");
+    let check_idx = ctx.new_cold_block("nopoll.stride.check");
+    let (spent_l, check_l) = (ctx.block_label(spent_idx), ctx.block_label(check_idx));
+    let counting = ctx.current_block;
+    {
+        let blk = ctx.block();
+        let n = blk.load(I32, &slot);
+        let n1 = blk.sub(I32, &n, "1");
+        blk.store(I32, &n1, &slot);
+        let more = blk.icmp_ne(I32, &n1, "0");
+        let go = blk.and(crate::types::I1, cond, &more);
+        blk.cond_br(&go, body, &spent_l);
+    }
+    if let Some((_, _, ticks)) = ctx.nopoll_stride.as_mut() {
+        ticks.push(counting);
+    }
+    ctx.current_block = spent_idx;
+    ctx.block().cond_br(cond, &check_l, exit);
+    ctx.current_block = check_idx;
+    {
+        let blk = ctx.block();
+        blk.store(I32, &NOPOLL_STRIDE.to_string(), &slot);
+        let armed = blk.load_volatile(I32, "@PERRY_GC_POLL_ARMED");
+        let pending = blk.icmp_ne(I32, &armed, "0");
+        blk.cond_br(&pending, &generic, body);
+    }
     true
 }
 
@@ -245,7 +294,7 @@ pub(crate) fn emit_entry_poll(ctx: &mut FnCtx<'_>) -> Option<(usize, usize)> {
 /// The armed test and the poll from the current block; the code continues in
 /// the returned block.
 fn emit_armed_poll_here(ctx: &mut FnCtx<'_>) -> usize {
-    let poll_idx = ctx.new_block("gcpoll");
+    let poll_idx = ctx.new_cold_block("gcpoll");
     let done_idx = ctx.new_block("gcpoll.done");
     let poll_label = ctx.block_label(poll_idx);
     let done_label = ctx.block_label(done_idx);
@@ -378,8 +427,20 @@ pub(crate) fn clear_loop_body_shadow_slots(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
 /// be re-derived per element — which is why striding it 1-in-64 (#9316)
 /// did not recover the loss and removing it does. Measured on
 /// `bench_numeric_array_numeric`: 45 -> 38 ms against node's 38.
+///
+/// A masked-window copy (the range tier's dense and typed-array copies, the
+/// straight-line region copies) joins only while its emitted blocks are still
+/// to be checked (`leaf_checked_copy_depth`): the check, not the fact, decides,
+/// and it runs on the copy without the poll. The copy's side exits and the
+/// ordinary loop are lowered outside it and keep their polls.
 fn in_call_free_clone(ctx: &FnCtx<'_>) -> bool {
     ctx.nopoll_clone_depth > 0
+        || ctx.leaf_checked_copy_depth > 0
+            && ctx
+                .receiver_descriptors
+                .masked_window_array_facts()
+                .next()
+                .is_some()
         || !ctx.element_shape_loop_facts.is_empty()
         || !ctx.stable_packed_loop_facts.is_empty()
         || ctx.receiver_descriptors.has_packed_f64_loop_facts()

@@ -182,6 +182,13 @@ pub struct Module {
     /// them as per-iteration bindings when deciding whether a closure capture
     /// is a snapshot or a shared box.
     pub classic_for_lexical_bindings: std::collections::HashSet<crate::types::LocalId>,
+    /// The module-level `let` / `const` bindings (the lowering's
+    /// `module_lexical_ids`, the ones `module_tdz` gives a dead zone). Every
+    /// other module-level `Stmt::Let` of `init` is a `var`, a hoisted `var`
+    /// placeholder or a synthetic binding (`export default <expr>`): such a
+    /// binding holds `undefined` until its declarator runs, where a lexical
+    /// one throws (ECMA-262 9.1.1.1.1, 16.2.1.5.3).
+    pub module_lexical_ids: std::collections::HashSet<crate::types::LocalId>,
     /// Exported native module instances: (export_name, module_name, class_name)
     /// This tracks variables like `export const pool = new Pool(...)` from pg
     pub exported_native_instances: Vec<(String, String, String)>,
@@ -197,6 +204,8 @@ pub struct Module {
     pub exported_functions: Vec<(String, FuncId)>,
     /// Widget extension declarations (perry/widget)
     pub widgets: Vec<WidgetDecl>,
+    /// `@tool` methods (perry/tools)
+    pub tools: Vec<ToolDecl>,
     /// Whether this module uses fetch() — requires perry-stdlib for js_fetch_with_options
     pub uses_fetch: bool,
     /// Whether this module references `WebAssembly.*` (issue #76). Drives
@@ -313,12 +322,69 @@ pub struct Module {
     /// declaration merges with it. The compile driver decides them once
     /// imports resolve; every other redeclaration is rejected by lowering.
     pub locally_redeclared_imports: Vec<String>,
+    /// The exports TypeScript erases (`TypeExport`), in source order. Only
+    /// the driver's import-to-export check reads them.
+    pub type_exports: Vec<super::decl::TypeExport>,
+    /// The module augmentations this module declares (`TypeAugmentation`),
+    /// in source order. Only the driver's import-to-export check reads them.
+    pub type_augmentations: Vec<super::decl::TypeAugmentation>,
     /// Locals of this module backed by another module's global
     /// (`crate::imported_globals`).
     pub imported_globals: Vec<crate::imported_globals::ImportedGlobal>,
 }
 
 impl Module {
+    /// The function declarations this module exports as a mutable binding,
+    /// as `(module local, function)`: the bindings that hold their function
+    /// before any module of the program is evaluated.
+    ///
+    /// 16.2.1.7.3.1 InitializeEnvironment instantiates every function
+    /// declaration of a module and initializes its binding at link time
+    /// (step 24.a.iii), so a cycle partner evaluated first already reads the
+    /// function. An unassigned declaration is exported as the function itself
+    /// and needs no storage; an assigned one is exported as its module local,
+    /// whose hoisting seed is the `Let` this recognizes. No other statement of
+    /// a module has the shape: a module-level function name cannot be declared
+    /// a second time (16.2.1.1), so a `Let` of that name initialized with that
+    /// function is the declaration.
+    pub fn link_time_function_bindings(&self) -> Vec<(crate::types::LocalId, FuncId)> {
+        self.link_time_function_bindings_in(&self.init)
+    }
+
+    /// [`Self::link_time_function_bindings`] over `entry`, the top-level
+    /// statements of the module where they are not `self.init` itself.
+    pub fn link_time_function_bindings_in<'a>(
+        &self,
+        entry: impl IntoIterator<Item = &'a Stmt>,
+    ) -> Vec<(crate::types::LocalId, FuncId)> {
+        let mut bindings = Vec::new();
+        for stmt in entry {
+            let Stmt::Let {
+                lexical: false,
+                mutable: true,
+                id,
+                name,
+                init: Some(Expr::FuncRef(func)),
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            let declares = self
+                .functions
+                .iter()
+                .any(|f| f.id == *func && f.name == *name && !f.is_exported);
+            let exported = self
+                .exports
+                .iter()
+                .any(|e| matches!(e, Export::Named { local, .. } if local == name));
+            if declares && exported && !bindings.iter().any(|(seen, _)| seen == id) {
+                bindings.push((*id, *func));
+            }
+        }
+        bindings
+    }
+
     /// Whether exported `name` is only an erased TypeScript declaration (an
     /// interface or type alias, or the local of a type-only import:
     /// `import type { X }`, or a declaration of only `type` specifiers) and
@@ -424,11 +490,13 @@ impl Module {
             init_is_strict: false,
             init: Vec::new(),
             classic_for_lexical_bindings: std::collections::HashSet::new(),
+            module_lexical_ids: std::collections::HashSet::new(),
             exported_native_instances: Vec::new(),
             exported_func_return_native_instances: Vec::new(),
             exported_objects: Vec::new(),
             exported_functions: Vec::new(),
             widgets: Vec::new(),
+            tools: Vec::new(),
             uses_fetch: false,
             uses_webassembly: false,
             extern_funcs: Vec::new(),
@@ -448,6 +516,8 @@ impl Module {
             gen_param_prologue_len: std::collections::HashMap::new(),
             requested_modules: Vec::new(),
             locally_redeclared_imports: Vec::new(),
+            type_exports: Vec::new(),
+            type_augmentations: Vec::new(),
             imported_globals: Vec::new(),
         }
     }

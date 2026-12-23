@@ -6,7 +6,7 @@ use crate::ui_text_registry::decode_jsvalue_string;
 use crate::web_state::{self, Control};
 use crate::{array, gc, value};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 use self::sink::*;
@@ -200,11 +200,18 @@ pub extern "C" fn perry_ui_toolbar_create() -> i64 {
     element("div", BAR)
 }
 
-/// The first string is the label, as the native backends read it.
+/// A toolbar has one item for each identifier: a later one with the same is ignored.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_toolbar_add_item(toolbar: i64, label: i64, icon: i64, callback: f64) {
-    let (label, icon) = (copy(label), copy(icon));
-    let item = button(if label.is_empty() { &icon } else { &label }, FLAT);
+pub extern "C" fn perry_ui_toolbar_add_item(
+    toolbar: i64,
+    identifier: i64,
+    label: i64,
+    callback: f64,
+) {
+    if !TOOLBAR_ITEMS.with(|items| items.borrow_mut().insert((toolbar, copy(identifier)))) {
+        return;
+    }
+    let item = button(&copy(label), FLAT);
     on_click(item, callback);
     Web::append(toolbar, item);
 }
@@ -212,16 +219,30 @@ pub extern "C" fn perry_ui_toolbar_add_item(toolbar: i64, label: i64, icon: i64,
 crate::perry_thread_local! {
     // Each window's content element.
     static WINDOWS: RefCell<BTreeMap<i64, i64>> = RefCell::default();
+    /// The toolbar of each window. The app is window 0.
+    static TOOLBARS: RefCell<BTreeMap<i64, i64>> = RefCell::default();
+    /// The identifiers that each toolbar has.
+    static TOOLBAR_ITEMS: RefCell<BTreeSet<(i64, Vec<u8>)>> = RefCell::default();
 }
 
 fn window_body(window: i64) -> Option<i64> {
     WINDOWS.with(|windows| windows.borrow().get(&window).copied())
 }
 
-/// Into the window, or above the app's root when it is not one.
+/// Into the window, or above the app's root when it is not one, in place of the toolbar there.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_toolbar_attach(toolbar: i64, window: i64) {
-    if window_body(window).is_some() {
+    let of_window = window_body(window).is_some();
+    let earlier = TOOLBARS.with(|toolbars| {
+        let mut toolbars = toolbars.borrow_mut();
+        toolbars.retain(|_, other| *other != toolbar);
+        toolbars.insert(if of_window { window } else { 0 }, toolbar)
+    });
+    if let Some(earlier) = earlier {
+        // An element outside the page.
+        Web::append(element("div", &[]), earlier);
+    }
+    if of_window {
         Web::insert(window, toolbar, 1.0);
     } else {
         mount(toolbar, true);

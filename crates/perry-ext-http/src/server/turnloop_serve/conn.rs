@@ -11,6 +11,14 @@
 //! it must **not** run JS. A decoded request is therefore pushed onto the
 //! server's queue and dispatched by `js_node_http_server_process_pending` on
 //! its own tick, exactly where hyper's `mpsc` delivered it.
+//!
+//! A request is dispatched once its head is decoded and the input holds no
+//! more of its body, as node's parser calls `parserOnIncoming` at the end of
+//! the head. The rest of the body waits in the connection's [`BodyFeed`]
+//! until the pump pushes it to the request, and the socket stops reading
+//! while the request's buffer is full, so a handler that never reads the
+//! body never holds it in memory. A body that arrived with its head is
+//! dispatched whole, on the same path as before.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -31,7 +39,11 @@ use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
     alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
 };
-use crate::server::server::{with_base_server, with_base_server_mut, HttpPendingRequest};
+use crate::server::server::{limits, with_base_server, with_base_server_mut, HttpPendingRequest};
+
+#[cfg(test)]
+#[path = "body_feed_tests.rs"]
+mod body_feed_tests;
 
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
@@ -59,6 +71,9 @@ struct Building {
     /// `Connection: upgrade` naming `websocket`, with a `Sec-WebSocket-Key`.
     /// An attached `WebSocketServer` answers these itself.
     websocket: bool,
+    /// `Bun.serve`: its handler takes a complete body of at most this many
+    /// bytes. `None` hands the request over while its body still arrives.
+    body_limit: Option<usize>,
 }
 
 /// The request currently being answered.
@@ -82,7 +97,50 @@ struct Active {
     /// `100 Continue` was already sent at head time (see `decode`), so a
     /// later `res.writeContinue()` must not send a second one.
     continue_sent: bool,
+    /// The client waits for a `100 Continue` that was not sent.
+    awaits_continue: bool,
 }
+
+/// The body of the dispatched request that is still arriving.
+struct BodyFeed {
+    /// Decoded body bytes the pump has not pushed to the request yet.
+    bytes: Vec<u8>,
+    /// The decoder reached the message's end; the pump ends the stream.
+    ended: bool,
+    /// This feed stopped the socket's read (its request's buffer is full).
+    read_stopped: bool,
+    /// The response finished first and keeps the connection: the decoder
+    /// restarts once the body has been delivered.
+    reuse: bool,
+}
+
+/// Feeds whose socket read is stopped, so `_read` on any other request
+/// returns without looking up its connection.
+static READS_STOPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl BodyFeed {
+    fn set_read_stopped(&mut self, stopped: bool) {
+        if self.read_stopped != stopped {
+            self.read_stopped = stopped;
+            if stopped {
+                READS_STOPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                READS_STOPPED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+impl Drop for BodyFeed {
+    fn drop(&mut self) {
+        self.set_read_stopped(false);
+    }
+}
+
+/// The body bytes a feed holds before the socket stops reading, so the feed
+/// never holds more than this plus one read. A request is dispatched before
+/// that: when the input it arrived in holds no more of its body.
+const FEED_HIGH_WATER: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 enum ServerOwner {
@@ -111,17 +169,32 @@ pub(crate) struct Conn {
     decoder: http1::Decoder,
     input: Vec<u8>,
     building: Option<Building>,
+    /// Present from a streamed dispatch until its body has been pushed.
+    feed: Option<BodyFeed>,
     clock: Clock,
+    /// When the receipt limits are read from the server again.
+    next_check: Instant,
     active: Option<Active>,
     seq: u64,
-    /// Requests decoded on this connection, for `maxRequestsPerSocket`.
+    /// Requests that arrived while `maxRequestsPerSocket` was set.
     requests: u64,
-    /// Node's idle close: `keepAliveTimeout + keepAliveTimeoutBuffer`, in ms.
-    /// Zero means "never time out" (Node 26.5.1, measured).
+    /// The idle close the last finished response set, in ms; zero is never.
     idle_close_ms: u64,
-    /// `server.keepAliveTimeout` itself, which is what the `Keep-Alive`
-    /// response header advertises.
+    /// `server.keepAliveTimeout` as the current request arrived, which its
+    /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
+    /// The number `server.maxRequestsPerSocket` was as the current request
+    /// arrived, which its `Keep-Alive` response header advertises.
+    max_requests: f64,
+    /// The current request reached that limit: its response says
+    /// `Connection: close`.
+    at_limit: bool,
+    /// A callback of the current request threw into the parser: the rest of
+    /// what the peer sends is refused, and a response still goes out.
+    callback_threw: Option<ThrownCallback>,
+    /// When the receipt of the current request began. After a throw the
+    /// receipt never ends, so its deadline keeps running from here.
+    receipt_start: Instant,
     /// Bytes still to decode are held while a response is in flight, so a
     /// pipelined request is not dispatched before the current one finishes.
     paused: bool,
@@ -285,7 +358,7 @@ pub(crate) fn with_connections(server_handle: i64, mut visit: impl FnMut(&Rooted
 /// port in b77aba634 dropped it).
 pub(crate) fn is_busy(id: &RootedSocket) -> bool {
     with_conn(id, |c| {
-        c.active.is_some() || c.building.is_some() || !c.input.is_empty()
+        c.active.is_some() || c.building.is_some() || c.feed.is_some() || !c.input.is_empty()
     })
     .unwrap_or(false)
 }
@@ -380,13 +453,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
     let peer_port = net::endpoint(socket.value(), true)
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
-    let (idle_close_ms, keep_alive_timeout_ms) = with_base_server(server.address(), |server| {
-        (
-            crate::server::server::idle_close_ms(server),
-            server.keep_alive_timeout,
-        )
-    })
-    .unwrap_or((0, 5_000.0));
+    let next_check = Instant::now() + limits::refresh_receipt_limits(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -400,16 +467,22 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 decoder: http1::Decoder::new(http1::Mode::Request, Default::default()),
                 input: Vec::with_capacity(8 * 1024),
                 building: None,
-                clock: if secure {
+                feed: None,
+                clock: if secure && announce {
                     Clock::Off
                 } else {
                     Clock::Receiving(Instant::now())
                 },
+                next_check,
                 active: None,
                 seq: 0,
                 requests: 0,
-                idle_close_ms,
-                keep_alive_timeout_ms,
+                idle_close_ms: 0,
+                keep_alive_timeout_ms: 0.0,
+                max_requests: 0.0,
+                at_limit: false,
+                callback_threw: None,
+                receipt_start: Instant::now(),
                 paused: false,
                 read_eof: false,
                 eof_deferred: false,
@@ -417,7 +490,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 write_shut: false,
                 destroyed: false,
                 secure,
-                handshaking: secure,
+                handshaking: secure && announce,
                 websocket: false,
             },
             std::mem::size_of::<Conn>() + 8 * 1024,
@@ -445,7 +518,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         );
     }
     if announce {
-        crate::server::server::emit_connection(server.address(), socket.value());
+        crate::server::server::emit_to_listeners(server.address(), "connection", &[socket.value()]);
     }
     if socket.is_current() {
         refresh_deadline(&socket);
@@ -494,6 +567,10 @@ fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
         c.clock.receiving(Instant::now);
     }
     c.input.extend_from_slice(bytes);
+    if let Some((code, reason)) = c.callback_threw.filter(|_| !bytes.is_empty()) {
+        let error = turnloop_http::Error::new(code, reason);
+        return Some(turn_of(c, Step::Failed(error)));
+    }
     Some(decode_turn(c))
 }
 
@@ -528,9 +605,13 @@ enum Step {
     /// A head with `Expect: 100-continue` was decoded: answer
     /// `100 Continue` now, then keep decoding (the body follows it).
     Continue,
+    /// A streamed body reached its end: the request deadline stops.
+    BodyEnded,
     Upgrade(Building),
     /// A WebSocket upgrade an attached `WebSocketServer` will answer.
     WebSocket(Building),
+    /// The body is larger than `Bun.serve`'s `maxRequestBodySize`.
+    TooLarge,
     Failed(turnloop_http::Error),
 }
 
@@ -544,10 +625,13 @@ struct Turn {
     server: ServerOwner,
     /// The request being answered, 0 for none.
     seq: u64,
+    /// A streamed body's feed holds bytes or its end for the pump, and
+    /// whether it is full while the socket still reads. `None` without one.
+    feed: Option<(bool, bool)>,
 }
 
 fn turn_of(c: &Conn, step: Step) -> Turn {
-    let (clock, remaining) = conn_deadline(c);
+    let (clock, remaining) = next_wake(c);
     Turn {
         step,
         clock,
@@ -555,6 +639,12 @@ fn turn_of(c: &Conn, step: Step) -> Turn {
         gone: c.closing || c.destroyed,
         server: c.server,
         seq: c.active.as_ref().map_or(0, |a| a.seq),
+        feed: c.feed.as_ref().map(|feed| {
+            (
+                !feed.bytes.is_empty() || feed.ended,
+                !feed.read_stopped && feed.bytes.len() >= FEED_HIGH_WATER,
+            )
+        }),
     }
 }
 
@@ -565,7 +655,10 @@ fn decode_turn(c: &mut Conn) -> Turn {
 
 fn decode_step(c: &mut Conn) -> Step {
     loop {
-        if c.destroyed || c.paused || c.handshaking {
+        // A streamed request's body keeps decoding while it is answered; the
+        // next message waits, as any pipelined request does.
+        let body_open = c.feed.as_ref().is_some_and(|feed| !feed.ended);
+        if c.destroyed || (c.paused && !body_open) || c.handshaking {
             return Step::Idle;
         }
         if !c.input.is_empty() && c.active.is_none() {
@@ -584,17 +677,24 @@ fn decode_step(c: &mut Conn) -> Step {
                     &c.input[..consumed],
                 );
                 let mut building = building_from(head);
+                building.body_limit = body_limit(c.server);
+                let length = last_header(&building.raw_headers, "content-length")
+                    .and_then(|v| v.trim().parse::<u64>().ok());
+                if building
+                    .body_limit
+                    .zip(length)
+                    .is_some_and(|(limit, length)| length > limit as u64)
+                {
+                    return Step::TooLarge;
+                }
                 // A client that sent `Expect: 100-continue` withholds the
-                // body until it sees `100 Continue`, and this decoder only
-                // dispatches a request at its END — so waiting for the
-                // dispatch to send it deadlocked every such request
-                // (#5080's test_http_100_continue_5080, a turnloop
-                // regression: hyper sent it when the body was first
-                // polled). Send it as soon as the head arrives, as hyper
-                // did; a `'checkContinue'` listener still receives the
-                // request, and its `writeContinue()` then has nothing left
-                // to send.
-                if building.expects_continue && building.version != 0 {
+                // body until it sees `100 Continue`. A registry server sends
+                // it with the head; a server object decides at dispatch,
+                // which does not wait for the body.
+                if building.expects_continue
+                    && building.version != 0
+                    && matches!(c.server, ServerOwner::Legacy(_))
+                {
                     building.continue_sent = true;
                     outcome = Step::Continue;
                 } else {
@@ -603,10 +703,19 @@ fn decode_step(c: &mut Conn) -> Step {
                 c.building = Some(building);
             }
             Some(http1::Event::Body(chunk)) => {
-                if let Some(b) = c.building.as_mut() {
-                    b.body.extend_from_slice(chunk);
-                }
                 outcome = Step::Again;
+                if let Some(feed) = c.feed.as_mut() {
+                    feed.bytes.extend_from_slice(chunk);
+                } else if let Some(b) = c.building.as_mut() {
+                    b.body.extend_from_slice(chunk);
+                    if let Some(limit) = b.body_limit {
+                        if b.body.len() > limit {
+                            return Step::TooLarge;
+                        }
+                        // An upload that still moves does not time out.
+                        c.clock = Clock::Receiving(Instant::now());
+                    }
+                }
             }
             Some(http1::Event::Trailers(_)) => outcome = Step::Again,
             // `Upgrade` joins `End` here rather than getting its own arm.
@@ -627,32 +736,18 @@ fn decode_step(c: &mut Conn) -> Step {
             // `upgrade_request` but never `Building::upgrade` — would have
             // stopped being dispatched as a request at all. None of that is
             // a compile error, because the arm already existed.
+            Some(http1::Event::End | http1::Event::Upgrade) if c.feed.is_some() => {
+                end_receipt(c);
+                if let Some(feed) = c.feed.as_mut() {
+                    feed.ended = true;
+                }
+                outcome = Step::BodyEnded;
+            }
             Some(http1::Event::End | http1::Event::Upgrade) => {
-                c.clock = Clock::Off;
-                outcome = match c.building.take() {
-                    // A WebSocket upgrade with a `WebSocketServer` attached
-                    // to this server is answered here, before the generic
-                    // `'upgrade'` route — that is `ws`'s own precedence,
-                    // and it is the case P5 had to decline.
-                    Some(building)
-                        if building.websocket
-                            && perry_ext_ws::has_attached_server(c.server.address()) =>
-                    {
-                        c.paused = true;
-                        Step::WebSocket(building)
-                    }
-                    // Node dispatches an upgrade request to `'upgrade'`
-                    // instead of `'request'` — but only when a listener
-                    // exists; with none it is served as an ordinary
-                    // request, which is #4973's rule.
-                    Some(building)
-                        if building.upgrade && has_listener(c.server.address(), "upgrade") =>
-                    {
-                        c.paused = true;
-                        Step::Upgrade(building)
-                    }
-                    Some(building) => {
-                        c.requests += 1;
+                end_receipt(c);
+                outcome = match c.building.take().map(|building| take_upgrade(c, building)) {
+                    Some(Ok(upgrade)) => upgrade,
+                    Some(Err(building)) => {
                         c.seq += 1;
                         c.paused = true;
                         let (request, message, send_continue) = finish_request(c, building);
@@ -665,6 +760,18 @@ fn decode_step(c: &mut Conn) -> Step {
             None => {
                 if consumed > 0 {
                     outcome = Step::Again;
+                } else if c.building.as_ref().is_some_and(streams) {
+                    // The input holds no more of the body: node's parser has
+                    // already called the handler by now.
+                    outcome = dispatch_streamed(c);
+                } else if let Some(building) = c.building.take_if(|b| withholds_body(b)) {
+                    match take_upgrade(c, building) {
+                        Ok(upgrade) => outcome = upgrade,
+                        Err(building) => {
+                            c.building = Some(building);
+                            outcome = dispatch_streamed(c);
+                        }
+                    }
                 }
             }
         }
@@ -674,6 +781,78 @@ fn decode_step(c: &mut Conn) -> Step {
         }
         return outcome;
     }
+}
+
+/// Whether `building` is handed to its handler before its body is complete.
+/// `Bun.serve` builds a finished `Request`, so it waits for the end too.
+/// An upgrade or CONNECT waits for its end: what follows it is not a body,
+/// and its routing is decided there.
+fn streams(building: &Building) -> bool {
+    !building.upgrade
+        && !building.websocket
+        && building.method != "CONNECT"
+        && building.body_limit.is_none()
+}
+
+/// `Bun.serve`'s `maxRequestBodySize`; `None` for a `node:http` server.
+fn body_limit(server: ServerOwner) -> Option<usize> {
+    match server {
+        ServerOwner::Http(_) => None,
+        ServerOwner::Legacy(id) => with_base_server(id, |s| s.bun_body_limit).flatten(),
+    }
+}
+
+/// Whether the client of an upgrade request waits for the `100 Continue` that
+/// only its dispatch sends, so its end would never arrive.
+fn withholds_body(building: &Building) -> bool {
+    building.upgrade
+        && building.expects_continue
+        && building.version != 0
+        && !building.continue_sent
+        && building.body.is_empty()
+}
+
+/// Route an upgrade request away from `'request'`, or give it back.
+fn take_upgrade(c: &mut Conn, building: Building) -> Result<Step, Building> {
+    // `ws`'s own precedence: an attached `WebSocketServer` answers before the
+    // `'upgrade'` listeners.
+    let step = if building.websocket && perry_ext_ws::has_attached_server(c.server.address()) {
+        Step::WebSocket(building)
+    } else if building.upgrade && has_listener(c.server.address(), "upgrade") {
+        Step::Upgrade(building)
+    } else {
+        // Node serves an upgrade without a listener as an ordinary request.
+        return Err(building);
+    };
+    c.paused = true;
+    Ok(step)
+}
+
+/// Stop the receipt deadline, keeping where it started ([`callback_threw`]).
+fn end_receipt(c: &mut Conn) {
+    if let Clock::Receiving(start) = c.clock {
+        c.receipt_start = start;
+    }
+    c.clock = Clock::Off;
+}
+
+/// Dispatch the request being built before its body is complete. The body
+/// decoded so far opens the connection's feed.
+fn dispatch_streamed(c: &mut Conn) -> Step {
+    let Some(mut building) = c.building.take() else {
+        return Step::Again;
+    };
+    c.seq += 1;
+    c.paused = true;
+    c.feed = Some(BodyFeed {
+        bytes: std::mem::take(&mut building.body),
+        ended: false,
+        read_stopped: false,
+        reuse: false,
+    });
+    let (request, mut message, send_continue) = finish_request(c, building);
+    message.body_open = true;
+    Step::Dispatch(request, message, send_continue)
 }
 
 fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
@@ -689,14 +868,28 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
         }
         let (server, seq) = (turn.server, turn.seq);
         match turn.step {
-            Step::Idle => return,
+            Step::Idle => {
+                if let Some((work, stop)) = turn.feed {
+                    note_body(id, server, work, stop);
+                }
+                return;
+            }
             Step::Again => continue,
+            Step::BodyEnded => {
+                // Parked, as between requests: `end_feed` re-arms it.
+                net::deadline_park(id.value());
+                continue;
+            }
             Step::Continue => {
                 write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 continue;
             }
             Step::Dispatch(mut request, message, send_continue) => {
-                net::deadline_park(id.value());
+                // A streamed request's deadline keeps running for its body.
+                let streamed = message.body_open;
+                if !streamed {
+                    net::deadline_park(id.value());
+                }
                 // The messages are born outside the connection borrow: a
                 // birth allocates. Nothing allocates between the last one
                 // and the queue, where the server's scanner reaches them.
@@ -732,13 +925,18 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                         request.route = response_route(id.value(), seq);
                         id.value()
                     }
-                    ServerOwner::Legacy(server) => alloc_http1_server_response_for_turnloop(
-                        id.value(),
-                        seq,
-                        req.get(),
-                        with_base_server(server, |s| s.max_requests_per_socket).unwrap_or(0.0),
-                    ),
+                    ServerOwner::Legacy(server) => {
+                        let limits = limits::registry_request_limits(server);
+                        begin_exchange(id, &limits);
+                        let max = limits.max_requests;
+                        alloc_http1_server_response_for_turnloop(id.value(), seq, req.get(), max)
+                    }
                 };
+                if streamed {
+                    // The socket's traced edge to the request its feed pushes to.
+                    let state = roots.root_nanbox(net::state(id.value()));
+                    net::own_set(state.get(), INCOMING_KEY, req.get());
+                }
                 request.server_handle = server.address();
                 request.request = req.get();
                 request.response = response;
@@ -748,7 +946,10 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 if send_continue {
                     write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 }
-                return;
+                if !streamed {
+                    return;
+                }
+                // A streamed request's body may already be in the input.
             }
             Step::Upgrade(building) => {
                 cancel_deadline(id);
@@ -758,6 +959,14 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
             Step::WebSocket(building) => {
                 cancel_deadline(id);
                 on_websocket(id, building);
+                return;
+            }
+            Step::TooLarge => {
+                write_raw(
+                    id,
+                    b"HTTP/1.1 413 Request Entity Too Large\r\nConnection: close\r\n\r\n",
+                );
+                finish_and_close(id);
                 return;
             }
             Step::Failed(error) => {
@@ -835,6 +1044,7 @@ fn building_from(head: http1::Head) -> Building {
         connection,
         upgrade,
         websocket: upgrade && websocket_upgrade,
+        body_limit: None,
     }
 }
 
@@ -847,6 +1057,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
         raw_headers: building.raw_headers,
         body: building.body,
         version: building.version,
+        body_open: false,
     };
 
     // `'checkContinue'` listeners of a server object are counted at dispatch:
@@ -883,6 +1094,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
         pending_head: Vec::new(),
         keep_alive: true,
         continue_sent: building.continue_sent,
+        awaits_continue: is_check_continue && !building.continue_sent,
     });
 
     (
@@ -893,7 +1105,6 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
             request: f64::from_bits(JsValue::UNDEFINED.bits()),
             response: f64::from_bits(JsValue::UNDEFINED.bits()),
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue,
@@ -923,25 +1134,37 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
             with_base_server(id, |server| !server.listening).unwrap_or(false)
         }
     };
-    let max_requests =
-        with_base_server(c.server.address(), |server| server.max_requests_per_socket)
-            .unwrap_or(0.0);
-    let over_quota = max_requests > 0.0 && c.requests as f64 >= max_requests;
-    let default_connection = if server_closing || over_quota {
+    // Only a `node:http` server object answers the requests past the limit.
+    let closes_at_limit = c.at_limit && matches!(c.server, ServerOwner::Legacy(_));
+    // The client may never send a body it was not told to continue.
+    let body_unasked = c.active.as_ref().is_some_and(|a| a.awaits_continue);
+    let default_connection = if server_closing || closes_at_limit || body_unasked {
         Some("close".to_string())
     } else {
         connection
     };
+    let is_connection = |(name, _): &(String, String)| name.eq_ignore_ascii_case("connection");
+    let explicit = shape.headers.iter().any(is_connection);
     shape.apply_default_connection_headers_for(
         version,
         default_connection.as_deref(),
         c.keep_alive_timeout_ms,
+        c.max_requests,
     );
     let keep_alive = shape
         .headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("connection"))
         .is_some_and(|(_, v)| v.eq_ignore_ascii_case("keep-alive"));
+    if keep_alive && c.at_limit && !explicit {
+        // node asks the client to close and leaves the connection open.
+        shape
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("keep-alive"));
+        if let Some((_, value)) = shape.headers.iter_mut().find(|h| is_connection(h)) {
+            *value = "close".to_string();
+        }
+    }
     if let Some(active) = c.active.as_mut() {
         active.keep_alive = keep_alive;
     }
@@ -1058,7 +1281,7 @@ pub(crate) fn send_response_notified(
 pub(crate) fn commit_sized_head(conn_id: f64, seq: u64, len: u64) -> Option<(RootedSocket, f64)> {
     with_projected_conn(conn_id, |c| {
         let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
-        if !listening || !owns(c, seq) {
+        if !listening || c.max_requests > 0.0 || !owns(c, seq) {
             return None;
         }
         let timeout = c.keep_alive_timeout_ms;
@@ -1112,9 +1335,13 @@ pub(crate) fn send_committed(
 /// reach the wire.
 pub(crate) fn send_interim(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) {
     let ours = with_conn(conn_id, |c| {
-        owns(c, seq)
-            && !(bytes.starts_with(b"HTTP/1.1 100 ")
-                && c.active.as_ref().is_some_and(|a| a.continue_sent))
+        let owned = owns(c, seq);
+        let Some(active) = c.active.as_mut().filter(|_| owned) else {
+            return false;
+        };
+        let is_continue = bytes.starts_with(b"HTTP/1.1 100 ");
+        active.awaits_continue &= !is_continue;
+        !(is_continue && active.continue_sent)
     })
     .unwrap_or(false);
     if ours {
@@ -1280,28 +1507,307 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
         }
         let keep_alive = c.active.as_ref().is_some_and(|a| a.keep_alive);
         c.active = None;
-        c.paused = false;
         // A close-delimited body ends *by* closing, so the connection cannot
         // be reused whatever the headers said.
-        let reuse = keep_alive
-            && framing != Framing::UntilClose
-            && !c.closing
-            && !c.read_eof
-            // `reset` refuses a decoder the request itself made unreusable (a
-            // `Connection: close` request, an unframed body). Trusting the
-            // response headers alone would leave the next request parsed
-            // against a decoder that never restarted.
-            && c.decoder.reset().is_ok();
+        let reusable = keep_alive && framing != Framing::UntilClose && !c.closing && !c.read_eof;
+        if let Some(feed) = c.feed.as_mut() {
+            // The request's body is still arriving, or not yet pushed. Node
+            // keeps the connection and dumps what nobody reads; the next
+            // request is decoded once this body has ended (`end_feed`).
+            feed.reuse = reusable;
+            return if reusable { None } else { Some(None) };
+        }
+        c.paused = false;
+        // `reset` refuses a decoder the request itself made unreusable (a
+        // `Connection: close` request, an unframed body). Trusting the
+        // response headers alone would leave the next request parsed
+        // against a decoder that never restarted.
+        // One a throw stopped is never read again.
+        let reuse = reusable && (c.callback_threw.is_some() || c.decoder.reset().is_ok());
         Some(reuse.then(|| {
+            c.idle_close_ms = 0;
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
         }))
     });
     match decision {
-        Some(Some(Some(turn))) => decode_after(conn_id, Some(turn)),
+        Some(Some(Some(turn))) => {
+            decode_after(conn_id, Some(turn));
+            arm_idle_close(conn_id);
+        }
         Some(Some(None)) => finish_and_close(conn_id),
         _ => {}
+    }
+}
+
+/// Give the request being answered its [`limits::RequestLimits`], and count it
+/// against `maxRequestsPerSocket`. Returns whether it is past that limit.
+pub(crate) fn begin_exchange(id: &RootedSocket, limits: &limits::RequestLimits) -> bool {
+    with_conn(id, |c| {
+        c.keep_alive_timeout_ms = limits.keep_alive_timeout;
+        c.max_requests = limits.max_requests;
+        // node counts only HTTP/1.1 requests, and only under a limit.
+        let counted =
+            limits.request_limit > 0.0 && c.active.as_ref().is_some_and(|a| a.version == 1);
+        c.requests += u64::from(counted);
+        c.at_limit = counted && limits.request_limit <= c.requests as f64;
+        let past = counted && limits.request_limit < c.requests as f64;
+        if let Some(active) = c.active.as_mut().filter(|_| past) {
+            active.awaits_continue = false;
+        }
+        past
+    })
+    .unwrap_or(false)
+}
+
+/// The code and reason of the error a throwing parser callback leaves.
+type ThrownCallback = (&'static str, &'static str);
+pub(crate) const HEAD_THREW: ThrownCallback = ("HPE_CB_HEADERS_COMPLETE", "User callback error");
+pub(crate) const BODY_THREW: ThrownCallback = ("HPE_JS_EXCEPTION", "JS Exception");
+
+/// JavaScript threw inside a parser callback: node's parser drops the input it
+/// was reading and refuses what follows it. The response is still the program's
+/// to send. The message never completes, so its receipt deadline runs on and
+/// closes the connection of a silent peer.
+pub(crate) fn callback_threw(id: &RootedSocket, error: ThrownCallback) {
+    let Some(feed) = with_conn(id, |c| {
+        c.callback_threw = Some(error);
+        end_receipt(c);
+        c.input.clear();
+        c.building = None;
+        c.feed.take()
+    }) else {
+        return;
+    };
+    refresh_deadline(id);
+    let Some(feed) = feed else { return };
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(net::state(id.value()));
+    net::own_set(
+        state.get(),
+        INCOMING_KEY,
+        f64::from_bits(JsValue::UNDEFINED.bits()),
+    );
+    if feed.read_stopped {
+        set_reading(id, true);
+    }
+    drop(feed);
+    if with_conn(id, |c| c.active.is_none() && !c.closing) == Some(true) {
+        await_next(id);
+    }
+}
+
+/// Retire request `seq` unanswered if a throw stopped its connection's parser
+/// after decoding it: node's parser never reached it.
+pub(crate) fn discard_after_throw(id: &RootedSocket, seq: u64) -> bool {
+    let discard = with_conn(id, |c| {
+        let discard = c.callback_threw.is_some() && owns(c, seq);
+        if discard {
+            c.active = None;
+        }
+        discard
+    })
+    .unwrap_or(false);
+    if discard {
+        await_next(id);
+    }
+    discard
+}
+
+fn await_next(id: &RootedSocket) {
+    with_conn(id, |c| {
+        c.paused = false;
+        c.clock = Clock::KeepAlive(Instant::now());
+    });
+    arm_idle_close(id);
+}
+
+/// Close a connection that became idle after the interval its server has now.
+/// The connection is already reusable, so a throwing accessor leaves it open
+/// without a limit, as in node.
+fn arm_idle_close(id: &RootedSocket) {
+    let server = with_conn(id, |c| {
+        (matches!(c.clock, Clock::KeepAlive(_)) && !c.closing).then(|| c.server.address())
+    });
+    let Some(Some(server)) = server else { return };
+    let idle = limits::idle_limit(server);
+    if idle > 0 {
+        with_conn(id, |c| c.idle_close_ms = idle);
+        refresh_deadline(id);
+    }
+}
+
+/// The key of the socket's edge to the request its [`BodyFeed`] pushes to.
+const INCOMING_KEY: &str = "httpIncoming";
+
+/// After a decode pass with a feed: hand decoded body bytes to the pump
+/// (`work`), and stop the socket's read while the feed is full (`stop`).
+fn note_body(id: &RootedSocket, server: ServerOwner, work: bool, stop: bool) {
+    if stop {
+        set_reading(id, false);
+    }
+    if work {
+        let address = server.address();
+        with_base_server_mut(address, |s| s.body_ready = true);
+        if crate::server::server::object::state(address).is_some() {
+            crate::server::server::exchanges::schedule(crate::server::server::object::value(
+                address,
+            ));
+        }
+    }
+}
+
+/// Stop or restart the socket's read on behalf of its feed. A refused stop
+/// leaves the read running; a refused restart destroys the connection, as
+/// node's `tryReadStart` does, because nothing else would restart it.
+fn set_reading(id: &RootedSocket, reading: bool) {
+    let due = with_conn(id, |c| match c.feed.as_ref() {
+        Some(feed) => feed.read_stopped == reading,
+        // A feed that ended restarts a read it had stopped.
+        None => reading,
+    })
+    .unwrap_or(false);
+    if !due {
+        return;
+    }
+    if unsafe { id.with_native_io(|io| io.set_reading(reading)) } == Some(true) {
+        with_conn(id, |c| {
+            if let Some(feed) = c.feed.as_mut() {
+                feed.set_read_stopped(!reading);
+            }
+        });
+    } else if reading {
+        destroy_connection(id);
+    }
+}
+
+/// Push every connection's decoded body bytes to its request (the pump, after
+/// its requests have been dispatched). Returns how many were pushed.
+pub(crate) fn flush_bodies(server_handle: i64) -> i32 {
+    let due =
+        with_base_server_mut(server_handle, |s| std::mem::take(&mut s.body_ready)).unwrap_or(false);
+    if !due {
+        return 0;
+    }
+    let mut count = 0;
+    with_connections(server_handle, |id| count += i32::from(flush_body(id)));
+    count
+}
+
+/// [`flush_body`], when the feed of `id` pushes to `req`.
+pub(crate) fn flush_body_of(id: &RootedSocket, req: f64) {
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(net::state(id.value()));
+    if net::own_get(state.get(), INCOMING_KEY).to_bits() == req.to_bits() {
+        flush_body(id);
+    }
+}
+
+/// Push the feed's bytes, and its end, to the request it belongs to: node's
+/// `parserOnBody`, with `readStop` while the request's buffer is full.
+/// Runs JS. Returns whether anything was pushed.
+fn flush_body(id: &RootedSocket) -> bool {
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(net::state(id.value()));
+    let req = scope.root_nanbox(net::own_get(state.get(), INCOMING_KEY));
+    let handle = crate::server::server::object_handle(req.get());
+    let Some((pending, stop, server)) = with_conn(id, |c| {
+        c.feed.as_ref().map(|f| {
+            (
+                !f.bytes.is_empty() || f.ended,
+                !f.read_stopped && f.bytes.len() >= FEED_HIGH_WATER,
+                c.server,
+            )
+        })
+    })
+    .flatten() else {
+        return false;
+    };
+    if !pending || !JsValue::from_bits(req.get().to_bits()).is_pointer() {
+        return false;
+    }
+    if !crate::server::request_payload::takes_body(handle) {
+        // Its handler has not run yet: keep the bytes for the next pump.
+        note_body(id, server, true, stop);
+        return false;
+    }
+    let Some((bytes, ended)) = with_conn(id, |c| {
+        c.feed
+            .as_mut()
+            .map(|f| (std::mem::take(&mut f.bytes), f.ended))
+    })
+    .flatten() else {
+        return false;
+    };
+    let wants = crate::server::request_payload::push_body(handle, &bytes, ended, Some(id));
+    if ended {
+        // The `'end'` listeners answer before a deferred EOF closes the
+        // connection, as they do after node's `kOnMessageComplete`.
+        unsafe { crate::server::types::js_promise_run_microtasks() };
+        end_feed(id, state.get());
+    } else {
+        set_reading(id, wants);
+    }
+    true
+}
+
+/// node's `_read` -> `readStart(socket)`: the request wants more body.
+pub(crate) fn resume_body(socket: f64) {
+    if !JsValue::from_bits(socket.to_bits()).is_pointer() {
+        return;
+    }
+    if READS_STOPPED.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return;
+    }
+    let id = RootedSocket::new(socket);
+    let stalled = with_conn(&id, |c| {
+        c.feed
+            .as_ref()
+            .is_some_and(|f| f.read_stopped && f.bytes.len() < FEED_HIGH_WATER)
+    })
+    .unwrap_or(false);
+    if stalled {
+        set_reading(&id, true);
+    }
+}
+
+/// The body has reached its request. Release the edge, and decode the next
+/// request if the response already finished and kept the connection.
+fn end_feed(id: &RootedSocket, state: f64) {
+    let Some(feed) = with_conn(id, |c| c.feed.take()).flatten() else {
+        return;
+    };
+    net::own_set(
+        state,
+        INCOMING_KEY,
+        f64::from_bits(JsValue::UNDEFINED.bits()),
+    );
+    if feed.read_stopped {
+        set_reading(id, true);
+    }
+    // Still answering: `complete_response` decides. Already closing: it did.
+    let waiting = with_conn(id, |c| c.active.is_none() && !c.closing).unwrap_or(false);
+    if !waiting || !feed.reuse {
+        return;
+    }
+    let decision = with_conn(id, |c| {
+        c.paused = false;
+        let reuse = !c.read_eof && c.decoder.reset().is_ok();
+        reuse.then(|| {
+            c.idle_close_ms = 0;
+            c.clock = Clock::KeepAlive(Instant::now());
+            // A pipelined request may already be buffered.
+            decode_turn(c)
+        })
+    });
+    match decision {
+        Some(Some(turn)) => {
+            decode_after(id, Some(turn));
+            arm_idle_close(id);
+        }
+        Some(None) => finish_and_close(id),
+        None => {}
     }
 }
 
@@ -1373,7 +1879,8 @@ fn write_raw_notified(
 /// A request the decoder refused.
 fn bad_request(conn_id: &RootedSocket, error: turnloop_http::Error) {
     let Some((in_body, input)) = with_conn(conn_id, |c| {
-        (c.building.is_some(), std::mem::take(&mut c.input))
+        let in_body = c.building.is_some() || c.feed.as_ref().is_some_and(|f| !f.ended);
+        (in_body, std::mem::take(&mut c.input))
     }) else {
         return;
     };
@@ -1404,13 +1911,20 @@ fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: b
         })
         .unwrap_or(false),
     };
+    // node's `socketOnError` answers only while no response head is out.
+    let head_sent =
+        with_conn(conn_id, |c| c.active.as_ref().is_some_and(|a| a.head_sent)).unwrap_or(false);
     if !listening || net::set_route(conn_id.value(), net::ROUTE).is_err() {
-        answer_and_close(conn_id, code);
+        if head_sent {
+            destroy_connection(conn_id);
+        } else {
+            answer_and_close(conn_id, code);
+        }
         return;
     }
     cancel_deadline(conn_id);
     drop_exchange(conn_id);
-    queue_client_error(conn_id, server.address(), code, kind, read_ended);
+    queue_client_error(conn_id, server.address(), code, kind, read_ended, head_sent);
 }
 
 fn queue_client_error(
@@ -1419,6 +1933,7 @@ fn queue_client_error(
     code: &str,
     kind: ClientErrorKind,
     read_ended: bool,
+    head_sent: bool,
 ) {
     use crate::server::server::{exchanges, object, object_handle};
     let scope = TransientRootScope::enter();
@@ -1440,6 +1955,7 @@ fn queue_client_error(
         code: code.to_string(),
         kind,
         read_ended,
+        head_sent,
     };
     with_base_server_mut(object_handle(owner.get()), move |server| {
         server.with_client_errors(|errors| errors.push_back(error));
@@ -1456,6 +1972,7 @@ fn drop_exchange(conn_id: &RootedSocket) {
     with_conn(conn_id, |c| {
         c.closing = true;
         c.building = None;
+        c.feed = None;
         c.active = None;
     });
 }
@@ -1498,7 +2015,7 @@ fn on_eof(id: &RootedSocket) {
     if already {
         return;
     }
-    if answering && defer_eof(id) {
+    if (answering || with_conn(id, |c| c.feed.is_some()) == Some(true)) && defer_eof(id) {
         return;
     }
     settle_eof(id, answering, partial);
@@ -1508,14 +2025,21 @@ fn on_eof(id: &RootedSocket) {
 /// arrive, before it reads the EOF behind them. Here a decoded request waits
 /// in its server's queue for the pump, and TLS hands over the last record and
 /// the peer's `close_notify` in one read, so the EOF can land first. It waits
-/// for the queue to drain: answering it now would abort a request whose
-/// handler has not run yet and shut the write side before the response.
+/// for the queue to drain, and for the request's decoded body to be pushed:
+/// answering it now would abort a request whose handler has not seen it all
+/// yet and shut the write side before the response.
 fn defer_eof(id: &RootedSocket) -> bool {
     let Some(server_handle) = with_conn(id, |c| c.server).map(ServerOwner::address) else {
         return false;
     };
+    let body_waits = with_conn(id, |c| {
+        c.feed
+            .as_ref()
+            .is_some_and(|feed| !feed.bytes.is_empty() || feed.ended)
+    })
+    .unwrap_or(false);
     let queued = crate::server::server::with_base_server_mut(server_handle, |s| {
-        let queued = !s.pending.is_empty();
+        let queued = !s.pending.is_empty() || body_waits;
         s.deferred_eofs |= queued;
         queued
     })
@@ -1553,14 +2077,17 @@ pub(crate) fn settle_deferred_eofs(server_handle: i64) {
 }
 
 fn settle_eof(id: &RootedSocket, answering: bool, partial: bool) {
-    if answering {
+    // A dispatched request whose body the EOF cut short is a parse error, as
+    // it is for one still being decoded.
+    let cut = with_conn(id, |c| c.feed.as_ref().is_some_and(|feed| !feed.ended)).unwrap_or(false);
+    if answering && !cut {
         // The peer stopped sending before its response was written. Node's
         // server is not `httpAllowHalfOpen`, so `socketOnEnd` raises
         // `'aborted'` on the request (`abortIncoming`) and ends the socket; the
         // unfinished response is closed with it.
         note_aborted(id);
     }
-    if partial && !answering {
+    if cut || (partial && !answering) {
         let kind = ClientErrorKind::Parse {
             reason: "Invalid EOF state",
             raw_packet: None,
@@ -1605,7 +2132,25 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
+    // The program may have changed the limits since this deadline was armed.
+    if let Some(Some(server)) = with_conn(id, |c| {
+        matches!(conn_deadline(c).0, Clock::Receiving(_)).then(|| c.server.address())
+    }) {
+        let interval = limits::refresh_receipt_limits(server);
+        with_conn(id, |c| c.next_check = Instant::now() + interval);
+    }
     match with_conn(id, |c| conn_deadline(c)) {
+        // node's `socketOnError`: no 408 once the request's response has
+        // started or finished; the connection is destroyed instead.
+        Some((Clock::Receiving(_), Some(left)))
+            if left.is_zero()
+                && with_conn(id, |c| {
+                    c.feed.is_some() && c.active.as_ref().is_none_or(|a| a.head_sent)
+                })
+                .unwrap_or(false) =>
+        {
+            destroy_connection(id)
+        }
         Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
             with_conn(id, |c| {
                 c.paused = true;
@@ -1644,7 +2189,7 @@ fn on_error(id: &RootedSocket, code: Option<&str>, syscall: Option<&str>, termin
         let kind = ClientErrorKind::Transport {
             syscall: syscall.unwrap_or("read").to_string(),
         };
-        queue_client_error(id, server_handle, code, kind, false);
+        queue_client_error(id, server_handle, code, kind, false, false);
     }
     destroy_connection(id);
 }
@@ -1667,29 +2212,60 @@ unsafe extern "C" fn secure_ready(
 }
 
 fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
-    if c.handshaking || c.closing || c.websocket || matches!(c.clock, Clock::Off) {
+    if c.handshaking || c.closing || c.websocket {
+        return (Clock::Off, None);
+    }
+    let own = clock_deadline(c, c.clock);
+    if c.callback_threw.is_none() {
+        return own;
+    }
+    // node runs both timers of such a connection: the first one closes it.
+    let receipt = clock_deadline(c, Clock::Receiving(c.receipt_start));
+    match (own.1, receipt.1) {
+        (Some(idle), Some(left)) if left <= idle => receipt,
+        (Some(_), _) => own,
+        (None, _) => receipt,
+    }
+}
+
+fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
+    if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
     }
     // The idle limit is the connection's own; only receipt asks the server.
-    let (request, headers) = match c.clock {
+    let (request, headers) = match clock {
         Clock::Receiving(_) => with_base_server(c.server.address(), |server| {
             (server.request_timeout, server.headers_timeout)
         })
         .unwrap_or((300_000.0, 60_000.0)),
         _ => (0.0, 0.0),
     };
-    let remaining = c.clock.remaining(
-        c.building.is_some(),
+    let remaining = clock.remaining(
+        c.building.is_some() || c.feed.is_some() || c.callback_threw.is_some(),
         request,
         headers,
         c.idle_close_ms,
         Instant::now(),
     );
-    (c.clock, remaining)
+    (clock, remaining)
+}
+
+/// [`conn_deadline`], or the next check of the receipt limits if it comes
+/// first. A check that is due is never zero, which means expired.
+fn next_wake(c: &Conn) -> (Clock, Option<Duration>) {
+    let (clock, remaining) = conn_deadline(c);
+    if !matches!(clock, Clock::Receiving(_)) {
+        return (clock, remaining);
+    }
+    let check = c
+        .next_check
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    (clock, Some(remaining.map_or(check, |left| left.min(check))))
 }
 
 fn refresh_deadline(id: &RootedSocket) {
-    if let Some((clock, remaining)) = with_conn(id, |c| conn_deadline(c)) {
+    if let Some((clock, remaining)) = with_conn(id, |c| next_wake(c)) {
         apply_deadline(id, clock, remaining);
     }
 }

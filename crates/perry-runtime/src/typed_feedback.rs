@@ -1334,9 +1334,17 @@ fn plain_array_index_set_guard(
         if flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
             return false;
         }
+        // Filling a hole adds a property as much as an index past `length`
+        // does: OrdinaryDefineOwnProperty refuses both on a non-extensible
+        // array (ECMA-262 10.1.6.3 step 2.a). The caller stores into a hole
+        // below `length` without asking again; `false` takes the exact store.
         let arr = raw_addr as *const ArrayHeader;
-        if index >= (*arr).length
-            && flags & (crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND) != 0
+        if flags & (crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND) != 0
+            && (index >= (*arr).length
+                || index >= (*arr).capacity
+                || std::ptr::read(
+                    crate::array::array_elements_ptr(arr).add(index as usize) as *const u64
+                ) == crate::value::TAG_HOLE)
         {
             return false;
         }
@@ -1464,6 +1472,14 @@ fn packed_f64_array_loop_range_guard(
         // touches. The clone reads only `[min_idx, max_idx_exclusive)`, so a
         // window-scoped proof is the whole requirement; it records nothing, so
         // the array-wide claim above stays the authority for everyone else.
+        // The window proof does not test GC_ARRAY_ELEMENT_SHAPE (0x0800) and
+        // rests on two facts: (1) the window never reaches past `length`
+        // (checked above), and (2) the loop never raises `length`. A window
+        // holds only numbers or holes, and a slot covered by an element-shape
+        // proof holds an object, so the window cannot overlap the proven
+        // prefix [0, min(length, verified_len)). If either fact changes
+        // (a window past `length`, or a loop that appends), this guard must
+        // test 0x0800 and refuse.
         crate::array::array_window_is_numeric_raw_f64_allow_holes(arr, min_idx, max_idx_exclusive)
     }
 }
@@ -2682,6 +2698,13 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
                 index,
                 value,
             );
+        } else if !crate::value::JSValue::from_bits(index.to_bits()).is_number()
+            && crate::typedarray_props::is_typed_array_owner(raw_addr)
+        {
+            // A non-number can name an inherited setter, including
+            // "undefined" from an out-of-bounds element read.
+            let view = crate::value::js_nanbox_pointer(raw_addr as i64);
+            crate::proxy::js_put_value_set(view, index, value, view, strict);
         }
         return receiver;
     }

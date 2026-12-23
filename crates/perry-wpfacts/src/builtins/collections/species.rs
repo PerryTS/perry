@@ -1,6 +1,6 @@
 //! SpeciesConstructor and the results a builtin constructs with it.
 
-use super::calls::{cb_call_in, to_prim};
+use super::calls::{cb_run_in, to_prim};
 use super::iteration::WK_PREFIX;
 use crate::builtins::*;
 
@@ -63,6 +63,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
     let mc = m.solver_call(
         call,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -73,7 +74,6 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -124,6 +124,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
     let mc = m.solver_call(
         call,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -134,7 +135,6 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
             site: c.site,
             region: m.thrown,
             fwd_of: None,
-            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -167,8 +167,24 @@ pub(in crate::builtins) fn capability_executor(
     m.add_prim(ret, prim::UNDEF);
     m.executors.insert((settled, rejected), tok);
     let thrown = m.thrown;
-    let _ = cb_call_in(m, by, res, ThisArg::Undef, vec![settled], thrown);
-    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![rejected], thrown);
+    cb_run_in(
+        m,
+        by,
+        res,
+        ThisArg::Undef,
+        vec![settled],
+        ArgList::Complete,
+        thrown,
+    );
+    cb_run_in(
+        m,
+        by,
+        rej,
+        ThisArg::Undef,
+        vec![rejected],
+        ArgList::Complete,
+        thrown,
+    );
     tok
 }
 
@@ -249,6 +265,7 @@ pub(super) fn then_finally(
     let mc = m.solver_call(
         call,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -259,7 +276,6 @@ pub(super) fn then_finally(
             site: c.site,
             region: m.thrown,
             fwd_of: None,
-            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -272,8 +288,6 @@ pub(super) fn then_finally(
     let thunk = m.node_l("finally-thunk");
     m.add_tok(thunk, vt);
     m.add_tok(thunk, th);
-    let undef = m.node_l("undef");
-    m.add_prim(undef, prim::UNDEF);
     let then = m.atom("then");
     let site = m.calls.len() as CallId;
     let _ = m.chain_call(
@@ -281,17 +295,17 @@ pub(super) fn then_finally(
         0,
         cres,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Node(cres),
-            args: vec![thunk, undef],
+            args: vec![thunk],
             spread: vec![],
             ret: fin,
             site,
             region: m.thrown,
             fwd_of: None,
-            top_recv: false,
         },
         move |m, tg, call| {
             m.cons(
@@ -353,6 +367,13 @@ pub(crate) fn construct_into(
 /// `new C(length)`), a call of its own, its result one of `call`'s.
 fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Option<Vec<NodeId>>) {
     let c = m.calls[call as usize].clone();
+    // Only the intrinsic length form is specified here. An interpreted
+    // declaration need not describe every argument.
+    let arg_list = if args.is_none() {
+        ArgList::Complete
+    } else {
+        ArgList::Unstated
+    };
     let args = args.unwrap_or_else(|| {
         let num = m.node_l("species-length");
         m.add_prim(num, prim::NUM);
@@ -362,6 +383,7 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
     let mc = m.solver_call(
         call,
         CallSite {
+            arg_list,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -372,7 +394,6 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
     );
     construct_into(m, sc, Some(mc), out, made, c.ret);

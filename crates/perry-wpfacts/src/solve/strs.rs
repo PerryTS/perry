@@ -833,6 +833,21 @@ impl Model {
         v
     }
 
+    /// Rule PX-KEY-NUM: the Strings ToPropertyKey of a Number gives
+    /// (ECMA-262 7.1.19, 6.1.6.1.20 Number::toString), as one set: the
+    /// entries `number_key_atoms`. A computed key holding it reads by the
+    /// entries' shapes (`key_entry_shapes`): the elements and numeric
+    /// names, no member name of an intrinsic prototype; an equality with a
+    /// constant no entry spells is false (`strs_can_spell`). Born at run
+    /// time (`run_born`).
+    pub(crate) fn number_key_strs(&mut self) -> StrSet {
+        let mut v = self.number_key_atoms();
+        v.sort_unstable();
+        v.dedup();
+        let set = self.str_set(&v);
+        self.run_born(set)
+    }
+
     /// Rule EK-ENTRY: the String entries that spell exactly the keys the
     /// computed-key shape `s` admits (`model/key_shape.rs`): an exact name
     /// itself, glob `p*` its prefix entry, `*s` its suffix entry, `*c*` its
@@ -1388,13 +1403,13 @@ impl Model {
     /// `null` and the booleans, `named_texts`), each pair of texts of
     /// which one is a String gives their concatenation (a pair of no
     /// String adds Numbers, 13.15.3 step 2). Exact: rule M5 for sets.
-    /// Finite by rule M5b's bound (`named_texts` bounded): a set a rule
-    /// made folds as one constant, or when each of its texts is a program
-    /// literal's or one of the four names (a finite set), so each `+` adds
-    /// at most the products of finitely many texts;
-    /// past `PLUS_PREFIXES_K` products the pair is rule M3's (`None`).
-    fn plus_named(&mut self, l: NodeId, r: NodeId) -> Option<StrSet> {
-        let (lt, rt) = (self.named_texts(l, true)?, self.named_texts(r, true)?);
+    /// R-CONCAT: a direct child sum's constant texts may compose again.
+    /// Such edges descend one expression tree. Every other operand keeps
+    /// M5b's bound, including any path back through a binding or field.
+    /// Each step checks the product independently, before deduplication.
+    fn plus_named(&mut self, l: NodeId, r: NodeId, nested: [bool; 2]) -> Option<StrSet> {
+        let lt = self.named_texts(l, !nested[0])?;
+        let rt = self.named_texts(r, !nested[1])?;
         if lt.len().saturating_mul(rt.len()) > PLUS_PREFIXES_K {
             return None;
         }
@@ -1409,6 +1424,84 @@ impl Model {
         self.text_set(texts)
     }
 
+    /// Rule R-KEY-CONCAT, ECMA-262 13.15.3 step 1.c (a String operand makes
+    /// `+` the concatenation of both ToStrings), 7.1.17 (ToString of a
+    /// String is itself) and 7.1.19 (ToPropertyKey of a String is itself):
+    /// for a sum whose value is a computed member key (`key`, marked at
+    /// generation: `Gen::key_expr`), `c + x` and `x + c` with `c` one String
+    /// program literal and every value of `x` a String constant (literal
+    /// or rule-made; no entry, no other type) is exactly `{c + t | t in x}`.
+    /// No M5b bound: a key's value meets ToPropertyKey only, so it never
+    /// feeds a sum again except through key enumeration, where R-CONCAT's
+    /// product limit (`PLUS_PREFIXES_K`, checked here too) ends the solve.
+    /// Any other sum, or operand, takes `plus_strs` (today's path).
+    pub(crate) fn plus_strs_at(
+        &mut self,
+        l: NodeId,
+        r: NodeId,
+        nested: [bool; 2],
+        key: bool,
+    ) -> (StrSet, bool) {
+        if key && !self.finite_fallback {
+            if let Some(s) = self.plus_key_concat(l, r) {
+                if self.key_concat_sabotage && s != STRS_NONE {
+                    let wrong = self.atom("wrong-key");
+                    return (self.str_set(&[wrong]), false);
+                }
+                return (s, false);
+            }
+        }
+        self.plus_strs(l, r, nested)
+    }
+
+    /// `plus_strs_at`'s exact set, `None` when the sum is not `c + x` /
+    /// `x + c` of that form.
+    fn plus_key_concat(&mut self, l: NodeId, r: NodeId) -> Option<StrSet> {
+        let string_only = |m: &Self, n: NodeId| {
+            let x = &m.nodes[n as usize];
+            x.prim == prim::STR && x.pts.is_empty() && x.strs >= STRS_SET0
+        };
+        let literal = |m: &Self, n: NodeId| -> Option<Atom> {
+            if !string_only(m, n) {
+                return None;
+            }
+            match *m.str_atoms(m.nodes[n as usize].strs) {
+                [a] if !m.atom_is_mark(a)
+                    && m.atom_span(a).is_none()
+                    && m.str_literals.contains_key(&a) =>
+                {
+                    Some(a)
+                }
+                _ => None,
+            }
+        };
+        let (c, x, c_left) = match (literal(self, l), literal(self, r)) {
+            (Some(c), _) => (c, r, true),
+            (None, Some(c)) => (c, l, false),
+            (None, None) => return None,
+        };
+        if !string_only(self, x) {
+            return None;
+        }
+        // Every value of `x` a String constant: its texts, no M5b bound.
+        let xt = self.named_texts(x, false)?;
+        if xt.len() > PLUS_PREFIXES_K {
+            return None;
+        }
+        let c = self.atoms[c as usize].clone();
+        let texts: Vec<String> = xt
+            .iter()
+            .map(|(t, _)| {
+                if c_left {
+                    format!("{c}{t}")
+                } else {
+                    format!("{t}{c}")
+                }
+            })
+            .collect();
+        self.text_set(texts)
+    }
+
     /// Rule M3, ECMA-262 13.15.3: the strings `l + r` may be. A String left
     /// operand `c` (a constant) gives strings that start with `c` followed
     /// by ToString of `r`: `c + d` for each constant or known prefix `d` of
@@ -1419,7 +1512,7 @@ impl Model {
     ///
     /// `.1`: the result used a text that holds only while no unknown code
     /// exists (rule M8's builtin-function form, `excl_parts`).
-    pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
+    pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId, nested: [bool; 2]) -> (StrSet, bool) {
         if self.finite_fallback {
             let empty = [l, r].into_iter().any(|n| {
                 let v = &self.nodes[n as usize];
@@ -1427,7 +1520,14 @@ impl Model {
             });
             return (if empty { STRS_NONE } else { STRS_ALL }, false);
         }
-        if let Some(s) = self.plus_const(l, r).or_else(|| self.plus_named(l, r)) {
+        if let Some(s) = self
+            .plus_const(l, r)
+            .or_else(|| self.plus_named(l, r, nested))
+        {
+            if self.concat_sabotage && nested.contains(&true) && s != STRS_NONE {
+                let wrong = self.atom("wrong-concat");
+                return (self.str_set(&[wrong]), false);
+            }
             return (s, false);
         }
         if let Some(s) = self
@@ -2397,6 +2497,45 @@ impl Model {
         self.add_s(dst, &[], prim::STR, set);
     }
 
+    /// Rule R-PFX-COMMON-HEAD, ECMA-262 13.15.3 step 1.d (the result of `+`
+    /// with a String operand is the string-concatenation of both ToStrings,
+    /// so it starts with the left one) and 6.1.4 (a String is its code unit
+    /// sequence): the byte length of the longest text every entry of a left
+    /// operand starts with. A prefix or PREFIX-AND-FREE entry starts with
+    /// its `p`, a constant with its whole text; an entry of no known start
+    /// (an infix) makes the head empty. The left entries of the sum decide
+    /// it, nothing else: a set that only grows cuts it shorter, never
+    /// longer, so loops end. A key that starts with the head is never a key
+    /// that starts otherwise (7.1.19 ToPropertyKey, 7.2.9 SameValue).
+    fn common_head(&self, left: &[Atom]) -> usize {
+        if self.pfx_head_sabotage {
+            return 0;
+        }
+        let start = |a: Atom| match self.atom_prefix(a) {
+            Some(p) => p,
+            None if self.atom_is_mark(a) => "",
+            None => self.atoms[a as usize].as_str(),
+        };
+        let Some((&first, rest)) = left.split_first() else {
+            return 0;
+        };
+        let first = start(first);
+        let mut n = first.len();
+        for &a in rest {
+            if n == 0 {
+                break;
+            }
+            // Whole characters only: the head is a text of its own.
+            n = first[..n]
+                .char_indices()
+                .zip(start(a).chars())
+                .take_while(|((_, x), y)| x == y)
+                .last()
+                .map_or(0, |((i, x), _)| i + x.len_utf8());
+        }
+        n
+    }
+
     fn plus_strs_m3(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
         let (ln, rn) = (&self.nodes[l as usize], &self.nodes[r as usize]);
         let (lp, lt, ls) = (ln.prim, !ln.pts.is_empty(), ln.strs);
@@ -2465,13 +2604,17 @@ impl Model {
         es.sort_unstable();
         es.dedup();
         let alone = es.len() == 1;
+        // Rule R-PFX-COMMON-HEAD: the head of `left`, read at the first
+        // entry that needs it.
+        let mut head: Option<usize> = None;
         let mut out: Vec<Atom> = Vec::new();
         for a in left.iter().copied() {
             // Rule PREFIX-AND-FREE: `p X s + r` starts with `p`, followed by
             // `X s` and ToString(r): with each part of r known, `p X (s t)`
             // (an empty `s` or one (E, s)), `p (X s) t` or `p (X s Y) s2`
             // per part as in rule M8 (past `PLUS_PREFIXES_K` products see
-            // below); with r unknown the prefix `p`.
+            // below and rule R-PFX-COMMON-HEAD); with r unknown the prefix
+            // `p`.
             if let Some((p, e, s)) = self
                 .atom_pfx_excl(a)
                 .map(|(p, e, s)| (self.txt_in(a, p), e, self.txt_in(a, s)))
@@ -2483,9 +2626,23 @@ impl Model {
                 };
                 gated |= rgated;
                 // Past `PLUS_PREFIXES_K` products: with no suffix one
-                // `p (X R)`, R free of `e_r`; with a suffix the prefix is
-                // dropped, the exclusion entries of rule M8 alone.
+                // `p (X R)`, R free of `e_r`; with a suffix rule
+                // R-PFX-COMMON-HEAD: `p` is cut to the head `h` every left
+                // entry starts with (`common_head`), and the entry is
+                // `h X' s2` per (E, s2) of rule M8, X' free of what E
+                // excludes and the rest of `p` lacks (`p x s` is
+                // `h (p' x) s`). The same entry count as M8's alone, which
+                // it is when the left entries share no head.
                 let keep = left.len().saturating_mul(ps.len()) <= PLUS_PREFIXES_K;
+                let h = match (keep, head) {
+                    (true, _) => 0,
+                    (false, Some(h)) => h,
+                    (false, None) => {
+                        let h = self.common_head(&left);
+                        head = Some(h);
+                        h
+                    }
+                };
                 if !keep && self.txt(s).is_empty() {
                     let k = pfx_excl_key(self.txt(p), e & e_r, "");
                     out.push(self.atom(&k));
@@ -2504,6 +2661,8 @@ impl Model {
                     };
                     let k = if keep {
                         Some(pfx_excl_key(ptext, e2, s2))
+                    } else if h != 0 {
+                        Some(pfx_excl_key(&ptext[..h], e2 & !ascii_mask(&ptext[h..]), s2))
                     } else {
                         excl_key(e2 & !ascii_mask(ptext), s2)
                     };

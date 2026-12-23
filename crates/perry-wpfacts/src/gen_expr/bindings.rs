@@ -29,9 +29,17 @@ impl<'a> Gen<'a> {
         let mi = fx.module;
         match e {
             // `__step_value` in its step's error arm: the throw completion.
-            Expr::LocalGet(id) if self.step.arms.last() == Some(&(mi, *id)) => {
+            Expr::LocalGet(id) if self.step.arms.last() == Some(&(mi, *id, true)) => {
                 let err = self.step.by_value[&(mi, *id)];
                 self.region_read(fx, err)
+            }
+            // In the other arm: the value of a normal completion.
+            Expr::LocalGet(id)
+                if self.step.arms.last() == Some(&(mi, *id, false))
+                    && self.step.value.contains_key(&(mi, *id)) =>
+            {
+                let val = self.step.value[&(mi, *id)];
+                self.region_read(fx, val)
             }
             Expr::LocalGet(id) => match self.for_binding {
                 Some((m, l, n)) if m == mi && l == *id => n,
@@ -73,7 +81,17 @@ impl<'a> Gen<'a> {
                 let vn = self.expr_zs(fx, v);
                 self.direct_arr = None;
                 let vn = self.live_gate(fx, vn);
-                for l in self.local_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
+                // R-TRIP-BOUND: `x += k` at a capped site stores at most the
+                // cap, and the assignment's value is the stored value.
+                let vn = match self.trip_cap(e) {
+                    Some((hi, _)) => self.clip_at_most(vn, hi),
+                    None => vn,
+                };
+                let mut defs = self.local_def(mi, crate::r#gen::webs::Site::expr(e), *id);
+                // A step's own write of its value parameter (the resume in
+                // place) is a normal resume value (`StepSplits`).
+                defs.extend(self.step.value.get(&(mi, *id)).copied());
+                for l in defs {
                     match fx.guard {
                         Some((t, test)) => self.m.cons(
                             t,
@@ -86,9 +104,10 @@ impl<'a> Gen<'a> {
                         None => self.m.edge(vn, l),
                     }
                 }
-                self.narrowed_write(mi, *id, vn);
+                let web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
+                self.narrowed_write_web(mi, *id, vn, web);
                 self.last_local_set = Some((mi, *id, vn, fx.guard));
-                self.last_local_set_web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
+                self.last_local_set_web = web;
                 vn
             }
             Expr::ScopedTemp { id, value, body } => {

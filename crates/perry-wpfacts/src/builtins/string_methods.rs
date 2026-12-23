@@ -5,6 +5,7 @@
 //! `replace` is given, and the result type. A method a program replaced
 //! (`intrinsic_miss`) still runs what was stored, beside the rule.
 
+use super::call_effects::site_births::{declared_array, site_part};
 use super::collections::cb_call;
 use super::*;
 
@@ -215,6 +216,7 @@ fn method_call(m: &mut Model, by: CallId, recv: NodeId, key: &str, args: Vec<Nod
         0,
         recv,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -225,7 +227,6 @@ fn method_call(m: &mut Model, by: CallId, recv: NodeId, key: &str, args: Vec<Nod
             site: call,
             region: m.calls[by as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
         move |m, tg, call| {
             m.cons(
@@ -271,10 +272,20 @@ fn replacer_arg(m: &mut Model, by: CallId, groups: Option<NodeId>) -> NodeId {
 
 /// `replaceValue`: called (undefined this) when callable, with its result
 /// ToString'd; otherwise ToString'd itself.
-fn replace_value(m: &mut Model, by: CallId, rv: NodeId, groups: Option<NodeId>) {
+fn replace_value(m: &mut Model, by: CallId, rv: NodeId, groups: Option<NodeId>, list: ArgList) {
     to_prim(m, rv, "replaceValue ToString");
-    let a = replacer_arg(m, by, groups);
-    let r = cb_call(m, by, rv, ThisArg::Undef, vec![a; 5]);
+
+    // String search passes (matched, position, string). For RegExp the
+    // five joined positions are not an upper bound on captures + groups.
+    let args = match list {
+        ArgList::Complete => {
+            let text = str_node(m);
+            let pos = m.prim_src(prim::NUM, "replace-position");
+            vec![text, pos, text]
+        }
+        _ => vec![replacer_arg(m, by, groups); 5],
+    };
+    let r = cb_call(m, by, rv, ThisArg::Undef, args, list);
     to_prim(m, r, "replace callback result ToString");
 }
 
@@ -529,7 +540,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 read_only(m, p, &format!("{WK}match"));
                 read_prim(m, p, "flags", "replaceAll flags ToString");
             }
-            replace_value(m, call, rv, None);
+            replace_value(m, call, rv, None, ArgList::Complete);
             let r = sym_call(m, call, p, "replace", vec![s, rv]);
             m.edge(r, c.ret);
             // Rule M6: a String result, one constant when the three
@@ -610,7 +621,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             if str_regexp_create_on() {
                 regexp_create(m, call, arg0, name, s, c.ret);
             } else {
-                generic_result(m, call);
+                ret_undescribed(m, call);
             }
             return true;
         }
@@ -757,6 +768,41 @@ fn rx_match_all_on() -> bool {
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_RXMATCHALL").as_deref() != Ok("0"))
 }
 
+/// `indices` of the `exec` record `rec` of regexp `t` (22.2.7.2 steps 34-35,
+/// 22.2.7.8 MakeMatchIndicesIndexPairArray): an Array with an element for
+/// each group from 0, a pair Array of the capture's start and end
+/// (22.2.7.7 GetMatchIndexPair) or `undefined` for a group that took no part,
+/// and `groups`: `undefined`, or, when the pattern names a group, an object
+/// without a prototype that holds the same pairs under the names.
+fn match_indices(m: &mut Model, t: Tok, rec: Tok, call: CallId) {
+    const RULE: &str = "MakeMatchIndicesIndexPairArray";
+    if m.match_indices_sabotage {
+        return;
+    }
+    let pair = declared_array(m, call, RULE, 0, 2);
+    let ends = m.field_any(pair);
+    m.add_prim(ends, prim::NUM);
+    let indices = site_part(m, call, "Array", true, (RULE, 1));
+    let elems = m.field_any(indices);
+    m.add_tok(elems, pair);
+    m.add_prim(elems, prim::UNDEF);
+    let ga = m.atom("groups");
+    let gf = m.field(indices, ga);
+    m.add_prim(gf, prim::UNDEF);
+    if m.regexp_may_name_groups(t) {
+        let g = site_part(m, call, "groups", false, (RULE, 2));
+        let named = m.field_any(g);
+        m.add_tok(named, pair);
+        m.add_prim(named, prim::UNDEF);
+        m.add_tok(gf, g);
+    }
+    let ia = m.atom("indices");
+    let f = m.field(rec, ia);
+    m.add_tok(f, indices);
+    // A regexp of unknown flags may leave it out.
+    m.add_prim(f, prim::UNDEF);
+}
+
 /// Rule RT (`regex_tail`): the record `rec` of `exec` on receiver `t`
 /// holds group k and the tail's groups in index slots (`index_slot`) the
 /// input's suffixes derive (`Cons::Captures`). A receiver of no analysable
@@ -831,6 +877,15 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             match_all(m, call, recv);
             return;
         }
+        // 22.2.6.16 RegExp.prototype.test: ToString(S) (above), then
+        // RegExpExec(R, string) (22.2.7.1: Get `exec` and call it, else
+        // RegExpBuiltinExec), and the match compared with null. It reads no
+        // `flags` and no key of the match, so no getter of either runs.
+        "test" => {
+            if let Some(s) = c.arg(0).copied() {
+                method_call(m, call, recv, "exec", vec![s]);
+            }
+        }
         _ => {
             let mut groups = None;
             if let Some(s) = c.arg(0).copied() {
@@ -843,7 +898,7 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             }
             if name == "@@__perry_wk_replace" {
                 if let Some(&rv) = c.arg(1) {
-                    replace_value(m, call, rv, groups);
+                    replace_value(m, call, rv, groups, ArgList::Unstated);
                     // Rule M9 (`Model::class_replace_strs`): every value the
                     // result depends on runs it again.
                     let k = Cons::ClassReplace {
@@ -901,6 +956,9 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
                 let f = m.field(rec, a);
                 m.add_tok(f, g);
             }
+            if m.regexp_may_have_indices(t) {
+                match_indices(m, t, rec, call);
+            }
             exec_captures(m, t, rec, c.arg(0).copied());
             ret_tok(m, call, rec);
             ret_prim(m, call, prim::NULL);
@@ -915,7 +973,7 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             ret_tok(m, call, a);
             ret_prim(m, call, prim::NULL);
         }
-        _ => generic_result(m, call),
+        _ => ret_undescribed(m, call),
     }
 }
 
@@ -1086,6 +1144,7 @@ fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> Node
         0,
         ctor,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1096,20 +1155,8 @@ fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> Node
             site: call,
             region: m.calls[by as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
         move |m, tg, call| m.cons(tg, Cons::New { call }),
     );
     ret
-}
-
-/// The result shape of a method of a primitive's chain the model does not
-/// describe one by one (DECISIONS 184: the unit boundary describes a
-/// `primbox` container beside the primitives): every primitive, or a
-/// container of them. The operands are what these rules make exact; the
-/// result types stay as `prim_method_generic` gave them.
-fn generic_result(m: &mut Model, call: CallId) {
-    ret_prim(m, call, prim::ALL);
-    let pb = site_tmpl(m, call, "primbox");
-    ret_tok(m, call, pb);
 }

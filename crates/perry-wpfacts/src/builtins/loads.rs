@@ -139,7 +139,7 @@ pub(super) fn family_load(
     family_member(m, Some(t), fam, what, a, dst);
     // Described or not, a key a store into ⊤ may have written onto the
     // chain reads what was stored, unless the read is final (DEC 250).
-    if !intrinsic_unwritten(m, fam, what, a, NativeMiss::Load(dst)) {
+    if !super::intrinsic_unwritten_for(m, Some(t), fam, what, a, NativeMiss::Load(dst)) {
         opaque_member(m, dst);
     }
 }
@@ -228,6 +228,7 @@ pub(super) fn family_member(
             m.add_tok(dst, bf);
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         // An error object's template does not keep its kind (`error_tok`,
         // the runtime's errors): its `constructor` is any Error-family one.
         Some(Mem::Ctor) => {
@@ -245,6 +246,43 @@ pub(super) fn family_member(
         None => {}
     }
 }
+
+/// %ThrowTypeError% (ECMA-262 10.2.4.1), the getter and setter of a strict
+/// function's `arguments.callee`: the realm's one function, by its
+/// declaration (it never returns).
+pub(crate) fn throw_type_error(m: &mut Model) -> Tok {
+    let e = members::realm_entry("%ThrowTypeError%").expect("the realm declares it");
+    m.tok(TokKind::BuiltinFn(Native::Member {
+        identity: e.name,
+        holder: None,
+    }))
+}
+
+/// The own `@@iterator` of the `arguments` object `t` (ECMA-262 10.4.4.6
+/// step 7, 10.4.4.7 step 20): a data property holding %Array.prototype
+/// .values%, the realm's function whatever the program wrote onto
+/// `Array.prototype`.
+pub(crate) fn arguments_iterator(m: &mut Model, t: Tok) {
+    if m.args_iterator_sabotage {
+        return;
+    }
+    let key = m.atom(super::collections::WK_ITERATOR);
+    let own = m.field(t, key);
+    let values = arguments_values(m);
+    m.add_tok(own, values);
+}
+
+/// %Array.prototype.values% (ECMA-262 23.1.3.35), the function value the
+/// realm declares.
+pub(crate) fn arguments_values(m: &mut Model) -> Tok {
+    m.tok(ARGUMENTS_VALUES)
+}
+
+/// The token of `arguments_values`.
+pub(crate) const ARGUMENTS_VALUES: TokKind = TokKind::BuiltinFn(Native::Member {
+    identity: "Array.prototype.values",
+    holder: None,
+});
 
 /// `dst` ⊇ the intrinsic prototype of family `fam` (`what`: its kind) as a
 /// value (`x.__proto__` of a receiver of the family), rule OPROTO: exactly
@@ -432,7 +470,7 @@ fn wrapper_member(m: &mut Model, t: Option<Tok>, protos: &[&str], name: &str, ds
                 .named(at.name, m)
                 .and_then(|h| m.declarations.property(h, name, m))
                 .and_then(|p| p.native),
-            None => None,
+            Some(members::RealmFind::Unstated) | None => None,
         };
         let f = match identity {
             Some(identity) => m.tok(TokKind::BuiltinFn(Native::Member {
@@ -560,6 +598,7 @@ fn realm_chain_load(
     };
     match members::realm_chain_find(start, name) {
         members::RealmFind::Absent => m.add_prim(dst, prim::UNDEF),
+        members::RealmFind::Unstated => return false,
         members::RealmFind::Own(p, holder) => {
             if let Some(k) = realm_prim(p) {
                 m.add_prim(dst, k);
@@ -585,6 +624,12 @@ fn realm_chain_load(
                     m.add_tok(dst, f);
                     return true;
                 }
+                // A reference to an intrinsic the realm declares
+                // (`%AsyncGeneratorFunctionPrototype%.prototype` is
+                // `%AsyncGeneratorPrototype%`, ECMA-262 27.4.3.2): its token.
+                if declared_data_value(m, p, None, dst) {
+                    return true;
+                }
                 // Provider object references use the provider's birth token.
                 return crate::host::effects::reference_value(m, r, dst);
             } else {
@@ -593,6 +638,25 @@ fn realm_chain_load(
         }
     }
     true
+}
+
+/// A realm data record is the same ordinary object on every read. Use
+/// the nullrecord model for its fields, writes and absent prototype, and
+/// the realm birth identity so writes through any alias reach every read.
+fn realm_null_record(m: &mut Model, name: &'static str, dst: NodeId) {
+    if let Some((_, tokens)) = m.host_births.iter().find(|(birth, _)| *birth == name) {
+        m.add_tok(dst, tokens[0]);
+        return;
+    }
+    let entry = members::realm_entry(name).expect("declared null-prototype record");
+    let t = anon_tmpl(m, "nullrecord");
+    m.host_births.push((name, vec![t]));
+    for p in entry.own {
+        let a = m.atom(p.key);
+        let field = m.field(t, a);
+        m.add_prim(field, realm_prim(p).expect("primitive record field"));
+    }
+    m.add_tok(dst, t);
 }
 
 /// The primitive kind of the realm's own data property `p`; `None` for
@@ -792,9 +856,10 @@ pub(super) fn buffer_member_absent(m: &Model, what: Option<&str>, name: &str) ->
         && !declared(m, m.declarations.family(Family::Object, m))
 }
 
-/// Is `name` a key neither `%TypedArray%.prototype` nor `Object.prototype`
-/// declares? Its [[Get]] on a typed array is `undefined` (the kind's own
-/// prototype holds only `constructor` and `BYTES_PER_ELEMENT`), so a call
+/// Is `name` a key no object of a typed array's chain declares
+/// (`Uint8Array.prototype`, which holds a superset of the other kinds' own
+/// keys: its base64/hex methods; `%TypedArray%.prototype`,
+/// `Object.prototype`)? Its [[Get]] on a typed array is `undefined`, so a call
 /// of it throws a TypeError before any argument is used (ECMA-262 13.3.6.2
 /// EvaluateCall, 7.3.14 Call). A well-known symbol key is never absent here.
 pub(super) fn typed_array_member_absent(m: &Model, name: &str) -> bool {
@@ -804,8 +869,28 @@ pub(super) fn typed_array_member_absent(m: &Model, name: &str) -> bool {
     let declared = |m: &Model, holder: Option<usize>| {
         holder.is_some_and(|h| m.declarations.property(h, name, m).is_some())
     };
-    !declared(m, m.declarations.named("%TypedArray%.prototype", m))
+    !declared(m, m.declarations.named("Uint8Array.prototype", m))
+        && !declared(m, m.declarations.named("%TypedArray%.prototype", m))
         && !declared(m, m.declarations.family(Family::Object, m))
+}
+
+/// Rule R-SEAL-NAME (TASEAL1): no object on typed array `t`'s chain
+/// declares `name`. `%TypedArray%.prototype` and `Object.prototype`
+/// (`typed_array_member_absent`), and each prototype `t`'s kind may have
+/// (`typed_array_protos`: the kind's own, its `constructor`; a Buffer's
+/// `Buffer.prototype` and `Uint8Array.prototype`). The kind's own
+/// `BYTES_PER_ELEMENT` (23.2.7.2) is a data property the realm table does not
+/// list.
+pub(crate) fn typed_array_chain_absent(m: &Model, t: Tok, name: &str) -> bool {
+    name != "BYTES_PER_ELEMENT"
+        && typed_array_member_absent(m, name)
+        && crate::ta_protos::typed_array_protos(m, t)
+            .into_iter()
+            .all(|p| {
+                m.declarations
+                    .named(&format!("{p}.prototype"), m)
+                    .is_none_or(|h| m.declarations.property(h, name, m).is_none())
+            })
 }
 
 /// The family (and site kind) of the intrinsic prototype builtin namespace
@@ -901,6 +986,16 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
 /// `module_cjs_extensions_value`, which the CommonJS support module's
 /// install replaces): what the program's require reaches there.
 pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
+    if let BuiltinNs::Module(display) = ns {
+        if m.declarations
+            .named(display, m)
+            .is_some_and(|i| m.declarations.shape(i).string_array)
+        {
+            let array = m.declared_string_array(display);
+            m.edge(array, dst);
+            return;
+        }
+    }
     match ns {
         BuiltinNs::Module("node:module._cache") => {
             let _ = require_parts(m);
@@ -975,6 +1070,12 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
 
 /// OrdinaryGetOwnProperty inspects only the holder. Its parent's family
 /// and the completeness of the inherited chain do not affect its own keys.
+/// A native prototype token is its realm declaration under the name the
+/// realm gives it: `<name>.prototype`, the declaration a summarized parent
+/// is merged with (`merged_realm_proto`), an intrinsic's own name
+/// (`%GeneratorPrototype%`), or, for the prototype object of a builtin
+/// family itself (`family_prototype_entry`: `Iterator.prototype`), the
+/// declaration every member read of that family resolves in.
 pub(crate) fn descriptor_prototype(
     m: &Model,
     t: Tok,
@@ -985,12 +1086,36 @@ pub(crate) fn descriptor_prototype(
     }
     let entry = match &m.toks[t as usize] {
         TokKind::ObjectProto => members::realm_entry("Object.prototype"),
-        TokKind::NativeProto(name, _) => members::realm_entry(&format!("{name}.prototype"))
+        TokKind::NativeProto(name, ns) => members::realm_entry(&format!("{name}.prototype"))
             .or_else(|| super::merged_realm_proto(name))
-            .or_else(|| members::realm_entry(name)),
+            .or_else(|| members::realm_entry(name))
+            .filter(|e| e.kind == RealmKind::Prototype)
+            .or_else(|| family_prototype_entry(m, name, *ns)),
         _ => None,
     };
     entry.filter(|e| e.kind == RealmKind::Prototype)
+}
+
+/// The realm declaration of the prototype object of builtin family `ns`
+/// itself, when `name` is that builtin's global (`proto_family`: no kind
+/// under the family, so the token is the family's one prototype) and the
+/// realm declares it under an intrinsic name: the declaration the family's
+/// member reads resolve in (`member_native::realm_holder`;
+/// `Iterator.prototype` is the intrinsic `%Iterator.prototype%`, which the
+/// realm declares as `%IteratorPrototype%`).
+fn family_prototype_entry(
+    m: &Model,
+    name: &str,
+    ns: Option<BuiltinNs>,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let (family, None, global) = proto_family(ns?)? else {
+        return None;
+    };
+    if global != name {
+        return None;
+    }
+    let shape = super::intrinsic::member_native::realm_holder(m, family, None)?;
+    members::realm_entry(m.declarations.shape(shape).name)
 }
 
 pub(super) fn descriptor_key_matches(
@@ -1021,12 +1146,16 @@ pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: No
     let Some(entry) = descriptor_prototype(m, t) else {
         return false;
     };
+    let holder = match m.toks[t as usize] {
+        TokKind::NativeProto(_, Some(ns)) => proto_family(ns).map(|(family, _, _)| family),
+        _ => None,
+    };
     let mut complete = true;
     for p in entry.own {
         if !descriptor_key_matches(m, key, p) || matches!(p.value, V::Accessor { .. }) {
             continue;
         }
-        complete &= declared_data_value(m, p, dst);
+        complete &= declared_data_value(m, p, holder, dst);
     }
     super::native_protocol::observe_descriptor_writes(m, t, key, dst, DescriptorPart::Value);
     complete
@@ -1035,9 +1164,21 @@ pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: No
 /// `dst` gets the value the realm declares for data property `p`: a
 /// primitive of its kind, a declared prototype or native function. `false`
 /// for a value the declaration does not represent.
+///
+/// Rule R-DESC-OBJ: the [[Value]] of an own data property is the value a
+/// [[Get]] of it on its holder gives (ECMA-262 10.1.5.1
+/// OrdinaryGetOwnProperty step 5, 10.1.8.1 OrdinaryGet step 3). So where
+/// a read of `p` on a prototype of family `holder` gives the realm's
+/// null-prototype record (`Mem::NullRecord`, `realm_null_record`:
+/// `Array.prototype[@@unscopables]`, 23.1.3.41, an ordinary object with a
+/// null [[Prototype]] and Boolean data properties), the descriptor read
+/// (20.1.2.8, 20.1.2.9) gives that same object: its keys and value kinds
+/// are the realm declaration's, and a store through either read is a
+/// store on the one token.
 fn declared_data_value(
     m: &mut Model,
     p: &perry_hir::realm_manifest::RealmOwn,
+    holder: Option<Family>,
     dst: NodeId,
 ) -> bool {
     use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
@@ -1057,10 +1198,52 @@ fn declared_data_value(
             identity: value.name,
             holder: None,
         })),
+        K::Namespace if !m.desc_obj_sabotage && read_gives_record(holder, p, value) => {
+            realm_null_record(m, value.name, dst);
+            return true;
+        }
         _ => return false,
     };
     m.add_tok(dst, token);
     true
+}
+
+/// Does a read of the realm's own property `p` on a prototype of family
+/// `holder` give the null-prototype record the realm declares as `value`
+/// (`members::member`, the model of that read), every own property of the
+/// declaration a primitive data property under a String key?
+fn read_gives_record(
+    holder: Option<Family>,
+    p: &perry_hir::realm_manifest::RealmOwn,
+    value: &perry_hir::realm_manifest::RealmEntry,
+) -> bool {
+    let Some(family) = holder else {
+        return false;
+    };
+    let name = match (p.symbol, p.key.strip_prefix("@@")) {
+        (true, Some(wk)) => format!("{WK_PREFIX}{wk}"),
+        (true, None) => return false,
+        (false, _) => p.key.to_string(),
+    };
+    members::member(family, &name) == Some(Mem::NullRecord(value.name))
+        && value.proto.is_none()
+        && value
+            .own
+            .iter()
+            .all(|q| !q.symbol && realm_prim(q).is_some())
+}
+
+/// The realm declaration of native prototype token `t` when the realm
+/// declares it under its exact intrinsic name (`%GeneratorPrototype%`) with
+/// every link of its chain (`members::realm_born`).
+pub(crate) fn exact_realm_proto(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    match &m.toks[t as usize] {
+        TokKind::NativeProto(n, None) if n.starts_with('%') => members::realm_born(n),
+        _ => None,
+    }
 }
 
 /// OrdinaryGet (ECMA-262 10.1.8.1) of computed key `key` on realm
@@ -1104,7 +1287,9 @@ fn realm_proto_computed(
                 }
                 None if !symbols.contains(&p.key) => {
                     symbols.push(p.key);
-                    if matches!(p.value, V::Accessor { .. }) || !declared_data_value(m, p, dst) {
+                    if matches!(p.value, V::Accessor { .. })
+                        || !declared_data_value(m, p, None, dst)
+                    {
                         opaque_member(m, dst);
                     }
                 }
@@ -1231,6 +1416,27 @@ fn bobj_declared_getter(
     super::locked_chain_read(m, t, a).then_some(e)
 }
 
+/// Rule R-ISET: the native function `ns_load` reads under static `name` of
+/// namespace `t` when that read is exactly one `BuiltinFn` value of the
+/// realm: no receiver getter (`namespace_getter_load`), no stdio layout
+/// union, a declared native (`namespace_native`) whose value token is that
+/// native itself (`canonical_native`). `None` for every other static (data,
+/// a constructor, an accessor), which stays exact.
+fn ns_static_native(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> Option<Native> {
+    if m.unit_mode
+        || ns == BuiltinNs::GlobalThis
+        || members::stdio_layouts(ns, name).is_some()
+        || namespace_receiver_getter(m, t, name)
+    {
+        return None;
+    }
+    let n = namespace_native(m, t, ns, name)?;
+    match canonical_native(TokKind::BuiltinFn(n), true) {
+        TokKind::BuiltinFn(Native::Member { .. }) => Some(n),
+        _ => None,
+    }
+}
+
 pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId) {
     m.census_native_read(t, a, NativeMiss::Load(dst));
     let name = m.atoms[a as usize].clone();
@@ -1318,6 +1524,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
             m.add_tok(dst, bf);
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         // `@@species` is the constructor itself; `constructor` is the
         // chain's (`Function` for a constructor, `Object` for a namespace).
         Some(Mem::Ctor) if name == "@@__perry_wk_species" => m.add_tok(dst, t),
@@ -1476,6 +1683,7 @@ pub fn prim_load(m: &mut Model, prim: u16, key: Key, dst: NodeId) {
             m.len_u32_into(dst)
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         Some(Mem::Ctor) => {
             for fam in members::prim_families(prim) {
                 family_ctor(m, fam, dst);
@@ -1785,6 +1993,33 @@ fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
 
 /// `tok_load`'s rule for one destination.
 fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    // R-TA-VIEW (`Model::ta_buffer_seen`): a read that may name the buffer
+    // or the offset of a view observes its memory.
+    if let TokKind::Obj(tm, _) = m.toks[t as usize] {
+        if matches!(
+            m.tmpls[tm as usize].kind,
+            TmplKind::BObj {
+                what: "TypedArray" | "Buffer" | "DataView",
+                ..
+            }
+        ) {
+            // R-DV-READONLY (b): a DataView of a watch read under a key
+            // other than its read-only members opens the watch.
+            crate::dv_watch::key_read(m, t, key);
+            // A named `byteOffset` (Buffer: `offset`) read is a Number from
+            // an internal slot (23.2.3.4, 25.3.4.2; Node's `offset`): it keeps
+            // no memory. `buffer` and Node's `parent` give the ArrayBuffer.
+            if !m.ta_buffer_seen.contains(&tm)
+                && ["buffer", "parent"]
+                    .iter()
+                    .any(|n| m.key_may_name_str(key, n))
+                && !(m.key_may_name_str(key, "buffer")
+                    && crate::dv_watch::buffer_read(m, tm, key, dst))
+            {
+                m.ta_buffer_seen.insert(tm);
+            }
+        }
+    }
     // An internal slot (`effects::internal_atom`) is no property of a realm
     // object: no declaration has it, so its realm read is nothing; the slot is
     // an own field, read by `load_from` (as `family_load`).
@@ -2070,6 +2305,11 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             }
         },
         TokKind::Builtin(BuiltinNs::Process) => {
+            // IPC bootstrap may supply a native closure. Keep the ordinary
+            // lookup below too: a process without a channel lacks the key.
+            if !m.unit_mode && !m.process_ipc_sabotage {
+                process_ipc_load(m, key, dst);
+            }
             // `process.mainModule` is the CommonJS main record the support
             // module installed (or `undefined`); a computed key may name it.
             if m.key_may_name_str(key, "mainModule") {
@@ -2169,6 +2409,23 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
                 super::effects::getter_load(m, e, t, a, dst);
             }
+            // A key the realm declares as a host array of strings held by
+            // reference (`tls.rootCertificates`): the one array the runtime
+            // made, or what the program stored there.
+            Some(n)
+                if !m.unit_mode
+                    && m.namespace_string_array(BuiltinNs::Module(module), n)
+                        .is_some() =>
+            {
+                let Key::Named(a) = key else { unreachable!() };
+                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    return opaque_member(m, dst);
+                }
+                let arr = m
+                    .namespace_string_array(BuiltinNs::Module(module), n)
+                    .expect("guarded");
+                m.edge(arr, dst);
+            }
             _ if hostval_load(m, t, module, key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: as `require` above, for the module's namespace
@@ -2236,11 +2493,35 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // its named read finds it, then its chain's members. Not
             // `prototype` (`Model::proto_link`, DECISIONS 217).
             None if members::ns_static_names(ns).is_some() => {
+                // Rule R-ISET (R-FAM's shape on a namespace): under a key with
+                // no finite name set the static functions are one summary
+                // value (`Native::Family`), not one token each; each name's
+                // own write check stays, as its named read has it.
+                let summary = !m.rfam_off && !m.iset_off && m.finite_key_names(key).is_none();
+                let mut summarized: Vec<Native> = Vec::new();
                 for n in members::ns_static_names(ns).unwrap() {
                     if !Model::proto_link(&n) && m.key_may_name_str(key, &n) {
                         let a = m.atom(&n);
+                        if let Some(native) =
+                            summary.then(|| ns_static_native(m, t, ns, &n)).flatten()
+                        {
+                            m.census_native_read(t, a, NativeMiss::Load(dst));
+                            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                                opaque_member(m, dst);
+                            } else if !summarized.contains(&native) {
+                                summarized.push(native);
+                            }
+                            continue;
+                        }
                         ns_load(m, t, ns, a, dst);
                     }
+                }
+                if !summarized.is_empty() {
+                    if m.explain {
+                        *m.bf_mints.entry("namespace summary (R-ISET)").or_insert(0) += 1;
+                    }
+                    let f = super::proto_chain::family_any::family_summary(m, summarized);
+                    m.add_tok(dst, f);
                 }
                 let star = m.atom(crate::STAR_KEY);
                 if opaque_written(m, t, star, NativeMiss::Load(dst)) {
@@ -2291,7 +2572,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 Some((_, tm)) => {
                     let p = m.tok(TokKind::Proto(tm));
                     let a = m.atom("prototype");
-                    let fl = m.field(t, a);
+                    let fl = m.field_r(t, a);
                     m.add_tok(fl, p);
                 }
                 None => {
@@ -2310,7 +2591,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let tm = m.fn_inst_template(f);
                 let p = m.tok(TokKind::Proto(tm));
                 let a = m.atom("prototype");
-                let fl = m.field(t, a);
+                let fl = m.field_r(t, a);
                 m.add_tok(fl, p);
             }
             Some("name") => m.add_prim(dst, prim::STR),
@@ -2417,7 +2698,13 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                             m.add_tok(dst, ctor);
                         }
                         let Key::Named(a) = key else { unreachable!() };
-                        if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+                        if !super::intrinsic_miss_for(
+                            m,
+                            Some(t),
+                            Some(what),
+                            a,
+                            NativeMiss::Load(dst),
+                        ) {
                             opaque_member(m, dst);
                         }
                     }
@@ -2631,6 +2918,13 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                         if what == "primbox" || what == "arraybox" {
                             m.add_prim(dst, prim::ALL);
                         }
+                        // One that holds containers (`os.cpus()[0].times`,
+                        // a template object's `raw`) holds them under a
+                        // named key as under a computed one.
+                        if what == "primbox" {
+                            let held = m.field_any(t);
+                            m.edge(held, dst);
+                        }
                         // A host object of strings (`process.env`): an own
                         // value is a String, an absent key reads the chain
                         // (%Object.prototype%, `family_load`) or `undefined`.
@@ -2706,6 +3000,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             match key {
                 Key::Named(a) => family_load(m, t, fam, what, a, dst),
                 Key::Any(_) => family_any(m, Some(t), fam, what, key, dst),
+            }
+        }
+        // An intrinsic prototype the realm declares under its exact name
+        // (`%AsyncGeneratorFunctionPrototype%`, `%GeneratorPrototype%`),
+        // taken as a value: each key reads what that declaration gives it
+        // (its `prototype` is `%AsyncGeneratorPrototype%`, an object, never
+        // a builtin function). A write onto it stays booked as on any
+        // native prototype, so the chains that pass it see it too.
+        TokKind::NativeProto(..) if exact_realm_proto(m, t).is_some() => {
+            let born = exact_realm_proto(m, t).unwrap();
+            match key {
+                Key::Named(a) => family_load(m, t, Family::Opaque, Some(born.name), a, dst),
+                Key::Any(_) => realm_proto_computed(m, t, born, key, dst),
             }
         }
         // A builtin function value (or a bound function): the members of

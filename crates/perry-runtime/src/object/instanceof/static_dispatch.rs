@@ -57,8 +57,20 @@ pub extern "C" fn js_instanceof(value: f64, class_id: u32) -> f64 {
         global_binding_name(class_id),
         None,
         false,
-        false,
+        Hooks::Ask,
     )
+}
+
+/// Which `@@hasInstance` hooks of a class are still to be asked.
+#[derive(Clone, Copy, PartialEq)]
+enum Hooks {
+    /// Every one.
+    Ask,
+    /// The symbol property is resolved; only the lifted `static
+    /// [Symbol.hasInstance]` body is left.
+    Lifted,
+    /// None: this is OrdinaryHasInstance, which a hook itself may have asked for.
+    Skip,
 }
 
 /// The global binding a static `x instanceof Name` site names: compiled code
@@ -97,7 +109,15 @@ fn global_binding_read(binding: Option<&'static str>) -> Option<f64> {
 /// replaced.
 #[cfg(test)]
 pub(super) fn instanceof_with_constructor(value: f64, class_id: u32, constructor: f64) -> f64 {
-    instanceof_dispatch(value, class_id, Some(constructor), None, None, false, false)
+    instanceof_dispatch(
+        value,
+        class_id,
+        Some(constructor),
+        None,
+        None,
+        false,
+        Hooks::Ask,
+    )
 }
 
 /// Generic entry preparation has already classified the left operand.
@@ -116,7 +136,7 @@ pub(super) fn instanceof_classified(
         None,
         Some(primitive),
         lhs_non_proxy,
-        false,
+        Hooks::Ask,
     )
 }
 
@@ -142,7 +162,27 @@ pub(super) fn instanceof_class_resolved(
         None,
         Some(primitive),
         lhs_non_proxy,
-        true,
+        Hooks::Lifted,
+    )
+}
+
+/// OrdinaryHasInstance for a class constructor: no `@@hasInstance` is asked.
+#[inline(never)]
+pub(super) fn class_ordinary_has_instance(
+    value: f64,
+    class_id: u32,
+    constructor: f64,
+    primitive: bool,
+    lhs_non_proxy: bool,
+) -> f64 {
+    instanceof_dispatch(
+        value,
+        class_id,
+        Some(constructor),
+        None,
+        Some(primitive),
+        lhs_non_proxy,
+        Hooks::Skip,
     )
 }
 
@@ -154,7 +194,7 @@ fn instanceof_dispatch(
     binding: Option<&'static str>,
     primitive: Option<bool>,
     lhs_non_proxy: bool,
-    symbol_hook_resolved: bool,
+    hooks: Hooks,
 ) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -185,7 +225,10 @@ fn instanceof_dispatch(
     // Form 1: the HIR lifts `static [Symbol.hasInstance](v)` to a top-level
     // function `__perry_wk_hasinstance_<class>` and the LLVM backend registers a
     // pointer to it against the class id at module init.
-    if let Some(func_ptr) = lookup_has_instance_hook(class_id) {
+    let lifted = (hooks != Hooks::Skip)
+        .then(|| lookup_has_instance_hook(class_id))
+        .flatten();
+    if let Some(func_ptr) = lifted {
         let hook =
             unsafe { crate::closure::body_call::js_bare_body_fn!(func_ptr as *const u8; a0) };
         let result = hook(value);
@@ -217,7 +260,7 @@ fn instanceof_dispatch(
     // The latch check is what keeps `well_known_symbol("hasInstance")` — a
     // string-keyed interning probe — off the path entirely in the (dominant)
     // case where no class in the program declares any static Symbol member.
-    if !symbol_hook_resolved && crate::symbol::CLASS_STATIC_SYMBOLS_LATCH.is_armed() {
+    if hooks == Hooks::Ask && crate::symbol::CLASS_STATIC_SYMBOLS_LATCH.is_armed() {
         // Both lookups are Leaf: symbol interning uses native allocations,
         // and the static-symbol read cannot collect. The call owns its args;
         // a completed hook returns immediately, so no value crosses it here.

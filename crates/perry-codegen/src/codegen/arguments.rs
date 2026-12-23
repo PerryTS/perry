@@ -37,8 +37,7 @@ pub(crate) fn lower_arguments_length(
         return Ok(None);
     }
     if let Expr::LocalGet(id) = object {
-        if matches!(ctx.local_type_hint(id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
-        {
+        if slot_is_argument_count(ctx, *id) {
             return crate::expr::lower_expr(ctx, object).map(Some);
         }
         if let Some(length) = lower_elided_arguments_length(ctx, *id) {
@@ -235,9 +234,12 @@ pub(crate) fn store_param_slot(
     blk: &mut LlBlock,
     param: &Param,
     boxed_vars: &HashSet<u32>,
+    scope_map: &crate::scope_env::ScopeMap,
     arg_name: &str,
 ) -> String {
-    let boxed_param = boxed_vars.contains(&param.id) && param.arguments_object.is_none();
+    let boxed_param = boxed_vars.contains(&param.id)
+        && param.arguments_object.is_none()
+        && !crate::scope_env::is_seeded_param(scope_map, param.id);
     let slot = blk.alloca(if boxed_param { I64 } else { DOUBLE });
     // Incoming arguments are JSValues, including homes that will later
     // hold a raw cell pointer. Access encoding follows each write/read.
@@ -248,16 +250,22 @@ pub(crate) fn store_param_slot(
 /// After every incoming parameter has a root slot, replace boxed parameters'
 /// value words with freshly allocated GC cells. An allocation can collect, so
 /// boxing during the initial spill loop would lose the later arguments.
-/// Returns the boxed parameters: their roots hold a cell from entry on.
+/// Returns the boxed parameters: their roots hold a cell from entry on. A
+/// parameter that joins a scope group keeps its value; the group statement
+/// moves it into the object (`crate::scope_env`).
 pub(crate) fn box_rooted_parameter_slots(
     lf: &mut crate::function::LlFunction,
     params: &[Param],
     boxed_vars: &HashSet<u32>,
+    scope_map: &crate::scope_env::ScopeMap,
     slots: &std::collections::HashMap<u32, String>,
 ) -> Vec<u32> {
     let mut boxed = Vec::new();
     for p in params {
-        if !boxed_vars.contains(&p.id) || p.arguments_object.is_some() {
+        if !boxed_vars.contains(&p.id)
+            || p.arguments_object.is_some()
+            || crate::scope_env::is_seeded_param(scope_map, p.id)
+        {
             continue;
         }
         if let Some(slot) = slots.get(&p.id) {
@@ -782,7 +790,7 @@ pub(crate) fn try_lower_elided_arguments_index_get(
         let not_own = ctx
             .block()
             .icmp_eq(I64, &own_bits, crate::nanbox::TAG_HOLE_I64);
-        let slow_idx = ctx.new_block("arguments_bundle.slow");
+        let slow_idx = ctx.new_cold_block("arguments_bundle.slow");
         let merge_idx = ctx.new_block("arguments_bundle.merge");
         let slow_label = ctx.block_label(slow_idx);
         let merge_label = ctx.block_label(merge_idx);
@@ -957,17 +965,23 @@ pub(crate) fn count_params(params: &[Param]) -> Vec<Param> {
     params
 }
 
+/// Whether the slot of local `id` holds the call's argument count itself
+/// ([`count_params`]): `id.length` is the slot's value.
+pub(crate) fn slot_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
+    matches!(ctx.local_type_hint(&id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
+}
+
 /// Whether `id.length` on this local is the argument count an elided
 /// `arguments` binding answers: a Number, whatever form its slot has.
 pub(crate) fn local_length_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
-    matches!(ctx.local_type_hint(&id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
+    slot_is_argument_count(ctx, id)
         || ctx
             .elided_arguments
             .get(&id)
             .is_some_and(|binding| binding.deferred.is_none())
 }
 
-fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
+pub(crate) fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
     params
         .iter()
         .filter_map(|p| p.arguments_object.as_ref())

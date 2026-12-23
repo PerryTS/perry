@@ -96,6 +96,8 @@ pub(crate) mod proto_constants;
 pub(crate) mod quiet;
 pub use layout_desc::array_families::assign_birth_layouts;
 pub use layout_families::ProgramLayouts;
+#[cfg(test)]
+mod app_identity_tests;
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod effect_discipline_tests;
 pub mod linker;
@@ -181,14 +183,15 @@ pub use codegen::{
     compile_module_owned, context_free_ctor_abi, context_free_ctor_param_count, decode_static_seed,
     encode_static_seed, module_birth_shapes, namespace_member_class_key, namespace_member_func_key,
     namespace_member_var_key, resolve_target_triple, take_module_static_seeds, target_os_of,
-    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, CompileOptions,
-    ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts,
-    ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass,
-    FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
-    FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
-    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsSignature, FpContractMode,
-    ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry,
-    NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
+    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, ClassMethodCall,
+    CompileOptions, ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi,
+    ElisionFacts, ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody,
+    FactsClass, FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall,
+    FactsIndexedOwner, FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth,
+    FactsRecordFn, FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume,
+    FactsSignature, FpContractMode, ImportedClass, ImportedObjectLiteral,
+    ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry, NamespaceEntryKind,
+    ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
     ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
 };
 // The `.next/server/**` predicate the driver and the entry seed share.
@@ -196,6 +199,8 @@ pub use codegen::is_nextjs_runtime_module;
 // #10399: worker entries supplied by the driver before module codegen.
 pub use codegen::{set_worker_entries, worker_entries};
 pub use collectors::CjsPreambleCensus;
+// #10073: proper tail calls (`--platform bun`), set by the driver.
+pub use function::{program_proper_tail_calls, set_program_proper_tail_calls};
 // Function layout from a recorded first-execution order, set by the driver.
 pub use function_order::{
     program_function_layout, program_function_layout_key, set_program_function_layout,
@@ -346,6 +351,22 @@ pub fn iter_native_method_signatures() -> impl Iterator<Item = NativeMethodRef> 
 /// Not part of any codegen contract; nothing in the compile pipeline calls it.
 pub fn module_has_ptr_shape_barrier(hir: &perry_hir::Module) -> bool {
     collectors::collect_module_dispatch_facts(hir).has_shape_barrier_sites()
+}
+
+/// Whether `hir` may call a builtin that bakes `AppMetadata`'s version, build
+/// number or bundle id into the module's object (`lower_call/extern_func.rs`,
+/// `native_ui_widgets_branch.rs`). Matches by name alone, so it over-reports.
+pub fn module_reads_app_identity(hir: &perry_hir::Module) -> bool {
+    const NAMES: [&str; 3] = ["getAppVersion", "getAppBuildNumber", "getBundleId"];
+    let mut reads = false;
+    perry_hir::for_each_module_expr(hir, &mut |e| match e {
+        perry_hir::Expr::ExternFuncRef { name, .. }
+        | perry_hir::Expr::NativeMethodCall { method: name, .. } => {
+            reads |= NAMES.contains(&name.as_str());
+        }
+        _ => {}
+    });
+    reads
 }
 
 /// #7170 R2 whole-program pre-pass: exported native function name -> fresh

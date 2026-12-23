@@ -52,12 +52,6 @@ pub(crate) unsafe fn nm_dispatch_assert(ctx: &NmCtx, module_name: &str, method_n
         ("assert", "notStrictEqual")
         | ("assert/strict", "notStrictEqual")
         | ("assert/strict", "notEqual") => js_assert_not_strict_equal(arg(0), arg(1), arg(2)),
-        ("assert", "deepEqual") if assert_skip_prototype => {
-            js_assert_deep_equal_skip_prototype(arg(0), arg(1), arg(2))
-        }
-        ("assert", "notDeepEqual") if assert_skip_prototype => {
-            js_assert_not_deep_equal_skip_prototype(arg(0), arg(1), arg(2))
-        }
         ("assert", "deepStrictEqual")
         | ("assert/strict", "deepStrictEqual")
         | ("assert/strict", "deepEqual")
@@ -413,15 +407,11 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
             ptr_to_f64(buf as *const u8)
         }
         ("buffer.Buffer", "alloc") => {
+            let size = crate::buffer::js_buffer_validate_size(arg(0));
             let buf = if args_len >= 2 {
-                let enc = if args_len >= 3 {
-                    crate::buffer::js_encoding_tag_from_value(arg(2))
-                } else {
-                    0
-                };
-                crate::buffer::js_buffer_alloc_fill_value(i32_arg(0), arg(1), enc)
+                crate::buffer::js_buffer_alloc_fill_value(size, arg(1), arg(2))
             } else {
-                crate::buffer::js_buffer_alloc(i32_arg(0), 0)
+                crate::buffer::js_buffer_alloc(size, 0)
             };
             ptr_to_f64(buf as *const u8)
         }
@@ -472,8 +462,19 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
         }
         ("buffer", "isAscii") => crate::buffer::js_buffer_is_ascii(arg(0)),
         ("buffer", "isUtf8") => crate::buffer::js_buffer_is_utf8(arg(0)),
+        ("buffer", "atob" | "btoa") if args_len == 0 => {
+            crate::fs::validate::throw_type_error_with_code(
+                "The \"input\" argument must be specified",
+                "ERR_MISSING_ARGS",
+            )
+        }
+        ("buffer", "atob") => crate::value::js_nanbox_string(crate::string::js_atob(arg(0)) as i64),
+        ("buffer", "btoa") => crate::value::js_nanbox_string(crate::string::js_btoa(arg(0)) as i64),
         ("buffer", "resolveObjectURL") => {
             crate::object::global_fetch::call_buffer_resolve_object_url(arg(0))
+        }
+        ("buffer", "transcode") => {
+            ptr_to_f64(crate::buffer::js_buffer_transcode(arg(0), arg(1), arg(2)) as *const u8)
         }
 
         // ── process EventEmitter API ──
@@ -523,21 +524,16 @@ pub(crate) unsafe fn nm_dispatch_child_process(
     match (module_name, method_name) {
         ("child_process", "spawn") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
-            let args_p = optional_ptr_addr(arg(1)) as i64;
-            let opts_p = optional_ptr_addr(arg(2)) as i64;
-            crate::child_process::reactor::js_child_process_spawn_streams(cmd, args_p, opts_p)
+            crate::child_process::reactor::js_child_process_spawn_streams(cmd, arg(1), arg(2))
         }
         ("child_process", "spawnSync") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
-            let args_p = optional_ptr_addr(arg(1)) as *const crate::array::ArrayHeader;
-            let opts_p = optional_ptr_addr(arg(2)) as *const ObjectHeader;
-            let result = crate::child_process::js_child_process_spawn_sync(cmd, args_p, opts_p);
+            let result = crate::child_process::js_child_process_spawn_sync(cmd, arg(1), arg(2));
             ptr_to_f64(result as *const u8)
         }
         ("child_process", "execSync") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
-            let opts_p = optional_ptr_addr(arg(1)) as *const ObjectHeader;
-            crate::child_process::js_child_process_exec_sync(cmd, opts_p)
+            crate::child_process::js_child_process_exec_sync(cmd, arg(1))
         }
         ("child_process", "exec") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
@@ -554,9 +550,7 @@ pub(crate) unsafe fn nm_dispatch_child_process(
         ("child_process", "_forkChild") => crate::child_process::js_fork_child(args_len),
         ("child_process", "fork") => {
             let module = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
-            let args_p = optional_ptr_addr(arg(1)) as i64;
-            let opts_p = optional_ptr_addr(arg(2)) as i64;
-            crate::child_process::fork::js_child_process_fork(module, args_p, opts_p)
+            crate::child_process::fork::js_child_process_fork(module, arg(1), arg(2))
         }
         _ => f64::from_bits(JSValue::undefined().bits()),
     }
@@ -598,9 +592,8 @@ pub(crate) unsafe fn nm_dispatch_cluster(ctx: &NmCtx, module_name: &str, method_
         typed_kind
     );
     match (module_name, method_name) {
-        ("cluster", "setupPrimary") | ("cluster", "setupMaster") => {
-            crate::cluster::js_cluster_setup_primary(arg(0))
-        }
+        ("cluster", "setupPrimary") => crate::cluster::js_cluster_setup_primary(arg(0)),
+        ("cluster", "setupMaster") => crate::cluster::js_cluster_setup_primary(arg(0)),
         ("cluster", "fork") => crate::cluster::js_cluster_fork(arg(0)),
         ("cluster", "disconnect") => crate::cluster::js_cluster_disconnect(arg(0)),
         ("cluster", "Worker") => f64::from_bits(JSValue::undefined().bits()),
@@ -770,6 +763,38 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
     }
 }
 
+// Certificate is callable with or without new. Both entries create
+// a stateless object inheriting the current constructor prototype.
+unsafe fn certificate_instance() -> f64 {
+    let constructor = crate::object::native_module::crypto_certificate_export(0);
+    let prototype = crate::object::js_function_prototype_value_for_read(constructor);
+    crate::object::js_object_create(prototype)
+}
+
+#[inline(always)]
+pub(crate) unsafe fn nm_ctor_crypto(
+    module: &str,
+    method: &str,
+    args: *const f64,
+    len: usize,
+) -> Option<f64> {
+    if module != "crypto" {
+        return None;
+    }
+    match method {
+        "Certificate" => Some(certificate_instance()),
+        _ if method == "X509Certificate"
+            || perry_dispatch::native_callable_exports::CRYPTO_HANDLE_CONSTRUCTORS
+                .contains(&method) =>
+        {
+            Some(super::native_module_crypto_random::stdlib_crypto_call(
+                method, args, len,
+            ))
+        }
+        _ => None,
+    }
+}
+
 #[allow(
     unused_variables,
     unused_mut,
@@ -820,11 +845,7 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
             "Class constructor X509Certificate cannot be invoked without 'new'",
             "ERR_CONSTRUCT_CALL_REQUIRED",
         ),
-        // Node's legacy `Certificate` returns an instance with or without
-        // `new`; its instances are the same stateless SPKAC namespace.
-        ("crypto", "Certificate") => {
-            crate::object::native_module::create_sub_namespace("crypto.Certificate")
-        }
+        ("crypto", "Certificate") => certificate_instance(),
         ("crypto.KeyObject", "from") => {
             super::native_module_crypto_key_object::key_object_from(arg(0))
         }

@@ -425,9 +425,8 @@ pub struct LoweringContext {
     /// back to the declaration arm so it can become the `ClassExprFresh`
     /// evaluation owner.
     pub(crate) class_decl_self_binding: Option<LocalId>,
-    /// #11157: template names of class DECLARATIONS that lowered to a
-    /// per-evaluation `ClassExprFresh` binding. A static write through such a
-    /// class's name must reach the evaluated object, not the template.
+    /// Declarations whose source-name local holds the current class value,
+    /// whether by per-evaluation creation or reassignment.
     pub(crate) per_evaluation_class_decls: HashSet<String>,
     /// #11759 (c′): locals that hold an evaluation of a class declaration
     /// whose later evaluations are fresh (the declaration's binding and its
@@ -540,7 +539,7 @@ pub struct LoweringContext {
     /// Function return types: func_name -> return_type
     /// Tracks return types of user-defined functions for call-site type inference
     pub(crate) func_return_types: Vec<(String, Type)>,
-    /// Resolved types from external type checker (tsgo): byte_position -> Type
+    /// Resolved types from external type checker (TypeScript): byte_position -> Type
     /// Populated before lowering when --type-check is enabled
     pub resolved_types: Option<std::collections::HashMap<u32, Type>>,
     /// Module-level variable names pre-registered in the forward-declaration pass.
@@ -549,6 +548,9 @@ pub struct LoweringContext {
     /// Module-level enums bound to their runtime object (`enum_value_binding`):
     /// a later declaration of the same name merges into that local.
     pub(crate) enum_object_locals: HashMap<String, LocalId>,
+    /// Every local that is an enum's own binding, which tells it from a
+    /// parameter or local of the same name (`LoweringContext::enum_in_scope`).
+    pub(crate) enum_locals: HashSet<LocalId>,
     /// Implicit enum-member lexical scope and the start of nested local bindings.
     pub(crate) enum_initializer_scope: Option<(String, usize)>,
     /// Subset of `pre_registered_module_vars` that came from syntactic `var`
@@ -599,6 +601,9 @@ pub struct LoweringContext {
     /// `inside_block_scope == 0`; `const captured = i` inside a top-level for
     /// loop must still be per-iteration box, not a shared global slot.
     pub(crate) inside_block_scope: usize,
+    /// A part of a module-level loop that no block scope covers is being
+    /// lowered: the condition of a `while`, a `do` loop.
+    pub(crate) in_module_loop: bool,
     /// The names each namespace's blocks export, by qualified namespace name
     /// (`Outer.Inner`). A block reaches another block's exports as
     /// properties of the shared namespace object.
@@ -635,6 +640,8 @@ pub struct LoweringContext {
     pub(crate) uses_fetch: bool,
     /// Issue #76 — set when any `WebAssembly.*` HIR variant is lowered.
     pub(crate) uses_webassembly: bool,
+    /// `@tool` methods lowered so far (perry/tools).
+    pub(crate) tools: Vec<ToolDecl>,
     /// #4950: local binding name of a default import from the npm `react`
     /// package (`import React from 'react'`). When set, JSX lowers to
     /// `<local>.createElement(type, props)` so REACT controls when function
@@ -673,6 +680,10 @@ pub struct LoweringContext {
     /// (cleared) at the top of `lower_new` so it scopes to that single
     /// re-dispatched callee and never leaks into argument lowering.
     pub(crate) global_intrinsic_new_once: bool,
+    /// The right-hand side of the destructuring assignment whose value is used
+    /// that is being lowered. Its statement form reads a parameter instead
+    /// (`expr_assign::assignment_iife`), and takes this to name the source.
+    pub(crate) used_assignment_source: Option<crate::destructuring::AssignmentSource>,
     /// Active `with` object environment records. Each frame points at the
     /// synthetic local that stores the object value and the locals length when
     /// the frame was entered, so declarations inside the block/function can
@@ -694,6 +705,14 @@ pub struct LoweringContext {
     /// (non-var) bindings. Populated by pre_register_forward_captured_lets
     /// and drained when the body's prealloc set is assembled.
     pub(crate) tdz_forward_ids: HashSet<LocalId>,
+    /// The ones a `switch` case declares and a later case names: code of the
+    /// same function can run without the declaration having run.
+    pub(crate) switch_case_tdz_ids: HashSet<LocalId>,
+    /// Offsets of the declared identifiers `block::early_reach` found, and the
+    /// `tdz_forward_ids` they belong to: a closure can store into one of these
+    /// before its declaration runs.
+    pub(crate) early_reached_decls: HashSet<u32>,
+    pub(crate) early_store_ids: HashSet<LocalId>,
     /// #11826: ids of the module-level `let`/`const` bindings (pre-registered
     /// before the main pass). `module_tdz` gives them their dead zone.
     pub(crate) module_lexical_ids: HashSet<LocalId>,
@@ -702,23 +721,15 @@ pub struct LoweringContext {
     /// (one defined inside a function body or expression) counts as defined
     /// at the start.
     pub(crate) class_def_positions: HashMap<String, usize>,
-    /// Names of lexical `let`/`const`/`class` bindings declared in the current
-    /// (or an enclosing, same-function) block scope that are still resolvable as
-    /// forward references — i.e. a bare read of the name before its declarator
-    /// lowers to a throwing get. Used ONLY by the `typeof` lowering (#6062): a
-    /// `typeof <name>` whose operand isn't yet a live local suppresses the throw
-    /// (spec `GetValue`-skips for unresolvable refs → `"undefined"`), but a
-    /// declared-but-uninitialized lexical in its TDZ must throw. Presence here
-    /// distinguishes a forward lexical (→ throw) from a genuinely undeclared
-    /// global name (→ `"undefined"`). Populated per block by
-    /// `lower_stmts_using_aware` (pre-scan of the block's direct lexical decls)
-    /// and cleared across function boundaries in `enter_scope`/`exit_scope`,
-    /// since a `typeof` inside a nested closure is runtime-timing-dependent and
-    /// must not statically throw. A post-declaration `typeof` never consults this
-    /// — by then the name is a live local and never reaches the suppressing arm.
-    pub(crate) forward_lexical_names: HashSet<String>,
-    /// Function-boundary save stack for `forward_lexical_names` (see above).
-    pub(crate) forward_lexical_saves: Vec<HashSet<String>>,
+    /// The visible placeholders of `lower::dead_zone`.
+    pub(crate) dead_bindings: Vec<super::dead_zone::DeadBinding>,
+    /// What each active `enter_scope` hid; `None` for a scope that runs in
+    /// place.
+    pub(crate) dead_binding_saves: Vec<Option<Vec<super::dead_zone::DeadBinding>>>,
+    /// The next `enter_scope` is for code that runs where it stands (a catch
+    /// clause, a synthesized immediately called arrow), so it keeps the
+    /// placeholders visible.
+    pub(crate) next_scope_runs_in_place: bool,
     /// Names bound by an enclosing `catch (e)` parameter that is currently in
     /// scope (a stack, innermost last). Annex B B.3.4: a `var e = init;` whose
     /// name collides with a live catch parameter assigns to that *catch
@@ -876,6 +887,9 @@ pub struct LoweringContext {
     /// `lookup_imported_func` does not answer for them; code that asks what a
     /// receiver's annotation names must consult this set too.
     pub(crate) type_only_import_names: HashSet<String>,
+    /// Local names the module's `import` declarations bind to a value, native
+    /// modules included; see `LoweringContext::import_is_shadowed`.
+    pub(crate) import_declaration_names: HashSet<String>,
     /// #5432: locals initialized from a member-call `.fetch(...)` — the
     /// Fetch-API / WinterCG convention every server framework exposes (Hono
     /// `app.fetch`, itty-router, Cloudflare Workers handlers) returns a native
@@ -1038,13 +1052,11 @@ pub struct LoweringContext {
     /// the body's X is renamed `X$<n>` and `X -> X$<n>` recorded so every
     /// reference in that body binds to the lexically-correct class.
     ///
-    /// The value is `(registration key, scope key)`, where the scope key is the
-    /// source span of the LEXICAL SCOPE that minted the alias. #9466: without
-    /// it there was one alias per NAME — a nested body inherited the enclosing
-    /// body's alias, saw "already renamed", and registered its own `class X`
-    /// under the OUTER body's key, so the two classes shared one ClassId and
-    /// the inner body was silently dropped. With it there is one alias per
-    /// (name, scope), which is what a lexical declaration actually is.
+    /// The value is `(registration key, offset of the declared identifier)`.
+    /// #9466: the offset gives one alias per DECLARATION. With one per NAME, a
+    /// nested body's `class X` would take the enclosing body's key, and the
+    /// two classes would share one ClassId. It also keys
+    /// `lexical_forward_decls`, which holds the declaration's forward cell.
     ///
     /// Bracketed at every scope that can declare a class: the function-body
     /// Phase-1.5 scans in `lower_fn_body_block_stmt` / `lower_fn_expr`
@@ -1075,6 +1087,11 @@ pub struct LoweringContext {
     /// `ReferenceError`. Unlike `module_class_decl_names` this is NOT limited
     /// to top level and is never used for ClassId (re)allocation.
     pub(crate) class_decl_names_any_depth: std::collections::HashSet<String>,
+    /// Every name under which the module class table may hold a class of the
+    /// program: declarations, class expressions by their own or inferred name,
+    /// and imports from other files (`pre_scan_class_decl_names`). A native
+    /// parent with one of these names is evaluated (`native_parent_is_displaced`).
+    pub(crate) program_class_names: std::collections::HashSet<String>,
     /// Counter for generating anon-class names (`__AnonShape_N`).
     // #854: initialized in `new` but unread — anon-shape classes are now named
     // by content-addressed FNV hash (see `synthesize_anon_shape_class`), not by
@@ -1237,27 +1254,8 @@ pub struct LoweringContext {
     /// finishes (test262 `language/global-code/decl-func.js`,
     /// `language/global-code/decl-var.js`).
     pub(crate) saw_global_this_expr: bool,
-    /// #5833: names assigned by a **direct top-level** `name = ...`/`name++`
-    /// expression statement — see
-    /// `collect_direct_top_level_reassigned_identifiers`, which deliberately
-    /// does NOT use the function-binding scan (`module_assigned_bindings`).
-    /// Consulted when lowering a top-level `class` declaration: a class name
-    /// is normally
-    /// resolved purely through the class registry (`ctx.lookup_class` /
-    /// `Expr::ClassRef`), with no backing local variable, so every read
-    /// re-derives the same class-id value and every write is a silent no-op
-    /// special-cased in `expr_assign.rs` (the class binding is otherwise
-    /// treated as immutable). GlobalDeclarationInstantiation says a class
-    /// declaration creates a MUTABLE binding, so `Foo = 5` must actually take
-    /// (test262 `language/global-code/decl-lex.js`). Giving *every* class a
-    /// real local would fix that, but it also makes plain reads of the name
-    /// resolve to `Expr::LocalGet` instead of `Expr::ClassRef` everywhere —
-    /// breaking call sites that pattern-match `Expr::ClassRef` after lowering
-    /// a bare class-name identifier (e.g. `export default Widget;`, #665).
-    /// Only seeding a local for names already known to be reassigned keeps
-    /// the overwhelmingly common (never-reassigned) case byte-for-byte
-    /// unchanged.
-    pub(crate) reassigned_top_level_identifiers: HashSet<String>,
+    /// Only written class declarations need a mutable outer binding.
+    pub(crate) assigned_bindings: super::module_assigned_bindings::AssignedBindings,
     /// Strictness inherited from the module/script directive prologue or from
     /// ECMAScript module syntax. Function lowering consults this before
     /// deciding whether its `arguments` object should be mapped.
@@ -1269,6 +1267,10 @@ pub struct LoweringContext {
     /// separate from `module_strict` because a `"use strict"` CommonJS file is
     /// strict yet still has CommonJS top-level `this`.
     pub(crate) module_goal_is_module: bool,
+    /// This code runs in a CommonJS module, whose function has the parameters
+    /// `__dirname` and `__filename`. Not in a `new Function` body, which sees
+    /// the global scope only.
+    pub(crate) commonjs_locals: bool,
     pub(crate) native_syntactic_module: bool,
     pub(crate) browser_code_type: Option<crate::BrowserCodeType>,
     pub(crate) native_completion_locals: HashMap<String, LocalId>,

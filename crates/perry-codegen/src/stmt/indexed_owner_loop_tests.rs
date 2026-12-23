@@ -31,6 +31,13 @@ fn let_(id: u32, init: Expr, mutable: bool) -> Stmt {
         init: Some(init),
     }
 }
+/// `s` as a `let` / `const` of the source; [`let_`] makes a `var`.
+fn lexical(mut s: Stmt) -> Stmt {
+    if let Stmt::Let { lexical, .. } = &mut s {
+        *lexical = true;
+    }
+    s
+}
 fn ir(kind: &str, body: Vec<Stmt>) -> String {
     ir_with_facts(kind, body, Default::default())
 }
@@ -60,7 +67,34 @@ fn ir_loop(
     body: Vec<Stmt>,
     facts: crate::codegen::ElisionFacts,
 ) -> String {
+    ir_loop_init(receiver, start, op, bound, body, facts, false)
+}
+/// As [`ir_loop`]; `assign`: `var v3; for (v3 = start; ...)` (R-REGION-ASSIGN).
+fn ir_loop_init(
+    receiver: Type,
+    start: Expr,
+    op: CompareOp,
+    bound: Expr,
+    body: Vec<Stmt>,
+    facts: crate::codegen::ElisionFacts,
+    assign: bool,
+) -> String {
     let kind = receiver;
+    let mut prelude = Vec::new();
+    let init = if assign {
+        prelude.push(Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 3,
+            name: "v3".into(),
+            ty: Type::Any,
+            mutable: true,
+            init: None,
+        });
+        Stmt::Expr(Expr::LocalSet(3, Box::new(start)))
+    } else {
+        let_(3, start, true)
+    };
     let mut m = Module::new("indexed_owner_contract");
     let param = |id, name: &str, ty| Param {
         byte_offset: 0,
@@ -85,9 +119,10 @@ fn ir_loop(
             param(9, "hi", Type::Any),
         ],
         return_type: Type::Any,
-        body: vec![
-            Stmt::For {
-                init: Some(Box::new(let_(3, start, true))),
+        body: prelude
+            .into_iter()
+            .chain([Stmt::For {
+                init: Some(Box::new(init)),
                 condition: Some(Expr::Compare {
                     byte_offset: 0,
                     op,
@@ -100,9 +135,9 @@ fn ir_loop(
                     prefix: false,
                 }),
                 body,
-            },
-            Stmt::Return(Some(index(1, Expr::Integer(0))), 0),
-        ],
+            }])
+            .chain([Stmt::Return(Some(index(1, Expr::Integer(0))), 0)])
+            .collect(),
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -141,6 +176,33 @@ fn ir_loop(
     )
     .unwrap()
 }
+#[test]
+fn the_check_build_tick_keeps_a_region_call_free_and_a_witness_call_does_not() {
+    let raw = |s: &str| crate::inst::LlInst::Raw(s.to_owned());
+    assert!(
+        !raw("  call void @perry_verify_facts_tick() \"gc-leaf-function\"").is_gc_unsafe_call()
+    );
+    assert!(
+        raw("  %r1 = call i32 @perry_verify_facts_miss(double 0.0, i64 1, i64 2)")
+            .is_gc_unsafe_call()
+    );
+    // The tick does not hide another call written on the same raw line.
+    assert!(
+        raw("  call void @perry_verify_facts_tick() ; call void @js_gc_collect()")
+            .is_gc_unsafe_call()
+    );
+    assert!(
+        raw("  call void @js_gc_collect() ; call void @perry_verify_facts_tick()")
+            .is_gc_unsafe_call()
+    );
+    let mut f = crate::function::LlFunction::new("f", crate::types::VOID, vec![]);
+    f.create_block("region")
+        .call_void("perry_verify_facts_tick", &[]);
+    assert!(!f.blocks().last().unwrap().contains_gc_unsafe_call());
+    f.create_block("call").call_void("js_gc_poll", &[]);
+    assert!(f.blocks().last().unwrap().contains_gc_unsafe_call());
+}
+
 fn rmw() -> Vec<Stmt> {
     vec![
         let_(4, get(1), false),
@@ -179,7 +241,7 @@ fn owner_and_index_guards_admit_a_call_free_rmw_region_for_numeric_widths() {
                 .unwrap()
                 .trim_end_matches(':');
             assert!(
-                function[..start].contains(&format!("br label %{fast_label}")),
+                function[..start].contains(&format!("label %{fast_label}")),
                 "{kind}: fast region must be entered"
             );
             let mut blocks = std::collections::BTreeMap::<String, String>::new();
@@ -307,7 +369,9 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
             kind: 7,
             min_len: 4,
             exact_len: Some(4),
+            fixed_len: None,
             allocations: vec!["birth:a".into()],
+            named: false,
         },
     );
     facts.number_inputs.insert(2);
@@ -318,6 +382,10 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
         "static proof must remove the guards themselves"
     );
     assert!(
+        text.contains("indexed.owner.attached"),
+        "a birth extent holds only while the buffer is attached: one live-length test"
+    );
+    assert!(
         ir("Float64Array", rmw()).contains("indexed.owner.admitted"),
         "unproven annotations still need guards"
     );
@@ -325,7 +393,7 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
 #[test]
 fn nested_numeric_loops_keep_scalar_recurrences_in_native_slots() {
     let inner = Stmt::For {
-        init: Some(Box::new(let_(8, Expr::Integer(0), true))),
+        init: Some(Box::new(lexical(let_(8, Expr::Integer(0), true)))),
         condition: Some(Expr::Compare {
             byte_offset: 0,
             op: CompareOp::Lt,
@@ -345,7 +413,7 @@ fn nested_numeric_loops_keep_scalar_recurrences_in_native_slots() {
     let text = ir(
         "Float64Array",
         vec![
-            let_(9, Expr::Integer(0), true),
+            lexical(let_(9, Expr::Integer(0), true)),
             inner,
             Stmt::Expr(Expr::IndexSet {
                 object: Box::new(get(7)),
@@ -422,6 +490,7 @@ fn specialized_byte_stores_inside_transparent_hir_blocks_use_the_same_region() {
         vec![Stmt::If {
             condition: Expr::Bool(true),
             then_branch: vec![Stmt::Expr(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(get(1)),
                 index: Box::new(get(3)),
                 value: Box::new(bin(BinaryOp::BitAnd, get(2), Expr::Integer(255))),
@@ -646,7 +715,7 @@ fn fast_blocks(ir: &str) -> Vec<String> {
             .unwrap()
             .trim_end_matches(':')
             .to_owned();
-        if !function[..start].contains(&format!("br label %{fast_label}")) {
+        if !function[..start].contains(&format!("label %{fast_label}")) {
             continue;
         }
         let mut blocks = std::collections::BTreeMap::<String, String>::new();
@@ -726,7 +795,9 @@ fn u8_owner(id: u32, len: u32) -> crate::codegen::ElisionFacts {
             kind: 1,
             min_len: len,
             exact_len: Some(len),
+            fixed_len: None,
             allocations: vec![format!("birth:{id}")],
+            named: false,
         },
     );
     facts
@@ -978,6 +1049,10 @@ fn a_proven_owner_selects_the_kind_of_an_unannotated_binding() {
         !proven.contains("indexed.owner.admitted"),
         "owner, extent and number input are all proven: no entry test"
     );
+    assert!(
+        proven.contains("indexed.owner.attached"),
+        "the birth extent still needs the live length (a detach clears it)"
+    );
     // A lying annotation loses to the fact: the fact's width is used.
     let mut facts = u8_owner(1, 4);
     facts.number_inputs.insert(2);
@@ -1012,4 +1087,343 @@ fn proven_clamped_and_bigint_owners_keep_their_stores_out_of_the_region() {
             "kind {kind}: store stays semantic"
         );
     }
+}
+
+/// `a[v3] = a[v3] + scale` (not a fill: no earlier loop tier takes it).
+fn add_store() -> Vec<Stmt> {
+    vec![store_at(
+        1,
+        get(3),
+        bin(BinaryOp::Add, index(1, get(3)), get(2)),
+    )]
+}
+#[test]
+fn an_assign_init_loop_is_admitted_only_as_a_proof_only_region() {
+    let assign = |start: Expr, facts| {
+        ir_loop_init(
+            Type::Named("Uint8Array".into()),
+            start,
+            CompareOp::Lt,
+            Expr::Integer(4),
+            add_store(),
+            facts,
+            true,
+        )
+    };
+    // Owner, extent, start, window and the stored input all proven: the
+    // region has no entry check, and the exit writes the extent into v3.
+    let mut proven = u8_owner(1, 4);
+    proven.number_inputs.insert(2);
+    let ir = assign(Expr::Integer(0), proven.clone());
+    assert_eq!(fast_blocks(&ir).len(), 1, "proof-only assign-init region");
+    assert!(
+        !ir.contains("indexed.owner.admitted"),
+        "no entry check, so the original copy is unreachable"
+    );
+    // The same loop without the facts would need entry checks: not admitted
+    // for an assign init (no guarded copy), still admitted for a `let` init.
+    let ir = assign(Expr::Integer(0), Default::default());
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "a guarded assign-init region is refused"
+    );
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        add_store(),
+        Default::default(),
+    );
+    assert_eq!(
+        fast_blocks(&ir).len(),
+        1,
+        "a `let` init keeps its guarded region"
+    );
+    // A start of unknown sign needs an entry check: refused.
+    let ir = assign(get(8), proven.clone());
+    assert!(fast_blocks(&ir).is_empty(), "an unproven start is refused");
+    // A start that reads the counter is not invariant: refused.
+    let ir = assign(bin(BinaryOp::Add, get(3), Expr::Integer(0)), proven);
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "a self-reading start is refused"
+    );
+}
+
+/// The plain-owner state mask of `byte_cell::plain_owner`: the role bits,
+/// OUT_OF_LINE, RESIZABLE and DETACHED.
+const PLAIN_OWNER_MASK: u64 = 0xe0 | (1 << 23) | (1 << 24) | (1 << 30);
+
+/// The preheader of the region of `ir`'s one admitted function: every line
+/// before its fast block.
+fn region_preheader(ir: &str) -> String {
+    ir.split("\ndefine")
+        .find(|f| f.contains("\nindexed.owner.fast."))
+        .map(|f| f[..f.find("\nindexed.owner.fast.").unwrap()].to_owned())
+        .expect("an admitted region")
+}
+
+/// R-REGION-VIEW: a declared (unproven) receiver may be a view over an
+/// ArrayBuffer. The region admits an owner of the kind, or a fixed-length
+/// view of the kind (the view brand, whose type compare also rejects a
+/// length-tracking view) over a plain owner (neither resizable, detached
+/// nor a native arena), and enters a call-free copy.
+#[test]
+fn a_declared_receiver_admits_a_fixed_length_view_of_a_plain_owner() {
+    for (kind, k) in [
+        ("Uint8Array", 1u8),
+        ("Int16Array", 2),
+        ("Uint32Array", 5),
+        ("Float64Array", 7),
+    ] {
+        let ir = ir(kind, rmw());
+        assert_eq!(fast_blocks(&ir).len(), 1, "{kind}: region entered");
+        let pre = region_preheader(&ir);
+        let brand = crate::expr::byte_cell::brand_for_kind(k);
+        let view = (brand | crate::runtime_abi::BYTES_TYPE_VIEW) as u64;
+        assert!(
+            pre.lines()
+                .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {view}"))),
+            "{kind}: the view brand is admitted:\n{pre}"
+        );
+        assert!(
+            pre.contains(&format!(", {PLAIN_OWNER_MASK}")),
+            "{kind}: the view's owner must be plain:\n{pre}"
+        );
+        // 18: a native arena misses. 15: a SharedArrayBuffer selects the copy.
+        for special in [15, 18] {
+            assert!(
+                pre.lines().any(|l| l.contains("icmp eq i64")
+                    && l.trim_end().ends_with(&format!(", {special}"))),
+                "{kind}: shared and arena owners are told apart:\n{pre}"
+            );
+        }
+        assert!(
+            pre.contains(&format!(", {}", (1u64 << 16) | (1 << 24) | (1 << 30))),
+            "{kind}: frozen, resizable and detached cells miss:\n{pre}"
+        );
+    }
+}
+
+/// Negative control: `PERRY_REGION_VIEWS=0` admits only the owner brand at
+/// a declared receiver, as before views reached the region.
+#[test]
+fn region_views_off_switch_admits_owners_only() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_REGION_VIEWS", "0") };
+    let ir = ir("Uint32Array", rmw());
+    let pre = region_preheader(&ir);
+    let view =
+        (crate::expr::byte_cell::brand_for_kind(5) | crate::runtime_abi::BYTES_TYPE_VIEW) as u64;
+    assert!(
+        !pre.lines()
+            .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {view}"))),
+        "no view admission:\n{pre}"
+    );
+    assert!(!pre.contains(&format!(", {PLAIN_OWNER_MASK}")), "{pre}");
+}
+
+/// A masked read of a declared typed array is the region's: the
+/// packed-Array tiers, whose typed-array copies send a view to the
+/// per-access loop, are not tried first.
+#[test]
+fn a_declared_typed_array_loop_takes_the_region_before_the_packed_tiers() {
+    let body = vec![store_at(
+        7,
+        get(3),
+        index(1, bin(BinaryOp::BitAnd, get(3), Expr::Integer(3))),
+    )];
+    let ir = ir("Int32Array", body.clone());
+    assert_eq!(fast_blocks(&ir).len(), 1, "region entered:\n{ir}");
+    assert!(!ir.contains("packed_f64_range"), "no packed tier:\n{ir}");
+}
+
+/// A `.length` bound over a declared receiver: an owner without a bag links
+/// nothing and a view without one links its owner; either passes the bag
+/// test, nothing else does.
+#[test]
+fn a_length_bound_admits_an_unbagged_view() {
+    let ir = ir_loop(
+        Type::Named("Uint16Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::PropertyGet {
+            byte_offset: 0,
+            byte_end: 0,
+            object: Box::new(get(1)),
+            property: "length".into(),
+        },
+        rmw(),
+        Default::default(),
+    );
+    assert_eq!(fast_blocks(&ir).len(), 1, "region entered:\n{ir}");
+    let pre = region_preheader(&ir);
+    let link = format!(", {}", crate::runtime_abi::BYTES_LINK);
+    let tested = pre
+        .lines()
+        .skip_while(|l| !(l.contains("add i64") && l.ends_with(&link)));
+    let tested: Vec<_> = tested.collect();
+    assert!(
+        tested
+            .iter()
+            .any(|l| l.contains("icmp eq i64") && l.ends_with(", 0"))
+            && tested.iter().any(|l| l.contains("or i1")),
+        "no-bag test is link == 0 or link == owner:\n{pre}"
+    );
+}
+
+/// The text of the region copy whose first block is labelled `prefix...`.
+fn copy_block<'a>(ir: &'a str, prefix: &str) -> &'a str {
+    let start = ir
+        .find(&format!("\n{prefix}"))
+        .unwrap_or_else(|| panic!("no {prefix} block:\n{ir}"));
+    let body = &ir[start + 1..];
+    &body[..body.find("\n\n").unwrap_or(body.len())]
+}
+
+/// The copy that starts at `label`, with the blocks converting a value to an
+/// int32 splits it into (x86-64; Apple arm64 converts in one instruction).
+fn with_conversions(ir: &str, label: &str) -> String {
+    let start = ir.find(&format!("\n{label}")).expect("the copy") + 1;
+    let mut lines = ir[start..].lines();
+    let first = lines.next().expect("its label");
+    let rest =
+        lines.take_while(|l| l.starts_with("toint32.") || l.is_empty() || l.starts_with(' '));
+    std::iter::once(first)
+        .chain(rest)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// R-SAB-VIEW: a declared receiver may be a view over a SharedArrayBuffer.
+/// The loop has a second copy for it: the same instructions with every lane
+/// `unordered`, while the copy for private storage keeps plain lanes.
+#[test]
+fn shared_storage_runs_its_own_copy_with_unordered_lanes() {
+    for (kind, ty, align) in [
+        ("Uint8Array", "i8", 1),
+        ("Int16Array", "i16", 2),
+        ("Uint32Array", "i32", 4),
+        ("Float32Array", "float", 4),
+        ("Float64Array", "double", 8),
+    ] {
+        let ir = ir(kind, rmw());
+        let fast = copy_block(&ir, "indexed.owner.fast.");
+        let shared = with_conversions(&ir, "indexed.owner.shared.");
+        assert!(!fast.contains("atomic"), "{kind}: plain copy:\n{fast}");
+        assert!(fast.contains(&format!("load {ty}, ptr")), "{kind}:\n{fast}");
+        for access in [
+            format!("load atomic {ty}, ptr "),
+            format!("store atomic {ty} "),
+        ] {
+            assert!(shared.contains(&access), "{kind}: {access}:\n{shared}");
+        }
+        let lanes = shared
+            .matches(&format!(" unordered, align {align}"))
+            .count();
+        assert_eq!(lanes, 2, "{kind}: load and store:\n{shared}");
+        assert!(
+            !shared.contains("@js_"),
+            "{kind}: no runtime call:\n{shared}"
+        );
+    }
+}
+
+/// Negative control: `PERRY_SAB_VIEWS=0` refuses shared owners again and
+/// emits no second copy.
+#[test]
+fn sab_views_off_switch_emits_one_copy() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_SAB_VIEWS", "0") };
+    let ir = ir("Uint32Array", rmw());
+    assert_eq!(fast_blocks(&ir).len(), 1);
+    assert!(!ir.contains("\nindexed.owner.shared."), "{ir}");
+    assert!(!ir.contains(" unordered, align 4"), "{ir}");
+    let pre = region_preheader(&ir);
+    let shared = pre
+        .lines()
+        .position(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(", 15"))
+        .expect("the shared test");
+    let refused = pre
+        .lines()
+        .skip(shared)
+        .take(2)
+        .any(|l| l.contains("or i1"));
+    assert!(refused, "shared or arena is refused:\n{pre}");
+}
+
+/// A receiver the facts prove an owner is never a view: one copy.
+#[test]
+fn a_proven_owner_has_no_shared_copy() {
+    let ir = ir_with_facts("Uint8Array", rmw(), u8_owner(1, 4));
+    assert_eq!(fast_blocks(&ir).len(), 1);
+    assert!(!ir.contains("\nindexed.owner.shared."), "{ir}");
+}
+
+/// `const k = a[i & 3] & 1; b[k] = k`: one source read is one load, although
+/// `k` is used as an index and as a value. Two loads of shared storage could
+/// see two values.
+#[test]
+fn an_index_read_from_an_element_is_read_once() {
+    let read = index(1, bin(BinaryOp::BitAnd, get(3), Expr::Integer(3)));
+    let body = vec![
+        let_(20, bin(BinaryOp::BitAnd, read, Expr::Integer(1)), false),
+        store_at(7, get(20), get(20)),
+    ];
+    let ir = ir("Uint32Array", body);
+    assert_eq!(fast_blocks(&ir).len(), 1, "region entered:\n{ir}");
+    let shared = copy_block(&ir, "indexed.owner.shared.");
+    let loads = shared.matches("load atomic i32").count();
+    assert_eq!(loads, 1, "one read of a[i & 3]:\n{shared}");
+}
+
+/// The type bytes the owner checks of `ir` accept, in ascending order.
+fn accepted_brands(ir: &str) -> Vec<u8> {
+    let mask = (0xffu64 | (1 << 16) | (1 << 24) | (1 << 30)).to_string();
+    let mut brands = Vec::new();
+    for line in ir.lines().filter(|l| l.ends_with(&format!(", {mask}"))) {
+        let value = line.trim().split(' ').next().unwrap();
+        let test = format!("icmp eq i64 {value}, ");
+        let brand = ir.lines().find_map(|l| l.split_once(&test)).unwrap().1;
+        brands.push(brand.trim().parse().unwrap());
+    }
+    brands.sort_unstable();
+    brands
+}
+
+/// A check build accepts each brand a proven owner of the kind can have and
+/// stops on every other. `Buffer.alloc` is a kind 1 owner with its own brand.
+#[test]
+fn check_mode_accepts_the_brands_of_a_proven_owner_and_no_other() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_VERIFY_FACTS", "1") };
+    for (name, kind) in [
+        ("Int8Array", 0u8),
+        ("Uint8Array", 1),
+        ("Int16Array", 2),
+        ("Uint32Array", 5),
+        ("Float32Array", 6),
+        ("Float64Array", 7),
+    ] {
+        let mut facts = u8_owner(1, 4);
+        facts.indexed_owners.get_mut(&1).unwrap().kind = kind;
+        let ir = ir_with_facts(name, rmw(), facts);
+        let own = crate::expr::byte_cell::brand_for_kind(kind);
+        let expected = match kind {
+            1 => vec![own, crate::runtime_abi::GC_TYPE_BUFFER],
+            _ => vec![own],
+        };
+        assert_eq!(accepted_brands(&ir), expected, "{name}:\n{ir}");
+        assert_eq!(fast_blocks(&ir).len(), 1, "{name}: region entered");
+        assert!(ir.contains("indexed.owner.verify_miss"), "{name}:\n{ir}");
+    }
+}
+
+/// Negative control: a normal build does not test a proven owner's brand.
+#[test]
+fn a_normal_build_does_not_test_a_proven_owner_brand() {
+    let ir = ir_with_facts("Uint8Array", rmw(), u8_owner(1, 4));
+    assert_eq!(fast_blocks(&ir).len(), 1);
+    assert!(accepted_brands(&ir).is_empty(), "{ir}");
 }

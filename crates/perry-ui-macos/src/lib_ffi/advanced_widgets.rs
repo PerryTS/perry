@@ -9,20 +9,3 @@ pub extern "C" fn perry_ui_image_create_url(url_ptr: i64, alt_ptr: i64) -> i64 {
 }
 
 // ---- Command palette (issue #477) ----
-
-/// Set a rich tooltip on a widget. The tooltip body is `content_handle`
-/// (any pre-built widget tree) and is presented in a borderless NSPanel
-/// after `hover_delay_ms` of mouse hover. See issue #479.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_rich_tooltip(
-    handle: i64,
-    content_handle: i64,
-    hover_delay_ms: f64,
-) {
-    let delay = if hover_delay_ms.is_nan() || hover_delay_ms < 0.0 {
-        500
-    } else {
-        hover_delay_ms as u32
-    };
-    widgets::rich_tooltip::set_rich_tooltip(handle, content_handle, delay);
-}

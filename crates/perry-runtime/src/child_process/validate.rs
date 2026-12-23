@@ -13,48 +13,9 @@
 use crate::value::JSValue;
 
 use super::{
-    cp_array_ptr, cp_box_ptr, cp_get_field, cp_object_ptr, cp_signal_is_valid, cp_stdio_stream_fd,
+    cp_array_ptr, cp_get_field, cp_object_ptr, cp_signal_is_valid, cp_stdio_stream_fd,
     cp_value_to_string,
 };
-
-fn cp_inspect_received_string(received: &str) -> String {
-    // Node's ERR_INVALID_ARG_VALUE uses util.inspect's string quoting: prefer
-    // a delimiter absent from the value, and escape controls/backslashes.
-    let quote = if !received.contains('\'') {
-        '\''
-    } else if !received.contains('"') {
-        '"'
-    } else if !received.contains('`') && !received.contains("${") {
-        '`'
-    } else {
-        '\''
-    };
-    let mut display = String::with_capacity(received.len() + 2);
-    display.push(quote);
-    for ch in received.chars() {
-        match ch {
-            '\0' => display.push_str("\\x00"),
-            '\x08' => display.push_str("\\b"),
-            '\x0c' => display.push_str("\\f"),
-            '\n' => display.push_str("\\n"),
-            '\r' => display.push_str("\\r"),
-            '\t' => display.push_str("\\t"),
-            '\x0b' => display.push_str("\\v"),
-            '\\' => display.push_str("\\\\"),
-            ch if ch == quote => {
-                display.push('\\');
-                display.push(ch);
-            }
-            ch if ch.is_ascii_control() => {
-                use std::fmt::Write;
-                let _ = write!(display, "\\x{:02x}", ch as u32);
-            }
-            ch => display.push(ch),
-        }
-    }
-    display.push(quote);
-    display
-}
 
 fn cp_throw_null_bytes(name: &str, received: &str, path_like: bool) -> ! {
     let subject = if name.starts_with("options.") {
@@ -67,7 +28,7 @@ fn cp_throw_null_bytes(name: &str, received: &str, path_like: bool) -> ! {
     } else {
         "a string without null bytes"
     };
-    let display = cp_inspect_received_string(received);
+    let display = crate::validators::received::inspect_string_quoted(received);
     let message = format!("The {subject} '{name}' must be {expected}. Received {display}");
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
 }
@@ -157,22 +118,23 @@ pub(super) fn cp_validate_args(value: f64) -> f64 {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
-/// Validate a raw args slot after codegen/native-module dispatch has stripped
-/// its NaN-box tag. Only real heap pointers can name an args array; nullish and
-/// options-overload sentinels are intentionally ignored. Re-boxing lets the
-/// shared validator preserve the original array index in its error message.
-///
-/// # Safety
-///
-/// A non-sentinel `args_ptr` must be a runtime-managed heap pointer.
-///
-/// Returns the slot as it is after the checks, which can move the list.
-pub(super) unsafe fn cp_validate_raw_args(args_ptr: i64) -> i64 {
-    if args_ptr <= 0 || !crate::value::addr_class::is_above_handle_band(args_ptr as usize) {
-        return args_ptr;
+fn cp_throw_options_object_type(value: f64) -> ! {
+    let message = format!(
+        "The \"options\" argument must be of type object. Received {}",
+        crate::fs::validate::describe_received(value)
+    );
+    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+}
+
+/// `execFile`/`execFileSync` reject an option operand that is neither nullish
+/// nor an object (node's `normalizeExecFileArgs`); a function is `execFile`'s
+/// callback in the options slot and is accepted.
+pub(super) fn cp_validate_exec_file_options(value: f64) {
+    let js = JSValue::from_bits(value.to_bits());
+    if js.is_undefined() || js.is_null() || js.is_pointer() {
+        return;
     }
-    let args = cp_validate_args(cp_box_ptr(args_ptr as *const u8));
-    (args.to_bits() & crate::value::POINTER_MASK) as i64
+    cp_throw_options_object_type(value);
 }
 
 fn cp_throw_option_type(name: &str, value: f64) -> ! {
@@ -268,11 +230,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) -> f64 {
         return value;
     }
     if cp_object_ptr(value).is_none() {
-        let message = format!(
-            "The \"options\" argument must be of type object. Received {}",
-            crate::fs::validate::describe_received(value)
-        );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+        cp_throw_options_object_type(value);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(value);
@@ -491,6 +449,16 @@ pub extern "C" fn js_child_process_validate_spawn_args(
     sync: i32,
     allow_null: i32,
 ) -> f64 {
+    // `fork` (the `allow_null` overload) checks a primitive with node's
+    // `validateArray`, whose message names an Array, not an object.
+    let js = JSValue::from_bits(value.to_bits());
+    if allow_null != 0 && !js.is_undefined() && !js.is_null() && !js.is_pointer() {
+        let message = format!(
+            "The \"args\" argument must be an instance of Array. Received {}",
+            crate::fs::validate::describe_received(value)
+        );
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+    }
     let value = cp_validate_args(value);
     if cp_array_ptr(value).is_none() && cp_object_ptr(value).is_some() {
         return cp_validate_options(value, sync != 0, allow_null != 0);

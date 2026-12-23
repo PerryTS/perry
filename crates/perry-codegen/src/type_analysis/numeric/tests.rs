@@ -13,6 +13,8 @@ use perry_hir::{
 
 #[path = "scalar_own_read_tests.rs"]
 mod scalar_own_read_tests;
+#[path = "update_number_tests.rs"]
+mod update_number_tests;
 
 fn ir_opts() -> CompileOptions {
     CompileOptions {
@@ -109,6 +111,8 @@ fn probe_module(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
@@ -140,11 +144,13 @@ fn probe_module(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
         exported_functions: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -210,6 +216,41 @@ fn probe_ir(ir: &str) -> &str {
         .expect("probe function definition");
     let end = start + ir[start..].find("\n}").expect("probe function end");
     &ir[start..end]
+}
+
+#[test]
+fn a_view_length_needs_its_accessor_for_numeric_addition() {
+    for relink in [false, true] {
+        let mut body = vec![Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 10,
+            name: "view".to_string(),
+            ty: Type::Named("Uint8Array".to_string()),
+            mutable: false,
+            init: Some(Expr::Uint8ArrayNew(Some(Box::new(Expr::Number(3.0))))),
+        }];
+        if relink {
+            body.push(Stmt::Expr(Expr::ObjectSetPrototypeOf(
+                Box::new(Expr::LocalGet(10)),
+                Box::new(Expr::Null),
+            )));
+        }
+        body.push(Stmt::Return(Some(length_plus_one(Expr::LocalGet(10))), 0));
+        let module = probe_module("view_length.ts", Vec::new(), body);
+        let mut opts = ir_opts();
+        std::sync::Arc::make_mut(&mut opts.program_facts.elision).typed_metadata_unwritten = true;
+        let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+        let probe = probe_ir(&ir);
+        assert_eq!(
+            probe.contains("@js_dynamic_string_or_number_add("),
+            relink,
+            "{probe}"
+        );
+        if !relink {
+            assert!(probe.contains("fadd double"), "{probe}");
+        }
+    }
 }
 
 #[test]

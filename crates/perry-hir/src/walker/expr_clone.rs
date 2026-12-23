@@ -60,6 +60,14 @@ impl Clone for Expr {
     }
 }
 
+/// The copy of `e` with each child the walkers visit replaced by `f` of it:
+/// only this node is copied, so a recursive `f` copies each node once.
+pub(crate) fn map_expr_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
+    let mut kids = Vec::new();
+    walk_expr_children(e, &mut |c| kids.push(f(c)));
+    copy_node(e, kids.len(), &mut kids)
+}
+
 /// The copy of `e`, its `kids` children's copies the last ones of `done`
 /// (taken from it).
 fn copy_node(e: &Expr, kids: usize, done: &mut Vec<Expr>) -> Expr {
@@ -816,8 +824,10 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             method_name,
             args,
             byte_offset,
+            callee_text,
         } => Expr::StaticMethodCall {
             byte_offset: *byte_offset,
+            callee_text: callee_text.clone(),
             class_name: class_name.clone(),
             method_name: method_name.clone(),
             args: Shallow::shallow(args, n),
@@ -1062,6 +1072,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. }
+        | Expr::AwaitSite { .. }
         | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
         | Expr::CurrentStepClosure { .. }
@@ -1149,8 +1160,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ChildProcessSpawnBackground { .. }
         | Expr::ChildProcessGetProcessStatus { .. }
         | Expr::ChildProcessKillProcess { .. } => shallow_host::shallow(e, n),
-        Expr::FetchWithOptions { .. }
-        | Expr::FetchGetWithAuth { .. }
+        Expr::FetchGetWithAuth { .. }
         | Expr::FetchPostWithAuth { .. }
         | Expr::NetCreateServer { .. }
         | Expr::NetCreateConnection { .. }
@@ -1359,7 +1369,6 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ObjectCoerce { .. }
         | Expr::BooleanCoerce { .. }
         | Expr::IsNaN { .. }
-        | Expr::IsUndefinedOrBareNan { .. }
         | Expr::IsFinite { .. }
         | Expr::NumberIsNaN { .. }
         | Expr::NumberIsFinite { .. }

@@ -276,22 +276,19 @@ pub(crate) unsafe fn selected_normalized_constant(
         module_name
     };
 
-    // #3906/#3679: node:v8 lifecycle namespaces. `v8.startupSnapshot` /
-    // `v8.promiseHooks` are object-valued exports; resolve them to dedicated
-    // native-module namespace objects so `typeof === "object"` and their
-    // methods dispatch through `dispatch_native_module_method`. Handled here
-    // (rather than only in the codegen `js_native_module_property_by_name`
-    // path) so dynamic reads — `v8["promiseHooks"]`, `const { promiseHooks } =
-    // v8` — resolve to the same object instead of `undefined`.
+    // Default and named reads share the export's existing live binding,
+    // whichever form initializes the namespace first.
     if module_name == "v8" && matches!(property, "startupSnapshot" | "promiseHooks") {
-        let submodule = if property == "startupSnapshot" {
-            "v8.startupSnapshot"
+        let (member, namespace) = if property == "startupSnapshot" {
+            ("startupSnapshot", "v8.startupSnapshot")
         } else {
-            "v8.promiseHooks"
+            ("promiseHooks", "v8.promiseHooks")
         };
-        return Some(js_create_native_module_namespace(
-            submodule.as_ptr(),
-            submodule.len(),
+        return Some(super::selected_native_export_value(
+            "v8",
+            member,
+            false,
+            || js_create_native_module_namespace(namespace.as_ptr(), namespace.len()),
         ));
     }
 
@@ -309,94 +306,10 @@ pub(crate) unsafe fn selected_normalized_constant(
         return Some(crate::bun_ffi::types::suffix_value());
     }
 
-    let o_nofollow: f64 = {
-        #[cfg(target_os = "macos")]
-        {
-            0x0100 as f64
-        }
-        #[cfg(target_os = "linux")]
-        {
-            0x20000 as f64
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            0x0100 as f64
-        }
-    };
-    let o_creat = {
-        #[cfg(unix)]
-        {
-            libc::O_CREAT as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x200 as f64
-        }
-    };
-    let o_trunc = {
-        #[cfg(unix)]
-        {
-            libc::O_TRUNC as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x400 as f64
-        }
-    };
-    let o_append = {
-        #[cfg(unix)]
-        {
-            libc::O_APPEND as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x8 as f64
-        }
-    };
-    let o_excl = {
-        #[cfg(unix)]
-        {
-            libc::O_EXCL as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x800 as f64
-        }
-    };
-
-    // Helper for fs constants — shared between "fs" and "fs.constants" modules.
-    // Using a nested match (module first, then property) instead of OR patterns
-    // on tuples, because rustc's match optimizer can miscompile tuple OR patterns
-    // by absorbing one alternative's entries into the other branch's decision tree.
-    let fs_const = |prop: &str| -> Option<f64> {
-        match prop {
-            "F_OK" => Some(0.0),
-            "R_OK" => Some(4.0),
-            "W_OK" => Some(2.0),
-            "X_OK" => Some(1.0),
-            "O_RDONLY" => Some(0.0),
-            "O_WRONLY" => Some(1.0),
-            "O_RDWR" => Some(2.0),
-            "O_NOFOLLOW" => Some(o_nofollow),
-            "O_CREAT" => Some(o_creat),
-            "O_TRUNC" => Some(o_trunc),
-            "O_APPEND" => Some(o_append),
-            "O_EXCL" => Some(o_excl),
-            "COPYFILE_EXCL" => Some(1.0),
-            "COPYFILE_FICLONE" => Some(2.0),
-            "COPYFILE_FICLONE_FORCE" => Some(4.0),
-            "S_IRUSR" => Some(0o400 as f64),
-            "S_IWUSR" => Some(0o200 as f64),
-            "S_IXUSR" => Some(0o100 as f64),
-            "S_IRGRP" => Some(0o040 as f64),
-            "S_IWGRP" => Some(0o020 as f64),
-            "S_IXGRP" => Some(0o010 as f64),
-            "S_IROTH" => Some(0o004 as f64),
-            "S_IWOTH" => Some(0o002 as f64),
-            "S_IXOTH" => Some(0o001 as f64),
-            _ => None,
-        }
-    };
+    // Nested match (module first, then property) below rather than OR patterns
+    // on tuples: rustc's match optimizer can miscompile tuple OR patterns by
+    // absorbing one alternative's entries into the other branch's decision tree.
+    let fs_const = fs_const_head;
 
     // #3683: POSIX file-mode/open flags, libuv dirent/symlink/copyfile flags.
     // libuv (UV_*) values are platform-independent. S_IF* file-type masks are
@@ -418,37 +331,9 @@ pub(crate) unsafe fn selected_normalized_constant(
 
     let os_errno_const = os_errno_const_lookup;
 
-    let os_priority_const = |prop: &str| -> Option<f64> {
-        match prop {
-            "PRIORITY_LOW" => Some(19.0),
-            "PRIORITY_BELOW_NORMAL" => Some(10.0),
-            "PRIORITY_NORMAL" => Some(0.0),
-            "PRIORITY_ABOVE_NORMAL" => Some(-7.0),
-            "PRIORITY_HIGH" => Some(-14.0),
-            "PRIORITY_HIGHEST" => Some(-20.0),
-            _ => None,
-        }
-    };
+    let os_priority_const = os_priority_const_lookup;
 
-    let os_dlopen_const = |prop: &str| -> Option<f64> {
-        #[cfg(unix)]
-        {
-            match prop {
-                "RTLD_LAZY" => Some(libc::RTLD_LAZY as f64),
-                "RTLD_NOW" => Some(libc::RTLD_NOW as f64),
-                "RTLD_GLOBAL" => Some(libc::RTLD_GLOBAL as f64),
-                "RTLD_LOCAL" => Some(libc::RTLD_LOCAL as f64),
-                #[cfg(all(target_os = "linux", target_env = "gnu"))]
-                "RTLD_DEEPBIND" => Some(libc::RTLD_DEEPBIND as f64),
-                _ => None,
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = prop;
-            None
-        }
-    };
+    let os_dlopen_const = os_dlopen_const_lookup;
 
     // Issue #649: `crypto.constants.RSA_PKCS1_PADDING` etc. OpenSSL-defined
     // stable values; hardcoded to match Node 24.x's published table.
@@ -475,6 +360,8 @@ pub(crate) unsafe fn selected_normalized_constant(
         // and `performance.nodeTiming`.
         "perf_hooks" => match property {
             "performance" => Some(crate::perf_hook_slots::performance_namespace()),
+            // The members of `performance`: the exports object lacks them.
+            "timeOrigin" | "nodeTiming" if is_cjs_default_object => None,
             "timeOrigin" => Some(crate::perf_clock::time_origin_ms()),
             "nodeTiming" => Some(crate::perf_hook_slots::js_perf_node_timing()),
             // `constants` is its own namespace in Node: sharing the `perf_hooks` tag would make
@@ -723,12 +610,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "TextDecoder" => Some(crate::object::builtin_constructor_value("TextDecoder")),
             _ => None,
         },
-        "assert" => match property {
-            "strict" => Some(create_sub_namespace("assert/strict")),
-            _ => None,
-        },
-        "assert/strict" => match property {
-            "strict" => Some(native_namespace_or_create("assert/strict", namespace_obj)),
+        "assert" | "assert/strict" => match property {
+            "strict" => cjs_default_export_value("assert/strict"),
             _ => None,
         },
         "domain" => match property {
@@ -823,15 +706,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "subtle" => Some(subtle_crypto_namespace()),
             _ => None,
         },
-        "crypto.webcrypto" => match property {
-            "subtle" => Some(subtle_crypto_namespace()),
-            "constructor" => Some(crate::object::builtin_constructor_value("Crypto")),
-            _ => None,
-        },
-        "crypto.subtle" => match property {
-            "constructor" => Some(crate::object::builtin_constructor_value("SubtleCrypto")),
-            _ => None,
-        },
+        // WebCrypto instance members (including the subtle accessor)
+        // are inherited from their actual prototypes.
         "crypto.constants" => crypto_const(property).or_else(|| {
             matches!(property, "defaultCoreCipherList" | "defaultCipherList")
                 .then(|| str_val(DEFAULT_CORE_CIPHER_LIST))
@@ -952,6 +828,130 @@ pub(crate) fn native_module_constant_is_live(module_name: &str, property: &str) 
     )
 }
 
+/// The `fs.constants` values `fs_const_tail_lookup` does not hold.
+fn fs_const_head(prop: &str) -> Option<f64> {
+    let o_nofollow: f64 = {
+        #[cfg(target_os = "macos")]
+        {
+            0x0100 as f64
+        }
+        #[cfg(target_os = "linux")]
+        {
+            0x20000 as f64
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            0x0100 as f64
+        }
+    };
+    let o_creat = {
+        #[cfg(unix)]
+        {
+            libc::O_CREAT as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x200 as f64
+        }
+    };
+    let o_trunc = {
+        #[cfg(unix)]
+        {
+            libc::O_TRUNC as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x400 as f64
+        }
+    };
+    let o_append = {
+        #[cfg(unix)]
+        {
+            libc::O_APPEND as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x8 as f64
+        }
+    };
+    let o_excl = {
+        #[cfg(unix)]
+        {
+            libc::O_EXCL as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x800 as f64
+        }
+    };
+
+    match prop {
+        "F_OK" => Some(0.0),
+        "R_OK" => Some(4.0),
+        "W_OK" => Some(2.0),
+        "X_OK" => Some(1.0),
+        "O_RDONLY" => Some(0.0),
+        "O_WRONLY" => Some(1.0),
+        "O_RDWR" => Some(2.0),
+        "O_NOFOLLOW" => Some(o_nofollow),
+        "O_CREAT" => Some(o_creat),
+        "O_TRUNC" => Some(o_trunc),
+        "O_APPEND" => Some(o_append),
+        "O_EXCL" => Some(o_excl),
+        "COPYFILE_EXCL" => Some(1.0),
+        "COPYFILE_FICLONE" => Some(2.0),
+        "COPYFILE_FICLONE_FORCE" => Some(4.0),
+        "S_IRUSR" => Some(0o400 as f64),
+        "S_IWUSR" => Some(0o200 as f64),
+        "S_IXUSR" => Some(0o100 as f64),
+        "S_IRGRP" => Some(0o040 as f64),
+        "S_IWGRP" => Some(0o020 as f64),
+        "S_IXGRP" => Some(0o010 as f64),
+        "S_IROTH" => Some(0o004 as f64),
+        "S_IWOTH" => Some(0o002 as f64),
+        "S_IXOTH" => Some(0o001 as f64),
+        _ => None,
+    }
+}
+
+/// Every `fs.constants` value on this target; `Object.keys(fs.constants)`
+/// keeps the keys this answers (`module_keys::present_keys`).
+pub(crate) fn fs_constants_lookup(prop: &str) -> Option<f64> {
+    fs_const_head(prop).or_else(|| fs_const_tail_lookup(prop))
+}
+
+pub(crate) fn os_priority_const_lookup(prop: &str) -> Option<f64> {
+    match prop {
+        "PRIORITY_LOW" => Some(19.0),
+        "PRIORITY_BELOW_NORMAL" => Some(10.0),
+        "PRIORITY_NORMAL" => Some(0.0),
+        "PRIORITY_ABOVE_NORMAL" => Some(-7.0),
+        "PRIORITY_HIGH" => Some(-14.0),
+        "PRIORITY_HIGHEST" => Some(-20.0),
+        _ => None,
+    }
+}
+
+pub(crate) fn os_dlopen_const_lookup(prop: &str) -> Option<f64> {
+    #[cfg(unix)]
+    {
+        match prop {
+            "RTLD_LAZY" => Some(libc::RTLD_LAZY as f64),
+            "RTLD_NOW" => Some(libc::RTLD_NOW as f64),
+            "RTLD_GLOBAL" => Some(libc::RTLD_GLOBAL as f64),
+            "RTLD_LOCAL" => Some(libc::RTLD_LOCAL as f64),
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            "RTLD_DEEPBIND" => Some(libc::RTLD_DEEPBIND as f64),
+            _ => None,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = prop;
+        None
+    }
+}
+
 /// Sorted table for `fs_const_tail`: block-level `#[cfg]` predicates mirrored
 /// verbatim as per-platform tables; per-arm cfg chains composed with
 /// `not(any(..))` so first-match-wins semantics survive; every value kept
@@ -1038,6 +1038,22 @@ static FS_CONST_TAIL_TABLE: &[(&str, f64)] = &[
     ("UV_FS_O_FILEMAP", (0x2000_0000) as f64),
     #[cfg(all(not(windows), not(any(windows))))]
     ("UV_FS_O_FILEMAP", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_RANDOM", (0x0010) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_RANDOM", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_SEQUENTIAL", (0x0020) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_SEQUENTIAL", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_SHORT_LIVED", (0x1000) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_SHORT_LIVED", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_TEMPORARY", (0x0040) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_TEMPORARY", (0) as f64),
     ("UV_FS_SYMLINK_DIR", (1) as f64),
     ("UV_FS_SYMLINK_JUNCTION", (2) as f64),
 ];
@@ -1075,6 +1091,19 @@ fn fs_const_tail_reference(prop: &str) -> Option<f64> {
         "UV_FS_O_FILEMAP" => Some(0x2000_0000),
         #[cfg(not(windows))]
         "UV_FS_O_FILEMAP" => Some(0),
+        // libuv's other Windows-only open flags (`_O_*` in <fcntl.h>).
+        #[cfg(windows)]
+        "UV_FS_O_TEMPORARY" => Some(0x0040),
+        #[cfg(windows)]
+        "UV_FS_O_SHORT_LIVED" => Some(0x1000),
+        #[cfg(windows)]
+        "UV_FS_O_SEQUENTIAL" => Some(0x0020),
+        #[cfg(windows)]
+        "UV_FS_O_RANDOM" => Some(0x0010),
+        #[cfg(not(windows))]
+        "UV_FS_O_TEMPORARY" | "UV_FS_O_SHORT_LIVED" | "UV_FS_O_SEQUENTIAL" | "UV_FS_O_RANDOM" => {
+            Some(0)
+        }
         // POSIX combined rwx permission masks (stable across platforms).
         "S_IRWXU" => Some(0o700),
         "S_IRWXG" => Some(0o070),
@@ -1188,20 +1217,12 @@ pub(crate) unsafe fn nm_const_inspector(
             "DOMStorage" => Some(cached_inspector_object("DOMStorage", || {
                 create_sub_namespace("inspector.DOMStorage")
             })),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector", "Session");
-                crate::node_inspector::install_session_prototype(value, false);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_session_export(0)),
             _ => None,
         },
         "inspector/promises" => match property {
             "default" if !is_cjs_default_object => cjs_default_export_value("inspector/promises"),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector/promises", "Session");
-                crate::node_inspector::install_session_prototype(value, true);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_promises_session_export(0)),
             // Node's promise entry point spreads the callback namespace and
             // replaces only Session, so read the callback export itself.
             _ => {

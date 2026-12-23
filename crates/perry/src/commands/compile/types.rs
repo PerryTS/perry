@@ -13,6 +13,20 @@ use std::path::PathBuf;
 use perry_hir::{Module as HirModule, ModuleKind};
 use serde::{Deserialize, Serialize};
 
+/// Format of the `--emit-intents` manifest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum IntentsFormat {
+    /// Perry's manifest (`perry_intents`), every `@tool` field verbatim.
+    #[default]
+    Json,
+    /// Human-readable documentation, one section per tool.
+    Markdown,
+    /// An MCP `tools/list` result with a JSON Schema per tool.
+    Mcp,
+    /// A Swift App Intents source calling `perry_intent_dispatch`.
+    Swift,
+}
+
 /// JavaScript host compatibility surface exposed to compiled code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum JavaScriptPlatform {
@@ -21,6 +35,22 @@ pub enum JavaScriptPlatform {
     Node,
     /// Install a real `globalThis.Bun` namespace backed by Perry's Bun shims.
     Bun,
+}
+
+/// How the whole-program analysis (the facts) is used (`--facts`, owner
+/// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum FactsMode {
+    /// The default: the analysis runs within its work budget
+    /// (`--facts-budget`, default none); past it the program is compiled
+    /// without whole-program optimization and the build still finishes.
+    Production,
+    /// No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
+    Off,
+    /// For perry's developers: no budget, and the analysis stops at the
+    /// first value it cannot know (`--facts-stop-at`), naming it; with
+    /// `--facts-list-unknown` it lists every such value instead.
+    Dev,
 }
 
 /// Browser parser/evaluation goal, explicit and independent of path syntax.
@@ -126,6 +156,22 @@ pub struct CompileArgs {
     /// Print the HIR (for debugging)
     #[arg(long)]
     pub print_hir: bool,
+
+    /// Write the JSON manifest of the program's `@tool` methods
+    /// (`perry/tools`) to this path
+    #[arg(long, value_name = "PATH")]
+    pub emit_intents: Option<PathBuf>,
+
+    /// Experimental: write each module's source into this directory with the
+    /// types Perry proved (number, string, number[]) inserted as TypeScript
+    /// annotations on their `let`/`const`/`var` declarations. Unproven
+    /// bindings stay as written; `.js` modules are written as `.ts`.
+    #[arg(long, value_name = "DIR")]
+    pub emit_types: Option<PathBuf>,
+
+    /// Format of the `--emit-intents` manifest
+    #[arg(long, value_enum, default_value_t, value_name = "FORMAT")]
+    pub intents_format: IntentsFormat,
 
     /// Don't link, just produce object file
     #[arg(long)]
@@ -303,9 +349,9 @@ pub struct CompileArgs {
     #[arg(long, value_name = "SPECIFIER=FILE")]
     pub module_alias: Vec<String>,
 
-    /// Enable type checking via tsgo (Microsoft's native TypeScript checker).
+    /// Enable type checking via TypeScript's native compiler.
     /// Resolves cross-file types, interfaces, and generics for better optimization.
-    /// Requires: npm install -g @typescript/native-preview
+    /// Requires: npm install --save-dev typescript@7.1.2
     #[arg(long)]
     pub type_check: bool,
 
@@ -461,6 +507,31 @@ pub struct CompileArgs {
     #[arg(long)]
     pub fast_math: bool,
 
+    /// How the whole-program analysis is used. `production` (the default):
+    /// it runs within its work budget (`--facts-budget`, default none); past the budget the
+    /// program is compiled without whole-program optimization (correct,
+    /// slower) and the build still finishes. `off`: no whole-program
+    /// analysis. `dev` runs without limits and stops at the first unknown value. See
+    /// `docs/src/cli/whole-program-analysis.md`.
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub facts: Option<FactsMode>,
+
+    /// The whole-program analysis's work budget, in work units, or
+    /// `unlimited` (the default for now). Counted in work, not seconds, so a build gives the same
+    /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
+    #[arg(long, value_name = "UNITS|unlimited")]
+    pub facts_budget: Option<String>,
+
+    /// With `--facts dev`: stop at the n-th value the analysis cannot know
+    /// (default 1). Also `PERRY_FACTS_STOP_AT_UNKNOWN`.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "facts_list_unknown")]
+    pub facts_stop_at: Option<u64>,
+
+    /// With `--facts dev`: do not stop; list every value the analysis cannot
+    /// know, in the order it met them. Also `PERRY_FACTS_UNKNOWN_SEEDS=1`.
+    #[arg(long)]
+    pub facts_list_unknown: bool,
+
     /// Turn off the prototype-pollution assumption (DECISIONS 217): by
     /// default perry assumes that a property write whose key is not the
     /// literal `__proto__` (`o[k] = v`, a for-in or `Object.assign` copy,
@@ -470,6 +541,17 @@ pub struct CompileArgs {
     /// `PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`.
     #[arg(long)]
     pub allow_computed_proto_writes: bool,
+
+    /// Let a write whose key the compiler cannot read (`o[k] = v`, an
+    /// `Object.assign` copy, `Object.defineProperty(o, k, d)`) replace a
+    /// built-in static such as `Buffer.from` or a built-in global function, as
+    /// in Node. By default such a write throws a TypeError, because calls of
+    /// a built-in member the source never writes by name are compiled as
+    /// direct calls; with this flag a program that has such writes calls
+    /// those members through their current value. Also settable via
+    /// `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`.
+    #[arg(long)]
+    pub allow_computed_builtin_writes: bool,
 
     /// Control floating-point contraction separately from broad fast-math.
     /// `off` preserves independent multiply/add rounding. `on` and `fast`
@@ -726,6 +808,10 @@ pub struct CompileArgs {
     /// codegen executes and produces records.
     #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "text")]
     pub statepoint_report: Option<StatepointReportFormat>,
+
+    /// The global `--quiet`: silences the compile warnings that honour it.
+    #[arg(skip)]
+    pub quiet: bool,
 }
 
 /// Output format for `--opt-report`.
@@ -812,6 +898,10 @@ pub struct CompilationContext {
     /// The program may read `navigator` / `Navigator` (named, or through an
     /// escaped global object): `Navigator.prototype` gets its getters.
     pub(crate) uses_navigator: bool,
+    /// A module declares a `@tool` method.
+    pub(crate) declares_tools: bool,
+    /// The Swift App Intents of an app bundle built from a program with tools.
+    pub(crate) app_intents_swift: Option<String>,
     pub(crate) uses_typedarray: bool,
     /// An import of anything but local files and `perry/ui` can hand the
     /// program values whose kind its source never names.
@@ -1012,6 +1102,12 @@ pub struct CompilationContext {
     /// and bundlers bind them. A program-wide fact: found after the first
     /// walk, applied by the second.
     pub cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// The CommonJS closed-world bit of the first walk's program
+    /// (`perry_hir::program_is_cjs_closed`), given to the second walk's wrap:
+    /// in a closed program every eligible wrapped module is emitted flat (its
+    /// body at module scope, no factory; rule R-CJS-FLAT). `settle` checks
+    /// that the program lowered from those sources is closed too.
+    pub cjs_wrap_closed: bool,
     /// #1680 (Phase 2 of #1677): build-time codegen steps declared in the
     /// host `package.json` `perry.codegen`. Each is a shell command run
     /// (in `codegen_dir`) before module collection, so a codegen library
@@ -1025,7 +1121,7 @@ pub struct CompilationContext {
     /// `package.json` they were declared in (relative script paths resolve
     /// against it). `None` when no host package.json was found.
     pub codegen_dir: Option<PathBuf>,
-    /// Optional tsgo type checker client (when --type-check is enabled)
+    /// Optional TypeScript checker client (when --type-check is enabled)
     pub type_checker: Option<crate::commands::typecheck::TsGoClient>,
     /// Cache for resolve_import results: (import_source, importer_dir) -> Option<(resolved_path, kind)>
     pub resolve_cache: HashMap<(String, PathBuf), Option<(PathBuf, ModuleKind)>>,
@@ -1516,6 +1612,10 @@ pub struct CompilationContext {
     /// Gates CJS-wrap source mapping capture for debug symbols and text opt
     /// reports, so the default build never records `cjs_wrap_debug_sources`.
     pub debug_symbols: bool,
+    /// Off under `--emit-types`: an inlined call no longer reaches its
+    /// callee, so the facts the annotations come from would miss its
+    /// arguments. The inliner's other passes still run.
+    pub inline_functions: bool,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1557,7 +1657,7 @@ pub enum SideEffects {
 
 /// #2309 (Stage 2): a build-time `define` value. Parsed from `perry.define`
 /// (JSON value) into a folded HIR literal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DefineValue {
     Str(String),
     Bool(bool),
@@ -1632,6 +1732,16 @@ impl CompilationContext {
             .collect()
     }
 
+    /// The C entry points a host calls `@tool` methods through, exported
+    /// only when the program declares one.
+    pub fn tool_host_exports(&self) -> Vec<&'static str> {
+        if self.declares_tools {
+            vec!["perry_intent_dispatch", "perry_intent_free"]
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             native_modules: BTreeMap::new(),
@@ -1648,6 +1758,8 @@ impl CompilationContext {
             uses_messaging: false,
             uses_event_target: false,
             uses_navigator: false,
+            declares_tools: false,
+            app_intents_swift: None,
             uses_typedarray: false,
             has_opaque_imports: false,
             uses_promises: false,
@@ -1702,6 +1814,7 @@ impl CompilationContext {
             checked_compile_package_native_addon_roots: HashSet::new(),
             native_addon_wrapper_roots: BTreeSet::new(),
             cjs_demanded_exports: BTreeMap::new(),
+            cjs_wrap_closed: false,
             codegen_steps: Vec::new(),
             codegen_dir: None,
             type_checker: None,
@@ -1816,6 +1929,7 @@ impl CompilationContext {
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
+            inline_functions: true,
             source_prep_workers: None,
         }
     }
@@ -1854,13 +1968,17 @@ pub struct NativeAddonModule {
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
-    /// `perry.nativeLibrary.abiVersion` — semver range the wrapper
-    /// declares it was built against. Validated against the bundled
-    /// `perry-ffi`'s version (#466 Phase 2). `None` is permitted
-    /// during the v0.5.x cycle but emits a warning; from v0.6.0 it
-    /// becomes a hard resolution error. See
-    /// `docs/src/native-libraries/manifest-v1.md`.
+    /// `perry.nativeLibrary.abiVersion` — semver range of the manifest ABI
+    /// the wrapper declares it was built against. Validated against the
+    /// ABIs this build implements, `perry_api_manifest::NativeAbiVersion`
+    /// (#466 Phase 2). `None` warns and reads as the oldest supported ABI.
+    /// See `docs/src/native-libraries/manifest-v1.md`.
     pub abi_version: Option<String>,
+    /// `perry.nativeLibrary.programAccess: "handed"`: the library reaches
+    /// program values only through what its calls are handed (jsvalue
+    /// arguments, and the arguments of closures it was handed). The facts
+    /// read it (`NativeSignature::handed`); the link stage verifies it.
+    pub handed_only: bool,
     /// FFI function declarations
     pub functions: Vec<NativeFunctionDecl>,
     /// Target-specific build configuration

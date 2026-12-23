@@ -21,6 +21,8 @@ pub(crate) struct ForIn<'s> {
     /// The iterated object's local (`__forin_obj`; for a for-of over its
     /// keys, the operand of `Object.keys` / `getOwnPropertyNames`).
     pub obj: u32,
+    /// The web of the read of `obj` that made the keys (`KeysOf::web`).
+    pub web: Option<u32>,
     /// The loop variable.
     pub key: u32,
     /// The for-in's guard (a for-of walk has none).
@@ -33,6 +35,16 @@ pub(crate) struct ForIn<'s> {
     pub body: &'s [Stmt],
 }
 
+/// The object whose keys a keys Array lists (`Gen::for_in_keys_of`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeysOf {
+    /// The local the keys were read off.
+    pub(crate) obj: u32,
+    /// The web of that read (rule WEB).
+    pub(crate) web: Option<u32>,
+    pub(crate) list: KeyList,
+}
+
 /// `stmts` (the `For` body) as a for-in over the keys local `keys` of
 /// object local `obj` (`Gen::for_in_keys_of`): `if (guard) { const k =
 /// __keys[i]; body }`.
@@ -40,8 +52,9 @@ pub(crate) struct ForIn<'s> {
 #[derive(Clone, Debug)]
 pub(crate) enum EnumSubject {
     /// ENUM1 (exact): the local `__forin_obj` copies, or the operand of
-    /// `Object.keys` whose keys a counted walk binds, never written.
-    Local(u32),
+    /// `Object.keys` whose keys a counted walk binds, never written; with
+    /// the web of that operand's read (`KeysOf::web`).
+    Local(u32, Option<u32>),
     /// F-A (exact): the loop subject path, re-read in the body, with the
     /// gate of its ordinary read (`Gen::path_watch`).
     Path(SubjPath, NodeId),
@@ -102,7 +115,7 @@ pub(crate) fn subj_path(mut e: &Expr) -> Option<SubjPath> {
 
 fn for_in_shape<'s>(
     body: &'s [Stmt],
-    keys_of: impl Fn(u32) -> Option<(u32, KeyList)>,
+    keys_of: impl Fn(u32) -> Option<KeysOf>,
 ) -> Option<ForIn<'s>> {
     let [Stmt::If {
         condition,
@@ -114,12 +127,13 @@ fn for_in_shape<'s>(
     };
     let (bind, rest) = then_branch.split_first()?;
     let (id, keys) = head_bind(bind, head_assign())?;
-    let (obj, list) = keys_of(keys)?;
+    let KeysOf { obj, web, list } = keys_of(keys)?;
     if list != KeyList::ForIn {
         return None;
     }
     Some(ForIn {
         obj,
+        web,
         key: id,
         guard: Some(condition),
         list,
@@ -190,7 +204,7 @@ fn is_head_set(v: &Expr, keys: &crate::pts::FxHashSet<u32>) -> bool {
 /// iterator, 23.1.5.1), so the body is a function of its key as a for-in's.
 fn for_of_keys_shape<'s>(
     body: &'s [Stmt],
-    keys_of: impl Fn(u32) -> Option<(u32, KeyList)>,
+    keys_of: impl Fn(u32) -> Option<KeysOf>,
     walked: impl Fn(u32, u32) -> bool,
 ) -> Option<ForIn<'s>> {
     let (bind, rest) = body.split_first()?;
@@ -205,12 +219,13 @@ fn for_of_keys_shape<'s>(
     let (Expr::LocalGet(arr), Expr::LocalGet(i)) = (object.as_ref(), index.as_ref()) else {
         return None;
     };
-    let (obj, list) = keys_of(*arr)?;
+    let KeysOf { obj, web, list } = keys_of(*arr)?;
     if list == KeyList::ForIn || !walked(*arr, *i) {
         return None;
     }
     Some(ForIn {
         obj,
+        web,
         key: *id,
         guard: None,
         list,
@@ -334,8 +349,13 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
             if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj) || !bounds_by(bound, *keys) {
                 continue;
             }
-            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn)))
-            else {
+            let Some(f) = for_in_shape(fb, |k| {
+                (k == *keys).then_some(KeysOf {
+                    obj: *obj,
+                    web: None,
+                    list: KeyList::ForIn,
+                })
+            }) else {
                 continue;
             };
             let mut defines = false;
@@ -474,6 +494,16 @@ impl<'a> Gen<'a> {
             forwarded: false,
             ret_param: None,
         });
+        // A per-key body has no separate HIR deferral point. In a
+        // supplied-set solve it would only have been generated when
+        // its enclosing body ran. Give it the same delivery boundary.
+        if self.m.act.as_ref().is_some_and(|a| a.fixed) && self.m.gen_inert(fx.f) {
+            let a = self.m.act.as_mut().unwrap();
+            a.state.resize(g as usize + 1, crate::model::FN_LIVE);
+            a.state[g as usize] = crate::model::FN_INERT;
+            self.m
+                .effect_in(fx.f, crate::model::Effect::Activate(g, "for-in-body"));
+        }
         // The enclosing `this`, read as an arrow reads it.
         if f.body.iter().any(crate::gen_call::stmt_reads_this) {
             self.m.edge(fx.this, this);
@@ -482,6 +512,7 @@ impl<'a> Gen<'a> {
         let bfx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             f: g,
             this,
             ret,
@@ -512,7 +543,7 @@ impl<'a> Gen<'a> {
         // in an enclosing loop's test), so the runs are over that read.
         let on = match f.list {
             KeyList::ForIn => self.local(mi, f.obj),
-            _ => self.expr(fx, &Expr::LocalGet(f.obj)),
+            _ => self.expr_in_web(fx, f.obj, f.web),
         };
         let gn = self.tok_node(tok);
         // The template call's key: any String only once a run with every
@@ -589,7 +620,7 @@ impl<'a> Gen<'a> {
                 if self.written_locals(mi).contains(&obj) && !self.enum_src_held(fx, obj, body) {
                     return None;
                 }
-                return Some((mi, key, EnumSubject::Local(obj)));
+                return Some((mi, key, EnumSubject::Local(obj, f.web)));
             }
         };
         let (key, obj) = (f.key, f.obj);
@@ -611,7 +642,7 @@ impl<'a> Gen<'a> {
             .is_some_and(|p| p.root.is_none_or(|r| !w.contains(&r)));
         let held = src.is_some_and(|s| !src_written || self.enum_src_held(fx, s, body));
         match (src, path) {
-            (Some(src), _) if held => Some((mi, key, EnumSubject::Local(src))),
+            (Some(src), _) if held => Some((mi, key, EnumSubject::Local(src, None))),
             (None, Some(p)) if root_ok => {
                 let g = self.path_watch(fx, &f, &p);
                 if std::env::var_os("PERRY_FACTS_FORIN_PATH_COUNT").is_some() {
@@ -627,7 +658,7 @@ impl<'a> Gen<'a> {
     /// iterates (`enum_scope`): `Cons::IdxLoad`'s `enumerable`.
     pub(crate) fn enum_read(&self, mi: u32, object: &Expr, index: &Expr) -> bool {
         self.enum_subjects(mi, index).any(|s| match s {
-            EnumSubject::Local(src) => matches!(object, Expr::LocalGet(l) if l == src),
+            EnumSubject::Local(src, _) => matches!(object, Expr::LocalGet(l) if l == src),
             EnumSubject::Path(p, _) => p.is(object),
         })
     }
@@ -639,7 +670,7 @@ impl<'a> Gen<'a> {
     /// object `s` holds (ECMA-262 14.7.5.9, 14.7.5.10).
     pub(crate) fn enum_delete_subject(&self, mi: u32, object: &Expr, index: &Expr) -> bool {
         matches!(self.enum_subjects(mi, index).last(),
-            Some(EnumSubject::Local(src)) if matches!(object, Expr::LocalGet(l) if l == src))
+            Some(EnumSubject::Local(src, _)) if matches!(object, Expr::LocalGet(l) if l == src))
     }
 
     /// F-A: the gate of `object[index]` when it is the read of an enclosing
@@ -842,11 +873,11 @@ impl<'a> Gen<'a> {
             .enum_subjects(fx.module, index)
             .last()
             .and_then(|s| match s {
-                EnumSubject::Local(src) => Some(*src),
+                EnumSubject::Local(src, web) => Some((*src, *web)),
                 EnumSubject::Path(..) => None,
             });
         match src {
-            Some(src) => self.expr(fx, &Expr::LocalGet(src)),
+            Some((src, web)) => self.expr_in_web(fx, src, web),
             None => NO_NODE,
         }
     }
@@ -877,7 +908,7 @@ impl<'a> Gen<'a> {
         fx: &Fx,
         key: &Expr,
         value: &Expr,
-    ) -> Option<NodeId> {
+    ) -> Option<(NodeId, Option<(NodeId, NodeId)>)> {
         let Expr::LocalGet(k) = key else { return None };
         self.for_in_key_of(fx.module, key)?;
         let subj = match value {
@@ -915,7 +946,8 @@ impl<'a> Gen<'a> {
                     dst,
                 },
             );
-            if let Some(g) = self.enum_gate(fx.module, &subj, key) {
+            let gate = self.enum_gate(fx.module, &subj, key);
+            if let Some(g) = gate {
                 self.m.cons(
                     g,
                     Cons::Load {
@@ -925,9 +957,9 @@ impl<'a> Gen<'a> {
                     },
                 );
             }
-            return Some(dst);
+            return Some((dst, gate.map(|g| (s, g))));
         }
-        Some(self.load(s, Key::Named(a)))
+        Some((self.load(s, Key::Named(a)), None))
     }
 
     /// Rule FORIN-SAMEKEY: `D[k] = S[k]` with `k` the innermost for-in's
@@ -940,7 +972,14 @@ impl<'a> Gen<'a> {
     /// read's key shape and kind go with the store (`Model::forin_copy_store`).
     /// `PERRY_FACTS_FORIN_SAMEKEY=0` keeps the store of the read's value
     /// under every key.
-    pub(crate) fn same_key_copy(&mut self, fx: &Fx, key: &Expr, value: &Expr) -> Option<SameKey> {
+    pub(crate) fn same_key_copy(
+        &mut self,
+        fx: &Fx,
+        key: &Expr,
+        value: &Expr,
+        named: Option<(NodeId, Option<(NodeId, NodeId)>)>,
+        subject: &mut NodeId,
+    ) -> Option<SameKey> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ON
             .get_or_init(|| std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY").is_none_or(|v| v != "0"))
@@ -953,10 +992,22 @@ impl<'a> Gen<'a> {
         else {
             return None;
         };
+        if let Some((_, Some((source, gate)))) = named {
+            // The RHS reads the current path, even if a previous iteration
+            // replaced a link. The head's saved object supplies only the key.
+            *subject = source;
+            return Some(SameKey {
+                path_gate: Some(gate),
+                shape: self.key_shape(fx.module, index),
+                enumerable: true,
+            });
+        }
         let (Expr::LocalGet(s), Expr::LocalGet(k2)) = (object.as_ref(), index.as_ref()) else {
             return None;
         };
-        if k2 != k || !self.same_key_subject(fx, *k, *s) {
+        // Rule WEB: the loop's read of `s`.
+        let web = self.web_of_use(fx.module, super::webs::Site::expr(object), *s);
+        if k2 != k || !self.same_key_subject(fx, *k, *s, web) {
             return None;
         }
         // FORIN-SAMEKEY-ENUM: `same_key_subject` proves `s` holds the object
@@ -970,6 +1021,7 @@ impl<'a> Gen<'a> {
             std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY_ENUM").is_none_or(|v| v != "0")
         }) || self.enum_read(fx.module, object, index);
         Some(SameKey {
+            path_gate: None,
             shape: self.key_shape(fx.module, index),
             enumerable,
         })
@@ -984,10 +1036,12 @@ impl<'a> Gen<'a> {
     /// no closure writes `s` (a narrowed local, `scope_locals`): between the
     /// head and the body's read only the body and the enumeration run, and
     /// the enumeration runs program code only as closures (Proxy traps).
-    fn same_key_subject(&mut self, fx: &Fx, k: u32, s: u32) -> bool {
+    /// `web`: the web of the read of `s` in the body.
+    fn same_key_subject(&mut self, fx: &Fx, k: u32, s: u32, web: Option<u32>) -> bool {
         let mi = fx.module;
         let key = Expr::LocalGet(k);
-        if matches!(self.enum_subjects(mi, &key).last(), Some(EnumSubject::Local(l)) if *l == s) {
+        if matches!(self.enum_subjects(mi, &key).last(), Some(EnumSubject::Local(l, _)) if *l == s)
+        {
             return true;
         }
         let Some(&(m, kk, _, Some(h))) = self.for_in_key.last() else {
@@ -1006,7 +1060,7 @@ impl<'a> Gen<'a> {
         {
             return false;
         }
-        self.narrowed_read(mi, s, None).is_some()
+        self.narrowed_read(mi, s, web).is_some()
     }
 
     /// The module's for-in keys locals (`__keys = ForInKeys(o)`).

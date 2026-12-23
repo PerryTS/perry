@@ -524,6 +524,9 @@ macro_rules! runtime_layout {
             // in every crate that inlines it. So on Windows exactly one object
             // reads the symbol: this reader, which every birth calls. Wrapper
             // crates call it by its C name (perry-ffi `runtime_layouts`).
+            // `black_box`: the address is a link-time constant, which LLVM
+            // would propagate into the callers of a function that returns it,
+            // and ThinLTO copies those into the wrappers' objects.
             #[cfg(target_os = "windows")]
             #[inline(never)]
             #[unsafe(export_name = concat!("perry_layout_reader_", stringify!($name)))]
@@ -531,7 +534,7 @@ macro_rules! runtime_layout {
                 #[cfg(not(any(test, feature = "test-layout-descriptors")))]
                 {
                     // SAFETY: as above.
-                    unsafe { DEFINITION }
+                    std::hint::black_box(unsafe { DEFINITION })
                 }
                 #[cfg(any(test, feature = "test-layout-descriptors"))]
                 {
@@ -697,13 +700,25 @@ pub use spawn_sync_result::SPAWN_SYNC_RESULT;
 /// probes the atom table and never mints a name.
 mod parse_args_result {
     use super::*;
-    runtime_atom!(PARSE_ARGS_ATOM_POSITIONALS, "positionals", "706f736974696f6e616c73");
+    runtime_atom!(
+        PARSE_ARGS_ATOM_POSITIONALS,
+        "positionals",
+        "706f736974696f6e616c73"
+    );
     runtime_atom!(PARSE_ARGS_ATOM_TOKENS, "tokens", "746f6b656e73");
     runtime_atom!(PARSE_ARGS_ATOM_ARGS, "args", "61726773");
     runtime_atom!(PARSE_ARGS_ATOM_OPTIONS, "options", "6f7074696f6e73");
     runtime_atom!(PARSE_ARGS_ATOM_STRICT, "strict", "737472696374");
-    runtime_atom!(PARSE_ARGS_ATOM_ALLOW_POSITIONALS, "allowPositionals", "616c6c6f77506f736974696f6e616c73");
-    runtime_atom!(PARSE_ARGS_ATOM_ALLOW_NEGATIVE, "allowNegative", "616c6c6f774e65676174697665");
+    runtime_atom!(
+        PARSE_ARGS_ATOM_ALLOW_POSITIONALS,
+        "allowPositionals",
+        "616c6c6f77506f736974696f6e616c73"
+    );
+    runtime_atom!(
+        PARSE_ARGS_ATOM_ALLOW_NEGATIVE,
+        "allowNegative",
+        "616c6c6f774e65676174697665"
+    );
     runtime_atom!(reuse PARSE_ARGS_ATOM_TYPE, "type", "74797065");
     runtime_atom!(PARSE_ARGS_ATOM_SHORT, "short", "73686f7274");
     runtime_atom!(PARSE_ARGS_ATOM_MULTIPLE, "multiple", "6d756c7469706c65");
@@ -720,13 +735,13 @@ mod parse_args_result {
         pub(crate) const TOKENS: u32 = 2;
     }
 }
+pub use parse_args_result::PARSE_ARGS_RESULT;
 pub(crate) use parse_args_result::{
     parse_args_slot, PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS,
     PARSE_ARGS_ATOM_ARGS, PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE,
     PARSE_ARGS_ATOM_OPTIONS, PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS,
     PARSE_ARGS_ATOM_TYPE,
 };
-pub use parse_args_result::PARSE_ARGS_RESULT;
 
 /// A dgram socket's `'message'` event `rinfo`: node builds it as the literal
 /// `{ address, family, port, size }`, so it is born on that final shape in one
@@ -1088,6 +1103,7 @@ runtime_layout!(
         "ReadableStream",
         "fetch",
         "node:sqlite",
+        "node:sqlite.default",
         "node:better-sqlite3",
         "URLSearchParams"
     ]

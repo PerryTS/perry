@@ -7,9 +7,10 @@ pub(super) fn emit_record(
     prefix: &str,
     cross: &CrossModuleCtx,
 ) {
-    // repr(C) AsyncModule is sixteen eight-byte words. The accessor computes
-    // addresses at execution time so worker TLS never appears in a relocation.
+    // Storage for the runtime's AsyncModule. The accessor computes addresses at
+    // execution time so worker TLS never appears in a relocation.
     let record = format!("__perry_async_module_{prefix}");
+    const { assert!(perry_abi::ASYNC_MODULE_WORDS == 16) };
     llmod.add_internal_module_state_global(&record, "[16 x i64]", "zeroinitializer");
     let body = format!("{prefix}__init_body");
     let visit = format!("{prefix}__async_dependencies");
@@ -33,7 +34,7 @@ pub(super) fn emit_record(
     let accessor = llmod.define_function(&format!("{prefix}__async_record"), I64, vec![]);
     let blk = accessor.create_block("entry");
     // Cyclic dependencies can call hoisted functions before this module's
-    // body. Literal preparation contains no user statements or class statics.
+    // body. Module preparation contains no user statements or class statics.
     blk.call_void(&format!("__perry_prepare_literals_{prefix}"), &[]);
     let addr = format!("ptrtoint (ptr @{record} to i64)");
     blk.call_void(

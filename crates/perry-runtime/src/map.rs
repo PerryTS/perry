@@ -1052,7 +1052,7 @@ unsafe fn entries_ptr_mut(map: *mut MapHeader) -> *mut f64 {
 /// as distinct keys. Non-number JSValues have NaN-box tags in the upper bits
 /// so `v == 0.0` stays false for them (NaN-tagged f64 is never equal to 0.0).
 #[inline(always)]
-fn normalize_zero(key: f64) -> f64 {
+pub(crate) fn normalize_zero(key: f64) -> f64 {
     if key.to_bits() == MAP_HOLE_KEY_BITS {
         // An array hole leaking through an untyped path reads as `undefined`
         // at every other boundary; canonicalize here too, so the tombstone
@@ -3219,18 +3219,20 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
         adder_handle: crate::gc::RuntimeHandle<'_>,
         declared: bool,
         entry: f64,
-        iter_to_close: Option<f64>,
+        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
     ) {
-        if !crate::collection_iter::is_entry_object(entry) {
-            if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
-            }
-            crate::collection_iter::throw_not_entry_object(entry);
+        // The entry's "0" / "1" getters and the adder are user code: every value
+        // needed after one of them is read back from its root.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let entry = scope.root_nanbox_f64(entry);
+        if !crate::collection_iter::is_entry_object(entry.get_nanbox_f64()) {
+            crate::collection_iter::close_and_throw_not_entry_object(
+                iter_to_close.map(|iter| iter.get_nanbox_f64()),
+                entry.get_nanbox_f64(),
+            );
         }
-        let entry_bits = entry.to_bits() as i64;
         let pair = crate::collection_iter::call_capturing_throw(|| {
-            let key = crate::object::js_object_get_index_polymorphic(entry_bits, 0.0);
-            let val = crate::object::js_object_get_index_polymorphic(entry_bits, 1.0);
+            let (key, val) = crate::collection_iter::entry_key_value(entry);
             let args = [key, val];
             let adder = adder_handle.get_nanbox_f64();
             let map = map_handle.get_raw_mut_ptr::<MapHeader>();
@@ -3245,7 +3247,7 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
         });
         if let Err(exc) = pair {
             if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
+                crate::collection_iter::iterator_close_and_rethrow(iter.get_nanbox_f64(), exc);
             }
             crate::exception::rethrow_caught(exc);
         }
@@ -3260,18 +3262,10 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
             let arr_ptr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
                 as *mut crate::array::ArrayHeader;
             if !arr_ptr.is_null() {
-                let len = {
-                    let arr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                        as *const crate::array::ArrayHeader;
-                    crate::array::js_array_length(arr)
-                };
-                for i in 0..len {
-                    let entry = {
-                        let arr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const crate::array::ArrayHeader;
-                        crate::array::js_array_get_f64(arr, i)
-                    };
+                let mut i = 0;
+                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_entry(map_handle, adder_handle, declared, entry, None);
+                    i += 1;
                 }
             }
             map_handle.get_raw_mut_ptr::<MapHeader>()
@@ -3287,7 +3281,7 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
                 let Some(entry) = next else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, declared, entry, Some(iter));
+                add_entry(map_handle, adder_handle, declared, entry, Some(iter_handle));
             }
             map_handle.get_raw_mut_ptr::<MapHeader>()
         }

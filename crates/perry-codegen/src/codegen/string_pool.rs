@@ -61,9 +61,8 @@ pub(crate) fn imaged_class_keys_cell(
         return None;
     }
     let shape = super::static_shape_ids::static_birth_content(global_name)?;
-    // R-CLASS-KEY-CELL: a class content's key list is imaged too, as a
-    // list-only row of the seed unit (its record needs the class prototype,
-    // so module init still mints it, on the cell).
+    // R-CLASS-KEY-CELL: a class content's key list is imaged too, as a row
+    // of the seed unit.
     let class_content = matches!(shape.proto, super::static_shape_ids::BirthProto::Class(_));
     if !(shape.is_seedable() || class_content && field_count != 0)
         || !shape.constfn.is_empty()
@@ -85,7 +84,7 @@ pub(crate) fn imaged_class_keys_cell(
     let id = super::static_shape_ids::requested_shape_id_for_keys_global(global_name)?;
     let cell = crate::stubs::seed_list_symbol(&shape)?;
     if class_content {
-        super::static_shape_ids::note_key_list_seed(id, &shape);
+        super::static_shape_ids::note_class_seed(id, &shape);
     }
     Some(cell)
 }
@@ -274,6 +273,8 @@ pub(super) fn emit_string_pool(
     // The templates the module evaluates per evaluation (`ClassExprFresh`):
     // their static methods' entries run in the function object's home.
     fresh_class_templates: &std::collections::HashSet<String>,
+    // The module's own global storage the collector must know.
+    module_roots: &ModuleRoots,
 ) {
     let empty_layouts = crate::layout_families::ProgramLayouts::default();
     let layouts = if crate::layout_desc::layouts_enabled(permanent_image, &llmod.target_triple) {
@@ -561,8 +562,7 @@ pub(super) fn emit_string_pool(
         image_handles::emit_pool_handle_store(blk, &nanboxed, &handle_ref, image_literals);
     }
 
-    let [string_chunks, no_class_chunks] = chunker.finish();
-    debug_assert!(no_class_chunks.is_empty());
+    let string_chunks = chunker.finish();
     let agent_strings_name = format!("__perry_prepare_agent_strings_{}", module_prefix);
     emit_prepare_agent_strings(
         llmod,
@@ -620,7 +620,6 @@ pub(super) fn emit_string_pool(
     // the user wrote. This is a distinct edge from the parent one on purpose:
     // `CLASS_REGISTRY`'s chain also resolves `super()`, static-method lookup
     // and vtable dispatch, so it must keep pointing at the real base.
-    chunker.literals = false;
     let mut origin_pairs: Vec<(u32, u32)> = Vec::new();
     for (name, &cid) in class_ids.iter() {
         let Some(class) = classes.get(name) else {
@@ -680,9 +679,11 @@ pub(super) fn emit_string_pool(
         for global in decl.globals {
             chunker.module().add_raw_global(global);
         }
-        chunker.literals = local_classes
-            .iter()
-            .any(|(cid, class)| *cid == decl.cid && class.name.starts_with("__AnonShape_"));
+        // R-CLASS-DECL-IMAGE: the program table names this declaration;
+        // module init registers it only in a catalog-only image.
+        if crate::layout_ordinals::class_decl_imaged(decl.cid) {
+            continue;
+        }
         chunker.roll_if_full();
         chunker.current_block().call_void(
             "js_register_class_declaration",
@@ -698,19 +699,10 @@ pub(super) fn emit_string_pool(
     // module init; every `new ClassName()` call from then on does a
     // single global load + inline allocator call (no SHAPE_CACHE
     // lookup, no js_build_class_keys_array overhead).
-    let literal_classes: std::collections::HashSet<_> = classes
-        .values()
-        .filter(|class| class.name.starts_with("__AnonShape_"))
-        .filter_map(|class| class_ids.get(&class.name).copied())
-        .collect();
-    let image_run = crate::stubs::snap_image_run();
     for (idx, (global_name, packed, field_count, _raw_mask_words, _pointer_mask_words)) in
         class_keys_init_data.iter().enumerate()
     {
         let birth = &births[idx];
-        // Only synthetic ordinary-object layouts are safe before dependency
-        // bodies. User-class keys, prototypes and methods stay in the late phase.
-        chunker.literals = literal_classes.contains(&birth.class_id);
         chunker.roll_if_full();
         let blk = chunker.current_block();
         let imaged = imaged_keys_cells[idx].as_deref();
@@ -728,9 +720,46 @@ pub(super) fn emit_string_pool(
             if birth.literal && *field_count != 0 {
                 // The shape global is the content's static word, and the seed
                 // published that record before main: no mint, no header image.
-                // (No seed has no keys: an empty content mints on the cell.)
                 continue;
             }
+            if birth.shape.as_ref().is_some_and(|s| s.is_empty_ordinary())
+                && super::static_shape_ids::requested_shape_id_for_keys_global(global_name)
+                    .is_some()
+            {
+                // The declared empty ordinary layout: its record is the native
+                // row every agent is created with.
+                continue;
+            }
+        }
+        // R-CLASS-ROW: the record of an imaged keyed class content with a
+        // static identity is a row of the seed, published before main: no
+        // mint. Only the class's keyless birth content may be left to publish.
+        let deferred_keys = !birth.literal
+            && *field_count != 0
+            && !classes.values().any(|class| {
+                class_ids.get(&class.name) == Some(&birth.class_id)
+                    && crate::lower_call::new_alloc::keys_defined_at_birth(class)
+            });
+        if imaged.is_some()
+            && !birth.literal
+            && *field_count != 0
+            && super::static_shape_ids::requested_shape_id_for_keys_global(global_name).is_some()
+            && birth
+                .shape
+                .as_ref()
+                .is_some_and(crate::layout_ordinals::class_row_published)
+        {
+            if let Some(&(image_class_id, _, _)) = class_header_image_inits.get(global_name) {
+                class_birth_image::emit(
+                    blk,
+                    global_name,
+                    image_class_id,
+                    birth.wide_live.max(*field_count),
+                    deferred_keys,
+                    seed_image,
+                );
+            }
+            continue;
         }
         // The birth's class id, typed-ness and live bound come from the ONE
         // derivation the driver's pre-pass also uses to name this birth's
@@ -901,20 +930,14 @@ pub(super) fn emit_string_pool(
         // allocator). The packed word came from
         // `target_layout::inline_alloc_gc_packed`, the same derivation the
         // site performs and cross-checks before it trusts this global.
-        if let Some(&(image_class_id, gc_packed, _)) = class_header_image_inits.get(global_name) {
+        if let Some(&(image_class_id, _, _)) = class_header_image_inits.get(global_name) {
             class_birth_image::emit(
                 blk,
                 global_name,
                 image_class_id,
-                gc_packed,
-                &shape_id,
                 birth.wide_live.max(*field_count),
-                !birth.literal
-                    && *field_count != 0
-                    && !classes.values().any(|class| {
-                        class_ids.get(&class.name) == Some(&class_id)
-                            && crate::lower_call::new_alloc::keys_defined_at_birth(class)
-                    }),
+                deferred_keys,
+                seed_image,
             );
         }
     }
@@ -927,7 +950,6 @@ pub(super) fn emit_string_pool(
     // where `Square extends Rectangle extends Shape`) terminate
     // prematurely. We emit one call per inheriting class, sorted by
     // class id for deterministic ordering.
-    chunker.literals = false;
     let mut parent_pairs: Vec<(u32, u32)> = Vec::new();
     // Imported class stubs describe lookup in this module; their defining
     // module publishes the parent edge. Repeating it here duplicates startup
@@ -1073,7 +1095,12 @@ pub(super) fn emit_string_pool(
                 continue;
             }
             let llvm_name = scoped_static_method_name(module_prefix, cid, class_name, &sm.name);
-            let has_rest = sm.params.last().map(|p| p.is_rest).unwrap_or(false);
+            // Either array: beside a user rest parameter the synthesized
+            // `arguments` slot comes last and is no rest itself.
+            let has_rest = sm
+                .params
+                .iter()
+                .any(|p| p.is_rest || p.arguments_object.is_some());
             // Spec `.length`: leading formal params before the first default/rest
             // (and excluding the synthesized `arguments` slot). For static
             // generator/async methods the raw param_count over-counts (`static
@@ -1513,9 +1540,6 @@ pub(super) fn emit_string_pool(
             if records.contains_key(&cid) {
                 continue;
             }
-            // Image run: a literal-shape class is registered with its
-            // declaration, in the prepare phase (before the baseline).
-            chunker.literals = image_run && literal_classes.contains(&cid);
             chunker.roll_if_full();
             let blk = chunker.current_block();
             blk.call_void(
@@ -1528,7 +1552,6 @@ pub(super) fn emit_string_pool(
         // collection here since the pre-computed list is what we'll emit.
         let _ = named_classes;
     }
-    chunker.literals = false;
     // Mirror class names into the runtime so the V8 bridge can surface them
     // as `metatype.name`. Strings were pre-allocated above before `init_fn`
     // borrowed `llmod`. (#1021 NestJS.)
@@ -1581,7 +1604,6 @@ pub(super) fn emit_string_pool(
         if records.get(&cid) == Some(&length) {
             continue;
         }
-        chunker.literals = image_run && literal_classes.contains(&cid);
         chunker.roll_if_full();
         chunker.current_block().call_void(
             "js_register_class_length",
@@ -1591,7 +1613,6 @@ pub(super) fn emit_string_pool(
             ],
         );
     }
-    chunker.literals = false;
 
     // Refs #486 (hono logger middleware): also register every class
     // getter in the runtime VTABLE_REGISTRY. Without this, cross-module
@@ -1913,7 +1934,8 @@ pub(super) fn emit_string_pool(
         &fresh_cids,
         module_prefix,
     );
-    let [literal_chunks, class_chunks] = chunker.finish();
+    module_roots.emit(&mut chunker);
+    let prepare_chunks = chunker.finish();
     for (body, global, byte_len) in method_metadata_names {
         llmod.note_fn_info(&body, |f| {
             f.name = Some(crate::fn_info::RetainedName {
@@ -1943,10 +1965,14 @@ pub(super) fn emit_string_pool(
             user_fn_wrapper_strict,
         },
     );
-    // A cyclic importer can call a hoisted factory before this module body.
-    // Prepare literal strings/function info/ordinary-object layouts first,
-    // once per arena. Workers can enter __init_body directly, so the body
-    // also reaches this guarded preparation without allocating a second pool.
+    // A cyclic importer can call a hoisted function before this module body,
+    // and that function may create a class instance or write a module `var`.
+    // Everything compiled code relies on without a check is therefore
+    // prepared here, before any dependency body, once per arena: literal
+    // strings, function info, the records, shapes and members of every class,
+    // and the GC roots of the module's globals. None of it evaluates user
+    // code. Workers can enter __init_body directly, so the body also reaches
+    // this guarded preparation without allocating a second pool.
     let prepare_name = format!("__perry_prepare_literals_{}", module_prefix);
     let prepared = format!("__perry_literals_ready_{}", module_prefix);
     if llmod.program_has_worker {
@@ -1967,8 +1993,20 @@ pub(super) fn emit_string_pool(
     blk.cond_br(&ready, &done_label, &prepare_label);
     let blk = prepare_fn.block_mut(1).unwrap();
     blk.call_void(&agent_strings_name, &[]);
-    for cname in &literal_chunks {
+    for cname in &prepare_chunks {
         blk.call_void(cname, &[]);
+    }
+    // 16.2.1.7.3.1 InitializeEnvironment: a function declaration is
+    // instantiated and its binding initialized before any module is
+    // evaluated. The bindings that have storage are stored here, with the
+    // value a read of the function gives (`Expr::FuncRef`).
+    let mut linked: Vec<_> = strings.link_function_bindings.iter().collect();
+    linked.sort_by_key(|(local, _)| **local);
+    for (_, (_, global, wrapper)) in linked {
+        let info = blk.fn_info_ref(wrapper);
+        let closure = blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &info)]);
+        let value = crate::expr::nanbox_pointer_inline_pub(blk, &closure);
+        crate::expr::emit_root_nanbox_store_on_block(blk, &value, &format!("@{global}"));
     }
     blk.store(I8, "1", &format!("@{}", prepared));
     blk.br(&done_label);
@@ -1980,8 +2018,11 @@ pub(super) fn emit_string_pool(
     init_fn.create_block("entry");
     let blk = init_fn.block_mut(0).unwrap();
     blk.call_void(&prepare_name, &[]);
-    for cname in &class_chunks {
-        blk.call_void(cname, &[]);
+    // CALLLOC1: a `--debug-symbols` build reads `.stack` source lines from
+    // its DWARF line table; installing the reader here is what links it, so a
+    // default build carries none of it.
+    if strings.debug_locations_enabled() && super::helpers::error_frames_walked() {
+        blk.call_void("js_debug_lines_install", &[]);
     }
     blk.ret_void();
     if image_literals {
@@ -1992,6 +2033,10 @@ pub(super) fn emit_string_pool(
 #[path = "fn_info_facts.rs"]
 mod fn_info_facts;
 use fn_info_facts::{record_fn_info_facts, FnInfoFactSources};
+
+#[path = "module_roots.rs"]
+mod module_roots;
+pub(super) use module_roots::ModuleRoots;
 
 #[cfg(test)]
 #[path = "class_name_registration_tests.rs"]

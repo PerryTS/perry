@@ -11,7 +11,6 @@ use anyhow::{anyhow, Result};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
-use crate::destructuring::lower_destructuring_assignment;
 use crate::ir::{BinaryOp, Expr, LogicalOp, Stmt};
 use crate::lower_patterns::{expr_ident_name, lower_assign_target_to_expr};
 
@@ -101,7 +100,7 @@ fn throw_restricted_function_property_assignment(byte_offset: u32) -> Expr {
     }
 }
 
-fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -> Expr {
+pub(crate) fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -> Expr {
     Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::ExternFuncRef {
@@ -517,6 +516,10 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
           // here — preferable to a silent runtime error path. No catch-all.
     };
 
+    if matches!(assign.left, ast::AssignTarget::Pat(_)) {
+        ctx.used_assignment_source =
+            Some(crate::destructuring::AssignmentSource::of(&assign.right));
+    }
     lower_assignment_target(ctx, &assign.left, value, assign.span.lo.0)
 }
 
@@ -599,9 +602,12 @@ pub(crate) fn lower_ident_assignment(
         if ctx.is_local_immutable(id) {
             // `const c = 1; c = 9` (and every wrapped spelling of the same
             // target) evaluates the RHS for side effects, then throws
-            // `TypeError: Assignment to constant variable.`
+            // `TypeError: Assignment to constant variable.` The read between
+            // them is what the TDZ pass guards, so a `c` still uninitialized
+            // throws its `ReferenceError` first, as SetMutableBinding does.
             return Ok(Expr::Sequence(vec![
                 *value,
+                Expr::LocalGet(id),
                 throw_type_error_const_assignment(&name, byte_offset),
             ]));
         }
@@ -621,6 +627,7 @@ pub(crate) fn lower_ident_assignment(
                 *ty = Type::Any;
             }
         }
+        let value = Box::new(ctx.guard_store(id, &name, *value, byte_offset));
         let local_set = Expr::LocalSet(id, value);
         let mirrors_script_var = super::lower_expr::global_script_this_enabled()
             && ctx.script_var_decl_names.contains(&name)
@@ -875,37 +882,14 @@ fn lower_assignment_target(
                                 ("ServerResponse", "strictContentLength") => {
                                     Some("__set_strictContentLength")
                                 }
-                                // Issue #2210 — `server.headersTimeout = N` etc.
-                                // route to the `__set_<name>` FFI variants. Phase
-                                // 1 just stores; Phase 2 wires hyper deadlines.
-                                ("HttpsServer", "headersTimeout") => Some("__set_headersTimeout"),
-                                ("HttpsServer", "keepAliveTimeout") => {
-                                    Some("__set_keepAliveTimeout")
-                                }
-                                ("HttpsServer", "keepAliveTimeoutBuffer") => {
-                                    Some("__set_keepAliveTimeoutBuffer")
-                                }
-                                ("HttpsServer", "requestTimeout") => Some("__set_requestTimeout"),
-                                ("HttpsServer", "timeout") => Some("__set_timeout"),
-                                ("HttpsServer", "maxHeadersCount") => Some("__set_maxHeadersCount"),
-                                ("HttpsServer", "maxRequestsPerSocket") => {
-                                    Some("__set_maxRequestsPerSocket")
-                                }
                                 // #2154 — `http.Agent` / `https.Agent` tunable
-                                // properties + the `createConnection` /
-                                // `createSocket` overrides. PR #2264 added the
-                                // FFI setters + native-table entries but never
-                                // wired the assignment path, so `agent.<prop> =
-                                // x` silently no-op'd. Route them to the
-                                // `__set_<name>` NativeMethodCall here.
+                                // properties, which its native record keeps.
                                 ("Agent", "protocol") => Some("__set_protocol"),
                                 ("Agent", "maxSockets") => Some("__set_maxSockets"),
                                 ("Agent", "maxFreeSockets") => Some("__set_maxFreeSockets"),
                                 ("Agent", "maxTotalSockets") => Some("__set_maxTotalSockets"),
                                 ("Agent", "keepAlive") => Some("__set_keepAlive"),
                                 ("Agent", "keepAliveMsecs") => Some("__set_keepAliveMsecs"),
-                                ("Agent", "createConnection") => Some("__set_createConnection"),
-                                ("Agent", "createSocket") => Some("__set_createSocket"),
                                 _ => None,
                             };
                             if let Some(method) = setter_method {
@@ -952,6 +936,7 @@ fn lower_assignment_target(
                                 new_expr.callee.as_ref(),
                                 ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
                             ) && !super::native_host_constructs(ctx, &new_expr.callee)
+                                && !super::constructs_written_global(ctx, new_expr)
                         }
                         ast::Expr::Ident(ident) => ctx
                             .lookup_local_type(ident.sym.as_ref())
@@ -1099,6 +1084,7 @@ fn lower_assignment_target(
                                         array: object,
                                         index,
                                         value,
+                                        element_offset: member.span.lo.0,
                                     },
                                 ));
                             }
@@ -1194,15 +1180,7 @@ fn lower_assignment_target(
                 })
             }
         }
-        ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Array(_)) if !suspends(pat) => {
-            assignment_iife(ctx, pat, value)
-        }
-        ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Object(_))
-            if !suspends(pat) && rest_excludes_computed_key(pat) =>
-        {
-            assignment_iife(ctx, pat, value)
-        }
-        ast::AssignTarget::Pat(pat) => lower_destructuring_assignment(ctx, pat, value),
+        ast::AssignTarget::Pat(pat) => assignment_iife(ctx, pat, value),
         // Unwrap TypeScript type annotations and parentheses for assignment
         ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => {
             lower_expr_assignment(ctx, &paren.expr, value, byte_offset)
@@ -1223,13 +1201,17 @@ fn lower_assignment_target(
     }
 }
 
-const DESTRUCT_SOURCE: &str = "__perry_destruct_source";
+/// Not spellable in source, so no target of the pattern can resolve to it.
+pub(crate) const DESTRUCT_SOURCE: &str = "#destruct_source";
 
-/// Array destructuring in expression position needs the iterator protocol,
-/// and an object rest beside a computed key needs the key in a temp; only the
-/// statement lowering emits either (it needs `try`, `if` and `let`). It runs
-/// as `((s) => { <pat> = s; return s; })(value)`: the arrow keeps `this`,
-/// `arguments` and `super` lexical, and the source is evaluated once.
+/// A destructuring assignment whose value is used needs the statement
+/// lowering: one read of the source, the iterator protocol for an array
+/// pattern, and a temp for a computed key beside an object rest (it needs
+/// `try`, `if` and `let`). It runs as `((s) => { <pat> = s; return s; })(value)`:
+/// the arrow keeps `this`, `arguments` and `super` lexical, and the source is
+/// evaluated once. A pattern holding an `await` or `yield` of the enclosing
+/// function keeps the same builder: the suspension passes replay its
+/// statements in that function (`perry_transform::suspending_iife`).
 fn assignment_iife(
     ctx: &mut LoweringContext,
     pat: &ast::AssignTargetPat,
@@ -1258,6 +1240,7 @@ fn assignment_iife(
         })),
         ..Default::default()
     };
+    ctx.next_scope_runs_in_place = true;
     Ok(Expr::Call {
         callee: Box::new(super::expr_function::lower_arrow(ctx, &arrow)?),
         args: vec![*value],
@@ -1268,45 +1251,38 @@ fn assignment_iife(
     })
 }
 
-/// Some object pattern in `pat` has both a `...rest` and a computed key.
-fn rest_excludes_computed_key(pat: &ast::AssignTargetPat) -> bool {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Scan(bool);
-    impl Visit for Scan {
-        fn visit_object_pat(&mut self, pat: &ast::ObjectPat) {
-            let has = |f: fn(&ast::ObjectPatProp) -> bool| pat.props.iter().any(f);
-            self.0 |= has(|p| matches!(p, ast::ObjectPatProp::Rest(_)))
-                && has(|p| {
-                    matches!(p, ast::ObjectPatProp::KeyValue(kv)
-                        if matches!(kv.key, ast::PropName::Computed(_)))
-                });
-            pat.visit_children_with(self);
-        }
-    }
-    let mut scan = Scan(false);
-    pat.visit_with(&mut scan);
-    scan.0
-}
-
 /// `node` holds an `await` or `yield` of the function being lowered (not of
 /// a nested function). Only statements order a suspension against the code
-/// around it: an assignment pattern keeps the element-read lowering, and a
-/// spread object literal keeps the builder, whose statements the suspension
-/// passes replay in the enclosing function (`perry_transform::suspending_iife`).
+/// around it: a spread object literal keeps the builder, whose statements the
+/// suspension passes replay in the enclosing function
+/// (`perry_transform::suspending_iife`).
 pub(super) fn suspends<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
-    let mut scan = SuspendScan(false);
+    let mut scan = SuspendScan::default();
     node.visit_with(&mut scan);
-    scan.0
+    scan.awaits || scan.yields
 }
 
-pub(super) struct SuspendScan(bool);
+/// `node` holds a `yield` of the function being lowered: a generator's
+/// `return()` can end the evaluation there.
+pub(crate) fn yields<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
+    let mut scan = SuspendScan::default();
+    node.visit_with(&mut scan);
+    scan.yields
+}
+
+#[derive(Default)]
+pub(crate) struct SuspendScan {
+    awaits: bool,
+    yields: bool,
+}
 
 impl swc_ecma_visit::Visit for SuspendScan {
-    fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
-        self.0 = true;
+    fn visit_await_expr(&mut self, node: &ast::AwaitExpr) {
+        self.awaits = true;
+        swc_ecma_visit::VisitWith::visit_children_with(node, self);
     }
     fn visit_yield_expr(&mut self, _: &ast::YieldExpr) {
-        self.0 = true;
+        self.yields = true;
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}

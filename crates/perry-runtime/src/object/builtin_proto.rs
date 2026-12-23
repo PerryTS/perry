@@ -69,7 +69,7 @@ use super::ObjectHeader;
 /// Number of [`BuiltinProto`] families.
 pub const FAMILIES: usize = crate::codegen_abi::BUILTIN_PROTO_FAMILIES;
 
-use perry_abi::lock::{refuses, LockHolder, LockKey, LockMutation};
+use perry_abi::lock::{refuses, InstanceReads, LockHolder, LockKey, LockMutation};
 pub use perry_abi::BuiltinProto;
 
 /// What a mutation funnel is about to do to the object it reports (DEC 250).
@@ -370,6 +370,91 @@ pub(crate) unsafe fn seal_runtime_object(obj: *mut ObjectHeader) {
     crate::object::layout_probe::chain_glue::on_seal(obj as usize);
 }
 
+/// DEC 250 for a prototype the runtime builds for a built-in constructor that
+/// is not a [`BuiltinProto`] family: seal it as a runtime object (or keep its
+/// [`RUNTIME_FAMILY`] seal, `seal_runtime_prototype` / [`seal_runtime_object`])
+/// under [`LOCKED_RUNTIME_FAMILY`], so the program's replace, delete or
+/// redefine of an image member is the lock's `TypeError`, as on
+/// `Array.prototype`. A prototype sealed under any other family keeps it.
+/// Locking is mark + seal: the object is marked a prototype
+/// (`mark_object_as_prototype`) before the seal, so the value-store hook,
+/// which reads the lock only on a marked prototype, refuses a store before
+/// the family's first instance and on families whose instances (handles,
+/// brand objects) never link an ordinary object to it.
+/// `lock` is what the prototype's realm row declares, a constant the installer
+/// holds (`global_this::phase_rows::prototype_lock`): how far its instances read
+/// it, and the members the program may replace, whose positions the record keeps
+/// (`OBJECT_META_REPLACEABLE_SHIFT`).
+/// Called once its builder has installed every member, before program code
+/// can reach it.
+///
+/// # Safety
+/// `obj` is a live, fully built ordinary object, or null.
+#[inline(never)]
+#[optimize(size)]
+pub(crate) unsafe fn lock_builtin_prototype(
+    obj: *mut ObjectHeader,
+    lock: perry_abi::lock::PrototypeLock,
+) {
+    use super::meta_flags::{
+        OBJECT_META_FLAG_SEALED_INTRINSIC as SEALED, OBJECT_META_REPLACEABLE_SHIFT as REPLACEABLE,
+        OBJECT_META_SEALED_FAMILY_MASK as MASK, OBJECT_META_SEALED_FAMILY_SHIFT as SHIFT,
+    };
+    if obj.is_null()
+        || !crate::value::addr_class::try_read_gc_header(obj as usize)
+            .is_some_and(|h| crate::gc_type_is_object!(h.obj_type))
+    {
+        return;
+    }
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let meta = super::object_meta_ensure(
+        crate::meta_obj_runtime_born!(obj),
+        super::MetaReason::BuiltinSeal,
+    );
+    if meta.is_null() {
+        return;
+    }
+    let sealed = (*meta).flags & SEALED != 0;
+    if sealed && sealed_family((*meta).flags) != RUNTIME_FAMILY {
+        return;
+    }
+    // The value-store hook reads the lock only on a marked prototype
+    // ([`note_value_store`]): mark it now, not at its first ordinary instance
+    // (handle and brand instances never link one). Mark first, seal second:
+    // the mark's shape transition runs on an unsealed object and is no
+    // program write.
+    crate::object::proto_validity::mark_object_as_prototype(obj as usize);
+    // The mark may re-make the record: read it again.
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
+    if meta.is_null() {
+        return;
+    }
+    let keys = own_keys(obj);
+    let mut replaceable = 0;
+    for member in lock.replaceable {
+        let pos = image_position_of_key(keys, keys.count(), Key::Bytes(member.as_bytes()));
+        debug_assert!(
+            pos.is_some_and(|pos| pos < 32),
+            "{member}: an early image member"
+        );
+        if let Some(pos) = pos {
+            replaceable |= 1u64.checked_shl(REPLACEABLE + pos).unwrap_or(0);
+        }
+    }
+    // GC_STORE_AUDIT(POINTER_FREE): scalar flag bits, never a reference.
+    (*meta).flags = ((*meta).flags & !(MASK << SHIFT))
+        | SEALED
+        | ((locked_runtime_family(lock.reads) as u64) << SHIFT)
+        | replaceable;
+    debug_assert!(
+        (*meta).flags & super::OBJECT_META_FLAG_IS_PROTOTYPE != 0,
+        "a locked built-in prototype is a marked prototype"
+    );
+    if !sealed {
+        crate::object::layout_probe::chain_glue::on_seal(obj as usize);
+    }
+}
+
 /// A sealed runtime object ([`seal_runtime_object`]) still holds exactly the
 /// runtime's definitions and [[Prototype]]: its record says sealed under
 /// [`RUNTIME_FAMILY`] and its layout word is an ordinary record word without
@@ -386,7 +471,7 @@ pub(crate) unsafe fn runtime_object_unwritten(obj: *const ObjectHeader) -> bool 
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     !meta.is_null()
         && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
-        && sealed_family((*meta).flags) == RUNTIME_FAMILY
+        && runtime_family(sealed_family((*meta).flags))
         && crate::codegen_abi::is_ordinary_record_word((*obj).parent_class_id)
 }
 
@@ -402,7 +487,7 @@ pub(crate) unsafe fn runtime_object_sealed(obj: *const ObjectHeader) -> bool {
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     !meta.is_null()
         && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
-        && sealed_family((*meta).flags) == RUNTIME_FAMILY
+        && runtime_family(sealed_family((*meta).flags))
 }
 
 /// The meta family field of a sealed RUNTIME prototype (one the runtime
@@ -412,6 +497,46 @@ pub(crate) unsafe fn runtime_object_sealed(obj: *const ObjectHeader) -> bool {
 /// the locked families below, so DEC 250's lock set past the global is one
 /// contiguous range (`ITERATOR_FAMILY..=REGEXP_STRING_ITERATOR_FAMILY`).
 pub(crate) const RUNTIME_FAMILY: usize = REGEXP_STRING_ITERATOR_FAMILY + 1;
+/// The meta family field of a prototype the runtime builds for a built-in
+/// constructor that is not a [`BuiltinProto`] family and
+/// whose realm row declares `lock`, one per [`InstanceReads`]
+/// ([`locked_runtime_family`]; `FormData`, `Temporal.*`, `Intl.*`, ...): a
+/// [`RUNTIME_FAMILY`] object (a write marks
+/// its own shadow bit) whose image members DEC 250 locks
+/// ([`LockHolder::Runtime`]; adds stay open). Its built-ins answer a call by
+/// name, never through the member the program wrote, so a replaced member is
+/// refused instead of dropped. Set by [`lock_builtin_prototype`].
+pub(crate) const LOCKED_RUNTIME_FAMILY: usize = RUNTIME_FAMILY + 1;
+/// The [`InstanceReads`] of the locked runtime families, in family order.
+const LOCKED_RUNTIME_READS: [InstanceReads; 3] = [
+    InstanceReads::Chain,
+    InstanceReads::Own,
+    InstanceReads::Name,
+];
+
+/// The locked runtime family whose instances read their prototype as `reads`.
+const fn locked_runtime_family(reads: InstanceReads) -> usize {
+    LOCKED_RUNTIME_FAMILY
+        + match reads {
+            InstanceReads::Chain => 0,
+            InstanceReads::Own => 1,
+            InstanceReads::Name => 2,
+        }
+}
+
+/// The [`InstanceReads`] of `family`, if it is a locked runtime family.
+#[inline(always)]
+fn locked_runtime_reads(family: usize) -> Option<InstanceReads> {
+    LOCKED_RUNTIME_READS
+        .get(family.wrapping_sub(LOCKED_RUNTIME_FAMILY))
+        .copied()
+}
+
+/// Is `family` a runtime object's family ([`RUNTIME_FAMILY`], locked or not)?
+#[inline(always)]
+fn runtime_family(family: usize) -> bool {
+    family == RUNTIME_FAMILY || locked_runtime_reads(family).is_some()
+}
 /// The meta family field of `%IteratorPrototype%` and of
 /// `%ArrayIteratorPrototype%`: built-in prototypes that are not a
 /// [`BuiltinProto`] family, sealed by `iterator_prototypes` (DEC 250 (i)).
@@ -435,7 +560,8 @@ pub(crate) const SET_ITERATOR_FAMILY: usize = super::builtin_namespace::GLOBAL_F
 pub(crate) const STRING_ITERATOR_FAMILY: usize = super::builtin_namespace::GLOBAL_FAMILY + 7;
 pub(crate) const REGEXP_STRING_ITERATOR_FAMILY: usize = super::builtin_namespace::GLOBAL_FAMILY + 8;
 const _: () = assert!(
-    REGEXP_STRING_ITERATOR_FAMILY as u64 <= super::meta_flags::OBJECT_META_SEALED_FAMILY_MASK,
+    locked_runtime_family(InstanceReads::Name) as u64
+        <= super::meta_flags::OBJECT_META_SEALED_FAMILY_MASK,
     "the meta family field holds every sealed family"
 );
 
@@ -535,7 +661,7 @@ pub(crate) fn lock_holder(family: usize) -> Option<LockHolder> {
     } else if family == REGEXP_STRING_ITERATOR_FAMILY {
         Some(LockHolder::RegExpStringIterator)
     } else {
-        None
+        locked_runtime_reads(family).map(LockHolder::Runtime)
     }
 }
 
@@ -692,7 +818,7 @@ pub(crate) unsafe fn note_write(
 /// The family a sealed intrinsic's meta flags record (see
 /// `OBJECT_META_FLAG_SEALED_INTRINSIC`).
 #[inline(always)]
-fn sealed_family(flags: u64) -> usize {
+pub(super) fn sealed_family(flags: u64) -> usize {
     ((flags >> super::meta_flags::OBJECT_META_SEALED_FAMILY_SHIFT)
         & super::meta_flags::OBJECT_META_SEALED_FAMILY_MASK) as usize
 }
@@ -729,7 +855,10 @@ unsafe fn note_sealed_write(
     let definition = super::own_override::in_builtin_definition();
     if locked_family(family) && !definition {
         if let Some(violation) = locked_violation(obj, meta, mutation) {
-            throw_locked(family, &violation);
+            if locked_runtime_reads(family).is_none() {
+                throw_locked(family, &violation);
+            }
+            throw_locked_as(&runtime_prototype_name(obj), family, &violation);
         }
     }
     // R-INTERP-NS (owner 2026-12-13): the interpreted write of exactly this
@@ -760,7 +889,7 @@ unsafe fn note_sealed_write(
         } else {
             note_family_write(family, site);
         }
-    } else if family == RUNTIME_FAMILY {
+    } else if runtime_family(family) {
         if !super::own_override::in_builtin_definition() {
             super::shadow::set_bit(obj.cast_mut());
         }
@@ -828,6 +957,17 @@ unsafe fn locked_violation_as(
     let Some(holder) = holder else {
         return None;
     };
+    // The image members the holder's realm row lets the program replace: the
+    // declared positions, and every symbol key of a runtime prototype.
+    let symbols_replaceable = matches!(holder, LockHolder::Runtime(_));
+    let declared = (*meta).flags >> super::meta_flags::OBJECT_META_REPLACEABLE_SHIFT;
+    let image_class = |pos: u32| {
+        if symbols_replaceable && declared.checked_shr(pos).unwrap_or(0) & 1 != 0 {
+            LockKey::Replaceable
+        } else {
+            LockKey::Image
+        }
+    };
     // The one decision (`perry_abi::lock::refuses`) with the key's class: an
     // image position is `Image`, a key that is not own `Absent`, and
     // `constructor` `Constructor` in either case (owner ruling 2026-11-03);
@@ -845,6 +985,9 @@ unsafe fn locked_violation_as(
         let k = text();
         let class = if k == ".constructor" {
             LockKey::Constructor
+        } else if class == LockKey::Image && symbols_replaceable && k.starts_with("[Symbol(") {
+            // `perry_abi::lock::read_by_protocol`, as [`key_text`] spells it.
+            LockKey::Replaceable
         } else if not_own && k == ".__proto__" {
             LockKey::Proto
         } else {
@@ -859,7 +1002,7 @@ unsafe fn locked_violation_as(
         Mutation::Replace(slot) => {
             let pos = image_position_of_slot(keys, image, slot)?;
             decide(
-                LockKey::Image,
+                image_class(pos),
                 LockMutation::Replace,
                 &|| key_display(keys, pos),
                 Violation::Replace,
@@ -868,7 +1011,7 @@ unsafe fn locked_violation_as(
         Mutation::Delete(key) => {
             let pos = image_position_of_key(keys, image, key)?;
             decide(
-                LockKey::Image,
+                image_class(pos),
                 LockMutation::Delete,
                 &|| key_display(keys, pos),
                 Violation::Delete,
@@ -876,7 +1019,7 @@ unsafe fn locked_violation_as(
         }
         Mutation::Redefine(key) => match image_position_of_key(keys, image, key) {
             Some(pos) => decide(
-                LockKey::Image,
+                image_class(pos),
                 LockMutation::Redefine,
                 &|| key_display(keys, pos),
                 Violation::Redefine,
@@ -1232,6 +1375,37 @@ pub(crate) fn throw_interp_violation(object: &str, violation: &Violation) -> ! {
 #[inline(never)]
 #[optimize(size)]
 fn throw_locked(family: usize, violation: &Violation) -> ! {
+    throw_locked_as(&locked_object_name(family), family, violation)
+}
+
+/// The name a locked runtime prototype ([`LOCKED_RUNTIME_FAMILY`]) goes by
+/// in a lock `TypeError`: its own `@@toStringTag` string (`Intl.Segmenter`,
+/// `Temporal.PlainDate`), else its constructor's name, then `.prototype`.
+#[cold]
+unsafe fn runtime_prototype_name(obj: *const ObjectHeader) -> String {
+    let proto = crate::value::js_nanbox_pointer(obj as i64);
+    let tag =
+        crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("toStringTag") as i64);
+    let text = |v: f64| super::property_ops::set::key_to_rust_string(v).filter(|t| !t.is_empty());
+    let owner = || {
+        let ctor = crate::value::js_get_property(proto, b"constructor".as_ptr() as i64, 11);
+        crate::value::js_get_property(ctor, b"name".as_ptr() as i64, 4)
+    };
+    // An accessor tag (`%TypedArray%.prototype`'s getter) names nothing here.
+    let tagged = crate::symbol::own_symbol_property(proto, tag)
+        .filter(|v| crate::JSValue::from_bits(v.to_bits()).is_string())
+        .and_then(text);
+    let name = tagged
+        .or_else(|| text(owner()))
+        .unwrap_or_else(|| String::from("built-in object"));
+    format!("{name}.prototype")
+}
+
+/// [`throw_locked`] for holder `object`.
+#[cold]
+#[inline(never)]
+#[optimize(size)]
+fn throw_locked_as(object: &str, family: usize, violation: &Violation) -> ! {
     const WHY: &str = "built-in objects are read-only in a compiled program";
     // The hint names what still works: on an add-locked prototype nothing does.
     let add = if add_locked(family) {
@@ -1239,7 +1413,6 @@ fn throw_locked(family: usize, violation: &Violation) -> ! {
     } else {
         " (adding a new member is allowed)"
     };
-    let object = locked_object_name(family);
     let message = match violation {
         Violation::Replace(member) => {
             format!("Cannot replace built-in member {object}{member}: {WHY}{add}")
@@ -1265,7 +1438,8 @@ fn throw_locked(family: usize, violation: &Violation) -> ! {
 /// builtin prototype.
 ///
 /// Inline: one meta-pointer load and one flag test (a sealed builtin
-/// prototype is always marked); everything else is out of line.
+/// prototype is always marked: [`lock_builtin_prototype`] marks before it
+/// seals); everything else is out of line.
 ///
 /// # Safety
 /// `obj` is a live `ObjectHeader`.
@@ -1709,7 +1883,23 @@ pub(crate) unsafe fn redirect_call(
     args: *const f64,
     argc: usize,
 ) -> Option<f64> {
-    select_and_call(recv, recv, name, args, argc, false, None)
+    redirect_call_text(recv, name, args, argc, std::ptr::null())
+}
+
+/// [`redirect_call`] for a call site that names its callee: `callee_text` is
+/// null or a static NUL-terminated string (`m.get`) the not-a-function
+/// TypeError prints.
+///
+/// # Safety
+/// As [`redirect_call`].
+pub(crate) unsafe fn redirect_call_text(
+    recv: f64,
+    name: &[u8],
+    args: *const f64,
+    argc: usize,
+    callee_text: *const std::ffi::c_char,
+) -> Option<f64> {
+    select_and_call(recv, recv, name, args, argc, false, None, callee_text)
 }
 
 /// `Call(Get(recv, name), recv, args)` whatever the method is: the ordinary
@@ -1720,8 +1910,17 @@ pub(crate) unsafe fn redirect_call(
 /// # Safety
 /// `recv` and `args` are NaN-boxed values live at the call.
 pub(crate) unsafe fn complete_call(recv: f64, name: &[u8], args: &[f64]) -> f64 {
-    select_and_call(recv, recv, name, args.as_ptr(), args.len(), true, None)
-        .expect("a complete call always calls")
+    select_and_call(
+        recv,
+        recv,
+        name,
+        args.as_ptr(),
+        args.len(),
+        true,
+        None,
+        std::ptr::null(),
+    )
+    .expect("a complete call always calls")
 }
 
 /// `Call(Get(holder, name), this, args)` — the one body behind every generic
@@ -1729,9 +1928,11 @@ pub(crate) unsafe fn complete_call(recv: f64, name: &[u8], args: &[f64]) -> f64 
 /// `None` (the caller runs it natively) — and, given `refresh`, re-reads the
 /// caller's receiver and arguments from their roots into it, since the `Get`
 /// may have run a getter that collected; with `true` it is called as a value
-/// (a borrowed call whose builtin must run on `this`).
+/// (a borrowed call whose builtin must run on `this`). `callee_text` is null or
+/// the static NUL-terminated string a not-a-function TypeError prints.
 #[inline(never)]
 #[optimize(size)]
+#[allow(clippy::too_many_arguments)]
 unsafe fn select_and_call(
     holder: f64,
     this: f64,
@@ -1740,6 +1941,7 @@ unsafe fn select_and_call(
     argc: usize,
     call_builtin: bool,
     refresh: Option<(&mut f64, &mut [f64])>,
+    callee_text: *const std::ffi::c_char,
 ) -> Option<f64> {
     // R-UNBORN-CALL: a receiver whose `Get` would birth an unborn declared
     // prototype only to select its builtin method runs that builtin natively
@@ -1779,7 +1981,10 @@ unsafe fn select_and_call(
         != crate::value::POINTER_TAG
     {
         // undefined, null, a number, a boolean …: not callable.
-        crate::closure::throw_not_callable();
+        crate::closure::throw_not_callable_named(callee_text);
+    }
+    if !callee_text.is_null() {
+        super::method_call::throw_unless_object_callable(selected_h.get_nanbox_f64(), callee_text);
     }
     Some(super::method_call::js_method_call_value(
         selected_h.get_nanbox_f64(),
@@ -1815,6 +2020,7 @@ pub(crate) unsafe fn redirect_or_refresh(
         original.len(),
         false,
         Some((recv, args)),
+        std::ptr::null(),
     )
 }
 
@@ -1852,7 +2058,16 @@ pub(crate) unsafe fn redirect_borrowed_call(
     argc: usize,
 ) -> Option<f64> {
     let holder = borrowed_holder(family)?;
-    select_and_call(holder, this, name, args, argc, false, None)
+    select_and_call(
+        holder,
+        this,
+        name,
+        args,
+        argc,
+        false,
+        None,
+        std::ptr::null(),
+    )
 }
 
 /// The intrinsic prototype a borrowed call reads its method from, NaN-boxed.
@@ -1925,6 +2140,23 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
         _ => None,
     };
     let Some(family) = family else {
+        // R-DECL-CALL: a typed array whose chain structure answers the `Get`.
+        if let Ok(name) = std::str::from_utf8(&name) {
+            if let Some(value) =
+                super::typed_array_chain::try_declared_chain_call(recv, name, args, argc)
+            {
+                return value;
+            }
+        }
+        // An `Object.prototype` name on a receiver that has no pristine proof
+        // of its own (a typed array): the method found is the one called, with
+        // no second lookup by name.
+        let key = super::native_call_method::class_holder::MethodKey::bytes(&name);
+        if let Some(value) =
+            super::native_call_method::call_object_proto_name(recv, &key, args, argc)
+        {
+            return value;
+        }
         if let Some(value) = redirect_call(recv, &name, args, argc) {
             return value;
         }
@@ -1933,8 +2165,17 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     // The method actually there — still the builtin, too, run as the
     // borrowed call it is (`this` = the receiver).
     match borrowed_holder(family) {
-        Some(holder) => select_and_call(holder, recv, &name, args, argc, true, None)
-            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED)),
+        Some(holder) => select_and_call(
+            holder,
+            recv,
+            &name,
+            args,
+            argc,
+            true,
+            None,
+            std::ptr::null(),
+        )
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED)),
         None => f64::from_bits(crate::value::TAG_UNDEFINED),
     }
 }
@@ -2047,10 +2288,24 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
 /// into the guard page. No state of its own: the agent's stack limit is the
 /// one every prologue reads.
 #[optimize(size)]
-pub(crate) unsafe fn call_unknown_collection_method(recv: f64, name: &[u8], args: &[f64]) -> f64 {
+pub(crate) unsafe fn call_unknown_collection_method(
+    recv: f64,
+    name: &[u8],
+    args: &[f64],
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     crate::stack_guard::check_native_stack();
-    select_and_call(recv, recv, name, args.as_ptr(), args.len(), true, None)
-        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+    select_and_call(
+        recv,
+        recv,
+        name,
+        args.as_ptr(),
+        args.len(),
+        true,
+        None,
+        callee_text,
+    )
+    .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 crate::cteval!(dispatch);
@@ -2142,3 +2397,7 @@ pub extern "C" fn js_builtin_proto_contract_check(family: u64) {
 #[cfg(test)]
 #[path = "builtin_proto_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "builtin_proto_lock_tests.rs"]
+mod lock_tests;

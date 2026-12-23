@@ -1,7 +1,7 @@
 //! `PERRY_UI_TABLE` rows, part A. Split out of ui_table.rs to satisfy the
 //! 2000-line file-size gate; concatenated at compile time in the parent.
 
-use crate::{ArgKind, MethodRow, ReturnKind};
+use crate::{ArgKind, Callback, CbArg, CbResult, MethodRow, ReturnKind};
 
 pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     // ---- Constructors (return widget handle) ----
@@ -58,7 +58,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "TextArea",
         runtime: "perry_ui_textarea_create",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[ArgKind::Str, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Widget,
     },
     // ---- Issue #710: AttributedText (per-range styling) ----
@@ -94,14 +94,17 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "TextField",
         runtime: "perry_ui_textfield_create",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[
+            ArgKind::Str,
+            Callback::with(&[CbArg::Either(&[CbArg::Str, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Widget,
     },
     // ---- Menu / menu bar ----
     MethodRow {
         method: "menuAddItem",
         runtime: "perry_ui_menu_add_item",
-        args: &[ArgKind::Widget, ArgKind::Str, ArgKind::Closure],
+        args: &[ArgKind::Widget, ArgKind::Str, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -168,7 +171,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "trayOnClick",
         runtime: "perry_ui_tray_on_click",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -239,13 +242,13 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "scrollviewSetRefreshControl",
         runtime: "perry_ui_scrollview_set_refresh_control",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "scrollViewSetRefreshControl",
         runtime: "perry_ui_scrollview_set_refresh_control",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -267,19 +270,19 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "scrollviewSetScrollEndCallback",
         runtime: "perry_ui_scrollview_set_scroll_end_callback",
-        args: &[ArgKind::Widget, ArgKind::Closure, ArgKind::F64],
+        args: &[ArgKind::Widget, Callback::with(&[]), ArgKind::F64],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "scrollViewSetScrollEndCallback",
         runtime: "perry_ui_scrollview_set_scroll_end_callback",
-        args: &[ArgKind::Widget, ArgKind::Closure, ArgKind::F64],
+        args: &[ArgKind::Widget, Callback::with(&[]), ArgKind::F64],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "lazyvstackSetRefreshControl",
         runtime: "perry_ui_lazyvstack_set_refresh_control",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -291,14 +294,14 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "lazyvstackSetScrollEndCallback",
         runtime: "perry_ui_lazyvstack_set_scroll_end_callback",
-        args: &[ArgKind::Widget, ArgKind::Closure, ArgKind::I64Raw],
+        args: &[ArgKind::Widget, Callback::with(&[]), ArgKind::I64Raw],
         ret: ReturnKind::Void,
     },
     // ---- Issue #553: BottomNavigation (5-tab bottom bar) ----
     MethodRow {
         method: "BottomNavigation",
         runtime: "perry_ui_bottom_nav_create",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -348,7 +351,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "ImageGallery",
         runtime: "perry_ui_image_gallery_create",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -672,19 +675,22 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "webviewSetOnShouldNavigate",
         runtime: "perry_ui_webview_set_on_should_navigate",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::returning(&[CbArg::Str], CbResult::Bits),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "webviewSetOnLoaded",
         runtime: "perry_ui_webview_set_on_loaded",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "webviewSetOnError",
         runtime: "perry_ui_webview_set_on_error",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Num, CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -720,7 +726,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "webviewEvaluateJs",
         runtime: "perry_ui_webview_evaluate_js",
-        args: &[ArgKind::Widget, ArgKind::Str, ArgKind::Closure],
+        args: &[ArgKind::Widget, ArgKind::Str, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -761,7 +767,10 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "LazyVStack",
         runtime: "perry_ui_lazyvstack_create",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[
+            ArgKind::F64,
+            Callback::returning(&[CbArg::Num], CbResult::Bits),
+        ],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -780,13 +789,13 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "State",
         runtime: "perry_ui_state_create",
-        args: &[ArgKind::F64],
+        args: &[ArgKind::Held],
         ret: ReturnKind::Widget,
     },
     MethodRow {
         method: "stateCreate",
         runtime: "perry_ui_state_create",
-        args: &[ArgKind::F64],
+        args: &[ArgKind::Held],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -798,13 +807,13 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "stateSet",
         runtime: "perry_ui_state_set",
-        args: &[ArgKind::Widget, ArgKind::F64],
+        args: &[ArgKind::Widget, ArgKind::Held],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "stateOnChange",
         runtime: "perry_ui_state_on_change",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Held])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -888,13 +897,16 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "textfieldSetOnSubmit",
         runtime: "perry_ui_textfield_set_on_submit",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Either(&[CbArg::Str, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "textfieldSetOnFocus",
         runtime: "perry_ui_textfield_set_on_focus",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -1059,7 +1071,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "Combobox",
         runtime: "perry_ui_combobox_create",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[ArgKind::Str, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -1096,7 +1108,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "TreeView",
         runtime: "perry_ui_tree_view_create",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -1121,7 +1133,11 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "Calendar",
         runtime: "perry_ui_calendar_create",
-        args: &[ArgKind::I64Raw, ArgKind::I64Raw, ArgKind::Closure],
+        args: &[
+            ArgKind::I64Raw,
+            ArgKind::I64Raw,
+            Callback::with(&[CbArg::Str]),
+        ],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -1145,7 +1161,11 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     MethodRow {
         method: "DatePicker",
         runtime: "perry_ui_date_picker_create",
-        args: &[ArgKind::I64Raw, ArgKind::I64Raw, ArgKind::Closure],
+        args: &[
+            ArgKind::I64Raw,
+            ArgKind::I64Raw,
+            Callback::with(&[CbArg::Str]),
+        ],
         ret: ReturnKind::Widget,
     },
     MethodRow {

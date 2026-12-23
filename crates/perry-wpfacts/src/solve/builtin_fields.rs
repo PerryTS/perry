@@ -199,6 +199,13 @@ impl Model {
         } else {
             self.own_accessor_lookup(t, key, get, false);
             self.own_accessor_lookup(t, key, set, true);
+            // A strict function's `arguments.callee` is an accessor whose
+            // getter and setter are %ThrowTypeError% (10.4.4.6 step 8).
+            if self.is_args(t) && self.key_may_name_str(key, "callee") {
+                let thrower = builtins::throw_type_error(self);
+                self.add_tok(get, thrower);
+                self.add_tok(set, thrower);
+            }
         }
     }
 
@@ -215,7 +222,10 @@ impl Model {
             return;
         }
         let mut uses = Vec::new();
-        for holder in self.native_holders(t) {
+        // Negative control `isetread`: the members' reads made before the
+        // summary was minted do not join it either.
+        let skip = self.iset_read_sabotage && !builtins::summary_natives(self, t).is_empty();
+        for holder in self.native_holders(t).into_iter().filter(|_| !skip) {
             if let Some(registered) = self.visits.get(&holder) {
                 for &(origin, key, act) in registered {
                     self.charge_work(1);
@@ -287,9 +297,31 @@ impl Model {
                 candidates.push(h);
             }
         }
-        // Rule R-FAM: the family summaries (≤ families × shapes) and, for a
-        // summary, the members it denotes that exist as values.
-        candidates.extend_from_slice(self.tok_index.family_values());
+        // Rule R-FAM: the family summaries `native_may_be` can admit (those
+        // listing `t`, or for a summary those sharing a member with it,
+        // through `family_by_member`) and, for a summary, the members it
+        // denotes that exist as values. (Negative control `isetread`: a
+        // member's read skips the summaries.)
+        if !self.iset_read_sabotage || !builtins::summary_natives(self, t).is_empty() {
+            let own;
+            let natives: &[Native] = match self.toks[t as usize] {
+                TokKind::BuiltinFn(n @ Native::Member { .. }) => {
+                    own = [n];
+                    &own
+                }
+                _ => builtins::summary_natives(self, t),
+            };
+            for n in natives {
+                let Native::Member { identity, .. } = n else {
+                    continue;
+                };
+                for &i in self.family_by_member.get(identity).into_iter().flatten() {
+                    if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(Native::Family(i))) {
+                        candidates.push(h);
+                    }
+                }
+            }
+        }
         for n in builtins::summary_natives(self, t) {
             if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(*n)) {
                 candidates.push(h);
@@ -347,6 +379,26 @@ impl Model {
             .unwrap_or_else(|| self.reason("field of a built-in object interpreted code may read"));
         let all = self.all_fields(holder);
         self.sink_node(all, r);
+        self.held_state_sink(holder, r);
+    }
+
+    /// Rule KEPT-STATE: a host object keeps program functions in its
+    /// internal slots (ECMA-262 6.1.7.2: the listeners `process` or
+    /// `node:cluster` holds). An operation the model does not describe on
+    /// it, one of its own members run by the program or any member run by
+    /// code that was handed the object, may run them with any arguments:
+    /// what the slots hold, now or later (`field_r`), leaves, as the slots
+    /// of an escaped program object do (`escape_inner`).
+    pub(crate) fn held_state_sink(&mut self, t: Tok, reason: u32) {
+        if self.held_state_sabotage || self.held_state.insert(t, reason).is_some() {
+            return;
+        }
+        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+            if self.is_internal_atom(a) {
+                let n = self.fields[&(t, a)];
+                self.cons(n, Cons::TopSink { reason });
+            }
+        }
     }
 
     /// Unknown code exists: it holds the realm (ECMA-262 9.3: every
@@ -374,6 +426,14 @@ impl Model {
             return;
         }
         self.realm_held = true;
+        if self.stop_top.is_some() {
+            let w = self
+                .reasons
+                .get(reason as usize)
+                .cloned()
+                .unwrap_or_default();
+            self.seed_realm(&w);
+        }
         self.hold_reason = Some(reason);
         self.realm_widen_strs();
         let mut hs: Vec<Tok> = self.r1_holders.iter().copied().collect();
@@ -454,7 +514,18 @@ impl Model {
             self.why_hold("interp", u32::MAX, None);
             self.why_realm("interp");
         }
+        // Interpreted code can be the first holder even when no global
+        // field has escaped yet. Apply the same whole-program restart as
+        // hold_realm. The seeded solve still runs the interpreter sinks.
+        if !self.realm_held && self.restart_on_hold {
+            let r = self.reason("interpreted code runs");
+            self.hold_realm(r);
+            return;
+        }
         self.realm_held = true;
+        if self.stop_top.is_some() {
+            self.seed_realm("interpreted code runs");
+        }
         self.realm_widen_strs();
         let mut hs: Vec<Tok> = self.r1_holders.iter().copied().collect();
         hs.extend((0..self.toks.len() as Tok).filter(|&t| {

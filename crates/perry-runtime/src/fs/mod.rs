@@ -1,5 +1,7 @@
 //! File system module - provides file operations
 
+mod path_arg;
+pub(crate) use path_arg::FsPath;
 mod read_file;
 use read_file::{read_file_bytes_with_options, read_file_string_with_options};
 
@@ -48,8 +50,8 @@ pub mod validate;
 pub use time::js_fs_to_unix_timestamp;
 mod fd_sync_ops;
 pub(crate) use fd_sync_ops::{
-    fchown_sync_inner, fdatasync_sync_inner, fstat_stats_value, fsync_sync_inner,
-    js_fs_fchown_result, js_fs_ftruncate_result, js_fs_truncate_result,
+    fchown_sync_inner, fdatasync_result, fstat_stats_value, fsync_result, js_fs_fchown_result,
+    js_fs_ftruncate_result, js_fs_truncate_result,
 };
 pub use fd_sync_ops::{
     js_fs_fchmod_sync, js_fs_fchown_sync, js_fs_fdatasync_sync, js_fs_fstat_sync,
@@ -225,13 +227,20 @@ static INHERITED_FDS_CLAIMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
+#[path = "buffer_argument_tests.rs"]
+mod buffer_argument_tests;
+#[cfg(test)]
 mod embedded_fd_tests;
 #[cfg(all(test, unix))]
 #[path = "fd_adopt_tests.rs"]
 mod fd_adopt_tests;
+#[cfg(test)]
+mod fd_sync_error_tests;
 #[cfg(all(test, unix))]
 #[path = "file_mode_tests.rs"]
 mod file_mode_tests;
+#[cfg(test)]
+mod options_value_tests;
 
 pub(crate) fn scan_fs_handle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     scan_filehandle_roots_mut(visitor);
@@ -451,7 +460,7 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
     options_value: f64,
 ) -> *mut StringHeader {
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     unsafe {
         // Debug: log path on Android
         #[cfg(target_os = "android")]
@@ -459,7 +468,9 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
             unsafe extern "C" {
                 fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
             }
-            let path_str_for_log = decode_path_value(path_value).unwrap_or_default();
+            let path_str_for_log = decode_path_value(path_value)
+                .map(FsPath::into_text)
+                .unwrap_or_default();
             let c_path = std::ffi::CString::new(path_str_for_log).unwrap_or_default();
             __android_log_print(
                 3,
@@ -540,10 +551,10 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
 crate::realm_decl! { "node:fs.readFileSync", effects = { reads(field(arg(1), encoding)); path(arg(0)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_dispatch(path_value: f64, options_value: f64) -> f64 {
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     // Read the encoding once, before path validation, preserving option getter order.
     let encoding = read_file_encoding(options_value);
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
     if let Some(encoding) = encoding {
         let str_ptr = read_file_string_with_options(path_value, options_value, &encoding)
             .unwrap_or_else(|failure| unsafe {
@@ -566,7 +577,7 @@ pub(crate) unsafe fn read_file_value_result(
     encoding: Option<&str>,
 ) -> Result<f64, crate::error::CoreError> {
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     Ok(if let Some(encoding) = encoding {
         let str_ptr = read_file_string_with_options(path_value, options_value, encoding)
             .map_err(|failure| failure.async_core_error())?;
@@ -592,6 +603,9 @@ pub extern "C" fn js_fs_write_file_sync(path_value: f64, content_value: f64) -> 
 }
 
 fn js_string_value(value: f64) -> Option<String> {
+    if crate::string::asymmetric_key_meta(value).is_some() {
+        return None;
+    }
     unsafe {
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let (ptr, len) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
@@ -621,8 +635,10 @@ pub(crate) fn read_file_encoding(options_value: f64) -> Option<String> {
         } else if let Some(text) = js_string_value(f64::from_bits(enc.bits())) {
             Some(text)
         } else {
+            let key = crate::string::key_object_inspected(f64::from_bits(enc.bits()));
+            let received = key.map_or(String::new(), |key| format!(". Received {key}"));
             validate::throw_type_error_with_code(
-                "The argument 'encoding' is invalid encoding",
+                &format!("The argument 'encoding' is invalid encoding{received}"),
                 "ERR_INVALID_ARG_VALUE",
             )
         }
@@ -634,19 +650,34 @@ fn read_file_flag(options_value: f64) -> String {
     if value.is_undefined() || value.is_null() || js_string_value(options_value).is_some() {
         return "r".to_string();
     }
-    unsafe {
-        for field in [b"flag".as_slice(), b"flags".as_slice()] {
-            if let Some(v) = options_field_value(options_value, field) {
-                if let Some(s) = js_string_value(f64::from_bits(v.bits())) {
-                    return s;
-                }
-            }
-        }
+    let flag = unsafe { options_field_value(options_value, b"flag") };
+    match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
+        Some(flag) => checked_flag(f64::from_bits(flag.bits()), "r"),
+        None => file_options_flag(options_value, "r"),
     }
-    "r".to_string()
 }
 
-fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> {
+/// A `flag` option that is present. As in node's `stringToFlags`, a value that
+/// is neither a string nor an integer throws.
+fn checked_flag(flag: f64, default_flag: &str) -> String {
+    if let Some(text) = js_string_value(flag) {
+        return if text.is_empty() {
+            default_flag.to_string()
+        } else {
+            text
+        };
+    }
+    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
+        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
+        return default_flag.to_string();
+    }
+    crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
+}
+
+fn open_file_for_read_flag(
+    path: impl AsRef<std::path::Path>,
+    flag: &str,
+) -> std::io::Result<fs::File> {
     use std::fs::OpenOptions;
     let mut opts = OpenOptions::new();
     match flag {
@@ -668,7 +699,7 @@ fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> 
             opts.read(true);
         }
     }
-    opts.open(crate::agent_state::os_path_str(path))
+    opts.open(crate::agent_state::os_path(path.as_ref()))
 }
 
 // node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),
@@ -738,7 +769,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
     options_value: f64,
 ) -> Result<(), crate::error::CoreError> {
     validate::validate_path_or_fd("path", path_value, "write");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
 
     if let Some(fd) = numeric_fd_value(path_value) {
         let content_bytes = bytes_from_value(content_value);
@@ -762,7 +793,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
 
     let content_bytes = bytes_from_value(content_value);
 
-    let flag = file_options_flag(options_value, "a");
+    let flag = write_file_flag(options_value, "a");
     let mode = write_mode_from_options(options_value);
     let mut file = match open_file_for_write_flag(&path_str, &flag, mode) {
         Ok(file) => file,
@@ -926,25 +957,30 @@ pub extern "C" fn js_fs_mkdir_sync(path_value: f64) -> i32 {
 /// MKDirpSync spells it: the path itself, or a prefix of it cut at a path
 /// separator, walking up while the OS parent is missing. None when the path
 /// already exists (node returns undefined then).
-fn mkdirp_first_created(path: &str) -> Option<String> {
+fn mkdirp_first_created(path: &std::path::Path) -> Option<String> {
     if fs::path_exists(path) {
         return None;
     }
     #[cfg(windows)]
-    let is_sep = |c: char| c == '/' || c == '\\';
+    let is_sep = |c: &u8| *c == b'/' || *c == b'\\';
     #[cfg(not(windows))]
-    let is_sep = |c: char| c == '/';
-    let mut cur = path;
+    let is_sep = |c: &u8| *c == b'/';
+    // SAFETY: every slice is the whole path or the path cut just before an
+    // ASCII separator, which `from_encoded_bytes_unchecked` allows.
+    fn at(b: &[u8]) -> &std::path::Path {
+        std::path::Path::new(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(b) })
+    }
+    let mut cur = path.as_os_str().as_encoded_bytes();
     loop {
-        let parent_missing = std::path::Path::new(cur)
+        let parent_missing = at(cur)
             .parent()
             .is_some_and(|p| !p.as_os_str().is_empty() && !fs::path_exists(p));
         if !parent_missing {
-            return Some(cur.to_string());
+            return Some(at(cur).to_string_lossy().into_owned());
         }
-        match cur.rfind(is_sep) {
+        match cur.iter().rposition(is_sep) {
             Some(i) if i > 0 => cur = &cur[..i],
-            _ => return Some(cur.to_string()),
+            _ => return Some(at(cur).to_string_lossy().into_owned()),
         }
     }
 }
@@ -965,7 +1001,7 @@ pub(crate) unsafe fn js_fs_mkdir_result(
     let recursive = options_bool_field(options_value, b"recursive");
     let mode = mkdir_mode_from_options(options_value, mode_field_name);
     let first = if recursive {
-        mkdirp_first_created(&path_str)
+        mkdirp_first_created(path_str.as_path())
     } else {
         None
     };
@@ -978,7 +1014,7 @@ pub(crate) unsafe fn js_fs_mkdir_result(
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(mode & 0o7777);
     }
-    match builder.create(crate::agent_state::os_path_str(&path_str)) {
+    match builder.create(crate::agent_state::os_path(path_str.as_path())) {
         Ok(()) => Ok(first),
         Err(err) => Err(fs_error(&err, "mkdir", &path_str)),
     }
@@ -1119,7 +1155,7 @@ pub extern "C-unwind" fn js_fs_read_file_binary_options(
     options_value: f64,
 ) -> *mut crate::buffer::BufferHeader {
     validate::validate_path_or_fd("path", path_value, "read");
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     unsafe {
         match read_file_bytes_with_options(path_value, options_value) {
             Ok(bytes) => buffer_from_file_bytes(&bytes),
@@ -1305,11 +1341,7 @@ pub(crate) unsafe fn js_fs_lchmod_result(
         let Some(path_str) = decode_path_value(path_value) else {
             return Ok(());
         };
-        let Ok(c_path) = std::ffi::CString::new(
-            crate::agent_state::os_path_str(&path_str)
-                .to_string_lossy()
-                .into_owned(),
-        ) else {
+        let Some(c_path) = path_str.os_c_string() else {
             return Ok(());
         };
         let rc = lchmod(c_path.as_ptr(), mode as libc::mode_t);
@@ -1381,11 +1413,7 @@ pub(crate) unsafe fn js_fs_chown_result(
         let Some(path_str) = decode_path_value(path_value) else {
             return Ok(());
         };
-        let Ok(c_path) = std::ffi::CString::new(
-            crate::agent_state::os_path_str(&path_str)
-                .to_string_lossy()
-                .into_owned(),
-        ) else {
+        let Some(c_path) = path_str.os_c_string() else {
             return Ok(());
         };
         let uid = uid_value as libc::uid_t;
@@ -1414,20 +1442,20 @@ pub(crate) unsafe fn js_fs_chown_result(
 }
 
 /// Helper: decode a NaN-boxed PathLike (string / Buffer / file: URL) into an
-/// owned `String`. Returns `None` if the value is not a recognized path form
-/// or the bytes are not valid UTF-8.
+/// owned [`FsPath`]. Returns `None` if the value is not a recognized path form
+/// or a string's bytes are not valid UTF-8. A Buffer's bytes are kept as they are.
 ///
 /// Always owns — previous revisions returned `&str` and used `Box::leak` for
 /// the Buffer/URL paths, which leaked memory on every fs call with those
 /// argument shapes. The extra allocation is negligible next to the syscall
 /// cost that follows.
-pub(crate) unsafe fn decode_path_value(path_value: f64) -> Option<String> {
+pub(crate) unsafe fn decode_path_value(path_value: f64) -> Option<FsPath> {
     decode_path_value_named(path_value, "path")
 }
 
-pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) -> Option<String> {
-    fn reject_null_bytes(path: String, arg_name: &str) -> String {
-        if path.as_bytes().contains(&0) {
+pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) -> Option<FsPath> {
+    fn reject_null_bytes(path: FsPath, arg_name: &str) -> FsPath {
+        if path.as_path().as_os_str().as_encoded_bytes().contains(&0) {
             validate::throw_invalid_path_arg_value(arg_name, &path);
         }
         path
@@ -1443,7 +1471,7 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
         let n = jsval.short_string_to_buf(&mut buf);
         return std::str::from_utf8(&buf[..n])
             .ok()
-            .map(|s| reject_null_bytes(s.to_string(), arg_name));
+            .map(|s| reject_null_bytes(FsPath::from_text(s.to_string()), arg_name));
     }
     if jsval.is_string() {
         let path_ptr = jsval.as_string_ptr();
@@ -1455,7 +1483,7 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
         let path_bytes = std::slice::from_raw_parts(data_ptr, len);
         return std::str::from_utf8(path_bytes)
             .ok()
-            .map(|s| reject_null_bytes(s.to_string(), arg_name));
+            .map(|s| reject_null_bytes(FsPath::from_text(s.to_string()), arg_name));
     }
     if crate::buffer::js_buffer_is_buffer(path_value.to_bits() as i64) == 1 {
         let buf = buffer_ptr_from_value(path_value);
@@ -1465,9 +1493,9 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
         let path = crate::buffer::bytes::no_gc(|scope| {
             crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
                 .ok()
-                .and_then(|bytes| std::str::from_utf8(bytes).ok().map(str::to_owned))
+                .map(FsPath::from_bytes)
         });
-        return path.map(|s| reject_null_bytes(s, arg_name));
+        return path.map(|p| reject_null_bytes(p, arg_name));
     }
     if jsval.is_pointer() {
         let obj = jsval.as_pointer::<crate::object::ObjectHeader>();
@@ -1482,7 +1510,7 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
             return None;
         }
         return Some(reject_null_bytes(
-            crate::url_hooks::file_url_to_path_string_posix(path_value),
+            FsPath::from_text(crate::url_hooks::file_url_to_path_string_posix(path_value)),
             arg_name,
         ));
     }
@@ -1490,6 +1518,9 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
 }
 
 fn string_value(value: f64) -> Option<String> {
+    if crate::string::asymmetric_key_meta(value).is_some() {
+        return None;
+    }
     // Both string representations (heap `STRING_TAG` and inline
     // `SHORT_STRING_TAG`); `None` for anything that is not a string.
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -1506,12 +1537,22 @@ fn file_options_flag(options_value: f64, default_flag: &str) -> String {
     unsafe {
         options_string_field(options_value, b"flag")
             .or_else(|| options_string_field(options_value, b"flags"))
+            .filter(|flag| !flag.is_empty())
             .unwrap_or_else(|| default_flag.to_string())
     }
 }
 
+/// The `flag` of `writeFile` / `appendFile`: a falsy one is absent.
+fn write_file_flag(options_value: f64, default_flag: &str) -> String {
+    let flag = unsafe { options_field_value(options_value, b"flag") };
+    match flag.map(|flag| f64::from_bits(flag.bits())) {
+        Some(flag) if crate::value::js_is_truthy(flag) != 0 => checked_flag(flag, default_flag),
+        _ => file_options_flag(options_value, default_flag),
+    }
+}
+
 fn open_file_for_write_flag(
-    path: &str,
+    path: impl AsRef<std::path::Path>,
     flag: &str,
     mode: Option<u32>,
 ) -> std::io::Result<fs::File> {
@@ -1559,7 +1600,7 @@ fn open_file_for_write_flag(
             opts.create(true).truncate(true).write(true);
         }
     }
-    opts.open(crate::agent_state::os_path_str(path))
+    opts.open(crate::agent_state::os_path(path.as_ref()))
 }
 
 /// Core `rename` op. Returns `Ok(())` on success or a NaN-boxed Node-shaped
@@ -1684,11 +1725,7 @@ pub(crate) unsafe fn js_fs_access_result(
     };
     #[cfg(unix)]
     {
-        let Ok(c_path) = std::ffi::CString::new(
-            crate::agent_state::os_path_str(&path_str)
-                .to_string_lossy()
-                .into_owned(),
-        ) else {
+        let Some(c_path) = path_str.os_c_string() else {
             return Ok(());
         };
         if libc::access(c_path.as_ptr(), mode) == 0 {
@@ -1738,15 +1775,19 @@ fn fs_encoding_option(options_value: f64) -> Option<String> {
 }
 
 fn encoded_string_ptr(bytes: &[u8], encoding: &str) -> *mut StringHeader {
-    match encoding {
-        "hex" => crate::buffer::hex_encode_into_string(bytes),
-        "base64" => crate::buffer::base64_encode_into_string(bytes),
-        "base64url" => crate::buffer::base64url_encode_into_string(bytes),
-        "ascii" | "latin1" | "binary" | "utf8" | "utf-8" => {
-            js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
-        }
-        _ => js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32),
-    }
+    // An OS name need not be UTF-8, so every encoding goes through the Buffer
+    // decoder: a string built from the raw bytes would be malformed.
+    let tag = match encoding {
+        "hex" => 1,
+        "base64" => 2,
+        "base64url" => 3,
+        "latin1" | "binary" => 4,
+        "ascii" => 5,
+        "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => 6,
+        _ => 0,
+    };
+    crate::buffer::decode_bytes_to_string(bytes, tag)
+        .unwrap_or_else(|crate::buffer::StringTooLong| crate::string::throw_string_too_long())
 }
 
 fn realpath_bytes_result(
@@ -1759,9 +1800,11 @@ fn realpath_bytes_result(
             None => validate::throw_invalid_path_arg("path", path_value),
         };
         match fs::canonicalize(&path_str) {
+            #[cfg(not(windows))]
+            Ok(p) => Ok(p.into_os_string().into_encoded_bytes()),
+            #[cfg(windows)]
             Ok(p) => {
                 let path = p.to_string_lossy();
-                #[cfg(windows)]
                 let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
                     format!(r"\\{}", unc)
                 } else {
@@ -1797,7 +1840,7 @@ pub extern "C" fn js_fs_realpath_sync(path_value: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_sync_options(path_value: f64, options_value: f64) -> i64 {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let bytes = match realpath_bytes_result(path_value, "lstat") {
         Ok(bytes) => bytes,
         Err(err) => crate::exception::throw_core(err),
@@ -1812,7 +1855,7 @@ crate::realm_decl! { "node:fs.realpathSync", effects = { path(arg(0)); reads(fie
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     match realpath_value_result(path_value, options_value, "lstat") {
         Ok(value) => value,
         Err(err) => crate::exception::throw_core(err),
@@ -1822,7 +1865,7 @@ pub extern "C" fn js_fs_realpath_dispatch(path_value: f64, options_value: f64) -
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_promises_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     match realpath_value_result(path_value, options_value, "realpath") {
         Ok(value) => value,
         Err(err) => crate::exception::throw_core(err),
@@ -1835,7 +1878,7 @@ pub(crate) fn js_fs_realpath_value_result(
     syscall: &'static str,
 ) -> Result<f64, crate::error::CoreError> {
     validate::validate_path("path", path_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     realpath_value_result(path_value, options_value, syscall)
 }
 
@@ -1848,38 +1891,33 @@ pub extern "C" fn js_fs_mkdtemp_sync(prefix_value: f64) -> i64 {
 }
 
 pub(crate) fn mkdtemp_bytes_result(prefix_value: f64) -> Result<Vec<u8>, crate::error::CoreError> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use rand::distr::{Alphanumeric, SampleString};
 
-    unsafe {
-        let prefix_str = match decode_path_value_named(prefix_value, "prefix") {
-            Some(s) => s,
-            None => validate::throw_invalid_path_arg("prefix", prefix_value),
-        };
-        // Try a handful of candidate suffixes until one succeeds. Only real
-        // EEXIST collisions are retried; permission/missing-parent errors are
-        // reported against the attempted candidate path.
-        let pid = crate::os::current_process_id() as u64;
-        let mut last_collision_path = None;
-        for attempt in 0..64u64 {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let candidate = format!("{}{:x}{:x}{:x}{:x}", prefix_str, ts, pid, n, attempt);
-            match fs::create_dir(&candidate) {
-                Ok(_) => return Ok(candidate.into_bytes()),
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    last_collision_path = Some(candidate);
-                    continue;
-                }
-                Err(err) => return Err(fs_error(&err, "mkdtemp", &candidate)),
+    let Some(prefix) = (unsafe { decode_path_value_named(prefix_value, "prefix") }) else {
+        validate::throw_invalid_path_arg("prefix", prefix_value)
+    };
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    // mkdtemp(3) creates the directory for its owner only.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let mut attempts = 0;
+    loop {
+        // Six characters, as mkdtemp(3) appends: a longer suffix takes a Unix
+        // socket path under the directory past `sun_path` (104 bytes on macOS).
+        let suffix = Alphanumeric.sample_string(&mut rand::rng(), 6);
+        let mut candidate = prefix.as_path().as_os_str().to_owned();
+        candidate.push(suffix);
+        attempts += 1;
+        match builder.create(crate::agent_state::os_path(candidate.as_ref())) {
+            Ok(()) => return Ok(candidate.into_encoded_bytes()),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempts < 64 => {}
+            // Node's error names the template, not the candidate.
+            Err(err) => {
+                let template = format!("{prefix}XXXXXX");
+                return Err(unsafe { fs_error(&err, "mkdtemp", &template) });
             }
         }
-        let candidate = last_collision_path.unwrap_or_else(|| format!("{}XXXXXX", prefix_str));
-        let err = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "file already exists");
-        Err(fs_error(&err, "mkdtemp", &candidate))
     }
 }
 
@@ -1894,7 +1932,7 @@ pub extern "C" fn js_fs_mkdtemp_disposable_sync(prefix_value: f64, options_value
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_sync_options(prefix_value: f64, options_value: f64) -> i64 {
     validate::validate_path("prefix", prefix_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let bytes = match mkdtemp_bytes_result(prefix_value) {
         Ok(bytes) => bytes,
         Err(err) => crate::exception::throw_core(err),
@@ -1909,7 +1947,7 @@ crate::realm_decl! { "node:fs.mkdtempSync", effects = { path(arg(0)); reads(fiel
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_dispatch(prefix_value: f64, options_value: f64) -> f64 {
     validate::validate_path("prefix", prefix_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let bytes = match mkdtemp_bytes_result(prefix_value) {
         Ok(bytes) => bytes,
         Err(err) => crate::exception::throw_core(err),
@@ -1932,7 +1970,7 @@ fn readlink_result(path_value: f64) -> Result<Vec<u8>, crate::error::CoreError> 
             None => return Ok(Vec::new()),
         };
         match fs::read_link(&path_str) {
-            Ok(p) => Ok(p.to_string_lossy().as_bytes().to_vec()),
+            Ok(p) => Ok(p.into_os_string().into_encoded_bytes()),
             Err(err) => Err(fs_error(&err, "readlink", &path_str)),
         }
     }
@@ -2140,7 +2178,8 @@ pub(crate) fn js_fs_readlink_value_result(
     options_value: f64,
 ) -> Result<f64, crate::error::CoreError> {
     crate::fs::validate::validate_path("path", path_value);
-    crate::fs::validate::validate_string_or_object_options("options", options_value);
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     readlink_value_result(path_value, options_value)
 }
 
@@ -2148,22 +2187,19 @@ fn flag_string(value: f64) -> String {
     unsafe { decode_flags_string(value).unwrap_or_else(|| "r".to_string()) }
 }
 
+/// The Buffer or view a value holds, or null for a value of any other kind.
 fn buffer_ptr_from_value(value: f64) -> *mut crate::buffer::BufferHeader {
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw < 0x1000 {
-        std::ptr::null_mut()
-    } else {
-        raw as *mut crate::buffer::BufferHeader
+    if crate::buffer::bytes::span(value, false).is_err() {
+        return std::ptr::null_mut();
     }
+    crate::value::JSValue::from_bits(value.to_bits())
+        .as_pointer::<crate::buffer::BufferHeader>()
+        .cast_mut()
 }
 
+/// Its length in bytes, 0 for a value of any other kind.
 fn buffer_len_from_value(value: f64) -> usize {
-    let buf = buffer_ptr_from_value(value);
-    if buf.is_null() {
-        0
-    } else {
-        unsafe { crate::buffer::store::raw_length(buf as usize) as usize }
-    }
+    crate::buffer::bytes::span(value, false).map_or(0, |span| span.len)
 }
 
 /// Stats predicate shortcuts — not currently called from codegen, but

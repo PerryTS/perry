@@ -273,7 +273,23 @@ impl JsEmitter {
                 }
             }
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+                // `(callee)(args)` keeps a member callee's receiver, and any other
+                // callee form (an arrow, a conditional) needs the parentheses.
+                let bare = matches!(
+                    callee.as_ref(),
+                    Expr::LocalGet(_)
+                        | Expr::GlobalGet(_)
+                        | Expr::FuncRef(_)
+                        | Expr::ExternFuncRef { .. }
+                        | Expr::PropertyGet { .. }
+                );
+                if !bare {
+                    self.output.push('(');
+                }
                 self.emit_expr(callee);
+                if !bare {
+                    self.output.push(')');
+                }
                 self.output.push('(');
                 for (i, arg) in args.iter().enumerate() {
                     if i > 0 { self.output.push_str(", "); }
@@ -305,6 +321,9 @@ impl JsEmitter {
             }
 
             Expr::ExternFuncRef { name, .. } => {
+                if let Some((helper, _)) = RUNTIME_HELPERS.iter().find(|(h, _)| h == name) {
+                    self.used_helpers.insert(helper);
+                }
                 self.output.push_str(name);
             }
 
@@ -1227,13 +1246,13 @@ impl JsEmitter {
                 self.emit_expr(other);
                 self.output.push_str("; return _a.length === _b.length && _a.every((v, i) => v === _b[i]); })())");
             }
-            Expr::BufferIndexGet { buffer, index } => {
+            Expr::BufferIndexGet { buffer, index, .. } => {
                 self.emit_expr(buffer);
                 self.output.push('[');
                 self.emit_expr(index);
                 self.output.push(']');
             }
-            Expr::BufferIndexSet { buffer, index, value } => {
+            Expr::BufferIndexSet { buffer, index, value, .. } => {
                 self.output.push('(');
                 self.emit_expr(buffer);
                 self.output.push('[');
@@ -1261,13 +1280,13 @@ impl JsEmitter {
                 self.emit_expr(arr);
                 self.output.push_str(".length");
             }
-            Expr::Uint8ArrayGet { array, index } => {
+            Expr::Uint8ArrayGet { array, index, .. } => {
                 self.emit_expr(array);
                 self.output.push('[');
                 self.emit_expr(index);
                 self.output.push(']');
             }
-            Expr::Uint8ArraySet { array, index, value } => {
+            Expr::Uint8ArraySet { array, index, value, .. } => {
                 self.output.push('(');
                 self.emit_expr(array);
                 self.output.push('[');

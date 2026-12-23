@@ -11,8 +11,6 @@ mod root_health;
 pub mod runtime_hooks;
 #[cfg(not(target_os = "visionos"))]
 mod scene;
-#[cfg(not(target_os = "visionos"))]
-mod test_exit;
 mod view_controller;
 
 use std::cell::{Cell, RefCell};

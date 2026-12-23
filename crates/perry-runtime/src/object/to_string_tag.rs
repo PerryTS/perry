@@ -62,11 +62,16 @@ pub(crate) fn fetch_handle_interface_name(addr: usize) -> Option<&'static str> {
 /// Own properties shadow the actual prototype, even when their value is undefined.
 pub(crate) fn fetch_handle_constructor_value(addr: usize) -> Option<crate::value::JSValue> {
     let name = fetch_handle_interface_name(addr)?;
-    let key = b"constructor";
+    Some(fetch_handle_property(addr, name, b"constructor"))
+}
+
+/// A provider that knows the handle's interface still observes its own
+/// properties and its actual prototype, including an explicit null.
+pub fn fetch_handle_property(addr: usize, name: &str, key: &[u8]) -> crate::value::JSValue {
     if let Some(value) = unsafe {
         super::handle_expando::handle_own_property_get(addr as i64, key.as_ptr(), key.len())
     } {
-        return Some(crate::value::JSValue::from_bits(value.to_bits()));
+        return crate::value::JSValue::from_bits(value.to_bits());
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let prototype = super::prototype_chain::object_static_prototype(addr)
@@ -75,7 +80,7 @@ pub(crate) fn fetch_handle_constructor_value(addr: usize) -> Option<crate::value
     let prototype = scope.root_nanbox_f64(prototype);
     let prototype_value = crate::value::JSValue::from_bits(prototype.get_nanbox_u64());
     if prototype_value.is_null() || prototype_value.is_undefined() {
-        return Some(crate::value::JSValue::undefined());
+        return crate::value::JSValue::undefined();
     }
     let key = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
     let key = crate::value::js_nanbox_string(key as i64);
@@ -85,7 +90,7 @@ pub(crate) fn fetch_handle_constructor_value(addr: usize) -> Option<crate::value
         key,
         receiver,
     );
-    Some(crate::value::JSValue::from_bits(value.to_bits()))
+    crate::value::JSValue::from_bits(value.to_bits())
 }
 
 /// Remaining Web built-ins without a recorded prototype chain. Migrated
@@ -121,6 +126,9 @@ pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
     };
     if crate::object::url_layout::is_url_object_shape(obj as *mut ObjectHeader) {
         return Some("URL");
+    }
+    if crate::node_submodules::blob::is_blob_object(obj) {
+        return Some("Blob");
     }
     if crate::url_hooks::shape_is_url_search_params(obj) {
         return Some("URLSearchParams");
@@ -350,6 +358,12 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
             let formatted = format!("[object {}]", tag);
             let str_ptr =
                 crate::string::js_string_from_bytes(formatted.as_ptr(), formatted.len() as u32);
+            return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
+        }
+        // Step 14: a Promise, a typed array or a buffer has no builtinTag of
+        // its own, so a chain without a tag (a relinked one) reads "Object".
+        if super::native_call_method::named_method_cell(receiver.get_nanbox_f64()).is_some() {
+            let str_ptr = crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
             return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
         }
     }

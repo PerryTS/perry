@@ -38,7 +38,8 @@ declares which `perry-ffi` ABI it was built against:
 ```
 
 The `perry` binary refuses to load a wrapper whose declared
-`abiVersion` doesn't satisfy the bundled `perry-ffi`'s semver range.
+`abiVersion` admits no manifest ABI that build implements (see
+[`abiVersion`](#abiversion) below).
 
 **Transitional rule for the v0.5.x cycle**: missing `abiVersion`
 is allowed but emits a warning naming the package and pointing at
@@ -84,20 +85,77 @@ ABI surface actually contains.
 
 ## `abiVersion`
 
-Semver string (e.g. `"0.5"`, `"0.5.3"`, `"^0.5"`).
+Semver string (e.g. `"0.6"`, `"0.5"`, `"^0.5"`).
 
-The compiler interprets this as a range. The range must include the
-bundled `perry-ffi`'s exact version. A wrapper declaring `"0.5"`
-loads under any `0.5.x` Perry; one declaring `"0.5.3"` loads only
-when the runtime is exactly `0.5.3`.
+The manifest ABI is a `major.minor` version: the parameter and return
+descriptors this page lists, with the `perry-ffi` major.minor of the same
+number. It is not the version of the `perry` compiler. Each Perry build
+implements one current ABI and still loads a range of older ones:
 
-When the runtime fails the range check, compilation aborts with:
+| ABI | Adds |
+|---|---|
+| 0.5 | every descriptor not listed below |
+| 0.6 | `bytes`, `number?` / `f64?` (current) |
+
+The compiler reads `abiVersion` as a range; a bare version gets a caret, as
+in Cargo, so under major 0 `"0.5"` means `0.5.x` and `"0.6"` means `0.6.x`.
+The patch carries no ABI meaning. The range must admit an ABI this build
+loads (today 0.5 and 0.6); the wrapper then gets the newest one it admits.
+A descriptor newer than that ABI is an error, so a wrapper that uses
+`bytes` declares `"0.6"`. A missing `abiVersion` is read as the oldest ABI
+the build loads.
+
+A range that admits none aborts compilation with:
 
 ```
-error: native library `<package>` declares perry-ffi ABI "0.5"
-         but this Perry build ships perry-ffi 0.6.1.
-       Update the package or use an older Perry release.
+error: native library `<package>` declares native ABI "0.7", but this Perry
+       build implements native ABI 0.6 and loads packages declaring ABI 0.5
+       through 0.6. Update Perry or the package.
 ```
+
+## `programAccess`
+
+Optional. The one value is `"handed"`: the library reaches program values
+only through what its calls are handed, that is its `jsvalue`, `ptr` and
+`promise` arguments and the arguments of closures it was handed. A `bytes` or
+`f64?` argument hands nothing: the library gets the bytes or the number, never
+the value they came from, so the compiler keeps every fact about that value
+across the call. Declare a byte argument the library only reads as `bytes` and
+an optional number as `f64?`, not as `ptr` or `jsvalue`. It looks up no property by name,
+reads no global and calls nothing it was not handed.
+
+With the declaration the compiler treats what a call returns, settles its
+promise with or throws as a value the library made or was handed. Without
+it the library is unknown code: a call that passes or returns a `jsvalue`
+can reach any object of the program.
+
+The declaration is verified when the library is linked. The compiler follows
+the references from the archive's entry points and checks every runtime
+entry they reach. An entry that runs a property lookup, reads a global or
+calls by name (for example `js_object_get_field_by_name`,
+`js_runtime_state_key_get`, `js_json_stringify`), or one that is no part of
+the `perry-ffi` surface, is a compile error that names the entry and the
+function it is reached from. Any other value of the key is an error too.
+
+A runtime entry here is any `js_*` / `perry_*` symbol, or an import that the
+runtime archives of the link define. The runtime archives also define names
+that are no part of the runtime: the C math names (`acos`, `pow`, ...), the
+compiler's arithmetic helpers and the C libraries they bundle. Such an import
+is decided by the code it resolves to, followed the same way through the
+runtime archives: it is allowed when that code refers to no storage (nothing
+writable, nothing thread-local) and to no `js_*` / `perry_*` entry but an
+allowed one, so it computes from its arguments only. The walk ends at the
+panic handler: the runtime is built with `panic = "abort"`, so a panic (a
+failed bounds check in a math kernel) ends the process. One that keeps state,
+for example a bundled allocator, is refused. An import that no runtime
+archive defines is the system's and is not checked.
+
+The allowed `js_*` / `perry_*` entries make ordinary
+objects, Arrays, Errors, Promises and byte views, each with its intrinsic
+prototype. `js_object_alloc` takes a class id, which can select a class of
+the program, and `js_array_push` runs the `push` of a Proxy or of an Array
+subclass it is given, so neither is allowed; `js_object_alloc_with_shape`
+and `js_array_alloc` are. A shared object cannot be verified and is refused.
 
 ## `functions`
 
@@ -122,12 +180,12 @@ vocabulary is:
 
 ```text
 jsvalue, string, json, bool, i8, i16, i32, i64, i64_str,
-u8, byte, u16, u32, u64, isize, usize, f32, f64, number,
-ptr, buffer_len, buffer+len, handle<T>,
+u8, byte, u16, u32, u64, isize, usize, f32, f64, number, f64?, number?,
+ptr, buffer_len, buffer+len, bytes, handle<T>,
 promise<T>, pod, void
 ```
 
-`number` is a compatibility alias for `f64`; `js_value` and `boolean`
+`number` is a compatibility alias for `f64` and `number?` for `f64?`; `js_value` and `boolean`
 are compatibility aliases for `jsvalue` and `bool`. Bare `handle` is
 the same as an untyped `handle<T>`. Bare `promise` is the same as
 `promise<jsvalue>`. Unlike handles and promises, `pod` has no
@@ -150,6 +208,7 @@ Descriptors with metadata may also use object form:
   "debugName": "MyThing"
 }
 { "kind": "promise", "result": "jsvalue" }
+{ "kind": "promise", "result": "void", "rejects": "error" }
 { "kind": "buffer+len" }
 {
   "kind": "pod",
@@ -220,7 +279,7 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 
 | Manifest descriptor | Maps to Rust signature | TypeScript callsite view |
 |---|---|---|
-| `"jsvalue"` | `f64` | raw Perry NaN-boxed value |
+| `"jsvalue"` | `f64` (`perry_ffi::JsValue::from_abi`) | raw Perry NaN-boxed value |
 | `"string"` | `*const StringHeader` | `string` |
 | `"json"` | `*const StringHeader` | any JSON-serializable value (`JSON.stringify`d at the callsite) |
 | `"bool"` | `i32` truthy flag | `boolean` |
@@ -236,10 +295,12 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 | `"usize"` | `usize` | checked pointer-sized unsigned safe-integer `number` |
 | `"f32"` | `f32` | `number` narrowed to 32-bit float |
 | `"f64"` / `"number"` | `f64` | `number` |
+| `"f64?"` / `"number?"` | `f64` | `number` or `undefined` (ABI 0.6): a number arrives as its `f64` value, `undefined` (and an omitted argument) as the bits `0x7FFC_0000_0000_0001` (`perry_ffi::optional_number` reads it as `Option<f64>`); anything else throws a `TypeError` |
 | `"ptr"` | `i64` raw boxed pointer payload | raw pointer escape hatch |
 | `"buffer_len"` | `u32` byte length | `number` |
 | `"buffer+len"` | `(*const u8, usize)` | one `ArrayBuffer` or `ArrayBufferView` (every typed array, `DataView`, `Buffer`, subarrays): pointer = the view's first byte (`byteOffset` applied), length = `byteLength`, no copy |
 | `{ "kind": "buffer+len", "nullable": true }` | `(*const u8, usize)` | the same, and `null`/`undefined`/an omitted argument pass `(NULL, 0)`; without `nullable` they throw a `TypeError` |
+| `"bytes"` | `(*const u8, usize)` | a read-only byte span (ABI 0.6): the window of the strict `"buffer+len"`, anything else (`null`, `undefined`, an omitted argument included) throws a `TypeError`. The native code reads the bytes before it returns (`perry_ffi::bytes::param` lends them for a `no_gc` scope); it writes no byte and keeps neither the bytes nor their address |
 | `"handle"` / `"handle<T>"` | `i64` unwrapped resource pointer | opaque native handle |
 | `"promise"` / `"promise<T>"` | `i64` promise handle | `Promise` handle metadata |
 | `{ "kind": "pod", ... }` | pointer to C-layout record storage | one object-shaped argument |
@@ -248,7 +309,8 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 
 | Manifest descriptor | Rust signature | TypeScript view |
 |---|---|---|
-| `"jsvalue"` | `-> f64` | raw Perry NaN-boxed value |
+| `"jsvalue"` | `-> f64` (`JsValue::to_abi`); never `-> JsValue`, which returns in an integer register the caller does not read | raw Perry NaN-boxed value |
+| `"bytes"` | `-> f64` | `Uint8Array` (ABI 0.6). The native code returns a `Uint8Array` it made (`perry_ffi::bytes::from_slice(Brand::Uint8Array, ..)`); the program receives a plain copy over an `ArrayBuffer` of its own. Any other value (a `Buffer` included) throws a `TypeError` |
 | `"string"` | `-> *const u8` *(see note)* | `string` |
 | `"ptr"` | `-> *const u8` *(see note)* | `string` legacy pointer return |
 | `"i64_str"` | `-> i64` | `string` (the `i64` is a `*StringHeader`) |
@@ -281,8 +343,9 @@ safe-integer range throws a `RangeError`; Perry never silently rounds it.
 > it's `-> i64` and the value happens to be a `StringHeader` address
 > (closes [#222]).
 
-`"void"` is valid only as a return descriptor. `"buffer+len"`, `"json"`,
-and `{ "kind": "pod", ... }` are valid only as parameter descriptors:
+`"void"` is valid only as a return descriptor. `"buffer+len"`,
+`"f64?"`, `"json"` and `{ "kind": "pod", ... }` are valid only as parameter
+descriptors:
 `"buffer+len"` expands one JavaScript argument into two native ABI
 slots, while `pod` lowers one object-shaped argument to a pointer to
 verifier-backed C-layout storage.
@@ -307,6 +370,16 @@ validated object-field materialization.
 Promises remain JavaScript promises; the optional `promise<T>` result
 metadata is currently recorded in compiler proof artifacts rather
 than changing the runtime ABI.
+
+A library that settles its promises with perry-ffi's `reject_string` may
+say what a rejection is: `{ "kind": "promise", "result": "void", "rejects":
+"error" }`. The rejection is then an `Error` made from a message
+(`Error.prototype`, own `message` and `stack`, no `code`). The default,
+`"any"`, says nothing. It is valid only on a return. The runtime checks the
+reason where the promise is rejected, in every build: any other reason reaches
+the program as a `TypeError` that names the function and the declaration.
+`PERRY_VERIFY_FACTS` builds stop there instead, and check the declared result
+too.
 
 ## `targets.<target>`
 
@@ -539,6 +612,9 @@ version of `perry-ffi` is the major version of this manifest spec —
 they move in lockstep:
 
 - **0.5.x** — current; `abiVersion` is recommended but optional.
+- **ABI 0.6** (current): the read-only byte span `bytes` (as a return, a
+  fresh `Uint8Array`), a promise's `rejects`, and the optional
+  number `f64?` / `number?`. 0.5 wrappers keep loading.
 - **0.6.0** — `abiVersion` becomes required; missing field is a
   hard resolution error.
 - **1.0.0** — first stable release; backwards-compat guarantees

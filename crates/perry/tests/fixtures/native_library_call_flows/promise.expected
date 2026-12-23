@@ -1,0 +1,8 @@
+sync
+ps value 3 string 7
+pn 9 number
+prej 5 number
+pjson 1 7 flag,n
+await value 7 7
+caught 6
+json {"flag":0,"n":7}

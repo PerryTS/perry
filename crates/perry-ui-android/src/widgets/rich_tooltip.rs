@@ -1,27 +1,15 @@
-//! Android RichTooltip — issue #479. Long-press on the trigger View pops up
-//! a `PopupWindow` hosting the content widget subtree (resolved by handle
-//! via the WIDGETS registry). Touch-outside dismisses the popup, matching
-//! the macOS `NSTooltipManager` twin's "click anywhere to dismiss" UX.
-//!
-//! Android has no hover model on touch devices, so `hover_delay_ms` from
-//! the cross-platform API is ignored — the system long-press duration
-//! (~500 ms) is used instead. The constraint is documented at the FFI
-//! site in lib.rs.
+//! A rich tooltip is a `PopupWindow` over a long press, whose duration belongs to the system. A
+//! touch outside dismisses it.
 
 use crate::jni_bridge;
 use jni::objects::JObject;
 use jni::JValue;
 
-/// Attach a rich tooltip to `widget_handle` showing the subtree rooted at
-/// `content_handle`. The popup auto-dismisses on outside touch.
-pub fn set_rich_tooltip(widget_handle: i64, content_handle: i64, _hover_delay_ms: f64) {
-    let Some(trigger) = super::get_widget(widget_handle) else {
+pub fn watch(widget: i64, _first: bool) {
+    let content = perry_ui::tooltip::get(widget).and_then(|tip| super::get_widget(tip.content));
+    let (Some(trigger), Some(content)) = (super::get_widget(widget), content) else {
         return;
     };
-    let Some(content) = super::get_widget(content_handle) else {
-        return;
-    };
-
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 8);
         let bridge_class =

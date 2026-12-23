@@ -215,7 +215,6 @@ pub extern "C" fn js_fetch_with_options(
     _url_ptr: *const crate::string::StringHeader,
     _method_ptr: *const crate::string::StringHeader,
     _body_ptr: *const crate::string::StringHeader,
-    _headers_json_ptr: *const crate::string::StringHeader,
 ) -> *mut crate::promise::Promise {
     perry_stub_warn("js_fetch_with_options", FETCH_REASON, None);
     std::ptr::null_mut()
@@ -223,7 +222,7 @@ pub extern "C" fn js_fetch_with_options(
 
 #[cfg(not(feature = "external-fetch-symbols"))]
 #[unsafe(no_mangle)]
-pub extern "C" fn js_blob_new(_parts: f64, _type_value: f64) -> f64 {
+pub extern "C" fn js_blob_new(_parts: f64, _type_value: f64, _endings_native: f64) -> f64 {
     perry_stub_warn("js_blob_new", FETCH_REASON, None);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }

@@ -180,7 +180,7 @@ pub(in crate::stmt::loops) fn lower_strided_tagged_fill_loop(
     );
     let succeeded = ctx.block().icmp_sge(I64, &result, "0");
     let success_idx = ctx.new_block("strided_fill.success");
-    let fallback_idx = ctx.new_block("strided_fill.fallback");
+    let fallback_idx = ctx.new_cold_block("strided_fill.fallback");
     let merge_idx = ctx.new_block("strided_fill.merge");
     let success_label = ctx.block_label(success_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -191,12 +191,13 @@ pub(in crate::stmt::loops) fn lower_strided_tagged_fill_loop(
     ctx.current_block = success_idx;
     let final_counter = ctx.block().sitofp(I64, &result, DOUBLE);
     if let Some(slot) = ctx.locals.get(&matched.counter_id).cloned() {
-        ctx.block().store(DOUBLE, &final_counter, &slot);
+        crate::expr::int_or_miss::store_number(ctx, matched.counter_id, &final_counter, &slot);
     }
     if let Some(slot) = ctx.i32_counter_slots.get(&matched.counter_id).cloned() {
         let final_i32 = ctx.block().trunc(I64, &result, I32);
         ctx.block().store(I32, &final_i32, &slot);
     }
+    crate::expr::int64_local::store_int(ctx, matched.counter_id, I64, &result);
     ctx.block().br(&merge_label);
 
     ctx.current_block = fallback_idx;

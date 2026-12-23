@@ -65,6 +65,26 @@ fn discover_sabotaged() -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test twin: a full rewrites a weak key without recording its slot in
+    /// the set the cycle restores.
+    pub(in crate::gc) static KEY_REWRITE_UNRECORDED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn rewrite_unrecorded() -> bool {
+    #[cfg(test)]
+    {
+        KEY_REWRITE_UNRECORDED.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 /// Publishing a weak pair owes generational coverage and conditional work,
 /// never unconditional insertion shading. In particular, growth copies old
 /// weak pairs whose keys are not live mutator arguments.
@@ -81,6 +101,11 @@ pub(crate) unsafe fn weak_collection_store_barrier(
     {
         discover(header_from_user_ptr(table.cast()));
     }
+    remember_weak_pair(table, entry);
+}
+
+/// The generational half of [`weak_collection_store_barrier`].
+unsafe fn remember_weak_pair(table: *mut WeakStorage, entry: *mut crate::weakref::storage::Entry) {
     if !barrier::write_barriers_enabled() || !barrier::barrier_remembering_active() {
         return;
     }
@@ -214,6 +239,7 @@ impl Ephemerons {
         &mut self,
         valid: &ValidPointerSet,
         minor: bool,
+        mut sticky: Option<&mut StickyRememberedSet>,
         budget: usize,
     ) -> bool {
         self.absorb();
@@ -230,10 +256,31 @@ impl Ephemerons {
                 let slot = self.clear_entry;
                 self.clear_entry += 1;
                 let entry = (*table).entries().add(slot as usize);
-                if (*entry).key != crate::value::TAG_UNDEFINED
-                    && crate::weakref::weak_target_should_clear((*entry).key, valid, minor)
-                {
+                if (*entry).key == crate::value::TAG_UNDEFINED {
+                    continue;
+                }
+                if crate::weakref::weak_target_should_clear((*entry).key, valid, minor) {
                     (*table).remove(slot);
+                    continue;
+                }
+                // A kept key that names the stub of an array that grew is
+                // rewritten to the array: this cycle reclaims the stub. The
+                // slot keeps its bucket (an array key hashes by its identity
+                // token). An old table may now name a young array where it
+                // named an old stub. The reclaim phase clears the live
+                // remembered set and a synchronous full brings back only
+                // `sticky`, so the slot goes there; a budgeted cycle, whose
+                // minors run between its steps, needs the live set too. No
+                // discovery: the table is in this cycle's work already, and
+                // a seed left behind would outlive it.
+                let current = crate::weakref::weak_target_current((*entry).key, valid);
+                if current != (*entry).key {
+                    (*entry).key = current;
+                    if let Some(sticky) = sticky.as_deref_mut().filter(|_| !rewrite_unrecorded()) {
+                        let header = header_from_user_ptr(table.cast());
+                        remember_evacuated_old_to_young_slot(sticky, header, &mut (*entry).key);
+                    }
+                    remember_weak_pair(table, entry);
                 }
             }
         }
@@ -336,6 +383,33 @@ impl CopyingNurseryPreflight {
         );
     }
 
+    /// May the weak key at `addr` live through this minor? Asked before the
+    /// trace, so "yes" is the safe answer: it only checks the value for a pin.
+    /// A key that is the stub of an array that grew lives when any cell of its
+    /// chain does: a strong slot may name the stub or the array. This walk
+    /// does not record young large cells in `seen`, so one always counts.
+    unsafe fn weak_key_may_live(&self, mut addr: usize, mut ptr: CopyingPointer) -> bool {
+        for _ in 0..64 {
+            if !crate::arena::pointer_in_nursery(addr)
+                || matches!(ptr.kind, CopyingPointerKind::YoungLarge)
+                || self.seen.contains(&(ptr.header as usize))
+            {
+                return true;
+            }
+            if (*ptr.header).gc_flags & GC_FLAG_FORWARDED == 0
+                || crate::weakref::growth_stub_judged_at_itself()
+            {
+                return false;
+            }
+            addr = forwarding_address(ptr.header) as usize;
+            match self.ptrs().classify(addr) {
+                Some(next) => ptr = next,
+                None => return false,
+            }
+        }
+        true
+    }
+
     pub(super) unsafe fn check_ephemerons(&mut self) {
         self.ephemerons.absorb();
         for n in 0..self.ephemerons.tables.len() {
@@ -346,10 +420,7 @@ impl CopyingNurseryPreflight {
                     continue;
                 }
                 let live = match self.ptrs().decode_bits_for_preflight((*entry).key) {
-                    Ok(Some((addr, ptr))) => {
-                        !crate::arena::pointer_in_nursery(addr)
-                            || self.seen.contains(&(ptr.header as usize))
-                    }
+                    Ok(Some((addr, ptr))) => self.weak_key_may_live(addr, ptr),
                     // Permanent symbols and runtime handle identities are not GC objects.
                     Ok(None) => true,
                     Err(_) => false,

@@ -2,15 +2,6 @@
 
 use super::*;
 
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-fn nanbox_static_str(s: &'static [u8]) -> f64 {
-    let ptr = unsafe { js_string_from_bytes(s.as_ptr(), s.len() as u32) };
-    unsafe { js_nanbox_string(ptr as i64) }
-}
-
 /// Check if dark mode is active. Returns 1 if dark, 0 if light.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
@@ -31,7 +22,7 @@ pub extern "C" fn perry_system_is_dark_mode() -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
+    perry_ui::js::raw_string("")
 }
 
 /// perry_get_screen_width() → logical width in points (e.g. 820 for iPad Air portrait)
@@ -76,9 +67,9 @@ pub extern "C" fn perry_get_orientation() -> f64 {
         let main_screen: *mut objc2::runtime::AnyObject = objc2::msg_send![screen_cls, mainScreen];
         let bounds: objc2_core_foundation::CGRect = objc2::msg_send![main_screen, bounds];
         if bounds.size.width > bounds.size.height {
-            nanbox_static_str(b"landscape")
+            perry_ui::js::string("landscape")
         } else {
-            nanbox_static_str(b"portrait")
+            perry_ui::js::string("portrait")
         }
     }
 }
@@ -133,14 +124,8 @@ pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
         right: 0.0,
     };
     unsafe {
-        if let Some(app_cls) = objc2::runtime::AnyClass::get(c"UIApplication") {
-            let app: *mut objc2::runtime::AnyObject = objc2::msg_send![app_cls, sharedApplication];
-            if !app.is_null() {
-                let key_window: *mut objc2::runtime::AnyObject = objc2::msg_send![app, keyWindow];
-                if !key_window.is_null() {
-                    insets = objc2::msg_send![key_window, safeAreaInsets];
-                }
-            }
+        if let Some(window) = widgets::window::key_window() {
+            insets = objc2::msg_send![&*window, safeAreaInsets];
         }
         perry_safe_area_insets_make(insets.top, insets.right, insets.bottom, insets.left)
     }

@@ -7,9 +7,10 @@ use super::*;
 /// the key is no accessor. A static method (or `prototype`) is its
 /// declaration for the program's life: no store of the key on the class
 /// object exists (`Model::class_writers`: an instance field of that name is
-/// another object's property), so a call of it is the declaration's body. A declared static field is
-/// one load whatever stores it later: they widen its value set, which every
-/// reader already takes (the HIR stores the definition where the class is
+/// another object's property), so a call of it is the declaration's body.
+/// A declared static field whose key no static method has is one load
+/// whatever stores it later: they widen its value set, which every reader
+/// already takes (the HIR stores the definition where the class is
 /// evaluated, once or more for a nested class).
 pub(in crate::derive) fn constant_statics(m: &Model, tm: TmplId) -> Vec<String> {
     // Rule C (DECISIONS 251): each evaluation is its own class object; the
@@ -50,7 +51,17 @@ pub(in crate::derive) fn constant_statics(m: &Model, tm: TmplId) -> Vec<String> 
             .settled_static
             .get(&(tm, a))
             .is_some_and(|w| window_own(m, w));
-        if m.static_fields.contains(&(tm, a)) || !stored || settled {
+        let field = m.static_fields.contains(&(tm, a));
+        // A static call of a declared method runs the declared body, so a
+        // static field or any store of the same key ends it: both replace the
+        // method's property (15.7.14 defines the methods before the fields).
+        let declared_method = m.tmpls[tm as usize].static_methods.contains(&a);
+        let constant = if declared_method {
+            !stored && !settled && !field
+        } else {
+            field || !stored || settled
+        };
+        if constant {
             out.push(m.atoms[a as usize].clone());
         }
     }
@@ -103,7 +114,7 @@ pub(in crate::derive) fn constant_proto_members(m: &Model, tm: TmplId) -> Vec<St
     let accessors = m.accessor_keys.get(&proto);
     let mut out: Vec<String> = Vec::new();
     for &a in &tpl.proto_members {
-        if tpl.accessor_keys.contains(&a) || accessors.is_some_and(|ks| ks.contains(&a)) {
+        if tpl.accessor_keys.contains(&a) || accessors.is_some_and(|ks| m.accessor_key_in(ks, a)) {
             continue;
         }
         if m.fields.get(&(proto, a)).is_some_and(|&n| holds(n)) {
@@ -135,7 +146,7 @@ pub(in crate::derive) fn constant_proto_members(m: &Model, tm: TmplId) -> Vec<St
             if m.reshaped_keys.contains(&a)
                 || m.is_private_atom(a)
                 || tpl.accessor_keys.contains(&a)
-                || accessors.is_some_and(|ks| ks.contains(&a))
+                || accessors.is_some_and(|ks| m.accessor_key_in(ks, a))
             {
                 continue;
             }

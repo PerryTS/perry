@@ -7,6 +7,10 @@
 
 use super::*;
 
+unsafe extern "C" {
+    fn js_math_imul(a: f64, b: f64) -> f64;
+}
+
 impl ResponseShape {
     /// Inject Node-compatible default `Connection` / `Keep-Alive` headers
     /// (#2132). Node's HTTP/1.x server appends `Connection: keep-alive` plus
@@ -36,6 +40,7 @@ impl ResponseShape {
         wire_version: u8,
         req_connection: Option<&str>,
         keep_alive_timeout_ms: f64,
+        max_requests: f64,
     ) {
         if self
             .headers
@@ -77,9 +82,14 @@ impl ResponseShape {
             // timeouts servers commonly run with (Node's 5 s default, etc.), so
             // the per-response `format!` only fires for an unusual timeout. The
             // interned string equals `format!("timeout={}", secs)` exactly.
-            let value = crate::server::response_fast::keep_alive_header_value(secs)
+            let mut value = crate::server::response_fast::keep_alive_header_value(secs)
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("timeout={}", secs));
+            // node's `~~this._maxRequestsPerSocket`: `Math.imul` by one is ToInt32.
+            let max = unsafe { js_math_imul(max_requests, 1.0) };
+            if max > 0.0 {
+                value.push_str(&format!(", max={max}"));
+            }
             self.headers.push(("Keep-Alive".to_string(), value));
         }
     }
@@ -196,19 +206,23 @@ pub(crate) fn exchange_response(
     } else {
         taken_over_response(server_handle, req, response)
     });
-    let handle = (response.get().to_bits() & PTR_MASK) as i64;
-    if !typed && crate::server::response_payload::is_response(handle) {
-        crate::server::response_payload::listen_res_on_finish(handle, None);
+    // A server object's response listens after it has its limits.
+    if !typed {
+        listen_res_on_finish(response.get(), None);
     }
     response.get()
+}
+
+fn listen_res_on_finish(response: f64, listener: Option<f64>) {
+    let handle = (response.to_bits() & PTR_MASK) as i64;
+    if crate::server::response_payload::is_response(handle) {
+        crate::server::response_payload::listen_res_on_finish(handle, listener);
+    }
 }
 
 /// The one response of an exchange on a `node:http` server object.
 fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<ResponseRoute>) -> f64 {
     use crate::server::server::object;
-    unsafe extern "C" {
-        fn js_node_http_response_copy_request_limit(server: f64, response: f64);
-    }
     let scope = perry_ffi::TransientRootScope::enter();
     let req = scope.root_nanbox(req);
     let socket = scope.root_nanbox(socket);
@@ -226,13 +240,30 @@ fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<Respon
         }
         None => birth_on_route(socket.get(), route, req.get()),
     });
-    unsafe { js_node_http_response_copy_request_limit(owner.get(), response.get()) };
-    let response_handle = crate::server::server::object_handle(response.get());
-    if crate::server::response_payload::is_response(response_handle) {
-        let listener = object::response_finish_listener(owner.get());
-        crate::server::response_payload::listen_res_on_finish(response_handle, Some(listener));
-    }
     response.get()
+}
+
+/// Give the exchange its server's limits as node's `parserOnIncoming` does.
+/// Returns whether the request is past `maxRequestsPerSocket`. A throwing
+/// accessor throws.
+pub(crate) fn limit_exchange(server: f64, socket: f64, response: f64) -> bool {
+    use crate::server::server::limits;
+    unsafe extern "C" {
+        fn js_node_http_response_copy_request_limit(limit: f64, response: f64);
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let server = scope.root_nanbox(server);
+    let socket = scope.root_nanbox(socket);
+    let response = scope.root_nanbox(response);
+    let (limits, max) = limits::request_limits(&scope, &server);
+    unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
+    let listener = crate::server::server::object::response_finish_listener(server.get());
+    listen_res_on_finish(response.get(), Some(listener));
+    JsValue::from_bits(socket.get().to_bits()).is_pointer()
+        && crate::server::turnloop_serve::begin_exchange(
+            &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
+            &limits,
+        )
 }
 
 /// node's `new server[kServerResponse](req, { highWaterMark:
@@ -329,7 +360,7 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
 }
 
 /// True when a response's connection died under it (client disconnect /
-/// server close): the connection handle is gone.
+/// server close), or its HTTP/2 stream did, which leaves the session open.
 pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
     if let Some(gone) = crate::server::response_lean::receiver_gone(handle) {
         return gone;
@@ -338,8 +369,8 @@ pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
         return false;
     };
     match sr.turnloop {
-        Some((conn, _)) => {
-            !crate::server::turnloop_route::is_live(&conn.root(response_socket(handle)))
+        Some((conn, seq)) => {
+            !crate::server::turnloop_route::is_live(&conn.root(response_socket(handle)), seq)
         }
         None => false,
     }

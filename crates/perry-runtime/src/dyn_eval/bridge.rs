@@ -215,6 +215,13 @@ pub(crate) fn get_member(base: f64, name: &str) -> f64 {
     if name == "length" {
         return crate::value::js_value_length_f64(base);
     }
+    // A function's default `prototype` is born on first read, as codegen's `F.prototype`.
+    if name == "prototype" && crate::object::is_callable_function_value(base) {
+        let proto = crate::object::js_function_prototype_value_for_read(base);
+        if !is_undefined(proto) {
+            return proto;
+        }
+    }
     if super::fast_scope_enabled() {
         if let Some(v) = fast_object_get(base, name) {
             return v;
@@ -247,6 +254,33 @@ pub(crate) fn delete_index(base: f64, key: f64) -> bool {
     crate::dyn_eval_hooks::interp_write_scope(holder, || {
         crate::object::js_object_delete_dynamic_value(base, key) != 0
     })
+}
+
+/// DefinePropertyOrThrow of a non-enumerable own data property, which never
+/// consults the prototype chain: a method or `constructor` is writable and
+/// configurable, a class's `prototype` is neither.
+pub(crate) fn define_own_data(target: f64, key: f64, value: f64, writable_configurable: bool) {
+    let target_idx = root_push(target);
+    let key_idx = root_push(key);
+    let value_idx = root_push(value);
+    let desc_idx = root_push(object_new());
+    set_member(root_get(desc_idx), "value", root_get(value_idx));
+    set_member(
+        root_get(desc_idx),
+        "writable",
+        boolean(writable_configurable),
+    );
+    set_member(
+        root_get(desc_idx),
+        "configurable",
+        boolean(writable_configurable),
+    );
+    crate::object::js_object_define_property(
+        root_get(target_idx),
+        root_get(key_idx),
+        root_get(desc_idx),
+    );
+    roots_truncate(target_idx);
 }
 
 pub(crate) fn set_member(base: f64, name: &str, value: f64) {

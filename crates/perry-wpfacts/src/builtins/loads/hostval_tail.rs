@@ -174,6 +174,8 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
 /// stored (`opaque_written`). A computed key reads each declared key it may
 /// spell by name, plus any written key (`STAR_KEY`), plus `undefined`. A key
 /// the declaration has but no arm models stays today's ⊤ (returns false).
+/// A declaration that states no member (`members::members_unstated`) says
+/// nothing of the keys it lacks: they are unknown (R-UNSTATED).
 pub(super) fn pn151_ruleb_load(
     m: &mut Model,
     t: Tok,
@@ -181,13 +183,21 @@ pub(super) fn pn151_ruleb_load(
     name: Option<&str>,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode || m.native_shape(t).is_none() {
+    let Some(owner) = m.native_shape(t).map(|s| s.name) else {
+        return false;
+    };
+    if m.unit_mode {
         return false;
     }
+    let unstated = members::realm_entry(owner).is_some_and(members::members_unstated);
     match key {
         Key::Named(a) => {
-            if m.native_property(t, name.expect("named")).is_some() {
+            let name = name.expect("named");
+            if m.native_property(t, name).is_some() {
                 return false;
+            }
+            if unstated {
+                crate::unstated_value(m, dst, &format!("{owner}.{name}"));
             }
             if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                 opaque_member(m, dst);
@@ -211,6 +221,9 @@ pub(super) fn pn151_ruleb_load(
             for n in names {
                 let a = m.atom(&n);
                 tok_load(m, t, Key::Named(a), dst);
+            }
+            if unstated {
+                crate::unstated_value(m, dst, &format!("{owner}[computed]"));
             }
             let star = m.atom(crate::STAR_KEY);
             if opaque_written(m, t, star, NativeMiss::Load(dst)) {
@@ -308,7 +321,7 @@ pub(super) fn hostval_load(
     let shapeless = m.native_shape(t).is_none();
     match key {
         Key::Named(a) => hostval_member(m, t, e, a, name.expect("named"), shapeless, dst),
-        Key::Any(_) if shapeless => {
+        Key::Any(_) if shapeless && members::states_layout(e) => {
             let mut keys = Vec::new();
             let mut at = Some(e);
             while let Some(d) = at {
@@ -346,7 +359,7 @@ pub(super) fn hostval_member(
     use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
     let (o, holder) = match members::realm_chain_find(e, n) {
         members::RealmFind::Absent if absent_ok => (None, None),
-        members::RealmFind::Absent => return false,
+        members::RealmFind::Absent | members::RealmFind::Unstated => return false,
         members::RealmFind::Own(o, at) => (Some(o), Some(at)),
     };
     // `__proto__` reached on the chain at `Object.prototype` is its
@@ -430,6 +443,26 @@ pub(super) fn hostval_member(
         (Some(o), None) => m.add_prim(dst, realm_prim(o).expect("prim")),
     }
     true
+}
+
+/// The conditional function values of process_ipc_property_impl. The
+/// declaration on each closure owns the call effects, including detached calls.
+pub(super) fn process_ipc_load(m: &mut Model, key: Key, dst: NodeId) {
+    const PREFIX: &str = "%ProcessIPC%.";
+    let realm = crate::native_effects::realm();
+    let first = realm.partition_point(|entry| entry.name < PREFIX);
+    for entry in &realm[first..] {
+        let Some(name) = entry.name.strip_prefix(PREFIX) else {
+            break;
+        };
+        if m.key_may_name_str(key, name) {
+            let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                identity: entry.name,
+                holder: None,
+            }));
+            m.add_tok(dst, f);
+        }
+    }
 }
 
 /// The realm's name of a member the Worker global holds beside the main

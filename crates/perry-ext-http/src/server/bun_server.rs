@@ -1,7 +1,6 @@
 //! Bun-compatible `serve()` facade over Perry's native HTTP server.
 
 use std::collections::HashMap;
-use std::os::raw::c_int;
 use std::sync::Mutex;
 
 use perry_ffi::{
@@ -12,12 +11,12 @@ use perry_ffi::{
 use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
 use crate::server::response::{response_state, response_state_mut};
 use crate::server::server::{
-    finalize_or_park_request, synthesize_default_response_if_needed, with_base_server,
-    with_base_server_mut, HttpPendingRequest, HttpServer,
+    finalize_or_park_request, object_handle, synthesize_default_response_if_needed,
+    with_base_server, with_base_server_mut, HttpPendingRequest, HttpServer,
 };
 use crate::server::types::{
     js_handle_clear_side_tables, js_promise_run_microtasks, js_value_is_closure,
-    read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
+    jsvalue_to_owned_string, read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
 };
 
 #[repr(C)]
@@ -28,7 +27,11 @@ struct Promise {
 // Standalone ext-http unit tests do not link the selected stdlib provider.
 // The Perry integration test exercises the real cross-crate bridge.
 #[cfg(test)]
-unsafe fn js_bun_http_request_from_json(_snapshot_ptr: *const StringHeader) -> f64 {
+unsafe fn js_bun_http_request_from_json(
+    _snapshot_ptr: *const StringHeader,
+    _body: *const u8,
+    _body_len: usize,
+) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -37,10 +40,20 @@ unsafe fn js_bun_http_response_snapshot_json(_response_handle: f64) -> *mut Stri
     std::ptr::null_mut()
 }
 
+#[cfg(test)]
+unsafe fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 #[cfg(not(test))]
 unsafe extern "C" {
-    fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64;
+    fn js_bun_http_request_from_json(
+        snapshot_ptr: *const StringHeader,
+        body: *const u8,
+        body_len: usize,
+    ) -> f64;
     fn js_bun_http_response_snapshot_json(response_handle: f64) -> *mut StringHeader;
+    fn js_bun_http_response_body_error(response_handle: f64) -> f64;
 }
 
 unsafe extern "C" {
@@ -49,25 +62,11 @@ unsafe extern "C" {
     fn js_promise_value(ptr: *mut Promise) -> f64;
     fn js_promise_reason(ptr: *mut Promise) -> f64;
     fn js_promise_resolved(value: f64) -> *mut Promise;
-    fn js_get_exception() -> f64;
-    fn js_clear_exception();
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_object_get_field_by_name(
         obj: *const perry_ffi::ObjectHeader,
         key: *const StringHeader,
     ) -> JsValue;
-}
-
-unsafe extern "C" {
-    /// perry-runtime's runtime trap (`exception::js_trap_call`): pushes a
-    /// handler entry, runs `body(ctx)` under the landing-pad shim, pops the
-    /// entry. 0 = returned, 1 = a JS throw landed (value in the exception
-    /// slot, not yet cleared). Nounwind on purpose: nothing unwinds out of it,
-    /// and a `"C-unwind"` declaration would plant terminate pads in callers.
-    fn js_trap_call(
-        body: unsafe extern "C-unwind" fn(*mut core::ffi::c_void),
-        ctx: *mut core::ffi::c_void,
-    ) -> c_int;
 }
 
 #[derive(Clone, Copy)]
@@ -77,10 +76,10 @@ enum PromiseStage {
 }
 
 /// A fetch/error promise still settling, parked on its server
-/// (`HttpServer::bun_promises`), whose scanner visits the response word and
-/// the promise.
+/// (`HttpServer::bun_promises`), whose scanner visits the request and response
+/// words and the promise.
 pub(crate) struct PendingPromise {
-    request_handle: i64,
+    request: f64,
     response: f64,
     fetch_request: f64,
     promise: i64,
@@ -89,6 +88,7 @@ pub(crate) struct PendingPromise {
 
 impl PendingPromise {
     pub(crate) fn scan(&mut self, visitor: &mut GcRootVisitor<'_>) {
+        visitor.visit_nanbox_f64_slot(&mut self.request);
         visitor.visit_nanbox_f64_slot(&mut self.response);
         visitor.visit_i64_slot(&mut self.promise);
     }
@@ -133,6 +133,11 @@ impl ResponseSnapshot {
     }
 }
 
+/// Bun's default `maxRequestBodySize`.
+const DEFAULT_BODY_LIMIT: usize = 128 * 1024 * 1024;
+/// Bun's default `idleTimeout`.
+const DEFAULT_IDLE_TIMEOUT_MS: f64 = 10_000.0;
+
 static REQUEST_IPS: std::sync::LazyLock<Mutex<HashMap<usize, (usize, String, u16)>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -141,54 +146,16 @@ pub(crate) struct ClosureCallResult {
     pub(crate) thrown: Option<f64>,
 }
 
-/// Run `f` under the runtime's trap; `None` when a JS throw landed.
-fn trap<R, F: FnOnce() -> R>(f: F) -> Option<R> {
-    struct Ctx<F, R> {
-        f: Option<F>,
-        ret: Option<R>,
-    }
-    unsafe extern "C-unwind" fn invoke<F: FnOnce() -> R, R>(raw: *mut core::ffi::c_void) {
-        let ctx = unsafe { &mut *(raw as *mut Ctx<F, R>) };
-        let f = ctx.f.take().expect("trap shim invoked body twice");
-        ctx.ret = Some(f());
-    }
-    let mut ctx = Ctx {
-        f: Some(f),
-        ret: None,
-    };
-    let rc = unsafe {
-        js_trap_call(
-            invoke::<F, R>,
-            &mut ctx as *mut Ctx<_, R> as *mut core::ffi::c_void,
-        )
-    };
-    if rc == 0 {
-        Some(
-            ctx.ret
-                .take()
-                .expect("trap shim returned without a body result"),
-        )
-    } else {
-        None
-    }
-}
-
 pub(crate) unsafe fn call_catching(f: impl FnOnce() -> f64) -> ClosureCallResult {
-    unsafe {
-        match trap(f) {
-            Some(value) => ClosureCallResult {
-                value,
-                thrown: None,
-            },
-            None => {
-                let exception = js_get_exception();
-                js_clear_exception();
-                ClosureCallResult {
-                    value: f64::from_bits(TAG_UNDEFINED),
-                    thrown: Some(exception),
-                }
-            }
-        }
+    match perry_ffi::catch_throw(f) {
+        Ok(value) => ClosureCallResult {
+            value,
+            thrown: None,
+        },
+        Err(exception) => ClosureCallResult {
+            value: f64::from_bits(TAG_UNDEFINED),
+            thrown: Some(exception),
+        },
     }
 }
 
@@ -263,6 +230,7 @@ pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
 
         let development = field(&options, "development");
         let idle_timeout = field(&options, "idleTimeout");
+        let body_limit = field(&options, "maxRequestBodySize");
         let mut server = HttpServer::with_handler((fetch.get().to_bits() & PTR_MASK) as i64);
         server.is_bun_server = true;
         server.bun_error_handler = if js_value_is_closure(error.get().to_bits() as i64) != 0 {
@@ -271,10 +239,19 @@ pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
             0
         };
         server.bun_development = development.to_bool();
+        // Time without body bytes, not for the whole request: see `Event::Body`
+        // in `turnloop_serve::decode_step`.
+        server.request_timeout = DEFAULT_IDLE_TIMEOUT_MS;
+        server.bun_body_limit = Some(if body_limit.is_number() {
+            body_limit.to_number().max(0.0) as usize
+        } else {
+            DEFAULT_BODY_LIMIT
+        });
         if idle_timeout.is_number() {
             let seconds = idle_timeout.to_number();
             if seconds.is_finite() && seconds >= 0.0 {
                 server.idle_timeout = seconds * 1_000.0;
+                server.request_timeout = server.idle_timeout;
             }
         }
 
@@ -301,11 +278,79 @@ fn fetch_request_id(request: f64) -> usize {
     (request.to_bits() & PTR_MASK) as usize
 }
 
-fn request_url(server_handle: i64, request: &IncomingMessage) -> String {
+/// The head, body and peer of one request, copied out for the Fetch bridge.
+struct RequestHead {
+    url: String,
+    method: String,
+    raw_headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    remote_address: String,
+    remote_port: u16,
+}
+
+/// Copy a request's head. A server request is an ordinary `IncomingMessage`
+/// object: its own `url`, `method` and `rawHeaders` hold the head (the native
+/// copies are dropped at birth, `request_payload::alloc_parsed_request`), and
+/// its native state, materialized on demand, holds the body and the peer
+/// (#16579). A registry request (older direct callers) keeps all of it native.
+fn request_head(request: f64) -> Option<RequestHead> {
+    let handle = object_handle(request);
+    if !crate::server::request_payload::is_request(handle) {
+        let im = get_handle::<IncomingMessage>(handle)?;
+        return Some(RequestHead {
+            url: im.url.clone(),
+            method: im.method.clone(),
+            raw_headers: im.raw_headers.clone(),
+            body: im.body_bytes.clone(),
+            remote_address: im.remote_address.clone(),
+            remote_port: im.remote_port,
+        });
+    }
+    let scope = TransientRootScope::enter();
+    let request = scope.root_nanbox(request);
+    // `field` allocates its key and re-reads the rooted word.
+    let url = jsvalue_to_owned_string(f64::from_bits(field(&request, "url").bits()))?;
+    let method = jsvalue_to_owned_string(f64::from_bits(field(&request, "method").bits()))?;
+    let raw = field(&request, "rawHeaders");
+    let mut raw_headers = Vec::new();
+    if raw.is_pointer() {
+        // No allocation below: the array is read in place.
+        let array = raw.as_pointer::<perry_ffi::ArrayHeader>();
+        let len = unsafe { perry_ffi::js_array_length(array) };
+        let text = |i: u32| {
+            jsvalue_to_owned_string(f64::from_bits(
+                unsafe { perry_ffi::js_array_get(array, i) }.bits(),
+            ))
+        };
+        for i in (0..len.saturating_sub(1)).step_by(2) {
+            if let (Some(name), Some(value)) = (text(i), text(i + 1)) {
+                raw_headers.push((name, value));
+            }
+        }
+    }
+    // Materializing a lean request's state allocates: take the handle from
+    // the rooted word afterwards, and copy what is needed at once.
+    let im = unsafe { crate::server::request_payload::state(object_handle(request.get())) }?;
+    Some(RequestHead {
+        url,
+        method,
+        raw_headers,
+        body: std::mem::take(&mut im.body_bytes),
+        remote_address: im.remote_address.clone(),
+        remote_port: im.remote_port,
+    })
+}
+
+fn request_url(server_handle: i64, request: &RequestHead) -> String {
     if request.url.starts_with("http://") || request.url.starts_with("https://") {
         return request.url.clone();
     }
-    let authority = request.headers.get("host").cloned().unwrap_or_else(|| {
+    let host = request
+        .raw_headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+        .map(|(_, value)| value.clone());
+    let authority = host.unwrap_or_else(|| {
         get_handle::<HttpServer>(server_handle)
             .map(|server| {
                 let host = if server.bound_host.contains(':') && !server.bound_host.starts_with('[')
@@ -326,22 +371,18 @@ fn request_url(server_handle: i64, request: &IncomingMessage) -> String {
     format!("http://{authority}{path}")
 }
 
-fn make_fetch_request(server_handle: i64, request_handle: i64) -> Option<f64> {
-    let request = get_handle::<IncomingMessage>(request_handle)?;
-    let body = if request.body_bytes.is_empty() {
-        None
-    } else {
-        Some(request.body_bytes.clone())
-    };
+fn make_fetch_request(server_handle: i64, request: f64) -> Option<f64> {
+    let request = request_head(request)?;
     let snapshot = serde_json::json!({
-        "url": request_url(server_handle, request),
+        "url": request_url(server_handle, &request),
         "method": request.method,
         "headers": request.raw_headers,
-        "body": body,
     });
     let json = serde_json::to_string(&snapshot).ok()?;
     let json = alloc_string(&json);
-    let fetch_request = unsafe { js_bun_http_request_from_json(json.as_raw()) };
+    let fetch_request = unsafe {
+        js_bun_http_request_from_json(json.as_raw(), request.body.as_ptr(), request.body.len())
+    };
     if JsValue::from_bits(fetch_request.to_bits()).is_undefined() {
         return None;
     }
@@ -349,7 +390,7 @@ fn make_fetch_request(server_handle: i64, request_handle: i64) -> Option<f64> {
         fetch_request_id(fetch_request),
         (
             server_handle as usize,
-            request.remote_address.clone(),
+            request.remote_address,
             request.remote_port,
         ),
     );
@@ -482,7 +523,7 @@ fn queue_promise(
     stage: PromiseStage,
 ) {
     let entry = PendingPromise {
-        request_handle: context.request_handle(),
+        request: context.request,
         response: context.response,
         fetch_request,
         promise: promise as i64,
@@ -491,6 +532,8 @@ fn queue_promise(
     match with_base_server_mut(context.server_handle, move |s| s.bun_promises.push(entry)) {
         Some(()) => {}
         None => {
+            let roots = TransientRootScope::enter();
+            let response = roots.root_nanbox(context.response);
             let reason = f64::from_bits(
                 perry_ffi::error_value_with_code(
                     "Bun.serve promise queue is unavailable",
@@ -499,7 +542,7 @@ fn queue_promise(
                 )
                 .bits(),
             );
-            apply_default_error(context.response_handle(), reason);
+            apply_default_error(object_handle(response.get()), reason);
             remove_request_ip(fetch_request);
         }
     }
@@ -530,7 +573,18 @@ fn settle_value(
         }
     }
 
-    if apply_response(context.response_handle(), value) {
+    // A body that fails while it is sent (a missing `Bun.file`) is an error
+    // like a throw: Bun passes it to `error`, or answers 500 without one.
+    // Building that error allocates.
+    let roots = TransientRootScope::enter();
+    let request = roots.root_nanbox(context.request);
+    let response = roots.root_nanbox(context.response);
+    let body_error = unsafe { js_bun_http_response_body_error(value) };
+    context.request = request.get();
+    context.response = response.get();
+    if body_error.to_bits() != TAG_UNDEFINED {
+        settle_failure(context, fetch_request, body_error, stage);
+    } else if apply_response(context.response_handle(), value) {
         remove_request_ip(fetch_request);
     } else {
         let reason = f64::from_bits(
@@ -541,6 +595,8 @@ fn settle_value(
             )
             .bits(),
         );
+        context.request = request.get();
+        context.response = response.get();
         settle_failure(context, fetch_request, reason, stage);
     }
 }
@@ -557,8 +613,10 @@ fn settle_failure(
         return;
     }
     let roots = TransientRootScope::enter();
+    let request = roots.root_nanbox(context.request);
     let response = roots.root_nanbox(context.response);
     let call = invoke_error(context.server_handle, reason);
+    context.request = request.get();
     context.response = response.get();
     match call {
         Some(call) => {
@@ -586,7 +644,9 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
     // Rooted for the dispatch; each JS step below writes the fresh word back.
     let exchange_roots = TransientRootScope::enter();
     let res_root = exchange_roots.root_nanbox(pending.response);
-    let fetch_request = make_fetch_request(pending.server_handle, pending.request_handle());
+    let req_root = exchange_roots.root_nanbox(pending.request);
+    let fetch_request = make_fetch_request(pending.server_handle, req_root.get());
+    pending.request = req_root.get();
     pending.response = res_root.get();
     let Some(fetch_request) = fetch_request else {
         let reason = f64::from_bits(
@@ -597,6 +657,7 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
             )
             .bits(),
         );
+        pending.request = req_root.get();
         pending.response = res_root.get();
         settle_failure(
             &mut pending,
@@ -604,12 +665,14 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
             reason,
             PromiseStage::Fetch,
         );
+        pending.request = req_root.get();
         pending.response = res_root.get();
         finalize_or_park_request(&pending);
         return;
     };
 
     let call = invoke_fetch(pending.server_handle, fetch_request);
+    pending.request = req_root.get();
     pending.response = res_root.get();
     if let Some(reason) = call.thrown {
         settle_failure(&mut pending, fetch_request, reason, PromiseStage::Fetch);
@@ -619,6 +682,7 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
         unsafe {
             js_promise_run_microtasks();
         }
+        pending.request = req_root.get();
         pending.response = res_root.get();
         settle_value(
             &mut pending,
@@ -627,6 +691,7 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
             PromiseStage::Fetch,
         );
     }
+    pending.request = req_root.get();
     pending.response = res_root.get();
     finalize_or_park_request(&pending);
 }
@@ -641,7 +706,7 @@ pub(crate) fn process_pending_promises() -> i32 {
             let Some((request, response, promise)) = with_base_server(server, |s| {
                 s.bun_promises
                     .get(index)
-                    .map(|e| (e.request_handle, e.response, e.promise))
+                    .map(|e| (e.request, e.response, e.promise))
             })
             .flatten() else {
                 break;
@@ -652,14 +717,28 @@ pub(crate) fn process_pending_promises() -> i32 {
             } else {
                 unsafe { js_promise_state(promise_ptr) }
             };
-            let handles_alive = get_handle::<IncomingMessage>(request).is_some()
-                && response_state(crate::server::server::object_handle(response)).is_some();
+            // A request is a heap object (or, from older direct callers, a
+            // registry entry): either is still alive while it is a request.
+            let request_handle = object_handle(request);
+            let handles_alive = (crate::server::request_payload::is_request(request_handle)
+                || get_handle::<IncomingMessage>(request_handle).is_some())
+                && response_state(object_handle(response)).is_some();
             if state != 0 || !handles_alive {
                 if let Some(Some(entry)) = with_base_server_mut(server, |s| {
                     (index < s.bun_promises.len()).then(|| s.bun_promises.remove(index))
                 }) {
+                    let request = roots.root_nanbox(entry.request);
                     let response = roots.root_nanbox(entry.response);
-                    settled.push((server, entry, response, state, handles_alive));
+                    let promise = roots.root_addr(entry.promise);
+                    settled.push((
+                        server,
+                        entry,
+                        promise,
+                        request,
+                        response,
+                        state,
+                        handles_alive,
+                    ));
                 }
             } else {
                 index += 1;
@@ -668,7 +747,7 @@ pub(crate) fn process_pending_promises() -> i32 {
     }
 
     let count = settled.len() as i32;
-    for (server_handle, entry, response, state, handles_alive) in settled {
+    for (server_handle, entry, promise, request, response, state, handles_alive) in settled {
         if !handles_alive {
             remove_request_ip(entry.fetch_request);
             continue;
@@ -676,15 +755,15 @@ pub(crate) fn process_pending_promises() -> i32 {
         let mut context = HttpPendingRequest {
             exchange_slot: None,
             server_handle,
-            request: crate::server::request::handle_to_pointer_f64(entry.request_handle),
+            request: request.get(),
             response: response.get(),
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,
         };
-        let promise = entry.promise as *mut Promise;
+        // An entry settled before this one may have run JS.
+        let promise = promise.get() as *mut Promise;
         if state == 1 {
             settle_value(
                 &mut context,
@@ -705,6 +784,7 @@ pub(crate) fn process_pending_promises() -> i32 {
             } else {
                 unsafe { js_promise_reason(promise) }
             };
+            context.request = request.get();
             context.response = response.get();
             settle_failure(&mut context, entry.fetch_request, reason, entry.stage);
         }

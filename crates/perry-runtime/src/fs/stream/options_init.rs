@@ -114,7 +114,9 @@ pub(super) fn init_write_state_from_options(
     // no file behind. The throwing validation stays here, on the calling
     // turn; `write_stream_open_step` performs the open.
     crate::fs::validate::validate_path("path", path_value);
-    if let Some(decoded) = unsafe { decode_path_value(path_value) } {
+    if let Some(decoded) =
+        unsafe { decode_path_value(path_value).and_then(crate::fs::FsPath::into_utf8) }
+    {
         state.path = decoded;
     }
     state.owner = FdOwner::Path;

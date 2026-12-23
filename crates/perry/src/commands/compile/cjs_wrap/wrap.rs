@@ -4,21 +4,20 @@
 use super::*;
 #[path = "wrap_platform.rs"]
 mod platform;
-use platform::{
-    fold_parcel_watcher_template_require, inactive_platform_guarded_requires, is_watcher_facade,
-};
+use platform::{fold_parcel_watcher_template_require, is_watcher_facade, target_node_platform};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
+use super::dead_branches::{BranchDefines, BranchEnv};
 use super::package_patches::{
     is_depd_index_path, is_function_bind_implementation_path, is_safe_buffer_path,
     is_safer_buffer_path, rewrite_depd_dynamic_wrapper, rewrite_function_bind_dynamic_wrapper,
     rewrite_safe_buffer_slow_buffer_fallback, rewrite_safer_buffer_private_binding,
 };
 
-fn relative_import_specifier(from: &Path, to: &Path) -> Option<String> {
+pub(super) fn relative_import_specifier(from: &Path, to: &Path) -> Option<String> {
     let from: Vec<Component<'_>> = from.components().collect();
     let to: Vec<Component<'_>> = to.components().collect();
     if from.first() != to.first() {
@@ -153,6 +152,17 @@ fn is_es_module_target(target: &Path) -> bool {
     }
 }
 
+/// The ES module file a relative or absolute `require(specifier)` names.
+fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    let absolute = Path::new(specifier);
+    let target = if absolute.is_absolute() {
+        absolute.to_path_buf()
+    } else {
+        super::super::resolve::resolve_relative_import_path(specifier, source_path)?
+    };
+    is_es_module_target(&target).then_some(target)
+}
+
 /// Is `name` declared at the module body's top level (brace depth 0) as a
 /// `function`, `class`, `var`, `let` or `const` binding? Comments and strings
 /// are masked first; nested declarations (inside any function, block or
@@ -279,6 +289,8 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
         compile_packages,
         None,
         None,
+        false,
+        BranchDefines::default(),
         &mut Vec::new(),
         None,
     )
@@ -286,6 +298,9 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
 
 /// Wrap CommonJS using the project's canonical addon-path authorization map.
 /// The graph collector and generated loader calls must use the same logical id.
+/// `closed_program`: the program is CommonJS-closed (R-CJS-FLAT, `flat`):
+/// the module is emitted flat when it is eligible, else as a factory.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     source: &str,
     source_path: &Path,
@@ -294,9 +309,63 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     compile_packages: Option<&HashSet<String>>,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
     demanded_exports: Option<&std::collections::BTreeSet<String>>,
+    closed_program: bool,
+    defines: BranchDefines<'_>,
+    messages: &mut Vec<String>,
+    mut computed_require_warnings: Option<&mut Vec<String>>,
+) -> (String, Option<usize>) {
+    let wrap = |closed_program, messages: &mut Vec<String>, warnings: Option<&mut Vec<String>>| {
+        wrap_form(
+            source,
+            source_path,
+            target,
+            is_entry_module,
+            compile_packages,
+            native_addon_paths,
+            demanded_exports,
+            closed_program,
+            defines,
+            messages,
+            warnings,
+        )
+    };
+    if closed_program {
+        // A module whose body would collide with the flat form's module
+        // scope (E3) is wrapped again as a factory; the first attempt's
+        // diagnostics are dropped so each prints once.
+        let (seen, warned) = (
+            messages.len(),
+            computed_require_warnings.as_ref().map_or(0, |w| w.len()),
+        );
+        if let Some(wrapped) = wrap(true, messages, computed_require_warnings.as_deref_mut()) {
+            return wrapped;
+        }
+        messages.truncate(seen);
+        if let Some(w) = computed_require_warnings.as_deref_mut() {
+            w.truncate(warned);
+        }
+    }
+    wrap(false, messages, computed_require_warnings)
+        .expect("the factory form has no module-scope collision")
+}
+
+/// [`wrap_commonjs_with_addon_paths`] in one form: flat when
+/// `closed_program` and the module is eligible (E1, E2), else the factory.
+/// `None`: the flat form's body collides with its module scope (E3).
+#[allow(clippy::too_many_arguments)]
+fn wrap_form(
+    source: &str,
+    source_path: &Path,
+    target: Option<&str>,
+    is_entry_module: bool,
+    compile_packages: Option<&HashSet<String>>,
+    native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
+    demanded_exports: Option<&std::collections::BTreeSet<String>>,
+    closed_program: bool,
+    defines: BranchDefines<'_>,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
-) -> (String, Option<usize>) {
+) -> Option<(String, Option<usize>)> {
     // Equal-length compiler-owned aliases preserve source offsets and class
     // identities while carrying the original strictness through both wraps.
     let create_require = if super::strictness::has_strict_directive(source, source_path) {
@@ -356,6 +425,9 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         source_cow = Cow::Owned(rewritten);
     }
     let source: &str = source_cow.as_ref();
+    let redeclares_paths = super::flat::redeclares_path_binding(source, source_path);
+    // Either one keeps the body in a function of its own.
+    let body_function = redeclares_paths || super::flat::has_top_level_return(source, source_path);
 
     // Each of these scans reads the whole module and several steps below
     // need its result: scan once and share it.
@@ -364,11 +436,22 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     let named_requires = extract_named_exports_from_require(source);
     let object_literal_requires = extract_object_literal_exports_from_require(source);
 
+    // A specifier only a dead branch requires is no edge: it stays out of the
+    // graph, and its call becomes one that throws MODULE_NOT_FOUND.
+    let branches = BranchEnv {
+        defines,
+        platform: target_node_platform(target),
+    };
+    let require_sites = deferred_require_specs_for_path(
+        source,
+        source_path,
+        Some(&branches),
+        messages,
+        computed_require_warnings,
+    );
     let mut require_specs = all_require_specs.clone();
-    let dead_platform_requires = inactive_platform_guarded_requires(source, target);
-    if !dead_platform_requires.is_empty() {
-        require_specs.retain(|spec| !dead_platform_requires.contains(spec));
-    }
+    let dead_specs = require_sites.dead;
+    require_specs.retain(|spec| !dead_specs.contains(spec));
     // Literal builtins use ordinary hoisted ESM default bindings. The
     // synthetic require returns that binding; only computed specifiers need
     // the support module's runtime builtin resolver.
@@ -410,17 +493,38 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // itself at module scope, where a copy would redeclare the original, so a
     // module that takes that path is hoisted without the copies; the copies
     // only ever hoist more, so its default class stays unhoisted either way.
-    let flat_candidate = extract_single_module_exports_assignment(source).filter(|name| {
-        top_level_class_names(source).iter().any(|c| c == name)
-            && !source_has_top_level_return(source)
-    });
-    let (hoisted_class_block, hoisted_class_names, source_without_hoists, hoisted_const_names) = {
+    let flat_candidate = extract_single_module_exports_assignment(source)
+        .filter(|name| top_level_class_names(source).iter().any(|c| c == name) && !body_function);
+    // R-CJS-FLAT (`flat`): in a CommonJS-closed program an eligible module
+    // (E1, E2 here; E3 once its module scope is known) is emitted flat. Its
+    // import surface is the factory form's: a class the factory form would
+    // hoist is exported directly (`export_class_names`) from its module-scope
+    // declaration, hoisted or not.
+    let closed_flat = closed_program
+        && !body_function
+        && !super::flat::reads_top_level_receiver(source, source_path);
+    let (
+        hoisted_class_block,
+        hoisted_class_names,
+        source_without_hoists,
+        hoisted_const_names,
+        export_class_names,
+    ) = {
         let hoisted = extract_top_level_class_decls_with_exports(source, &plain_exports, true);
-        match &flat_candidate {
-            Some(name) if !hoisted.1.contains(name) => {
-                extract_top_level_class_decls_with_exports(source, &plain_exports, false)
-            }
-            _ => hoisted,
+        let flat_hoist =
+            closed_flat || matches!(&flat_candidate, Some(name) if !hoisted.1.contains(name));
+        if flat_hoist {
+            let (block, names, without, consts) =
+                extract_top_level_class_decls_with_exports(source, &plain_exports, false);
+            let export_names = if closed_flat {
+                hoisted.1
+            } else {
+                names.clone()
+            };
+            (block, names, without, consts, export_names)
+        } else {
+            let (block, names, without, consts) = hoisted;
+            (block, names.clone(), without, consts, names)
         }
     };
 
@@ -518,8 +622,6 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // the binding as an imported function (`import_function_prefixes`), which a
     // target with no default export never is — so a side-effect-only dependency
     // was deferred and then never evaluated at all.
-    let require_sites =
-        deferred_require_specs_for_path(source, source_path, messages, computed_require_warnings);
     let mut lazy_specs = require_sites.deferred;
     // A requiring module's `children` gains records through its own static
     // edges (one flag per target) and, only if it can require by a computed
@@ -536,14 +638,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     lazy_specs.extend(
         require_specs
             .iter()
-            .filter(|spec| {
-                let absolute = Path::new(spec.as_str());
-                if absolute.is_absolute() {
-                    return is_es_module_target(absolute);
-                }
-                super::super::resolve::resolve_relative_import_path(spec, source_path)
-                    .is_some_and(|target| is_es_module_target(&target))
-            })
+            .filter(|spec| required_es_module_file(spec, source_path).is_some())
             .cloned(),
     );
 
@@ -725,16 +820,16 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
             // `export default` value: `@platformatic/globals` exports named
             // functions plus `export default getGlobal`, so a CommonJS
             // consumer's `require(..).getGlobal` read a property off the
-            // function. A deferred spec is loaded through the path registry,
-            // not this binding.
-            let namespace_binding = !lazy_specs.contains(spec)
-                && resolved_require_path
-                    .as_deref()
-                    .is_some_and(is_es_module_target);
-            let binding = if namespace_binding {
-                format!("* as {local}")
+            // function. A deferred spec too: the path registry runs an ES
+            // module but holds no exports for it, so the shim returns this
+            // binding (`__perry_cjs_require_deferred`'s `fallback`).
+            let es_module = if edge.is_some() {
+                None
             } else {
-                local.clone()
+                resolved_require_path
+                    .clone()
+                    .filter(|target| is_es_module_target(target))
+                    .or_else(|| required_es_module_file(spec, source_path))
             };
             // Keep the resolved target relative to the importing module.
             // Absolute node_modules imports are classified as ordinary
@@ -746,23 +841,22 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                     .parent()
                     .and_then(|module_dir| relative_import_specifier(module_dir, path))
             });
-            let (binding, source_literal) = if let Some(resolved) = resolved_require_spec {
-                (
-                    binding,
-                    serde_json::to_string(&resolved)
-                        .expect("CJS import specifier is JSON encodable"),
-                )
+            let source_literal = if let Some(resolved) = resolved_require_spec {
+                serde_json::to_string(&resolved).expect("CJS import specifier is JSON encodable")
             } else {
-                (local.clone(), format!("'{import_spec}'"))
+                format!("'{import_spec}'")
             };
+            if let Some(target) = es_module {
+                return super::required_esm::import_statement(&target, local, &source_literal);
+            }
             // A static edge reads the target's record binding; the default
             // binding stays for class identity and named re-exports.
             match edge {
                 Some(i) => format!(
-                    "import {binding} from {source_literal};\nimport {{ {record} as __perry_cjs_rec_{i} }} from {source_literal};",
+                    "import {local} from {source_literal};\nimport {{ {record} as __perry_cjs_rec_{i} }} from {source_literal};",
                     record = perry_hir::CJS_RECORD_EXPORT,
                 ),
-                None => format!("import {binding} from {source_literal};"),
+                None => format!("import {local} from {source_literal};"),
             }
         })
         .collect::<Vec<_>>()
@@ -1193,8 +1287,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // methods come back `undefined`. This is the `module.exports = Class`
     // + `extends` shape used by rate-limiter-flexible and most older
     // npm-published CJS classes.
+    // A taken top-level `return` can skip the export, which a module-scope
+    // binding would still surface.
     let default_export_identifier = extract_single_module_exports_assignment(source)
-        .filter(|name| hoisted_class_names.contains(name));
+        .filter(|name| export_class_names.contains(name) && !body_function);
 
     // Issue #4933 — flat-emit a `module.exports = <Class>` module that we
     // could NOT hoist. The hoist refuses any class whose body references a
@@ -1218,8 +1314,9 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     let flat_default_class = extract_single_module_exports_assignment(source).filter(|name| {
         !hoisted_class_names.contains(name)
             && top_level_class_names(source).iter().any(|c| c == name)
-            && !source_has_top_level_return(source)
+            && !body_function
     });
+    let flat = closed_flat || flat_default_class.is_some();
 
     // A named export whose name is a JS global-builtin VALUE (`Error`,
     // `TypeError`, `Object`, `Promise`, …) and is NOT declared as a module
@@ -1244,7 +1341,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         is_runtime_global_name(n) && !identifier_declared_at_top_level(source, n)
     };
     let export_snapshot = |n: &str| {
-        if flat_default_class.is_some()
+        if flat
             || builtin_value_global_collision(n)
             || hoisted_class_names.iter().any(|class| class == n)
             || hoisted_const_names.iter().any(|k| k == n)
@@ -1301,6 +1398,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         named_reexport_requires
             .iter()
             .filter_map(|(name, spec)| {
+                if dead_specs.contains(spec) {
+                    // A branch that runs can still write the same name.
+                    return Some(export_snapshot(name));
+                }
                 let n = require_specs.iter().position(|s| s == spec)?;
                 if lazy_specs.contains(spec) {
                     // A conditional require's export is the actual CommonJS
@@ -1328,10 +1429,11 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // A namespace holds exactly the module's exports: a hoisted class the
     // module keeps private is no export, and a key holding another value
     // (`exports.X = wrap(X)`) is read from `module.exports` like any other.
-    let direct_class_names: Vec<&String> = hoisted_class_names
+    let direct_class_names: Vec<&String> = export_class_names
         .iter()
         .filter(|n| named_exports.contains(n) && !named_reexport_names.contains(n))
         .filter(|n| export_key_is_own_binding(source, n) && !identifier_is_reassigned(source, n))
+        .filter(|_| !body_function)
         .collect();
     let direct_class_exports = direct_class_names
         .iter()
@@ -1346,7 +1448,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         if !is_js_reserved_word(name)
             && is_identifier_name(name)
             && !named_exports.contains(name)
-            && !hoisted_class_names.contains(name)
+            && !export_class_names.contains(name)
             && !named_reexport_names.contains(name)
         {
             named_exports.push(name.clone());
@@ -1457,6 +1559,13 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                 if body_for_iife.get(*start..*end) == source.get(*start..*end) {
                     edits.push((*start, *end, format!("__perry_require_static_{i}()")));
                 }
+            } else if dead_specs.contains(spec)
+                && body_for_iife.get(*start..*end) == source.get(*start..*end)
+            {
+                let spec = serde_json::to_string(spec).expect("specifier is JSON encodable");
+                let newlines = "\n".repeat(source[*start..*end].matches('\n').count());
+                let call = format!("__perry_cjs_dead_require({spec}{newlines})");
+                edits.push((*start, *end, call));
             }
         }
         for (start, end, local) in &builtin_rewrites {
@@ -1521,7 +1630,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         None => (body_for_iife, String::new()),
     };
 
-    let default_export_decl = match &default_export_identifier {
+    let default_export_decl = match flat_default_class
+        .as_ref()
+        .or(default_export_identifier.as_ref())
+    {
         Some(name) => format!("export default {};", name),
         None => "export default _cjs;".to_string(),
     };
@@ -1556,7 +1668,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // property, so user code cannot read (or stringify) it, and its text (the
     // whole module) is not retained for it. The flat emission (#4933) has no
     // factory.
-    let cjs_factory_value = if flat_default_class.is_some() {
+    let cjs_factory_value = if flat {
         "undefined"
     } else {
         "__perry_cjs_factory"
@@ -1666,6 +1778,13 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
 "#,
         record = perry_hir::CJS_RECORD_EXPORT,
     );
+    if !dead_specs.is_empty() {
+        // Not the wrapper's `require`: its computed-path arm can reach every
+        // module, which the facts would then have to assume here.
+        cjs_link_decls.push_str(
+            "function __perry_cjs_dead_require(specifier) { throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \"Cannot find module '\" + specifier + \"'\"); }\n",
+        );
+    }
     for (i, (spec, target)) in require_specs.iter().zip(edge_targets.iter()).enumerate() {
         let Some(target) = target else { continue };
         if edge_fn[i] != Some(i) {
@@ -1897,27 +2016,40 @@ function __perry_require_static_{i}() {{
     let path_register = format!(
         "__cjs_module.loaded = true; if (__perry_cjs_open()) {{ __perry_register_path_module({module_path_literal}, __cjs_module); }}"
     );
-    let wrapped = if let Some(flat_class) = &flat_default_class {
-        // Issue #4933 — flat emission. Drop the IIFE and run the CommonJS body
-        // at ESM module scope: `module.exports = {flat_class}` then resolves to
-        // a real top-level `class {flat_class}` declaration, so the consumer's
-        // default import keeps full class identity (statics, `.prototype`, and
-        // the closure over sibling top-level bindings). `{hoisted_class_block}`
-        // still carries any sibling classes we DID hoist; `{flat_class}` itself
-        // was refused a hoist (it closes over an IIFE-local), so it stays in
-        // `{body_for_iife}` and lands at module scope here unchanged.
+    // E3 (`flat::body_collides`): the flat body must not declare a name the
+    // module scope binds or reads outside it.
+    if closed_flat
+        && super::flat::body_collides(
+            &body_for_iife,
+            &format!("{imports}\n{cjs_link_decls}\n{import_aliases}"),
+            source_path,
+        )
+    {
+        return None;
+    }
+    let wrapped = if flat {
+        // Issue #4933 / R-CJS-FLAT — flat emission. Drop the IIFE and run the
+        // CommonJS body at ESM module scope: its top-level declarations are
+        // module bindings, so `module.exports = <Class>` resolves to a real
+        // top-level class declaration and the consumer's default import keeps
+        // full class identity (statics, `.prototype`, and the closure over
+        // sibling top-level bindings). `{hoisted_class_block}` carries the
+        // classes the hoist took; every other class stays in
+        // `{body_for_iife}` and lands at module scope here unchanged. The
+        // CJS-END prelude, when the rule applies, runs before the preamble
+        // as in the factory.
         format!(
             r#"{imports}
 {cjs_link_decls}
 {import_aliases}
 {hoisted_class_block}
-{cjs_preamble}
+{end_prelude}{cjs_preamble}
 
 {body_for_iife}
 
 const _cjs = __cjs_module.exports;
 {path_register}
-export default {flat_class};
+{default_export_decl}
 {direct_class_exports}
 {direct_named_reexports}
 {named_export_decls}
@@ -1925,6 +2057,25 @@ export default {flat_class};
 "#
         )
     } else {
+        // A top-level `return` leaves only the body, as from Node's module
+        // wrapper: the factory still publishes `module.exports`. The arrow
+        // keeps the factory's `this` and `arguments`, and takes the wrapper
+        // bindings as parameters, so a body `var module;` keeps their value.
+        // The path bindings are parameters only where the body redeclares
+        // one: every other read of them folds to a literal.
+        let (body_open, body_close) = if body_function {
+            let paths = if redeclares_paths {
+                ", __dirname, __filename"
+            } else {
+                ""
+            };
+            (
+                format!("((module, exports, require{paths}) => {{"),
+                format!("\n}})(module, exports, require{paths});"),
+            )
+        } else {
+            (String::new(), String::new())
+        };
         format!(
             r#"{imports}
 {cjs_link_decls}
@@ -1934,7 +2085,7 @@ const _cjs = (function() {{
 function __perry_cjs_factory() {{
 {end_prelude}{cjs_preamble}
 
-    {body_for_iife}
+    {body_open}{body_for_iife}{body_close}
 
     {path_register}
     return __cjs_module.exports;
@@ -1959,7 +2110,7 @@ return __perry_cjs_factory();
     } else {
         wrapped.find(body_for_iife.as_str())
     };
-    (wrapped, body_offset)
+    Some((wrapped, body_offset))
 }
 
 /// `require_specs`: `extract_require_specifiers` of the module source.

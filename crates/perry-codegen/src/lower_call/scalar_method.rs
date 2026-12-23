@@ -936,7 +936,7 @@ fn lower_scalar_replaced_int32_method_call(
     }
 
     let fast_idx = ctx.new_block("scalar_method_arg_guard.fast");
-    let fallback_idx = ctx.new_block("scalar_method_arg_guard.fallback");
+    let fallback_idx = ctx.new_cold_block("scalar_method_arg_guard.fallback");
     let merge_idx = ctx.new_block("scalar_method_arg_guard.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -1153,7 +1153,7 @@ pub(super) fn try_lower_scalar_replaced_method_call(
     }
 
     let fast_idx = ctx.new_block("scalar_method_arg_guard.fast");
-    let fallback_idx = ctx.new_block("scalar_method_arg_guard.fallback");
+    let fallback_idx = ctx.new_cold_block("scalar_method_arg_guard.fallback");
     let merge_idx = ctx.new_block("scalar_method_arg_guard.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);

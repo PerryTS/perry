@@ -196,10 +196,17 @@ fn lower_new_birth(
                         ctx.anon_key_adds,
                     );
                 let cid = ctx.class_ids[class_name];
-                if let Some(born) =
-                    crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
+                // A class born on its family layout (case 2c) is born there:
+                // the completed literal's word is an ordinary record word,
+                // which the delete shape steps and key adds treat as no
+                // family, so the family's slot facts would not hold for it.
+                if !super::new_alloc::class_born_on_family(ctx, class, cid) || off_family_sabotage()
                 {
-                    return born;
+                    if let Some(born) =
+                        crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
+                    {
+                        return born;
+                    }
                 }
             }
         }
@@ -664,10 +671,20 @@ fn lower_new_impl_inner<'a>(
     // CAPTURED outer instance instead of the freshly-allocated one (the new
     // instance gets no fields → wall 44 `BaseContext.setValue` → "Cannot read
     // properties of undefined"). The standalone symbol takes `this` as an
-    // explicit parameter, so it is immune to the collision.
+    // explicit parameter, so it is immune to the collision. A class without a
+    // constructor inlines the one it inherits; its own symbol only forwards
+    // plain parameters, so an inherited list, `arguments` or capture stays.
     let ctor_alias_collision = !ctx.closure_captures.is_empty()
         && local_constructor_symbol_exists(ctx, class)
-        && class.constructor.as_ref().is_some_and(|c| {
+        && crate::collectors::inlined_constructor(class, ctx.classes).is_some_and(|(_, c)| {
+            let forwarded = |p: &perry_hir::Param| {
+                !p.is_rest
+                    && p.arguments_object.is_none()
+                    && !perry_hir::cap_fields::is_cap_field_name(&p.name)
+            };
+            if class.constructor.is_none() && !c.params.iter().all(forwarded) {
+                return false;
+            }
             let mut ids: std::collections::HashSet<u32> = c.params.iter().map(|p| p.id).collect();
             collect_decl_local_ids(&c.body, &mut ids);
             ids.iter().any(|id| ctx.closure_captures.contains_key(id))
@@ -785,7 +802,7 @@ fn lower_new_impl_inner<'a>(
             // Every slow allocation uses the existing constructor symbol; do
             // not duplicate its guarded stores and barriers at this site.
             let fast_idx = ctx.new_block("ctor_prologue.fast");
-            let slow_idx = ctx.new_block("ctor_prologue.slow");
+            let slow_idx = ctx.new_cold_block("ctor_prologue.slow");
             let merge_idx = ctx.new_block("ctor_prologue.merge");
             let fast_label = ctx.block_label(fast_idx);
             let slow_label = ctx.block_label(slow_idx);
@@ -833,7 +850,7 @@ fn lower_new_impl_inner<'a>(
                 prologue_values.push(value);
             }
             let fast_idx = ctx.new_block("ctor_prologue.fast");
-            let slow_idx = ctx.new_block("ctor_prologue.slow");
+            let slow_idx = ctx.new_cold_block("ctor_prologue.slow");
             let merge_idx = ctx.new_block("ctor_prologue.merge");
             let fast_label = ctx.block_label(fast_idx);
             let slow_label = ctx.block_label(slow_idx);
@@ -1068,6 +1085,12 @@ fn lower_new_impl_inner<'a>(
         ctx.block().store(DOUBLE, &obj_box, &this_slot);
     }
     ctx.this_stack.push(this_slot.clone());
+    // `this` is now this heap instance. When the `new` sits in a constructor or
+    // method inlined into a scalar-replaced binding (`class H { f = new P() }`,
+    // `h` non-escaping), that binding is no longer what `this` names: without
+    // this, P's own `this.v = 7` is routed to H's field slots and dropped.
+    // The operands of the `new` are lowered above, under the outer `this`.
+    let outer_scalar_target = std::mem::take(&mut ctx.scalar_ctor_target);
     // wpfacts slice 2: inside the inlined constructor, `this` is the
     // constructor function's `this` (`ctx.wpfacts_this`).
     let wpfacts_slot = class.constructor.as_ref().map(|ctor| {
@@ -2088,10 +2111,20 @@ fn lower_new_impl_inner<'a>(
 
     ctx.new_target_stack.pop();
     ctx.this_stack.pop();
+    ctx.scalar_ctor_target = outer_scalar_target;
     if let Some(slot) = wpfacts_slot {
         ctx.wpfacts_this.retain(|(s, _)| *s != slot);
     }
     ctx.class_stack.pop();
     ctx.inline_new_leaf.pop();
     Ok(final_box)
+}
+
+/// Negative control (`PERRY_FACTS_SABOTAGE=offfamily`): a literal of a
+/// family class takes the completed-literal birth, an ordinary record off
+/// its family (what 904ba3858e fixed). The runtime fact check's F4 refuses
+/// such a receiver at the first proven site (exit 86).
+fn off_family_sabotage() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("offfamily"))
 }

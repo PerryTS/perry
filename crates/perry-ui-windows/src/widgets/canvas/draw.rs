@@ -46,9 +46,12 @@ pub(super) unsafe fn draw(hdc: HDC, commands: &[DrawCommand], client: RECT) {
             }
             DrawCommand::Clear => fill_rect(hdc, &client, WHITE),
             DrawCommand::ClearRect(area) => fill_rect(hdc, &rect(area), WHITE),
-            DrawCommand::FillText { text, x, y } => {
-                text::draw(hdc, text, &state.font, state.fill, (*x, *y))
-            }
+            DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered,
+            } => text::draw(hdc, text, &state.font, state.fill, (*x, *y), *centered),
             DrawCommand::DrawImage {
                 image,
                 source,
@@ -63,8 +66,7 @@ pub(super) unsafe fn draw(hdc: HDC, commands: &[DrawCommand], client: RECT) {
 const WHITE: Color = [1.0; 4];
 
 pub(super) fn colorref(color: Color) -> COLORREF {
-    let [r, g, b, _] = color.map(|part| (part * 255.0) as u8 as u32);
-    COLORREF(r | (g << 8) | (b << 16))
+    COLORREF(perry_ui::color::colorref(color))
 }
 
 fn point((x, y): Point) -> POINT {

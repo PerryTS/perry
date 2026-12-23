@@ -1,0 +1,1 @@
+A top-level `const` whose initializer is arithmetic over number constants (`const CAP = (WORDS - 6) / 2`) binds the literal, so every read of it folds like a literal's. `PERRY_CONST_ARITH=0` turns it off.

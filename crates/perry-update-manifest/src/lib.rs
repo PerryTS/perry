@@ -7,6 +7,8 @@
 //! its own signing domain, and each struct denies the other's fields, so a
 //! CLI update manifest can never pass as a target manifest or the reverse.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::{Signature, Signer, Verifier, VerifyingKey};
 use perry_base64::Engine as _;

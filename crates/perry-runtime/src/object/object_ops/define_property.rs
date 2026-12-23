@@ -170,7 +170,10 @@ pub extern "C" fn js_object_define_property(obj: f64, key: f64, bag: f64) -> f64
         let key = scope.root_nanbox_f64(if super::super::property_key_coercion_is_inert(key) {
             key
         } else {
-            super::super::js_to_property_key(key)
+            // A key that is no string yet names nothing in the source.
+            let key = scope.root_nanbox_f64(super::super::js_to_property_key(key));
+            crate::builtin_write_guard::check_key(receiver.get_nanbox_f64(), key.get_nanbox_f64());
+            key.get_nanbox_f64()
         });
         let descriptor = decode_property_descriptor(&scope, &bag);
         if !define_own_property_decoded(&scope, &receiver, &key, &descriptor) {
@@ -637,6 +640,18 @@ pub(crate) unsafe fn apply_property_descriptor(
                     }
                 }
 
+                // ECMA-262 ValidateAndApplyPropertyDescriptor: an existing own
+                // static keeps every attribute the descriptor omits (a
+                // declared `static x` is writable+enumerable+configurable);
+                // a new key defaults them to false.
+                let existing_static =
+                    super::super::class_registry::class_own_static_field_value(target_cid, &name)
+                        .map(|_| {
+                            super::super::class_registry::class_static_defined_attrs(
+                                target_cid, &name,
+                            )
+                            .unwrap_or((true, true, true))
+                        });
                 let has_get = descriptor.has_named(b"get");
                 let has_set = descriptor.has_named(b"set");
                 if has_get || has_set {
@@ -658,13 +673,17 @@ pub(crate) unsafe fn apply_property_descriptor(
 
                     let enumerable = descriptor
                         .has_named(b"enumerable")
-                        .then(|| descriptor.flag(b"enumerable").unwrap_or(false));
+                        .then(|| descriptor.flag(b"enumerable").unwrap_or(false))
+                        .or(existing_static.map(|(_, enumerable, _)| enumerable));
 
-                    let configurable = descriptor.has_named(b"configurable").then(|| {
-                        crate::value::js_is_truthy(f64::from_bits(
-                            descriptor.read_named(b"configurable").bits(),
-                        )) != 0
-                    });
+                    let configurable = descriptor
+                        .has_named(b"configurable")
+                        .then(|| {
+                            crate::value::js_is_truthy(f64::from_bits(
+                                descriptor.read_named(b"configurable").bits(),
+                            )) != 0
+                        })
+                        .or(existing_static.map(|(_, _, configurable)| configurable));
                     super::super::class_registry::register_class_dynamic_static_accessor(
                         target_cid,
                         class_value,
@@ -680,27 +699,31 @@ pub(crate) unsafe fn apply_property_descriptor(
                     let value_field = descriptor.read_named(b"value");
 
                     let has_value = descriptor.has_named(b"value");
-                    // ECMA-262 ValidateAndApplyPropertyDescriptor: an existing own
-                    // static keeps every attribute the descriptor omits (a
-                    // declared `static x` is writable+enumerable+configurable);
-                    // a new key defaults them to false.
-                    let existing_static =
-                        super::super::class_registry::class_own_static_field_value(
-                            target_cid, &name,
-                        )
-                        .map(|_| {
-                            super::super::class_registry::class_static_defined_attrs(
-                                target_cid, &name,
-                            )
-                            .unwrap_or((true, true, true))
-                        });
-                    if !value_field.is_undefined() || has_value || existing_static.is_some() {
+                    // An own accessor becomes a data property: it keeps
+                    // `enumerable` and `configurable`, and its `value` and
+                    // `writable` start from their defaults (ECMA-262 10.1.6.3
+                    // step 6.a). The pair leaves the key first, or the value
+                    // stored below would sit behind it.
+                    let from_accessor = if existing_static.is_none() {
+                        super::super::class_value::class_static_own_accessor(target_cid, &name)
+                            .map(|(_, enumerable, configurable)| (false, enumerable, configurable))
+                    } else {
+                        None
+                    };
+                    let existing_attrs = existing_static.or(from_accessor);
+                    if !value_field.is_undefined() || has_value || existing_attrs.is_some() {
                         // A static own property lands in CLASS_DYNAMIC_PROPS,
                         // the same table `static x = …` and
                         // `js_class_register_static_field` write to, so the
                         // existing static read path finds it with no new
                         // lookup.
                         if has_value || existing_static.is_none() {
+                            if from_accessor.is_some() {
+                                super::super::clear_accessor_descriptor(
+                                    super::super::class_value::class_value_ptr(target_cid) as usize,
+                                    &name,
+                                );
+                            }
                             super::super::class_registry::class_dynamic_prop_root_store(
                                 target_cid,
                                 &name,
@@ -725,19 +748,19 @@ pub(crate) unsafe fn apply_property_descriptor(
                                 descriptor.read_named(b"configurable").bits(),
                             )) != 0
                         } else {
-                            existing_static
+                            existing_attrs
                                 .map(|(_, _, cfg)| cfg)
                                 .unwrap_or(matches!(name.as_str(), "name" | "length"))
                         };
                         let writable = if descriptor.has_named(b"writable") {
                             descriptor.flag(b"writable").unwrap_or(false)
                         } else {
-                            existing_static.is_some_and(|(w, _, _)| w)
+                            existing_attrs.is_some_and(|(w, _, _)| w)
                         };
                         let enumerable = if descriptor.has_named(b"enumerable") {
                             descriptor.flag(b"enumerable").unwrap_or(false)
                         } else {
-                            existing_static.is_some_and(|(_, e, _)| e)
+                            existing_attrs.is_some_and(|(_, e, _)| e)
                         };
                         super::super::class_registry::class_static_set_defined_attrs(
                             target_cid,
@@ -1091,6 +1114,20 @@ pub(crate) unsafe fn apply_property_descriptor(
         };
         if let Some(ok) = array_outcome {
             return ok;
+        }
+        // A namespace's read-only constant: its module's table, not a stored key,
+        // is the current property, and a compatible definition changes nothing.
+        if let Some(enumerable) = super::super::nm_namespace_hooks::nm_readonly_constant(
+            obj,
+            f64::from_bits(crate::value::JSValue::string_ptr(key_str).bits()),
+        ) {
+            let current = across!(js_object_get_field_by_name(obj, key_str));
+            return nonconfigurable_redefine_allowed(
+                PropertyAttrs::new(false, enumerable, false),
+                None,
+                f64::from_bits(current.bits()),
+                descriptor,
+            );
         }
         // #2843: validate frozen / sealed / non-extensible invariants BEFORE
         // any mutation, so a rejected definition leaves the object untouched.

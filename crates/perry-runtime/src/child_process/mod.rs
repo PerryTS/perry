@@ -37,16 +37,16 @@ pub use validate::{
 // #3137: reuse the codec for the public `node:v8` serialize/deserialize API.
 // #3680: class-based `v8.Serializer` / `v8.Deserializer` builders.
 pub(crate) use v8_serde::{
-    v8_class_deserializer_new, v8_class_deserializer_read_double,
-    v8_class_deserializer_read_header, v8_class_deserializer_read_raw_bytes,
-    v8_class_deserializer_read_uint32, v8_class_deserializer_read_uint64,
-    v8_class_deserializer_read_value, v8_class_deserializer_transfer_array_buffer,
-    v8_class_deserializer_wire_format_version, v8_class_serializer_new,
-    v8_class_serializer_release, v8_class_serializer_transfer_array_buffer,
-    v8_class_serializer_write_double, v8_class_serializer_write_header,
-    v8_class_serializer_write_raw_bytes, v8_class_serializer_write_uint32,
-    v8_class_serializer_write_uint64, v8_class_serializer_write_value, v8_deserialize,
-    v8_serialize,
+    prune_dead_v8_instances, v8_class_deserializer_new, v8_class_deserializer_read_double,
+    v8_class_deserializer_read_header, v8_class_deserializer_read_offset,
+    v8_class_deserializer_read_raw_bytes, v8_class_deserializer_read_uint32,
+    v8_class_deserializer_read_uint64, v8_class_deserializer_read_value,
+    v8_class_deserializer_transfer_array_buffer, v8_class_deserializer_wire_format_version,
+    v8_class_instance_own, v8_class_serializer_new, v8_class_serializer_release,
+    v8_class_serializer_transfer_array_buffer, v8_class_serializer_write_double,
+    v8_class_serializer_write_header, v8_class_serializer_write_raw_bytes,
+    v8_class_serializer_write_uint32, v8_class_serializer_write_uint64,
+    v8_class_serializer_write_value, v8_deserialize, v8_serialize,
 };
 
 use std::process::Command;
@@ -93,10 +93,10 @@ pub use registry::{
 
 // value_util.rs — NaN-box value helpers.
 pub(crate) use value_util::{
-    cp_args_from_value, cp_array_ptr, cp_box_ptr, cp_box_string, cp_box_string_bytes,
-    cp_coerce_string, cp_get_field, cp_make_buffer, cp_object_ptr, cp_options_from_raw_args,
-    cp_read_arg_strings, cp_read_string_header, cp_set_field, cp_this, cp_undefined,
-    cp_value_to_bytes, cp_value_to_string,
+    cp_args_from_value, cp_array_ptr, cp_box_ptr, cp_box_string, cp_box_string_array,
+    cp_box_string_bytes, cp_coerce_string, cp_get_field, cp_make_buffer, cp_object_ptr,
+    cp_options_from_args, cp_options_value, cp_read_string_header, cp_set_field, cp_this,
+    cp_undefined, cp_value_to_bytes, cp_value_to_string,
 };
 
 // signals.rs — signal name/number mapping + kill/timeout reads.
@@ -119,6 +119,7 @@ pub(crate) use emitter::{
 };
 
 // builder.rs — heap object construction + shape ids.
+pub use builder::set_net_provider_install;
 pub(crate) use builder::{
     cp_build_object, cp_build_unstarted_child_process, cp_install_dispose, CpFn, CP_SHAPE_ID,
 };
@@ -140,8 +141,8 @@ pub(crate) use options::{
 pub(crate) use output::{
     cp_abort_error, cp_box_output, cp_box_run_output, cp_decode_status, cp_errno_number,
     cp_exec_callback_args, cp_exec_callback_output_bytes, cp_file_cmd_display, cp_io_error_code,
-    cp_make_error, cp_output_array, cp_read_output_mode, cp_sync_error, cp_sync_settle,
-    cp_try_box_output, CpExit, CpOutput, CpSyncThrow,
+    cp_make_error, cp_make_launch_error, cp_output_array, cp_read_output_mode, cp_sync_error,
+    cp_sync_settle, cp_try_box_output, CpErrField, CpExit, CpOutput, CpSyncThrow,
 };
 
 // exec.rs — exec / execFile / spawnSync / execSync FFI + promisify wrappers.
@@ -168,7 +169,7 @@ mod tests {
     fn test_exec_sync_echo() {
         let cmd = "echo hello";
         let cmd_ptr = js_string_from_bytes(cmd.as_ptr(), cmd.len() as u32);
-        let result = js_child_process_exec_sync(cmd_ptr, std::ptr::null());
+        let result = js_child_process_exec_sync(cmd_ptr, cp_undefined());
 
         // #1937: execSync returns a Buffer by default; verify it carries the
         // echoed bytes.
@@ -179,6 +180,40 @@ mod tests {
         unsafe {
             assert!(crate::buffer::store::raw_length(buf as usize) > 0);
         }
+    }
+
+    /// Codegen strips every child_process operand through `js_ffi_arg_ptr`, so
+    /// an inline command (`execSync("echo")`) arrives as a scratch header that
+    /// the next strips on this thread reuse. The entry reads it first.
+    #[cfg(not(windows))]
+    #[test]
+    fn exec_sync_runs_an_inline_command_from_its_scratch_header() {
+        let value = JSValue::short_string_unchecked(b"echo");
+        let cmd = crate::value::js_ffi_arg_ptr(f64::from_bits(value.bits())) as *const StringHeader;
+        let result = js_child_process_exec_sync(cmd, cp_undefined());
+        assert!(JSValue::from_bits(result.to_bits()).is_pointer());
+        let buf =
+            (result.to_bits() & crate::value::POINTER_MASK) as *const crate::buffer::BufferHeader;
+        // `echo` with no arguments prints one newline.
+        assert_eq!(unsafe { crate::buffer::store::raw_length(buf as usize) }, 1);
+    }
+
+    /// `execSync("echo a", "utf8")`: the options operand is an inline string
+    /// value. Node spreads it into an object of index keys, which sets no
+    /// option, so stdout is a Buffer. The entry reads options only off a heap
+    /// object and never boxes the string as one.
+    #[cfg(not(windows))]
+    #[test]
+    fn exec_sync_reads_no_option_off_an_inline_string() {
+        let cmd = "echo a";
+        let cmd_ptr = js_string_from_bytes(cmd.as_ptr(), cmd.len() as u32);
+        let opts = JSValue::short_string_unchecked(b"utf8");
+        let result = js_child_process_exec_sync(cmd_ptr, f64::from_bits(opts.bits()));
+        assert!(JSValue::from_bits(result.to_bits()).is_pointer());
+        let buf =
+            (result.to_bits() & crate::value::POINTER_MASK) as *const crate::buffer::BufferHeader;
+        assert!(crate::buffer::is_registered_buffer(buf as usize));
+        assert_eq!(unsafe { crate::buffer::store::raw_length(buf as usize) }, 2);
     }
 
     #[test]
@@ -206,7 +241,8 @@ mod tests {
         let hi = js_string_from_bytes(b"hi".as_ptr(), 2);
         crate::array::js_array_push_f64(args, crate::value::js_nanbox_string(hi as i64));
 
-        let result = js_child_process_spawn_sync(cmd_ptr, args, std::ptr::null());
+        let result =
+            js_child_process_spawn_sync(cmd_ptr, cp_box_ptr(args as *const u8), cp_undefined());
         assert!(!result.is_null());
         let get = |name: &[u8]| -> f64 {
             let k = js_string_from_bytes(name.as_ptr(), name.len() as u32);

@@ -90,10 +90,23 @@ pub(super) fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: 
     }
 }
 
+/// `RequireObjectCoercible(source)` for `pattern`: evaluates to the source.
+pub(super) fn require_object_coercible(
+    source: Expr,
+    pattern: &ast::ObjectPat,
+    source_name: &PatternSource,
+) -> Expr {
+    let at = pattern.span.lo.0;
+    let text = Expr::String(source_name.nullish_text(pattern));
+    let args = vec![source, Expr::Number(f64::from(at)), text];
+    runtime_iterator_call("requireObjectCoercible", args, at)
+}
+
 /// `value === undefined` — the spec check that gates a destructuring default
-/// (`[a = d]`, `{a = d}`). Distinct from `IsUndefinedOrBareNan`: a genuine NaN
-/// element/property must NOT trigger the default (`let [a = 1] = [NaN]` → NaN).
-pub(super) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
+/// (`[a = d]`, `{a = d}`) in declarations, parameters and assignments: only
+/// `undefined` takes the initializer, a NaN element/property keeps its value
+/// (`let [a = 1] = [NaN]` → NaN).
+pub(crate) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
     Expr::Compare {
         byte_offset,
         op: CompareOp::Eq,
@@ -310,6 +323,7 @@ pub(crate) fn lower_array_pattern_binding(
                     ctx,
                     &rest_pat.arg,
                     Expr::LocalGet(rest_id),
+                    &PatternSource::Unnamed,
                     mutable,
                     is_var_decl,
                     &mut body,
@@ -360,6 +374,7 @@ pub(crate) fn lower_array_pattern_binding(
                         ctx,
                         &assign_pat.left,
                         with_default,
+                        &PatternSource::of(&assign_pat.right),
                         mutable,
                         is_var_decl,
                         &mut body,
@@ -369,6 +384,7 @@ pub(crate) fn lower_array_pattern_binding(
                         ctx,
                         elem_pat,
                         Expr::LocalGet(value_id),
+                        &PatternSource::Unnamed,
                         mutable,
                         is_var_decl,
                         &mut body,
@@ -409,6 +425,8 @@ pub(crate) fn lower_array_pattern_binding(
         result.extend(source.release(&[iter_id, next_id]));
         return Ok(());
     }
+    let (finally, forof_completion) =
+        close_on_generator_return(ctx, arr_pat, &source, iter_id, done_id, &mut body);
     let (exc_id, exc_name) = fresh_destruct_local(ctx, Type::Any);
     result.push(Stmt::Try {
         byte_offset: arr_pat.span.lo.0,
@@ -428,13 +446,69 @@ pub(crate) fn lower_array_pattern_binding(
                 Stmt::Throw(Expr::LocalGet(exc_id)),
             ],
         }),
-        finally: None,
-        forof_completion: None,
+        finally,
+        forof_completion,
     });
     result.push(close_stmt);
     result.extend(source.release(&[iter_id, next_id]));
 
     Ok(())
+}
+
+/// The `finally` (and its completion local) that closes the iterator when a
+/// generator's `return()` ends the pattern at a `yield` it holds: neither the
+/// `catch` nor the statements after the `try` run then. The generator
+/// transform sets the local to 1 for that completion only. `done` is set
+/// first, so an error thrown by the close does not close again.
+pub(super) fn close_on_generator_return(
+    ctx: &mut LoweringContext,
+    arr_pat: &ast::ArrayPat,
+    source: &super::array_fast::ArraySource,
+    iter_id: LocalId,
+    done_id: LocalId,
+    body: &mut Vec<Stmt>,
+) -> (Option<Vec<Stmt>>, Option<LocalId>) {
+    if !crate::lower::expr_assign::yields(arr_pat) {
+        return (None, None);
+    }
+    let byte_offset = arr_pat.span.lo.0;
+    let (completion_id, completion_name) = fresh_destruct_local(ctx, Type::Number);
+    body.insert(
+        0,
+        Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id: completion_id,
+            name: completion_name,
+            ty: Type::Number,
+            mutable: true,
+            init: Some(Expr::Number(0.0)),
+        },
+    );
+    let is = |id, value| Expr::Compare {
+        byte_offset,
+        op: CompareOp::Eq,
+        left: Box::new(Expr::LocalGet(id)),
+        right: Box::new(value),
+    };
+    let finally = vec![Stmt::If {
+        condition: Expr::Logical {
+            byte_offset,
+            op: LogicalOp::And,
+            left: Box::new(is(completion_id, Expr::Number(1.0))),
+            right: Box::new(is(done_id, Expr::Bool(false))),
+        },
+        then_branch: vec![
+            Stmt::Expr(Expr::LocalSet(done_id, Box::new(Expr::Bool(true)))),
+            source.close(Stmt::Expr(runtime_iterator_call(
+                "iteratorCloseIfNotDone",
+                vec![Expr::LocalGet(iter_id), Expr::Bool(false)],
+                byte_offset,
+            ))),
+        ],
+        else_branch: None,
+    }];
+    (Some(finally), Some(completion_id))
 }
 
 /// Whether evaluating an array binding pattern's element bindings can complete
@@ -469,11 +543,20 @@ pub(crate) fn lower_pattern_binding(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
+    source_name: &PatternSource,
     mutable: bool,
     is_var_decl: bool,
 ) -> Result<Vec<Stmt>> {
     let mut result = Vec::new();
-    lower_pattern_binding_into(ctx, pat, source, mutable, is_var_decl, &mut result)?;
+    lower_pattern_binding_into(
+        ctx,
+        pat,
+        source,
+        source_name,
+        mutable,
+        is_var_decl,
+        &mut result,
+    )?;
     Ok(result)
 }
 
@@ -504,10 +587,50 @@ pub(crate) fn lower_array_pattern_binding_guarded(
     )
 }
 
+/// The binding a leaf `name` of a declaration pattern writes. Every leaf form
+/// (`name`, `key: name`, the shorthand `{ name }` and `{ name = default }`)
+/// resolves here, so all of them name the same binding.
+fn pattern_leaf_binding(
+    ctx: &mut LoweringContext,
+    name: &str,
+    span: swc_common::Span,
+    ty: &Type,
+    is_var_decl: bool,
+) -> LocalId {
+    // A closure earlier in the scope captured this declaration's box
+    // (`pre_register_forward_captured_lets`): the leaf writes that box.
+    if let Some(id) = ctx.take_forward_decl(span.lo.0) {
+        if let Some((_, _, existing)) = ctx.locals.iter_mut().rev().find(|(_, lid, _)| *lid == id) {
+            *existing = ty.clone();
+        }
+        return id;
+    }
+    // The module's forward-declaration pass made the slot, and a function body
+    // lowered before this declaration already refers to it.
+    if ctx.scope_depth == 0
+        && ctx.inside_block_scope == 0
+        && ctx.pre_registered_module_vars.remove(name)
+    {
+        ctx.pre_registered_module_var_decls.remove(name);
+        let id = ctx.lookup_local(name).unwrap();
+        if let Some(existing) = ctx.locals.lookup_type_mut(name) {
+            *existing = ty.clone();
+        }
+        return id;
+    }
+    if is_var_decl {
+        ctx.var_declarator_target(name, ty.clone())
+    } else {
+        // A lexical leaf shadows an outer `var` of the name, never aliases it.
+        ctx.define_local(name.to_string(), ty.clone())
+    }
+}
+
 pub(crate) fn lower_pattern_binding_into(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
+    source_name: &PatternSource,
     mutable: bool,
     // Only a `var` declaration may reuse a function-scoped hoisted slot for a
     // destructured leaf (see the `Pat::Ident` `None` arm). A `let`/`const`
@@ -533,78 +656,7 @@ pub(crate) fn lower_pattern_binding_into(
                 .as_ref()
                 .map(|ann| extract_ts_type(&ann.type_ann))
                 .unwrap_or(Type::Any);
-            // Reuse a forward-pre-registered (boxed) local when an earlier
-            // closure captured this destructured binding before its declaration
-            // (the function-body Phase 1.6 pass, span-keyed). Without this the
-            // closure's box and this binding's slot diverge.
-            let id = match ctx.lexical_forward_decls.remove(&ident.id.span.lo.0) {
-                Some(pre_id) => {
-                    if let Some((_, _, ety)) = ctx
-                        .locals
-                        .iter_mut()
-                        .rev()
-                        .find(|(_, lid, _)| *lid == pre_id)
-                    {
-                        *ety = ty.clone();
-                    }
-                    pre_id
-                }
-                None if ctx.scope_depth == 0
-                    && ctx.inside_block_scope == 0
-                    && ctx.pre_registered_module_vars.remove(&name) =>
-                {
-                    // #5358: reuse the slot pre-registered by the module-level
-                    // forward-declaration pass for a destructured leaf
-                    // (`const { src, t } = require(...)` at the bottom of a
-                    // file). An earlier class/function body already resolved
-                    // `src`/`t` to this id; allocating a fresh one here would
-                    // strand that reference on an undefined slot.
-                    ctx.pre_registered_module_var_decls.remove(&name);
-                    let id = ctx.lookup_local(&name).unwrap();
-                    if let Some(existing_ty) = ctx.locals.lookup_type_mut(&name) {
-                        *existing_ty = ty.clone();
-                    }
-                    id
-                }
-                None if is_var_decl => {
-                    // Reuse a pre-hoisted (boxed) FUNCTION-scoped `var` slot
-                    // for a destructured leaf. The esbuild semver shape
-                    //   const consumer = ((nCO, nSq) => {
-                    //     class _T8 { parse() { … QSq[dSq.COMPARATOR] … } }
-                    //     nSq.exports = _T8;
-                    //     var { safeRe: QSq, t: dSq } = bV6();   // ← declared AFTER
-                    //   });
-                    // hoists `dSq`/`QSq` (predefined + boxed at function entry by
-                    // `predefine_var_bindings_in_function_body` /
-                    // `pre_register_forward_captured_lets`). The class method
-                    // captures the boxed slot. Without reusing that id here the
-                    // destructuring leaf allocated a FRESH local, so the `=bV6()`
-                    // assignment landed in a different slot than the box the
-                    // method captured — the method then read the never-written
-                    // box (undefined) and threw `Cannot read properties of
-                    // undefined`. Mirror the `Pat::Ident` var-decl reuse in
-                    // `destructuring/var_decl.rs`: only a `var`-hoisted binding of
-                    // this exact name qualifies, so a shadowing `let`/`const` or
-                    // catch param (never in `var_hoisted_ids`) still gets a fresh
-                    // binding.
-                    let reuse = {
-                        let hoisted = &ctx.var_hoisted_ids;
-                        ctx.locals
-                            .iter_named(&name)
-                            .find(|(_, (_, lid, _))| hoisted.contains(lid))
-                            .map(|(pos, (_, lid, _))| (pos, *lid))
-                    };
-                    if let Some((reuse_pos, lid)) = reuse {
-                        *ctx.locals.type_mut_at(reuse_pos) = ty.clone();
-                        lid
-                    } else {
-                        ctx.define_local(name.clone(), ty.clone())
-                    }
-                }
-                // `let`/`const` destructuring leaf: always a fresh lexical
-                // binding so it shadows (never aliases) an outer hoisted `var`.
-                None => ctx.define_local(name.clone(), ty.clone()),
-            };
+            let id = pattern_leaf_binding(ctx, &name, ident.id.span, &ty, is_var_decl);
             ctx.record_local_source_span(id, ident.id.span);
             if !mutable {
                 ctx.mark_local_immutable(id);
@@ -657,6 +709,7 @@ pub(crate) fn lower_pattern_binding_into(
                 ctx,
                 &assign_pat.left,
                 with_default,
+                &PatternSource::of(&assign_pat.right),
                 mutable,
                 is_var_decl,
                 result,
@@ -691,14 +744,8 @@ pub(crate) fn lower_pattern_binding_into(
             // throws a TypeError even for an empty pattern `{}`, before any
             // property is read.
             //
-            // #5247 (coverage gap): carry the object-pattern's source byte
-            // offset (`obj_pat.span.lo.0`) as a second argument so codegen can,
-            // under `--debug-symbols`, attach a `file:line` to the
-            // "Cannot convert undefined or null to object" throw — otherwise the
-            // last-set call location (often in an unrelated module) is rendered.
-            // The offset is a plain `f64` literal that the default-build codegen
-            // arm ignores (it reads `args.first()` only), so emitted output is
-            // unchanged when the flag is off.
+            // The offset gives the throw its `file:line` under
+            // `--debug-symbols`, and the text its wording (`source_text`).
             result.push(Stmt::Let {
                 lexical: false,
                 byte_offset: pat.span().lo.0,
@@ -706,11 +753,7 @@ pub(crate) fn lower_pattern_binding_into(
                 name: tmp_name,
                 ty: obj_ty,
                 mutable: false,
-                init: Some(runtime_iterator_call(
-                    "requireObjectCoercible",
-                    vec![source, Expr::Number(f64::from(obj_pat.span.lo.0))],
-                    obj_pat.span.lo.0,
-                )),
+                init: Some(require_object_coercible(source, obj_pat, source_name)),
             });
 
             // Collect statically-known keys for rest exclusion tracking.
@@ -779,7 +822,7 @@ pub(crate) fn lower_pattern_binding_into(
                                 }
                             }
                             ast::PropName::Num(n) => {
-                                let key = n.value.to_string();
+                                let key = crate::js_number_to_string(n.value);
                                 static_keys.push(key.clone());
                                 Expr::PropertyGet {
                                     byte_end: 0,
@@ -823,6 +866,7 @@ pub(crate) fn lower_pattern_binding_into(
                             ctx,
                             &kv.value,
                             key_source,
+                            &source_name.property(&kv.key),
                             mutable,
                             is_var_decl,
                             result,
@@ -854,47 +898,8 @@ pub(crate) fn lower_pattern_binding_into(
                             .as_ref()
                             .map(|ann| extract_ts_type(&ann.type_ann))
                             .unwrap_or(Type::Any);
-                        // Reuse a forward-pre-registered (boxed) local when an
-                        // earlier closure forward-captured this `{ key }`
-                        // shorthand binding (Phase 1.6, span-keyed) — e.g. the
-                        // Next.js tracer's `_export(exports, { SpanKind: () =>
-                        // SpanKind })` getter referencing the later `const {
-                        // SpanKind } = api`.
-                        let id = match ctx.lexical_forward_decls.remove(&assign.key.span.lo.0) {
-                            Some(pre_id) => {
-                                if let Some((_, _, ety)) = ctx
-                                    .locals
-                                    .iter_mut()
-                                    .rev()
-                                    .find(|(_, lid, _)| *lid == pre_id)
-                                {
-                                    *ety = ty.clone();
-                                }
-                                pre_id
-                            }
-                            None if ctx.scope_depth == 0
-                                && ctx.inside_block_scope == 0
-                                && ctx.pre_registered_module_vars.remove(&name) =>
-                            {
-                                // #5358: reuse the module-level slot pre-
-                                // registered for a `{ key }` shorthand leaf of a
-                                // bottom-of-file destructuring require (`const {
-                                // src, t } = require('./re.js')` — the canonical
-                                // cyclic-dep CJS shape used by semver's
-                                // classes/comparator.js). An earlier class/
-                                // function body already resolved `src`/`t` to
-                                // this id; allocating a fresh one here would
-                                // strand that read on an undefined slot and the
-                                // destructure's write would land elsewhere.
-                                ctx.pre_registered_module_var_decls.remove(&name);
-                                let id = ctx.lookup_local(&name).unwrap();
-                                if let Some(existing_ty) = ctx.locals.lookup_type_mut(&name) {
-                                    *existing_ty = ty.clone();
-                                }
-                                id
-                            }
-                            None => ctx.define_local(name.clone(), ty.clone()),
-                        };
+                        let id =
+                            pattern_leaf_binding(ctx, &name, assign.key.span, &ty, is_var_decl);
                         ctx.record_local_source_span(id, assign.key.span);
 
                         let init_value = if let Some(default_expr) = &assign.value {
@@ -965,6 +970,7 @@ pub(crate) fn lower_pattern_binding_into(
                             ctx,
                             &rest.arg,
                             rest_source,
+                            &PatternSource::Unnamed,
                             mutable,
                             is_var_decl,
                             result,

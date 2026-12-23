@@ -51,7 +51,11 @@ fn port(value: f64, field: &str) {
     ) {
         let value = value.get_nanbox_f64();
         let shown = {
-            let _inspect = crate::builtins::InspectCustomInspectGuard::new(false);
+            let _settings =
+                crate::builtins::InspectSettingsGuard::new(crate::builtins::InspectSettings {
+                    custom_inspect: false,
+                    ..crate::builtins::InspectSettings::DEFAULT
+                });
             if JSValue::from_bits(value.to_bits()).is_any_string() {
                 format!("{:?}", crate::value::boxed_text::get_string_content(value))
             } else {

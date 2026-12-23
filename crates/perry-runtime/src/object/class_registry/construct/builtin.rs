@@ -219,6 +219,11 @@ pub(super) unsafe fn construct(
                 init,
             ));
         }
+        BuiltinConstructorIdentity::FormData => {
+            if let Some(form) = crate::object::fetch_prototypes::new_form_data() {
+                return Some(form);
+            }
+        }
         BuiltinConstructorIdentity::Request => {
             if let Some(value) = crate::object::global_this::web_hooks::construct(
                 crate::object::global_this::web_hooks::WebGroup::Webfetch,
@@ -461,28 +466,6 @@ pub(super) unsafe fn construct(
                 return Some(value);
             }
         }
-        BuiltinConstructorIdentity::CompressionStream => {
-            let format = args
-                .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            validate_web_compression_stream_format(format);
-            return Some(text_encoding_stream_new_with_constructor(
-                func_value,
-                CLASS_ID_COMPRESSION_STREAM,
-            ));
-        }
-        BuiltinConstructorIdentity::DecompressionStream => {
-            let format = args
-                .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            validate_web_compression_stream_format(format);
-            return Some(text_encoding_stream_new_with_constructor(
-                func_value,
-                CLASS_ID_DECOMPRESSION_STREAM,
-            ));
-        }
         // #4950 (secondary note): react-reconciler captures the global
         // `AbortController` into a local (`AbortControllerLocal = typeof
         // AbortController !== "undefined" ? AbortController : <shim>`) and
@@ -605,7 +588,9 @@ pub(super) unsafe fn construct(
         // never ran the source's `start`.
         BuiltinConstructorIdentity::ReadableStream
         | BuiltinConstructorIdentity::WritableStream
-        | BuiltinConstructorIdentity::TransformStream => {
+        | BuiltinConstructorIdentity::TransformStream
+        | BuiltinConstructorIdentity::CompressionStream
+        | BuiltinConstructorIdentity::DecompressionStream => {
             if let Some(stream) = crate::node_stream::construct_web_stream(name, args) {
                 return Some(stream);
             }
@@ -791,7 +776,8 @@ pub(in crate::object) unsafe fn web_url_construct(
         }
         BuiltinConstructorIdentity::URLSearchParams => {
             let params = if let Some(init) = args.first().copied() {
-                crate::url_hooks::url_search_params_new_any(init)
+                let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+                crate::url_hooks::url_search_params_new_for(init, undefined)
             } else {
                 crate::url_hooks::url_search_params_new_empty()
             };

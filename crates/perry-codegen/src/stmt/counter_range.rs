@@ -64,9 +64,7 @@ impl CounterRangeFacts for crate::expr::FnCtx<'_> {
     }
 
     fn is_closure_writable(&self, id: u32) -> bool {
-        self.boxed_vars.contains(&id)
-            || self.prealloc_boxes.contains(&id)
-            || self.closure_captures.contains_key(&id)
+        crate::expr::loop_carried::shared(self, id)
     }
 }
 
@@ -117,7 +115,8 @@ pub(crate) fn counter_step(update: &Expr, counter_id: u32) -> Option<CounterStep
 fn is_nonnegative_integer_valued<F: CounterRangeFacts + ?Sized>(facts: &F, expr: &Expr) -> bool {
     match expr {
         Expr::Integer(n) => *n >= 0,
-        Expr::Number(n) => n.is_finite() && n.fract() == 0.0 && *n >= 0.0,
+        // `-0 >= 0` holds, but `-0` is not an integer a counter slot holds.
+        Expr::Number(n) => n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && n.is_sign_positive(),
         Expr::LocalGet(id) => {
             facts.is_nonnegative_integer_local(*id)
                 || facts.int_range(expr).is_some_and(|range| range.min >= 0)

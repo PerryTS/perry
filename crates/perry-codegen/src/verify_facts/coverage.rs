@@ -28,6 +28,8 @@ pub(crate) enum Fact {
     Separation,
     NumberInput,
     Int32Input,
+    IntegralInput,
+    LaneLocal,
     ConstLength,
     IndexArgument,
     IndexedMetadata,
@@ -42,6 +44,8 @@ pub(crate) enum Fact {
     ConstNumber,
     Signature,
     ArrayRep,
+    /// `native_member_calls`: the member read at a `.call`/`.apply` site is the realm's own.
+    NativeMember,
     ConstArray,
     RecordIdentity,
     RecordMutation,
@@ -61,7 +65,11 @@ pub(crate) enum Fact {
     /// A call's result kinds (wpfacts `call_kinds`): a string operand.
     CallKinds,
     /// A local or a field holds only Booleans (wpfacts `booleans`).
+    AwaitSite,
     Boolean,
+    /// A local holds plain objects only (wpfacts `typeof_kinds`): its
+    /// `typeof` is a tag test.
+    TypeofSet,
     /// A loop holds a local Array's length across its calls (wpfacts
     /// `held_lengths`).
     HeldLength,
@@ -74,12 +82,25 @@ pub(crate) enum Fact {
     /// A by-name method call keeps its built-in lowering by what the facts
     /// prove of its receiver's values (wpfacts `method_sites`).
     MethodSite,
+    /// VFRECV1: a named method call the facts prove runs one class method
+    /// body is a direct call of it (`ElisionFacts::method_calls`).
+    MethodCall,
+    /// VFSUITE1: a named read or store the facts prove calls one class
+    /// accessor is a direct call of its getter or setter
+    /// (`ElisionFacts::accessors`).
+    AccessorCall,
     /// A loop's trip bound from its counter's interval
     /// (`stmt::loops::bounded_poll`).
     LoopTrip,
     /// LIFE G1: no pointer to a claimed birth exists after its death point
     /// (`verify_facts::life`).
     Lifetime,
+    /// R-TA-HOLD / R-TA-VIEW-HOLD: a held typed-array length and element
+    /// base equal the live value's (`expr::held_extent`).
+    HeldExtent,
+    /// RAYBOX15: a read is `undefined` because no receiver class has the key,
+    /// on the instance or on its chain (`verify_facts::absent`).
+    AbsentKey,
 }
 impl Fact {
     pub(super) fn name(self) -> &'static str {
@@ -107,6 +128,8 @@ impl Fact {
             Self::Separation => "indexed separation",
             Self::NumberInput => "number input",
             Self::Int32Input => "int32 input",
+            Self::IntegralInput => "integral input",
+            Self::LaneLocal => "lane local",
             Self::ConstLength => "array constant length",
             Self::IndexArgument => "index argument",
             Self::IndexedMetadata => "indexed metadata",
@@ -121,6 +144,7 @@ impl Fact {
             Self::ConstNumber => "constant number",
             Self::Signature => "signature",
             Self::ArrayRep => "array rep",
+            Self::NativeMember => "native member",
             Self::ConstArray => "constant array",
             Self::RecordIdentity => "value record identity",
             Self::RecordMutation => "value record mutation",
@@ -134,13 +158,19 @@ impl Fact {
             Self::KeySign => "key sign",
             Self::WideKey => "wide key",
             Self::CallKinds => "call kinds",
+            Self::AwaitSite => "awaitsite",
             Self::Boolean => "boolean",
+            Self::TypeofSet => "typeof set",
             Self::HeldLength => "held length",
             Self::NamedLength => "named length",
             Self::QuietSites => "quiet sites",
             Self::MethodSite => "method site",
+            Self::MethodCall => "proven method call",
+            Self::AccessorCall => "proven accessor call",
             Self::LoopTrip => "loop trip bound",
             Self::Lifetime => "lifetime",
+            Self::HeldExtent => "held extent",
+            Self::AbsentKey => "absent key",
         }
     }
 }
@@ -165,7 +195,13 @@ pub(crate) fn checked(fact: Fact, operands: Value) {
     let identity = record(fact.name(), operands, true);
     if matches!(
         fact,
-        Fact::Bodies | Fact::StaticGuard | Fact::NumberInput | Fact::Int32Input | Fact::ConstLength
+        Fact::Bodies
+            | Fact::StaticGuard
+            | Fact::NumberInput
+            | Fact::Int32Input
+            | Fact::IntegralInput
+            | Fact::LaneLocal
+            | Fact::ConstLength
     ) {
         let mut inventory = RECORDS.lock().expect("verification coverage poisoned");
         unit_report_validation(inventory.claims.get_mut(&identity).unwrap());
@@ -317,6 +353,14 @@ pub(crate) fn number(id: u32) {
 
 pub(crate) fn int32(id: u32) {
     checked(Fact::Int32Input, json!({"local":id}));
+}
+
+pub(crate) fn integral(id: u32) {
+    checked(Fact::IntegralInput, json!({"local":id}));
+}
+
+pub(crate) fn lane_local(id: u32) {
+    checked(Fact::LaneLocal, json!({"local":id}));
 }
 
 pub(crate) fn const_length(id: u32) {

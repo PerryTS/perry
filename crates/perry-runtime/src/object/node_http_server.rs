@@ -37,11 +37,6 @@ fn server_field(server: f64, slot: u32) -> Option<crate::value::JSValue> {
     }
 }
 
-pub(super) fn numeric_request_limit(server: f64) -> Option<f64> {
-    let limit = server_field(server, server_layout::HS_ATOM_MAX_REQUESTS_PER_SOCKET::SLOT)?;
-    limit.is_number().then(|| limit.as_number())
-}
-
 /// Per-request `server[kIncomingMessage]` (or `[kServerResponse]`). An own
 /// data property on an object born on a runtime layout is the [[Get]] result
 /// read from its slot; any other receiver or property takes `Reflect.get`.
@@ -124,8 +119,9 @@ argument_field!(
 /// Allocate the server's declared slots. Constructor writes use ordinary
 /// strict Set throughout, including after a getter mutates the prototype.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_server_birth() -> f64 {
-    let ctor = super::bound_native_callable_export_value("http", "Server");
+pub extern "C" fn js_node_http_server_birth(secure: bool) -> f64 {
+    let ctor =
+        super::bound_native_callable_export_value(if secure { "https" } else { "http" }, "Server");
     let proto = super::js_function_prototype_value_for_read(ctor);
     if let Some(obj) = unsafe {
         super::native_instance_layout::alloc_for_ordinary_set(proto, layouts::HTTP_SERVER::desc())
@@ -139,10 +135,11 @@ pub extern "C" fn js_node_http_server_birth() -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_is_server_instance(receiver: f64) -> f64 {
+pub extern "C" fn js_node_http_is_server_instance(receiver: f64, secure: bool) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let ctor = super::bound_native_callable_export_value("http", "Server");
+    let ctor =
+        super::bound_native_callable_export_value(if secure { "https" } else { "http" }, "Server");
     super::js_instanceof_dynamic(receiver.get_nanbox_f64(), ctor)
 }
 
@@ -181,8 +178,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn message_dispatch_follows_live_class_and_request_limit_properties() {
-        use crate::object::node_http_prototypes as http;
+    fn message_dispatch_follows_the_live_class_property() {
         extern "C" fn get(
             _: *const crate::closure::ClosureHeader,
             _: crate::closure::JsThis,
@@ -199,26 +195,18 @@ mod tests {
         assert!(js_http_is_default_message_class(response, true));
         assert!(!js_http_is_default_message_class(incoming, true));
 
-        let server = js_node_http_server_birth();
+        let server = js_node_http_server_birth(false);
         let key = js_http_server_response_key();
         crate::proxy::js_put_value_set(server, key, response, server, 1);
         assert_eq!(
             js_http_server_message_class(server, true).to_bits(),
             response.to_bits()
         );
-        let limit = crate::runtime_state_key!(b"maxRequestsPerSocket");
-        limit.write_value(server, 37.0);
         let obj = crate::native_payload::any_object(server).unwrap();
         assert_eq!(
             unsafe { (*obj).parent_class_id },
             layouts::HTTP_SERVER::WORD
         );
-        let target = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
-        let copied = || {
-            unsafe { http::js_node_http_response_copy_request_limit(server, target) };
-            crate::runtime_state_key!(b"_maxRequestsPerSocket").read_value(target)
-        };
-        assert_eq!(copied(), 37.0);
         let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
         assert_eq!(
             crate::object::js_object_delete_dynamic_value(server, key),
@@ -231,18 +219,14 @@ mod tests {
         let getter = crate::closure::js_closure_alloc(crate::fn_info!(get, 0), 0);
         let getter = crate::value::js_nanbox_pointer(getter as i64);
         crate::object::js_object_define_accessor(server, key, getter, undef);
-        let limit_key =
-            crate::value::nanbox_string_key(crate::string::intern_ascii_literal(limit.bytes));
-        crate::object::js_object_define_accessor(server, limit_key, getter, undef);
         assert_eq!(js_http_server_message_class(server, true), 91.0);
-        assert_eq!(copied(), 91.0);
     }
 
     #[test]
     fn symbol_sets_and_private_children_keep_the_server_on_its_layout() {
         crate::gc::initialize_runtime_fixture();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let server = scope.root_nanbox_f64(js_node_http_server_birth());
+        let server = scope.root_nanbox_f64(js_node_http_server_birth(false));
         for (atom, value) in [
             (&layouts::NP_SYMBOL_HTTP_INCOMING_MESSAGE, 7.0),
             (&layouts::NP_SYMBOL_HTTP_SERVER_RESPONSE, 8.0),

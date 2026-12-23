@@ -11,9 +11,17 @@ pub enum IntrinsicCallee {
     No(String),
 }
 
-/// The driver's native-member offsets. NativeMember sites seed the set;
-/// namespace pairs add exact builtin callees only if no twin is unproven.
-/// An explicitly refused namespace twin removes the offset in either case.
+/// The offsets of `module`'s method calls proven to read the realm's own
+/// member: every member call standing at the offset has the `NativeMember`
+/// verdict, or (with `namespace_pairs`) names exactly the original builtin
+/// of a namespace.
+///
+/// The consumers ask by the offset alone, and one offset can hold several
+/// calls (a body inlined twice, a compiler-built call at the offset of its
+/// construct). One unproven call therefore removes the offset for all of them.
+/// A call no value reaches (`Verdict::Dead`) never runs and a call through a
+/// value (`()`) reads no member: neither has a say.
+///
 /// Dispatch certificates additionally require every named and HIR twin to
 /// satisfy their stricter route/operand proof.
 pub fn native_member_calls_of(
@@ -21,41 +29,99 @@ pub fn native_member_calls_of(
     module: usize,
     namespace_pairs: bool,
 ) -> BTreeSet<u32> {
-    let mut out: BTreeSet<u32> = pf
-        .sites
-        .iter()
-        .filter(|s| {
-            s.module as usize == module
-                && s.is_call
-                && matches!(s.verdict, crate::Verdict::NativeMember)
-        })
-        .map(|s| s.byte_offset)
-        .collect();
-    if !namespace_pairs {
-        return out;
-    }
-    let here = |s: &&crate::SiteFacts| s.module as usize == module && s.is_call;
-    let exact = |s: &crate::SiteFacts| {
-        matches!(&s.intrinsic_callee, Some(IntrinsicCallee::Exact(n))
-            if n.rsplit('.').next() == Some(s.key.as_str()))
-    };
-    let mut unproven = BTreeSet::new();
+    let mut out = BTreeSet::new();
     let mut refused = BTreeSet::new();
-    for s in pf.sites.iter().filter(here) {
-        if !exact(s) && !matches!(s.verdict, crate::Verdict::NativeMember) {
-            unproven.insert(s.byte_offset);
-            if s.intrinsic_callee.is_some() {
-                refused.insert(s.byte_offset);
-            }
-        }
-    }
-    for s in pf.sites.iter().filter(here) {
-        if exact(s) && !unproven.contains(&s.byte_offset) {
+    for s in pf.sites.iter().filter(|s| {
+        s.module as usize == module
+            && s.is_call
+            && s.key != "()"
+            && !matches!(s.verdict, crate::Verdict::Dead)
+    }) {
+        let exact = matches!(&s.intrinsic_callee, Some(IntrinsicCallee::Exact(n))
+            if n.rsplit('.').next() == Some(s.key.as_str()));
+        if matches!(s.verdict, crate::Verdict::NativeMember) || (namespace_pairs && exact) {
             out.insert(s.byte_offset);
+        } else {
+            refused.insert(s.byte_offset);
         }
     }
     out.retain(|o| !refused.contains(o));
     out
+}
+
+/// The `call` / `apply` member calls of `module` (the callee read's source
+/// offset) proven to read `Function.prototype`'s own `call` / `apply`. An
+/// offset of [`native_member_calls_of`] only says the member read is SOME
+/// intrinsic of the realm; `Reflect.apply` is one too, another function with
+/// other parameters. Here every copy of the site additionally names only
+/// receivers whose lookup ends at %Function.prototype% (10.1.8.1): builtin
+/// constructors whose statics, and those of the constructors on their chain,
+/// lack the key (`builtins::ns_ctor_lacks`: `Array.apply`; never a namespace
+/// object such as `Reflect`). A copy that also names one exact builtin
+/// (`IntrinsicCallee::Exact`, `<namespace>.<key>`) must name such a
+/// constructor's: `Array.apply`, not `Reflect.apply`.
+///
+/// No receiver, a primitive or any other kind refuses the site: it reads the
+/// member at run time. Any copy that fails removes the offset.
+///
+/// A `closed_marker` is no receiver. `Model::closed_marker`
+/// (model/operations/second_half.rs) is true only of a parameter marker
+/// (`param_marker_tok`): a token the solver invents to record what a function
+/// does with a parameter, which no expression evaluates to. It is closed only
+/// when what the callers pass is in the solve (`closed_params`, `this_args`,
+/// a described parameter), and those values sit in the same receiver set,
+/// where each is tested here. A set of closed markers alone names nobody and
+/// is refused; an open marker stands for unknown values and is refused.
+pub fn function_member_calls_of(
+    pf: &crate::ProgramFacts,
+    module: usize,
+    namespace_pairs: bool,
+) -> BTreeSet<u32> {
+    let mut out = native_member_calls_of(pf, module, namespace_pairs);
+    for s in pf.sites.iter().filter(|s| {
+        s.module as usize == module
+            && s.is_call
+            && s.key != "()"
+            && !matches!(s.verdict, crate::Verdict::Dead)
+    }) {
+        let mut named = s.receiver_values.iter().filter(|v| !v.closed_marker);
+        let function_proto = matches!(s.key.as_str(), "call" | "apply")
+            && !s.top
+            && s.receiver_prims == 0
+            && named.clone().next().is_some()
+            && named.all(|v| {
+                !v.marker && reads_function_proto(&v.kind, &s.key, s.intrinsic_callee.as_ref())
+            });
+        if !function_proto {
+            out.remove(&s.byte_offset);
+        }
+    }
+    out
+}
+
+/// Does a receiver of `kind` at a site proven to read a realm intrinsic find
+/// `key` (`call` / `apply`) on %Function.prototype%? `exact`: the one builtin
+/// the site names, when it names one; it must be this constructor's.
+///
+/// A function value (`Func`, `Bound`, `BuiltinFn`) is refused. `judge`
+/// (derive/site/judge.rs, FNPROTO1 / R9READ11) counts its inherited `call` as
+/// a native arm, `Verdict::PerKind`, never `NativeMember`, so no such site
+/// gets here, and nothing here could tell `f` from a function that was
+/// relinked (`Object.setPrototypeOf(f, Reflect)`) or owns another intrinsic
+/// under the key (`f.apply = Reflect.apply`).
+fn reads_function_proto(
+    kind: &crate::model::TokKind,
+    key: &str,
+    exact: Option<&IntrinsicCallee>,
+) -> bool {
+    let crate::model::TokKind::Builtin(ns) = kind else {
+        return false;
+    };
+    crate::builtins::ns_ctor_lacks(*ns, key)
+        && match exact {
+            Some(IntrinsicCallee::Exact(n)) => *n == format!("{ns:?}.{key}"),
+            _ => true,
+        }
 }
 
 /// OHOP: the `hasOwnProperty` member calls of `module` (the callee read's

@@ -74,6 +74,8 @@ pub(crate) struct WasmEngine {
     pub(crate) table_grow: extern "C" fn(f64, f64, f64) -> f64,
     pub(crate) table_length: extern "C" fn(f64) -> f64,
     pub(crate) global_new: extern "C" fn(f64, f64, f64) -> f64,
+    /// The value of a `WebAssembly.Global`, `None` for any other value.
+    pub(crate) global_value: fn(f64) -> Option<f64>,
     pub(crate) memory_new: extern "C" fn(u32, u32, f64) -> f64,
     pub(crate) memory_grow: extern "C" fn(f64, u32) -> f64,
     pub(crate) module_exports: extern "C" fn(f64) -> f64,
@@ -518,6 +520,21 @@ extern "C" fn webassembly_global_ctor_thunk(
     }
 }
 
+/// `WebAssembly.Global.prototype.valueOf`: the global's value, a Number or a
+/// BigInt. Without an engine there are no globals, so every receiver is wrong.
+extern "C" fn webassembly_global_value_of_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    engine()
+        .and_then(|engine| (engine.global_value)(this.as_f64()))
+        .unwrap_or_else(|| {
+            crate::object::object_ops::throw_object_type_error(
+                b"WebAssembly.Global.valueOf(): Receiver is not a WebAssembly.Global",
+            )
+        })
+}
+
 // ── Memory: minimally functional (real ArrayBuffer backing) ─────────────
 
 enum MemoryCtorError {
@@ -955,7 +972,7 @@ pub(super) fn create_webassembly_namespace() -> f64 {
     install_webassembly_proto_fn(
         global_ctor,
         "valueOf",
-        crate::fn_info!(#[realm(WebAssembly.Global.prototype.valueOf)] export crate::object::global_this::fetch_globals::global_this_builtin_noop_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(WebAssembly.Global.prototype.valueOf)] export crate::object::global_this::global_this_webassembly::webassembly_global_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
 

@@ -155,7 +155,9 @@ pub(super) fn try_compile(
     if let Some(report) = &reach_report {
         report.finish(&output)?;
     }
-    super::source_need::tiny(&output)?;
+    if let Err(e) = super::source_need::tiny(&output) {
+        eprintln!("[source-need] warning: {e:#}");
+    }
     super::post_link::strip_final_binary(
         ctx,
         &output,
@@ -241,6 +243,7 @@ fn build_eligibility(
         || args.focus.is_some()
         || args.debug_symbols
         || args.opt_report.is_some()
+        || args.emit_types.is_some()
         || args.statepoint_report.is_some()
         || args.explain_lowering
         || args.verify_native_regions

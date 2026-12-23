@@ -48,9 +48,9 @@ unsafe fn dispatch_handle_proto_method(
     ))
 }
 
-/// Call an own callable property of a native handle (`res.writeHead = hook;
-/// res.writeHead(200)`) with `this` bound to the handle. `None` when the
-/// handle's bag holds no own callable under `method_name`.
+/// Call an own property of a native handle (`res.writeHead = hook;
+/// res.writeHead(200)`) with `this` bound to the handle, throwing when it is
+/// no function. `None` when the handle has no such own property.
 unsafe fn dispatch_handle_own_method(
     object: f64,
     handle_id: usize,
@@ -64,12 +64,15 @@ unsafe fn dispatch_handle_own_method(
         method_name.len(),
     )?;
     let bits = own.to_bits();
-    if (bits >> 48) != 0x7FFD {
-        return None;
-    }
-    let closure_ptr = (bits & crate::value::POINTER_MASK) as usize;
-    if closure_ptr == 0 || !crate::closure::is_closure_ptr(closure_ptr) {
-        return None;
+    if crate::builtins::arithmetic::js_value_typeof_tag(own)
+        != crate::builtins::arithmetic::ValueTypeofTag::Function as u32
+    {
+        crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            method_name.as_ptr(),
+            method_name.len(),
+        );
     }
     let bound = crate::closure::clone_closure_rebind_this(bits, object);
     Some(crate::closure::native_call_value_this(
@@ -179,8 +182,7 @@ pub(super) unsafe fn dispatch_handle(
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
+    callee_text: *const std::ffi::c_char,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
@@ -188,7 +190,6 @@ pub(super) unsafe fn dispatch_handle(
     let raw_bits = object.to_bits();
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
     let _ = (root_scope, object_handle, &refreshed_args, raw_bits, jsval);
-    let _ = (method_name_ptr, method_name_len);
     // Check if this is a handle-based object (small integer, not a real heap pointer)
     // Handles are used by Fastify and other native modules that store
     // objects in a registry and use integer IDs to reference them.
@@ -261,7 +262,8 @@ pub(super) unsafe fn dispatch_handle(
         // Issues #2797 / #2798 / #2799.
         if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some() {
             let ta = raw_ptr as *mut crate::typedarray_hook_slots::TypedArrayHeader;
-            if let Some(r) = dispatch_typed_array_method(ta, method_name, args_ptr, args_len) {
+            let call_args = crate::gc::RootedArgs::of(arg_handles);
+            if let Some(r) = dispatch_typed_array_method(ta, method_name, call_args) {
                 return Some(r);
             }
             if typed_array_lacks_array_method(method_name) {
@@ -367,9 +369,7 @@ pub(super) unsafe fn dispatch_handle(
                 // rule (lower_array_method.rs): with a thisArg present, route
                 // through the spec-generic array-like engine, which binds it
                 // for each callback call (real-array receivers keep a fast
-                // element path there). `flatMap` has no engine entry (the
-                // static path shares that thisArg gap) and falls through
-                // unchanged.
+                // element path there).
                 if args_len >= 2
                     && !args_ptr.is_null()
                     && matches!(
@@ -383,6 +383,7 @@ pub(super) unsafe fn dispatch_handle(
                             | "findIndex"
                             | "findLast"
                             | "findLastIndex"
+                            | "flatMap"
                     )
                 {
                     if let Some(result) = crate::array::dispatch_arraylike_read_method(
@@ -1051,19 +1052,20 @@ pub(super) unsafe fn dispatch_handle(
                                 obj as *const _,
                                 slot,
                             );
-                            // Optional layout holes are absent, so keep looking
-                            // on the prototype. Preserve the existing boxed and
-                            // legacy raw-closure bridge for present fields.
+                            // A hole falls through to the prototype. For a present
+                            // field, preserve the caller's name on the same error
+                            // path as a computed key. Rebox legacy bare closures
+                            // before testing callability.
                             if field_val.bits() != crate::value::TAG_HOLE {
-                                let result = crate::closure::native_call_value_this(
-                                    f64::from_bits(field_val.bits()),
-                                    crate::closure::JsThis::from_f64(
-                                        object_handle.get_nanbox_f64(),
-                                    ),
+                                let field =
+                                    canonicalize_bare_gc_receiver(f64::from_bits(field_val.bits()));
+                                return Some(call_field_this(
+                                    field,
+                                    object_handle.get_nanbox_f64(),
                                     args_ptr,
                                     args_len,
-                                );
-                                return Some(result);
+                                    callee_text,
+                                ));
                             }
                         }
                     }

@@ -132,6 +132,12 @@ pub struct ModuleDispatchFacts {
     /// reads its `.buffer` (`collectors/sealed_buffers.rs`). `None` when never
     /// computed, which seals nothing.
     buffer_exposure: Option<super::sealed_buffers::BufferExposure>,
+    pub(super) quiet_ta_store_keys: std::collections::BTreeSet<u32>,
+    pub(super) numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    /// Typed-array element sites by `element_offset`: the kind every receiver
+    /// value of the site has that is not `null` or `undefined`
+    /// (`ElisionFacts::ta_elements` without its nullish bit).
+    pub(super) ta_site_kinds: std::collections::BTreeMap<u32, u8>,
     /// The program's array iteration protocol is unreachable for an ordinary
     /// Array: no iteration member is writable (`expr::array_iteration_facts`
     /// is 0, so `js_array_record_enter` answers the indexed mode for every
@@ -141,6 +147,12 @@ pub struct ModuleDispatchFacts {
     /// from the whole-program facts; false (keep the iterator mode) when
     /// never installed.
     array_record_protocol_dead: bool,
+    /// Locals some function or class body of the module writes
+    /// (`spec_abi_sites::locals_written_by_functions`). `None` when never
+    /// computed: every module binding then counts as written.
+    written_by_functions: Option<HashSet<u32>>,
+    /// The module globals among them, selected at the first question.
+    globals_written: std::sync::OnceLock<HashSet<u32>>,
 }
 
 #[derive(Debug, Clone)]
@@ -167,12 +179,33 @@ impl Default for ModuleDispatchFacts {
             new_bindings: HashMap::new(),
             ocreate_bindings: HashMap::new(),
             buffer_exposure: None,
+            quiet_ta_store_keys: Default::default(),
+            numeric_ta_store_keys: Default::default(),
+            ta_site_kinds: Default::default(),
             array_record_protocol_dead: false,
+            written_by_functions: None,
+            globals_written: Default::default(),
         }
     }
 }
 
 impl ModuleDispatchFacts {
+    /// The module bindings a body other than the top level writes. An
+    /// analysis that judges a binding by the writes of one body must not
+    /// judge these.
+    pub(crate) fn globals_written_by_functions(
+        &self,
+        module_globals: &HashMap<u32, String>,
+    ) -> &HashSet<u32> {
+        self.globals_written.get_or_init(|| {
+            let mut ids: HashSet<u32> = module_globals.keys().copied().collect();
+            if let Some(written) = &self.written_by_functions {
+                ids.retain(|id| written.contains(id));
+            }
+            ids
+        })
+    }
+
     /// True when no use of binding `id` can reach its array's `.buffer`, so
     /// nothing can rebind its storage or detach it. Fail safe: false when the
     /// module was never scanned.
@@ -535,7 +568,7 @@ pub fn collect_module_dispatch_facts(hir: &Module) -> ModuleDispatchFacts {
 /// buffer sealed (`sealed_buffers::buffer_exposure`).
 pub fn collect_module_dispatch_facts_with(
     hir: &Module,
-    native_member_calls: &std::collections::BTreeSet<u32>,
+    sites: &crate::codegen::ElisionFacts,
 ) -> ModuleDispatchFacts {
     let mut facts = ModuleDispatchFacts {
         prototype_touched_classes: HashSet::new(),
@@ -554,11 +587,22 @@ pub fn collect_module_dispatch_facts_with(
         closure_bindings: super::spec_abi_sites::single_binding_closure_locals(hir),
         new_bindings: HashMap::new(),
         ocreate_bindings: HashMap::new(),
-        buffer_exposure: Some(super::sealed_buffers::buffer_exposure(
+        buffer_exposure: Some(super::sealed_buffers::buffer_exposure_with_keys(
             hir,
-            native_member_calls,
+            &sites.native_member_calls,
+            &sites.quiet_ta_store_keys,
         )),
+        quiet_ta_store_keys: sites.quiet_ta_store_keys.clone(),
+        numeric_ta_store_keys: sites.numeric_ta_store_keys.clone(),
+        ta_site_kinds: sites
+            .ta_elements
+            .iter()
+            .filter(|(offset, _)| **offset != 0)
+            .map(|(offset, fact)| (*offset, fact & 0x7f))
+            .collect(),
         array_record_protocol_dead: false,
+        written_by_functions: Some(super::spec_abi_sites::locals_written_by_functions(hir)),
+        globals_written: Default::default(),
     };
 
     // #7139: resolve the CommonJS wrap's `exports` / `require` scaffolding
@@ -1173,7 +1217,12 @@ mod tests {
             new_bindings: HashMap::new(),
             ocreate_bindings: HashMap::new(),
             buffer_exposure: None,
+            quiet_ta_store_keys: Default::default(),
+            numeric_ta_store_keys: Default::default(),
+            ta_site_kinds: Default::default(),
             array_record_protocol_dead: false,
+            written_by_functions: Some(HashSet::new()),
+            globals_written: Default::default(),
         }
     }
 

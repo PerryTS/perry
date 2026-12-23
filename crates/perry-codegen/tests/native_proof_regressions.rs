@@ -248,6 +248,7 @@ fn module_with_classes_and_params(
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -256,6 +257,7 @@ fn module_with_classes_and_params(
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -275,6 +277,8 @@ fn module_with_classes_and_params(
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -666,6 +670,7 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
             ty: Type::Number,
             mutable: false,
             init: Some(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(local(1)),
                 index: Box::new(Expr::Binary {
                     byte_offset: 0,
@@ -678,11 +683,13 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
         },
         // A proven numeric index keeps its existing byte-store fast path.
         Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(local(1)),
             index: Box::new(int(1)),
             value: Box::new(int(11)),
         }),
         Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(local(1)),
             index: Box::new(Expr::String("0".to_string())),
             value: Box::new(int(12)),
@@ -855,6 +862,7 @@ fn length(local_id: u32) -> Expr {
 
 fn buffer_set(buffer_id: u32, index: Expr) -> Stmt {
     Stmt::Expr(Expr::BufferIndexSet {
+        element_offset: 0,
         buffer: Box::new(local(buffer_id)),
         index: Box::new(index),
         value: Box::new(int(1)),
@@ -7907,13 +7915,37 @@ fn boxed_param_capture_module(name: &str) -> Module {
 /// cell: a range test (the slot's entry sentinels fail it), one header-word
 /// compare (box kind, unforwarded, one payload word) and the value load. The
 /// checked accessor stays only on the cold arm, which a failed test or a TDZ
-/// sentinel reaches. Sabotage: lowering the read straight to
-/// `js_box_get_bits` again drops every `local_box.*` block.
+/// sentinel reaches. A cell that `PreallocateTdzBoxes` seeds can hold the TDZ
+/// sentinel, so its value is compared with it; a cell nothing seeds never
+/// holds it, so its value is the load alone (R-CONST-CELL). Sabotage: lowering
+/// the read straight to `js_box_get_bits` again drops every `local_box.*`
+/// block; dropping the compare for a seeded cell fails the seeded arm.
 #[test]
 fn boxed_local_read_loads_the_cell_inline_and_keeps_the_accessor_cold() {
+    for seeded in [true, false] {
+        boxed_local_read_inline(seeded);
+    }
+}
+
+fn boxed_local_read_inline(seeded: bool) {
     // The declaring function reads `cell` after the closure that writes it.
     let mut module = boxed_local_capture_module("boxed_local_inline_read_ir.ts");
     *module.functions[0].body.last_mut().unwrap() = Stmt::Return(Some(local(10)), 0);
+    if seeded {
+        // The cell is seeded with the TDZ sentinel (a lexical binding a
+        // closure may read before its declaration). A seeded group in a
+        // statement list becomes a scope object (`scope_env`, read through
+        // `scope_slot.*`); one outside a list (here a labeled statement, as
+        // a `for` head or a catch parameter) keeps its own box, whose read
+        // is the `local_box.*` path under test.
+        module.functions[0].body.insert(
+            0,
+            Stmt::Labeled {
+                label: "seed".to_string(),
+                body: Box::new(Stmt::PreallocateTdzBoxes(vec![10])),
+            },
+        );
+    }
     let ir = String::from_utf8(compile_module(&module, empty_opts()).unwrap()).unwrap();
     let block = |label: &str| -> String {
         let start = ir
@@ -7933,9 +7965,10 @@ fn boxed_local_read_loads_the_cell_inline_and_keeps_the_accessor_cold() {
     assert!(cell.contains(&box_word.to_string()), "{cell}");
     let value = block("local_box.value");
     assert!(value.contains("load i64, ptr"), "{value}");
-    assert!(
+    assert_eq!(
         value.contains(perry_codegen::nanbox::TAG_TDZ_I64),
-        "{value}"
+        seeded,
+        "seeded={seeded}: the value is compared with the TDZ sentinel exactly when a TDZ seed reaches the cell:\n{value}"
     );
     assert!(!value.contains("@js_box_get_bits"), "{value}");
     let checked = block("local_box.checked");
@@ -8557,6 +8590,53 @@ fn compiler_private_async_iter_result_i32_slot_uses_typed_handoff() {
     );
 }
 
+/// The slot is read back as the settled value: an i32 chain whose Number is
+/// no int32 (a 33-bit sum) or is `-0` keeps its Number.
+#[test]
+fn compiler_private_async_iter_result_i32_slot_takes_only_an_exact_int32() {
+    let bin = |op, left, right| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    let int32 = |n| bin(BinaryOp::BitOr, Expr::Integer(n), Expr::Integer(0));
+    let masked = || {
+        bin(
+            BinaryOp::BitAnd,
+            Expr::IterResultGetValue,
+            Expr::Integer(15),
+        )
+    };
+    let wide = || bin(BinaryOp::BitOr, Expr::IterResultGetValue, Expr::Integer(0));
+    let settle = |name: &str, value: Expr| {
+        compile_ir(
+            name,
+            vec![
+                Stmt::Expr(Expr::IterResultSet(Box::new(int32(17)), false)),
+                Stmt::Expr(Expr::IterResultSet(Box::new(value), true)),
+            ],
+        )
+        .matches("call double @js_iter_result_set_i32")
+        .count()
+    };
+    // A sum of two masked bytes is an int32; one of two int32s has 33 bits.
+    assert_eq!(
+        settle("exact.ts", bin(BinaryOp::Add, masked(), masked())),
+        2
+    );
+    assert_eq!(settle("wide.ts", bin(BinaryOp::Add, wide(), wide())), 1);
+    assert_eq!(settle("wide_sub.ts", bin(BinaryOp::Sub, wide(), wide())), 1);
+    // `0 * -1` is -0, which an int32 cannot carry.
+    assert_eq!(
+        settle(
+            "neg_zero.ts",
+            bin(BinaryOp::Mul, masked(), Expr::Integer(-1))
+        ),
+        1
+    );
+}
+
 #[test]
 fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() {
     let ir = compile_ir_for_module_with_opts(
@@ -8904,6 +8984,7 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -8912,6 +8993,7 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -8931,6 +9013,8 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9126,6 +9210,7 @@ fn typed_i1_clone_test_module_named(name: &str) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -9134,6 +9219,7 @@ fn typed_i1_clone_test_module_named(name: &str) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -9153,6 +9239,8 @@ fn typed_i1_clone_test_module_named(name: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9237,6 +9325,7 @@ fn typed_string_clone_test_module(case: &str) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -9245,6 +9334,7 @@ fn typed_string_clone_test_module(case: &str) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -9264,6 +9354,8 @@ fn typed_string_clone_test_module(case: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     };
     match case {
@@ -9379,6 +9471,7 @@ fn typed_i1_numeric_predicate_module() -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -9387,6 +9480,7 @@ fn typed_i1_numeric_predicate_module() -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -9406,6 +9500,8 @@ fn typed_i1_numeric_predicate_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9477,6 +9573,7 @@ fn typed_i1_i32_predicate_module() -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -9485,6 +9582,7 @@ fn typed_i1_i32_predicate_module() -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -9504,6 +9602,8 @@ fn typed_i1_i32_predicate_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9639,6 +9739,7 @@ fn typed_i32_return_module(case: &str) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -9647,6 +9748,7 @@ fn typed_i32_return_module(case: &str) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -9666,6 +9768,8 @@ fn typed_i32_return_module(case: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }

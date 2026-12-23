@@ -232,7 +232,28 @@ pub(super) fn process_ipc_property_impl(name: &str) -> Option<f64> {
             if available {
                 ipc_function(
                     "send",
-                    crate::fn_info!(process_ipc_send_fn, 4; with_declared(4), with_length(4)),
+                    crate::fn_info!(#[realm(realm_decl! {
+                        "%ProcessIPC%.send", provider = closure, effects = {
+                            coerce(arg(0), Json);
+                            coerce(arg(0), Clone);
+                            bind(arg(2));
+                            choose({
+                                when(local(0), callable, { yield(local(0)); });
+                                when(local(0), undefined, { yield(arg(1)); });
+                                when(local(0), other_defined, { yield(arg(1)); });
+                            });
+                            bind(arg(3));
+                            choose({
+                                when(local(2), callable, { yield(local(2)); });
+                                when(local(2), undefined, { yield(local(1)); });
+                                when(local(2), other_defined, { yield(local(1)); });
+                            });
+                            when(local(3), callable, {
+                                calls(local(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host);
+                            });
+                            returns(prim(bool))
+                        }
+                    })] export crate::process::ipc::process_ipc_send_fn, 4; with_declared(4), with_length(4)),
                     4,
                 )
             } else {

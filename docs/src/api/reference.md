@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2932 entries across 107 modules.
+Total: 2949 entries across 108 modules.
 
 ## Modules
 
@@ -76,6 +76,7 @@ Total: 2932 entries across 107 modules.
 - [`perry/plugin`](#perryplugin)
 - [`perry/system`](#perrysystem)
 - [`perry/thread`](#perrythread)
+- [`perry/tools`](#perrytools)
 - [`perry/tui`](#perrytui)
 - [`perry/ui`](#perryui)
 - [`perry/updater`](#perryupdater)
@@ -342,10 +343,12 @@ Total: 2932 entries across 107 modules.
 ### Methods
 
 - `all` — instance
+- `bind` — instance
 - `close` — instance
 - `columns` — instance
 - `default` — module
 - `exec` — instance
+- `expand` — instance
 - `get` — instance
 - `iterate` — instance
 - `pluck` — instance
@@ -1453,8 +1456,6 @@ Total: 2932 entries across 107 modules.
 - `__get_complete` — instance *(class: `IncomingMessage`)*
 - `__get_connection` — instance *(class: `IncomingMessage`)*
 - `__get_connection` — instance *(class: `ClientRequest`)*
-- `__get_createConnection` — instance *(class: `Agent`)*
-- `__get_createSocket` — instance *(class: `Agent`)*
 - `__get_defaultPort` — instance *(class: `Agent`)*
 - `__get_destroyed` — instance *(class: `Agent`)*
 - `__get_destroyed` — instance *(class: `ClientRequest`)*
@@ -1502,8 +1503,6 @@ Total: 2932 entries across 107 modules.
 - `__get_writableEnded` — instance *(class: `ServerResponse`)*
 - `__get_writableFinished` — instance *(class: `ClientRequest`)*
 - `__get_writableFinished` — instance *(class: `ServerResponse`)*
-- `__set_createConnection` — instance *(class: `Agent`)*
-- `__set_createSocket` — instance *(class: `Agent`)*
 - `__set_headersTimeout` — instance *(class: `HttpServer`)*
 - `__set_keepAlive` — instance *(class: `Agent`)*
 - `__set_keepAliveMsecs` — instance *(class: `Agent`)*
@@ -1753,15 +1752,21 @@ Total: 2932 entries across 107 modules.
 ### Methods
 
 - `Session` — module
+- `close` — module
 - `connect` — instance *(class: `Session`)*
 - `connectToMainThread` — instance *(class: `Session`)*
 - `disconnect` — instance *(class: `Session`)*
 - `on` — instance *(class: `Session`)*
 - `once` — instance *(class: `Session`)*
+- `open` — module ⚠ **stub** — accepts port/host but binds no real WebSocket inspector endpoint; sessions are in-process fakes (#4916)
 - `post` — instance *(class: `Session`)*
+- `url` — module ⚠ **stub** — always undefined: Perry never exposes a real inspector endpoint (#4916)
+- `waitForDebugger` — module ⚠ **stub** — returns immediately after open(); there is no debugger to wait for (#4916)
 
 ### Properties
 
+- `Network`
+- `console`
 - `default`
 
 ## `module`
@@ -2140,6 +2145,7 @@ Total: 2932 entries across 107 modules.
 - `getPosition` — module
 - `isPlaying` — module
 - `loadSound` — module
+- `loadSoundPcm` — module
 - `muteBus` — module
 - `onEnded` — module
 - `onLoaded` — module
@@ -2147,6 +2153,7 @@ Total: 2932 entries across 107 modules.
 - `play` — module
 - `resume` — module
 - `resumeAll` — module
+- `setLowpass` — module
 - `setMasterVolume` — module
 - `setPan` — module
 - `setRate` — module
@@ -2382,6 +2389,7 @@ Total: 2932 entries across 107 modules.
 - `notificationOnReceive` — module
 - `notificationOnTap` — module
 - `notificationRegisterRemote` — module
+- `notificationSchedule` — module
 - `notificationSend` — module
 - `openURL` — module
 - `preferencesGet` — module
@@ -2397,6 +2405,15 @@ Total: 2932 entries across 107 modules.
 - `parallelFilter` — module
 - `parallelMap` — module
 - `spawn` — module
+
+## `perry/tools`
+
+### Methods
+
+- `appIntent` — module
+- `dispatch` — module
+- `param` — module
+- `tool` — module
 
 ## `perry/tui`
 
@@ -2612,6 +2629,8 @@ Total: 2932 entries across 107 modules.
 - `onFrame` — module
 - `onKeyDown` — module
 - `onKeyUp` — module
+- `onPointerDelta` — module
+- `onPointerLockLost` — module
 - `onTerminate` — module
 - `openFileDialog` — module
 - `openFileDialogData` — module
@@ -2733,6 +2752,7 @@ Total: 2932 entries across 107 modules.
 - `treeViewCollapseAll` — module
 - `treeViewExpandAll` — module
 - `treeViewGetSelectedId` — module
+- `unlockPointer` — module
 - `webviewCanGoBack` — module
 - `webviewClearCookies` — module
 - `webviewCreate` — module
@@ -2756,6 +2776,7 @@ Total: 2932 entries across 107 modules.
 - `widgetAnimateOpacity` — module
 - `widgetAnimatePosition` — module
 - `widgetClearChildren` — module
+- `widgetLockPointer` — module
 - `widgetMatchParentHeight` — module
 - `widgetMatchParentWidth` — module
 - `widgetOnDrop` — module
@@ -2790,6 +2811,8 @@ Total: 2932 entries across 107 modules.
 - `widgetSetOnMouseDown` — module
 - `widgetSetOnMouseMove` — module
 - `widgetSetOnMouseUp` — module
+- `widgetSetOnResize` — module
+- `widgetSetOnWheel` — module
 - `widgetSetOpacity` — module
 - `widgetSetOverlayFrame` — module
 - `widgetSetRichTooltip` — module

@@ -13,6 +13,7 @@ pub(crate) mod bigint;
 mod format;
 pub(crate) mod species;
 pub use format::format_typed_array;
+pub(crate) use format::format_typed_array_at_depth;
 
 mod access;
 mod construct;
@@ -26,9 +27,14 @@ mod iterate;
 #[cfg(test)]
 mod resolved_read_tests;
 pub(crate) use crate::byte_cell_support::shared_access;
+/// `new TypedArray(array)`: an Array source is copied element by element
+/// (`construct.rs`, the Array arm ahead of the iterator probes).
+#[cfg(test)]
+mod construct_array_source_tests;
 #[cfg(test)]
 mod fill_tests;
 mod slice_ops;
+pub(crate) use slice_ops::slice_with_length;
 #[cfg(test)]
 mod this_arg_tests;
 #[cfg(test)]
@@ -46,8 +52,8 @@ pub use access::{
     js_typed_array_index_get_dynamic, js_typed_array_length, js_typed_array_set,
     js_typed_array_set_from, js_uint8array_get, js_uint8array_set, set_bigint_lane_bits,
 };
-pub(crate) use construct::typed_array_from_source_raw_values;
 pub use construct::{js_typed_array_new, js_typed_array_new_empty, js_typed_array_new_from_array};
+pub(crate) use construct::{typed_array_from_source, typed_array_from_source_raw_values};
 pub use iterate::{
     js_typed_array_every, js_typed_array_filter, js_typed_array_find, js_typed_array_find_index,
     js_typed_array_for_each, js_typed_array_map, js_typed_array_reduce,
@@ -61,6 +67,8 @@ pub use slice_ops::{
     js_typed_array_fill, js_typed_array_join, js_typed_array_join_value, js_typed_array_reverse,
     js_typed_array_slice, js_typed_array_subarray,
 };
+#[cfg(feature = "native-host-objects")]
+pub(crate) use transform::typed_array_default_number_cmp;
 pub use transform::{
     js_typed_array_find_last, js_typed_array_find_last_index, js_typed_array_sort_default,
     js_typed_array_sort_with_comparator, js_typed_array_to_reversed,

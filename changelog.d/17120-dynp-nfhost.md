@@ -1,0 +1,1 @@
+- fix(hir): `perry` compiles again with the `native-frontend-host` feature (a `NewDynamic` initializer lacked `cjs_class_ref`).

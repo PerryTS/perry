@@ -130,6 +130,31 @@ console.log(s, log.join(','));
     );
 }
 
+/// R-ABSENT-ARM: two of the receiver classes lack the method for their
+/// instances' life (one has a static of the name). One cold arm throws node's
+/// TypeError after the arguments ran; the others are direct calls.
+#[test]
+fn a_class_without_the_method_throws_after_the_arguments() {
+    check(
+        "absent",
+        r#"class P { m(a, b) { return 'P' + a + b; } }
+class Q { m(a, b) { return 'Q' + a + b; } }
+class N { z() {} }
+class O extends N { static m() { return 'static'; } }
+const log = [];
+function arg(x) { log.push('a' + x); return x; }
+function call(x, i) { return x.m(arg(i), arg(i + 1)); }
+const objs = [new P(), new N(), new Q(), new O()];
+for (let i = 0; i < objs.length; i++) {
+  try { log.push(call(objs[i], i)); } catch (e) { log.push(e instanceof TypeError, e.message); }
+}
+console.log(log.join(','), O.m());
+"#,
+        Some("classes=2 arms=2 bodies=2 nullable=false absent=2"),
+        "a0,a1,P01,a1,a2,true,x.m is not a function,a2,a3,Q23,a3,a4,true,x.m is not a function static\n",
+    );
+}
+
 /// Three classes: three arms.
 #[test]
 fn three() {

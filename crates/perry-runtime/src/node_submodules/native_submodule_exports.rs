@@ -6,7 +6,7 @@ macro_rules! native_submodule_exports {
     ($consumer:ident) => {
         $consumer! {
         (SUBMOD_VM, "vm", "vm", Vm, [
-            (js_node_export_vm_createContext, "createContext", unsafe { &*crate::fn_info!(thunk_vm_create_context, 2;with_declared(2)) }),
+            (js_node_export_vm_createContext, "createContext", unsafe { &*crate::fn_info!(thunk_vm_create_context, 2;with_declared(0)) }),
         ]),
         (SUBMOD_TIMERS, "timers", "timers", Timers, [
             (js_node_export_timers_setTimeout, "setTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_timeout, 3;with_rest(2)); realm { "node:timers.default.setTimeout", provider = closure_alloc; } }),
@@ -24,7 +24,7 @@ macro_rules! native_submodule_exports {
         ]),
         (SUBMOD_FS_PROMISES, "fs/promises", "fs_promises", FsPromises, [
             (js_node_export_fs_promises_readFile, "readFile", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_readFile, 2;with_declared(2)); realm { "node:fs/promises.readFile", provider = closure_alloc; } }),
-            (js_node_export_fs_promises_open, "open", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_open, 3;with_declared(3)); realm { "node:fs/promises.open", provider = closure_alloc, births = [Date]; } }),
+            (js_node_export_fs_promises_open, "open", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_open, 3;with_declared(3)); realm { "node:fs/promises.open", provider = closure_alloc, births = [Date, "node:fs.FileReadStream", "node:fs.FileWriteStream"]; } }),
             (js_node_export_fs_promises_writeFile, "writeFile", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_writeFile, 3;with_declared(3)); realm { "node:fs/promises.writeFile", provider = closure_alloc; } }),
             (js_node_export_fs_promises_appendFile, "appendFile", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_appendFile, 3;with_declared(3)); realm { "node:fs/promises.appendFile", provider = closure_alloc; } }),
             (js_node_export_fs_promises_chmod, "chmod", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_chmod, 2;with_declared(2)); realm { "node:fs/promises.chmod", provider = closure_alloc; } }),
@@ -51,7 +51,7 @@ macro_rules! native_submodule_exports {
             (js_node_export_fs_promises_realpath, "realpath", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_realpath, 2;with_declared(2)); realm { "node:fs/promises.realpath", provider = closure_alloc; } }),
             (js_node_export_fs_promises_mkdtemp, "mkdtemp", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_mkdtemp, 2;with_declared(2)); realm { "node:fs/promises.mkdtemp", provider = closure_alloc; } }),
             (js_node_export_fs_promises_mkdtempDisposable, "mkdtempDisposable", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_mkdtempDisposable, 2;with_declared(2)); realm { "node:fs/promises.mkdtempDisposable", provider = closure_alloc; } }),
-            (js_node_export_fs_promises_opendir, "opendir", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_opendir, 1;with_declared(1)); realm { "node:fs/promises.opendir", provider = closure_alloc; } }),
+            (js_node_export_fs_promises_opendir, "opendir", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_opendir, 2;with_declared(2)); realm { "node:fs/promises.opendir", provider = closure_alloc; } }),
             (js_node_export_fs_promises_glob, "glob", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_glob, 2;with_declared(2)); realm { "node:fs/promises.glob", provider = closure_alloc; } }),
             (js_node_export_fs_promises_watch, "watch", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_watch, 2;with_declared(2)); realm { "node:fs/promises.watch", provider = closure_alloc; } }),
             (js_node_export_fs_promises_access, "access", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::fs_promises::thunk_fs_promises_access, 2;with_declared(2)); realm { "node:fs/promises.access", provider = closure_alloc; } }),

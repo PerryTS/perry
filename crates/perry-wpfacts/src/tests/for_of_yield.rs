@@ -108,7 +108,7 @@ fn a_program_iterator_yielding_undefined_keeps_it() {
         "#,
     );
     assert!(
-        open(&pf, "trim"),
+        type_error_arm(&pf, "trim", true),
         "{:?}\n{}",
         verdicts(&pf, "trim"),
         pf.dump_text()

@@ -33,7 +33,7 @@ pub(crate) fn emit_number_to_string_inline(
 ) -> anyhow::Result<String> {
     let int_idx = ctx.new_block("num2str.int");
     let fast_idx = ctx.new_block("num2str.fast");
-    let slow_idx = ctx.new_block("num2str.slow");
+    let slow_idx = ctx.new_cold_block("num2str.slow");
     let merge_idx = ctx.new_block("num2str.merge");
     let int_label = ctx.block_label(int_idx);
     let fast_label = ctx.block_label(fast_idx);

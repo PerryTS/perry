@@ -9,6 +9,10 @@ use super::{
 /// Format a typed array Node-style: `Int32Array(N) [ a, b, c ]`. Used by
 /// `format_jsvalue` in builtins.rs.
 pub fn format_typed_array(ta: *const TypedArrayHeader) -> String {
+    format_typed_array_at_depth(ta, 0)
+}
+
+pub(crate) fn format_typed_array_at_depth(ta: *const TypedArrayHeader, depth: usize) -> String {
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
         return "TypedArray(0) []".to_string();
@@ -17,21 +21,9 @@ pub fn format_typed_array(ta: *const TypedArrayHeader) -> String {
         let kind = crate::typedarray::element_kind(ta);
         let len = crate::typedarray::element_length(ta) as usize;
         let name = name_for_kind(kind);
-        if len == 0 {
-            return format!("{}(0) []", name);
-        }
-        let mut s = format!("{}({}) [", name, len);
-        for i in 0..len {
-            if i == 0 {
-                s.push(' ');
-            } else {
-                s.push_str(", ");
-            }
-            let v = load_at(ta, i);
-            s.push_str(&format_typed_value(kind, v, true));
-        }
-        s.push_str(" ]");
-        s
+        crate::builtins::format_view(ta as usize, name, len, depth, |i| {
+            format_typed_value(kind, load_at(ta, i), true)
+        })
     }
 }
 

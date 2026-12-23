@@ -108,23 +108,18 @@ unsafe fn own_index_key(obj: *const ObjectHeader, index: u32) -> Option<u32> {
 
 /// The storage word of the key at key-list `position` of `obj`. Never allocates.
 unsafe fn key_word(obj: *const ObjectHeader, position: u32) -> u64 {
-    let slot = crate::object::object_keys(obj).storage_slot(position) as usize;
-    if slot < crate::object::object_inline_capacity(obj) as usize {
-        js_object_get_field(obj, slot as u32).bits()
-    } else {
-        overflow_get(obj as usize, slot).unwrap_or(crate::value::TAG_UNDEFINED)
-    }
+    crate::object::field_get_set::js_object_get_key_field(obj, position).bits()
 }
 
 /// Store the storage word of the key at key-list `position` of `obj`. Never
 /// allocates.
 unsafe fn set_key_word(obj: *mut ObjectHeader, position: u32, bits: u64) {
-    let slot = crate::object::object_keys(obj).storage_slot(position) as usize;
-    if slot < crate::object::object_inline_capacity(obj) as usize {
-        js_object_set_field(obj, slot as u32, JSValue::from_bits(bits));
-    } else {
-        overflow_set(obj as usize, slot, bits);
-    }
+    crate::object::field_get_set::store_object_key_field(
+        obj,
+        crate::object::object_keys(obj).arr(),
+        position,
+        JSValue::from_bits(bits),
+    );
 }
 
 /// `defineProperty`'s own-slot store of `value` into a slot of `obj` that
@@ -1034,18 +1029,33 @@ pub(crate) unsafe fn arguments_object_set_index(
     obj: *mut ObjectHeader,
     index: u32,
     value: f64,
-) -> bool {
+    strict: i32,
+) -> Option<f64> {
     if !is_arguments_object(obj) {
-        return false;
+        return None;
     }
     if write_present_element(obj, index, value) {
-        return true;
+        return Some(value);
     }
-    // Interning the key allocates, and `obj` is dereferenced after it.
+    // Interning the key allocates; `obj` and `value` are used after it.
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_h = scope.root_raw_mut_ptr(obj);
+    let value_h = scope.root_nanbox_f64(value);
+    crate::gc::collection_point("arguments.index_key");
     let key = intern_key(&index.to_string());
-    obj_h.with_mut_ptr(|obj| arguments_object_set_field(obj, key, value))
+    if obj_h.with_mut_ptr(|obj| arguments_object_set_field(obj, key, value_h.get_nanbox_f64())) {
+        return Some(value_h.get_nanbox_f64());
+    }
+    // Interning the key can move both operands. Only non-arguments receivers
+    // can decline the store and let the caller reuse its original operands.
+    let target = crate::value::js_nanbox_pointer(obj_h.get_raw_mut_ptr::<ObjectHeader>() as i64);
+    Some(crate::proxy::js_put_value_set(
+        target,
+        crate::value::js_nanbox_string(key as i64),
+        value_h.get_nanbox_f64(),
+        target,
+        strict,
+    ))
 }
 
 pub(crate) fn arguments_object_to_string_tag(value: f64) -> Option<f64> {
@@ -1301,9 +1311,9 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
     ))
 }
 
-/// Typed lowering's fast arm. The selected method VALUE must be the
-/// intrinsic apply at this call, or the lookup's by-name answer for a
-/// function whose pristine `Function.prototype` holds it; an override returns
+/// Typed lowering's fast arm. The selected method VALUE (a `call`/`apply`
+/// lookup always reads one) must be the intrinsic apply at this call; an
+/// override returns
 /// the internal miss value and codegen invokes that already-selected value
 /// through its ordinary site.
 #[unsafe(no_mangle)]
@@ -1314,13 +1324,7 @@ pub extern "C-unwind" fn js_arguments_forward_apply(
     args: f64,
 ) -> f64 {
     let bits = method.to_bits();
-    if bits == super::method_call::METHOD_CALL_BY_NAME_DIRECT {
-        let pair = [receiver, args];
-        if let Some(value) = unsafe { super::builtin_method::by_name_function_apply(target, &pair) }
-        {
-            return value;
-        }
-    } else if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
+    if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
         let address = (bits & crate::value::POINTER_MASK) as usize;
         if crate::closure::is_closure_ptr(address) {
             if let Some(info) =
@@ -1571,17 +1575,10 @@ unsafe fn read_ordinary_own_value(
     let keys_view = crate::object::object_keys(obj);
     let keys = keys_view.arr();
     let key_count = keys_view.count() as usize;
-    let alloc_limit = crate::object::object_inline_capacity(obj) as usize;
     for i in 0..key_count {
         let key_val = crate::array::js_array_get(keys, i as u32);
         if crate::string::js_string_key_matches(key_val, key) {
-            let i = keys_view.storage_slot(i as u32) as usize;
-            if i < alloc_limit {
-                return js_object_get_field(obj, i as u32);
-            }
-            return overflow_get(obj as usize, i)
-                .map(JSValue::from_bits)
-                .unwrap_or_else(JSValue::undefined);
+            return crate::object::field_get_set::js_object_get_key_field(obj, i as u32);
         }
     }
     JSValue::undefined()
@@ -1595,16 +1592,15 @@ unsafe fn write_ordinary_own_value(
     let keys_view = crate::object::object_keys(obj);
     let keys = keys_view.arr();
     let key_count = keys_view.count() as usize;
-    let alloc_limit = crate::object::object_inline_capacity(obj) as usize;
     for i in 0..key_count {
         let key_val = crate::array::js_array_get(keys, i as u32);
         if crate::string::js_string_key_matches(key_val, key) {
-            let i = keys_view.storage_slot(i as u32) as usize;
-            if i < alloc_limit {
-                js_object_set_field(obj, i as u32, JSValue::from_bits(value.to_bits()));
-            } else {
-                overflow_set(obj as usize, i, value.to_bits());
-            }
+            crate::object::field_get_set::store_object_key_field(
+                obj,
+                keys,
+                i as u32,
+                JSValue::from_bits(value.to_bits()),
+            );
             return;
         }
     }

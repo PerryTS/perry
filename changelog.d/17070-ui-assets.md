@@ -1,0 +1,1 @@
+A relative path names the same file everywhere in `perry/ui`: the tray icon, the app icon (macOS and Linux) and `ImageGallery` now look in the app bundle and beside the executable, as `ImageFile` did. `ImageGallery` shows local files on Windows, and an image that arrives after the page changed is dropped.

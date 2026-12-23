@@ -1,0 +1,1 @@
+`Buffer.prototype.swap16`, `swap32` and `swap64` on a buffer whose length is not a multiple of the word size throw `RangeError [ERR_INVALID_BUFFER_SIZE]: Buffer size must be a multiple of 16-bits` (`32-bits`, `64-bits`), as Node does.

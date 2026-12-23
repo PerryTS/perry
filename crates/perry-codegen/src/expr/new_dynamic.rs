@@ -10,7 +10,7 @@ use perry_hir::Expr;
 
 use crate::lower_call::lower_new;
 use crate::lower_conditional::lower_conditional;
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::POINTER_MASK_I64;
 use crate::native_value::MaterializationReason;
 use crate::types::{DOUBLE, I64, PTR};
 
@@ -18,6 +18,28 @@ use super::{
     downgrade_buffer_aliases_in_expr, lower_expr, lower_js_args_array, nanbox_pointer_inline,
     try_static_class_name, FnCtx,
 };
+
+/// For a direct read from the global object, PureRead proves the key
+/// is a realm-declared own data property and no store reaches it
+/// (global_declared_unwritten). A pure read of another object, including
+/// a captured alias, would not establish this constructor identity.
+pub(crate) fn proven_global_constructor<'a>(ctx: &FnCtx<'_>, callee: &'a Expr) -> Option<&'a str> {
+    let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return None;
+    };
+    (!cfg!(feature = "native-frontend-host")
+        && !ctx.wpfacts_off
+        && *byte_offset != 0
+        && matches!(object.as_ref(), Expr::GlobalGet(0))
+        && super::method_site::pure_member_path(ctx, callee))
+    .then_some(property.as_str())
+}
 
 /// A `new` callee that is a primitive literal — never a constructor, so
 /// `new <it>(…)` is a `TypeError`. Covers number / bool / null / undefined /
@@ -71,6 +93,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // A dynamic `new` names its callee in the not-a-constructor TypeError; the
     // text is pending only for this construct's own runtime call.
     let callee_text = match expr {
+        // A bare imported variable lowers to New even when its getter
+        // returns a primitive. Name it just as a NewDynamic site would.
+        Expr::New { class_name, .. } if ctx.imported_vars.contains(class_name) => {
+            Some(class_name.as_str().into())
+        }
         Expr::NewDynamic { callee_text, .. } | Expr::NewDynamicSpread { callee_text, .. } => {
             callee_text.clone()
         }
@@ -298,24 +325,11 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 return crate::lower_call::lower_new_member_captured(ctx, &name, args);
             }
 
-            // #10359: a global-object callee gets here only when the fold above
-            // declined it because a module binding shares the name. Build the
-            // intrinsic the unshadowed fold reaches, never the binding. A name no
-            // builtin arm owns falls through and reads the property at runtime.
-            #[cfg(not(feature = "native-frontend-host"))]
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
+            if let Some(name) = proven_global_constructor(ctx, callee)
+                && let Some(value) = crate::lower_call::lower_global_intrinsic_new(ctx, name, args)?
             {
-                if super::v8_interop::is_global_object_expr(object) {
-                    if property != "Map" {
-                        if let Some(value) =
-                            crate::lower_call::lower_global_intrinsic_new(ctx, property, args)?
-                        {
-                            return Ok(value);
-                        }
-                    }
-                }
+                crate::facts_consumed::used();
+                return Ok(value);
             }
 
             // date-fns `constructFrom(date, value)`:
@@ -377,54 +391,6 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             // NewDynamic reroute of a native-module builtin ctor
                             // export: no HIR cap forwards are appended here.
                             return lower_new(ctx, property, args, 0);
-                        }
-                    }
-                }
-            }
-
-            // `new crypto.DiffieHellman(...)` /
-            // `new crypto.DiffieHellmanGroup(name)` are legacy constructor
-            // aliases for the existing classic-DH factory helpers.
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
-            {
-                if matches!(property.as_str(), "DiffieHellman" | "DiffieHellmanGroup") {
-                    if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                        if mod_name == "crypto" {
-                            if property == "DiffieHellmanGroup" {
-                                let group = if let Some(arg) = args.first() {
-                                    lower_expr(ctx, arg)?
-                                } else {
-                                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                                };
-                                return Ok(ctx.block().call(
-                                    DOUBLE,
-                                    "js_crypto_get_diffie_hellman",
-                                    &[(DOUBLE, &group)],
-                                ));
-                            }
-
-                            let first = if let Some(arg) = args.first() {
-                                lower_expr(ctx, arg)?
-                            } else {
-                                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            };
-                            let second = if let Some(arg) = args.get(1) {
-                                lower_expr(ctx, arg)?
-                            } else {
-                                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            };
-                            let third = if let Some(arg) = args.get(2) {
-                                lower_expr(ctx, arg)?
-                            } else {
-                                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            };
-                            return Ok(ctx.block().call(
-                                DOUBLE,
-                                "js_crypto_create_diffie_hellman",
-                                &[(DOUBLE, &first), (DOUBLE, &second), (DOUBLE, &third)],
-                            ));
                         }
                     }
                 }
@@ -929,7 +895,7 @@ fn lower_cjs_class_ref_new(
         let shared_bits = ctx.block().bitcast_double_to_i64(&shared);
         let same = ctx.block().icmp_eq(I64, &callee_bits, &shared_bits);
         let hit_idx = ctx.new_block("cjsclass.hit");
-        let miss_idx = ctx.new_block("cjsclass.miss");
+        let miss_idx = ctx.new_cold_block("cjsclass.miss");
         let join_idx = ctx.new_block("cjsclass.join");
         let hit_l = ctx.block_label(hit_idx);
         let miss_l = ctx.block_label(miss_idx);

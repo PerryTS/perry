@@ -32,6 +32,11 @@ pub fn collect_non_escaping_arrays(
     check_array_escapes_in_stmts(stmts, &candidates, &mut escaped);
 
     candidates.retain(|id, _| !escaped.contains(id));
+    if !candidates.is_empty() {
+        // `.length` reads fold to the literal's length at every read.
+        let several = super::var_proof_scope::several_valued(stmts);
+        candidates.retain(|id, _| !several.contains(id));
+    }
     candidates
 }
 
@@ -737,7 +742,6 @@ pub fn check_array_escapes_in_expr(
         | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand)
         | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand)
         | Expr::ParseFloat(operand) => {
             check_array_escapes_in_expr(operand, candidates, escaped);
         }

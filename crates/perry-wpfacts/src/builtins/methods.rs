@@ -393,12 +393,10 @@ fn prim_method_computed(m: &mut Model, prim: u16, key: Key, call: CallId) {
 
 /// A method of a primitive's chain the model does not describe one by one:
 /// callbacks are called by the runtime with primitives (replace), object
-/// arguments are coerced, the result is a primitive or a container of them.
+/// arguments are coerced, the result is unknown.
 pub(super) fn prim_method_generic(m: &mut Model, call: CallId) {
     implicit_args(m, call, "argument of a primitive method", Protocol::Any);
-    ret_prim(m, call, prim::ALL);
-    let pb = site_tmpl(m, call, "primbox");
-    ret_tok(m, call, pb);
+    ret_undescribed(m, call);
 }
 
 /// The primitive kinds a wrapper object may box.
@@ -475,6 +473,7 @@ pub(super) fn realm_born_method(
         NativeMiss::Call(t, call),
     );
     match members::realm_chain_find(born, name) {
+        members::RealmFind::Unstated => unknown_method(m, call, why),
         members::RealmFind::Absent => {
             if written {
                 unknown_method(m, call, why);
@@ -743,9 +742,22 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
     if let (true, Some(n), Key::Named(a)) = (described, name.as_deref(), key) {
         let holder = super::chain_holder(m, t);
         if !locked_chain_read(m, t, a)
-            && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Call(t, call))
+            && !super::intrinsic_miss_for(m, Some(t), holder, a, NativeMiss::Call(t, call))
         {
             unknown_method(m, call, &format!("argument of a written method {n}"));
+        }
+    }
+    // Rule EE-KEY: a computed key on an emitter may name any of its emitter
+    // methods (ECMA-262 13.3.6.1: the call runs what [[Get]](t, key) gives),
+    // whose effect is on the listeners `t` keeps, not on what the call's
+    // own arguments reach: each one the key can spell runs as its named
+    // call, beside the computed call below.
+    if matches!(key, Key::Any(_)) {
+        for n in emitter_methods(m, t) {
+            if m.key_may_name_str(key, n) {
+                let a = m.atom(n);
+                own_method_inner(m, t, Key::Named(a), call);
+            }
         }
     }
     match m.toks[t as usize].clone() {
@@ -829,7 +841,26 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
                 }
             }
         },
-        TokKind::NativeProto(..) => {}
+        // `Function.prototype` is itself a function (ECMA-262 20.2.3).
+        TokKind::NativeProto(_, Some(BuiltinNs::Function)) => {
+            function_method(m, t, name.as_deref(), call)
+        }
+        // A realm prototype as the receiver of its own member
+        // (`Array.prototype.concat(xs)`, `getPrototypeOf(f).constructor(k)`):
+        // the member runs with the prototype as `this`, as an object that
+        // inherits it runs it. The chain walk starts past the receiver, so
+        // no other rule calls what the prototype itself holds. A computed or
+        // well-known-symbol key names no member here: the call runs the
+        // values its read gives.
+        TokKind::NativeProto(native, _) => match name {
+            Some(n) if object_proto_holds(m, t, &native, &n, call) => {}
+            Some(_) => proto_method_inner(m, t, t, key, call),
+            None => {
+                let member = m.node_l("realm prototype member");
+                loads::tok_load(m, t, key, member);
+                m.bind_via(member, call, t);
+            }
+        },
         // `Object.prototype`'s own members are its methods: called on it
         // they run with it as the receiver (the chain walk starts past it,
         // at its null prototype, and finds none of them).
@@ -841,6 +872,73 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         },
         _ => {}
     }
+}
+
+/// Is `name`, called on realm prototype `t` as the receiver, a member
+/// `Object.prototype` holds and no link below it (ECMA-262 10.1.8.1
+/// OrdinaryGet steps 2-3: an object without the own property asks its
+/// [[Prototype]], with the same Receiver)? The realm declares the own keys of
+/// `t` and of every link of its chain; the first that declares `name` is
+/// `Object.prototype`, and no write may have added the key to `t`. The
+/// receiver then holds no member of that name to run: the chain walk, which
+/// starts past the receiver, runs `Object.prototype`'s on it
+/// (`Map.prototype.valueOf()` is `Object.prototype.valueOf`, 20.1.3.7: the
+/// receiver itself). Parked: a later write of the key onto `t` replays the
+/// call as the written member.
+fn object_proto_holds(m: &mut Model, t: Tok, native: &str, name: &str, call: CallId) -> bool {
+    let declared = loads::exact_realm_proto(m, t).or_else(|| {
+        members::realm_entry(&format!("{native}.prototype"))
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype)
+    });
+    let Some(declared) = declared else {
+        return false;
+    };
+    let found = members::realm_chain_find(declared, name);
+    let sabotaged = m.proto_recv_sabotage && matches!(found, members::RealmFind::Own(..));
+    if !members::held_by_object_proto(&found) && !sabotaged {
+        return false;
+    }
+    let a = m.atom(name);
+    if native_protocol::native_written(m, t, a) {
+        return false;
+    }
+    m.native_missing.push((t, a, NativeMiss::Call(t, call)));
+    true
+}
+
+/// Rule EE-KEY: the methods of node's `EventEmitter.prototype` the realm
+/// declares as functions of `t`, a host object (`process`, `node:cluster`'s
+/// default export) or an object a realm declaration made (an HTTP server):
+/// none unless `emit` is one, which makes `t` an emitter.
+fn emitter_methods(m: &Model, t: Tok) -> Vec<&'static str> {
+    if m.unit_mode {
+        return Vec::new();
+    }
+    let holds = |n: &str| match &m.toks[t as usize] {
+        TokKind::Builtin(ns) => m
+            .namespace_property(*ns, n)
+            .is_some_and(|p| p.native.is_some()),
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
+            TmplKind::BObj { what, .. } => members::realm_born(what).is_some_and(|born| {
+                matches!(
+                    members::realm_chain_find(born, n),
+                    members::RealmFind::Own(p, _)
+                        if matches!(p.value, perry_hir::realm_manifest::RealmOwnValue::Reference(_))
+                )
+            }),
+            _ => false,
+        },
+        _ => false,
+    };
+    if !holds("emit") {
+        return Vec::new();
+    }
+    members::realm_entry(EE_PROTO)
+        .map_or(&[][..], |e| e.own)
+        .iter()
+        .filter(|p| !p.symbol && p.key != "constructor" && holds(p.key))
+        .map(|p| p.key)
+        .collect()
 }
 
 /// Builtin methods found on the prototype chain (`Object.prototype` and
@@ -913,8 +1011,7 @@ fn object_proto_method_nullish(m: &mut Model, call: CallId) {
 /// The primitive receivers `prim` of a call of `ObjectProtoMethod`:
 /// `undefined` / `null` as without a receiver; another primitive runs each
 /// method as its call by name on the primitive does (`prim_method`), except
-/// `valueOf`, whose result is the primitive's wrapper (ToObject), as a
-/// method of the chain the model does not describe one by one gives it.
+/// `valueOf`, whose result is the primitive's wrapper (ToObject).
 pub fn object_proto_method_prims(m: &mut Model, prim: u16, call: CallId) {
     if prim & (prim::UNDEF | prim::NULL) != 0 {
         object_proto_method_nullish(m, call);
@@ -925,11 +1022,13 @@ pub fn object_proto_method_prims(m: &mut Model, prim: u16, call: CallId) {
     }
     for name in OBJECT_PROTO_METHODS {
         if name == "valueOf" {
-            // 20.1.3.7: ToObject(this value); it reads no argument (they
-            // go to no one). The result keeps the generic arm shape.
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            // 20.1.3.7: ToObject(this value), the wrapper of the
+            // primitive's kind; it reads no argument (they go to no one).
+            let v = m.node_l("value-of-primitive");
+            m.add_prim(v, p);
+            let wrapper = to_object(m, v, call);
+            let ret = m.calls[call as usize].ret;
+            m.edge(wrapper, ret);
         } else {
             let a = m.atom(name);
             prim_method(m, p, Key::Named(a), call);

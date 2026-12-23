@@ -39,10 +39,11 @@ fn assert_integer_modulo_with_negative_zero_repair(ir: &str) {
     );
     assert!(
         ir.contains("icmp eq i64")
-            && ir.contains("fcmp olt double")
+            && ir.contains("bitcast double")
+            && ir.contains("icmp slt i64")
             && ir.contains("fneg double")
             && ir.contains("select i1"),
-        "integer remainder must retain the existing IEEE-754 negative-zero repair:\n{ir}"
+        "a zero integer remainder must take the dividend's sign bit (-0 included):\n{ir}"
     );
 }
 

@@ -21,6 +21,10 @@ crate-type = ["rlib"]
 # runtime without a compiled program. Enable ONLY from [dev-dependencies];
 # the realm link-graph gate asserts a release program never carries them.
 test-layout-descriptors = []
+# The realm declaration guard (`perry_runtime::declaration_guard`), for test
+# crates that link providers of the runtime's hooks. Enable ONLY from
+# [dev-dependencies].
+declaration-guard = []
 # Experimental host-owned ordinary-value foundation; explicit install opt-in.
 external-gc = []
 # Explicit renderer native exotic objects on the shared host heap.
@@ -131,6 +135,10 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # knobs is set at run time — an instrument that silently did nothing would
 # turn every gate that relies on it green (CLAUDE.md "gate unable to fail").
 gc-instruments = []
+# The streams tests' moving-collection points (`arena::gc_collect_minor_poisoning_from_space`)
+# poison the from-space they retire, in debug and release test builds alike and
+# whatever `PERRY_GC_PROTECT_FROMSPACE` says. Enable ONLY from [dev-dependencies].
+gc-test-hooks = []
 # wpfacts contract build (`PERRY_CHECK_CONTRACTS=1` at compile time): check
 # every dynamic operation against the program's `.perry_facts` claims and
 # abort on a contradiction. Never in `default`; release binaries carry none.
@@ -327,7 +335,6 @@ perry-ui-model.workspace = true
 # executable loads no libm.so.
 perry-math = { workspace = true, features = ["c-abi"] }
 libc.workspace = true
-rustc-demangle = "0.1"
 # Owned single-phase unwinder (#7302 follow-up): decodes .eh_frame CFI for
 # the per-PC step cache. Read-only, no_std-capable subset.
 gimli = { version = "0.34", default-features = false, features = ["read"] }
@@ -385,7 +392,11 @@ sha2 = "0.11"
 # stdlib TLS module is necessarily linked. Keep the legacy peer-certificate
 # object builder in the runtime so that callback path has no stdlib symbol
 # dependency (the DER parser is dead-stripped from programs that never use it).
-x509-cert = { version = "0.3", default-features = false }
+# `hazmat` only adds the `Raw` profile, which applies no RFC 5280 limits.
+x509-cert = { version = "0.3", default-features = false, features = ["hazmat"] }
+perry-x509.workspace = true
+# The object's SHA-1 `fingerprint`.
+sha1.workspace = true
 unicode-normalization = { version = "0.1" }
 # #4877: extended grapheme-cluster / word / sentence segmentation backing
 # Intl.Segmenter (the grapheme path is what string-width@7+/wrap-ansi@9+ use,

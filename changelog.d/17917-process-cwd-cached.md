@@ -1,0 +1,1 @@
+`process.cwd()` asks the operating system once and again after `process.chdir()`, as in Node, not at every call. A directory that is renamed or removed later keeps its name. Workers see a `chdir` of the main thread.

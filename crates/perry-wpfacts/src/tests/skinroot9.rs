@@ -7,19 +7,35 @@
 use super::*;
 
 fn whole(src: &str) -> ProgramFacts {
+    // DECISIONS 217: the Node treatment of a computed or copied
+    // `__proto__` key (`--allow-computed-proto-writes`); the default is
+    // `tests::computed_proto_writes`.
+    whole_with(src, true)
+}
+
+fn whole_with(src: &str, allow: bool) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
     crate::compute(
         &[(path, &hir)],
         &FactsConfig {
-            // DECISIONS 217: the Node treatment of a computed or copied
-            // `__proto__` key (`--allow-computed-proto-writes`); the default is
-            // `tests::computed_proto_writes`.
-            computed_proto_writes: true,
+            computed_proto_writes: allow,
             ..FactsConfig::default()
         },
     )
+}
+
+/// A for-in key over a JSON subject is any String: `JSON.parse` makes an
+/// own enumerable `"__proto__"` by CreateDataProperty (25.5.1), which the
+/// loop lists (14.7.5.9). So with the flag a store under that key whose
+/// value is not the same key's read may relink; without it the program
+/// checks the key and nothing does.
+fn unnamed_relinks_only_with_the_flag(src: &str) {
+    let checked = kept(&whole_with(src, false));
+    assert!(!checked.top && checked.funcs == 0, "{checked:?}");
+    let node = kept(&whole_with(src, true));
+    assert!(node.top || node.funcs >= 1, "{node:?}");
 }
 
 fn kept(pf: &ProgramFacts) -> crate::derive::KindFact {
@@ -89,8 +105,7 @@ fn skinroot9_same_key_via_local() {
 #[test]
 fn keep_skinroot9_different_key_stays_wide() {
     let body = "dst[name] = src[k2];";
-    let unnamed = kept(&whole(&prog(body, "")));
-    assert!(!unnamed.top && unnamed.funcs == 0, "{unnamed:?}");
+    unnamed_relinks_only_with_the_flag(&prog(body, ""));
     let pf = whole(&prog(body, ENUM_PROTO));
     let k = kept(&pf);
     assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
@@ -123,8 +138,7 @@ fn keep_skinroot9_enumerable_proto_named_member() {
 fn keep_skinroot11_key_rewritten_between() {
     let src = prog("const v = src[name]; name = k2; dst[name] = v;", "")
         .replace("for (const name in src)", "for (let name in src)");
-    let unnamed = kept(&whole(&src));
-    assert!(!unnamed.top && unnamed.funcs == 0, "{unnamed:?}");
+    unnamed_relinks_only_with_the_flag(&src);
     let pf = whole(&src.replace(
         "const k2: any = process.argv[4];",
         "const k2: any = process.argv[4] ? '__proto__' : 'f';",
@@ -150,8 +164,7 @@ fn keep_skinroot11_object_key_stays_wide() {
 #[test]
 fn keep_skinroot11_value_two_versions() {
     let body = "let v = src[name]; if (k2) v = g; dst[name] = v;";
-    let unnamed = kept(&whole(&prog(body, "")));
-    assert!(!unnamed.top && unnamed.funcs == 0, "{unnamed:?}");
+    unnamed_relinks_only_with_the_flag(&prog(body, ""));
     let pf = whole(&prog(body, ENUM_PROTO));
     let k = kept(&pf);
     assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
@@ -180,13 +193,17 @@ fn keep_skinroot13_array_ordinary_read_keeps_accessor() {
 fn keep_skinroot13_forin_path_gate_open_is_wide() {
     let unnamed = prog("dst[name] = o.s[name];", "const o: any = { s: src };")
         .replace("for (const name in src)", "for (const name in o.s)");
-    for body in [
-        unnamed.clone(),
-        unnamed.replace("dst[name] =", "o.s = o; dst[name] ="),
-    ] {
-        let k = kept(&whole(&body));
-        assert!(!k.top && k.funcs == 0 && k.objs.is_empty(), "{k:?}");
-    }
+    let k = kept(&whole(&unnamed));
+    assert!(!k.top && k.funcs == 0 && k.objs.is_empty(), "{k:?}");
+    // Gate open. A parsed object may own an enumerable `__proto__`
+    // (ECMA-262 25.5.1 CreateDataProperty), the loop then yields that key,
+    // and after `o.s = o` the ordinary read `o["__proto__"]` is the
+    // accessor of B.2.2.1: `Object.prototype` itself becomes dst's
+    // prototype, which the model answers with ⊤ (`Cons::ProtoGiven`).
+    let k = kept(&whole(
+        &unnamed.replace("dst[name] =", "o.s = o; dst[name] ="),
+    ));
+    assert!(k.top || k.funcs == 0 && k.objs.is_empty(), "{k:?}");
     let pre = format!("{ENUM_PROTO} class Shifted {{}} const o: any = {{ s: src }}; Object.setPrototypeOf(o, new Shifted());");
     let body = prog("dst[name] = o.s[name];", &pre)
         .replace("for (const name in src)", "for (const name in o.s)");
@@ -225,7 +242,12 @@ fn a_mixed_for_in_subject_keeps_its_enumerable_proto_key() {
             for (const k in subject) {{ dst[k] = subject[k]; }}");
         let facts = kept(&whole(&prog("", &pre)));
         assert!(!facts.top, "{facts:?}");
-        assert_eq!(facts.funcs, usize::from(enumerable), "{facts:?}");
+        // The loop's other keys are any String to the model: with the flag
+        // one may spell `"__proto__"`, so the non-enumerable case is not
+        // told apart here (the checked default is: no relink).
+        assert!(facts.funcs == 1 || !enumerable, "{facts:?}");
+        let checked = kept(&whole_with(&prog("", &pre), false));
+        assert!(!checked.top && checked.funcs == 0, "{checked:?}");
     }
 }
 
@@ -240,10 +262,16 @@ fn enumerable_named_keys_on_index_and_collection_subjects() {
                 for (const k in subject) {{ dst[k] = subject[k]; }}");
             let facts = kept(&whole(&prog("", &code)));
             assert!(!facts.top, "{birth} {enumerable}: {facts:?}");
-            assert_eq!(
-                facts.funcs,
-                usize::from(enumerable),
+            // As above: with the flag the loop's other keys may spell
+            // `"__proto__"` to the model.
+            assert!(
+                facts.funcs == 1 || !enumerable,
                 "{birth} {enumerable}: {facts:?}"
+            );
+            let checked = kept(&whole_with(&prog("", &code), false));
+            assert!(
+                !checked.top && checked.funcs == 0,
+                "{birth} {enumerable}: {checked:?}"
             );
         }
     }
@@ -264,6 +292,11 @@ fn reading_a_native_function_field_keeps_it_out_of_enumeration() {
         );
         let facts = kept(&whole(&prog("", &pre)));
         assert!(!facts.top, "{facts:?}");
-        assert_eq!(facts.funcs, usize::from(enumerable), "{facts:?}");
+        // The loop's other keys are any String to the model: with the flag
+        // one may spell `"__proto__"`, so the non-enumerable case is not
+        // told apart here (the checked default is: no relink).
+        assert!(facts.funcs == 1 || !enumerable, "{facts:?}");
+        let checked = kept(&whole_with(&prog("", &pre), false));
+        assert!(!checked.top && checked.funcs == 0, "{checked:?}");
     }
 }

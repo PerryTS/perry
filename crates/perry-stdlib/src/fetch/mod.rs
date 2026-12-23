@@ -28,13 +28,16 @@ pub(crate) enum FetchRedirectMode {
 // lint gate (#1649). The child module sees mod.rs's private items via its
 // `use super::*`.
 mod abort_bridge;
+pub(crate) mod blob;
 pub use abort_bridge::*;
 
 // turnloop P6: the outbound transport. Every transport-bearing entry point
 // below hands its request to it; a request it cannot build rejects (see the
 // bridge's module note).
 mod headers;
+pub(crate) mod inspect;
 mod request_handle;
+mod scheme_fetch;
 mod transport_error;
 #[path = "turnloop_bridge.rs"]
 mod turnloop_bridge;
@@ -52,6 +55,7 @@ mod dispatch;
 pub use dispatch::*;
 
 mod body_metadata;
+use body_metadata::form_data_for_each_with;
 pub use body_metadata::*;
 
 // Bridge used by perry-ext-http's Bun.serve adapter. The ext crate owns the
@@ -65,6 +69,7 @@ pub use bun_server_bridge::*;
 // child-module/`use super::*` contract as `headers`.
 mod gc;
 mod native_properties;
+pub(crate) mod prototypes;
 pub(crate) use native_properties::{native_property_bag, set_native_property_bag};
 mod lifecycle;
 
@@ -222,14 +227,15 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 /// rejected with a message naming the body rather than the header.
 ///
 /// So the same program gave three different answers depending on transport, and
-/// none of them was Node's. Deciding it here, before dispatch, is what makes the
+/// none of them was Node's. Deciding it before the request is built is what makes the
 /// answer transport-independent.
-fn forbidden_header_failure(
-    headers: &HashMap<String, String>,
-) -> Option<transport_error::FetchFailure> {
+///
+/// It is the HTTP dispatcher that refuses it, so a `blob:` or `data:` fetch,
+/// which never reaches one, carries the header without complaint.
+fn forbidden_header_failure(headers: &[(String, String)]) -> Option<transport_error::FetchFailure> {
     headers
-        .keys()
-        .find(|name| name.eq_ignore_ascii_case("expect"))
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("expect"))
         .map(|_| transport_error::FetchFailure::forbidden_header("expect"))
 }
 
@@ -276,9 +282,6 @@ pub(crate) fn handle_band_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
-
-#[cfg(test)]
-mod headers_json_test;
 
 #[cfg(test)]
 mod tests;
@@ -359,7 +362,13 @@ struct FetchResponse {
     /// downstream pulls (TanStack Start / React SSR relies on that).
     /// The stream's value bits (traced by the fetch GC scanner).
     body_stream: Option<u64>,
+    /// A `Bun.file(path)` body whose read failed: the path and OS error
+    /// number, raised when the body is sent (`js_bun_http_response_body_error`).
+    file_error: Option<BodyFileError>,
 }
+
+/// The path and OS error number of a `Bun.file` body that could not be read.
+type BodyFileError = (String, i32);
 
 /// Return the one `Headers` registry handle that backs `response.headers`.
 ///
@@ -415,22 +424,23 @@ thread_local! {
     // in `take_pending_fetch_body_stream`, whose callers must not hold
     // unrooted heap pointers across the call. Visited by the fetch GC scanner.
     static PENDING_FETCH_BODY_ITERABLE: Cell<u64> = const { Cell::new(0) };
-    // Codegen coerces BodyInit to a StringHeader before js_response_new, so
-    // preserve whether the original value was a string long enough for the
-    // Response constructor to install Fetch's default Content-Type.
-    static PENDING_FETCH_BODY_CONTENT_TYPE: Cell<Option<&'static str>> =
+    // The Content-Type a BodyInit gives its Request or Response.
+    static PENDING_FETCH_BODY_CONTENT_TYPE: Cell<Option<BodyContentType>> =
         const { Cell::new(None) };
     // A binary BodyInit (Buffer / typed array / ArrayBuffer / Blob /
     // IncomingMessage) copied to its raw bytes. Carried here, like a stream
     // body, instead of as a StringHeader: a body may be longer than the
-    // maximum string length, which only `text()` / `json()` refuse.
-    static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Vec<u8>>> =
+    // maximum string length, which only `text()` / `json()` refuse. `Err` is a
+    // `Bun.file` body whose read failed.
+    static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Result<Vec<u8>, BodyFileError>>> =
         const { std::cell::RefCell::new(None) };
 }
 
+pub(super) type BodyContentType = std::borrow::Cow<'static, str>;
+
 pub(super) const BODY_CONTENT_TYPE_TEXT_PLAIN: &str = "text/plain;charset=UTF-8";
 
-pub(super) fn set_pending_fetch_body_content_type(content_type: Option<&'static str>) {
+pub(super) fn set_pending_fetch_body_content_type(content_type: Option<BodyContentType>) {
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.set(content_type));
 }
 
@@ -441,13 +451,43 @@ pub(super) fn reset_pending_fetch_body_init() {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None));
 }
 
+pub(super) fn set_pending_fetch_body_file_error(error: BodyFileError) {
+    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(Some(Err(error))));
+}
+
+/// Consume a response whose `Bun.file` body could not be read and return the
+/// error reading it raises (node's fs error for `open`, as Bun reports it), or
+/// `None` for any other response, which is left untouched.
+pub(super) fn take_response_file_error(id: usize) -> Option<f64> {
+    let error = take_file_error(id, true)?;
+    Some(file_error_value(error))
+}
+
+pub(super) fn take_file_error(id: usize, consume_body: bool) -> Option<BodyFileError> {
+    let mut guard = FETCH_RESPONSES.lock().unwrap();
+    let resp = guard.get_mut(&id)?;
+    let error = resp.file_error.take()?;
+    resp.body_used |= consume_body;
+    Some(error)
+}
+
+/// Allocates, so no caller holds the registry's lock (the collector takes it).
+pub(super) fn file_error_value((path, errno): BodyFileError) -> f64 {
+    perry_runtime::bun_compat::bun_file_read_error(&path, errno)
+}
+
 pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {
-    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(bytes));
+    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(bytes.map(Ok)));
 }
 
 /// The bytes of a binary body classified by `js_response_body_init_ptr`
-/// (which then returned a null body pointer), if any.
+/// (which then returned a null body pointer), if any: none of them for a file
+/// that could not be read.
 fn take_pending_fetch_body_bytes() -> Option<Vec<u8>> {
+    take_pending_fetch_body().map(Result::unwrap_or_default)
+}
+
+fn take_pending_fetch_body() -> Option<Result<Vec<u8>, BodyFileError>> {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None))
 }
 
@@ -472,7 +512,7 @@ fn visit_pending_fetch_body_iterable<V: gc::FetchRootVisitor>(visitor: &mut V) {
     });
 }
 
-fn take_pending_fetch_body_content_type() -> Option<&'static str> {
+fn take_pending_fetch_body_content_type() -> Option<BodyContentType> {
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.replace(None))
 }
 
@@ -585,9 +625,9 @@ pub unsafe extern "C" fn js_fetch_get(url_ptr: *const StringHeader) -> *mut perr
             method: "GET".to_string(),
             headers: Vec::new(),
             body: None,
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -625,9 +665,9 @@ pub unsafe extern "C" fn js_fetch_get_with_auth(
                 .then(Vec::new)
                 .unwrap_or_else(|| vec![("authorization".to_string(), auth_header)]),
             body: None,
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -668,9 +708,9 @@ pub unsafe extern "C" fn js_fetch_post_with_auth(
             method: "POST".to_string(),
             headers,
             body: Some(body.into_bytes()),
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -720,39 +760,37 @@ pub unsafe extern "C" fn js_fetch_post(
             method: "POST".to_string(),
             headers: vec![("content-type".to_string(), content_type)],
             body: Some(body),
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
     promise
 }
 
-/// Perform a fetch request with full options (method, headers, body)
-/// This is the most flexible fetch function
+/// Perform a fetch request with full options. `url_ptr` is a URL string or a
+/// `Request` handle; the request headers are the list of that `Request`, whose
+/// constructor converted `init.headers`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_with_options(
     url_ptr: *const StringHeader,
     method_ptr: *const StringHeader,
     body_ptr: *const StringHeader,
-    headers_json_ptr: *const StringHeader,
 ) -> *mut perry_runtime::Promise {
-    // Consume the pending `AbortSignal` (stashed by the fetch thunk / codegen)
-    // on the main thread BEFORE allocating the promise, so a GC during the
-    // allocation can't move the still-TLS-stashed signal before we read it.
-    let abort_state = abort_bridge::take_pending_signal_watch();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let abort_watch = abort_bridge::take_pending_signal_watch(&scope);
     let pending_redirect = js_fetch_take_pending_redirect();
 
     let promise = perry_runtime::js_promise_new_cross_thread();
     let promise_ptr = promise as usize;
 
-    // An already-aborted signal rejects the request up front; otherwise keep the
-    // optional watch to race the request against.
-    let abort_watch = match abort_bridge::watch_or_reject(abort_state, promise_ptr) {
-        Some(watch) => watch,
-        None => return promise,
-    };
+    if abort_watch
+        .as_ref()
+        .is_some_and(|signal| abort_bridge::reject_if_aborted(signal, promise_ptr))
+    {
+        return promise;
+    }
 
     // `fetch(Request)` form: callers (axios/gaxios / any WHATWG-fetch) build a
     // `Request` object and call `fetch(request, init)`; its handle id lands in
@@ -760,7 +798,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
     // registry so the request is dispatched (`init` members override).
     let url = string_from_header(url_ptr);
     let method = string_from_header(method_ptr);
-    let headers_json = string_from_header(headers_json_ptr);
     let form_data_body = body_metadata::serialize_form_data(body_ptr as usize);
     let form_data_content_type = form_data_body
         .as_ref()
@@ -781,7 +818,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
         // registry first) so a Buffer/Uint8Array body isn't corrupted by a lossy
         // StringHeader read (#5757).
         body_bytes,
-        headers_json,
         url_ptr as usize,
         pending_redirect,
     ) {
@@ -792,26 +828,10 @@ pub unsafe extern "C" fn js_fetch_with_options(
         }
     };
     if let Some(content_type) = form_data_content_type {
-        inputs
-            .custom_headers
-            .entry("content-type".to_string())
-            .or_insert(content_type);
+        inputs.default_header("content-type", &content_type);
     }
 
-    // Refused before either transport is chosen, so the answer does not depend
-    // on which one would have carried it — which was the bug. See
-    // `forbidden_header_failure`.
-    if let Some(failure) = forbidden_header_failure(&inputs.custom_headers) {
-        queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
-        return promise;
-    }
-
-    // The watch's only job from here on is its key: the engine owns
-    // cancellation, and `js_fetch_notify_signal_aborted` reaches it directly.
-    let abort_key = abort_watch
-        .as_ref()
-        .map(abort_bridge::FetchAbortWatch::signal_ptr);
-    turnloop_bridge::dispatch_inputs(inputs, abort_key, promise_ptr);
+    turnloop_bridge::dispatch_inputs(inputs, abort_watch.as_ref(), promise_ptr);
 
     promise
 }

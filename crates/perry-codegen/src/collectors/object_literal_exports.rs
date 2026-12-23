@@ -75,7 +75,9 @@ fn eligible_method(
 fn class_shape_id_global(hir: &Module, class_name: &str) -> Option<String> {
     let source_prefix = crate::codegen::helpers::sanitize(&hir.name);
     let mut used = HashSet::new();
-    for class in &hir.classes {
+    // The same reservation order as `class_key_tables`, which gives a
+    // declared-keys record no keys global (and so no shape id global).
+    for class in hir.classes.iter().filter(|c| !c.is_declared_keys_record()) {
         let keys_global = crate::codegen::helpers::unique_class_keys_global(
             &source_prefix,
             &class.name,

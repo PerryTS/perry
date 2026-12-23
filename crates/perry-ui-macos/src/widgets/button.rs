@@ -4,8 +4,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSButton, NSFont, NSFontManager, NSView};
 use objc2_foundation::{MainThreadMarker, NSRange, NSString};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::callbacks::action::on_action;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -21,8 +22,8 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
         let button = NSButton::buttonWithTitle_target_action(&ns_string, None, None, mtm);
         let _: () = msg_send![&*button, setAccessibilityLabel: &*ns_string];
 
-        let pressed = HeldCallback::new(on_press);
-        on_action(&button, move |_| pressed.call("button onPress", None));
+        let pressed = Callback::new(on_press);
+        on_action(&button, move |_| pressed.run());
 
         let view: Retained<NSView> = Retained::cast_unchecked(button);
         let handle = super::register_widget(view);

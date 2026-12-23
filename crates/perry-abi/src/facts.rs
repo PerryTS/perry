@@ -155,6 +155,21 @@ pub const fn facts_fold_scalars(
     h
 }
 
+/// The defining module and the seed unit both name this exact linker symbol.
+/// Module-local metadata ordinals alone cannot distinguish different modules.
+pub fn info_shape_key(symbol: &str) -> u32 {
+    symbol.bytes().fold(0x811c9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x01000193)
+    })
+}
+
+/// Nonempty body list in ascending slot order.
+pub fn facts_fold_constfn(h: u64, bodies: impl Iterator<Item = (u32, u64)>) -> u64 {
+    bodies.fold(fold(h, 0x7_4346_4e), |h, (slot, key)| {
+        fold(fold(h, u64::from(slot)), key)
+    })
+}
+
 /// The final avalanche of the exact-facts fold: FNV keeps most of its entropy
 /// in the high bits and hashbrown's probe sequence starts from the low bits.
 #[inline(always)]

@@ -228,6 +228,12 @@ fn lower_string_method_with_proof(
     args: &[Expr],
     proof: Option<StringProof>,
 ) -> Result<String> {
+    // `s.padStart()` / `s.padEnd()`: `maxLength` is `undefined`, ToLength 0
+    // (ECMA-262 22.1.3.17.2 StringPaddingBuiltinsImpl step 2), the string
+    // itself.
+    if matches!(property, "padStart" | "padEnd") && args.is_empty() {
+        return lower_string_method_with_proof(ctx, object, property, &[Expr::Undefined], proof);
+    }
     // A scalar-replaced uppercase local is only admitted when all reads are
     // covered by fused operations. Preserve the source value in its own slot
     // and perform `toUpperCase().indexOf("literal")` without allocating the
@@ -428,7 +434,7 @@ fn lower_string_method_pristine(
 ) -> Result<String> {
     use crate::builtin_proto::{emit_patched_test, BuiltinProto};
     let direct_idx = ctx.new_block("strpristine.direct");
-    let generic_idx = ctx.new_block("strpristine.generic");
+    let generic_idx = ctx.new_cold_block("strpristine.generic");
     let merge_idx = ctx.new_block("strpristine.merge");
     let direct_label = ctx.block_label(direct_idx);
     let generic_label = ctx.block_label(generic_idx);
@@ -554,7 +560,7 @@ pub(crate) fn emit_string_entry_call(
             Ok(call(ctx))
         }
         None => {
-            let generic_idx = ctx.new_block("strentry.generic");
+            let generic_idx = ctx.new_cold_block("strentry.generic");
             let merge_idx = ctx.new_block("strentry.merge");
             let generic_label = ctx.block_label(generic_idx);
             let merge_label = ctx.block_label(merge_idx);
@@ -1481,16 +1487,17 @@ fn lower_string_method_dispatch(
         }
         // `.toString()` on a union-typed receiver (string | number) may
         // arrive here when `is_string_expr` returned true because the
-        // union contains String. Dispatch through js_jsvalue_to_string
-        // which inspects the NaN tag at runtime — correct for both a
-        // real string and a narrowed number/bool/etc.
+        // union contains String, and an element read past the end of a
+        // `string[]` is `undefined`. js_jsvalue_to_string_method inspects the
+        // NaN tag at runtime: correct for a real string and a narrowed
+        // number/bool/etc., and it throws for `undefined` and `null`.
         "toString" => {
             for a in args {
                 let _ = lower_expr(ctx, a)?;
             }
             let recv_box = reread_recv(ctx, group, recv);
             let blk = ctx.block();
-            let handle = blk.call(I64, "js_jsvalue_to_string", &[(DOUBLE, &recv_box)]);
+            let handle = blk.call(I64, "js_jsvalue_to_string_method", &[(DOUBLE, &recv_box)]);
             Ok(nanbox_string_inline(blk, &handle))
         }
         // Issue #510: an unknown method on a string-typed receiver

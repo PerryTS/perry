@@ -66,7 +66,17 @@ impl<'a> Gen<'a> {
             &mut self.set_checked,
             perry_hir::proto_key::checked_set_key(e).is_some(),
         );
+        let conv_read = self.conv_here;
         let n = self.expr_inner(fx, e);
+        // Rule R-ELEM-GUARD (`gen/narrow.rs`): a guarded element read of a
+        // rest array.
+        let n = match conv_read {
+            true => n,
+            false => self.elem_read(fx, e, n),
+        };
+        // Rule R-CELL-GUARD (`gen/narrow.rs`): an interleaving point ends
+        // the live cell narrowings.
+        self.cell_step(e);
         self.set_checked = set_checked;
         self.conv_here = false;
         self.conv_wrap = false;
@@ -98,6 +108,15 @@ impl<'a> Gen<'a> {
         }
         self.zs_mark(n, zs_ok);
         self.note_element_value(fx, e, n);
+        // A converted element read (R-B1-CONV) holds what the conversion
+        // sees, not the value: no claim, for no read that shares its site
+        // either (`a[i][j]` is two element reads at one position).
+        if self.verify_values {
+            if let Some((offset, key)) = e.value_site() {
+                let value = (!conv_read).then_some(n);
+                self.value_sites.push((fx.module, offset, key, value));
+            }
+        }
         if self.diagnostic.is_some() {
             self.diagnostic_expr(fx, e, n);
         }

@@ -135,10 +135,11 @@ pub(crate) fn distrust_views_the_stmt_may_expose(ctx: &mut FnCtx<'_>, stmt: &per
             ctx.receiver_descriptors
                 .buffer_view(*id)
                 .is_some_and(|view| view.pointer_state.is_stable() && view.native_owned.is_none())
-                && crate::collectors::sealed_buffers::stmt_may_expose(
+                && crate::collectors::sealed_buffers::stmt_may_expose_with_keys(
                     stmt,
                     *id,
                     &ctx.wpfacts.native_member_calls,
+                    &ctx.wpfacts.quiet_ta_store_keys,
                 )
         })
         .collect();
@@ -172,10 +173,11 @@ pub(crate) fn late_exposure_limit(ctx: &FnCtx<'_>, stmts: &[perry_hir::Stmt], i:
     (i + 1..stmts.len())
         .find(|j| {
             trusted.iter().any(|id| {
-                crate::collectors::sealed_buffers::stmt_may_expose(
+                crate::collectors::sealed_buffers::stmt_may_expose_with_keys(
                     &stmts[*j],
                     *id,
                     &ctx.wpfacts.native_member_calls,
+                    &ctx.wpfacts.quiet_ta_store_keys,
                 )
             })
         })

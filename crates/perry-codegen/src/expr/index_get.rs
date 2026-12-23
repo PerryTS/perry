@@ -59,7 +59,9 @@ pub(crate) use foreign_counter::{
     affine_counter_occurrences, affine_index_fits_i64, emit_affine_index_i64_with,
     packed_f64_loop_index_parts, packed_f64_loop_offset_read,
 };
-use foreign_counter::{affine_packed_loop_read, emit_affine_index_i64, foreign_packed_loop_read};
+use foreign_counter::{
+    affine_packed_loop_read, foreign_packed_loop_read, lower_affine_packed_read,
+};
 pub(super) mod inline_dyn_typed_array;
 
 pub(super) use guarded_array::packed_f64_loop_fact;
@@ -192,6 +194,12 @@ fn numeric_index_has_loop_array_index_proof(ctx: &FnCtx<'_>, object: &Expr, inde
     let Expr::LocalGet(arr_id) = object else {
         return false;
     };
+    // An affine read under its fact (`lower_affine_packed_read`) is an
+    // integer index too: materialised in i64, then window-proven or
+    // bounds-tested against the fact's side exit.
+    if affine_packed_loop_read(ctx, *arr_id, index).is_some() {
+        return true;
+    }
     let Some((idx_id, offset)) = packed_f64_loop_index_parts(index) else {
         return false;
     };
@@ -591,41 +599,10 @@ pub(crate) fn lower_numeric_index_get_for_number_context(
         // guard already proved this receiver's packed layout, so the element
         // load is the clone's raw slot load behind one inline bounds check.
 
-        // #9253: `a[i * size + k]` against a receiver-only affine fact. The
-        // entry guard proved the receiver once in the preheader; the index is
-        // materialised in i64 and range-clamped, then the shared bounds-checked
-        // element load does one `icmp ult idx, len` and takes the fact's side
-        // exit. That leaves per iteration only the compare and the raw load,
-        // instead of re-deriving tag/handle/header/flags/16M-sanity per access.
-        if let Some(fact) = affine_packed_loop_read(ctx, *arr_id, index.as_ref()) {
-            let arr_box = lower_expr(ctx, object)?;
-            if let Some(idx64) = emit_affine_index_i64(ctx, index.as_ref(), fact.index_local_id) {
-                // Window proven at the loop's endpoints by the entry guard: a
-                // linear tree's value stays between its endpoint evaluations,
-                // both checked `< length <= 16M < 2^31`, so the clamp and the
-                // per-read bounds check are both implied — the read is a bare
-                // trunc + raw load, which is what lets LLVM strength-reduce
-                // and vectorize the loop.
-                if fact.window_validated {
-                    let idx_i32 = ctx.block().trunc(I64, &idx64, I32);
-                    return Ok(Some(lower_packed_f64_loop_index_get(
-                        ctx, *arr_id, &arr_box, &idx_i32, &fact, false,
-                    )));
-                }
-                // Unsigned: a negative index reads as a huge unsigned value and
-                // takes the side exit, so no static non-negativity proof is
-                // needed. The i32 ceiling keeps the truncation below exact.
-                let fits = ctx.block().icmp_ult(I64, &idx64, "2147483647");
-                let cont_idx = ctx.new_block("packed_f64_affine.index_fits");
-                let cont_label = ctx.block_label(cont_idx);
-                ctx.block()
-                    .cond_br(&fits, &cont_label, &fact.store_side_exit_label);
-                ctx.current_block = cont_idx;
-                let idx_i32 = ctx.block().trunc(I64, &idx64, I32);
-                return Ok(Some(lower_packed_f64_loop_index_get(
-                    ctx, *arr_id, &arr_box, &idx_i32, &fact, true,
-                )));
-            }
+        // #9253: `a[i * size + k]` against a receiver-only affine fact
+        // (`lower_affine_packed_read`).
+        if let Some(v) = lower_affine_packed_read(ctx, object, *arr_id, index)? {
+            return Ok(Some(v));
         }
         if let Some((fact, idx_id)) = foreign_packed_loop_read(ctx, *arr_id, index.as_ref()) {
             if let Some(i32_slot) = ctx.i32_counter_slots.get(&idx_id).cloned() {
@@ -769,7 +746,11 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
     // The facts' Arr rep proves every value of the receiver an Array of
     // that rep: `lower`'s array route reads it through the rep tier
     // (`proven_array`), not through the unknown-receiver probe.
-    if proven_array::receiver_is_proven_array(ctx, object) {
+    let offset = match expr {
+        Expr::IndexGet { element_offset, .. } => *element_offset,
+        _ => 0,
+    };
+    if proven_array::proven_array_at(ctx, object, offset) {
         return Ok(None);
     }
     // Bail if this local is tracked by any specialized lowering that `lower`
@@ -818,7 +799,7 @@ fn lower_bounded_array_index_get(
     };
 
     let fast_idx = ctx.new_block("bidx.receiver_region.fast");
-    let fallback_idx = ctx.new_block("bidx.receiver_region.fallback");
+    let fallback_idx = ctx.new_cold_block("bidx.receiver_region.fallback");
     let merge_idx = ctx.new_block("bidx.receiver_region.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -1180,7 +1161,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 if let Some(value) = crate::try_lower!(
                     ctx,
-                    super::ta_element_read::try_lower(ctx, object, index, false)
+                    super::ta_element_read::try_lower(
+                        ctx,
+                        object,
+                        index,
+                        super::ta_element_read::element_offset_of(expr),
+                        false,
+                    )
                 )? {
                     return Ok(value);
                 }
@@ -1241,16 +1228,33 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // tracked fresh views with proven/guarded element bounds. All
                 // aliases, reassigned locals, and unknown bounds stay on the
                 // runtime helper, with artifact evidence for the fallback.
+                //
+                // `js_typed_array_get` takes a cell address, so only a view
+                // binding no assignment can replace hands it one. The declared
+                // kind of any other binding is a hint: its value may be a
+                // string, a number or `null`, whose masked bits are no address.
+                // That receiver keeps its tag in the guarded inline read an
+                // `any` receiver takes, and its misses the complete `[[Get]]`.
+                let proven = matches!(
+                    object.as_ref(),
+                    Expr::LocalGet(id)
+                        if ctx.receiver_descriptors.contains_buffer_view(id)
+                            && !ctx.reassigned_locals.contains(id)
+                );
                 return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
-                    let blk = ctx.block();
-                    let arr_bits = blk.bitcast_double_to_i64(&vals[0]);
-                    let arr_i64 = blk.and(I64, &arr_bits, POINTER_MASK_I64);
-                    let idx_i32 = blk.fptosi(DOUBLE, &vals[1], I32);
-                    let result = blk.call(
-                        DOUBLE,
-                        "js_typed_array_get",
-                        &[(I64, &arr_i64), (I32, &idx_i32)],
-                    );
+                    let result = if proven {
+                        let blk = ctx.block();
+                        let arr_bits = blk.bitcast_double_to_i64(&vals[0]);
+                        let arr_i64 = blk.and(I64, &arr_bits, POINTER_MASK_I64);
+                        let idx_i32 = blk.fptosi(DOUBLE, &vals[1], I32);
+                        blk.call(
+                            DOUBLE,
+                            "js_typed_array_get",
+                            &[(I64, &arr_i64), (I32, &idx_i32)],
+                        )
+                    } else {
+                        lower_inline_dyn_typed_array_get(ctx, &vals[0], &vals[1], false)
+                    };
                     let slow = LoweredValue::js_value(result.clone());
                     ctx.record_lowered_value_with_access_mode(
                         "TypedArrayGet",
@@ -1271,7 +1275,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             if let Some(value) = crate::try_lower!(
                 ctx,
-                super::ta_element_read::try_lower(ctx, object, index, false)
+                super::ta_element_read::try_lower(
+                    ctx,
+                    object,
+                    index,
+                    super::ta_element_read::element_offset_of(expr),
+                    false,
+                )
             )? {
                 return Ok(value);
             }
@@ -1289,6 +1299,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             object,
                             &vals[0],
                             &super::u8_buffer_read::U8_BRANDS,
+                            super::byte_cell::Owners::MaybeShared,
                         );
                         // Keep the boxed receiver: numeric bits must never
                         // become an unchecked raw pointer. This existing
@@ -1307,6 +1318,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // unproven-bounds slow path through the JS-value getter (robust
                 // for both a real Uint8Array and a Buffer-backed receiver) —
                 // in-range reads still return the byte as a number.
+                let proven = super::ta_element_read::byte_receiver_is_proven(ctx, object);
                 return rooting::with_operands_rooted_across(
                     ctx,
                     &[object],
@@ -1314,6 +1326,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     |ctx| lower_expr_as_i32(ctx, index),
                     |ctx, vals, idx_i32| {
                         let blk = ctx.block();
+                        if !proven {
+                            // A declared receiver may be `null` or another
+                            // object: the boxed [[Get]] keeps its tag.
+                            let key = blk.sitofp(I32, &idx_i32, DOUBLE);
+                            return Ok(blk.call(
+                                DOUBLE,
+                                "js_dyn_index_get",
+                                &[(DOUBLE, &vals[0]), (DOUBLE, &key)],
+                            ));
+                        }
                         let handle = unbox_to_i64(blk, &vals[0]);
                         Ok(blk.call(
                             DOUBLE,
@@ -1537,7 +1559,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let declared_array_claim = scoped_array_claim
                 || readonly_array_claim
                 || crate::type_analysis::declared_array_property_claim(ctx, object)
-                || proven_array::receiver_is_proven_array(ctx, object);
+                || proven_array::proven_array_at(ctx, object, *element_offset);
             let claimed_array =
                 recv_unknown && !index_is_static_string_or_symbol && declared_array_claim;
             let recv_unknown = recv_unknown && !claimed_array;
@@ -1729,6 +1751,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                 ctx, *arr_id, &arr_box, &idx_i32, &fact, true,
                             ));
                         }
+                    }
+                    if let Some(v) = lower_affine_packed_read(ctx, object, *arr_id, index)? {
+                        return Ok(v);
                     }
                     if let Some(fact) = super::masked_window::masked_window_fact_for_index(
                         ctx,

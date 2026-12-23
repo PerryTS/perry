@@ -133,6 +133,11 @@ impl Model {
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }
+        // An escape `escape_at` decides changes nothing records no root and
+        // no edge: the ledger's graph holds only escapes that took effect.
+        if self.escape_is_noop(t, reason) {
+            return self.escape_at(t, reason);
+        }
         let again = self.is_escaped(t);
         let Some(l) = self.ledger.as_mut() else {
             return self.escape_at(t, reason);
@@ -160,8 +165,44 @@ impl Model {
             && self.foreign_only_reasons.contains(&reason)
     }
 
-    fn escape_at(&mut self, t: Tok, reason: u32) {
+    /// `escape_at` returns at once for `t` and `reason`: a resolve or reject
+    /// function handed as an argument of a foreign call, or a native-born
+    /// value handed to foreign code.
+    fn escape_is_noop(&self, t: Tok, reason: u32) -> bool {
+        let arg = self.foreign_arg_reason == Some(reason);
+        if arg && self.is_settle_fn(t) {
+            return true;
+        }
+        self.is_native_value(t)
+            && (arg
+                || self.foreign_reason == Some(reason)
+                || self.foreign_call_reasons.contains(&reason))
+    }
+
+    fn escape_at(&mut self, t: Tok, mut reason: u32) {
         if self.hands_no_one(reason) {
+            return;
+        }
+        // A resolve or reject function that is an argument of a foreign
+        // call is called by native code through the call's
+        // `foreign_callback`, nothing else. Any other value of the
+        // argument, and what it reaches, escapes as a value handed to
+        // foreign code. A resolve or reject function handed any other way
+        // (a call of ⊤, a store on a native-born value, a field of a handed
+        // value) has no such call: unknown code may call it.
+        if self.foreign_arg_reason == Some(reason) {
+            if self.is_settle_fn(t) {
+                return;
+            }
+            reason = self.foreign_hand_reason();
+        }
+        // R-EXT-CALLEE: a native-born value is no program object, so its
+        // escape hands over nothing; reaching unknown program code (any
+        // reason but a hand to foreign code), ⊤ may be it from then on.
+        if self.is_native_value(t) {
+            if self.foreign_reason != Some(reason) && !self.foreign_call_reasons.contains(&reason) {
+                self.native_value_escapes();
+            }
             return;
         }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
@@ -195,6 +236,7 @@ impl Model {
         }
         if self.stop_top.is_some() {
             let src = self.cur_src;
+            self.seed_escape_enter(t, reason, src);
             self.stop_top.as_mut().unwrap().esc.push((t, reason, src));
         }
         if self.diagnostic.is_none() {
@@ -206,6 +248,7 @@ impl Model {
         }
         if let Some(s) = self.stop_top.as_mut() {
             s.esc.pop();
+            self.seed_escape_leave();
         }
     }
 
@@ -266,8 +309,8 @@ impl Model {
         // unit's code may call it; an unseen module is outside the closed
         // world. (R-GLOBAL, owner 2026-11-18: only program stores write a
         // global; interpreted code that runs writes any program global.)
-        if matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Function))
-            && (self.unit_mode || self.unseen_module_runs)
+        if (self.unit_mode || self.unseen_module_runs)
+            && crate::builtins::dynamic_function_ctor(self, t)
         {
             crate::builtins::interpreted_code_runs(self);
         }
@@ -489,6 +532,16 @@ impl Model {
                     self.escape(a, reason);
                 }
             }
+            // Unknown code given a node module namespace may write the
+            // string arrays it references (`tls.rootCertificates`).
+            if let TokKind::Builtin(BuiltinNs::Module(_)) = self.toks[t as usize] {
+                for i in 0..self.ns_string_arrays.len() {
+                    let (display, _, a) = self.ns_string_arrays[i];
+                    if self.holds_string_array(t, display) {
+                        self.escape(a, reason);
+                    }
+                }
+            }
             return;
         }
         if self.rel_phase != b'S' {
@@ -571,6 +624,9 @@ impl Model {
         if fresh && self.is_intrinsic(t) {
             self.handed_intrinsics += 1;
         }
+        if fresh && self.stop_top.is_some() && !self.is_intrinsic(t) {
+            self.seed_tok(t, false);
+        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
@@ -588,6 +644,11 @@ impl Model {
             self.enum_escaped(t);
         }
         if self.escape_writes(t, reason) {
+            if self.stop_top.is_some() && self.is_intrinsic(t) {
+                // An intrinsic is writable only beside foreign code or past
+                // the solver's limit (`escape_writes`).
+                self.seed_tok(t, !self.foreign_code());
+            }
             self.mark_writer(t, reason);
         }
     }
@@ -632,9 +693,16 @@ impl Model {
     /// `__lookupGetter__` on `t` or its chain): they escape, so unknown code
     /// may call them with any receiver and catch what they throw
     /// (`escape_fn_params`: their throw region feeds ESCRAISE).
+    ///
+    /// Both walks are accesses by unknown code: a group they hit runs its
+    /// accessor functions in their unknown-code instances only (the walk
+    /// below escapes them), never in the instance of `t`'s layout
+    /// (`esc_walk_nodes`, `group_hit`).
     fn escaped_accessor_runs(&mut self, t: Tok, w: NodeId, reason: u32) {
-        self.accessor_walk(t, t, Key::any(), ChainAct::Store(w, self.thrown));
         let r = self.node_l("escaped-load");
+        self.esc_walk_nodes.insert(w);
+        self.esc_walk_nodes.insert(r);
+        self.accessor_walk(t, t, Key::any(), ChainAct::Store(w, self.thrown));
         self.sink_node(r, reason);
         self.accessor_walk(t, t, Key::any(), ChainAct::Load(r, self.thrown));
         let fns = if crate::hold_ledger::blast() {
@@ -1117,6 +1185,7 @@ impl Model {
         }
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1127,7 +1196,6 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
-            top_recv: false,
         });
         self.contract_new.insert(call);
         self.why_mint(call, None, u32::MAX);
@@ -1183,6 +1251,7 @@ impl Model {
         self.add_prim(args_n, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1193,7 +1262,6 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
-            top_recv: false,
         });
         self.why_mint(call, Some(t), reason);
         self.construct(call, t);
@@ -1572,6 +1640,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1582,7 +1651,6 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
-                    top_recv: false,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.construct(call, t);
@@ -1630,6 +1698,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1640,14 +1709,13 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
-                    top_recv: false,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.call_tok(call, t, None);
                 self.sink_node(ret, reason);
             }
             TokKind::Bound(b) => {
-                let (target, bthis, bargs) = self.bound[b as usize].clone();
+                let (target, bthis, bargs, _) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();
                 for n in [target, bthis].into_iter().chain(bargs).chain(spread) {
                     self.sink_node(n, reason);
@@ -1691,6 +1759,59 @@ impl Model {
     /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
     /// a for-in or `Object.keys` walk of `t` yields (B-del below).
     pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
+        self.mark_hard_effects(t, kind, reason, seed, walk_key, None)
+    }
+
+    /// DeletePropertyOrThrow and delete remove only the named own key
+    /// (10.1.10). Keep every layout and enumeration effect of E7.
+    pub(super) fn mark_named_delete(&mut self, t: Tok, key: Atom, reason: u32) {
+        self.mark_hard_effects(t, Hard::E7Delete, reason, true, true, Some(Key::Named(key)));
+        // Solver consistency check. A read of the deleted member must
+        // account for its possible absence, including a covering write
+        // already recorded for the receiver.
+        if self.verify_named_delete
+            && !crate::builtins::write_covered(
+                self,
+                t,
+                Some(key),
+                false,
+                crate::builtins::WriteValue::Absent,
+            )
+        {
+            eprintln!(
+                r#"{{"marker":"PERRY_FALSE_PROOF","predicate":"named delete covers absence","phase":"solve","receiver":{t},"atom":{key}}}"#
+            );
+            std::process::exit(86);
+        }
+    }
+
+    fn mark_hard_effects(
+        &mut self,
+        t: Tok,
+        kind: Hard,
+        reason: u32,
+        seed: bool,
+        walk_key: bool,
+        deleted: Option<Key>,
+    ) {
+        // R-EXPORTS-KEY: after a freeze, seal or preventExtensions a later
+        // store may create no key (`exports_sure`).
+        if matches!(
+            kind,
+            Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
+        ) {
+            let fresh = if t == TOP {
+                !std::mem::replace(&mut self.top_frozen, true)
+            } else {
+                match self.tmpl_of(t) {
+                    Some(tm) if self.exports_tmpls.contains(&tm) => self.exports_blocked.insert(tm),
+                    _ => false,
+                }
+            };
+            if fresh {
+                self.recheck_exports();
+            }
+        }
         // E7DEL2: a definition or `with` may add or redefine any key of
         // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
         if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
@@ -1798,13 +1919,15 @@ impl Model {
             // (`Cons::DeleteKey`). A lookup the write may reach finds the
             // key missing there: `undefined` beside what the chain holds.
             if kind == Hard::E7Delete {
-                crate::builtins::note_native_data_write(
-                    self,
-                    t,
-                    None,
-                    &what,
-                    crate::builtins::WriteValue::Absent,
-                );
+                if !(self.named_delete_sabotage && deleted.is_some()) {
+                    crate::builtins::note_native_data_write(
+                        self,
+                        t,
+                        deleted,
+                        &what,
+                        crate::builtins::WriteValue::Absent,
+                    );
+                }
             } else if kind != Hard::E6SetPrototypeOf || self.shared_replay {
                 crate::builtins::note_native_write(self, t, None, &what);
             }
@@ -1855,6 +1978,7 @@ impl Model {
             if self.objproto_frozen.is_none() {
                 self.objproto_frozen = Some((kind, reason));
                 self.objproto_frozen_sets_fail();
+                self.recheck_exports();
             }
             return;
         }
@@ -1881,12 +2005,26 @@ impl Model {
         // key an own-key test saw before the delete), or the chain's member
         // (`keys_unsure` above). So its any-key field gets `undefined` alone,
         // not every primitive: the object stays unseeded until a mark that
-        // may store a value (`hard_unseeded`).
-        if kind == Hard::E7Delete {
+        // may store a value (`hard_unseeded`). A builtin constructor needs no
+        // seed: the delete is a native write of the key (above) that a read
+        // of a described static asks (`ns_load`), and a key it does not own
+        // reads `undefined` or the chain's member already. So a primitive in
+        // its fields is a program store's (`ns_chain_unstored`). Nor does it
+        // for a freeze, seal or preventExtensions, which write no value
+        // (SetIntegrityLevel 7.3.15, 10.1.4.1).
+        let ctor = matches!(self.toks[t as usize], TokKind::Builtin(_))
+            && crate::builtins::builtin_function(self, t);
+        if kind == Hard::E7Delete && !ctor {
             let any = self.any_key_node(t);
             self.add_prim(any, prim::UNDEF);
         }
-        let seed = seed && kind != Hard::E7Delete;
+        let no_value = kind == Hard::E7Delete
+            || ctor
+                && matches!(
+                    kind,
+                    Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
+                );
+        let seed = seed && !no_value;
         // Rule B1E: an exposed buffer (B1: a `.buffer` read, a view over a
         // buffer another holder has) lets others write the view's BYTES
         // only, read back through an integer index as Numbers (BigInts,

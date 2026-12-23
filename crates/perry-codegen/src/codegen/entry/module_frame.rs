@@ -3,14 +3,30 @@
 use super::*;
 
 pub(super) fn record(llmod: &mut LlModule, hir: &HirModule, body: &str, source: Option<&str>) {
-    // CommonJS source runs inside its already named factory. Its initializer
-    // only calls that factory and must not add a second source frame.
+    // CommonJS source runs inside its already named factory (labelled
+    // `commonjs_frame_label` at lowering). Its initializer only calls that
+    // factory and must not add a second source frame. Without a factory (the
+    // flat emission: R-CJS-FLAT, #4933) the initializer runs the source and
+    // is the CommonJS top-level frame.
+    use perry_hir::source_remap::{baked_path, commonjs_frame_label, COMMONJS_FRAME};
+    let path = || baked_path(source.unwrap_or(&hir.name));
     let name = if crate::collectors::is_cjs_wrapped_module(hir) {
-        None
+        if hir
+            .closure_display_names
+            .values()
+            .any(|n| n.starts_with(COMMONJS_FRAME))
+        {
+            None
+        } else {
+            let (global, byte_len) = llmod.add_string_constant(&commonjs_frame_label(&path()));
+            Some(crate::fn_info::RetainedName {
+                global,
+                byte_len,
+                image: false,
+            })
+        }
     } else {
-        let url = file_url(&perry_hir::source_remap::baked_path(
-            source.unwrap_or(&hir.name),
-        ));
+        let url = file_url(&path());
         let (global, byte_len) = llmod.add_string_constant(&url);
         Some(crate::fn_info::RetainedName {
             global,

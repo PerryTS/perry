@@ -83,7 +83,16 @@ impl InstanceofRhs {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
+pub extern "C" fn js_instanceof_dynamic(value: f64, type_ref: f64) -> f64 {
+    instanceof_dynamic::<true>(value, type_ref)
+}
+
+/// `value instanceof type_ref`. Without `ASK_HOOK` it is OrdinaryHasInstance:
+/// `type_ref`'s own `@@hasInstance` is not consulted. That hook may be the
+/// caller (`Function.prototype[Symbol.hasInstance].call(this, value)`), and
+/// asking it again would never end.
+#[inline(always)]
+pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref: f64) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     // A typed array against the realm's typed-array constructor, answered from
     // structure before any other classification (none of which concerns them).
@@ -136,17 +145,18 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     // its intrinsic one: a linked function's `@@hasInstance` is GetMethod's
     // full [[Get]] over its chain (the intrinsic thunk, reached, answers the
     // same ordinary walk).
-    let linked = rhs.closure.is_some_and(|(closure, _)| unsafe {
-        linked_chain_may_hook(
-            closure,
-            crate::symbol::well_known_symbol("hasInstance") as usize,
-        )
-    });
+    let linked = ASK_HOOK
+        && rhs.closure.is_some_and(|(closure, _)| unsafe {
+            linked_chain_may_hook(
+                closure,
+                crate::symbol::well_known_symbol("hasInstance") as usize,
+            )
+        });
     let symbols_absent = !linked
         && rhs.closure.is_some_and(|(closure, _)| unsafe {
             crate::closure::props::proves_no_symbols(closure as usize)
         });
-    if !symbols_absent {
+    if ASK_HOOK && !symbols_absent {
         let hi_sym = crate::symbol::well_known_symbol("hasInstance");
         if !hi_sym.is_null() {
             let hi_f64 = f64::from_bits(crate::value::JSValue::pointer(hi_sym as *const u8).bits());
@@ -214,18 +224,9 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
         if let Some((module, method)) = unsafe { bound_native_callable_module_and_method(type_ref) }
         {
             if module == "crypto" && method == "KeyObject" {
-                let lhs = crate::JSValue::from_bits(value.to_bits());
-                let matched = if lhs.is_string() {
-                    // is_string admits only heap STRING_TAG, never inline text.
-                    // The existing registry owns this brand; do not dereference
-                    // a string as a BufferHeader or relax object_ref_addr.
-                    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-                    crate::buffer::asymmetric_key_meta(addr).is_some()
-                } else {
+                let matched = crate::string::asymmetric_key_meta(value).is_some() || {
                     let addr = value_addr(value);
-                    addr != 0
-                        && (crate::buffer::is_secret_key(addr)
-                            || crate::buffer::asymmetric_key_meta(addr).is_some())
+                    addr != 0 && crate::buffer::is_secret_key(addr)
                 };
                 return f64::from_bits(if matched {
                     crate::value::TAG_TRUE
@@ -269,6 +270,8 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     if matches!(rhs.kind, RhsKind::Bound) {
         let (closure, _) = rhs.closure.unwrap();
         let target = crate::closure::js_closure_get_capture_f64(closure, 0);
+        // OrdinaryHasInstance step 2 is InstanceofOperator on the target: its
+        // hook is asked in either form.
         return js_instanceof_dynamic(value, target);
     }
     // Class identity comes from the constructor function object. Numeric
@@ -286,6 +289,15 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
             } else {
                 TAG_FALSE
             });
+        }
+        if !ASK_HOOK {
+            return super::static_dispatch::class_ordinary_has_instance(
+                value,
+                class_id,
+                type_ref,
+                primitive,
+                lhs_non_proxy,
+            );
         }
         // A class function object had its `@@hasInstance` resolved above on
         // its actual chain (`linked_chain_may_hook`, then the complete read).
@@ -422,27 +434,13 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     if primitive && !matches!(rhs.kind, RhsKind::NonCallable) {
         return f64::from_bits(TAG_FALSE);
     }
-    // Native http(s).Agent handles have no heap prototype chain. After any own
-    // override above has had first refusal, retain their native brand check.
-    if let Some((module, method)) = unsafe { bound_native_callable_module_and_method(type_ref) } {
-        if matches!(module.as_str(), "http" | "https") && method == "Agent" {
-            let matched = small_native_handle_id(value)
-                .zip(crate::object::http_agent_handle_probe())
-                .is_some_and(|(handle, probe)| unsafe { probe(handle) });
-            if matched || ordinary_has_instance_prototype_walk(value, type_ref) {
-                return f64::from_bits(crate::value::TAG_TRUE);
-            }
-            return f64::from_bits(TAG_FALSE);
-        }
-    }
-    // Live http(s) servers are registry handles too: same brand check.
+    // Legacy HTTP handles still use the registry brand check.
     if let Some((module, "Server")) = unsafe { bound_native_callable_module_and_method(type_ref) }
         .as_ref()
         .map(|(module, method)| (module.as_str(), method.as_str()))
     {
         let want = match module {
             "http" => Some(super::class_handles::HTTP_SERVER_KIND),
-            "https" => Some(super::class_handles::HTTPS_SERVER_KIND),
             _ => None,
         };
         if want.is_some()
@@ -870,7 +868,10 @@ unsafe fn linked_chain_may_hook(
     hi_sym: usize,
 ) -> bool {
     let Some(mut bits) = crate::closure::closure_static_prototype(closure as usize) else {
-        return false;
+        // A lazy family's constructor gets its link at the family's birth, so
+        // an unborn `Uint8Array` does not name `%TypedArray%` yet. The full
+        // read births it.
+        return crate::object::global_this::is_unborn_lazy_constructor(closure as usize);
     };
     // `%Function.prototype%` itself, by identity (no by-name realm lookup).
     let fp = crate::value::js_nanbox_pointer(crate::array::intrinsic_prototype_addr(

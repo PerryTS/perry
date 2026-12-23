@@ -180,6 +180,7 @@ const S3A: &[MutableRootScannerEntry] = &[
     entry!(crate::buffer::pool::scan_pool_roots_mut),
     entry!(crate::string::trim_cache::scan_trim_cache_roots_mut),
     entry!(crate::builtins::scan_console_log_singleton_roots_mut),
+    entry!(crate::builtins::scan_inspect_runs_mut),
 ];
 const S4A: &[MutableRootScannerEntry] = &[
     entry!(crate::weakref::scan_pending_finalization_jobs_roots_mut),
@@ -272,6 +273,7 @@ const S7A: &[MutableRootScannerEntry] = &[];
 const S7B: &[MutableRootScannerEntry] = &[
     entry!(crate::geisterhand_registry::scan_geisterhand_roots_mut),
     entry!(crate::ui_text_registry::scan_ui_text_registry_roots_mut),
+    entry!(crate::tools::scan_tool_roots_mut),
     // perry/tui hook + state slot pools — they store raw NaN-boxed
     // value bits but the GC has no other way to know which slots hold
     // heap pointers (arrays/objects/strings stashed via setState /

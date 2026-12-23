@@ -18,12 +18,15 @@ pub use native_function_source::{
 };
 mod constants;
 mod decl;
+mod export_names;
+pub use export_names::{default_import_binds_namespace, module_exports_name};
 mod expr;
 mod module;
 mod object_literal;
 mod ops;
 mod source_text;
 mod stmt;
+mod tool;
 mod widget;
 
 // ---- constants.rs ----
@@ -59,6 +62,12 @@ pub use module::{
 };
 pub use source_text::SourceText;
 
+// ---- tool.rs ----
+pub use tool::{
+    tool_json_type, tool_result_nullable, tools_manifest, tools_markdown, tools_mcp_schema,
+    ToolDecl, ToolParam, APPLE_SEARCH_SCHEMA, TOOL_GENERATED_KEYS,
+};
+
 // ---- widget.rs ----
 pub use widget::{
     GaugeStyle, WidgetConditionOp, WidgetConfigParam, WidgetConfigParamType, WidgetDecl,
@@ -72,7 +81,8 @@ pub use decl::{
     is_cjs_record_export, ArgumentsObjectMeta, Class, ClassComputedMember, ClassComputedMemberKind,
     ClassField, ClassFieldOrigin, Decorator, Enum, EnumMember, EnumValue, Export, Function, Global,
     Import, ImportSpecifier, Interface, InterfaceMethod, InterfaceProperty, Param, TypeAlias,
-    CJS_RECORD_EXPORT, DECLARED_KEYS_CLASS_PREFIX, DECLARED_KEYS_OBJECT_CLASS_PREFIX,
+    TypeAugmentation, TypeExport, WebStreamBase, ARRAY_PATTERN_PARAM_PREFIX, CJS_RECORD_EXPORT,
+    DECLARED_KEYS_CLASS_PREFIX, DECLARED_KEYS_OBJECT_CLASS_PREFIX, OBJECT_PATTERN_PARAM_PREFIX,
 };
 
 // ---- stmt.rs ----
@@ -81,7 +91,7 @@ pub use stmt::{CatchClause, Stmt, SwitchCase};
 // ---- expr.rs ----
 pub use expr::{
     ArrayBirthLayout, ArrayLikeSource, BirthLayout, BoxedPrimitiveKind, ClassFreshStaticInit, Expr,
-    ObjectPart, PathWin32Method, ProcessStdinLifecycleMethod, WithSetFallback,
+    ObjectPart, PathWin32Method, ProcessStdinLifecycleMethod, ValueKinds, WithSetFallback,
 };
 
 // ---- ops.rs ----

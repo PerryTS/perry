@@ -112,6 +112,7 @@ pub(super) fn assign<'a>(
     static_shape_started: Instant,
     dynamic_layouts: bool,
     layout_bands: &super::super::layout_bands::Mode,
+    target: Option<&str>,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
     let desc_rows = std::sync::Mutex::new(Vec::new());
@@ -198,6 +199,61 @@ pub(super) fn assign<'a>(
             .iter()
             .map(|(shape, id)| perry_codegen::layout_ordinals::identity_input(shape, *id)),
     );
+    // Decision 16: each class's id as its DEFINING module assigns it. Every
+    // module gets the slice it can name (its classes and stubs, plus the
+    // producer classes of its short-spread candidates); the slice is in its
+    // object-cache key.
+    let program_class_shape_ids = perry_codegen::ProgramClassShapeIds::from_births(
+        module_births.iter().flat_map(|(_, b)| b),
+        &static_shape_ids,
+    );
+    // R-CLASS-ROW: a class with one defining module (its map entry) whose
+    // instances are born on its own prototype identity.
+    let class_rows: Vec<u32> = {
+        let specialized: std::collections::HashSet<u32> = ctx
+            .native_modules
+            .values()
+            .flat_map(|hir| &hir.classes)
+            .filter(|class| class.specialized_from.is_some())
+            .map(|class| class.id)
+            .collect();
+        program_class_shape_ids
+            .0
+            .keys()
+            .copied()
+            .filter(|cid| *cid < 1 << 16 && !specialized.contains(cid))
+            .collect()
+    };
+    // R-CLASS-DECL-IMAGE: every compiled class below 2^16 has a declaration
+    // constant its module defines; the program table names them all, and an
+    // id two modules define is an error naming both (two definitions of the
+    // hidden `__perry_class_decl_{cid}` would not link). A catalog-only image
+    // keeps the registration call (it has no program table of its own).
+    let (class_decls, surfaced_classes) = if dynamic_layouts {
+        (Vec::new(), Vec::new())
+    } else {
+        let mut definer: std::collections::BTreeMap<u32, (&std::path::Path, bool)> =
+            std::collections::BTreeMap::new();
+        for (path, hir) in &ctx.native_modules {
+            for class in hir.classes.iter().filter(|c| c.id != 0 && c.id < 1 << 16) {
+                let surfaced = perry_codegen::layout_ordinals::declaration_surfaced(class);
+                if let Some((other, _)) = definer.insert(class.id, (path.as_path(), surfaced)) {
+                    return Err(anyhow!(
+                        "Perry class descriptor registration error: class id {} is defined by both {} and {}",
+                        class.id,
+                        other.display(),
+                        path.display()
+                    ));
+                }
+            }
+        }
+        let surfaced = definer
+            .iter()
+            .filter(|(_, (_, s))| *s)
+            .map(|(id, _)| *id)
+            .collect();
+        (definer.into_keys().collect(), surfaced)
+    };
     let program_layout_ordinals = std::sync::Arc::new({
         use super::super::layout_bands::Mode;
         let native = perry_codegen::layout_ordinals::native_inputs();
@@ -218,6 +274,15 @@ pub(super) fn assign<'a>(
         }
         .map_err(|error| anyhow!("layout rows: {error}"))?;
         plan.dynamic_layouts = dynamic_layouts;
+        plan.class_rows = class_rows;
+        plan.class_decls = class_decls;
+        plan.surfaced_classes = surfaced_classes;
+        let triple = target.and_then(perry_codegen::resolve_target_triple);
+        if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {
+            eprintln!("perry: layout {}", plan.row_report());
+        }
+        plan.check_static_rows(triple.as_deref())
+            .map_err(|error| anyhow!(error))?;
         if let Mode::Reserve { receipt, .. } = layout_bands {
             super::super::layout_bands::write(receipt, &plan.bands())?;
         }
@@ -240,14 +305,6 @@ pub(super) fn assign<'a>(
             }
         }
     }
-    // Decision 16: each class's id as its DEFINING module assigns it. Every
-    // module gets the slice it can name (its classes and stubs, plus the
-    // producer classes of its short-spread candidates); the slice is in its
-    // object-cache key.
-    let program_class_shape_ids = perry_codegen::ProgramClassShapeIds::from_births(
-        module_births.iter().flat_map(|(_, b)| b),
-        &static_shape_ids,
-    );
     Ok(StaticShapes {
         module_births,
         static_shape_ids,

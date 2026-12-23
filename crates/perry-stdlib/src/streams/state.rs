@@ -19,7 +19,7 @@
 //!   BYOB reads, expando properties), so an entry lives and dies with the
 //!   record of the id it was keyed by.
 
-use super::byob::ByobPending;
+use super::byob::{ByobExtent, ByobPending};
 use super::gc::{visit_stream_value_slot, StreamRootVisitor};
 use super::objects::{self, ctrl as ctrl_slot, reader as reader_slot, rs as rs_slot};
 use super::*;
@@ -247,6 +247,9 @@ pub(super) struct ReadableStreamData {
     /// `unshift_chunk` / `pop_chunk` / `clear_chunks` so the running
     /// `queue_total_size` stays in sync.
     pub(super) chunk_sizes: VecDeque<f64>,
+    /// [`ByobPending::extent`] of each parked `read(view)`, parallel to the
+    /// BYOB_PENDING slot.
+    pub(super) byob_extents: VecDeque<ByobExtent>,
     /// Running sum of `chunk_sizes` — what `desiredSize` subtracts from the
     /// highWaterMark (real ByteLengthQueuingStrategy accounting, #4915).
     pub(super) queue_total_size: f64,
@@ -256,7 +259,15 @@ pub(super) struct ReadableStreamData {
     /// of receiving a Web Streams controller.
     pub(super) pull_returns_byte_chunk: bool,
     pub(super) pulling: bool,
+    /// Byte stream: its `pull()` runs and the stream asked for more since.
+    pub(super) pull_again: bool,
+    /// A forced pull waits for `started`.
+    pub(super) forced_before_start: bool,
+    /// `start()` returned and its result settled: `pull()` may run.
     pub(super) started: bool,
+    /// Node's `closeRequested`: `close()` found chunks still queued. It stays
+    /// set once they are read.
+    pub(super) close_requested: bool,
     /// Per-controller cancel reason captured when `cancel()` is called.
     pub(super) canceled: bool,
     pub(super) disturbed: bool,
@@ -358,12 +369,16 @@ impl ReadableStreamData {
             body_consumer: None,
             state: ReadableState::Readable,
             chunk_sizes: VecDeque::new(),
+            byob_extents: VecDeque::new(),
             queue_total_size: 0.0,
             high_water_mark,
             is_byte_stream,
             pull_returns_byte_chunk: false,
             pulling: false,
+            pull_again: false,
+            forced_before_start: false,
             started: false,
+            close_requested: false,
             canceled: false,
             disturbed: false,
             tee_pulling: false,
@@ -419,6 +434,12 @@ impl ReadableStreamData {
         self.set_slot(rs_slot::QUEUE, undefined());
         self.chunk_sizes.clear();
         self.queue_total_size = 0.0;
+    }
+
+    /// The controller's `close()` on a readable stream.
+    pub(super) fn request_close(&mut self) {
+        self.state = ReadableState::Closed;
+        self.close_requested = !self.chunks_empty();
     }
 
     /// Number of queued chunks.
@@ -603,6 +624,7 @@ impl ReadableStreamData {
             promise_value(pending.promise),
         );
         objects::queue_push(self.obj(), rs_slot::BYOB_PENDING, view.get_nanbox_f64());
+        self.byob_extents.push_back(pending.extent);
     }
     pub(super) fn byob_push_front(&mut self, pending: ByobPending) {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -613,6 +635,7 @@ impl ReadableStreamData {
             f64::from_bits(pending.view_bits),
         );
         objects::queue_unshift(self.obj(), rs_slot::BYOB_PENDING, promise.get_nanbox_f64());
+        self.byob_extents.push_front(pending.extent);
     }
     /// Invalidate the current BYOB request object (if any): its pull-into was
     /// answered or drained, so it no longer names the controller.
@@ -620,6 +643,7 @@ impl ReadableStreamData {
         let request = self.slot(rs_slot::BYOB_REQUEST);
         if !is_undefined(request) {
             objects::set_slot(request, objects::req::CONTROLLER, undefined());
+            objects::set_slot(request, objects::req::VIEW, undefined());
             self.set_slot(rs_slot::BYOB_REQUEST, undefined());
         }
     }
@@ -631,7 +655,11 @@ impl ReadableStreamData {
         let view_bits = objects::queue_shift(obj, rs_slot::BYOB_PENDING)
             .unwrap_or_else(undefined)
             .to_bits();
-        Some(ByobPending { promise, view_bits })
+        Some(ByobPending {
+            promise,
+            view_bits,
+            extent: self.byob_extents.pop_front().unwrap_or_default(),
+        })
     }
     pub(super) fn byob_front_view(&self) -> Option<u64> {
         let obj = self.obj();
@@ -639,10 +667,13 @@ impl ReadableStreamData {
             .then(|| objects::queue_get(obj, rs_slot::BYOB_PENDING, 1).to_bits())
     }
     /// Detach every pending BYOB read: a flat JS array value of
-    /// (promise, view) pairs.
-    pub(super) fn take_byob_pending(&mut self) -> f64 {
+    /// (promise, view) pairs, and their extents.
+    pub(super) fn take_byob_pending(&mut self) -> (f64, VecDeque<ByobExtent>) {
         self.drop_byob_request();
-        objects::queue_take(self.obj(), rs_slot::BYOB_PENDING)
+        (
+            objects::queue_take(self.obj(), rs_slot::BYOB_PENDING),
+            std::mem::take(&mut self.byob_extents),
+        )
     }
 
     // ── native producer / body consumer promises ──
@@ -1170,7 +1201,7 @@ pub(super) fn attach_rs_to(this: f64, data: ReadableStreamData, algorithms: [i64
     let algorithms = root_algorithms(&scope, algorithms);
     // Initialising the slots allocates: `this` is read back from its root.
     let this = scope.root_nanbox_f64(this);
-    if !objects::attach_rs(this.get_nanbox_f64(), data, 0) {
+    if !objects::attach_rs(this, data, 0) {
         return RsRef(0);
     }
     born_rs(this.get_nanbox_f64(), controller, &algorithms)

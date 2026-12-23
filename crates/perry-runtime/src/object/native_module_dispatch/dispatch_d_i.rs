@@ -334,7 +334,7 @@ pub(crate) unsafe fn nm_dispatch_fs(ctx: &NmCtx, module_name: &str, method_name:
         ("fs", "readvSync") => crate::fs::js_fs_readv_sync(arg(0), arg(1), arg(2)),
         ("fs", "writevSync") => crate::fs::js_fs_writev_sync(arg(0), arg(1), arg(2)),
         ("fs", "statfsSync") => crate::fs::js_fs_statfs_sync_options(arg(0), arg(1)),
-        ("fs", "opendirSync") => crate::fs::js_fs_opendir_sync(arg(0)),
+        ("fs", "opendirSync") => crate::fs::js_fs_opendir_sync(arg(0), arg(1)),
         ("fs", "globSync") => {
             let raw = crate::fs::js_fs_glob_sync_options(arg(0), arg(1));
             f64::from_bits(JSValue::pointer(raw.to_bits() as *const u8).bits())
@@ -503,8 +503,7 @@ pub(crate) unsafe fn nm_dispatch_http(ctx: &NmCtx, module_name: &str, method_nam
         | ("https", "createServer")
         | ("https", "Server")
         | ("http2", "createServer")
-        | ("http2", "createSecureServer")
-        | ("http2", "Server") => {
+        | ("http2", "createSecureServer") => {
             let ptr =
                 crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
@@ -572,12 +571,16 @@ pub(crate) unsafe fn nm_dispatch_inspector(
         typed_kind
     );
     match (module_name, method_name) {
-        ("inspector", "open") => {
+        ("inspector" | "inspector/promises", "open") => {
             crate::node_inspector::js_node_inspector_open(arg(0), arg(1), arg(2))
         }
-        ("inspector", "close") => crate::node_inspector::js_node_inspector_close(),
-        ("inspector", "url") => crate::node_inspector::js_node_inspector_url(),
-        ("inspector", "waitForDebugger") => {
+        ("inspector" | "inspector/promises", "close") => {
+            crate::node_inspector::js_node_inspector_close()
+        }
+        ("inspector" | "inspector/promises", "url") => {
+            crate::node_inspector::js_node_inspector_url()
+        }
+        ("inspector" | "inspector/promises", "waitForDebugger") => {
             crate::node_inspector::js_node_inspector_wait_for_debugger()
         }
         ("inspector", "Session") => crate::node_inspector::js_node_inspector_session_new(),

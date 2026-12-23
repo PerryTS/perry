@@ -8,26 +8,26 @@
 //! `perry-tls-session`'s sans-I/O rustls session above them. There is no tokio
 //! in this module (turnloop P8 lane L).
 
-use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
+use perry_ext_net::{throw_option_error, Choice, PeerIssuers, ServerOptions, ServerTls};
 use perry_runtime::{
-    js_array_alloc, js_array_is_array, js_array_push, js_closure_call0, js_closure_call1,
-    js_closure_call2, js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc,
-    js_object_get_field_by_name, js_object_set_field_by_name, js_string_from_bytes, ClosureHeader,
-    JSValue, ObjectHeader, StringHeader,
+    js_array_alloc, js_array_is_array, js_array_push, js_closure_call2,
+    js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc, js_object_get_field_by_name,
+    js_object_set_field_by_name, js_string_from_bytes, ClosureHeader, JSValue, ObjectHeader,
+    StringHeader,
 };
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 const TLS_DISPATCH_MISSING_BITS: u64 = TAG_UNDEFINED_BITS;
 
-mod client_verifier;
 mod dispatch;
 mod event_pump;
+mod listeners;
+pub use listeners::*;
 mod liveness;
 // Drives the turnloop listener, so it borrows the HTTP client's loop-owner
 // lease (the one serializer for tests that must own this agent's loop).
@@ -67,11 +67,7 @@ pub use socket_api::{
 static NEXT_TLS_HANDLE_ID: OnceLock<Mutex<i64>> = OnceLock::new();
 static TLS_SERVERS: OnceLock<Mutex<HashMap<i64, TlsServerState>>> = OnceLock::new();
 static TLS_SOCKETS: OnceLock<Mutex<HashMap<i64, TlsSocketState>>> = OnceLock::new();
-static TLS_LISTENERS: OnceLock<Mutex<HashMap<i64, HashMap<String, Vec<i64>>>>> = OnceLock::new();
-static TLS_ONCE_FLAGS: OnceLock<Mutex<HashMap<i64, HashMap<String, HashSet<i64>>>>> =
-    OnceLock::new();
 static TLS_PENDING_EVENTS: OnceLock<Mutex<Vec<PendingTlsEvent>>> = OnceLock::new();
-static RUSTLS_PROVIDER_INSTALLED: Once = Once::new();
 
 thread_local! {
     // The mutable-root scanner registry is thread-local, so this latch must be too.
@@ -88,72 +84,13 @@ struct TlsServerState {
     active_connections: usize,
     closing: bool,
     close_event_queued: bool,
-    config: Option<Arc<rustls::ServerConfig>>,
+    tls: Arc<ServerTls>,
     ticket_keys: Vec<u8>,
     allow_half_open: bool,
     pause_on_connect: bool,
-    certificate: Vec<u8>,
-    cert_resolver: Option<Arc<DynamicCertResolver>>,
     sni_callback: i64,
     alpn_callback: i64,
     alpn_protocols: Vec<Vec<u8>>,
-    sni_errors: HashMap<String, String>,
-}
-
-#[derive(Debug)]
-struct DynamicCertResolver {
-    default: Mutex<(Arc<rustls::sign::CertifiedKey>, Vec<u8>)>,
-    contexts: Mutex<Vec<(String, Arc<rustls::sign::CertifiedKey>, Vec<u8>)>>,
-}
-
-impl DynamicCertResolver {
-    fn name_matches(pattern: &str, servername: &str) -> bool {
-        let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
-        let servername = servername.trim_end_matches('.').to_ascii_lowercase();
-        if let Some(suffix) = pattern.strip_prefix("*.") {
-            return servername.strip_suffix(suffix).is_some_and(|prefix| {
-                prefix.ends_with('.') && !prefix[..prefix.len() - 1].contains('.')
-            });
-        }
-        pattern == servername
-    }
-
-    fn selected(&self, servername: Option<&str>) -> (Arc<rustls::sign::CertifiedKey>, Vec<u8>) {
-        if let Some(servername) = servername {
-            if let Some((_, key, der)) = self
-                .contexts
-                .lock()
-                .unwrap()
-                .iter()
-                .rev()
-                .find(|(pattern, _, _)| Self::name_matches(pattern, servername))
-            {
-                return (key.clone(), der.clone());
-            }
-        }
-        self.default.lock().unwrap().clone()
-    }
-}
-
-impl rustls::server::ResolvesServerCert for DynamicCertResolver {
-    fn resolve(
-        &self,
-        client_hello: rustls::server::ClientHello<'_>,
-    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
-        Some(self.selected(client_hello.server_name()).0)
-    }
-}
-
-#[derive(Debug)]
-struct EmptyCertResolver;
-
-impl rustls::server::ResolvesServerCert for EmptyCertResolver {
-    fn resolve(
-        &self,
-        _client_hello: rustls::server::ClientHello<'_>,
-    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
-        None
-    }
 }
 
 struct TlsSocketState {
@@ -177,8 +114,11 @@ struct TlsSocketState {
     alpn_protocol: Option<String>,
     servername: Option<String>,
     peer_certificate: Vec<u8>,
+    peer_issuers: PeerIssuers,
     own_certificate: Vec<u8>,
     server_handle: Option<i64>,
+    /// Set while `ALPNCallback` runs: what `setKeyCert` can still change.
+    choice: Option<Arc<Choice>>,
 }
 
 enum PendingTlsEvent {
@@ -319,14 +259,6 @@ fn sockets() -> &'static Mutex<HashMap<i64, TlsSocketState>> {
     TLS_SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn listeners() -> &'static Mutex<HashMap<i64, HashMap<String, Vec<i64>>>> {
-    TLS_LISTENERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn once_flags() -> &'static Mutex<HashMap<i64, HashMap<String, HashSet<i64>>>> {
-    TLS_ONCE_FLAGS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 fn pending_events() -> &'static Mutex<Vec<PendingTlsEvent>> {
     TLS_PENDING_EVENTS.get_or_init(|| Mutex::new(Vec::new()))
 }
@@ -347,12 +279,6 @@ fn raw_handle_value(handle: i64) -> f64 {
     f64::from_bits(handle as u64)
 }
 
-fn ensure_crypto_provider_installed() {
-    RUSTLS_PROVIDER_INSTALLED.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
 fn ensure_tls_gc_scanner_registered() {
     ensure_tls_thread_exit_hook_registered();
     TLS_GC_REGISTERED.with(|registered| {
@@ -364,7 +290,7 @@ fn ensure_tls_gc_scanner_registered() {
     });
 }
 
-/// #11471: `TLS_SERVERS`, `TLS_LISTENERS` and `TLS_ONCE_FLAGS` are
+/// #11471: `TLS_SERVERS` and `TLS_LISTENERS` are
 /// process-global but hold raw closure addresses from the thread that created
 /// the server or called `.on()`/`.once()`. Registered before the first insert
 /// into any of them (`register_listener`, `js_tls_create_server` via
@@ -379,39 +305,14 @@ fn ensure_tls_thread_exit_hook_registered() {
 }
 
 /// Thread-exit hook (#11471): an exiting thread's arena is about to be freed,
-/// so drop every listener / once-flag closure address inside it, and every
+/// so drop every listener closure address inside it, and every
 /// server record whose SNICallback / ALPNCallback lives there. Such a server
 /// was created by that thread (its turnloop listener was on that thread's
 /// loop), so the whole record goes, releasing its keep-alive count exactly as
 /// the `'close'` path does. Runs in a TLS destructor: process-global locks
 /// only, taken one at a time, poison tolerated.
 fn release_tls_tables_in_freed_ranges(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
-    if let Some(all) = TLS_LISTENERS.get() {
-        let mut all = all
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for per_handle in all.values_mut() {
-            per_handle.retain(|_, callbacks| {
-                let before = callbacks.len();
-                callbacks.retain(|cb| !freed.holds_i64(*cb));
-                // An event whose listeners all died goes; one that was already
-                // empty is left exactly as the live paths left it.
-                before == callbacks.len() || !callbacks.is_empty()
-            });
-        }
-    }
-    if let Some(all) = TLS_ONCE_FLAGS.get() {
-        let mut all = all
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for per_handle in all.values_mut() {
-            per_handle.retain(|_, callbacks| {
-                callbacks.retain(|cb| !freed.holds_i64(*cb));
-                !callbacks.is_empty()
-            });
-        }
-        all.retain(|_, per_handle| !per_handle.is_empty());
-    }
+    release_listeners(freed);
     if let Some(all) = TLS_SERVERS.get() {
         let mut all = all
             .lock()
@@ -449,20 +350,16 @@ pub(crate) mod thread_exit_probe {
                 active_connections: 0,
                 closing: false,
                 close_event_queued: false,
-                config: None,
+                tls: ServerTls::new(ServerOptions::default()).unwrap(),
                 ticket_keys: vec![0; 48],
                 allow_half_open: false,
                 pause_on_connect: false,
-                certificate: Vec::new(),
-                cert_resolver: None,
                 sni_callback,
                 alpn_callback: 0,
                 alpn_protocols: Vec::new(),
-                sni_errors: HashMap::new(),
             },
         );
-        listeners().lock().unwrap().insert(id, HashMap::new());
-        register_listener(id, "secureConnection".to_string(), listener, true);
+        register_listener(id, "secureConnection".into(), listener, true, false);
         id
     }
 
@@ -471,29 +368,16 @@ pub(crate) mod thread_exit_probe {
     }
 
     pub(crate) fn listener_present(id: i64, cb: i64) -> bool {
-        listeners_for(id, "secureConnection").contains(&cb)
+        has_listener(id, cb, false)
     }
 
     pub(crate) fn once_flag_present(id: i64, cb: i64) -> bool {
-        once_flags()
-            .lock()
-            .unwrap()
-            .get(&id)
-            .and_then(|m| m.get("secureConnection"))
-            .is_some_and(|set| set.contains(&cb))
+        has_listener(id, cb, true)
     }
 }
 
 fn scan_tls_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
-    if let Ok(mut all) = listeners().lock() {
-        for per_handle in all.values_mut() {
-            for callbacks in per_handle.values_mut() {
-                for cb in callbacks.iter_mut() {
-                    visitor.visit_i64_slot(cb);
-                }
-            }
-        }
-    }
+    scan_listeners(visitor);
     if let Ok(mut all) = servers().lock() {
         for server in all.values_mut() {
             if server.sni_callback != 0 {
@@ -562,133 +446,6 @@ fn tls_server_begin_close(server_id: i64) {
     if emit_close {
         push_tls_event(PendingTlsEvent::ServerClose(server_id));
     }
-}
-
-fn listeners_for(handle: i64, event: &str) -> Vec<i64> {
-    listeners()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .and_then(|m| m.get(event).cloned())
-        .unwrap_or_default()
-}
-
-fn register_listener(handle: i64, event: String, cb: i64, once: bool) {
-    if cb == 0 {
-        return;
-    }
-    ensure_tls_thread_exit_hook_registered();
-    listeners()
-        .lock()
-        .unwrap()
-        .entry(handle)
-        .or_default()
-        .entry(event.clone())
-        .or_default()
-        .push(cb);
-    if once {
-        once_flags()
-            .lock()
-            .unwrap()
-            .entry(handle)
-            .or_default()
-            .entry(event)
-            .or_default()
-            .insert(cb);
-    }
-}
-
-fn drain_once_listeners(handle: i64, event: &str) {
-    let to_drop = {
-        let mut flags = once_flags().lock().unwrap();
-        let Some(per_handle) = flags.get_mut(&handle) else {
-            return;
-        };
-        let Some(set) = per_handle.remove(event) else {
-            return;
-        };
-        if per_handle.is_empty() {
-            flags.remove(&handle);
-        }
-        set
-    };
-    if to_drop.is_empty() {
-        return;
-    }
-    if let Some(per_handle) = listeners().lock().unwrap().get_mut(&handle) {
-        if let Some(callbacks) = per_handle.get_mut(event) {
-            callbacks.retain(|cb| !to_drop.contains(cb));
-            if callbacks.is_empty() {
-                per_handle.remove(event);
-            }
-        }
-    }
-}
-
-fn remove_listener(handle: i64, event: &str, cb: i64) {
-    if let Some(per_handle) = listeners().lock().unwrap().get_mut(&handle) {
-        if let Some(callbacks) = per_handle.get_mut(event) {
-            if let Some(pos) = callbacks.iter().position(|item| *item == cb) {
-                callbacks.remove(pos);
-            }
-            if callbacks.is_empty() {
-                per_handle.remove(event);
-            }
-        }
-    }
-    if let Some(per_handle) = once_flags().lock().unwrap().get_mut(&handle) {
-        if let Some(callbacks) = per_handle.get_mut(event) {
-            callbacks.remove(&cb);
-            if callbacks.is_empty() {
-                per_handle.remove(event);
-            }
-        }
-    }
-}
-
-fn remove_all_listeners(handle: i64, event: Option<&str>) {
-    if let Some(per_handle) = listeners().lock().unwrap().get_mut(&handle) {
-        if let Some(event) = event {
-            per_handle.remove(event);
-        } else {
-            per_handle.clear();
-        }
-    }
-    if let Some(per_handle) = once_flags().lock().unwrap().get_mut(&handle) {
-        if let Some(event) = event {
-            per_handle.remove(event);
-        } else {
-            per_handle.clear();
-        }
-    }
-}
-
-fn listener_count(handle: i64, event: &str) -> f64 {
-    listeners()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .and_then(|m| m.get(event))
-        .map(|callbacks| callbacks.len() as f64)
-        .unwrap_or(0.0)
-}
-
-fn event_names_json(handle: i64) -> String {
-    let all = listeners().lock().unwrap();
-    let mut parts = Vec::new();
-    // A TLS server is layered on a net.Server and Node exposes that parent's
-    // internal raw-connection listener through eventNames().
-    if is_tls_server_handle(handle) {
-        parts.push("\"connection\"".to_string());
-    }
-    if let Some(per_handle) = all.get(&handle) {
-        for (name, callbacks) in per_handle {
-            if !callbacks.is_empty() {
-                parts.push(format!("\"{}\"", json_escape(name)));
-            }
-        }
-    }
-    format!("[{}]", parts.join(","))
 }
 
 fn json_escape(input: &str) -> String {
@@ -809,9 +566,10 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
         );
     }
 
-    let _ = perry_runtime::tls::js_tls_create_secure_context(options);
+    let scope = perry_ffi::TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
     for field in ["handshakeTimeout", "sessionTimeout"] {
-        let value = object_field(options, field);
+        let value = object_field(options.get(), field);
         let js = JSValue::from_bits(value.to_bits());
         if !js.is_undefined() && !js.is_number() {
             throw_type_error(
@@ -820,15 +578,16 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
             );
         }
     }
-    let sni_callback = object_field(options, "SNICallback");
+    let sni_callback = object_field(options.get(), "SNICallback");
     if !js_is_undefined_or_null(sni_callback) && !is_closure_value(sni_callback) {
         throw_type_error(
             "The \"options.SNICallback\" property must be of type function",
             "ERR_INVALID_ARG_TYPE",
         );
     }
-    let alpn_callback = object_field(options, "ALPNCallback");
-    let alpn_value = object_field(options, "ALPNProtocols");
+    let alpn_callback = scope.root_nanbox(object_field(options.get(), "ALPNCallback"));
+    let alpn_value = object_field(options.get(), "ALPNProtocols");
+    let alpn_callback = alpn_callback.get();
     if !js_is_undefined_or_null(alpn_callback) {
         if !is_closure_value(alpn_callback) {
             throw_type_error(
@@ -845,7 +604,7 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
     }
     let protocols = validate_alpn_protocols(alpn_value);
 
-    let ticket_keys = object_field(options, "ticketKeys");
+    let ticket_keys = object_field(options.get(), "ticketKeys");
     if !JSValue::from_bits(ticket_keys.to_bits()).is_undefined() {
         if JSValue::from_bits(ticket_keys.to_bits()).is_any_string() {
             throw_type_error(
@@ -867,174 +626,10 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
         }
     }
     let allow_half_open =
-        perry_runtime::value::js_is_truthy(object_field(options, "allowHalfOpen")) != 0;
+        perry_runtime::value::js_is_truthy(object_field(options.get(), "allowHalfOpen")) != 0;
     let pause_on_connect =
-        perry_runtime::value::js_is_truthy(object_field(options, "pauseOnConnect")) != 0;
-    (options, allow_half_open, pause_on_connect, protocols)
-}
-
-unsafe fn pem_bytes_from_option(options: f64, field: &str) -> Vec<u8> {
-    if js_is_undefined_or_null(options) {
-        return Vec::new();
-    }
-    let value = object_field(options, field);
-    jsvalue_to_bytes(value).unwrap_or_default()
-}
-
-unsafe fn pem_materials_from_option(options: f64, field: &str) -> Vec<Vec<u8>> {
-    if js_is_undefined_or_null(options) {
-        return Vec::new();
-    }
-    let value = object_field(options, field);
-    if let Some(array) = pointer_addr(value)
-        .filter(|_| is_array_value(value))
-        .map(|address| address as *const perry_runtime::ArrayHeader)
-    {
-        let mut out = Vec::new();
-        for index in 0..perry_runtime::js_array_length(array) {
-            let item = perry_runtime::array::js_array_get_f64(array, index);
-            if let Some(bytes) = jsvalue_to_bytes(item) {
-                out.push(bytes);
-            }
-        }
-        return out;
-    }
-    jsvalue_to_bytes(value)
-        .map(|value| vec![value])
-        .unwrap_or_default()
-}
-
-fn parse_cert_chain(pem: &[u8]) -> Vec<CertificateDer<'static>> {
-    let mut cursor = Cursor::new(pem);
-    rustls_pemfile::certs(&mut cursor)
-        .filter_map(|cert| cert.ok())
-        .collect()
-}
-
-fn parse_private_key(pem: &[u8]) -> Option<PrivateKeyDer<'static>> {
-    let mut cursor = Cursor::new(pem);
-    if let Some(Ok(key)) = rustls_pemfile::pkcs8_private_keys(&mut cursor).next() {
-        return Some(PrivateKeyDer::Pkcs8(key));
-    }
-    let mut cursor = Cursor::new(pem);
-    if let Some(Ok(key)) = rustls_pemfile::rsa_private_keys(&mut cursor).next() {
-        return Some(PrivateKeyDer::Pkcs1(key));
-    }
-    let mut cursor = Cursor::new(pem);
-    if let Some(Ok(key)) = rustls_pemfile::ec_private_keys(&mut cursor).next() {
-        return Some(PrivateKeyDer::Sec1(key));
-    }
-    None
-}
-
-unsafe fn build_server_config_from_options(
-    options: f64,
-) -> Result<(Arc<rustls::ServerConfig>, Arc<DynamicCertResolver>), String> {
-    let cert_pem = pem_bytes_from_option(options, "cert");
-    let key_pem = pem_bytes_from_option(options, "key");
-    let certs = parse_cert_chain(&cert_pem);
-    let Some(key) = parse_private_key(&key_pem) else {
-        return Err("tls.createServer: no recognized PEM private key".to_string());
-    };
-    if certs.is_empty() {
-        return Err("tls.createServer: empty certificate chain".to_string());
-    }
-    ensure_crypto_provider_installed();
-    // #4906: bypass `with_single_cert`'s webpki leaf parse, which rejects
-    // the X.509 v1 certs in Node's test fixtures (`UnsupportedCertVersion`).
-    // Node serves whatever cert/key the user supplies; load the signing
-    // key directly and install a fixed-cert resolver. (Mirrors
-    // `perry-ext-http::tls::build_server_config`.)
-    // The minimal auto-optimized `tls` graph uses rustls's default AWS-LC
-    // provider (installed by `ensure_crypto_provider_installed`) and does not
-    // enable the optional `ring` module. Load the key through that same
-    // provider so a TLS-only program can build without unrelated features
-    // pulling `ring` in by feature unification.
-    let signing_key = rustls::crypto::ring::default_provider()
-        .key_provider
-        .load_private_key(key)
-        .map_err(|e| format!("rustls: build server config: {e}"))?;
-    let certified_key = Arc::new(rustls::sign::CertifiedKey::new(certs, signing_key));
-
-    let certificate_der = certified_key
-        .cert
-        .first()
-        .map(|certificate| certificate.as_ref().to_vec())
-        .unwrap_or_default();
-    let resolver = Arc::new(DynamicCertResolver {
-        default: Mutex::new((certified_key, certificate_der)),
-        contexts: Mutex::new(Vec::new()),
-    });
-
-    let version_mask = perry_runtime::tls::js_tls_effective_version_mask(options);
-    let mut versions = Vec::new();
-    if version_mask & 0b10 != 0 {
-        versions.push(&rustls::version::TLS13);
-    }
-    if version_mask & 0b01 != 0 {
-        versions.push(&rustls::version::TLS12);
-    }
-    let builder = rustls::ServerConfig::builder_with_provider(
-        rustls::crypto::ring::default_provider().into(),
-    )
-    .with_protocol_versions(&versions)
-    .map_err(|error| format!("tls protocol versions: {error}"))?;
-    let request_cert =
-        perry_runtime::value::js_is_truthy(object_field(options, "requestCert")) != 0;
-    let reject_unauthorized =
-        perry_runtime::value::js_is_truthy(object_field(options, "rejectUnauthorized")) != 0;
-    let builder = if request_cert {
-        let mut roots = rustls::RootCertStore::empty();
-        let mut configured = Vec::new();
-        let mut materials = pem_materials_from_option(options, "ca");
-        if materials.is_empty() && perry_runtime::tls::js_tls_default_ca_is_configured() != 0 {
-            let configured = perry_runtime::tls::js_tls_get_ca_certificates(undefined());
-            if let Some(array) = pointer_addr(configured) {
-                let array = array as *const perry_runtime::ArrayHeader;
-                for index in 0..perry_runtime::js_array_length(array) {
-                    if let Some(bytes) =
-                        jsvalue_to_bytes(perry_runtime::array::js_array_get_f64(array, index))
-                    {
-                        materials.push(bytes);
-                    }
-                }
-            }
-        }
-        for material in materials {
-            let mut cursor = Cursor::new(material);
-            for cert in rustls_pemfile::certs(&mut cursor).flatten() {
-                configured.push(cert.as_ref().to_vec());
-                let _ = roots.add(cert);
-            }
-        }
-        let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots));
-        let verifier = if reject_unauthorized {
-            verifier
-        } else {
-            verifier.allow_unauthenticated()
-        };
-        let verifier = verifier
-            .build()
-            .map_err(|error| format!("tls client verifier: {error}"))?;
-        builder.with_client_cert_verifier(Arc::new(client_verifier::NodeConfiguredClientVerifier {
-            inner: verifier,
-            configured,
-        }))
-    } else {
-        builder.with_no_client_auth()
-    };
-    let mut config = builder.with_cert_resolver(resolver.clone());
-    config.alpn_protocols = Vec::new();
-    Ok((Arc::new(config), resolver))
-}
-
-fn build_empty_server_config() -> Arc<rustls::ServerConfig> {
-    ensure_crypto_provider_installed();
-    Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_cert_resolver(Arc::new(EmptyCertResolver)),
-    )
+        perry_runtime::value::js_is_truthy(object_field(options.get(), "pauseOnConnect")) != 0;
+    (options.get(), allow_half_open, pause_on_connect, protocols)
 }
 
 unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -> i64 {
@@ -1055,19 +650,17 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
             alpn_protocol: None,
             servername,
             peer_certificate: Vec::new(),
+            peer_issuers: PeerIssuers::default(),
             own_certificate: servers()
                 .lock()
                 .unwrap()
                 .get(&server_handle)
-                .map(|server| server.certificate.clone())
+                .map(|server| server.tls.certificate())
                 .unwrap_or_default(),
             server_handle: Some(server_handle),
+            choice: None,
         },
     );
-    listeners()
-        .lock()
-        .unwrap()
-        .insert(socket_id, HashMap::new());
     socket_id
 }
 
@@ -1078,38 +671,21 @@ extern "C" fn tls_sni_completion(
     context: f64,
 ) -> f64 {
     unsafe {
-        let server_handle = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as i64;
-        let hostname = value_to_string(perry_runtime::closure::js_closure_get_capture_f64(
-            closure, 1,
-        ))
-        .unwrap_or_default();
+        let id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as u64;
+        let Some(choice) = Choice::find(id) else {
+            return undefined();
+        };
         if !js_is_undefined_or_null(error) {
             let message = pointer_addr(error)
                 .map(|_| object_field(error, "message"))
                 .and_then(|value| value_to_string(value))
                 .or_else(|| value_to_string(error))
                 .unwrap_or_else(|| "TLS SNI callback failed".to_string());
-            if let Some(server) = servers().lock().unwrap().get_mut(&server_handle) {
-                server.sni_errors.insert(hostname, message);
-            }
-            return undefined();
-        }
-        if js_is_undefined_or_null(context) {
-            return undefined();
-        }
-        if let Ok((_config, resolver)) = build_server_config_from_options(context) {
-            let selected = resolver.default.lock().unwrap().clone();
-            if let Some(server_resolver) = servers()
-                .lock()
-                .unwrap()
-                .get(&server_handle)
-                .and_then(|server| server.cert_resolver.clone())
-            {
-                server_resolver
-                    .contexts
-                    .lock()
-                    .unwrap()
-                    .push((hostname, selected.0, selected.1));
+            choice.fail(message);
+        } else if !js_is_undefined_or_null(context) {
+            let context = ServerOptions::read_context(context);
+            if let Err((_, message)) = choice.set_context(context) {
+                choice.fail(message);
             }
         }
         undefined()
@@ -1118,13 +694,15 @@ extern "C" fn tls_sni_completion(
 
 /// Run main-thread TLS selection callbacks before the async client task starts.
 /// Returns 0 on success, 1 for an invalid ALPN callback result, 2 for static
-/// ALPN mismatch, and 3 for an SNI callback error.
+/// ALPN mismatch, and 3 for an SNI callback error. On success `chosen` owns a
+/// reference to what the callbacks chose, or stays null without a server.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_preflight(
     port: f64,
     servername_ptr: *const u8,
     servername_len: usize,
     options: f64,
+    chosen: *mut *const Choice,
 ) -> i32 {
     let servername = if servername_ptr.is_null() {
         String::new()
@@ -1141,38 +719,33 @@ pub unsafe extern "C" fn js_tls_client_preflight(
     let Some(server_handle) = server_handle else {
         return 0;
     };
-    let (sni_callback, alpn_callback, server_protocols) = servers()
-        .lock()
-        .unwrap()
-        .get(&server_handle)
-        .map(|server| {
+    let Some((tls, sni_callback, alpn_callback, server_protocols)) =
+        servers().lock().unwrap().get(&server_handle).map(|server| {
             (
+                server.tls.clone(),
                 server.sni_callback,
                 server.alpn_callback,
                 server.alpn_protocols.clone(),
             )
         })
-        .unwrap_or_default();
+    else {
+        return 0;
+    };
+    let choice = Choice::new(tls, servername.clone());
 
     if sni_callback != 0 && !servername.is_empty() {
         let completion = perry_runtime::closure::js_closure_alloc(
             perry_runtime::fn_info!(tls_sni_completion, 2; with_declared(2)),
-            2,
+            1,
         );
-        perry_runtime::closure::closure_set_capture_word(completion, 0, server_handle);
-        perry_runtime::closure::js_closure_set_capture_f64(completion, 1, nanbox_str(&servername));
+        perry_runtime::closure::closure_set_capture_word(completion, 0, choice.id() as i64);
         js_closure_call2(
             sni_callback as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
             nanbox_str(&servername),
             js_nanbox_pointer(completion as i64),
         );
-        let error = servers()
-            .lock()
-            .unwrap()
-            .get_mut(&server_handle)
-            .and_then(|server| server.sni_errors.remove(&servername));
-        if let Some(message) = error {
+        if let Some(message) = choice.failure() {
             let socket_id = failed_server_socket(server_handle, Some(servername));
             push_tls_event(PendingTlsEvent::ServerTlsClientError(
                 server_handle,
@@ -1188,6 +761,9 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         validate_alpn_protocols(object_field(options, "ALPNProtocols")).unwrap_or_default();
     if alpn_callback != 0 {
         let socket_id = failed_server_socket(server_handle, Some(servername.clone()));
+        if let Some(socket) = sockets().lock().unwrap().get_mut(&socket_id) {
+            socket.choice = Some(choice.clone());
+        }
         let protocols: Vec<String> = client_protocols
             .iter()
             .map(|protocol| String::from_utf8_lossy(protocol).into_owned())
@@ -1219,7 +795,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
             liveness::step(liveness::socket_keeps_alive(&socket), false);
         }
-        listeners().lock().unwrap().remove(&socket_id);
+        clear_listeners(socket_id);
         if selected
             .as_ref()
             .is_none_or(|selected| !client_protocols.contains(selected))
@@ -1248,7 +824,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         ));
         return 2;
     }
-    socket_api::record_original_servername(server_handle, servername);
+    *chosen = Arc::into_raw(choice);
     0
 }
 
@@ -1277,27 +853,33 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
     if is_closure_value(original_options) {
         listener_value = original_options;
     }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let listener_value = scope.root_nanbox(listener_value);
     let (options, allow_half_open, pause_on_connect, protocols) =
         validate_server_options(original_options);
-    let sni_callback = pointer_addr(object_field(options, "SNICallback")).unwrap_or(0) as i64;
-    let alpn_callback = pointer_addr(object_field(options, "ALPNCallback")).unwrap_or(0) as i64;
-    let configured_protocols = protocols.clone().unwrap_or_default();
-    let (config, cert_resolver) = if js_is_undefined_or_null(options) {
-        (Some(build_empty_server_config()), None)
-    } else {
-        match build_server_config_from_options(options) {
-            Ok((mut config, resolver)) => {
-                if let Some(protocols) = protocols {
-                    Arc::make_mut(&mut config).alpn_protocols = protocols;
-                } else if alpn_callback != 0 {
-                    Arc::make_mut(&mut config).alpn_protocols =
-                        vec![b"h2".to_vec(), b"http/1.1".to_vec(), b"acme-tls/1".to_vec()];
-                }
-                (Some(config), Some(resolver))
-            }
-            Err(_) => (None, None),
-        }
+    let options = scope.root_nanbox(options);
+    let given = ServerOptions::read(options.get());
+    let callback = |name| {
+        let value = object_field(options.get(), name);
+        scope.root_addr(pointer_addr(value).unwrap_or(0) as i64)
     };
+    let sni_callback = callback("SNICallback");
+    let alpn_callback = callback("ALPNCallback");
+    let configured_protocols = protocols.clone().unwrap_or_default();
+    let alpn = match &protocols {
+        None if alpn_callback.get() != 0 => {
+            vec![b"h2".to_vec(), b"http/1.1".to_vec(), b"acme-tls/1".to_vec()]
+        }
+        protocols => protocols.clone().unwrap_or_default(),
+    };
+    // It can call `setKeyCert`, but does not run for clients of other processes.
+    let alpn_callback_given = (alpn_callback.get() != 0).then_some("ALPNCallback");
+    let tls = ServerTls::new(ServerOptions {
+        alpn,
+        unsupported: given.unsupported.or(alpn_callback_given),
+        ..given
+    })
+    .unwrap_or_else(|error| throw_option_error(error));
     let id = next_tls_handle_id();
     servers().lock().unwrap().insert(
         id,
@@ -1309,29 +891,23 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             active_connections: 0,
             closing: false,
             close_event_queued: false,
-            config,
+            tls,
             ticket_keys: vec![0; 48],
             allow_half_open,
             pause_on_connect,
-            certificate: parse_cert_chain(&pem_bytes_from_option(options, "cert"))
-                .first()
-                .map(|certificate| certificate.as_ref().to_vec())
-                .unwrap_or_default(),
-            cert_resolver,
-            sni_callback,
-            alpn_callback,
+            sni_callback: sni_callback.get(),
+            alpn_callback: alpn_callback.get(),
             alpn_protocols: configured_protocols,
-            sni_errors: HashMap::new(),
         },
     );
-    listeners().lock().unwrap().insert(id, HashMap::new());
+    let listener_value = listener_value.get();
     let listener = if is_closure_value(listener_value) {
         pointer_addr(listener_value).unwrap_or(0) as i64
     } else {
         0
     };
     if listener != 0 {
-        register_listener(id, "secureConnection".to_string(), listener, false);
+        register_listener(id, "secureConnection".into(), listener, false, false);
     }
     id
 }
@@ -1363,8 +939,10 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
             alpn_protocol: None,
             servername: None,
             peer_certificate: Vec::new(),
+            peer_issuers: PeerIssuers::default(),
             own_certificate: Vec::new(),
             server_handle: None,
+            choice: None,
         },
     );
     handle
@@ -1396,15 +974,11 @@ pub unsafe extern "C" fn js_tls_server_listen(
     } else {
         TAG_UNDEFINED_BITS as i64
     };
-    let config = {
+    let acceptor = {
         let mut all = servers().lock().unwrap();
         let Some(server) = all.get_mut(&handle) else {
             return handle;
         };
-        let config = server
-            .config
-            .clone()
-            .unwrap_or_else(build_empty_server_config);
         server.bound_port = port;
         server.bound_host = host.clone();
         liveness::update_server(server, |server| {
@@ -1415,21 +989,14 @@ pub unsafe extern "C" fn js_tls_server_listen(
         });
         let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
         if cb != 0 {
-            register_listener(handle, "listening".to_string(), cb, true);
+            register_listener(handle, "listening".into(), cb, true, false);
         }
-        (config, server.cert_resolver.clone(), server.allow_half_open)
-    };
-    let (config, cert_resolver, allow_half_open) = config;
-    turnloop_server::listen(
-        handle,
-        host,
-        port,
         turnloop_server::Acceptor {
-            config,
-            cert_resolver,
-            allow_half_open,
-        },
-    );
+            tls: server.tls.clone(),
+            allow_half_open: server.allow_half_open,
+        }
+    };
+    turnloop_server::listen(handle, host, port, acceptor);
     handle
 }
 
@@ -1437,7 +1004,7 @@ pub unsafe extern "C" fn js_tls_server_listen(
 pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) -> i64 {
     let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
     if cb != 0 {
-        register_listener(handle, "close".to_string(), cb, true);
+        register_listener(handle, "close".into(), cb, true, false);
     }
     let listener_open = servers()
         .lock()
@@ -1473,58 +1040,6 @@ pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_on(handle: i64, event_ptr: i64, cb_bits: i64) -> i64 {
-    let Some(event) = string_from_header(event_ptr as *const StringHeader) else {
-        return handle;
-    };
-    let cb = pointer_addr(f64_from_raw_bits(cb_bits)).unwrap_or(0) as i64;
-    register_listener(handle, event, cb, false);
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_once(handle: i64, event_ptr: i64, cb_bits: i64) -> i64 {
-    let Some(event) = string_from_header(event_ptr as *const StringHeader) else {
-        return handle;
-    };
-    let cb = pointer_addr(f64_from_raw_bits(cb_bits)).unwrap_or(0) as i64;
-    register_listener(handle, event, cb, true);
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_remove_listener(
-    handle: i64,
-    event_ptr: i64,
-    cb_bits: i64,
-) -> i64 {
-    if let Some(event) = string_from_header(event_ptr as *const StringHeader) {
-        let cb = pointer_addr(f64_from_raw_bits(cb_bits)).unwrap_or(0) as i64;
-        remove_listener(handle, &event, cb);
-    }
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_remove_all_listeners(handle: i64, event_ptr: i64) -> i64 {
-    let event = string_from_header(event_ptr as *const StringHeader);
-    remove_all_listeners(handle, event.as_deref());
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_listener_count(handle: i64, event_ptr: i64) -> f64 {
-    string_from_header(event_ptr as *const StringHeader)
-        .map(|event| listener_count(handle, &event))
-        .unwrap_or(0.0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut StringHeader {
-    string_header_from_string(&event_names_json(handle))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_set_secure_context(handle: i64, options_bits: i64) {
     let options = f64_from_raw_bits(options_bits);
     let js = JSValue::from_bits(options.to_bits());
@@ -1538,19 +1053,14 @@ pub unsafe extern "C" fn js_tls_server_set_secure_context(handle: i64, options_b
             "ERR_INVALID_ARG_TYPE",
         );
     }
-    let _ = perry_runtime::tls::js_tls_create_secure_context(options);
-    if let Ok((config, new_resolver)) = build_server_config_from_options(options) {
-        if let Some(server) = servers().lock().unwrap().get_mut(&handle) {
-            let selected = new_resolver.default.lock().unwrap().clone();
-            if let Some(resolver) = &server.cert_resolver {
-                *resolver.default.lock().unwrap() = selected.clone();
-            } else {
-                server.cert_resolver = Some(new_resolver);
-                server.config = Some(config);
-            }
-            server.certificate = selected.1;
-        }
+    if let Some(tls) = server_tls(handle) {
+        tls.set_context_value(options);
     }
+}
+
+fn server_tls(handle: i64) -> Option<Arc<ServerTls>> {
+    let servers = servers().lock().unwrap();
+    servers.get(&handle).map(|server| server.tls.clone())
 }
 
 #[unsafe(no_mangle)]
@@ -1562,39 +1072,8 @@ pub unsafe extern "C" fn js_tls_server_add_context(
     if !JSValue::from_bits(hostname.to_bits()).is_any_string() {
         throw_plain_type_error("The \"hostname\" argument must be of type string");
     }
-    let Some(hostname) = value_to_string(hostname) else {
-        throw_type_error(
-            "The \"hostname\" argument must be of type string",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    };
-    if hostname.is_empty() {
-        throw_type_error(
-            "The \"hostname\" argument must not be empty",
-            "ERR_TLS_REQUIRED_SERVER_NAME",
-        );
-    }
-    if !perry_runtime::tls::is_secure_context_instance(context)
-        && (pointer_addr(context).is_none() || is_array_value(context))
-    {
-        throw_type_error(
-            "The \"context\" argument must be a SecureContext or options object",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    }
-    let _ = perry_runtime::tls::js_tls_create_secure_context(context);
-    let Ok((_config, resolver)) = build_server_config_from_options(context) else {
-        throw_type_error("Invalid TLS context", "ERR_INVALID_ARG_VALUE");
-    };
-    let selected = resolver.default.lock().unwrap().clone();
-    if let Some(server) = servers().lock().unwrap().get_mut(&handle) {
-        if let Some(server_resolver) = &server.cert_resolver {
-            server_resolver
-                .contexts
-                .lock()
-                .unwrap()
-                .push((hostname, selected.0, selected.1));
-        }
+    if let Some(tls) = server_tls(handle) {
+        tls.add_context_value(hostname, context);
     }
     undefined()
 }

@@ -979,6 +979,15 @@ pub(crate) fn has_active_process_signal_listeners() -> bool {
     }
 }
 
+/// The number a listener of the signal `name` is called with.
+pub(crate) fn process_signal_number(name: &str) -> i32 {
+    #[cfg(all(target_os = "wasi", target_env = "p1"))]
+    if let Some(slot) = wasi_slot(name) {
+        return i32::from(WASI_SIGNALS[slot].0);
+    }
+    signal_number_by_name(name).unwrap_or(0)
+}
+
 pub(crate) fn take_pending_process_signals() -> Vec<&'static str> {
     #[cfg(unix)]
     {
@@ -1094,7 +1103,7 @@ fn signal_names() -> Vec<&'static str> {
 
 fn read_js_string(value: f64) -> Option<String> {
     let jv = JSValue::from_bits(value.to_bits());
-    if !jv.is_any_string() {
+    if !jv.is_any_string() || crate::string::asymmetric_key_meta(value).is_some() {
         return None;
     }
     let ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
@@ -1129,6 +1138,9 @@ fn is_array_value(jv: JSValue) -> bool {
 }
 
 fn display_value(value: f64) -> String {
+    if let Some(text) = crate::string::key_object_inspected(value) {
+        return text.to_string();
+    }
     if let Some(s) = read_js_string(value) {
         return s;
     }

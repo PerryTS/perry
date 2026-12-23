@@ -126,11 +126,9 @@ pub use dynamic_arith::{
     js_dynamic_ushr, js_numeric_step, js_to_numeric, js_to_primitive_default_for_add,
 };
 
-// ----- Dynamic index get/set + bare-NaN check -----
+// ----- Dynamic index get/set -----
 pub(crate) use dyn_index::{finite_nonnegative_i32_index, finite_nonnegative_u32_index};
-pub use dyn_index::{
-    js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict, js_is_undefined_or_bare_nan,
-};
+pub use dyn_index::{js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict};
 
 // ----- to-string conversion helpers -----
 pub use to_string::{
@@ -153,14 +151,14 @@ pub(crate) use to_string_primitive::{
     to_primitive_levels_check_marks, to_primitive_levels_unwind_to,
 };
 pub(crate) use to_string_radix::coerce_validate_radix;
-pub use to_string_radix::js_jsvalue_to_string_radix;
+pub use to_string_radix::{js_jsvalue_to_string_radix, js_value_to_string_method_arg};
 
 // ----- Equality, comparison, SameValueZero, dynamic string equality -----
-pub(crate) use equality::resolve_forwarding;
 pub use equality::{
     js_dynamic_string_equals, js_jsvalue_compare, js_jsvalue_equals, js_jsvalue_loose_equals,
     js_jsvalue_same_value_zero,
 };
+pub(crate) use equality::{resolve_forwarding, resolve_value_forwarding};
 
 // ----- Truthiness -----
 pub use truthy::js_is_truthy;

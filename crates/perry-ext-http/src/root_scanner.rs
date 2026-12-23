@@ -45,24 +45,21 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
             return;
         }
         visitor.visit_i64_slot(&mut req.socket_handle);
-        visitor.visit_i64_slot(&mut req.request_create_connection);
         visitor.visit_i64_slot(&mut req.response_callback);
         visitor.visit_i64_slot(&mut req.response_raw_wrapper);
         visitor.visit_i64_slot(&mut req.end_callback);
         visit_value(visitor, full_mark, &mut req.abort_signal_bits, &mut named);
         visit_value(visitor, full_mark, &mut req.abort_listener_bits, &mut named);
+        visit_value(visitor, full_mark, &mut req.agent_bits, &mut named);
+        visit_value(visitor, full_mark, &mut req.pool_agent_bits, &mut named);
         visit_value(
             visitor,
             full_mark,
             &mut req.connect_options_bits,
             &mut named,
         );
-        visit_value(
-            visitor,
-            full_mark,
-            &mut req.refused_identity_bits,
-            &mut named,
-        );
+        visit_value(visitor, full_mark, &mut req.queued_options_bits, &mut named);
+        visit_value(visitor, full_mark, &mut req.program_error_bits, &mut named);
         for cb in &mut req.pending_write_callbacks {
             visitor.visit_i64_slot(cb);
         }
@@ -104,6 +101,7 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
             visitor.visit_i64_slot(wrapper);
             visitor.visit_i64_slot(original);
         }
+        visitor.visit_i64_slot(&mut msg.read.response_on_end_fn);
         if full_mark && msg.request_handle != 0 {
             named.push(client_payloads::handle_word(msg.request_handle));
         }
@@ -149,11 +147,13 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         req.response_callback = 0;
         req.response_raw_wrapper = 0;
         req.end_callback = 0;
-        req.request_create_connection = 0;
         req.abort_signal_bits = 0;
         req.abort_listener_bits = 0;
+        req.agent_bits = 0;
+        req.pool_agent_bits = 0;
         req.connect_options_bits = 0;
-        req.refused_identity_bits = 0;
+        req.queued_options_bits = 0;
+        req.program_error_bits = 0;
         req.pending_write_callbacks.clear();
         req.listeners.clear();
         req.tls.check_server_identity_callback = 0;
@@ -167,6 +167,7 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         msg.listeners.clear();
         msg.pipes.clear();
         msg.read.once_targets.clear();
+        msg.read.response_on_end_fn = 0;
         msg.read.pending_error = 0;
     });
     if let Ok(mut queue) = HTTP_PENDING_EVENTS.lock() {

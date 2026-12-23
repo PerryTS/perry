@@ -1,79 +1,55 @@
 //! The key window and what it presents.
 
-use objc2::msg_send;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{msg_send, MainThreadMarker};
+use objc2_ui_kit::{
+    UIApplication, UISceneActivationState, UIViewController, UIWindow, UIWindowScene,
+};
 
-/// Issue #5203 — true when a modal view controller is presented over the key
-/// window's root view controller (StoreKit / ASWebAuthenticationSession / share
-/// sheet / Perry alert). Callers gate destructive root-container rebuilds on
-/// this and defer them until it returns false.
-pub fn system_modal_presented() -> bool {
-    unsafe {
-        let root_vc = key_window_root_vc();
-        if root_vc.is_null() {
-            return false;
-        }
-        let presented: *mut AnyObject = msg_send![root_vc, presentedViewController];
-        !presented.is_null()
-    }
+/// The window that gets the keyboard. On visionOS, where an app can have several scenes, each
+/// can have one: the window of the scene in use goes first, then one of a scene on the screen.
+pub fn key_window() -> Option<Retained<UIWindow>> {
+    let app = UIApplication::sharedApplication(MainThreadMarker::new()?);
+    let behind = |window: &Retained<UIWindow>| {
+        let background = window.windowScene().map_or(true, |scene| {
+            scene.activationState() != UISceneActivationState::ForegroundActive
+        });
+        // UIUserInterfaceActiveAppearanceActive = 1
+        let appearance: isize = unsafe {
+            let traits: Retained<AnyObject> = msg_send![&**window, traitCollection];
+            msg_send![&*traits, activeAppearance]
+        };
+        (background, appearance != 1)
+    };
+    app.connectedScenes()
+        .iter()
+        .filter_map(|scene| scene.downcast::<UIWindowScene>().ok())
+        .flat_map(|scene| scene.windows().to_vec())
+        .filter(|window| window.isKeyWindow())
+        .min_by_key(behind)
+        // A window that belongs to no scene.
+        .or_else(|| unsafe { msg_send![&app, keyWindow] })
 }
 
-/// The key window's rootViewController via the scene graph (iOS 13+), with a
-/// deprecated `keyWindow` fallback. Null when none is found.
-pub unsafe fn key_window_root_vc() -> *mut AnyObject {
-    let app_cls = match AnyClass::get(c"UIApplication") {
-        Some(c) => c,
-        None => return std::ptr::null_mut(),
-    };
-    let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-    if app.is_null() {
-        return std::ptr::null_mut();
-    }
+fn presented_by(controller: &UIViewController) -> Option<Retained<UIViewController>> {
+    unsafe { msg_send![controller, presentedViewController] }
+}
 
-    let mut root_vc: *mut AnyObject = std::ptr::null_mut();
-    let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-    if !scenes.is_null() {
-        let enumerator: *mut AnyObject = msg_send![scenes, objectEnumerator];
-        if !enumerator.is_null() {
-            loop {
-                let scene: *mut AnyObject = msg_send![enumerator, nextObject];
-                if scene.is_null() {
-                    break;
-                }
-                if let Some(ws_cls) = AnyClass::get(c"UIWindowScene") {
-                    let is_ws: bool = msg_send![scene, isKindOfClass: ws_cls];
-                    if !is_ws {
-                        continue;
-                    }
-                }
-                let windows: *mut AnyObject = msg_send![scene, windows];
-                if windows.is_null() {
-                    continue;
-                }
-                let count: i64 = msg_send![windows, count];
-                for i in 0..count {
-                    let w: *mut AnyObject = msg_send![windows, objectAtIndex: i as u64];
-                    if w.is_null() {
-                        continue;
-                    }
-                    let is_key: bool = msg_send![w, isKeyWindow];
-                    if is_key {
-                        root_vc = msg_send![w, rootViewController];
-                        break;
-                    }
-                }
-                if !root_vc.is_null() {
-                    break;
-                }
-            }
-        }
-    }
+/// True when a modal view controller is presented over the key window's root view controller
+/// (StoreKit / ASWebAuthenticationSession / share sheet / Perry alert). Callers gate destructive
+/// root-container rebuilds on this and defer them until it returns false.
+pub fn system_modal_presented() -> bool {
+    key_window()
+        .and_then(|window| window.rootViewController())
+        .is_some_and(|root| presented_by(&root).is_some())
+}
 
-    if root_vc.is_null() {
-        let key_window: *mut AnyObject = msg_send![app, keyWindow];
-        if !key_window.is_null() {
-            root_vc = msg_send![key_window, rootViewController];
-        }
+/// The view controller to present another one from: the last of those the key window presents.
+pub fn topmost_view_controller() -> Option<Retained<UIViewController>> {
+    let mut top = key_window()?.rootViewController()?;
+    while let Some(presented) = presented_by(&top) {
+        top = presented;
     }
-    root_vc
+    Some(top)
 }

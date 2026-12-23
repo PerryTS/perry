@@ -264,6 +264,19 @@ pub fn in_frame<R>(
     })
 }
 
+/// Call a method for its effect: `call!(env, object, "name", "(signature)", arguments...)`.
+macro_rules! call {
+    ($env:expr, $object:expr, $name:literal, $signature:literal $(, $argument:expr)*) => {
+        $env.call_method(
+            $object,
+            jni::jni_str!($name),
+            jni::jni_sig!($signature),
+            &[$($argument),*],
+        )?
+    };
+}
+pub(crate) use call;
+
 /// `extern "C"` accessor used by external `perry.nativeLibrary`
 /// crates that need to make JNI calls back into the host app
 /// (`@perryts/google-auth`, future Android bindings). Returns

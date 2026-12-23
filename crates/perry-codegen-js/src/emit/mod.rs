@@ -60,6 +60,8 @@ pub struct JsEmitter {
     parameter_temp_values: BTreeMap<LocalId, Expr>,
     /// App metadata baked into compile-time `perry/system` introspection APIs.
     app_metadata: AppMetadata,
+    /// `RUNTIME_HELPERS` entries this module references, defined at its top.
+    used_helpers: BTreeSet<&'static str>,
 }
 
 impl JsEmitter {
@@ -84,6 +86,7 @@ impl JsEmitter {
             in_parameter_default: false,
             parameter_temp_values: BTreeMap::new(),
             app_metadata,
+            used_helpers: BTreeSet::new(),
         }
     }
 
@@ -175,6 +178,12 @@ impl JsEmitter {
         }
 
         self.finish_scoped_temp_scope(0, 0, false);
+        let prelude: String = RUNTIME_HELPERS
+            .iter()
+            .filter(|(name, _)| self.used_helpers.contains(name))
+            .map(|(_, source)| *source)
+            .collect();
+        self.output.insert_str(0, &prelude);
 
         // Emit exports object
         if !self.exported_names.is_empty() {
@@ -339,6 +348,18 @@ impl JsEmitter {
         final_name
     }
 
+    /// A compiler-private name no user local or earlier temp of this module uses.
+    pub(super) fn fresh_name(&mut self, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut counter = 2;
+        while self.used_names.contains(&name) {
+            name = format!("{base}_{counter}");
+            counter += 1;
+        }
+        self.used_names.insert(name.clone());
+        name
+    }
+
     pub(super) fn get_local_name(&self, id: LocalId) -> String {
         self.local_names
             .get(&id)
@@ -397,6 +418,8 @@ mod decls;
 mod exprs;
 mod exprs_more;
 mod helpers;
+#[cfg(test)]
+mod lowered_tests;
 mod native;
 #[cfg(test)]
 mod scoped_temp_tests;
@@ -404,4 +427,4 @@ mod stmts;
 
 // --- Internal re-exports for sibling modules (`use super::*;`) ---
 
-pub(super) use helpers::{gen_short_name, is_js_reserved, is_valid_identifier};
+pub(super) use helpers::{gen_short_name, is_js_reserved, is_valid_identifier, RUNTIME_HELPERS};

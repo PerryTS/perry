@@ -13,34 +13,32 @@ use super::*;
 ///   - `instanceof KeyObject` is not required for HS* algorithms (jose
 ///     accepts Uint8Array directly per `getSignVerifyKey`).
 ///
-/// `key_ptr` may point at a Buffer (already bytes) or a StringHeader
-/// (utf8 string literal). The `encoding` arg honors Node/Buffer string
-/// decoding semantics (#2954): `hex`/`base64`/`base64url` are lenient (hex
-/// stops at the first invalid/incomplete pair, base64 ignores noise),
-/// `latin1`/`ascii`/`utf16le`/`ucs2` affect the bytes, and an unknown
-/// encoding name throws `TypeError [ERR_UNKNOWN_ENCODING]` — mirroring
-/// `Buffer.from(string, encoding)`.
+/// `key` is a string or bytes; any other value throws. `encoding` honors
+/// Node/Buffer string decoding semantics (#2954): `hex`/`base64`/`base64url`
+/// are lenient (hex stops at the first invalid/incomplete pair, base64 ignores
+/// noise), `latin1`/`ascii`/`utf16le`/`ucs2` affect the bytes, and an unknown
+/// name throws `TypeError [ERR_UNKNOWN_ENCODING]` — mirroring
+/// `Buffer.from(string, encoding)`. It applies to a string key only, and a
+/// value that is no string, or an empty one, means utf8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_secret_key(
-    key_ptr: i64,
-    encoding_ptr: i64,
+pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
+    key: f64,
+    encoding: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let raw = bytes_from_ptr(key_ptr);
-    let bytes = if encoding_ptr >= 0x1000 {
-        // The `encoding` arg is passed as a raw StringHeader pointer (i64),
-        // not NaN-boxed, by the codegen call site. Read its name directly.
-        let name = String::from_utf8(bytes_from_ptr(encoding_ptr))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match encoding_tag_from_name(&name) {
-            Some(tag) => decode_string_bytes_with_tag(&raw, tag),
-            // Unknown encoding name → Node throws ERR_UNKNOWN_ENCODING.
-            None => throw_unknown_encoding(&name),
-        }
+    if !is_byte_source(key) {
+        perry_runtime::validators::throw_invalid_arg_type(
+            "key",
+            "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+            key,
+        );
+    }
+    let bytes = if JSValue::from_bits(key.to_bits()).is_any_string() {
+        // Resolved before the key is copied: an unknown name throws.
+        let named = name_bytes(encoding).is_some_and(|name| !name.is_empty());
+        let tag = encoding_tag_from_arg(named.then_some(encoding)).unwrap_or(EncodingTag::Utf8);
+        encoded_argument_bytes(key, Some(tag))
     } else {
-        // No encoding arg: the input is a Buffer (already bytes) or a utf8
-        // string literal — pass the raw bytes through unchanged.
-        raw
+        Zeroizing::new(argument_bytes(key))
     };
     crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
@@ -67,21 +65,30 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     let alg = String::from_utf8(bytes_from_ptr(alg_ptr))
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let length_bits = match object_field_bits(options_bits.to_bits(), b"length") {
-        Some(bits) => bits,
-        None => return std::ptr::null_mut(),
-    };
-    let length = f64::from_bits(length_bits) as i32;
-    let byte_len = match alg.as_str() {
-        "aes" => match length {
-            128 => 16,
-            192 => 24,
-            256 => 32,
-            _ => return std::ptr::null_mut(),
-        },
-        "hmac" if length >= 8 => (length / 8) as usize,
+    let aes = match alg.as_str() {
+        "aes" => true,
+        "hmac" => false,
         _ => return std::ptr::null_mut(),
     };
+    drop(alg);
+    perry_runtime::validators::validate_object(options_bits, "options");
+    let value = object_field_value(options_bits.to_bits(), b"length");
+    let length = f64::from_bits(value.bits());
+    let bits = if !aes {
+        perry_runtime::validators::validate_int32(length, "options.length", 8, i32::MAX)
+    } else if value.is_number() && length.fract() == 0.0 {
+        length as i32
+    } else {
+        0
+    };
+    if aes && !matches!(bits, 128 | 192 | 256) {
+        perry_runtime::validators::throw_invalid_arg_value(
+            "options.length",
+            "must be one of: 128, 192, 256",
+            &super::mac::inspected(length),
+        );
+    }
+    let byte_len = (bits / 8) as usize;
     let mut bytes = vec![0u8; byte_len];
     getrandom::fill(&mut bytes).expect("OS RNG");
     crate::crypto::install_at_birth();
@@ -146,11 +153,17 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
     alg_ptr: i64,
     options_bits: f64,
     callback_bits: f64,
 ) -> f64 {
+    // `generateKeyPair(type, callback)`.
+    let (options_bits, callback_bits) = if js_is_function(options_bits) {
+        (nanbox_undefined(), options_bits)
+    } else {
+        (options_bits, callback_bits)
+    };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback_bits);
     let generated = super::sign::generate_named_key_pair(alg_ptr, options_bits);
@@ -180,15 +193,19 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
         );
         return undefined;
     }
-    let public_key =
-        js_object_get_field_by_name(pair, js_string_from_bytes(b"publicKey".as_ptr(), 9));
-    let private_key =
-        js_object_get_field_by_name(pair, js_string_from_bytes(b"privateKey".as_ptr(), 10));
+    let pair = scope.root_raw_mut_ptr(pair);
+    let member = |name: &[u8]| {
+        let name = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let value = js_object_get_field_by_name(pair.get_raw_mut_ptr(), name);
+        scope.root_nanbox_f64(f64::from_bits(value.bits()))
+    };
+    let public_key = member(b"publicKey");
+    let private_key = member(b"privateKey");
     schedule_node_style_callback3(
         callback.get_nanbox_f64(),
         null,
-        f64::from_bits(public_key.bits()),
-        f64::from_bits(private_key.bits()),
+        public_key.get_nanbox_f64(),
+        private_key.get_nanbox_f64(),
         "KEYPAIRGENREQUEST",
     );
     undefined

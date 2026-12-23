@@ -38,6 +38,8 @@ pub(super) mod feature_detect;
 mod import_helpers;
 mod import_meta_require;
 mod import_meta_resolve;
+#[cfg(test)]
+mod inline_tests;
 mod json_module;
 mod macros;
 mod native_addon;
@@ -52,6 +54,7 @@ pub(super) mod static_require_transform;
 #[cfg(test)]
 mod tests;
 mod unresolved;
+pub(super) use unresolved::import_line;
 mod walk;
 mod wasm_asset;
 mod worker;
@@ -669,7 +672,7 @@ fn collect_module_one(
         .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "cts"))
         && !super::resolve::tsconfig_paths::use_define_for_class_fields(&canonical);
 
-    // If type checking is enabled, resolve types from tsgo before lowering
+    // If type checking is enabled, resolve types from TypeScript before lowering
     let resolved_types = if ctx.type_checker.is_some() {
         let positions = crate::commands::typecheck::collect_untyped_positions(ast_module);
         if !positions.is_empty() {
@@ -677,6 +680,7 @@ fn collect_module_one(
             match crate::commands::typecheck::resolve_types_for_file(
                 client,
                 &source_file_path,
+                &source,
                 &positions,
             ) {
                 Ok(types) => {
@@ -816,7 +820,7 @@ fn collect_module_one(
         dynamic_ast,
         perry_codegen::realm_manifest::REALM,
     ));
-    let patched_before = ctx.patched_builtins.len();
+    let patched_before = ctx.patched_builtins.len_without_statics();
     let guarded_before = ctx
         .patched_builtins
         .dynamic_code_reach
@@ -857,7 +861,9 @@ fn collect_module_one(
         .patched_builtins
         .dynamic_code_reach
         .rebinds_global_functions();
-    if (ctx.patched_builtins.len() != patched_before || guarded_now != guarded_before)
+    if (ctx.patched_builtins.len_without_statics() != patched_before
+        || guarded_now != guarded_before
+        || perry_hir::patched_builtins::static_queries_flip(&ctx.patched_builtins))
         && ctx.patched_builtins_lowered_modules > 0
     {
         ctx.patched_builtins_grew_after_lower = true;
@@ -1434,6 +1440,15 @@ fn collect_module_one(
             import.module_kind = ModuleKind::NativeCompiled;
             continue;
         }
+        if let Some(target) = super::cjs_wrap::required_esm::facade_target(&import.source) {
+            let path = super::cjs_wrap::required_esm::write_facade(&ctx.cache_dir, target)?;
+            // Compiled natively wherever the cache dir is, as `perry:cjs`.
+            ctx.aot_discovered_modules.insert(path.clone());
+            import.resolved_path = Some(path.to_string_lossy().into_owned());
+            import.module_kind = ModuleKind::NativeCompiled;
+            pending.push(path);
+            continue;
+        }
         // A native dynamic import owns the same ordinary ESM namespace as
         // a static namespace import. Keep default/named native imports native:
         // their binding values and method lowering already have the right ABI.
@@ -1768,9 +1783,9 @@ fn collect_module_one(
                                     parse_native_library_manifest(dir, module_name, target)?
                                 {
                                     // #466 Phase 2: refuse to load a wrapper whose
-                                    // declared abiVersion is incompatible with the
-                                    // bundled perry-ffi. Missing field warns but
-                                    // continues during the v0.5.x cycle.
+                                    // declared abiVersion admits no manifest ABI this
+                                    // build implements, or that uses a descriptor newer
+                                    // than the ABI it declares.
                                     if let Err(msg) =
                                         super::resolve::validate_abi_version(&manifest)
                                     {
@@ -1869,9 +1884,9 @@ fn collect_module_one(
                                     parse_native_library_manifest(dir, module_name, target)?
                                 {
                                     // #466 Phase 2: refuse to load a wrapper whose
-                                    // declared abiVersion is incompatible with the
-                                    // bundled perry-ffi. Missing field warns but
-                                    // continues during the v0.5.x cycle.
+                                    // declared abiVersion admits no manifest ABI this
+                                    // build implements, or that uses a descriptor newer
+                                    // than the ABI it declares.
                                     if let Err(msg) =
                                         super::resolve::validate_abi_version(&manifest)
                                     {

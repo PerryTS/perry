@@ -82,8 +82,16 @@ console.log(y[6], get(z, 1));
 #[test]
 fn inlined_call_leaves_a_dead_original_copy() {
     let pf = solve(true);
-    assert_eq!(ta_kind(&pf, "d[6] = 1"), Some(1), "{}", ta_line(&pf, "d[6] = 1"));
-    assert!(quiet(&pf, "a[i]"), "quiet element read through the inlined copy");
+    assert_eq!(
+        ta_kind(&pf, "d[6] = 1"),
+        Some(1),
+        "{}",
+        ta_line(&pf, "d[6] = 1")
+    );
+    assert!(
+        quiet(&pf, "a[i]"),
+        "quiet element read through the inlined copy"
+    );
 }
 
 #[test]
@@ -96,6 +104,11 @@ fn a_site_no_copy_of_which_runs_stays_refused() {
 #[test]
 fn without_inlining_the_single_copy_decides() {
     let pf = solve(false);
-    assert_eq!(ta_kind(&pf, "d[6] = 1"), Some(1), "{}", ta_line(&pf, "d[6] = 1"));
+    assert_eq!(
+        ta_kind(&pf, "d[6] = 1"),
+        Some(1),
+        "{}",
+        ta_line(&pf, "d[6] = 1")
+    );
     assert!(quiet(&pf, "a[i]"));
 }

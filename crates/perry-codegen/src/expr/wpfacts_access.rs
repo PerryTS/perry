@@ -372,12 +372,65 @@ pub(crate) fn class_method_target<'a>(
     if ctx.wpfacts_off {
         return None;
     }
-    let targets = ctx
+    let targets = &ctx
+        .wpfacts
+        .class_method_calls
+        .get(&(*byte_offset, property.to_string()))?
+        .targets;
+    let at = targets.binary_search_by_key(&cid, |(c, ..)| *c).ok()?;
+    Some(targets[at].1.as_str())
+}
+
+/// R-ABSENT-ARM: the receiver classes that lack `property` at the call of
+/// `member` for their instances' life, beside classes with a method
+/// (`ClassMethodCall::absent`); empty where the facts name none.
+pub(crate) fn class_method_absent(ctx: &FnCtx<'_>, member: &Expr, property: &str) -> Vec<u32> {
+    let Expr::PropertyGet { byte_offset, .. } = member else {
+        return Vec::new();
+    };
+    if ctx.wpfacts_off {
+        return Vec::new();
+    }
+    ctx.wpfacts
+        .class_method_calls
+        .get(&(*byte_offset, property.to_string()))
+        .map_or_else(Vec::new, |call| call.absent.clone())
+}
+
+/// R5: the whole receiver of the call of `member`, where the facts name a
+/// body for every value it may hold (`ElisionFacts::class_method_calls`), or
+/// say that its class lacks the method (the third answer, the absent classes),
+/// whatever expression it is and whether or not this module knows the
+/// classes. `None`: another value may reach it, or it is no object (a
+/// scalar-replaced binding, a static method's `this`).
+pub(crate) fn class_method_switch(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    member: &Expr,
+    property: &str,
+) -> Option<(bool, Vec<(u32, String, crate::DirectAbi)>, Vec<u32>)> {
+    let Expr::PropertyGet { byte_offset, .. } = member else {
+        return None;
+    };
+    if ctx.wpfacts_off
+        || !perry_hir::method_call::named_site(property, *byte_offset)
+        || ctx.is_static_class_this(object)
+        || scalar_receiver(ctx, object)
+    {
+        return None;
+    }
+    let call = ctx
         .wpfacts
         .class_method_calls
         .get(&(*byte_offset, property.to_string()))?;
-    let at = targets.binary_search_by_key(&cid, |(c, _)| *c).ok()?;
-    Some(targets[at].1.as_str())
+    let nullish = call.nullish?;
+    (!call.targets.is_empty()).then(|| {
+        (
+            nullish && !tested_in_block(ctx, object),
+            call.targets.clone(),
+            call.absent.clone(),
+        )
+    })
 }
 
 pub(crate) fn receiver_checked(ctx: &FnCtx<'_>, object: &Expr) {
@@ -1008,8 +1061,25 @@ pub(crate) fn prove(
         );
     }
     let guarded = checked;
+    // R-WORD-UNSTABLE: the selector's last class is its default arm, the
+    // only arm that needs no identity.
+    let unstable: Vec<bool> = recv
+        .class_ids
+        .iter()
+        .map(|&c| ctx.program_layouts.word_unstable(c))
+        .collect();
+    let Some(order) = selector_order(&slots, &unstable, selector_sabotage()) else {
+        crate::fallback_diag::refuse(
+            "receiver classes without a class id hold the key at different slots",
+        );
+        return None;
+    };
+    let class_ids: Vec<u32> = order.iter().map(|&i| recv.class_ids[i]).collect();
+    let names: Vec<String> = order.iter().map(|&i| names[i].clone()).collect();
+    let slots: Vec<u32> = order.iter().map(|&i| slots[i]).collect();
+    let slot = slots.first().copied().or(slot);
     let proof = FieldProof {
-        class_ids: recv.class_ids.clone(),
+        class_ids,
         class_names: names,
         slot: slot.or_else(|| {
             crate::fallback_diag::refuse("receiver has no class");
@@ -1306,12 +1376,48 @@ pub(crate) fn emit_slot_ptr(
     super::receiver_range::emit_field_ptr(blk, &biased, header + i64::from(slot) * 8)
 }
 
+/// The order of a proof's classes in its slot selector (R-WORD-UNSTABLE):
+/// the classes told by their class id first, in their order, then the
+/// word-unstable ones (`ProgramLayouts::word_unstable`). The selector's last
+/// class is its default arm, and an arm whose slot is the default's is no
+/// arm, so the word-unstable classes are never tested when they hold the key
+/// at one slot: the proof says the receiver is one of the classes, and one
+/// that carries none of the tested class ids reads that slot. `None` when
+/// they hold it at different slots: nothing constant tells them apart, and
+/// the site takes its complete generic operation.
+///
+/// `sabotage` (`PERRY_FACTS_SABOTAGE=wordsel`, negative control) puts the
+/// word-unstable classes first and refuses nothing: their objects read the
+/// default arm's slot, another class's.
+pub(crate) fn selector_order(
+    slots: &[u32],
+    unstable: &[bool],
+    sabotage: bool,
+) -> Option<Vec<usize>> {
+    let of = |want: bool| (0..slots.len()).filter(move |&i| unstable[i] == want);
+    if sabotage {
+        return Some(of(true).chain(of(false)).collect());
+    }
+    let mut held = of(true).map(|i| slots[i]);
+    if let Some(first) = held.next() {
+        if held.any(|s| s != first) {
+            return None;
+        }
+    }
+    Some(of(false).chain(of(true)).collect())
+}
+
+fn selector_sabotage() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("wordsel"))
+}
+
 /// `i32` `arm(slot)` of the receiver's class (§3.7 case 2): the header's
 /// class id against the proof's class ids, constants of the compile. The
 /// last class is the default arm: the proof says the receiver is one of
-/// them. A literal family's objects name class 0 and carry the family's
-/// layout word instead, so that class is also told by the word, as the
-/// guard admits it.
+/// them. No arm is selected by a layout word: a class whose objects carry
+/// no class id is word-unstable, and `prove` ([`selector_order`]) leaves
+/// such classes to the default arm.
 fn select_by_class(
     ctx: &mut FnCtx<'_>,
     biased: &str,
@@ -1319,20 +1425,15 @@ fn select_by_class(
     arm: impl Fn(u32) -> String,
 ) -> String {
     let n = p.class_ids.len();
-    let words: Vec<Option<String>> = (0..n)
-        .map(|i| {
-            let c = p.class_ids[i];
-            if i + 1 < n
-                && p.slots[i] != p.slots[n - 1]
-                && ctx.program_layouts.literal_families.contains(&c)
-            {
-                crate::lower_call::direct_method_guard::family_layout_id(ctx, c)
-            } else {
-                None
-            }
-        })
-        .collect();
-    select_arms(ctx.block(), biased, &p.class_ids, &p.slots, &words, arm)
+    debug_assert!(
+        selector_sabotage()
+            || (0..n).all(|i| p.slots[i] == p.slots[n - 1]
+                || !ctx.program_layouts.word_unstable(p.class_ids[i])),
+        "a word-unstable class on a selector arm: {:?} {:?}",
+        p.class_ids,
+        p.slots
+    );
+    select_arms(ctx.block(), biased, &p.class_ids, &p.slots, arm)
 }
 
 fn select_arms(
@@ -1340,7 +1441,6 @@ fn select_arms(
     biased: &str,
     class_ids: &[u32],
     slots: &[u32],
-    family_words: &[Option<String>],
     arm: impl Fn(u32) -> String,
 ) -> String {
     let hdr = super::receiver_range::emit_field_ptr(blk, biased, 0);
@@ -1351,16 +1451,7 @@ fn select_arms(
         if slots[i] == slots[n - 1] {
             continue;
         }
-        let mut eq = blk.icmp_eq(I32, &cid, &class_ids[i].to_string());
-        if let Some(id) = &family_words[i] {
-            let word_ptr = super::receiver_range::emit_field_ptr(blk, biased, 4);
-            let word = blk.load(I32, &word_ptr);
-            let by_word = blk.icmp_eq(I32, &word, id);
-            // 0: the runtime could not register the layout.
-            let registered = blk.icmp_ne(I32, id, "0");
-            let by_word = blk.and(crate::types::I1, &by_word, &registered);
-            eq = blk.or(crate::types::I1, &eq, &by_word);
-        }
+        let eq = blk.icmp_eq(I32, &cid, &class_ids[i].to_string());
         v = blk.select(crate::types::I1, &eq, I32, &arm(slots[i]), &v);
     }
     v
@@ -1414,7 +1505,7 @@ pub(crate) fn emit_nullish_throw_test(
     // path sees an object without testing again.
     crate::expr::calls::emit_call_location_at(ctx, byte_offset);
     let hit_idx = ctx.new_block("wpf.get.obj");
-    let miss_idx = ctx.new_block("wpf.get.nullish");
+    let miss_idx = ctx.new_cold_block("wpf.get.nullish");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
     let obj_bits = ctx.block().bitcast_double_to_i64(recv_box);
@@ -1468,8 +1559,9 @@ pub(crate) fn emit_complete_read_throw(ctx: &mut FnCtx<'_>, obj_bits: &str, prop
 /// instance and on its whole prototype chain (`ElisionFacts::key_absent`):
 /// OrdinaryGet (ECMA-262 10.1.8.1) reaches the chain's end and gives
 /// `undefined`. Unguarded proofs only (a guarded receiver may be another
-/// object). `Some(nullable)`: whether the nullish test stays.
-fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> {
+/// object). `Some((nullable, classes))`: whether the nullish test stays, and
+/// the receiver classes (check mode tests the claim: `verify_facts::absent`).
+fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<(bool, Vec<u32>)> {
     if property.starts_with('#')
         || crate::expr::element_shape_loop_fact_for_property_get(ctx, object, property).is_some()
     {
@@ -1485,7 +1577,8 @@ fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> 
     {
         return None;
     }
-    Some(recv.nullable && !tested_in_block(ctx, object))
+    let nullable = recv.nullable && !tested_in_block(ctx, object);
+    Some((nullable, recv.class_ids.to_vec()))
 }
 
 pub(crate) fn try_lower_get(
@@ -1494,12 +1587,13 @@ pub(crate) fn try_lower_get(
     property: &str,
     byte_offset: u32,
 ) -> Result<Option<String>> {
-    if let Some(nullable) = prove_absent(ctx, object, property) {
+    if let Some((nullable, classes)) = prove_absent(ctx, object, property) {
         crate::expr::note_site("case1-wpfacts-absent");
         let recv_box = lower_expr(ctx, object)?;
         if nullable {
             emit_nullish_throw_test(ctx, object, &recv_box, property, byte_offset, None);
         }
+        crate::verify_facts::absent_key(ctx, &recv_box, property, &classes);
         return Ok(Some(crate::nanbox::double_literal(f64::from_bits(
             crate::nanbox::TAG_UNDEFINED,
         ))));
@@ -1637,7 +1731,7 @@ fn lower_guarded_get(
         None
     };
     let hit_idx = ctx.new_block("wpf.gget.hit");
-    let miss_idx = ctx.new_block("wpf.gget.miss");
+    let miss_idx = ctx.new_cold_block("wpf.gget.miss");
     let done_idx = ctx.new_block("wpf.gget.done");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
@@ -2056,7 +2150,52 @@ pub(crate) fn try_lower_proven_getter(
     if nullable && !tested_in_block(ctx, object) {
         emit_nullish_throw_test(ctx, object, &recv, property, offset, None);
     }
+    if crate::verify_facts::enabled() {
+        witness_proven_accessor(ctx, &recv, property, &fn_name, false);
+    }
     Ok(Some(ctx.block().call(DOUBLE, &fn_name, &[(DOUBLE, &recv)])))
+}
+
+/// VFSUITE1: a facts-verification build checks what a proven accessor call
+/// relies on, at the call, after the receiver (and its nullish test) and
+/// before the getter runs (a setter: after the value, before the setter):
+/// the receiver `recv` is an object, has no own `property`, and its
+/// prototype chain gives an accessor whose getter (`setter`: setter) is
+/// exactly the body `fn_name`. A miss is a false proof
+/// (`perry_verify_facts_accessor`).
+pub(crate) fn witness_proven_accessor(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    property: &str,
+    fn_name: &str,
+    setter: bool,
+) {
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::AccessorCall,
+        || serde_json::json!({ "key": property, "callee": fn_name, "setter": setter }),
+    );
+    let idx = ctx.strings.intern(property);
+    let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
+    let key = ctx.block().load(DOUBLE, &key_handle);
+    let entry = format!("ptrtoint (ptr @{fn_name} to i64)");
+    let half = if setter { "setter" } else { "getter" };
+    let what =
+        format!("the receiver of .{property} is an object whose {property} {half} is {fn_name}");
+    let site =
+        crate::verify_facts::site_arg(ctx, &what, crate::verify_facts::Fact::AccessorCall, &[]);
+    let len = site.len.clone().expect("verification site metadata");
+    ctx.block().call(
+        I32,
+        "perry_verify_facts_accessor",
+        &[
+            (DOUBLE, recv),
+            (DOUBLE, &key),
+            (I64, &entry),
+            (I32, if setter { "1" } else { "0" }),
+            (I64, &site.pointer),
+            (I64, &len),
+        ],
+    );
 }
 
 /// A named read proven to call a `URL.prototype` attribute getter

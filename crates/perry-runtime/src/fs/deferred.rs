@@ -63,7 +63,7 @@ fn path_key(path: f64) -> Option<String> {
     if super::numeric_fd_value(path).is_some() {
         return None;
     }
-    unsafe { super::decode_path_value(path) }
+    unsafe { super::decode_path_value(path) }.map(super::FsPath::into_text)
 }
 
 fn track_pending_path_write(path: f64) {
@@ -227,14 +227,14 @@ fn park_promise(path: f64, data: f64, options: f64, mode: f64) -> f64 {
 /// `fs.promises.appendFile(path, data[, options])`.
 pub(crate) fn defer_append_file_promise(path: f64, data: f64, options: f64) -> f64 {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park_promise(path, data, options, MODE_APPEND_PROMISE)
 }
 
 /// `fs.promises.writeFile(path, data[, options])`.
 pub(crate) fn defer_write_file_promise(path: f64, data: f64, options: f64) -> f64 {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park_promise(path, data, options, MODE_WRITE_PROMISE)
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn defer_append_file_callback(
     callback: *const ClosureHeader,
 ) {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park(
         path,
         data,
@@ -271,7 +271,7 @@ pub(crate) fn defer_write_file_callback(
     callback: *const ClosureHeader,
 ) {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park(
         path,
         data,
@@ -496,7 +496,7 @@ fn open_for_write(mode: f64, path: f64, options: f64) {
     let append = mode == MODE_APPEND_PROMISE || mode == MODE_APPEND_CALLBACK;
     if let Some(bits) = numeric_open_flags(options.get_nanbox_f64()) {
         open_with_flag_bits(
-            &path,
+            path.as_path(),
             bits,
             super::write_mode_from_options(options.get_nanbox_f64()),
         );
@@ -535,8 +535,8 @@ fn numeric_open_flags(options: f64) -> Option<i32> {
 /// The open those bits ask for, closed at once: only `O_CREAT` and `O_TRUNC`
 /// change the file.
 #[cfg(unix)]
-fn open_with_flag_bits(path: &str, bits: i32, mode: Option<u32>) {
-    let Ok(path) = std::ffi::CString::new(path) else {
+fn open_with_flag_bits(path: &std::path::Path, bits: i32, mode: Option<u32>) {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
         return;
     };
     let mode = mode.unwrap_or(0o666) as libc::c_uint;
@@ -549,7 +549,7 @@ fn open_with_flag_bits(path: &str, bits: i32, mode: Option<u32>) {
 // shortcut: numeric flags at exit are skipped off unix, which never loses
 // data; map them to `OpenOptions` if a Windows exit case needs the open.
 #[cfg(not(unix))]
-fn open_with_flag_bits(_path: &str, _bits: i32, _mode: Option<u32>) {}
+fn open_with_flag_bits(_path: &std::path::Path, _bits: i32, _mode: Option<u32>) {}
 
 pub(crate) fn complete_deferred_write(
     sink: f64,

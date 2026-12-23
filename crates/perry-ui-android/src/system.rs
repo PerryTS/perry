@@ -5,11 +5,6 @@ use jni::JValue;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: usize) -> *const u8;
-    fn js_nanbox_string(ptr: *const u8) -> f64;
-}
-
 /// Open a URL in the default browser via Intent.ACTION_VIEW.
 pub fn open_url(url_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
@@ -269,11 +264,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationTap(
 
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = id.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-        let id_value = unsafe {
-            let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            js_nanbox_string(ptr)
-        };
+        let id_value = perry_ui::js::string(&rust_str);
         // `action` is always undefined until #97 follow-up wires action buttons.
         const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
         let action_value = f64::from_bits(TAG_UNDEFINED);
@@ -351,11 +342,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationToken(
     }
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = token.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-        let token_value = unsafe {
-            let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            js_nanbox_string(ptr)
-        };
+        let token_value = perry_ui::js::string(&rust_str);
         crate::callback::invoke1(key, token_value);
     });
 }
@@ -375,16 +362,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationReceive(
     }
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = payload_json.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-
-        unsafe extern "C" {
-            fn js_json_parse(text_ptr: *const u8) -> u64;
-        }
-        let payload_value = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            let bits = js_json_parse(str_ptr);
-            f64::from_bits(bits)
-        };
+        let payload_value = perry_ui::js::json(&rust_str);
         crate::callback::invoke1(key, payload_value);
     });
 }
@@ -410,17 +388,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationBackgroundRec
     }
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = payload_json.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
 
         unsafe extern "C" {
-            fn js_json_parse(text_ptr: *const u8) -> u64;
             fn js_promise_run_microtasks() -> i32;
         }
-        let payload_value = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            let bits = js_json_parse(str_ptr);
-            f64::from_bits(bits)
-        };
+        let payload_value = perry_ui::js::json(&rust_str);
         crate::callback::invoke1(key, payload_value);
 
         // Drive the microtask pump a few times so an async callback that awaits

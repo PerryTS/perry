@@ -210,6 +210,17 @@ pub(super) fn class_value_band(class_id: u32) -> Option<(usize, u32)> {
     }
 }
 
+/// The class id at `offset` of class-id band `band` ([`class_value_band`]'s
+/// inverse).
+pub(super) fn class_id_in_band(band: usize, offset: u32) -> u32 {
+    match band {
+        0 => offset,
+        1 => FIRST_RUNTIME_CLASS_ID + offset,
+        2 => SYNTHETIC_CLASS_ID_BASE + offset,
+        _ => SYNTHETIC_CLASS_ID_END + offset,
+    }
+}
+
 #[allow(clippy::declare_interior_mutable_const)]
 const EMPTY_CLASS_VALUE_DIR: std::cell::Cell<ClassValueDir> = std::cell::Cell::new(ClassValueDir {
     pages: std::ptr::null_mut(),
@@ -1319,9 +1330,11 @@ pub unsafe extern "C" fn js_class_static_field_put(
     name_len: i64,
     value: f64,
 ) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
     let key = crate::string::js_string_from_bytes(name_ptr, name_len as u32);
     let receiver = class_value_ptr(class_id as u32) as *mut crate::object::ObjectHeader;
-    crate::object::js_object_set_field_by_name(receiver, key, value);
+    crate::object::js_object_set_field_by_name(receiver, key, value.get_nanbox_f64());
 }
 
 /// The address of class `class_id`'s [[Prototype]] (0 when null): the

@@ -1,0 +1,9 @@
+TypeError Cannot replace built-in member Function.prototype.call
+true f B
+TypeError Cannot replace built-in member Function.prototype.apply
+true f D
+TypeError Cannot replace built-in member Function.prototype.call
+f F f G
+TypeError Cannot redefine built-in member Function.prototype.call
+TypeError Cannot delete built-in member Function.prototype.apply
+f H f I

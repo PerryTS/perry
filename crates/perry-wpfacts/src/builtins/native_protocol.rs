@@ -1257,7 +1257,13 @@ pub fn note_native_set_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str
 /// there is nothing to record, so it is covered. The settle steps that
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
-fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
+pub(crate) fn write_covered(
+    m: &Model,
+    t: Tok,
+    k: Option<Atom>,
+    accessor: bool,
+    value: WriteValue,
+) -> bool {
     if (t == TOP && !m.foreign_code()) || !records_native_writes(m, t) {
         return true;
     }
@@ -1501,16 +1507,34 @@ pub fn settle_native_given(m: &mut Model) -> bool {
                 }
             }
         }
-        let ks: Vec<Option<Atom>> = match known {
-            true => keys.into_iter().map(Some).collect(),
-            false => vec![None],
+        let lost = match known {
+            true => super::lost_keys(m, t, src, &seen, &keys),
+            false => Vec::new(),
         };
-        for k in ks {
-            let value = match k {
-                Some(a) if exact => WriteValue::Value(given_read(m, src, a)),
-                _ => WriteValue::Opaque,
-            };
-            if write_covered(m, t, k, !exact, value) {
+        let ks: Vec<(Option<Atom>, WriteValue)> = match known {
+            true => {
+                let mut ks = Vec::with_capacity(keys.len() + 2 * lost.len());
+                for a in keys {
+                    let value = match exact {
+                        true => WriteValue::Value(given_read(m, src, a)),
+                        false => WriteValue::Opaque,
+                    };
+                    ks.push((Some(a), value));
+                }
+                let null = m.nodes[src as usize].prim & prim::NULL != 0;
+                for a in lost {
+                    let n = given_read(m, src, a);
+                    ks.push((Some(a), WriteValue::NonEnumerable(n)));
+                    if null {
+                        ks.push((Some(a), WriteValue::Absent));
+                    }
+                }
+                ks
+            }
+            false => vec![(None, WriteValue::Opaque)],
+        };
+        for (k, value) in ks {
+            if write_covered(m, t, k, matches!(value, WriteValue::Opaque), value) {
                 continue;
             }
             more = true;

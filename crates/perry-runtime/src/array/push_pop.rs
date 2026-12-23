@@ -87,7 +87,9 @@ crate::cteval!(pure);
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call.
+/// receiver registers stay valid across the call. Not a GC leaf: a large grow
+/// births young-large storage, which arms the loop poll
+/// (`arm_young_after_large_birth`), so its class is `AllocOnly`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
@@ -256,7 +258,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // The no-collect form has just declined every request past the
         // ceiling, so `wanted` is its capacity as is. Only the collecting form
         // can answer with the RangeError, and the no-collect one carries no
-        // edge to the throw at all (`js_array_grow_for_push` is a GC leaf).
+        // edge to the throw at all (`js_array_grow_for_push` never throws).
         let new_capacity = if MAY_COLLECT {
             super::alloc::array_capacity_or_throw(wanted)
         } else {
@@ -1253,6 +1255,64 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     js_array_push_f64(cleaned, value)
 }
 
+/// `arr.push(...items)` with any number of items, for a receiver proven an
+/// Array whose `push` is the realm's (23.1.3.23): one length read, one Set per
+/// item, one length Set. Returns the (possibly reallocated) head. An
+/// integrity level or a read-only `length` throws before anything is written.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_push_variadic(
+    arr: *mut ArrayHeader,
+    items: *const f64,
+    count: u32,
+) -> *mut ArrayHeader {
+    let arr = clean_arr_ptr_mut(arr);
+    if arr.is_null() {
+        crate::collection_iter::throw_type_error("Array.prototype.push called on no Array");
+    }
+    // The items are read once, into roots, before anything can collect.
+    let scope = gc::RuntimeHandleScope::new();
+    let arr_handle = scope.root_raw_mut_ptr(arr);
+    let args = super::generic_object::root_args(&scope, items, count as usize);
+    if crate::array::array_iteration_is_exotic(arr) {
+        // An indexed accessor or prototype index can run code between the
+        // Sets: the generic algorithm, over one length read.
+        let values: Vec<f64> = args.iter().map(|a| a.get_nanbox_f64()).collect();
+        let recv = f64::from_bits(crate::value::JSValue::pointer(arr as *mut u8).bits());
+        push_guard(arr, count);
+        super::generic_object::object_push(recv, values.as_ptr(), values.len());
+        return clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
+    }
+    push_guard(arr, count);
+    for arg in &args {
+        let head = js_array_push_f64_spec(
+            arr_handle.get_raw_mut_ptr::<ArrayHeader>(),
+            arg.get_nanbox_f64(),
+        );
+        arr_handle.set_raw_mut_ptr(head);
+    }
+    arr_handle.get_raw_mut_ptr::<ArrayHeader>()
+}
+
+/// [`js_array_push_variadic`] over the elements of `list`, the argument list
+/// a spread call collected (a dense array no program code has seen).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_push_list(
+    arr: *mut ArrayHeader,
+    list: *const ArrayHeader,
+) -> *mut ArrayHeader {
+    let list = clean_arr_ptr(list);
+    if list.is_null() {
+        return js_array_push_variadic(arr, ptr::null(), 0);
+    }
+    let (items, count) = unsafe {
+        (
+            crate::array::array_elements_ptr(list) as *const f64,
+            (*list).length,
+        )
+    };
+    js_array_push_variadic(arr, items, count)
+}
+
 /// The observable Set/Set-length path for push when indexed descriptors,
 /// sparse storage, or prototype indices make the dense append inequivalent.
 fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
@@ -1748,7 +1808,14 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
     if arr.is_null() {
         return Ok(());
     }
-    let n = array_length_from_property_value_or_throw(new_length);
+    let (arr, n) = if crate::value::JSValue::from_bits(new_length.to_bits()).is_number() {
+        (arr, array_length_from_property_value_or_throw(new_length))
+    } else {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
+        let n = array_length_from_property_value_or_throw(new_length);
+        (receiver.with_mut_ptr(clean_arr_ptr_mut), n)
+    };
     unsafe {
         let cur = (*arr).length;
         // The head was resolved a line ago; read its flags directly when the
@@ -1843,9 +1910,9 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
                             .then_some(index)
                     })
                     .collect();
-                sparse_indices.sort_unstable_by(|a, b| b.cmp(a));
+                sparse_indices.sort_unstable();
                 sparse_indices.dedup();
-                for i in sparse_indices {
+                for i in sparse_indices.into_iter().rev() {
                     if js_array_delete(arr, i) == 0 {
                         (*arr).length = i + 1;
                         refresh_array_numeric_layout(arr);
@@ -1874,6 +1941,8 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
             // extensions logical and let later indexed writes choose storage.
             if n > (*arr).capacity && n > 1_000_000 {
                 (*arr).length = n;
+                // A raise of `length` that writes no slot and notes nothing.
+                crate::array::element_shape::clear_element_shape(arr);
                 refresh_array_numeric_layout(arr);
                 return Ok(());
             }
@@ -2347,3 +2416,13 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
 #[used(compiler)]
 static KEEP_UNSHIFT_VARIADIC: extern "C" fn(*mut ArrayHeader, *const f64, u32) -> *mut ArrayHeader =
     js_array_unshift_variadic;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_PUSH_VARIADIC: extern "C" fn(*mut ArrayHeader, *const f64, u32) -> *mut ArrayHeader =
+    js_array_push_variadic;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_PUSH_LIST: extern "C" fn(*mut ArrayHeader, *const ArrayHeader) -> *mut ArrayHeader =
+    js_array_push_list;

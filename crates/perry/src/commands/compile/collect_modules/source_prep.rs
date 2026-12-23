@@ -31,11 +31,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use anyhow::{anyhow, Result};
 
 use super::super::cjs_wrap::{
-    extract_require_specifiers, is_commonjs_file, wrap_commonjs_with_addon_paths,
+    dead_branches::BranchDefines, extract_require_specifiers, is_commonjs_file,
+    wrap_commonjs_with_addon_paths,
 };
 use super::super::{
     is_declaration_file, is_in_compile_package, is_in_compile_package_dir,
     is_in_perry_native_package, is_js_file, is_recognized_text_asset, CompilationContext,
+    DefineValue,
 };
 use super::import_helpers::collect_js_module_imports;
 use super::import_meta_require::import_meta_require_may_apply;
@@ -131,6 +133,10 @@ pub(super) struct PrepInputs<'a> {
     pub(super) bunfs_root: Option<&'a Path>,
     pub(super) debug_symbols: bool,
     pub(super) cjs_demanded_exports: &'a BTreeMap<PathBuf, BTreeSet<String>>,
+    /// R-CJS-FLAT: the program is CommonJS-closed (the first walk's bit).
+    pub(super) cjs_wrap_closed: bool,
+    /// Defines that decide which `require` branches are dead.
+    pub(super) defines: BranchDefines<'a>,
 }
 
 impl<'a> PrepInputs<'a> {
@@ -142,19 +148,27 @@ impl<'a> PrepInputs<'a> {
             bunfs_root: ctx.bunfs_root.as_deref(),
             debug_symbols: ctx.debug_symbols,
             cjs_demanded_exports: &ctx.cjs_demanded_exports,
+            cjs_wrap_closed: ctx.cjs_wrap_closed,
+            defines: BranchDefines {
+                expressions: Some(&ctx.parsed_defines),
+                literals: Some(&ctx.define),
+            },
         }
     }
 }
 
 /// Owned copy of [`PrepInputs`] for a walk that prepares modules ahead
 /// (never with `--bunfs-root`), taken when the walk starts.
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct PrepConfig {
     target: Option<String>,
     compile_packages: HashSet<String>,
     native_addon_paths: BTreeMap<PathBuf, String>,
     debug_symbols: bool,
     cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
+    cjs_wrap_closed: bool,
+    expression_defines: perry_parser::defines::Defines,
+    literal_defines: HashMap<String, DefineValue>,
 }
 
 impl PrepConfig {
@@ -168,16 +182,22 @@ impl PrepConfig {
             native_addon_paths: ctx.native_addon_paths.clone(),
             debug_symbols: ctx.debug_symbols,
             cjs_demanded_exports: ctx.cjs_demanded_exports.clone(),
+            cjs_wrap_closed: ctx.cjs_wrap_closed,
+            expression_defines: ctx.parsed_defines.clone(),
+            literal_defines: ctx.define.clone(),
         })
     }
 
     /// Same settings except, possibly, the demanded CommonJS exports, which
-    /// change only the modules they name.
+    /// change only the modules they name, and the closed-world bit, which
+    /// changes only the CommonJS-wrapped modules.
     fn same_except_demand(&self, other: &Self) -> bool {
         self.target == other.target
             && self.compile_packages == other.compile_packages
             && self.native_addon_paths == other.native_addon_paths
             && self.debug_symbols == other.debug_symbols
+            && self.expression_defines == other.expression_defines
+            && self.literal_defines == other.literal_defines
     }
 
     fn inputs(&self) -> PrepInputs<'_> {
@@ -188,6 +208,11 @@ impl PrepConfig {
             bunfs_root: None,
             debug_symbols: self.debug_symbols,
             cjs_demanded_exports: &self.cjs_demanded_exports,
+            cjs_wrap_closed: self.cjs_wrap_closed,
+            defines: BranchDefines {
+                expressions: Some(&self.expression_defines),
+                literals: Some(&self.literal_defines),
+            },
         }
     }
 }
@@ -321,6 +346,8 @@ pub(super) fn prepare_from_raw(
             Some(inputs.compile_packages),
             Some(inputs.native_addon_paths),
             inputs.cjs_demanded_exports.get(canonical),
+            inputs.cjs_wrap_closed,
+            inputs.defines,
             &mut messages,
             Some(&mut computed_require_warnings),
         );
@@ -586,6 +613,12 @@ enum KeptSource {
     },
 }
 
+impl KeptSource {
+    fn was_cjs_wrapped(&self) -> bool {
+        matches!(self, KeptSource::Prepared { prepared, .. } if prepared.was_cjs_wrapped)
+    }
+}
+
 enum KeptRead {
     /// Prepared straight from the file ([`prepare_plain`]).
     Plain {
@@ -790,11 +823,15 @@ impl WalkSources<'_> {
                 match (&config, &sources.config) {
                     (Some(new), Some(old)) if new.same_except_demand(old) => {
                         // Re-prepare only the modules whose demanded exports
-                        // changed; every other kept source still applies.
+                        // changed, and every CommonJS-wrapped one when the
+                        // closed-world bit changed; every other kept source
+                        // still applies.
+                        let bit_changed = new.cjs_wrap_closed != old.cjs_wrap_closed;
                         sources.modules.retain(|path, phase| {
                             matches!(phase, KeptSource::Normalized { .. })
-                                || new.cjs_demanded_exports.get(path)
+                                || (new.cjs_demanded_exports.get(path)
                                     == old.cjs_demanded_exports.get(path)
+                                    && !(bit_changed && phase.was_cjs_wrapped()))
                         });
                     }
                     _ => sources

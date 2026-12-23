@@ -456,8 +456,10 @@ pub(crate) fn emit_write_barrier_slot_generation_tested(
 /// false edge goes to the numeric arm ([`emit_satb_numeric_arm`]): the
 /// marking byte, then the same parent gate, into the same barrier block.
 /// `SlotStore::Init` (a fresh object's field, a slot above the array's length)
-/// drops nothing the snapshot holds: no numeric arm, and the caller may store
-/// first.
+/// drops nothing the snapshot holds: no numeric arm. An array append still
+/// emits it before its store, like every element store: the barrier is a call,
+/// and no call may stand between an element write and the length that
+/// publishes it.
 pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     ctx: &mut FnCtx<'_>,
     parent_handle: &str,
@@ -752,6 +754,9 @@ pub(crate) fn emit_layout_note_slot_aware_on_block(
 /// The write barrier rides inside the same arm: it is a no-op unless the NEW
 /// value is pointer-bearing, so an arm entered whenever EITHER is
 /// pointer-bearing is a superset of what it needs.
+///
+/// Every call comes before the slot write (barrier, then note, then the store
+/// in a block of its own).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx: &mut FnCtx<'_>,
@@ -769,9 +774,6 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
         let blk = ctx.block();
         let old_double = blk.load(DOUBLE, slot_ptr);
         let old_bits = blk.bitcast_double_to_i64(&old_double);
-        // GC_STORE_AUDIT(BARRIERED): the slot write is unconditional; the
-        // bookkeeping below is what the pointer test gates.
-        blk.store(DOUBLE, value_double, slot_ptr);
         let value_bits = blk.bitcast_double_to_i64(value_double);
         (old_bits, value_bits)
     };
@@ -784,6 +786,9 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     // collector then skipped the slot and `a = [undefined]; a[0] = f` read a
     // stale pointer after the next scavenge.
     if !layout_note_needed && !write_barrier_emitted {
+        // GC_STORE_AUDIT(POINTER_FREE): the caller proved that neither a note
+        // nor a barrier is owed here (it emits its own barrier first).
+        ctx.block().store(DOUBLE, value_double, slot_ptr);
         return value_bits;
     }
     let book_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
@@ -800,6 +805,9 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
+        if write_barrier_emitted {
+            emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
+        }
         if layout_note_needed {
             emit_layout_note_slot_aware_on_block(
                 blk,
@@ -809,12 +817,12 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
                 &old_bits,
             );
         }
-        if write_barrier_emitted {
-            emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
-        }
         blk.br(&done_label);
     }
     ctx.current_block = done_idx;
+    // GC_STORE_AUDIT(BARRIERED): the slot write is unconditional; the
+    // bookkeeping above is what the pointer test gates.
+    ctx.block().store(DOUBLE, value_double, slot_ptr);
     value_bits
 }
 
@@ -836,8 +844,10 @@ const APPEND_LAYOUT_NOTE_HEADER_BITS_I16: &str = "14336"; // 0x3800
 /// told there was nothing to note (#13491).
 ///
 /// `arr_handle` must be a live, non-forwarded array head (the caller's guard
-/// already read its `_reserved` word), and the caller must bump `length` only
-/// after this returns: an append is noted at `slot_index == length`.
+/// already read its `_reserved` word). The caller stores the slot and then the
+/// length in the continuation this leaves current, with no call in between: an
+/// append is noted at `slot_index == length`, and the note describes
+/// the array with that element in it.
 pub(crate) fn emit_append_layout_note_gated(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
@@ -891,116 +901,24 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
     slot_addr: &str,
     write_barrier_needed: bool,
 ) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        false,
-        None,
-    )
-}
-
-/// As [`emit_jsvalue_slot_store_on_block`] with a caller-supplied `value_bits`
-/// (the array push, #7469).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    value_bits: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        false,
-        Some(value_bits),
-    )
-}
-
-/// As [`emit_jsvalue_slot_store_on_block`], but for an **in-place element
-/// overwrite** of a slot that already holds a valid value: routes the layout
-/// note through `js_gc_note_slot_layout_aware`, which loads the previous slot
-/// value and skips the thread-local layout hashmap when old and new have the
-/// same heap-pointer classification. Array element-shape bookkeeping still
-/// runs for pointer-over-pointer. Use only where the slot is guaranteed
-/// initialized (array `arr[i] = …` overwrites), not for fresh-slot
-/// appends/literals or object field writes (which are POINTER_FREE-dominated
-/// and only pay the extra load).
-/// This is the dominant per-write cost on downgraded `any[]` numeric loops
-/// (#5094) and gives ~9× on `bench_numeric_array_downgrade` without regressing
-/// `bench_object_property`.
-pub(crate) fn emit_jsvalue_slot_store_scalar_aware_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        true,
-        None,
-    )
-}
-
-/// The scalar-aware slot store with its layout note DEFERRED to the caller:
-/// loads the slot's previous value, writes the new one through the shared
-/// (audited) store, and returns `(value_bits, old_bits)` so the caller can
-/// decide inline whether the runtime note would act at all before calling it.
-/// The caller owns the note and the barrier.
-pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-) -> (String, String) {
-    let old_double = blk.load(DOUBLE, slot_ptr);
-    let old_bits = blk.bitcast_double_to_i64(&old_double);
-    let value_bits = emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        "",
-        "",
-        false,
-        "",
-        "",
-        false,
-        false,
-        None,
-    )
-    .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double));
-    (value_bits, old_bits)
+    let value_bits = (layout_note_needed || write_barrier_needed)
+        .then(|| blk.bitcast_double_to_i64(value_double));
+    // GCCONC slice 3: the barrier runs before the store so the runtime entry
+    // reads the word the store drops (SATB). It is a GC leaf; its remembered
+    // half reads only the slot's address, so the order is otherwise free.
+    if write_barrier_needed {
+        let bits = value_bits.as_deref().expect("value bits for the barrier");
+        emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, bits);
+    }
+    // The note reads the value, never the slot: like every element store, all
+    // bookkeeping precedes the write.
+    if layout_note_needed {
+        let bits = value_bits.as_deref().expect("value bits for the note");
+        emit_layout_note_slot_on_block(blk, layout_parent_bits, slot_index, bits);
+    }
+    // GC_STORE_AUDIT(BARRIERED): generated heap JSValue stores route through this shared emitter.
+    blk.store(DOUBLE, value_double, slot_ptr);
+    value_bits
 }
 
 /// #7511 — emit the `i1` predicate "these NaN-boxed bits MAY carry a heap
@@ -1314,221 +1232,39 @@ pub(crate) fn emit_jsvalue_slot_store_value_tested(
     Some(value_bits)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_jsvalue_slot_store_on_block_inner(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-    scalar_aware: bool,
-    value_bits_override: Option<&str>,
-) -> Option<String> {
-    // The scalar-aware layout note needs the slot's PREVIOUS value to decide
-    // whether the slot's pointer-ness actually changed; load it before the
-    // store overwrites it. Only when both a note is needed and the caller opted
-    // into the scalar-aware path (the slot is a valid in-place overwrite).
-    let old_bits = if scalar_aware && layout_note_needed {
-        let old_double = blk.load(DOUBLE, slot_ptr);
-        Some(blk.bitcast_double_to_i64(&old_double))
-    } else {
-        None
-    };
-    let value_bits = (layout_note_needed || write_barrier_needed).then(|| {
-        value_bits_override
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double))
-    });
-    // GCCONC slice 3: the barrier runs before the store so the runtime entry
-    // reads the word the store drops (SATB). It is a GC leaf; its remembered
-    // half reads only the slot's address, so the order is otherwise free.
-    if write_barrier_needed {
-        let bits = value_bits.as_deref().expect("value bits for the barrier");
-        emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, bits);
-    }
-    // GC_STORE_AUDIT(BARRIERED): generated heap JSValue stores route through this shared emitter.
-    blk.store(DOUBLE, value_double, slot_ptr);
-    let Some(value_bits) = value_bits else {
-        return None;
-    };
-    if layout_note_needed {
-        match old_bits.as_deref() {
-            // Same-classification overwrites leave the GC slot mask unchanged.
-            // The aware note skips the general layout pipeline; its runtime
-            // pointer-over-pointer arm still maintains Array element-shape
-            // metadata (#5094).
-            Some(old) => emit_layout_note_slot_aware_on_block(
-                blk,
-                layout_parent_bits,
-                slot_index,
-                &value_bits,
-                old,
-            ),
-            None => {
-                emit_layout_note_slot_on_block(blk, layout_parent_bits, slot_index, &value_bits)
-            }
-        }
-    }
-    Some(value_bits)
-}
-
-/// Issue #562 — `super({ ... })` for `class X extends ReadableStream`,
-/// `WritableStream`, or `TransformStream`. Extracts the underlying
-/// source/sink/transformer callbacks from the inline object literal,
-/// lowers each one (TAG_UNDEFINED for missing fields), and calls the
-/// runtime `*_subclass_init` shim — which allocates the stream registry
-/// handle and stashes it on `this` under `__perry_stream_handle__`.
-///
-/// `kind` is one of `"readable"` / `"writable"` / `"transform"` —
-/// matches the SuperCall arm's `parent_name` switch in expr.rs.
+/// Both forms of super pass the already evaluated options to the same
+/// initializer. Getters and callbacks run before derived field initializers.
 pub(crate) fn lower_stream_super_init(
     ctx: &mut FnCtx<'_>,
-    kind: &str,
-    super_args: &[Expr],
+    base: perry_hir::WebStreamBase,
+    args: &str,
+    len: &str,
 ) -> Result<String> {
-    let undef_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-
-    // Pre-extract field exprs so we don't hold a borrow across `lower_expr`.
-    let opts_props: Option<Vec<(String, Expr)>> = super_args
-        .first()
-        .and_then(|first| crate::lower_call::extract_options_fields(ctx, first));
-    let qstrat_props: Option<Vec<(String, Expr)>> = super_args
-        .get(1)
-        .and_then(|second| crate::lower_call::extract_options_fields(ctx, second));
-
-    // Lower the canonical callback set per stream kind. Fields not
-    // present (or callable arg shape that isn't an inline literal) fall
-    // back to TAG_UNDEFINED — matches the existing `new ReadableStream
-    // / WritableStream / TransformStream` lowerings in
-    // `lower_call/builtin.rs`.
-    // #11789 sweep: every option value, the stream-strategy `highWaterMark`
-    // included, is lowered and rooted FIRST, in source order, each across the
-    // ones after it (the callbacks are closures, so each is an allocation and
-    // `start` is held while `pull` is built). They are read back together
-    // below the last one and only then assigned to their callback slot.
-    const START: usize = 0;
-    const PULL: usize = 1;
-    const CANCEL: usize = 2;
-    const WRITE: usize = 3;
-    const CLOSE: usize = 4;
-    const ABORT: usize = 5;
-    const TRANSFORM: usize = 6;
-    const FLUSH: usize = 7;
-    const HWM: usize = 8;
-    let mut operands: Vec<&Expr> = Vec::new();
-    let mut targets: Vec<Option<usize>> = Vec::new();
-    if let Some(props) = &opts_props {
-        for (k, vexpr) in props {
-            let target = match (kind, k.as_str()) {
-                ("readable", "start") => Some(START),
-                ("readable", "pull") => Some(PULL),
-                ("readable", "cancel") => Some(CANCEL),
-                ("writable", "write") => Some(WRITE),
-                ("writable", "close") => Some(CLOSE),
-                ("writable", "abort") => Some(ABORT),
-                ("transform", "start") => Some(START),
-                ("transform", "transform") => Some(TRANSFORM),
-                ("transform", "flush") => Some(FLUSH),
-                // Lowered for side effects (closure-capture collection,
-                // string-pool registration, etc.) but the value is discarded.
-                _ => None,
-            };
-            operands.push(vexpr);
-            targets.push(target);
-        }
-    } else if let Some(first) = super_args.first() {
-        // Caller passed something that isn't a recognized shape — lower
-        // for side effects so closure analysis stays consistent.
-        operands.push(first);
-        targets.push(None);
-    }
-    if let Some(qprops) = &qstrat_props {
-        for (k, vexpr) in qprops {
-            operands.push(vexpr);
-            targets.push((k == "highWaterMark").then_some(HWM));
-        }
-    } else if let Some(second) = super_args.get(1) {
-        operands.push(second);
-        targets.push(None);
-    }
-    let (operand_values, stream_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
-    let mut slots: [String; 8] = std::array::from_fn(|_| undef_lit.clone());
-    let mut hwm = double_literal(1.0);
-    for (target, value) in targets.iter().zip(operand_values) {
-        match target {
-            Some(HWM) => hwm = value,
-            Some(slot) => slots[*slot] = value,
-            None => {}
-        }
-    }
-    let [start, pull, cancel, write, close, abort, transform, flush] = slots;
-
-    // `this` (NaN-boxed pointer) — the runtime shim stashes the handle
-    // on it via `js_object_set_field_by_name`.
-    let this_slot = ctx.this_stack.last().cloned();
-    let this_box = match this_slot {
-        Some(slot) => ctx.block().load(DOUBLE, &slot),
-        None => undef_lit.clone(),
+    use perry_hir::WebStreamBase;
+    let slot = ctx
+        .this_stack
+        .last()
+        .cloned()
+        .expect("stream super receiver");
+    let this = ctx.block().load(DOUBLE, &slot);
+    let init = match base {
+        WebStreamBase::Readable => "js_readable_stream_subclass_init",
+        WebStreamBase::Writable => "js_writable_stream_subclass_init",
+        WebStreamBase::Transform => "js_transform_stream_subclass_init",
     };
-
-    let runtime_fn = match kind {
-        "readable" => "js_readable_stream_subclass_init",
-        "writable" => "js_writable_stream_subclass_init",
-        "transform" => "js_transform_stream_subclass_init",
-        _ => unreachable!("lower_stream_super_init: unexpected kind {}", kind),
-    };
-
-    let blk = ctx.block();
-    match kind {
-        "readable" => {
-            blk.call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &start),
-                    (DOUBLE, &pull),
-                    (DOUBLE, &cancel),
-                    (DOUBLE, &hwm),
-                ],
-            );
-        }
-        "writable" => {
-            blk.call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &write),
-                    (DOUBLE, &close),
-                    (DOUBLE, &abort),
-                    (DOUBLE, &hwm),
-                ],
-            );
-        }
-        "transform" => {
-            blk.call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &start),
-                    (DOUBLE, &transform),
-                    (DOUBLE, &flush),
-                    (DOUBLE, &hwm),
-                ],
-            );
-        }
-        _ => unreachable!(),
-    }
-    stream_group.release(ctx);
-
-    Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
+    ctx.block().call(
+        DOUBLE,
+        init,
+        &[(DOUBLE, &this), (crate::types::PTR, args), (I64, len)],
+    );
+    super::this_super_call::bind_derived_this_after_super(ctx);
+    let class = ctx.class_stack.last().cloned().expect("stream subclass");
+    crate::lower_call::apply_field_initializers_recursive(
+        ctx,
+        &class,
+        crate::lower_call::FieldInitMode::SelfOnly,
+    )?;
+    Ok(ctx.block().load(DOUBLE, &slot))
 }
 
 /// Initialize Node's classic stream base class on an existing subclass

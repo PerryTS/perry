@@ -41,10 +41,10 @@ test('prepared mode verifies the complete archive set without a second Cargo bui
 });
 
 test('prepared mode rejects a missing provider instead of falling back', t => {
-  const result = run(fixture(t, 'ext_net'));
+  const result = run(fixture(t, 'ext_bun'));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /ENOENT/);
-  assert(result.stderr.includes(filename('ext_net')), result.stderr);
+  assert(result.stderr.includes(filename('ext_bun')), result.stderr);
   assert.doesNotMatch(result.stdout, /Using coherent/);
 });
 
@@ -95,7 +95,7 @@ function assertCoherentBuild(calls) {
     }
   }
   for (const name of ['perry', 'perry-runtime-static', 'perry-stdlib-static',
-    'perry-ext-http', 'perry-ext-net', 'perry-ext-bun', 'perry-ext-ws', 'perry-ext-zlib']) {
+    'perry-ext-bun']) {
     assert(args.some((arg, i) => arg === '-p' && args[i + 1] === name), name);
   }
   assert(!args.some(arg => arg === '--features' || arg.startsWith('--features=')),
@@ -114,14 +114,13 @@ test('scoped CI prepares coherent providers for each standalone native consumer'
   }
 });
 
-test('sloppy block-function suite builds its Bun startup provider with the runtime', () => {
+test('sloppy block-function suite builds the runtime and stdlib archives', () => {
   const result = ciSetup('perry issue_10079_script_block_function_hoisting 1500');
   assert.equal(result.status, 0, result.stderr);
   const calls = result.stdout.split('\n').filter(line => line.startsWith('cargo:'));
   assert.equal(calls.length, 1);
   assert.match(calls[0], /-p perry-runtime-static /);
-  assert.match(calls[0], /-p perry-stdlib-static /);
-  assert.match(calls[0], /-p perry-ext-net$/);
+  assert.match(calls[0], /-p perry-stdlib-static$/);
   assert.match(result.stdout, /prepared:unset\n/);
 });
 

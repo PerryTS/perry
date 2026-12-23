@@ -39,14 +39,17 @@
 
 pub(super) mod capability_values;
 mod computed_requires;
+pub(in crate::commands::compile) mod dead_branches;
 mod deferred_requires;
 pub(crate) mod detect;
 mod end_exports;
 mod extract_exports;
 mod extract_requires;
 pub(super) mod family_syntax;
+mod flat;
 mod hoist_classes;
 mod package_patches;
+pub(super) mod required_esm;
 pub(super) mod run_once_syntax;
 mod strictness;
 pub(super) mod support;
@@ -91,7 +94,7 @@ use extract_requires::{
 };
 use hoist_classes::{
     extract_top_level_class_decls_with_exports, rewrite_module_exports_class_expression,
-    source_has_top_level_return, top_level_class_names,
+    top_level_class_names,
 };
 
 // Public API consumed by `compile.rs` / `collect_modules.rs`.

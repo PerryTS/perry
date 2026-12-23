@@ -6,6 +6,7 @@
 use super::body;
 use crate::codegen::{ElisionFacts, ProgramFactsView};
 use crate::compile_module;
+use crate::testing::past_stack_guard;
 use perry_hir::{Expr, Module, Stmt};
 
 fn element_sites(e: &Expr, out: &mut Vec<u32>) {
@@ -48,38 +49,7 @@ fn ir(source: &str, kind: u8) -> String {
 
 /// `br i1 %c, label %<then>.N, label %<miss>.M` lines: a guarded edge into
 /// `then` whose failing edge is `miss`.
-/// The block a branch target reaches: the call emission puts a stack guard
-/// (`stack_guard.call` -> `stack_guard.ok` -> the call's block) in front of a
-/// slow arm, so a miss edge is followed through those blocks.
-fn reached(f: &str, label: &str) -> String {
-    let mut at = label.to_string();
-    while at.starts_with("stack_guard.") {
-        let body: Vec<&str> = f
-            .lines()
-            .skip_while(|l| l.trim_end() != format!("{at}:"))
-            .skip(1)
-            .take_while(|l| !l.trim_end().ends_with(':'))
-            .collect();
-        let Some(br) = body.iter().rev().find(|l| l.trim().starts_with("br ")) else {
-            break;
-        };
-        let targets: Vec<&str> = br
-            .split("label %")
-            .skip(1)
-            .map(|t| t.trim_end_matches(|c: char| c == ',' || c.is_whitespace()))
-            .collect();
-        // A guard's branch: overflow (unreachable) or ok; follow ok.
-        let Some(next) = targets
-            .iter()
-            .find(|t| !t.starts_with("stack_guard.overflow."))
-        else {
-            break;
-        };
-        at = next.to_string();
-    }
-    at
-}
-
+/// A miss edge is followed through the stack check in front of a slow arm.
 fn guarded_edges(f: &str, then: &str, miss: &str) -> usize {
     f.lines()
         .filter(|l| {
@@ -90,11 +60,15 @@ fn guarded_edges(f: &str, then: &str, miss: &str) -> usize {
             let targets: Vec<&str> = l
                 .split("label %")
                 .skip(1)
-                .map(|t| t.trim_end_matches(|c: char| c == ',' || c.is_whitespace()))
+                .map(|t| {
+                    t.split(|c: char| c == ',' || c.is_whitespace())
+                        .next()
+                        .unwrap_or("")
+                })
                 .collect();
             targets.len() == 2
                 && targets[0].starts_with(&format!("{then}."))
-                && reached(f, targets[1]).starts_with(&format!("{miss}."))
+                && past_stack_guard(f, targets[1]).starts_with(&format!("{miss}."))
         })
         .count()
 }
@@ -243,12 +217,14 @@ fn labels(f: &str, block: &str) -> usize {
 
 /// R2's slow arm is the generic compare and never the rule again: every
 /// fused compare (in branch position and in value position) has exactly one
-/// slow arm and one join, and no slow arm branches into another slow arm.
+/// slow arm, one join only where its value is kept (a branch takes both
+/// arms' bits itself, R-TA-INT-CMP-BRANCH), and no slow arm branches into
+/// another slow arm.
 /// Before the fix the slow arm re-entered the rule for the same compare and
 /// the compiler overflowed its stack here.
 #[test]
 fn int_compare_slow_arm_does_not_reenter_the_rule() {
-    for (src, name, fused) in [(CMP, "cmp", 3usize), (CMP_VALUES, "vals", 3)] {
+    for (src, name, fused, joins) in [(CMP, "cmp", 3usize, 0usize), (CMP_VALUES, "vals", 3, 2)] {
         let ir = ir(src, 1);
         let f = body(&ir, name);
         assert_eq!(
@@ -256,12 +232,12 @@ fn int_compare_slow_arm_does_not_reenter_the_rule() {
             fused,
             "{name}: slow arms:\n{f}"
         );
-        assert_eq!(labels(f, "tael.icmp.done"), fused, "{name}: joins:\n{f}");
+        assert_eq!(labels(f, "tael.icmp.done"), joins, "{name}: joins:\n{f}");
         let mut in_slow = false;
         for l in f.lines() {
             if l.starts_with("tael.icmp.slow.") {
                 in_slow = true;
-            } else if l.starts_with("tael.icmp.done.") {
+            } else if !l.starts_with(' ') && l.trim_end().ends_with(':') {
                 in_slow = false;
             } else if in_slow {
                 assert!(
@@ -314,4 +290,73 @@ fn counted_copy_tests_its_range_once() {
 #[test]
 fn counted_copy_without_its_range_test_goes_red() {
     sabotaged_run("counted_copy_tests_its_range_once", "r4");
+}
+
+/// Ids of the `let` bindings called `name`, at any depth.
+fn let_ids(stmts: &[Stmt], name: &str, out: &mut Vec<u32>) {
+    for s in stmts {
+        if let Stmt::Let { id, name: n, .. } = s {
+            if n == name {
+                out.push(*id);
+            }
+        }
+        perry_hir::walker::stmt_for_each_child(s, &mut |c| {
+            let_ids(std::slice::from_ref(c), name, out)
+        });
+    }
+}
+
+/// R-KEY-INTEGRAL and R-KEY-I32-SOURCE: a cursor `p` with an interval past
+/// 2^53, stepped by `p++` as the key of a load in a counted loop. The
+/// loop's integer copy holds `p` in an i32 slot, so its key is that i32: no
+/// conversion. The Number copy holds a double, which converts once, to i64.
+#[test]
+fn an_integral_key_made_from_an_i32_is_that_i32() {
+    let source = "function f(a: any, c: any, n: number) { let p = c.len; let s = 0; \
+                  for (let i = 0; i < n; i++) { s = s + a[p++]; } c.len = p; return s; } \
+                  console.log(f);";
+    let ast = perry_parser::parse_typescript(source, "takey.ts").unwrap();
+    let m: Module = perry_hir::lower_module(&ast, "takey", "takey.ts").unwrap();
+    let mut sites = Vec::new();
+    let mut cursor = Vec::new();
+    for f in &m.functions {
+        stmt_sites(&f.body, &mut sites);
+        let_ids(&f.body, "p", &mut cursor);
+    }
+    assert!(!sites.is_empty() && cursor.len() == 1);
+    let mut elision = ElisionFacts::default();
+    for site in sites {
+        elision.ta_elements.insert(site, 1);
+    }
+    elision.number_inputs.insert(cursor[0]);
+    elision.integral_inputs.insert(cursor[0]);
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.target = Some("x86_64-unknown-linux-gnu".to_string());
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&m, opts).expect("module compiles")).unwrap();
+    let f = body(&ir, "f");
+    // The block holding the key of each copy: from the copy's body label to
+    // the branch of the bounds test.
+    let key_of = |copy: &str| -> &str {
+        let start = f
+            .find(&format!("\nfor.iv.{copy}.body."))
+            .unwrap_or_else(|| panic!("no {copy} copy:\n{f}"));
+        let end = f[start..]
+            .find("label %tael.get.load")
+            .expect("inline load");
+        &f[start..start + end]
+    };
+    let fast = key_of("fast");
+    assert!(
+        fast.contains("icmp ult i32 ") && !fast.contains("cvttsd2si") && !fast.contains("fptosi"),
+        "the integer copy converts its i32 cursor:\n{fast}"
+    );
+    let slow = key_of("slow");
+    assert!(
+        slow.contains("@llvm.x86.sse2.cvttsd2si64(") && !slow.contains("fptosi"),
+        "the Number copy converts its cursor once:\n{slow}"
+    );
 }

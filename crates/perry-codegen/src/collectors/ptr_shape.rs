@@ -196,7 +196,9 @@ pub struct FamilyProof {
     /// the state holding the added key: born of a `new` whose raw-f64 lanes
     /// receive plain finite constants, and no declared-field store, method
     /// call or accessor can reach it. A store then writes the slot and the
-    /// state word with no compare.
+    /// state word with no compare. For a class the program layouts lay out
+    /// (`AddPresence::Hole`) there is one such word, its slots are boxed, so
+    /// declared-field stores keep it, and a store writes the slot alone.
     pub exact: bool,
     /// Every store of the added key on this local writes a Number by
     /// construction (with `exact` and a present read: a JsNumber).
@@ -215,6 +217,7 @@ pub struct FamilyProof {
 fn note_ptr_shape_local(
     id: u32,
     fact: &PtrShapeLocal,
+    class: Option<&Class>,
     names: &HashMap<u32, String>,
     depths: &HashMap<u32, u32>,
 ) {
@@ -226,18 +229,18 @@ fn note_ptr_shape_local(
     if opt_report::enabled() {
         let fallback = format!("<local {id}>");
         let name = names.get(&id).map(String::as_str).unwrap_or(&fallback);
-        opt_report::select(
-            opt_report::Position::Local,
+        opt_report::select_shape(
             name,
-            Some(id),
-            opt_report::Analysis::PtrShape,
-            "Ptr<Shape>",
+            id,
             depths.get(&id).copied().unwrap_or(0),
-            Some(format!(
+            format!(
                 "class {} ({} numeric field(s) proven)",
                 fact.class_name,
                 fact.numeric_fields.len()
-            )),
+            ),
+            class.and_then(|c| {
+                opt_report::shape_ts_type(c, &fact.numeric_fields, fact.family.is_some())
+            }),
         );
     }
     if !repsel_debug_enabled() {
@@ -527,6 +530,7 @@ fn collect_shape_proven_ptr_locals_impl(
         // empty here or the two would be mutually recursive.
         &HashSet::new(),
         &HashSet::new(),
+        module_dispatch.globals_written_by_functions(module_globals),
     );
     // A spec entry has validated these parameters before entering this body.
     // Unlike a TypeScript annotation, that is runtime evidence, so derived
@@ -677,7 +681,7 @@ fn collect_shape_proven_ptr_locals_impl(
         let family = (family_stores.contains_key(id) || family_reads.contains(id)).then(|| {
             let stores = family_stores.get(id).map(Vec::as_slice).unwrap_or(&[]);
             let exact = !return_seeded.contains(id)
-                && !field_stores.contains_key(id)
+                && (!field_stores.contains_key(id) || family_word_is_fixed(class_name))
                 && !method_calls.contains_key(id)
                 && family_birth_is_exact(class_name, new_args.get(id).copied());
             let numeric = !stores.is_empty()
@@ -717,7 +721,13 @@ fn collect_shape_proven_ptr_locals_impl(
                     .unwrap_or_else(|| format!("<local {id}>"))
             }),
         };
-        note_ptr_shape_local(*id, &fact, &names, &depths);
+        note_ptr_shape_local(
+            *id,
+            &fact,
+            classes.get(class_name).copied(),
+            &names,
+            &depths,
+        );
         // #10793. Beside the `select()` it annuls, so the two cannot drift.
         let accessed = field_reads.contains(id)
             || field_stores.contains_key(id)
@@ -835,11 +845,20 @@ fn collect_shape_proven_ptr_locals_impl(
 /// finite numeric constant, so the birth never takes the downgrading
 /// constructor path.
 fn family_birth_is_exact(class_name: &str, args: Option<&[Expr]>) -> bool {
-    let (Some(args), Some(rep)) = (args, crate::layout_desc::family_birth_rep(class_name)) else {
+    let (Some(args), Some(add)) = (args, crate::layout_desc::family_add_of(class_name)) else {
         return false;
     };
-    let (key_count, rep) = rep;
-    if args.len() != key_count as usize {
+    let rep = add.birth_rep;
+    if args.len() != add.birth_keys as usize {
+        return false;
+    }
+    // A literal with a function value may be born complete on a layout of its
+    // own (`static_constfn::birth_literal`), which has no slot for the add.
+    if matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. })
+        && args
+            .iter()
+            .any(|a| matches!(a, Expr::Closure { .. } | Expr::FuncRef(_)))
+    {
         return false;
     }
     args.iter().enumerate().all(|(i, a)| {
@@ -851,6 +870,13 @@ fn family_birth_is_exact(class_name: &str, args: Option<&[Expr]>) -> bool {
                 _ => false,
             }
     })
+}
+
+/// Whether no store to a declared field can move an object of the family off
+/// its layout word (`AddPresence::Hole`: the layout's slots are boxed).
+fn family_word_is_fixed(class_name: &str) -> bool {
+    crate::layout_desc::family_add_of(class_name)
+        .is_some_and(|add| matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. }))
 }
 
 #[path = "ptr_shape_aliases.rs"]

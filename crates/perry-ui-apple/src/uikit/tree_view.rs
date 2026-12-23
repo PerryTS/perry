@@ -12,7 +12,7 @@ use perry_ui::tree::{self, Outline, Row};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use crate::callbacks::HeldCallback;
+use perry_ui::callback::Callback;
 
 thread_local! {
     /// The table view holds its source weakly.
@@ -23,7 +23,7 @@ struct Tree {
     outline: RefCell<Outline>,
     rows: RefCell<Vec<Row>>,
     selected: Cell<i64>,
-    on_select: HeldCallback,
+    on_select: Callback,
 }
 
 define_class!(
@@ -49,7 +49,7 @@ define_class!(
             self.ivars().selected.set(row.node);
             if let Some(id) = tree::id(row.node) {
                 let on_select = &self.ivars().on_select;
-                on_select.call("tree onSelect", Some(js::string(&id)));
+                on_select.call(|| js::string(&id));
             }
         }
 
@@ -132,7 +132,7 @@ pub fn create(root: i64, on_select: f64) -> i64 {
             rows: RefCell::new(outline.rows()),
             outline: RefCell::new(outline),
             selected: Cell::new(0),
-            on_select: HeldCallback::new(on_select),
+            on_select: Callback::new(on_select),
         });
         let source: Retained<PerryTreeSource> = msg_send![super(source), init];
         let _: () = msg_send![&*table, setDataSource: &*source];

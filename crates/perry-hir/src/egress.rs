@@ -237,7 +237,6 @@ fn visit_expr(expr: &Expr, ctx: &mut WalkCtx) {
             };
             check_url(ctx, "fetch", url);
         }
-        Expr::FetchWithOptions { url, .. } => check_url(ctx, "fetch", url),
         Expr::FetchGetWithAuth { url, .. } => check_url(ctx, "fetch (with auth)", url),
         Expr::FetchPostWithAuth { url, .. } => check_url(ctx, "fetch POST (with auth)", url),
         Expr::NetCreateConnection { host: Some(h), .. } => {

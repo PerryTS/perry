@@ -111,6 +111,7 @@ pub(super) fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) 
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     )
 }
 
@@ -204,7 +205,7 @@ fn guarded_map_number_key_set(
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.set.fast");
-    let fallback_idx = ctx.new_block("map_number_key.set.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.set.fallback");
     let merge_idx = ctx.new_block("map_number_key.set.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -299,7 +300,7 @@ fn guarded_map_number_key_get(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.get.fast");
-    let fallback_idx = ctx.new_block("map_number_key.get.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.get.fallback");
     let merge_idx = ctx.new_block("map_number_key.get.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -368,7 +369,7 @@ fn guarded_map_number_key_has(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.has.fast");
-    let fallback_idx = ctx.new_block("map_number_key.has.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.has.fallback");
     let merge_idx = ctx.new_block("map_number_key.has.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -470,13 +471,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- new Error() / new Error(message) --------
-        Expr::ErrorNew(opt_msg) => {
+        Expr::ErrorNew(opt_msg, byte_offset) => {
             if let Some(msg_expr) = opt_msg {
                 let msg = lower_expr(ctx, msg_expr)?;
+                // ERRLINE1: the error's `.stack` line is the construct site's.
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let blk = ctx.block();
                 let err_handle = blk.call(I64, "js_error_new_from_value", &[(DOUBLE, &msg)]);
                 Ok(nanbox_pointer_inline(blk, &err_handle))
             } else {
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let err_handle = ctx.block().call(I64, "js_error_new", &[]);
                 Ok(nanbox_pointer_inline(ctx.block(), &err_handle))
             }

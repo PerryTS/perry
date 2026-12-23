@@ -124,7 +124,7 @@ impl Model {
             self.sum.composed.insert((kmap[i as usize], g));
             self.activate(g, "composed");
         }
-        for &(slot, ref toks, prim, refuted) in &s.seeds {
+        for &(slot, ref toks, prim, refuted, seed_strs) in &s.seeds {
             // The summary's own slot is where the instance's seed came from
             // (the dump follows it to the ⊤'s origin).
             let saved = (self.cur_src, self.cur_why);
@@ -136,14 +136,14 @@ impl Model {
             let saved_range = self.cur_range;
             self.cur_range = (self.cur_src != NO_NODE).then(|| self.rg(self.cur_src));
             // Its Strings likewise: that node's constants cover them
-            // (`Node::strs` only grows). A seed without an original node (a
-            // birth field's) is any string.
+            // (`Node::strs` only grows). A birth field's synthetic seed
+            // carries its generation strings directly.
             let (strs, syms) = match self.cur_src {
                 src if src != NO_NODE => {
                     let n = &self.nodes[src as usize];
                     (n.strs, n.syms)
                 }
-                _ => (crate::model::STRS_TOP, crate::model::STRS_TOP),
+                _ => (seed_strs, STRS_TOP),
             };
             let pm = self.prov_mode;
             self.prov_mode = crate::provenance::PM_SEED;
@@ -209,6 +209,9 @@ impl Model {
         // birth are run-free (`free_births`) is born in the run's site-free
         // context: one object per birth site, as in a run no site keys.
         let site_run = lay & !LAY_MASK == LAY_SITE && !self.runimage_off;
+        // The object each birth's template token stands for in this
+        // instance (`map_cons_toks`).
+        let mut born: FxHashMap<Tok, Tok> = FxHashMap::default();
         for (i, &(slot, tm)) in s.births.iter().enumerate() {
             let image = site_run
                 && !self.born_per_run(tm)
@@ -230,6 +233,9 @@ impl Model {
                 _ => self.site_tok(tm, ctx),
             };
             self.add_tok(base[slot as usize], t);
+            if let Some(tt) = tt.filter(|&tt| tt != t && !self.birth_toks_off) {
+                born.insert(tt, t);
+            }
             // Rule R-OBS-BIRTH: the shared (observation) node of a birth slot
             // observes every instance's birth, as the shared result node
             // observes every instance's result (below). The template token
@@ -311,13 +317,16 @@ impl Model {
             if self.past_work_bound() {
                 return;
             }
-            let c2 = map_cons(c, tr, |k| {
+            let mut c2 = map_cons(c, tr, |k| {
                 if k != NO_NODE && k & CALL != 0 {
                     kmap[(k & !CALL) as usize]
                 } else {
                     k
                 }
             });
+            if !born.is_empty() {
+                map_cons_toks(&mut c2, |t| born.get(&t).copied().unwrap_or(t));
+            }
             // The copy stands where the body's rule does.
             let p = s.cons_pos.get(ci).copied();
             let saved = match (self.stop_top.as_mut(), p) {
@@ -386,7 +395,7 @@ impl Model {
         // generator objects may inherit from (`FuncInfo::gen_fn_protos`).
         if let Some(gp) = self.funcs[g as usize].gen_fn_protos {
             let pa = self.atom("prototype");
-            let f = self.field(t, pa);
+            let f = self.field_r(t, pa);
             self.edge(f, gp);
         }
         t

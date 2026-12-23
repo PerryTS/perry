@@ -67,6 +67,7 @@ impl Model {
                 reason,
                 enum_subject,
             } => self.delete_keyed(n, o, reason, enum_subject),
+            Cons::MapKeyed { t, node, get } => self.map_keyed(n, t, node, get),
             Cons::DeleteEnum { reason } => {
                 for &t in toks {
                     if t != TOP && builtins::global_object(self, t) && !self.unit_mode {
@@ -141,9 +142,8 @@ impl Model {
                                 region,
                             },
                         ),
-                        None if subj != NO_NODE => self.cons(
-                            subj,
-                            Cons::EnumKeyStore {
+                        None if subj != NO_NODE => {
+                            let store = |copy: Option<crate::model::SameKey>| Cons::EnumKeyStore {
                                 o,
                                 src,
                                 site,
@@ -153,8 +153,17 @@ impl Model {
                                     key,
                                     origin: None,
                                 }),
-                            },
-                        ),
+                            };
+                            self.cons(subj, store(copy));
+                            // The path can change after enumeration. Use the
+                            // same ordinary read as the RHS when F-A opens.
+                            if let Some(mut key) = copy {
+                                if let Some(gate) = key.path_gate {
+                                    key.enumerable = false;
+                                    self.cons(gate, store(Some(key)));
+                                }
+                            }
+                        }
                         None => self.enum_key_any(o, src, site),
                     }
                 }
@@ -166,6 +175,15 @@ impl Model {
                 from,
                 copy: Some(c),
             } => self.forin_copy_store(o, site, from, c, toks, prim),
+            Cons::EnumKeyStore {
+                o,
+                src,
+                site,
+                from: None,
+                copy: None,
+            } if self.enum_self_sites.contains(&site) && !self.enum_pair_of.contains_key(&o) => {
+                self.enum_pair_store(o, src, site, toks, prim)
+            }
             Cons::EnumKeyStore {
                 o,
                 src,

@@ -9,6 +9,10 @@ fn main() {
     use objc2::{class, msg_send};
     use objc2_foundation::MainThreadMarker;
     use perry_runtime as _; // links the runtime symbols
+    use perry_ui_apple::widgets::{
+        perry_ui_chart_add_data_point, perry_ui_chart_clear_data, perry_ui_chart_create,
+        perry_ui_chart_set_title,
+    };
     use perry_ui_macos::widgets;
 
     if std::env::args().any(|arg| arg == "--list") {
@@ -18,13 +22,16 @@ fn main() {
     let _mtm = MainThreadMarker::new().expect("native chart test runs on the main thread");
 
     const SIZE: f64 = 200.0;
+    fn pixels(kind: i64, values: &[f64], points: &[(f64, f64)]) -> Vec<&'static str> {
+        let handle = perry_ui_chart_create(kind, SIZE, SIZE);
+        for value in values {
+            perry_ui_chart_add_data_point(handle, 0, *value);
+        }
+        paint(handle, points)
+    }
     /// Whether the pixel at a fraction of the width and the height, from the top left, is
     /// the colour of the first value (blue), the second (red), or the background.
-    fn pixels(kind: i64, values: &[f64], points: &[(f64, f64)]) -> Vec<&'static str> {
-        let handle = perry_ui_apple::widgets::perry_ui_chart_create(kind, SIZE, SIZE);
-        for value in values {
-            perry_ui_apple::widgets::perry_ui_chart_add_data_point(handle, 0, *value);
-        }
+    fn paint(handle: i64, points: &[(f64, f64)]) -> Vec<&'static str> {
         let view = widgets::get_widget(handle).expect("Chart widget is registered");
         let bounds = view.bounds();
         unsafe {
@@ -73,6 +80,37 @@ fn main() {
         ["first", "second", "second", "second"],
         "the first quarter runs from 12 to 3 o'clock"
     );
+
+    // The plot starts 24 points from each edge, and 22 lower under a title.
+    let line = perry_ui_chart_create(0, SIZE, SIZE);
+    for value in [5.0, 7.0, 5.0] {
+        perry_ui_chart_add_data_point(line, 0, value);
+    }
+    let peak = [(0.5, 25.0 / SIZE), (0.5, 47.0 / SIZE)];
+    assert_eq!(paint(line, &peak), ["first", "background"]);
+    let title = perry_ffi::alloc_string("\u{2588}").as_raw() as i64;
+    perry_ui_chart_set_title(line, title);
+    assert_eq!(paint(line, &peak), ["background", "first"]);
+    let dark = |x: f64| paint(line, &[(x, 12.0 / SIZE)])[0] != "background";
+    assert!(
+        dark(0.5) && !dark(0.4) && !dark(0.6),
+        "the title is centered"
+    );
+    let long = perry_ffi::alloc_string(&"\u{2588}".repeat(99)).as_raw() as i64;
+    perry_ui_chart_set_title(line, long);
+    assert!(dark(0.02) && dark(0.98), "a long title keeps its start");
+    perry_ui_chart_clear_data(line);
+    assert_eq!(paint(line, &peak), ["background", "background"]);
+
+    let stack = widgets::vstack::create(0.0);
+    widgets::add_child(stack, perry_ui_chart_create(0, 240.0, 160.0));
+    let size = widgets::get_widget(stack).unwrap().fittingSize();
+    assert_eq!(
+        (size.width, size.height),
+        (240.0, 160.0),
+        "its place in a stack"
+    );
+    println!("PASS native chart");
 }
 
 #[cfg(not(target_os = "macos"))]

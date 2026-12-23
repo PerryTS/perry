@@ -19,6 +19,7 @@ pub mod callback;
 pub mod camera;
 pub mod clipboard;
 pub mod deeplinks;
+pub mod device_check;
 pub mod dialog;
 pub mod drag_drop;
 // Legacy synchronous JNI fetch (HttpURLConnection). Its `js_fetch_*` exports
@@ -305,6 +306,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMain(
                                     if let Ok(path) = abs_jstr.try_to_string(env) {
                                         let _ = std::fs::create_dir_all(&path);
                                         let _ = std::env::set_current_dir(&path);
+                                        perry_runtime::agent_state::process_dir_changed();
                                     }
                                 }
                             }

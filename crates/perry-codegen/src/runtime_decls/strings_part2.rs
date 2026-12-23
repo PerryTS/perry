@@ -243,6 +243,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_receiver_may_own_named_method", I32, &[DOUBLE, DOUBLE]);
     module.declare_function("js_array_method_needs_get", I32, &[DOUBLE, DOUBLE]);
     module.declare_function("js_array_member_witness", I32, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_typed_array_member_witness", I32, &[DOUBLE, DOUBLE]);
     // #2891: Object.prototype.propertyIsEnumerable.call(obj, key).
     module.declare_function(
         "js_object_property_is_enumerable",
@@ -445,6 +446,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Refs #590.
     module.declare_function("js_object_assign_validate_target", DOUBLE, &[DOUBLE]);
     module.declare_function("js_object_assign_one", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_object_assign_one_named", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_object_literal_spread", DOUBLE, &[DOUBLE, DOUBLE]);
     // `Object.assign({}, source)`: the fresh target born for the source.
     module.declare_function("js_object_assign_fresh", DOUBLE, &[DOUBLE]);
@@ -577,6 +579,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // #5247: source-location tracking for the dynamic call-dispatch throw
     // path. Emitted before a call's dispatch only under `--debug-symbols`.
     module.declare_function("js_set_call_location", VOID, &[PTR, I64, I32]);
+    module.declare_function("js_debug_lines_install", VOID, &[]);
     module.declare_function(
         "js_runtime_validate_crypto_key_arg",
         VOID,
@@ -590,12 +593,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_pbkdf2_bytes",
         I64,
-        &[I64, I64, DOUBLE, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_pbkdf2_async_alg",
         DOUBLE,
-        &[I64, I64, DOUBLE, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_argon2_sync", I64, &[I64, DOUBLE]);
     module.declare_function("js_crypto_argon2_async", DOUBLE, &[I64, DOUBLE, DOUBLE]);
@@ -610,12 +613,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_hkdf_bytes_alg",
         I64,
-        &[I64, I64, I64, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_hkdf_async_alg",
         DOUBLE,
-        &[I64, I64, I64, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_scrypt_bytes", I64, &[I64, I64, DOUBLE, DOUBLE]);
     module.declare_function(
@@ -623,22 +626,26 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, I64, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[I64, I64, DOUBLE]);
-    module.declare_function("js_crypto_sign_async", DOUBLE, &[I64, I64, DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_crypto_sign_async",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
     module.declare_function(
         "js_crypto_verify_rsa_sha256",
         DOUBLE,
-        &[I64, I64, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_async",
         DOUBLE,
-        &[I64, I64, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_public_encrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_private_decrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_private_encrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_public_decrypt", I64, &[I64, I64]);
+    module.declare_function("js_crypto_public_encrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_private_decrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_create_public_key", I64, &[I64]);
     module.declare_function("js_crypto_create_private_key_value", I64, &[DOUBLE]);
     module.declare_function("js_crypto_create_public_key_value", I64, &[DOUBLE]);
@@ -656,7 +663,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_diffie_hellman", I64, &[DOUBLE]);
+    module.declare_function("js_crypto_diffie_hellman", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_get_cipher_info", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_get_curves", I64, &[]);
     module.declare_function("js_crypto_secure_heap_used", I64, &[]);
@@ -692,7 +699,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     );
     // `crypto.createSecretKey(key, encoding?)` — returns Uint8Array-marked
     // BufferHeader of the key bytes (jose accepts Uint8Array for HS*).
-    module.declare_function("js_crypto_create_secret_key", I64, &[I64, I64]);
+    module.declare_function("js_crypto_create_secret_key", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_generate_key_sync", I64, &[I64, DOUBLE]);
     module.declare_function(
         "js_crypto_generate_key_async",
@@ -766,17 +773,17 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_create_hash", DOUBLE, &[I64]);
     module.declare_function("js_crypto_create_hash_options", DOUBLE, &[I64, DOUBLE]);
     // #1367: `new X509Certificate(pem|der)` — parses to a NaN-boxed handle.
-    module.declare_function("js_crypto_x509_new", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_x509_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_verify_spkac", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_public_key", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_challenge", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_crypto_create_sign", DOUBLE, &[I64]);
-    module.declare_function("js_crypto_create_verify", DOUBLE, &[I64]);
-    module.declare_function("js_crypto_create_ecdh", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_create_sign", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_verify", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_ecdh", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_crypto_create_diffie_hellman",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_get_diffie_hellman", DOUBLE, &[DOUBLE]);
     module.declare_function(
@@ -790,6 +797,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Same handle protocol as `js_crypto_create_hash` — POINTER_TAG box, then
     // HANDLE_METHOD_DISPATCH routes `.update` / `.digest` to `dispatch_hmac`.
     module.declare_function("js_crypto_create_hmac", DOUBLE, &[I64, I64]);
+    module.declare_function(
+        "js_crypto_create_hmac_options",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE],
+    );
     // #11516: handle-free hash/HMAC chains — the digest state lives in a
     // caller-provided frame slot; the "state" value is that slot's address.
     module.declare_function("js_crypto_chain_hash_init", DOUBLE, &[PTR, I64, DOUBLE]);
@@ -800,7 +812,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_string_from_wtf8_bytes", I64, &[I64, I32]);
     // Buffer.alloc(size, fill) — returns raw *mut BufferHeader.
     module.declare_function("js_buffer_alloc", I64, &[I32, I32]);
-    module.declare_function("js_buffer_alloc_fill_value", I64, &[I32, DOUBLE, I32]);
+    module.declare_function("js_buffer_alloc_fill_value", I64, &[I32, DOUBLE, DOUBLE]);
     // Issue #579: `new ArrayBuffer(size)` — zero-filled BufferHeader of `size`
     // bytes that subsequent `new Uint8Array(ab)` views ALIAS via shared pointer.
     module.declare_function("js_array_buffer_new", I64, &[I32]);
@@ -1141,6 +1153,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_unshift_f64", I64, &[I64, DOUBLE]);
     // #2814: variadic unshift (insert N items at front, in order).
     module.declare_function("js_array_unshift_variadic", I64, &[I64, PTR, I32]);
+    module.declare_function("js_array_push_variadic", I64, &[I64, PTR, I32]);
+    module.declare_function("js_array_push_list", I64, &[I64, I64]);
     module.declare_function("js_array_entries", I64, &[I64]);
     module.declare_function("js_array_keys", I64, &[I64]);
     module.declare_function("js_array_values", I64, &[I64]);
@@ -1165,11 +1179,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // to its native Fetch registry handle; bare handles pass through.
     module.declare_function("js_fetch_unwrap_handle", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fetch_is_userland_object", crate::types::I32, &[DOUBLE]);
-    // Response BodyInit metadata is reset before argument evaluation so a
-    // throwing init expression cannot leak it into a later construction.
-    module.declare_function("js_response_body_init_reset", DOUBLE, &[]);
-    // js_response_body_init_ptr(body_value_f64) -> string_ptr (i64): drains a
-    // ReadableStream body to bytes, else falls back to string coercion.
+    // js_response_body_convert(body) -> the body, or its string when it is an
+    // object of no body kind.
+    module.declare_function("js_response_body_convert", DOUBLE, &[DOUBLE]);
+    // js_response_body_init_ptr(body) -> string_ptr (i64), 0 for a body that
+    // travels out of band.
     module.declare_function("js_response_body_init_ptr", I64, &[DOUBLE]);
     // new Headers() -> f64
     module.declare_function("js_headers_new", DOUBLE, &[]);
@@ -1187,7 +1201,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // headers.delete(headers, name) -> undefined
     module.declare_function("js_headers_delete", DOUBLE, &[DOUBLE, DOUBLE]);
     // headers.forEach(handle_f64, cb_nanbox) -> f64 (undefined-tag)
-    module.declare_function("js_headers_for_each", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_headers_for_each", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     // headers.keys/values/entries(handle_f64) -> f64 (NaN-boxed POINTER_TAG to ArrayHeader)
     module.declare_function("js_headers_keys", DOUBLE, &[DOUBLE]);
     module.declare_function("js_headers_values", DOUBLE, &[DOUBLE]);
@@ -1268,14 +1282,14 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_form_data_delete", DOUBLE, &[DOUBLE, I64]);
-    module.declare_function("js_form_data_get", DOUBLE, &[DOUBLE, I64]);
-    module.declare_function("js_form_data_get_all", DOUBLE, &[DOUBLE, I64]);
-    module.declare_function("js_form_data_has", DOUBLE, &[DOUBLE, I64]);
+    module.declare_function("js_form_data_delete", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_form_data_get", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_form_data_get_all", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_form_data_has", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_form_data_entries", DOUBLE, &[DOUBLE]);
     module.declare_function("js_form_data_keys", DOUBLE, &[DOUBLE]);
     module.declare_function("js_form_data_values", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_form_data_for_each", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_form_data_for_each", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     // Blob instance methods (issue #234) — handle is f64 (registry id).
     // arrayBuffer/bytes/text return a Promise pointer (i64); slice returns a
     // new blob handle as f64.
@@ -1286,8 +1300,15 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_blob_text", I64, &[DOUBLE]);
     module.declare_function("js_blob_slice", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     // Issue #1211: Blob / File constructors + object-URL registry.
-    module.declare_function("js_blob_new", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_file_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function("js_blob_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_file_new",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
+    module.declare_function("js_blob_options_endings", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_blob_options_type", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_blob_prepare", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_file_name", I64, &[DOUBLE]);
     module.declare_function("js_file_last_modified", DOUBLE, &[DOUBLE]);
     module.declare_function("js_url_create_object_url", I64, &[DOUBLE]);
@@ -1448,28 +1469,22 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_streams_strategy_high_water_mark", DOUBLE, &[DOUBLE]);
     module.declare_function("js_count_queuing_strategy_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_byte_length_queuing_strategy_new", DOUBLE, &[DOUBLE]);
-    // Issue #562: stream subclassing (`class X extends WritableStream` etc.).
-    // The unwrap helper is wrapped around every stream-FFI receiver so a
-    // subclass instance (NaN-boxed object pointer with the registry id
-    // stashed under `__perry_stream_handle__`) and a bare numeric
-    // handle are interchangeable. The `*_subclass_init` shims are
-    // invoked from `Expr::SuperCall` codegen for the three Web Stream
-    // base classes.
+    // Web Stream super() takes the receiver, options and queuing strategies.
     module.declare_function("js_stream_unwrap_handle", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_readable_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     module.declare_function(
         "js_writable_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     module.declare_function(
         "js_transform_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     // `class X extends Request` / `extends Response`: `super(...)` shims that
     // allocate the underlying native fetch handle and stash it on `this`.

@@ -120,7 +120,8 @@ fn rulem1_p2_grandparent_method() {
 }
 
 // P3: two subclasses share the inherited method; both definite.
-const P3: &str = "class Base { constructor() { this.a = 1; this.u = 0; } setUp(v: any) { this.u = v; } }
+const P3: &str =
+    "class Base { constructor() { this.a = 1; this.u = 0; } setUp(v: any) { this.u = v; } }
 class SubOne extends Base { constructor() { super(); this.setUp(1); this.one = 1; } }
 class SubTwo extends Base { constructor() { super(); this.setUp(2); this.two = 2; } }
 const s1 = new SubOne(); const s2 = new SubTwo();
@@ -331,7 +332,8 @@ fn rulem1_f5b_inherited_method_registers_callback() {
 
 // F6 KEEP: recursion through inherited methods (m -> n -> m) is no
 // followed call: the phase closes at the inner `this.m()`.
-const F6: &str = "class Prc { m() { if (Math.random() > 2) { this.n(); } this.b = 1; } n() { this.m(); } }
+const F6: &str =
+    "class Prc { m() { if (Math.random() > 2) { this.n(); } this.b = 1; } n() { this.m(); } }
 class Crc extends Prc { constructor() { super(); this.m(); this.c = 3; } }
 const c = new Crc(); console.log(c.c);
 ";

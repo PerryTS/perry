@@ -59,7 +59,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub enable_wasm_runtime: bool,
 
-    /// Enable type checking via tsgo
+    /// Enable type checking via TypeScript
     #[arg(long)]
     pub type_check: bool,
 
@@ -138,7 +138,13 @@ pub fn parse_platform(s: &str) -> Option<Platform> {
     }
 }
 
-pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+pub fn run(
+    args: RunArgs,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+    quiet: bool,
+) -> Result<()> {
     // 0. Parse positional args into platform + input
     let (platform, input_path) = args.parse_positional();
 
@@ -229,6 +235,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         source_root: None,
         source_root_target: None,
         macro_import_stack: Vec::new(),
+        quiet,
         input: input.clone(),
         output: Some(match &page_dir {
             Some(dir) => dir.path().to_path_buf(),
@@ -236,6 +243,9 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         }),
         keep_intermediates: false,
         print_hir: false,
+        emit_intents: None,
+        emit_types: None,
+        intents_format: Default::default(),
         no_link: false,
         no_codegen: false,
         enable_wasm_runtime: args.enable_wasm_runtime,
@@ -282,7 +292,12 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         // `perry.cacheDir`.
         cache_dir: None,
         fast_math: false,
+        facts: None,
+        facts_budget: None,
+        facts_stop_at: None,
+        facts_list_unknown: false,
         allow_computed_proto_writes: false,
+        allow_computed_builtin_writes: false,
         fp_contract: None,
         verify_native_regions: false,
         disable_buffer_fast_path: false,

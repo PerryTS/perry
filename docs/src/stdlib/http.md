@@ -37,6 +37,32 @@ response from that class. The `IncomingMessage` option is not supported yet.
 (`HPE_*`), `ERR_HTTP_REQUEST_TIMEOUT` and socket errors, and owns the socket.
 Without a listener the server answers 400, 408 or 431 and closes.
 
+### Client responses (`http.get` / `http.request`)
+
+The `IncomingMessage` a client request's callback receives carries the Readable
+and EventEmitter members as callable methods and as property reads (`typeof`,
+`in`, a detached `const p = res.pipe; p.call(res, dest)`): `on`, `once`,
+`addListener`, `prependListener`, `prependOnceListener`, `off`,
+`removeListener`, `removeAllListeners`, `emit`, `listenerCount`, `listeners`,
+`rawListeners`, `eventNames`, `setMaxListeners`, `getMaxListeners`, `pipe`,
+`unpipe`, `read`, `pause`, `resume`, `isPaused`, `setEncoding`, `unshift` and
+`destroy`. Listeners run with `this` set to the response, `emit('error')` with
+no listener throws, and `unpipe` emits `'unpipe'` on each destination. A fresh
+response lists Node's internal `'end'` listener (`listenerCount('end')` is 1).
+
+Two members are absent (`typeof` reads `undefined`):
+
+- `res.setTimeout(ms[, cb])`. In Node it arms the socket's idle timer. On a
+  Perry client socket that timer is the exchange's deadline, and expiry ends
+  the exchange and discards the rest of the body, so `res.socket.setTimeout`
+  has the same effect.
+- `res.wrap(stream)`. It would feed a second, old-style source into a response
+  whose body already comes from its socket.
+
+Not reproduced: the `MaxListenersExceededWarning`, `'newListener'` and
+`'removeListener'` events, and the `'data'`/`'end'` listeners Node's `pipe`
+adds to the source (`listenerCount('data')` does not count pipe destinations).
+
 ### Live request and response prototypes
 
 HTTP/1 handler arguments inherit from `http.IncomingMessage.prototype` and
@@ -62,6 +88,165 @@ Both `key` and `cert` are PEM strings (PKCS#8 / RSA / EC keys + multi-cert
 chains all parse). ALPN defaults to `http/1.1` only — programs that want
 HTTP/2 should reach for `node:http2`'s `createSecureServer` (which always
 advertises `[h2, http/1.1]`).
+
+### Agents
+
+`req.agent` is the agent a request runs on: `options.agent`, else the module's
+current `globalAgent`. A request whose protocol its agent does not speak throws
+`ERR_INVALID_PROTOCOL`, so `http.request("https://...")` needs an `https.Agent`,
+as in Node. An agent's `defaultPort` is the port of a request that names none;
+as in Node, a URL that spells out its scheme's own port (`http://host:80/`) names
+none, and `port: 80` in the options does.
+
+Each `https.Agent`, an instance of a subclass included, resumes only its own TLS
+sessions, and only for the same server name, port and TLS options. A request with
+`agent: false` resumes none, and `maxCachedSessions: 0` turns resumption off. Unlike Node, Perry keeps those sessions in the TLS library:
+`agent._sessionCache` and its methods work, but hold only what the program puts
+there. `ALPNProtocols` on the request or the agent is what the client offers;
+without it, none is.
+
+A program can open the connections itself, as in Node:
+
+- `http.Agent.prototype` has `addRequest`, `createSocket`, `createConnection`,
+  `removeSocket`, `keepSocketAlive`, `reuseSocket`, `getName` and `destroy`. A
+  request calls the method its Agent answers with, however the program put it
+  there: a subclass, an assignment, `Object.assign`, `Object.setPrototypeOf` or a
+  patched prototype. One that is not a function throws a `TypeError`. A request
+  that waits for `maxSockets` calls the methods as they are when its turn comes.
+  `createConnection` returns the socket or passes it to its callback.
+- `agent.sockets`, `agent.freeSockets` and `agent.requests` are the Agent's own
+  record. What the program adds to them or takes out counts, and `maxSockets`
+  looks at what they hold when a request arrives: a `createSocket` that has not
+  answered yet does not count.
+- An Agent is an `EventEmitter`, `http.globalAgent` and `https.globalAgent`
+  included. It emits `'free'` for each socket whose request ended, and the
+  listener that keeps, hands on or closes that socket is an ordinary one:
+  `agent.removeAllListeners("free")` takes it off. When a socket closes, the
+  Agent's `removeSocket` runs. A socket serves the next request only after the
+  program read the response before it.
+- A request that takes a kept socket just as the server closes it fails with
+  `ECONNRESET`; it is not sent again. `req.reusedSocket` tells the program that
+  it may retry.
+- Perry differs in when it dials: when the request has something to send, not
+  when it is created. `globalAgent`'s `options.timeout` does not make a request
+  emit `'timeout'`.
+- An object that inherits from an Agent (`Object.create(agent)`), at any depth, is
+  an Agent and shares its pool.
+- An Agent's `options.timeout` is a deadline of each of its requests: when it
+  passes, the request emits `'timeout'` and ends. It applies to a request whose
+  Agent opens the socket itself, too. Node only watches the socket, so there the
+  request can still be answered, and a `createConnection` that leaves `timeout`
+  out of `net.connect` turns it off.
+- `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
+  what the program did to that class applies there too.
+- An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
+  which answers with `req.onSocket(socket)`. Without one the request throws
+  `ERR_INVALID_ARG_TYPE`.
+- `options.createConnection` serves a request that names no agent.
+- An Agent's own options win over the request's, as in Node: `lookup`, `family`,
+  `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
+  `key`, `cert`, `secureContext`, TLS versions and `ciphers` are the ones it
+  offers.
+
+Such a request runs only on the socket it is given. A thrown error, an error
+passed to the callback or no answer at all never makes Perry connect by itself.
+`NODE_USE_ENV_PROXY=1` applies when the Agent leaves the connection to the
+built-in `createConnection`, inherited or called through `super`, and not to a
+socket the program opens. An idle socket is reused only for the host, port and TLS
+options it was opened for, whatever `getName` returns. The socket has to be a `net.Socket` or a
+`tls.TLSSocket`: another `Duplex` fails the request with
+`ERR_INVALID_RETURN_VALUE`. For an `https:` request Perry puts TLS on a socket
+that has none.
+
+### Server certificates a client accepts
+
+`tls.connect`, `https.request` / `https.get` and `http2.connect` accept and
+refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
+
+- `ca` replaces the default roots, which are the operating system's. A falsy
+  `ca` (`undefined`, `null`, `""`, `0`) keeps them; `[]` trusts nothing.
+- The chain must end in a self-signed certificate that is trusted. An
+  intermediate alone in `ca` is not enough.
+- Every issuer must be a CA whose key usage, when present, allows signing. A
+  server's own certificate may be a CA too.
+- A certificate that cannot be read, or with an extension that cannot, makes no
+  chain.
+- The host is compared with the DNS names of the certificate, or with its Common
+  Name when it lists none. One `*` may stand for part of the first label, when at
+  least two labels follow it. A `checkServerIdentity` function replaces this
+  comparison, and is called only for a trusted chain. `http2.connect` does not
+  call it: it always makes the comparison above, so a pin in that option has no
+  effect there.
+- With `rejectUnauthorized: false` the connection opens and
+  `socket.authorizationError` holds the code.
+- TLS options of an `https.Agent` win over the same options of the request.
+
+`socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
+receives have an `issuerCertificate`: the issuer among the certificates the
+server sent, else among the trusted ones. A self-signed certificate is its own
+issuer, and one whose issuer is unknown has no such property. Unlike Node, Perry
+does not take a certificate for the issuer because it has the issuer's name: its
+key must have made the signature. Only on a connection that is not `authorized`
+can an issuer appear whose signature Perry has no algorithm to check. The default roots
+are the operating system's, so a chain can end in a root that Node's own list
+does not have; pin the server's or an intermediate's `fingerprint256` rather than
+the last certificate when `ca` is not set.
+
+Not supported: certificates with a P-521 or Ed448 key are never authorized.
+
+### Client certificates a server accepts
+
+`https.createServer`, `http2.createSecureServer` and `tls.createServer` ask a
+client for a certificate with `requestCert: true`, and judge it as Node does:
+
+- A client without a certificate, or with one that does not lead to `ca`, is
+  refused with `'tlsClientError'`. With `rejectUnauthorized: false` it is let
+  in: check `authorized` and `authorizationError` on its socket.
+- Without `requestCert`, `authorized` is always `false`.
+- `ca` follows the rules above, and without it a client certificate must lead to
+  the operating system's roots.
+- `server.setSecureContext()` and `server.addContext()` replace the certificate
+  and the `ca` for the connections after them. A resumed session is judged again.
+- `requestCert` and `rejectUnauthorized` do not count in `setSecureContext` or
+  `addContext`. `https` and `http2` servers take only own options; `tls` servers
+  also take inherited ones.
+- A context given to `addContext` serves the certificate of its last `key` and
+  judges with its own `ca`, or with the default roots. Without a certificate for
+  that key it is ignored: the server's certificate and `ca` stay.
+- `setSecureContext` takes options. As in Node, a `SecureContext` has none, and
+  after it every handshake fails.
+- In a name given to `addContext`, `*` stands for any characters but a dot, and
+  the last name that matches wins. A name with `(`, `)` or `|` throws
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+
+`key` and `cert` may be arrays with a pair of each type (RSA, ECDSA, Ed25519):
+each client gets the certificate that it can check. A key in an array may be
+`{ pem }`.
+
+`getPeerCertificate(true)` follows the rules above. Its trusted issuers are those
+of the context that judged the client, also after `addContext`, where Node looks
+in the server's first context.
+
+`minVersion`, `maxVersion` and `secureProtocol` limit the versions. Options that
+allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
+starts such a server, which refuses every modern client.
+
+Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
+a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
+that Node refuses. These options are ignored, so a server that uses them to
+restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
+`secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
+`handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
+`ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
+`key` with a `passphrase` throws.
+
+Without `requestCert`, the `SNICallback` and `ALPNCallback` of a `tls` server run
+only for clients of the same process that connect directly. They run when the
+client starts, and what they choose, `socket.setKeyCert()` included, is for that
+client only. Node holds the handshake until `SNICallback` answers. Perry ignores an
+answer or an error that comes after the client's first message arrived: the
+client gets the certificate of the last matching `addContext()` name, or else the
+server's. So do not rely on `SNICallback` to refuse clients.
 
 ### `http2.createSecureServer({ key, cert }, handler)`
 
@@ -185,13 +370,46 @@ Perry's Fastify implementation is API-compatible with the npm package. Routes, r
 {{#include ../../examples/stdlib/http/snippets.ts:fetch-api}}
 ```
 
+`response.url` omits the fragment from the final URL, including after a
+redirect. The original `request.url` and the `Location` header retain theirs.
+
+For `blob:` and `data:` URLs, `fetch()` copies the bytes when called. Aborting
+before the promise settles rejects it with `signal.reason`.
+
 Fetch objects expose their inherited `constructor` and symbol properties.
 Own properties, including an own `constructor` set to `undefined`, take
 precedence over the prototype. Replacing a global constructor does not
 change the constructor inherited by existing instances.
 
+The body of a `Response`, a `Request` or a `fetch()` call sets its
+`Content-Type`, unless the init names one: a `FormData` gives
+`multipart/form-data` with its boundary, a `Blob` or `File` its `type`, a
+`URLSearchParams` `application/x-www-form-urlencoded;charset=UTF-8`, and a
+string `text/plain;charset=UTF-8`. Bytes and streams give none.
+
+Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
+chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`
+to `new Response(stream)` and await the response’s `arrayBuffer()`.
+
+A `ReadableStream` subclass can serve as the source or readable output of
+`pipeThrough()` and as the body of a `Response`. If you omit the constructor,
+the subclass forwards the source and queuing strategy to `ReadableStream`.
+An object created with `Object.create(ReadableStream.prototype)` has no stream
+state and cannot be piped.
+
+You can pass a `WritableStream` subclass instance directly to
+`new ReadableStream(source).pipeTo(sink)`. To keep the sink open for another
+pipe, pass `{ preventClose: true }` and await the first pipe before reusing it.
+
+With `pipeThrough({ readable, writable })`, the returned stream is the supplied
+`readable`. If both the source and that independent readable already have data,
+a fresh sink with synchronous startup receives the first write before an
+immediate `await reader.read()` resumes.
+
 `Headers` and `FormData` are iterable and can be passed to
 `Object.fromEntries`, which respects an own `Symbol.iterator` override.
+Their default `[Symbol.iterator]()` methods return iterators whose `next()`
+yields one `[name, value]` pair at a time.
 Symbol presence checks (`Symbol.iterator in headers`) do not invoke property getters.
 
 ## Axios

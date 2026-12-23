@@ -317,6 +317,37 @@ pub unsafe extern "C-unwind" fn js_runtime_state_key_get(
     crate::object::js_object_get_property_key(value.get_nanbox_f64(), f64::from_bits(key.bits()))
 }
 
+/// `Reflect.get(value, key, receiver)` for an extension's call site.
+/// # Safety
+/// As js_runtime_state_key_get; `receiver` is a live JavaScript value too.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_runtime_state_key_get_for(
+    value: f64,
+    key: *const u8,
+    len: usize,
+    receiver: f64,
+) -> f64 {
+    use crate::object::field_get_set::runtime_read_site;
+    let bytes = std::slice::from_raw_parts(key, len);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let receiver = scope.root_nanbox_f64(receiver);
+    if let Some(found) =
+        runtime_read_site::object_receiver(value.get_nanbox_f64()).and_then(|obj| {
+            let receiver = receiver.get_nanbox_f64();
+            runtime_read_site::get_with_receiver(obj, bytes, std::ptr::null(), receiver)
+        })
+    {
+        return found;
+    }
+    let key = crate::JSValue::string_ptr(crate::string::intern_ascii_literal(bytes) as *mut _);
+    crate::object::property_ops::reflect::js_reflect_get(
+        value.get_nanbox_f64(),
+        f64::from_bits(key.bits()),
+        receiver.get_nanbox_f64(),
+    )
+}
+
 /// Fixed-key Set for an extension's call site: node's `this.<key> = value`
 /// in a native constructor or method. An own writable data slot is
 /// overwritten in place; adds use the by-name store, whose layout proof and

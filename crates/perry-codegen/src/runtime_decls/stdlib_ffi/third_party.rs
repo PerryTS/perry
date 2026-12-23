@@ -45,6 +45,10 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     // embeddedFiles() → *mut ArrayHeader (returned as I64 pointer).
     module.declare_function("js_perry_embedded_files", I64, &[]);
 
+    // ========== perry/tools (the @tool dispatch table) ==========
+    module.declare_function("js_perry_tool_register", DOUBLE, &[DOUBLE; 6]);
+    module.declare_function("js_perry_tool_dispatch", DOUBLE, &[DOUBLE, DOUBLE]);
+
     // ========== perry/thread (parallelMap, parallelFilter, spawn) ==========
     module.declare_function("js_thread_parallel_map", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_thread_parallel_filter", DOUBLE, &[DOUBLE, DOUBLE]);
@@ -256,7 +260,7 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     // ========== child_process ==========
     // execSync → NaN-boxed stdout (Buffer by default / string with `encoding`);
     // throws on non-zero exit. Returns DOUBLE. #1937/#1938.
-    module.declare_function("js_child_process_exec_sync", DOUBLE, &[I64, I64]);
+    module.declare_function("js_child_process_exec_sync", DOUBLE, &[I64, DOUBLE]);
     // exec(cmd, options?, callback?): cmd string ptr (I64), options + callback
     // as NaN-boxed f64 in either slot; returns undefined (callback form) or the
     // stdout string (no-callback form). See `js_child_process_exec`.
@@ -266,17 +270,22 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function(
         "js_child_process_spawn_background",
         I64,
-        &[DOUBLE, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_child_process_spawn_sync", I64, &[I64, I64, I64]);
+    module.declare_function("js_child_process_spawn_sync", I64, &[I64, DOUBLE, DOUBLE]);
     // #1780: streaming spawn → NaN-boxed ChildProcess pointer (returns DOUBLE).
-    module.declare_function("js_child_process_spawn_streams", DOUBLE, &[I64, I64, I64]);
+    module.declare_function(
+        "js_child_process_spawn_streams",
+        DOUBLE,
+        &[I64, DOUBLE, DOUBLE],
+    );
     // #6563: node-pty spawn(file, args, options) — all three slots are raw
     // NaN-box bits (NA_JSV); returns the NaN-boxed IPty object.
     module.declare_function("js_pty_spawn", DOUBLE, &[I64, I64, I64]);
+    module.declare_function("js_bun_pty_spawn", DOUBLE, &[I64, I64, I64]);
     // #1933: fork(modulePath, args, options) → NaN-boxed ChildProcess with an
     // IPC channel (send/disconnect/'message'/connected/channel).
-    module.declare_function("js_child_process_fork", DOUBLE, &[I64, I64, I64]);
+    module.declare_function("js_child_process_fork", DOUBLE, &[I64, DOUBLE, DOUBLE]);
     // #1780: execFile (file, args, options, callback) + execFileSync (file, args, options).
     module.declare_function(
         "js_child_process_exec_file",

@@ -178,6 +178,13 @@ pub(crate) fn with_net_driver<R>(f: impl FnOnce(&mut turnloop::Loop) -> R) -> Op
     agent_loop::with_net_driver(f)
 }
 
+/// Issue the operations just submitted to this agent's driver; see
+/// `agent_loop::issue_turn`. The WebAssembly transports have no driver.
+pub(crate) fn issue_submitted() {
+    #[cfg(not(target_arch = "wasm32"))]
+    agent_loop::issue_turn();
+}
+
 /// turnloop P4: run `f` against this agent's driver for a blocking-pool
 /// submission, creating the loop first.
 ///

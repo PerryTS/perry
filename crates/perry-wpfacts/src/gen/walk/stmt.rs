@@ -54,12 +54,16 @@ impl<'a> Gen<'a> {
             }
             self.last_local_set = None;
             let da = self.def_assign_begin(&cur, &ss[i]);
+            let exit_arm = self.exit_arm_begin(&cur, &ss[i]);
             // Rule STMT-COMMA: the narrowings of a statement-level comma
             // expression's leading writes outlive the statement.
             let seq = std::mem::replace(&mut self.stmt_seq, stmt_comma(&ss[i]));
             let kept = std::mem::take(&mut self.stmt_seq_kept);
             self.last_if_test = None;
+            self.last_loop_test = None;
             self.stmt(&cur, &ss[i]);
+            let (exit_written, exit_cells) = self.exit_arm_end(exit_arm);
+            let loop_test = self.last_loop_test.take();
             pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
             self.stmt_seq = seq;
             pushed += self.narrow_assigned(&cur, &ss[i]);
@@ -79,14 +83,47 @@ impl<'a> Gen<'a> {
             {
                 let else_exits = else_branch.as_deref().is_some_and(narrow::always_exits);
                 // Rule ALIAS-GUARD: what the test implies of `v` it implies
-                // of `x` for a `let v = x` right before it.
-                self.guard_aliases = narrow::guard_aliases(ss, i);
+                // of `x` for a `let v = x` right before it, `v` a binding
+                // only this body's text writes (`narrow_scope_covers`).
+                let scope = match &self.narrow_scope {
+                    Some((_, ls)) if self.narrow_scope_covers(cur.f) => Some(ls),
+                    _ => None,
+                };
+                let sabotage = self.alias_write_sabotage;
+                // Rule R-DIFF-CLIP: and of `x` for a `let v = d - x` there.
+                let run_sabotage = self.diff_clip_sabotage == narrow::DiffSab::Run;
+                let own = |v| sabotage || scope.is_some_and(|ls| ls.contains(&v));
+                let (aliases, diffs) = narrow::guard_aliases(ss, i, &own, run_sabotage);
+                self.guard_aliases = aliases;
+                self.guard_diffs.clear();
+                for (v, d, x, j) in diffs {
+                    let webs = match &ss[j] {
+                        Stmt::Let { init: Some(e), .. } => {
+                            self.webs_read_in(cur.module, e).into_iter().collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    self.guard_diffs.push((v, d, x, webs));
+                }
+                // Rule EXIT-ARM: the arm that does not leave has run by
+                // now; a local it may write holds the test's value or one
+                // of its writes (`exit_arm_begin`).
+                self.exit_arm_written = exit_written;
+                self.exit_arm_cells = exit_cells;
                 if narrow::always_exits(then_branch) && !else_exits {
                     pushed += self.narrow_guard(&cur, condition, false);
+                    // Rule R-GUARD-BACKEDGE: the back edge carries the
+                    // narrowed value (`webs::guard_pi`).
+                    if else_branch.is_none() {
+                        self.guard_pi(&cur, condition);
+                    }
                 } else if else_exits && !narrow::always_exits(then_branch) {
                     pushed += self.narrow_guard(&cur, condition, true);
                 }
+                self.exit_arm_written.clear();
+                self.exit_arm_cells = None;
                 self.guard_aliases.clear();
+                self.guard_diffs.clear();
                 // Rule R-DEAD-REGION (B): a list is entered only at its start
                 // (labels jump to enclosing statements; switch cases and the
                 // try, catch and finally blocks are lists of their own), so
@@ -114,6 +151,28 @@ impl<'a> Gen<'a> {
                     let live = self.arm_live(&cur, t, sel);
                     cur = Fx { live, ..cur };
                 }
+            }
+            // Rule R-LOOP-EXIT (ECMA-262 14.7.3.2 `while`, 14.7.2.2
+            // `do`-`while`, 14.7.4.2 `for`): a loop completes normally only
+            // when its test yields a falsy value, or by a `break` out of
+            // it. Leaving by `return`, `throw` or a `continue` to an outer
+            // loop never reaches the statements after it. So after a loop
+            // with no `break` out of it (`narrow::breaks_out`: any labeled
+            // `break` counts) the rest of the list runs only once its test
+            // can be falsy (`arm_live` of the test node, selecting FALSY).
+            // A list is entered only at its start (as for rule B above).
+            // Only the rest's `return`s are gated (`Fx::ret_live`), as a
+            // DEADARM arm gates its returns whatever its test reads: the
+            // rest's reads and writes keep the body's own nodes, so a rest
+            // dead in one run or closure context is never split from one
+            // live in another.
+            if let Some(t) = loop_test
+                && i + 1 < ss.len()
+                && let Some(body) = loop_body(&ss[i])
+                && !narrow::breaks_out(body)
+            {
+                let ret_live = self.loop_exit_live(&cur, t);
+                cur = Fx { ret_live, ..cur };
             }
             i += 1;
         }
@@ -150,6 +209,10 @@ impl<'a> Gen<'a> {
         // A branch that always leaves: its writes reach only where
         // it jumps to (`narrow_leave`).
         let pre = self.narrow_snapshot();
+        // The else branch runs instead of this one: it starts from here
+        // (`narrow_arm_start`), and after the `if` a narrowing is written
+        // when either branch wrote it (`narrow_arms_join`).
+        let start = self.narrow_written_all();
         let k = self.narrow_guard(fx, condition, true);
         // `if (__step_is_error)`: a plain-async step's error arm.
         let arm = match condition {
@@ -157,7 +220,7 @@ impl<'a> Gen<'a> {
             _ => None,
         };
         if let Some(v) = arm {
-            self.step.arms.push((fx.module, v));
+            self.step.arms.push((fx.module, v, true));
         }
         // `if (IterResultGetDone)`: the plain-async step's resolve
         // arm, entered only after a `return` wrote the slot.
@@ -172,8 +235,10 @@ impl<'a> Gen<'a> {
         }
         self.narrow_pop(k);
         self.narrow_leave(then_branch, pre);
+        let after_then = self.narrow_written_all();
         self.own_guard_done(own);
         if let Some(e) = else_branch {
+            self.narrow_arm_start(&start);
             let else_live = if special {
                 fx.live
             } else {
@@ -186,10 +251,23 @@ impl<'a> Gen<'a> {
             };
             let pre = self.narrow_snapshot();
             let k = self.narrow_guard(fx, condition, false);
+            // The `else` of `if (__step_is_error)`: a normal resume.
+            if let Some(v) = arm {
+                self.step.arms.push((fx.module, v, false));
+            }
             self.stmts(&else_fx, e);
+            if arm.is_some() {
+                self.step.arms.pop();
+            }
             self.narrow_pop(k);
             self.narrow_leave(e, pre);
         }
+        let after_else = if else_branch.is_some() {
+            self.narrow_written_all()
+        } else {
+            start
+        };
+        self.narrow_arms_join(&[after_then, after_else]);
         self.last_if_test = Some((t, then_test, else_test, special));
     }
 
@@ -298,6 +376,13 @@ impl<'a> Gen<'a> {
                             .insert((fx.module, *id), (*k, object.as_ref().clone(), fx.f));
                     }
                 }
+                // Rule RP2 through a record's mode local (`perry-hir`
+                // `IteratorRecord`: `const use = arrayRecordNeedsIterator(s = s)`).
+                if let (false, Some(e)) = (*mutable, init) {
+                    if let Some(s) = super::narrow::needs_iterator_source(e) {
+                        self.needs_iter_locals.insert((fx.module, *id), s);
+                    }
+                }
                 if [
                     "__forof_lit_src_",
                     "__forof_lit_arr_",
@@ -323,7 +408,12 @@ impl<'a> Gen<'a> {
                     self.class_homes.insert((fx.module, *id), tm);
                 }
                 let list_tmpl = self.m.tmpls.len() as TmplId;
+                // Rule R-VAR-INIT (`webs::var_init_dead`): a `var`'s
+                // `undefined` before its first assignment that no read
+                // observes is not a value of the binding.
+                let var_dead = self.var_init_dead(fx.module, Site::stmt(s));
                 match init {
+                    Some(_) | None if var_dead => {}
                     Some(e) => {
                         let v = self.expr_zs(fx, e);
                         // Rule WEB: into the def's web (`gen/webs.rs`).
@@ -404,7 +494,16 @@ impl<'a> Gen<'a> {
                 };
                 if let Some((o, list)) = keys_src {
                     if let perry_hir::Expr::LocalGet(obj) = o.as_ref() {
-                        self.for_in_keys_of.insert((fx.module, *id), (*obj, list));
+                        let site = crate::r#gen::webs::Site::expr(o);
+                        let web = self.web_of_use(fx.module, site, *obj);
+                        self.for_in_keys_of.insert(
+                            (fx.module, *id),
+                            crate::r#gen::for_in::KeysOf {
+                                obj: *obj,
+                                web,
+                                list,
+                            },
+                        );
                         if let Some(g) = generic {
                             self.keys_generic.insert((fx.module, *id), g);
                         }
@@ -441,13 +540,17 @@ impl<'a> Gen<'a> {
                 let _ = self.expr_zs(fx, e);
             }
             Stmt::Return(e, _) => {
-                if let Some(e) = e {
-                    let v = self.expr_zs(fx, e);
-                    let v = self.live_gate(fx, v);
-                    self.m.edge(v, fx.ret);
-                } else {
-                    self.m.add_prim(fx.ret, prim::UNDEF);
-                }
+                // Rule R-BARE-RETURN (ECMA-262 14.10.1): `return;` returns
+                // `undefined` exactly as `return undefined;` does, so it
+                // passes the same DEADARM gate: a bare return in an arm that
+                // never runs adds nothing to the result.
+                let v = match e {
+                    Some(e) => self.expr_zs(fx, e),
+                    None => self.prim_node(prim::UNDEF),
+                };
+                let v = self.live_gate(fx, v);
+                let v = self.ret_gate(fx, v);
+                self.m.edge(v, fx.ret);
             }
             Stmt::If {
                 condition,
@@ -503,21 +606,23 @@ impl<'a> Gen<'a> {
                 self.narrow_enter_loop(s);
                 self.loop_depth += 1;
                 self.jumps += 1;
-                let _ = self.expr_zs(fx, condition);
+                let t = self.expr_zs(fx, condition);
                 let k = self.narrow_guard(fx, condition, true);
                 self.stmts(fx, body);
                 self.narrow_pop(k);
                 self.jumps -= 1;
                 self.loop_depth -= 1;
+                self.last_loop_test = Some(t);
             }
             Stmt::DoWhile { body, condition } => {
                 self.narrow_enter_loop(s);
                 self.loop_depth += 1;
                 self.jumps += 1;
-                let _ = self.expr_zs(fx, condition);
+                let t = self.expr_zs(fx, condition);
                 self.stmts(fx, body);
                 self.jumps -= 1;
                 self.loop_depth -= 1;
+                self.last_loop_test = Some(t);
             }
             Stmt::For {
                 init,
@@ -534,9 +639,12 @@ impl<'a> Gen<'a> {
                 let init_set = self.last_local_set;
                 self.loop_depth += 1;
                 self.jumps += 1;
-                if let Some(c) = condition {
-                    let _ = self.expr_zs(fx, c);
-                }
+                // 14.7.4.2 ForBodyEvaluation: without a test the loop ends
+                // only by a jump; its test node is then `true`'s.
+                let t = match condition {
+                    Some(c) => self.expr_zs(fx, c),
+                    None => self.prim_node(prim::TRUE),
+                };
                 // The update runs after the body: it reads the end node.
                 let counter = self.narrow_for(
                     fx,
@@ -578,6 +686,7 @@ impl<'a> Gen<'a> {
                 }
                 self.jumps -= 1;
                 self.loop_depth -= 1;
+                self.last_loop_test = Some(t);
             }
             Stmt::Labeled { body, .. } => self.stmt(fx, body),
             Stmt::Break
@@ -637,6 +746,7 @@ impl<'a> Gen<'a> {
                 // `===` against case values: no coercion, identity.
                 self.jumps += 1;
                 self.m.identity(d, IdentityRoute::Switch);
+                self.switch_total(fx, s, cases, d);
                 // Rule M1: a switch outside every loop, try and other switch
                 // of the body (blocks and `if` around it only), switching on
                 // a parameter (its own node: no default value, no
@@ -713,7 +823,38 @@ impl<'a> Gen<'a> {
                         self.m.switch_runs.insert(f, (j as u32, labels));
                     }
                 }
+                // A case is entered by the dispatch (the state after the
+                // discriminant) or by falling through from the one before
+                // it; one that ends in `break`, `return` or `throw` hands
+                // its writes to the code after the `switch` only. Only when
+                // no case test can write (a literal or a local read).
+                let excl = cases.iter().all(|c| {
+                    c.test.as_ref().is_none_or(|t| {
+                        matches!(
+                            t,
+                            Expr::Integer(_)
+                                | Expr::Number(_)
+                                | Expr::String(_)
+                                | Expr::Bool(_)
+                                | Expr::Null
+                                | Expr::Undefined
+                                | Expr::LocalGet(_)
+                        )
+                    })
+                });
+                let start = self.narrow_written_all();
+                let mut ends: Vec<Vec<bool>> = vec![start.clone()];
+                let mut prev: Option<Vec<bool>> = None;
                 for (i, c) in cases.iter().enumerate() {
+                    if excl {
+                        let mut entry = start.clone();
+                        if let Some(p) = &prev {
+                            for (e, w) in entry.iter_mut().zip(p) {
+                                *e |= *w;
+                            }
+                        }
+                        self.narrow_arm_start(&entry);
+                    }
                     if let Some(t) = &c.test {
                         let tv = self.expr_zs(fx, t);
                         self.m.identity(tv, IdentityRoute::Switch);
@@ -730,10 +871,78 @@ impl<'a> Gen<'a> {
                     self.stmts(fx, &c.body);
                     self.narrow_pop(g3);
                     self.m.clause = clause;
+                    let end = self.narrow_written_all();
+                    prev = (!narrow::always_exits(&c.body)).then(|| end.clone());
+                    ends.push(end);
+                }
+                if excl {
+                    self.narrow_arms_join(&ends);
                 }
                 self.jumps -= 1;
             }
         }
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Rule R-SWITCH-TOTAL: `s` is the `switch` the body being walked
+    /// completes only by leaving unmatched (`Gen::total_switch`), `d` its
+    /// discriminant's value (evaluated once, ECMA-262 14.12.4). The body's
+    /// result gains `undefined` from the values of `d` that are strictly
+    /// equal to no case literal (`Cons::PrimNoneOf`), not from the body.
+    /// The rule stands on a node of this body with the body's own result
+    /// as its target, so a summary instance copies the two together: a
+    /// discriminant that is another body's node (a captured local, a
+    /// module binding) is read into a node of this one first.
+    fn switch_total(&mut self, fx: &Fx, s: &Stmt, cases: &[perry_hir::SwitchCase], d: NodeId) {
+        if !self
+            .total_switch
+            .is_some_and(|(w, _)| w == s as *const Stmt as usize)
+        {
+            return;
+        }
+        let mut kinds = 0u16;
+        let mut atoms: Vec<crate::model::Atom> = Vec::new();
+        for c in cases {
+            match &c.test {
+                Some(Expr::Undefined) => kinds |= prim::UNDEF,
+                Some(Expr::Null) => kinds |= prim::NULL,
+                Some(Expr::Bool(true)) => kinds |= prim::TRUE,
+                Some(Expr::Bool(false)) => kinds |= prim::FALSE,
+                Some(Expr::String(t)) => match self.m.str_const_atom(t) {
+                    Some(a) => atoms.push(a),
+                    None => return,
+                },
+                _ => return,
+            }
+        }
+        atoms.sort_unstable();
+        atoms.dedup();
+        let strs = self.m.str_set(&atoms);
+        if crate::model::strs_unrestricted(strs) {
+            return;
+        }
+        let read = if self.m.node_fn[d as usize] == fx.f {
+            d
+        } else {
+            let read = self.tmp("switch-total");
+            self.m.edge(d, read);
+            read
+        };
+        debug_assert_eq!(
+            self.m.node_fn[read as usize], fx.f,
+            "R-SWITCH-TOTAL: the rule node must belong to the body whose result it feeds"
+        );
+        self.m.cons(
+            read,
+            Cons::PrimNoneOf {
+                kinds,
+                strs,
+                dst: fx.ret,
+            },
+        );
+        self.m.switch_totals.push((fx.module, fx.f, fx.ret));
+        self.total_switch = self.total_switch.map(|(w, _)| (w, true));
     }
 }
 
@@ -935,4 +1144,16 @@ fn if_comma_on() -> bool {
 fn if_assign_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_ASSIGN").as_deref() != Ok("0"))
+}
+
+/// The body of a `while`, `do`-`while` or `for` statement `s`, through its
+/// labels (rule R-LOOP-EXIT).
+fn loop_body(s: &Stmt) -> Option<&[Stmt]> {
+    match s {
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+            Some(body)
+        }
+        Stmt::Labeled { body, .. } => loop_body(body),
+        _ => None,
+    }
 }

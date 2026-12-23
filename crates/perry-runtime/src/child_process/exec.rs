@@ -23,42 +23,28 @@ crate::realm_decl! { "node:child_process.execSync", effects = { coerce(arg(0), T
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`, so this diverges
 /// via `js_throw` rather than returning. Returns a NaN-boxed value. #1937/#1938.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_child_process_exec_sync(
-    cmd_ptr: *const StringHeader,
-    options_ptr: *const ObjectHeader,
-) -> f64 {
-    cp_sync_settle(exec_sync(cmd_ptr, options_ptr))
+pub extern "C" fn js_child_process_exec_sync(cmd_ptr: *const StringHeader, options: f64) -> f64 {
+    cp_sync_settle(exec_sync(cmd_ptr, options))
 }
 
 /// The body of [`js_child_process_exec_sync`]; what it throws is returned so
 /// the captured output is released first.
-fn exec_sync(
-    cmd_ptr: *const StringHeader,
-    options_ptr: *const ObjectHeader,
-) -> Result<f64, CpSyncThrow> {
+fn exec_sync(cmd_ptr: *const StringHeader, options: f64) -> Result<f64, CpSyncThrow> {
     cp_require_process_support();
-    let opts_val = if options_ptr.is_null() {
-        cp_undefined()
-    } else {
-        cp_box_ptr(options_ptr as *const u8)
-    };
+    // The command is copied out before anything else: an inline command
+    // arrives in a `js_ffi_arg_ptr` scratch header, which the next strips on
+    // this thread reuse, and every option Get below can run a getter.
+    let cmd_str = unsafe { cp_read_command(cmd_ptr) };
+    // `options` is the operand's JS value (an inline string has no address).
+    let opts_val = cp_options_value(options);
     // `encoding` and every later option is a Get that can run a getter and
-    // collect: the command and the options are read back from their roots.
+    // collect: the options are read back from their root.
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
-    let cmd = scope.root_string_ptr(cmd_ptr);
-    let (mode, cmd_ptr) =
-        cmd.across_const::<StringHeader, _>(|| cp_read_output_mode(opts_val, false));
+    let mode = cp_read_output_mode(opts_val, false);
 
-    if cmd_ptr.is_null() {
+    let Some(cmd_str) = cmd_str else {
         return Ok(cp_box_output(b"", &mode));
-    }
-
-    let cmd_str = unsafe {
-        let len = (*cmd_ptr).byte_len as usize;
-        let data_ptr = (cmd_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        let cmd_bytes = std::slice::from_raw_parts(data_ptr, len);
-        String::from_utf8_lossy(cmd_bytes).into_owned()
     };
     validate::cp_validate_no_null_bytes("command", &cmd_str);
 
@@ -69,6 +55,19 @@ fn exec_sync(
     let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
     cp_sync_result(&run, &cmd_str, &mode)
+}
+
+/// The bytes of the command string `cmd_ptr` names, or `None` for a null
+/// pointer (no command).
+///
+/// # Safety
+/// `cmd_ptr` is null or a live `StringHeader` (a heap string or a
+/// `js_ffi_arg_ptr` scratch header).
+unsafe fn cp_read_command(cmd_ptr: *const StringHeader) -> Option<String> {
+    if cmd_ptr.is_null() {
+        return None;
+    }
+    Some(unsafe { cp_read_string_header(cmd_ptr as i64) })
 }
 
 /// Box a finished sync run's output and settle it: stdout, or the failure
@@ -99,18 +98,18 @@ crate::realm_decl! { "node:child_process.spawnSync", effects = { coerce(arg(0), 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_sync(
     cmd_ptr: *const StringHeader,
-    args_ptr: *const crate::array::ArrayHeader,
-    options_ptr: *const ObjectHeader,
+    args: f64,
+    options: f64,
 ) -> *mut ObjectHeader {
-    cp_sync_settle(spawn_sync(cmd_ptr, args_ptr, options_ptr))
+    cp_sync_settle(spawn_sync(cmd_ptr, args, options))
 }
 
 /// The body of [`js_child_process_spawn_sync`]; an output too long to decode
 /// is returned so the captured output is released before the throw.
 fn spawn_sync(
     cmd_ptr: *const StringHeader,
-    args_ptr: *const crate::array::ArrayHeader,
-    options_ptr: *const ObjectHeader,
+    args: f64,
+    options: f64,
 ) -> Result<*mut ObjectHeader, CpSyncThrow> {
     cp_require_process_support();
     if cmd_ptr.is_null() {
@@ -128,11 +127,8 @@ fn spawn_sync(
     // are copied out before the first option, as node's
     // `normalizeSpawnArguments` does.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let opts = scope.root_nanbox_f64(cp_options_from_raw_args(
-        args_ptr as i64,
-        options_ptr as i64,
-    ));
-    let arg_strs = unsafe { cp_read_arg_strings(validate::cp_validate_raw_args(args_ptr as i64)) };
+    let opts = scope.root_nanbox_f64(cp_options_from_args(args, options));
+    let arg_strs = cp_args_from_value(validate::cp_validate_args(args));
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
 
     // Build command (run the file directly — spawnSync does not use a shell
@@ -197,10 +193,10 @@ fn spawn_sync(
         let err = cp_make_error(
             msg,
             &[
-                ("code", cp_box_string(code)),
-                ("errno", cp_errno_number(code)),
-                ("syscall", cp_box_string(&syscall)),
-                ("path", cp_box_string(&cmd_str)),
+                ("code", CpErrField::Str(code)),
+                ("errno", CpErrField::Value(cp_errno_number(code))),
+                ("syscall", CpErrField::Str(&syscall)),
+                ("path", CpErrField::Str(&cmd_str)),
             ],
         );
         set(slot::ERROR, err);
@@ -211,9 +207,9 @@ fn spawn_sync(
         let err = cp_make_error(
             &message,
             &[
-                ("code", cp_box_string(code)),
-                ("errno", cp_errno_number(code)),
-                ("syscall", cp_box_string(&syscall)),
+                ("code", CpErrField::Str(code)),
+                ("errno", CpErrField::Value(cp_errno_number(code))),
+                ("syscall", CpErrField::Str(&syscall)),
             ],
         );
         set(slot::ERROR, err);
@@ -259,6 +255,9 @@ crate::realm_decl! { "node:child_process.exec", effects = { coerce(arg(0), ToPri
 pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64, arg2: f64) -> f64 {
     cp_require_process_support();
     use crate::fs::extract_closure_ptr;
+    // Copied out first, as in `exec_sync`: the option Gets below can run a
+    // getter.
+    let cmd_str = unsafe { cp_read_command(cmd_ptr) };
     // The callback is whichever argument is a closure; prefer the later slot.
     // Keep the NaN-boxed value too — the async path (#4912) GC-roots it while
     // the call is deferred to the reactor.
@@ -277,7 +276,7 @@ pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64,
     let mode = cp_read_output_mode(arg1, true);
     let abort_signal = cp_read_abort_signal(arg1);
 
-    if cmd_ptr.is_null() {
+    let Some(cmd_str) = cmd_str else {
         let empty = cp_box_output(b"", &mode);
         if cb.is_null() {
             return empty;
@@ -285,13 +284,6 @@ pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64,
         // Node fires `exec`'s callback on a later tick, never synchronously.
         reactor::cp_defer_exec_callback(cb_val, TAG_NULL_F64, empty, cp_box_output(b"", &mode));
         return f64::from_bits(TAG_UNDEFINED_BITS);
-    }
-
-    let cmd_str = unsafe {
-        let len = (*cmd_ptr).byte_len as usize;
-        let data_ptr = (cmd_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        let cmd_bytes = std::slice::from_raw_parts(data_ptr, len);
-        String::from_utf8_lossy(cmd_bytes).into_owned()
     };
     validate::cp_validate_no_null_bytes("command", &cmd_str);
 
@@ -367,48 +359,55 @@ pub extern "C" fn js_child_process_exec_file(
 ) -> f64 {
     cp_require_process_support();
     use crate::fs::extract_closure_ptr;
-    // Locate the callback and keep its NaN-boxed value for GC rooting while the
-    // async run is in flight (#4912).
-    let (cb, cb_nanbox) = {
-        let c = extract_closure_ptr(cb_val);
-        if !c.is_null() {
-            (c, cb_val)
-        } else {
-            (extract_closure_ptr(opts_val), opts_val)
-        }
-    };
+    // Every argument and option read is a Get that can run a getter and
+    // collect: the operands and the callback are rooted here and read back
+    // from their roots at each use, as `exec_file_sync` does. The callback
+    // may sit in the options slot (`execFile(file, args, cb)`).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64(args_val);
+    let opts = scope.root_nanbox_f64(opts_val);
+    let cb = scope.root_nanbox_f64(if !extract_closure_ptr(cb_val).is_null() {
+        cb_val
+    } else if !extract_closure_ptr(opts_val).is_null() {
+        opts_val
+    } else {
+        cp_undefined()
+    });
+    let has_cb = !JSValue::from_bits(cb.get_nanbox_u64()).is_undefined();
 
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
-    validate::cp_validate_args(args_val);
-    let arg_strs = cp_args_from_value(args_val);
+    args.set_nanbox_f64(validate::cp_validate_args(args.get_nanbox_f64()));
+    validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
+    let arg_strs = cp_args_from_value(args.get_nanbox_f64());
     // execFile defaults to utf8 (callback stdout/stderr are strings).
-    let mode = cp_read_output_mode(opts_val, true);
-    let abort_signal = cp_read_abort_signal(opts_val);
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
+    let abort_signal = cp_read_abort_signal(opts.get_nanbox_f64());
 
     if abort_signal.is_some_and(cp_abort_signal_is_aborted) {
-        let stdout_box = cp_box_output(b"", &mode);
-        if cb.is_null() {
-            return stdout_box;
+        let stdout_box = scope.root_nanbox_f64(cp_box_output(b"", &mode));
+        if !has_cb {
+            return stdout_box.get_nanbox_f64();
         }
-        let stderr_box = cp_box_output(b"", &mode);
+        let stderr_box = scope.root_nanbox_f64(cp_box_output(b"", &mode));
+        let err = cp_abort_error(Some(&cp_file_cmd_display(&file_str, &arg_strs)));
         reactor::cp_defer_exec_callback(
-            cb_nanbox,
-            cp_abort_error(Some(&cp_file_cmd_display(&file_str, &arg_strs))),
-            stdout_box,
-            stderr_box,
+            cb.get_nanbox_f64(),
+            err,
+            stdout_box.get_nanbox_f64(),
+            stderr_box.get_nanbox_f64(),
         );
         return f64::from_bits(TAG_UNDEFINED_BITS);
     }
 
-    // `cwd`/`env` come from the options slot; when `opts_val` is the callback
-    // (`execFile(file, args, cb)`) it's a closure, so the helper no-ops.
-    let mut command = cp_command_for_program(&file_str, opts_val);
+    // `cwd`/`env` come from the options slot; when the options slot holds the
+    // callback (`execFile(file, args, cb)`) it's a closure, so the helper no-ops.
+    let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
     command.args(&arg_strs);
-    cp_apply_options(&mut command, opts_val);
-    let run_options = cp_read_async_run_options(opts_val);
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
+    let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
 
-    if cb.is_null() {
+    if !has_cb {
         // Legacy no-callback shape — run synchronously, return stdout.
         return cp_exec_buffered_stdout(command, run_options, mode).unwrap_or_else(
             |StringTooLong| {
@@ -419,12 +418,13 @@ pub extern "C" fn js_child_process_exec_file(
     }
 
     // With a callback, run asynchronously: off the main thread, callback on a
-    // later event-loop tick (#4912).
+    // later event-loop tick (#4912). `cp_exec_async` roots the callback
+    // until the live-child record holds it.
     reactor::cp_exec_async(
         command,
         cp_file_cmd_display(&file_str, &arg_strs),
         Some(file_str),
-        cb_nanbox,
+        cb.get_nanbox_f64(),
         run_options,
         mode,
     )
@@ -455,6 +455,7 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
     let arg_strs = cp_args_from_value(validate::cp_validate_args(args_val));
+    validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
     if file_str.is_empty() {
         return Ok(cp_box_output(b"", &mode));

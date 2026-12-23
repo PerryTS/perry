@@ -1,0 +1,1 @@
+Fix a spread call to a static method of an imported class (`Imported.m(...args)`), including one reached through `export *` or a renamed re-export: the method ran with no `this`, so `new this(...)` threw `this is not a constructor`.

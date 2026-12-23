@@ -1,0 +1,1 @@
+A forked child always emits `disconnect`. It was lost when the IPC channel ended after the child's exit and its stdio pipes, and `child.connected` was still `true` in the `close` listener; both now follow Node's order.

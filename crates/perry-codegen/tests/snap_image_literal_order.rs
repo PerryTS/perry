@@ -93,15 +93,18 @@ fn image_begin_follows_every_eager_literal_pool_and_precedes_every_body() {
     }
     assert!(!on.contains("ptr @__perry_prepare_literals_lazy_ts to i64"));
     assert!(begin < on.find("call void @js_snap_image_cut(").expect("cut call"));
-    // A literal-shape class is registered by the literal pool; a declared
-    // class stays with the late class chunks. The declaration is each class's
+    // Every class is registered by the module's preparation, so before the
+    // baseline, declared classes included. The declaration is each class's
     // static record (R-CLASS-RECORD-STATIC): it carries the id and the
     // length, so neither is registered on its own.
     let call = "js_register_class_declaration";
-    let anon = holder(&on, &format!("call void @{call}(i32 7"));
-    assert!(anon.contains("_literal_chunk"), "{call}: {anon}");
-    let declared = holder(&on, &format!("call void @{call}(i32 8"));
-    assert!(!declared.contains("_literal_chunk"), "{call}: {declared}");
+    for id in [7, 8] {
+        let chunk = holder(&on, &format!("call void @{call}(i32 {id}"));
+        assert!(chunk.contains("__perry_init_strings_"), "{call}: {chunk}");
+        let name = chunk[chunk.find('@').unwrap()..].split('(').next().unwrap();
+        let caller = holder(&on, &format!("call void {name}()"));
+        assert!(caller.contains("@__perry_prepare_literals_"), "{caller}");
+    }
     for call in ["js_register_class_id", "js_register_class_length"] {
         assert!(!on.contains(&format!("@{call}(i32 7")), "{call}: recorded");
         assert!(!on.contains(&format!("@{call}(i32 8")), "{call}: recorded");

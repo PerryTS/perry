@@ -209,6 +209,22 @@
             "qualify"
           ],
           "validation_only_events": []
+        },
+        {
+          "id": "windows-parity-snapshots",
+          "file": "windows-parity-snapshots.yml",
+          "original_events": {
+            "workflow_dispatch": null
+          },
+          "inputs": {},
+          "parent_input_map": {},
+          "required_jobs": [
+            "build",
+            "build-instr",
+            "shard",
+            "accept"
+          ],
+          "validation_only_events": []
         }
       ],
       "dispatch_inputs": {
@@ -238,7 +254,8 @@
             "zizmor",
             "native-result-ledger",
             "npm-launcher",
-            "wasi-hosts"
+            "wasi-hosts",
+            "windows-parity-snapshots"
           ],
           "default": "core"
         }
@@ -699,7 +716,7 @@
                 "crates/perry/**",
                 "crates/perry-codegen/Cargo.toml",
                 "tests/fixtures/programs/test_gap_*.ts",
-                ".github/actions/setup-llvm22/**",
+                ".github/actions/setup-llvm23/**",
                 "Cargo.toml",
                 ".cargo/**",
                 "Cargo.lock",
@@ -996,7 +1013,7 @@
                 "Cargo.toml",
                 "Cargo.lock",
                 ".node-version",
-                ".github/actions/setup-llvm22/**",
+                ".github/actions/setup-llvm23/**",
                 ".github/workflows/auto-opt-app-patterns.yml",
                 "types/perry/container/**",
                 "types/perry/compose/**",

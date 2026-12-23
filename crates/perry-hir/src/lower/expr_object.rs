@@ -178,8 +178,8 @@ enum MethodKeyKind {
 }
 
 /// Lower an object-literal method (`m() {}`, `[Symbol.x]() {}`) into its
-/// value expression (a `FuncRef` for capture-free non-`this` methods, else a
-/// dynamic-`this` `Closure`) plus its key.
+/// value expression (a `FuncRef` for a capture-free non-`this` method of a
+/// literal evaluated once, else a dynamic-`this` `Closure`) plus its key.
 ///
 /// Returns `Ok(None)` for key shapes the legacy loop skipped (a `Num`/other
 /// non-computed PropName, or a computed key that failed to lower). Extracted
@@ -320,7 +320,7 @@ fn lower_method_prop(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // Object methods inherit strictness and use the same parameter mapping
@@ -397,7 +397,7 @@ fn lower_method_prop(
     // `if (p === undefined) p = <default>` checks itself — otherwise
     // `{ m(a = 23) {} }; obj.m(undefined)` reads `a === undefined`. Defaults
     // must run BEFORE destructuring (`m([x] = [1]) {}`), so prepend them last.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     // Record the param-prologue length for generator methods so the generator
     // transform lifts param binding (default guards + destructuring) into the
     // outer wrapper and runs it synchronously at call time (spec
@@ -487,8 +487,10 @@ fn lower_method_prop(
     // through any receiver stays on the probe's ordinary call path.
     let uses_this = closure_uses_this(&body);
 
-    let value_expr: Expr = if captures.is_empty() && !uses_this {
-        // No captures and no `this`: keep as standalone Function + FuncRef
+    let value_expr: Expr = if captures.is_empty() && !uses_this && ctx.runs_once() {
+        // Each evaluation of the literal makes a new function object (ECMA-262
+        // 15.4.5), and a `FuncRef` value is one object: only a literal that is
+        // evaluated once may name its method as a standalone Function.
         ctx.register_func(func_name.clone(), func_id);
         let defaults: Vec<Option<Expr>> = params.iter().map(|p| p.default.clone()).collect();
         let param_ids: Vec<LocalId> = params.iter().map(|p| p.id).collect();
@@ -516,7 +518,7 @@ fn lower_method_prop(
         });
         Expr::FuncRef(func_id)
     } else {
-        // Has captures or reads `this`: emit as a dynamic-`this` Closure
+        // A dynamic-`this` Closure, allocated where the literal is evaluated
         let mut all_assigned = Vec::new();
         for stmt in &body {
             collect_assigned_locals_stmt(stmt, &mut all_assigned);
@@ -680,7 +682,7 @@ fn lower_accessor_prop(
     } else {
         Vec::new()
     };
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);
@@ -1137,6 +1139,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         }
 
         let iife_func_id = ctx.fresh_func();
+        ctx.next_scope_runs_in_place = true;
         let scope_mark = ctx.enter_scope();
         let param_id = ctx.define_local("__perry_obj_iife".to_string(), Type::Any);
         let param = Param {

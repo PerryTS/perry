@@ -168,15 +168,6 @@ pub fn proxy_checked_target_for_is_array(proxy_boxed: f64) -> Option<f64> {
         .map_or_else(|| None, |f| f(proxy_boxed))
 }
 
-static JS_PROXY_OWN_KEYS_FOR_JSON: Hook<fn(f64) -> f64> = Hook::empty();
-#[inline]
-pub fn proxy_own_keys_for_json(proxy_boxed: f64) -> f64 {
-    JS_PROXY_OWN_KEYS_FOR_JSON.get().map_or_else(
-        || f64::from_bits(crate::value::TAG_UNDEFINED),
-        |f| f(proxy_boxed),
-    )
-}
-
 static JS_PROXY_OWN_KEYS: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
 #[inline]
 pub extern "C" fn proxy_own_keys(proxy_boxed: f64) -> f64 {
@@ -392,14 +383,13 @@ pub(crate) fn install() {
     JS_PROXY_GET.set(crate::proxy::get::js_proxy_get);
     PROXY_GET_FROM_PROTOTYPE.set(crate::proxy::get::proxy_get_from_prototype);
     PROXY_GET_WITH_RECEIVER.set(crate::proxy::get::proxy_get_with_receiver);
-    JS_PROXY_HAS.set(crate::proxy::has_delete::js_proxy_has);
+    JS_PROXY_HAS.set(crate::proxy::has_delete::has_property);
     JS_PROXY_DELETE.set(crate::proxy::has_delete::js_proxy_delete);
     JS_PROXY_SET.set(crate::proxy::put_value::js_proxy_set);
     PROXY_SET_WITH_RECEIVER.set(crate::proxy::put_value::proxy_set_with_receiver);
     JS_PROXY_CHECKED_TARGET.set(crate::proxy::json::js_proxy_checked_target);
     JS_PROXY_CHECKED_TARGET_FOR_IS_ARRAY
         .set(crate::proxy::json::js_proxy_checked_target_for_is_array);
-    JS_PROXY_OWN_KEYS_FOR_JSON.set(crate::proxy::json::js_proxy_own_keys_for_json);
     JS_PROXY_OWN_KEYS.set(crate::proxy::own_keys::js_proxy_own_keys);
     PROXY_ENUM_OWN_KEYS.set(crate::proxy::own_keys::proxy_enum_own_keys);
     PROXY_OWN_PROPERTY_NAMES.set(crate::proxy::own_keys::proxy_own_property_names);

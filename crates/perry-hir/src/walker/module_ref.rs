@@ -77,6 +77,11 @@ fn stmts<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
+#[cfg(test)]
+pub(super) fn stmts_for_each_expr<'a>(list: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
+    stmts(list, f);
+}
+
 fn opt<'a>(e: Option<&'a Expr>, f: &mut dyn FnMut(&'a Expr)) {
     if let Some(e) = e {
         expr(e, f);

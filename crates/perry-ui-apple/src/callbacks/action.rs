@@ -8,13 +8,14 @@ use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass, Message};
 use objc2_foundation::NSObject;
 
-use super::HeldCallback;
+use super::Callback;
 
 /// `UIControlEvents` values.
 #[cfg(not(target_os = "macos"))]
 pub mod event {
     pub const TOUCH_UP_INSIDE: usize = 1 << 6;
     pub const VALUE_CHANGED: usize = 1 << 12;
+    pub const EDITING_DID_BEGIN: usize = 1 << 16;
     pub const EDITING_CHANGED: usize = 1 << 17;
     /// Return was pressed.
     pub const EDITING_DID_END_ON_EXIT: usize = 1 << 19;
@@ -96,7 +97,6 @@ pub unsafe fn on_gesture(recognizer: &AnyObject, run: impl Fn(&AnyObject) + 'sta
 }
 
 /// Call `run` with the notification each time `sender` posts `name`.
-#[cfg(target_os = "macos")]
 pub fn on_notification(sender: &AnyObject, name: &str, run: impl Fn(&AnyObject) + 'static) {
     let action = Action::new(run);
     action.belong_to(sender);
@@ -113,20 +113,37 @@ pub fn on_notification(sender: &AnyObject, name: &str, run: impl Fn(&AnyObject) 
     }
 }
 
+/// Call `run` when `owner` goes away.
+pub fn when_gone(owner: &AnyObject, run: impl Fn() + 'static) {
+    struct Gone<F: Fn()>(F);
+    impl<F: Fn()> Drop for Gone<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+    let gone = Gone(run);
+    Action::new(move |_| {
+        let _ = &gone;
+    })
+    .belong_to(owner);
+}
+
 /// The timer of `appSetTimer`: call `callback` every `interval_ms` until the program ends.
 pub fn set_timer(interval_ms: f64, callback: f64) {
-    let callback = HeldCallback::new(callback);
-    let action = Action::new(move |_| {
-        crate::crash_log::catch_callback_panic("timer microtasks", || unsafe {
-            crate::ffi::js_run_stdlib_pump();
-            crate::ffi::js_promise_run_microtasks();
-        });
-        callback.call("timer callback", None);
+    let callback = Callback::new(callback);
+    every(interval_ms / 1000.0, move || {
+        perry_ui::js::pump();
+        callback.run();
     });
+}
+
+/// Call `run` on the main thread every `seconds` until the program ends.
+pub fn every(seconds: f64, run: impl Fn() + 'static) {
+    let action = Action::new(move |_| run());
     let _: Retained<AnyObject> = unsafe {
         msg_send![
             class!(NSTimer),
-            scheduledTimerWithTimeInterval: interval_ms / 1000.0,
+            scheduledTimerWithTimeInterval: seconds,
             target: &*action,
             selector: sel!(perform:),
             userInfo: std::ptr::null::<AnyObject>(),
@@ -140,6 +157,17 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn the_end_of_an_owner_is_told_once() {
+        let ends = Rc::new(Cell::new(0));
+        let owner: Retained<NSObject> = NSObject::new();
+        let seen = ends.clone();
+        when_gone(&owner, move || seen.set(seen.get() + 1));
+        assert_eq!(ends.get(), 0);
+        drop(owner);
+        assert_eq!(ends.get(), 1);
+    }
 
     #[test]
     fn a_target_lives_as_long_as_its_owner_even_while_it_runs() {

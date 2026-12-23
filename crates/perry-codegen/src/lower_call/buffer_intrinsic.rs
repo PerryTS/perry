@@ -263,7 +263,7 @@ fn emit_guarded_param_read(
 ) -> Result<LoweredValue> {
     let boxed = crate::expr::lower_expr(ctx, object)?;
     let index = crate::expr::lower_expr_as_i32(ctx, index)?;
-    let slow = ctx.new_block("bytes.numeric.slow");
+    let slow = ctx.new_cold_block("bytes.numeric.slow");
     let load = ctx.new_block("bytes.numeric.load");
     let done = ctx.new_block("bytes.numeric.done");
     let slow_l = ctx.block_label(slow);
@@ -274,6 +274,8 @@ fn emit_guarded_param_read(
         object,
         &boxed,
         &[crate::runtime_abi::GC_TYPE_BUFFER],
+        // Multi-byte reads at any offset, plain: never shared storage.
+        crate::expr::byte_cell::Owners::Unshared,
         &slow_l,
     );
     let id = match object {

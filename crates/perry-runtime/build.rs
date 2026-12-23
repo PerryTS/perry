@@ -81,6 +81,8 @@ const RUNTIME_BUILD_INPUTS: &[&str] = &[
     "crates/perry-runtime/Cargo.toml",
     "crates/perry-runtime/build.rs",
     "crates/perry-runtime/src",
+    "crates/perry-x509/Cargo.toml",
+    "crates/perry-x509/src",
 ];
 
 /// `cargo package` builds the crate from an isolated directory without the
@@ -187,10 +189,16 @@ fn emit_runtime_build_id() {
     println!("cargo:rustc-env=PERRY_RUNTIME_BUILD_ID={build_id}");
 }
 
-fn arg_kind_rust_type(k: ArgKind) -> &'static str {
-    match k {
-        ArgKind::Widget | ArgKind::I64Raw | ArgKind::Str => "i64",
-        ArgKind::F64 | ArgKind::Closure => "f64",
+/// The Rust parameters of argument `i`: a `Bytes` span is two.
+fn arg_kind_rust_params(i: usize, k: ArgKind) -> String {
+    match k.lowering() {
+        ArgKind::Widget | ArgKind::I64Raw | ArgKind::Str => format!("_a{i}: i64"),
+        ArgKind::F64 | ArgKind::Callback(_) => format!("_a{i}: f64"),
+        ArgKind::Bytes => format!("_a{i}: *const u8, _a{i}_len: usize"),
+        ArgKind::Held | ArgKind::Text | ArgKind::TextItems => unreachable!("lowered as F64"),
+        ArgKind::Config(_) | ArgKind::Widgets | ArgKind::Style => {
+            panic!("a config-literal or stack row is lowered by hand, not stubbed")
+        }
     }
 }
 
@@ -642,15 +650,12 @@ fn write_family_bits(out: &Path) {
 }
 
 /// The Worker's shape (`messaging/worker_metadata.rs`): its own keys, in
-/// the order perry-stdlib's `worker_object` sets them, and the metadata
-/// getters on `Worker.prototype`, both from the one declaration the compiler
-/// reads (`perry_runtime_manifest::worker_shape`).
+/// the order perry-stdlib's `worker_object` sets them, from the one
+/// declaration the compiler reads (`perry_runtime_manifest::worker_shape`).
+/// The metadata getters of `Worker.prototype` are its realm declaration's.
 fn write_worker_shape(out: &Path) {
-    use perry_runtime_manifest::worker_shape::{WORKER_OWN_KEYS, WORKER_PROTOTYPE_ACCESSORS};
-    let text = format!(
-        "pub const WORKER_OWN_KEYS: &[&str] = &{WORKER_OWN_KEYS:?};\n\
-         const WORKER_PROTOTYPE_ACCESSORS: &[&str] = &{WORKER_PROTOTYPE_ACCESSORS:?};\n"
-    );
+    use perry_runtime_manifest::worker_shape::WORKER_OWN_KEYS;
+    let text = format!("pub const WORKER_OWN_KEYS: &[&str] = &{WORKER_OWN_KEYS:?};\n");
     std::fs::write(out.join("worker_shape.rs"), text).expect("emit worker shape");
 }
 
@@ -693,6 +698,62 @@ fn write_constructor_statics(realm: &perry_runtime_manifest::realm_json::Value, 
     std::fs::write(out.join("constructor_statics.rs"), text).expect("emit constructor statics");
 }
 
+/// DEC 250: the prototypes whose realm row declares `lock`, by constructor
+/// name, with their members whose rows declare `member = replaceable`
+/// (`phase_rows::prototype_lock`, read at compile time beside each installer).
+fn write_prototype_locks(realm: &perry_runtime_manifest::realm_json::Value, out: &Path) {
+    use perry_runtime_manifest::realm_json::Value;
+    let declarations = realm
+        .get("declarations")
+        .and_then(Value::array)
+        .expect("realm declarations");
+    let replaceable: std::collections::BTreeSet<&str> = declarations
+        .iter()
+        .filter(|d| matches!(d.get("replaceable"), Some(Value::Bool(true))))
+        .filter_map(|d| d.get("name").and_then(Value::string))
+        .collect();
+    let mut text =
+        String::from("pub(crate) const PROTOTYPE_LOCKS: &[(&str, PrototypeLock)] = &[\n");
+    for declaration in declarations {
+        let Some(lock) = declaration.get("lock").and_then(Value::string) else {
+            continue;
+        };
+        let reads = match lock {
+            "chain" => "Chain",
+            "own" => "Own",
+            "name" => "Name",
+            _ => panic!("unknown prototype lock {lock}"),
+        };
+        let name = declaration
+            .get("name")
+            .and_then(Value::string)
+            .expect("a declaration's name");
+        let ctor = name
+            .strip_suffix(".prototype")
+            .expect("`lock` declares a constructor's prototype");
+        let members: Vec<&str> = declaration
+            .get("properties")
+            .and_then(Value::array)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|p| {
+                p.get("get")
+                    .and_then(Value::string)
+                    .or_else(|| p.get("value")?.get("value")?.string())
+                    .is_some_and(|member| replaceable.contains(member))
+            })
+            .filter_map(|p| p.get("key").and_then(Value::string))
+            .collect();
+        writeln!(
+            text,
+            "    ({ctor:?}, PrototypeLock {{ reads: InstanceReads::{reads}, replaceable: &{members:?} }}),"
+        )
+        .unwrap();
+    }
+    text.push_str("];\n");
+    std::fs::write(out.join("prototype_locks.rs"), text).expect("emit prototype locks");
+}
+
 fn main() {
     static_exports_build::emit(Path::new(&std::env::var("OUT_DIR").unwrap()));
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -703,6 +764,7 @@ fn main() {
     write_family_bits(&out);
     write_worker_shape(&out);
     write_constructor_statics(&realm, &out);
+    write_prototype_locks(&realm, &out);
 
     println!("cargo:rerun-if-env-changed=PERRY_CHECK_CONTRACTS");
     println!("cargo:rustc-check-cfg=cfg(wasm_discard)");
@@ -877,7 +939,7 @@ fn emit_stub(out: &mut String, stub: &perry_runtime_manifest::Stub) {
         .args
         .iter()
         .enumerate()
-        .map(|(i, k)| format!("_a{}: {}", i, arg_kind_rust_type(*k)))
+        .map(|(i, k)| arg_kind_rust_params(i, *k))
         .collect::<Vec<_>>()
         .join(", ");
     let (ret_ty, default) = return_kind(stub.ret);

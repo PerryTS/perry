@@ -212,14 +212,14 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
             return Ok(register_opened_file(entry, &path_str, false));
         }
         if crate::embedded::is_virtual_path(&path_str) {
-            return Err((enoent_os_error(), path_str));
+            return Err((enoent_os_error(), path_str.into_text()));
         }
     }
     let (mut opts, append_mode) = open_options_from_flags(flags_value);
     apply_open_mode(&mut opts, mode);
-    match opts.open(crate::agent_state::os_path_str(&path_str)) {
+    match opts.open(crate::agent_state::os_path(path_str.as_path())) {
         Ok(file) => Ok(register_opened_file(file, &path_str, append_mode)),
-        Err(err) => Err((err, path_str)),
+        Err(err) => Err((err, path_str.into_text())),
     }
 }
 
@@ -328,6 +328,8 @@ pub extern "C" fn js_fs_read_sync(
     length_value: f64,
     position_value: f64,
 ) -> f64 {
+    crate::fs::validate::validate_fd(fd_value);
+    validate_read_buffer(buffer_value);
     crate::fs::validate::validate_fd_open(fd_value, "read");
     let Some((offset_value, length_value, position_value)) =
         validate_read_sync_args(buffer_value, offset_value, length_value, position_value)
@@ -356,9 +358,8 @@ pub extern "C" fn js_fs_read_sync(
 /// -1, or a bigint) is checked before the length; `length |= 0` and a zero length is 0 bytes read before anything
 /// else is checked; an empty buffer cannot be written; then
 /// `validateOffsetLengthRead` (`length >= 0`, `offset + length <=
-/// byteLength`). `None` is the early "0 bytes" answer. Only Buffer/Uint8Array
-/// buffers have their size checked here; an object offset is left to the
-/// options-form entry.
+/// byteLength`). `None` is the early "0 bytes" answer. An object offset is
+/// left to the options-form entry.
 fn validate_read_sync_args(
     buffer_value: f64,
     offset_value: f64,
@@ -366,19 +367,15 @@ fn validate_read_sync_args(
     position_value: f64,
 ) -> Option<(f64, f64, f64)> {
     use crate::validators::{
-        format_range_received, throw_invalid_arg_type, throw_invalid_arg_value, throw_out_of_range,
-        validate_integer, MAX_SAFE_INTEGER,
+        format_range_received, throw_invalid_arg_type, throw_out_of_range, validate_integer,
+        MAX_SAFE_INTEGER,
     };
     use crate::value::JSValue;
     let offset_jv = JSValue::from_bits(offset_value.to_bits());
     let mut offset_value = offset_value;
     let mut length_value = length_value;
     let mut position_value = position_value;
-    let buffer_checked = is_byte_buffer_value(buffer_value);
     if offset_jv.is_null() {
-        if !buffer_checked {
-            return Some((offset_value, length_value, position_value));
-        }
         offset_value = 0.0;
         length_value = buffer_len_from_value(buffer_value) as f64;
         position_value = f64::from_bits(crate::value::TAG_NULL);
@@ -406,21 +403,13 @@ fn validate_read_sync_args(
     if length == 0.0 {
         return None;
     }
-    if !buffer_checked {
-        return Some((offset_value, length, position_value));
-    }
     let byte_length = buffer_len_from_value(buffer_value) as f64;
     if byte_length == 0.0 {
-        // `util.inspect` of an empty byte view: Node prints the Buffer and
-        // Uint8Array forms differently.
-        let inspected = if crate::buffer::is_uint8array_buffer(
-            (buffer_value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize,
-        ) {
-            "Uint8Array(0) []"
-        } else {
-            "<Buffer >"
-        };
-        throw_invalid_arg_value("buffer", "is empty and cannot be written", inspected);
+        crate::validators::throw_invalid_arg_value_inspected(
+            "buffer",
+            "is empty and cannot be written",
+            buffer_value,
+        );
     }
     if length < 0.0 {
         throw_out_of_range("length", ">= 0", &format_range_received(length));
@@ -501,6 +490,8 @@ pub extern "C" fn js_fs_read_sync_options(
     buffer_value: f64,
     options_value: f64,
 ) -> f64 {
+    crate::fs::validate::validate_fd(fd_value);
+    validate_read_buffer(buffer_value);
     unsafe {
         let offset = options_number_field(options_value, b"offset").unwrap_or(0.0);
         let length = options_number_field(options_value, b"length")
@@ -514,10 +505,10 @@ pub extern "C" fn js_fs_read_sync_options(
 
 // Every arity's arm (`js_fs_write_buffer_sync`, `js_fs_write_sync_args`,
 // `js_fs_write_sync_options_dispatch`, this): the data is a string's or a
-// Buffer/TypedArray's bytes, read as they are (anything else writes no
-// bytes; no ToString); a third argument that is an object is the options,
-// whose `offset`, `length` and `position` are [[Get]]; numbers and a bigint
-// position are read as they are. The result is the byte count.
+// Buffer/TypedArray's bytes, read as they are after the view's `byteLength`
+// [[Get]]s (anything else writes no bytes; no ToString); a third argument
+// that is an object is the options, whose `offset`, `length` and `position`
+// are [[Get]]; numbers and a bigint position are read as they are. The result is the byte count.
 crate::realm_decl! { "node:fs.writeSync", effects = { reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); stores(fresh); returns(prim(num)) } }
 /// `fs.writeSync(fd, string)` — string subset.
 #[unsafe(no_mangle)]
@@ -536,6 +527,12 @@ pub extern "C" fn js_fs_write_string_sync_options(
     data_value: f64,
     position_value: f64,
 ) -> f64 {
+    if is_view(data_value) {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return write_view_sync(fd_value, data_value, position_value, undefined, undefined);
+    }
+    crate::fs::validate::validate_fd(fd_value);
+    validate_write_data(data_value);
     crate::fs::validate::validate_fd_open(fd_value, "write");
     match write_string_sync_result(fd_value as i32, data_value, position_value) {
         Ok(bytes) => bytes,
@@ -580,17 +577,17 @@ pub extern "C" fn js_fs_write_buffer_sync(
     length_value: f64,
     position_value: f64,
 ) -> f64 {
-    crate::fs::validate::validate_fd_open(fd_value, "write");
-    match write_buffer_sync_result(
-        fd_value as i32,
-        buffer_value,
-        offset_value,
-        length_value,
-        position_value,
-    ) {
-        Ok(bytes) => bytes,
-        Err(err) => unsafe { crate::exception::throw_core(fs_error_no_path(&err, "write")) },
+    if is_view(buffer_value) {
+        return write_view_sync(
+            fd_value,
+            buffer_value,
+            offset_value,
+            length_value,
+            position_value,
+        );
     }
+    // `writeSync(fd, string, position, encoding)`.
+    js_fs_write_string_sync_options(fd_value, buffer_value, offset_value)
 }
 
 pub(crate) fn write_buffer_sync_inner(
@@ -658,15 +655,143 @@ pub(crate) fn write_buffer_sync_result(
     })
 }
 
-/// Whether `value` is a Buffer or Uint8Array: the data form whose third
-/// argument is an offset into it, not a file position.
-fn is_byte_buffer_value(value: f64) -> bool {
-    let bits = value.to_bits();
-    if bits >> 48 != 0x7FFD {
-        return false;
+pub(crate) fn is_view(value: f64) -> bool {
+    crate::object::view_brand::view_brand(value).is_some()
+}
+
+/// Node's `validateBuffer`: what is read into must be a view.
+pub(crate) fn validate_read_buffer(value: f64) {
+    if !is_view(value) {
+        crate::validators::throw_invalid_arg_type(
+            "buffer",
+            "an instance of Buffer, TypedArray, or DataView",
+            value,
+        );
     }
-    let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-    crate::buffer::is_registered_buffer(addr) || crate::buffer::is_uint8array_buffer(addr)
+}
+
+/// What is written must be a string or a view.
+pub(crate) fn validate_write_data(value: f64) {
+    if !is_view(value) && !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        crate::validators::throw_invalid_arg_type(
+            "buffer",
+            "of type string or an instance of Buffer, TypedArray, or DataView",
+            value,
+        );
+    }
+}
+
+/// node's `writeSync` on an ArrayBufferView. A third argument that is an
+/// object or null is the options, destructured in node's order (a missing
+/// length defaults to `byteLength - offset` there); the bytes written are
+/// [`view_write_extent`]'s range.
+fn write_view_sync(
+    fd_value: f64,
+    data: f64,
+    offset_or_options: f64,
+    length: f64,
+    position: f64,
+) -> f64 {
+    use crate::value::JSValue;
+    crate::fs::validate::validate_fd(fd_value);
+    let null = f64::from_bits(crate::value::TAG_NULL);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    let third = JSValue::from_bits(offset_or_options.to_bits());
+    // shortcut: a function offset is read as options; node rejects it in validateInteger.
+    let is_options = third.is_null() || third.is_pointer();
+    let (offset, length, position) = if is_options {
+        let options = scope.root_nanbox_f64(offset_or_options);
+        let field = |name: &[u8]| unsafe {
+            options_field_value(options.get_nanbox_f64(), name).map(|v| f64::from_bits(v.bits()))
+        };
+        let offset = scope.root_nanbox_f64(field(b"offset").unwrap_or(0.0));
+        let length = match field(b"length") {
+            Some(length) => length,
+            None => {
+                let offset = crate::builtins::js_number_coerce(offset.get_nanbox_f64());
+                view_default_length(data.get_nanbox_f64(), offset)
+            }
+        };
+        let length = scope.root_nanbox_f64(length);
+        let position = field(b"position").unwrap_or(null);
+        (offset.get_nanbox_f64(), length.get_nanbox_f64(), position)
+    } else if JSValue::from_bits(position.to_bits()).is_undefined() {
+        (offset_or_options, length, null)
+    } else {
+        (offset_or_options, length, position)
+    };
+    let offset = scope.root_nanbox_f64(offset);
+    let length = scope.root_nanbox_f64(length);
+    let position = scope.root_nanbox_f64(position);
+    let (start, count) = view_write_extent(&data, offset.get_nanbox_f64(), length.get_nanbox_f64());
+    crate::fs::validate::validate_fd_open(fd_value, "write");
+    match write_buffer_sync_result(
+        fd_value as i32,
+        data.get_nanbox_f64(),
+        start as f64,
+        count as f64,
+        position.get_nanbox_f64(),
+    ) {
+        Ok(bytes) => bytes,
+        Err(err) => unsafe { crate::exception::throw_core(fs_error_no_path(&err, "write")) },
+    }
+}
+
+/// node's `writeSync` range on an ArrayBufferView: a nullish offset is 0,
+/// otherwise `validateInteger`; a length that is not a number is
+/// `byteLength - offset`; then `validateOffsetLengthWrite` against a fresh
+/// `byteLength`. Each `byteLength` is a [[Get]], so an accessor runs, and the
+/// range is the one it reported, not the view's current extent.
+pub(crate) fn view_write_extent(
+    data: &crate::gc::RuntimeHandle<'_>,
+    offset_value: f64,
+    length_value: f64,
+) -> (usize, usize) {
+    use crate::validators::{
+        format_range_received, throw_out_of_range, validate_int32, validate_integer,
+        MAX_SAFE_INTEGER,
+    };
+    let offset_jv = crate::value::JSValue::from_bits(offset_value.to_bits());
+    let offset = if offset_jv.is_undefined() || offset_jv.is_null() {
+        0.0
+    } else {
+        validate_integer(offset_value, "offset", 0.0, MAX_SAFE_INTEGER)
+    };
+    let length = match number_arg(length_value) {
+        Some(length) => length,
+        None => view_default_length(data.get_nanbox_f64(), offset),
+    };
+    let byte_length =
+        crate::builtins::js_number_coerce(view_byte_length_get(data.get_nanbox_f64()));
+    if offset > byte_length {
+        throw_out_of_range(
+            "offset",
+            &format!("<= {}", format_range_received(byte_length)),
+            &format_range_received(offset),
+        );
+    }
+    if length > byte_length - offset {
+        throw_out_of_range(
+            "length",
+            &format!("<= {}", format_range_received(byte_length - offset)),
+            &format_range_received(length),
+        );
+    }
+    if length < 0.0 {
+        throw_out_of_range("length", ">= 0", &format_range_received(length));
+    }
+    let length = validate_int32(length, "length", 0, i32::MAX);
+    (offset as usize, length as usize)
+}
+
+fn view_default_length(data: f64, offset: f64) -> f64 {
+    crate::builtins::js_number_coerce(view_byte_length_get(data)) - offset
+}
+
+pub(crate) fn view_byte_length_get(data: f64) -> f64 {
+    const KEY: &[u8] = b"byteLength";
+    unsafe { crate::value::js_get_property(data, KEY.as_ptr() as i64, KEY.len() as i64) }
 }
 
 /// A file position argument: a non-negative number, or `None` (`null`,
@@ -705,16 +830,9 @@ pub extern "C" fn js_fs_write_sync_args(
     third: f64,
     fourth: f64,
 ) -> f64 {
-    if let (true, Some(offset)) = (is_byte_buffer_value(data_value), number_arg(third)) {
-        let length = number_arg(fourth)
-            .unwrap_or_else(|| buffer_len_from_value(data_value) as f64 - offset.max(0.0));
-        return js_fs_write_buffer_sync(
-            fd_value,
-            data_value,
-            offset,
-            length,
-            f64::from_bits(crate::value::TAG_NULL),
-        );
+    if is_view(data_value) {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return write_view_sync(fd_value, data_value, third, fourth, undefined);
     }
     js_fs_write_sync_options_dispatch(fd_value, data_value, third)
 }
@@ -727,30 +845,11 @@ pub extern "C" fn js_fs_write_sync_options_dispatch(
     data_value: f64,
     options_value: f64,
 ) -> f64 {
-    if is_byte_buffer_value(data_value) && number_arg(options_value).is_some() {
-        return js_fs_write_sync_args(
-            fd_value,
-            data_value,
-            options_value,
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        );
+    if is_view(data_value) {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return write_view_sync(fd_value, data_value, options_value, undefined, undefined);
     }
-    unsafe {
-        if options_field_value(options_value, b"offset").is_some()
-            || options_field_value(options_value, b"length").is_some()
-            || options_field_value(options_value, b"position").is_some()
-        {
-            let offset = options_number_field(options_value, b"offset").unwrap_or(0.0);
-            let length = options_number_field(options_value, b"length")
-                .unwrap_or_else(|| buffer_len_from_value(data_value) as f64 - offset.max(0.0));
-            let position = options_field_value(options_value, b"position")
-                .map(|v| f64::from_bits(v.bits()))
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_NULL));
-            js_fs_write_buffer_sync(fd_value, data_value, offset, length, position)
-        } else {
-            js_fs_write_string_sync_options(fd_value, data_value, options_value)
-        }
-    }
+    js_fs_write_string_sync_options(fd_value, data_value, options_value)
 }
 
 // node readvSync: the fd validated, the read into each buffer, the byte count; it calls no program function.
@@ -1024,9 +1123,9 @@ pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64)
         #[cfg(unix)]
         {
             let c_path = match std::ffi::CString::new(
-                crate::agent_state::os_path_str(&path)
-                    .to_string_lossy()
-                    .into_owned(),
+                crate::agent_state::os_path(path.as_path())
+                    .as_os_str()
+                    .as_encoded_bytes(),
             ) {
                 Ok(s) => s,
                 Err(_) => {

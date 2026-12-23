@@ -50,8 +50,26 @@ impl<'a> Gen<'a> {
         why: &str,
         proto: Protocol,
     ) -> NodeId {
+        // Negative control (`PERRY_FACTS_SABOTAGE=bytesoperand`): every
+        // `Any` operand is a `BytesOperand`, whatever it holds.
+        let proto = match proto {
+            Protocol::Any if self.m.bytes_operand_sabotage => Protocol::BytesOperand,
+            p => p,
+        };
+        let each: Vec<(&Expr, Protocol)> = operands.iter().map(|&o| (o, proto)).collect();
+        self.prim_op_each(fx, &each, result, why)
+    }
+
+    /// `prim_op` with a protocol per operand.
+    pub(crate) fn prim_op_each(
+        &mut self,
+        fx: &Fx,
+        operands: &[(&Expr, Protocol)],
+        result: u16,
+        why: &str,
+    ) -> NodeId {
         let r = self.m.reason(why);
-        for o in operands {
+        for &(o, proto) in operands {
             let v = self.expr(fx, o);
             let ext = self.sync_region();
             self.m.cons(
@@ -69,13 +87,15 @@ impl<'a> Gen<'a> {
     }
 
     /// A primitive operation whose result may be a runtime container of
-    /// primitives (path.parse, os.cpus, process.memoryUsage …).
+    /// primitives (path.parse, process.memoryUsage …), or (`nested`) of
+    /// such containers (os.cpus, os.networkInterfaces, a template object).
     pub(crate) fn prim_box_op(
         &mut self,
         fx: &Fx,
         operands: &[&Expr],
         why: &str,
         proto: Protocol,
+        nested: bool,
     ) -> NodeId {
         let out = self.prim_op(fx, operands, prim::ALL, why, proto);
         let tm = self.new_bobj_template(fx.module, "primbox");
@@ -83,7 +103,9 @@ impl<'a> Gen<'a> {
         let fa = self.m.field_any(t);
         self.m.add_prim(fa, prim::ALL);
         // Nested containers (os.cpus() elements ...) are the site's own.
-        self.m.add_tok(fa, t);
+        if nested {
+            self.m.add_tok(fa, t);
+        }
         self.m.add_tok(out, t);
         out
     }
@@ -126,6 +148,21 @@ impl<'a> Gen<'a> {
         self.m.cons(
             recv,
             Cons::Load {
+                key,
+                dst,
+                region: self.region(),
+            },
+        );
+        dst
+    }
+
+    /// `load` of a read R-EXPORTS-KEY ties to one `require_x()`
+    /// (`Cons::ExportsLoad`).
+    pub(crate) fn exports_load(&mut self, recv: NodeId, key: Key) -> NodeId {
+        let dst = self.tmp("load");
+        self.m.cons(
+            recv,
+            Cons::ExportsLoad {
                 key,
                 dst,
                 region: self.region(),

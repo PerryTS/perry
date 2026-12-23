@@ -215,6 +215,7 @@ pub(super) fn try_static_method_and_instance(
                             && !static_call_has_spread
                         {
                             return Ok(Ok(Expr::StaticMethodCall {
+                                callee_text: None,
                                 byte_offset: crate::lower::call_token(call),
                                 class_name: resolved_class,
                                 method_name,
@@ -497,7 +498,7 @@ pub(super) fn try_static_method_and_instance(
                 // `row.id` was undefined.
                 let chained_class: Option<&'static str> =
                     match (module.as_str(), prior_method.as_str()) {
-                        ("better-sqlite3", "prepare") => Some("Statement"),
+                        ("better-sqlite3", "prepare") if !crate::bs3_owner() => Some("Statement"),
                         ("mysql2", "getConnection") | ("mysql2/promise", "getConnection") => {
                             Some("PoolConnection")
                         }

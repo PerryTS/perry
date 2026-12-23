@@ -35,6 +35,11 @@ pub fn map_cons(
             dst: n(dst),
             region: n(region),
         },
+        ExportsLoad { key, dst, region } => ExportsLoad {
+            key,
+            dst: n(dst),
+            region: n(region),
+        },
         ProtoKey { key, dst } => ProtoKey { key, dst: n(dst) },
         OwnValues { dst, region } => OwnValues {
             dst: n(dst),
@@ -45,6 +50,11 @@ pub fn map_cons(
         OwnDescriptor { key, fields } => OwnDescriptor {
             key,
             fields: fields.map(&mut n),
+        },
+        OwnDescs { map, rest, dst } => OwnDescs {
+            map: n(map),
+            rest: n(rest),
+            dst: n(dst),
         },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
@@ -71,6 +81,17 @@ pub fn map_cons(
             dst: n(dst),
         },
         IntegerEqual { value, dst } => IntegerEqual { value, dst: n(dst) },
+        PrimEqual { lit, ne, dst } => PrimEqual {
+            lit,
+            ne,
+            dst: n(dst),
+        },
+        PrimNoneOf { kinds, strs, dst } => PrimNoneOf {
+            kinds,
+            strs,
+            dst: n(dst),
+        },
+        TypeofValue { dst } => TypeofValue { dst: n(dst) },
         ProxyArmTarget {
             owner,
             index,
@@ -198,6 +219,7 @@ pub fn map_cons(
             dst: n(dst),
         },
         Fulfil { dst } => Fulfil { dst: n(dst) },
+        IterSelf { dst } => IterSelf { dst: n(dst) },
         Falsy { dst } => Falsy { dst: n(dst) },
         NotUndefined { dst } => NotUndefined { dst: n(dst) },
         NotNull { dst } => NotNull { dst: n(dst) },
@@ -217,6 +239,21 @@ pub fn map_cons(
         CallableValues { dst } => CallableValues { dst: n(dst) },
         StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
+        MemberOf {
+            src,
+            arr,
+            callee,
+            elems,
+            dst,
+            includes,
+        } => MemberOf {
+            src: n(src),
+            arr: n(arr),
+            callee: n(callee),
+            elems: n(elems),
+            dst: n(dst),
+            includes,
+        },
         NotInstance { ns, hook, dst } => NotInstance {
             ns,
             hook: n(hook),
@@ -313,7 +350,15 @@ pub fn map_cons(
             key,
             act: act_map(act, &mut n, &mut k),
         },
-        UnnamedSet { target, site } => UnnamedSet { target, site },
+        UnnamedSet {
+            target,
+            site,
+            index,
+        } => UnnamedSet {
+            target,
+            site,
+            index,
+        },
         PlainKey { origin, act } => PlainKey {
             origin,
             act: act_map(act, &mut n, &mut k),
@@ -584,6 +629,11 @@ pub fn map_cons(
         DeleteEnum { reason } => DeleteEnum { reason },
         DeleteSym { reason } => DeleteSym { reason },
         DeleteEnumWhen { t, key, reason } => DeleteEnumWhen { t, key, reason },
+        MapKeyed { t, node, get } => MapKeyed {
+            t,
+            node: n(node),
+            get,
+        },
         StoreKeyed {
             o,
             src,
@@ -597,7 +647,10 @@ pub fn map_cons(
             src: n(src),
             site,
             subj: if subj == NO_NODE { NO_NODE } else { n(subj) },
-            copy,
+            copy: copy.map(|mut k| {
+                k.path_gate = k.path_gate.map(&mut n);
+                k
+            }),
         },
         EnumKeyStore {
             o,
@@ -610,7 +663,11 @@ pub fn map_cons(
             src: n(src),
             site,
             from,
-            copy: copy.map(|c| SameCopy { idx: n(c.idx), ..c }),
+            copy: copy.map(|mut c| {
+                c.idx = n(c.idx);
+                c.key.path_gate = c.key.path_gate.map(&mut n);
+                c
+            }),
         },
         EnumKeyAny { o, src, site } => EnumKeyAny {
             o: n(o),
@@ -672,11 +729,15 @@ pub fn map_cons(
             right,
         },
         Plus {
+            nested,
+            key,
             str,
             num,
             other,
             right,
         } => Plus {
+            nested,
+            key,
             str: n(str),
             num: n(num),
             other: if other == NO_NODE { NO_NODE } else { n(other) },
@@ -799,6 +860,7 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
+        arg_list: c.arg_list,
         ordered_spreads: c
             .ordered_spreads
             .iter()
@@ -828,8 +890,41 @@ pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
         site: c.site,
         region: n(c.region),
         fwd_of: None,
-        top_recv: false,
     }
+}
+
+/// Rename the object a literal's birth rule names: the rules generation
+/// attaches to a constructor argument for the view it births (its
+/// [[ViewedArrayBuffer]], `ViewedBuffer`: the view and the buffer it
+/// allocates; a view of shared memory, `ShareBuffer`). A summary body names
+/// the objects its literals birth by their template tokens; an instance's
+/// copy of the rule acts on the objects the instance births there
+/// (`fill_instance`), as the instance's slots hold them. Every other token
+/// operand is the token a solver rule was applied to (a relay), which each
+/// instance's own copy of that rule makes for its own token.
+pub(super) fn map_cons_toks(c: &mut Cons, mut t: impl FnMut(Tok) -> Tok) {
+    use Cons::*;
+    match c {
+        ShareBuffer { ta } => *ta = t(*ta),
+        ViewedBuffer { view, fresh, .. } => {
+            *view = t(*view);
+            if let Some(f) = fresh {
+                *f = t(*f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The object token operands of a constraint (`map_cons_toks`).
+pub(super) fn cons_toks(c: &Cons) -> Vec<Tok> {
+    let mut out = Vec::new();
+    let mut x = *c;
+    map_cons_toks(&mut x, |t| {
+        out.push(t);
+        t
+    });
+    out
 }
 
 pub(super) fn cons_fields(c: &Cons) -> (Vec<NodeId>, Vec<CallId>) {
@@ -867,11 +962,13 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
         Identity { .. }
             | HasProp { .. }
             | Load { .. }
+            | ExportsLoad { .. }
             | ProtoKey { .. }
             | OwnValues { .. }
             | OwnKeys { .. }
             | OwnNames { .. }
             | OwnDescriptor { .. }
+            | OwnDescs { .. }
             | ClassBindingGet { .. }
             | ClassBindingSet { .. }
             | CjsPublish { .. }
@@ -900,12 +997,14 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | NotNullish { .. }
             | FieldTruthy { .. }
             | Fulfil { .. }
+            | IterSelf { .. }
             | Falsy { .. }
             | NotBuffer { .. }
             | CallableValues { .. }
             | StackOverride { .. }
             | NotObjectProto { .. }
             | NotInstance { .. }
+            | MemberOf { .. }
             | NotRegExp { .. }
             | ProtoObjects { .. }
             | NotNull { .. }
@@ -918,6 +1017,9 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | TypeIs { .. }
             | Objects { .. }
             | TypeofObject { .. }
+            | PrimEqual { .. }
+            | PrimNoneOf { .. }
+            | TypeofValue { .. }
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
@@ -998,6 +1100,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
     use Cons::*;
     match *c {
         Load { dst, .. }
+        | ExportsLoad { dst, .. }
         | ProtoKey { dst, .. }
         | OwnValues { dst, .. }
         | OwnKeys { dst }

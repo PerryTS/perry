@@ -300,26 +300,9 @@ pub(super) fn configure(obj: *mut ObjectHeader, options: f64) {
         set_internal_field_from_raw_handle(&obj_handle, KEY_DF_FRACTIONAL, n);
     }
 
-    // Unlike `Intl.NumberFormat.prototype.format` (a bound getter), the
-    // `Intl.DurationFormat` methods are plain prototype methods that read their
-    // receiver from `this` — so a detached `const f = df.format; f(d)` must throw.
-    // We install them as own instance properties (Perry's method dispatch resolves
-    // own properties) but back them with the implicit-`this` thunks, so a
-    // detached call lands on an undefined receiver and `RequireInternalSlot` throws.
-    for (name, info, length) in instance_methods() {
-        super::install_function_from_handle(&obj_handle, name, info, length);
-    }
-}
-
-/// The own instance methods (name, info, length). Their infos are the exact
-/// records a native host authenticates (`intl::host_auth`).
-pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3]
-{
-    [
-        ("format", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)), 1),
-        ("formatToParts", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)), 1),
-        ("resolvedOptions", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)), 0),
-    ]
+    // `format`, `formatToParts` and `resolvedOptions` are plain methods of the
+    // prototype (ECMA-402 13.3): the instance has none of its own, so a call
+    // reads the prototype's member, the program's replacement included.
 }
 
 // ---- resolvedOptions -------------------------------------------------------

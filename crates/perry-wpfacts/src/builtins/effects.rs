@@ -53,11 +53,11 @@
 use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
+use perry_hir::realm_manifest::{held_key, held_uses, HeldKey};
 use perry_hir::realm_manifest::{
     RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmFreshField, RealmKind,
     RealmOperand, RealmOwnValue, RealmPrim, RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
 };
-use perry_hir::realm_manifest::{held_key, held_uses, HeldKey};
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -444,7 +444,9 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
         RealmEffect::Escapes(s)
         | RealmEffect::AsyncResource(s)
         | RealmEffect::Identity(s)
-        | RealmEffect::StoresBytes(s) => slot(s),
+        | RealmEffect::StoresBytes(s)
+        | RealmEffect::Detaches(s)
+        | RealmEffect::TransferList(s) => slot(s),
         RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => false,
     }
@@ -461,7 +463,7 @@ fn set_data(s: &RealmSlot) -> bool {
 /// F4: whether effect `e` depends on the receiver token itself, not only
 /// on the values a receiver node holds: the receiver's elements
 /// (`elems(this)`, rule W10-IDX: `Model::array_like_elems` /
-/// `array_like_put` of the token), a store into the receiver that is no
+/// `array_like_put` of the token; `got(this)`: `Model::index_get`), a store into the receiver that is no
 /// keyed [[Set]] (it writes the Array: `arr_written`, `len_event`),
 /// `returns(this)` (the call returns the token, `ret_tok`), and `bound` /
 /// `species(this, ...)` (made from the token).
@@ -469,7 +471,10 @@ fn token_dependent(e: &RealmEffect) -> bool {
     let elems = |s: &RealmSlot| {
         set_data(s)
             || (s.root == RealmSlotRoot::This
-                && matches!(s.steps.first(), Some(RealmSlotStep::Elems)))
+                && matches!(
+                    s.steps.first(),
+                    Some(RealmSlotStep::Elems | RealmSlotStep::Got)
+                ))
     };
     fn returns_this(o: &RealmOperand) -> bool {
         match o {
@@ -911,6 +916,10 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh => true,
             // Bytes into a byte view's backing store: no value flows.
             RealmEffect::StoresBytes(s) => slot(s),
+            // A transfer of the slot's viewed buffers: no value flows.
+            RealmEffect::Detaches(s) => slot(s),
+            // A transfer of the list's items: no value flows.
+            RealmEffect::TransferList(s) => slot(s),
             // An observation of the slot's values: no flow to model.
             RealmEffect::Identity(_) => true,
             RealmEffect::Escapes(s) => slot(s),
@@ -956,6 +965,7 @@ fn protocol(p: RealmProtocol) -> Protocol {
         RealmProtocol::HasInstance => Protocol::HasInstance,
         RealmProtocol::OwnKeys => Protocol::OwnKeys,
         RealmProtocol::ShallowInspect => Protocol::ShallowInspect,
+        RealmProtocol::Inspect => Protocol::InspectShown(crate::model::InspectAt::DEFAULT_ARG),
         RealmProtocol::Clone => Protocol::Clone,
     }
 }
@@ -998,6 +1008,10 @@ struct Run {
     /// `undefined` (ECMA-262 10.1.8.1 OrdinaryGet step 3), whatever a
     /// definite key reads once construction is over.
     unborn: Vec<&'static str>,
+    /// Rule R-EFFECT-READ: the slot being resolved is a store's destination
+    /// (`RealmEffect::Stores`), whose node takes the stored values: its
+    /// reads are this run's own, never the shared read (`effect_read`).
+    writing: bool,
 }
 
 /// The keys `effects` store as an own field of `this` (`stores(.. ->
@@ -1158,9 +1172,20 @@ impl Run {
                 nodes: self.t.map(|t| m.array_like_elems(t)).into_iter().collect(),
                 spread: vec![],
             },
+            // Rule R-GET-ABSENT: what Get of an index below the receiver's
+            // entry length finds, untested by HasProperty.
+            (RealmSlotRoot::This, [RealmSlotStep::Got]) => Vals {
+                nodes: self.t.map(|t| m.index_get(t)).into_iter().collect(),
+                spread: vec![],
+            },
             // An argument's elements: the values a load of any key reads.
             (r, [RealmSlotStep::Elems]) => Vals {
                 nodes: vec![],
+                spread: self.root(m, r).nodes,
+            },
+            // The same read by Get alone: any index may be absent.
+            (r, [RealmSlotStep::Got]) => Vals {
+                nodes: vec![m.prim_src(prim::UNDEF, "absent-index")],
                 spread: self.root(m, r).nodes,
             },
             // A field: [[Get]] of the key on each value (a spread list's
@@ -1174,8 +1199,24 @@ impl Run {
                 | RealmSlotStep::StrKey)],
             ) => {
                 let key = step_key(m, st);
+                let roots = self.root(m, r).nodes;
+                // R-EFFECT-READ: a read of an argument slot's key is the
+                // one read of (argument node, key, region).
+                if let ([n], true) = (
+                    &roots[..],
+                    !self.writing
+                        && matches!(
+                            r,
+                            RealmSlotRoot::Arg(_) | RealmSlotRoot::LastArg | RealmSlotRoot::Rest(_)
+                        ),
+                ) {
+                    return Vals {
+                        nodes: vec![effect_read(m, *n, key)],
+                        spread: vec![],
+                    };
+                }
                 let dst = m.node_l("native-get");
-                for n in self.root(m, r).nodes {
+                for n in roots {
                     m.cons(
                         n,
                         Cons::Load {
@@ -1229,6 +1270,10 @@ impl Run {
                         nodes: vec![],
                         spread: vec![n],
                     },
+                    RealmSlotStep::Got => Vals {
+                        nodes: vec![m.prim_src(prim::UNDEF, "absent-index")],
+                        spread: vec![n],
+                    },
                     RealmSlotStep::FieldArg(_)
                     | RealmSlotStep::Iterated
                     | RealmSlotStep::OwnValues
@@ -1240,15 +1285,21 @@ impl Run {
                     | RealmSlotStep::Internal(_)
                     | RealmSlotStep::StrKey) => {
                         let key = step_key(m, st);
-                        let dst = m.node_l("native-get");
-                        m.cons(
-                            n,
-                            Cons::Load {
-                                key,
-                                dst,
-                                region: m.thrown,
-                            },
-                        );
+                        // R-EFFECT-READ: a read of a read's key.
+                        let dst = if self.writing {
+                            let dst = m.node_l("native-get");
+                            m.cons(
+                                n,
+                                Cons::Load {
+                                    key,
+                                    dst,
+                                    region: m.thrown,
+                                },
+                            );
+                            dst
+                        } else {
+                            effect_read(m, n, key)
+                        };
                         Vals {
                             nodes: vec![dst],
                             spread: vec![],
@@ -1347,6 +1398,10 @@ impl Run {
                     nodes: vec![],
                     spread: vec![base],
                 },
+                RealmSlotStep::Got => Vals {
+                    nodes: vec![m.prim_src(prim::UNDEF, "absent-index")],
+                    spread: vec![base],
+                },
                 RealmSlotStep::Iterated | RealmSlotStep::OwnValues => Vals {
                     nodes: vec![self.value_step(m, base, st)],
                     spread: vec![],
@@ -1360,15 +1415,21 @@ impl Run {
                 | RealmSlotStep::Internal(_)
                 | RealmSlotStep::StrKey) => {
                     let key = step_key(m, st);
-                    let dst = m.node_l("native-get");
-                    m.cons(
-                        base,
-                        Cons::Load {
-                            key,
-                            dst,
-                            region: m.thrown,
-                        },
-                    );
+                    // R-EFFECT-READ: a read of a step's key.
+                    let dst = if self.writing {
+                        let dst = m.node_l("native-get");
+                        m.cons(
+                            base,
+                            Cons::Load {
+                                key,
+                                dst,
+                                region: m.thrown,
+                            },
+                        );
+                        dst
+                    } else {
+                        effect_read(m, base, key)
+                    };
                     Vals {
                         nodes: vec![dst],
                         spread: vec![],
@@ -1706,6 +1767,17 @@ impl Run {
             // 25.1.6.7). Likewise a shared one (25.2.2.1).
             Cow::Borrowed("ArrayBuffer.prototype") => "ArrayBuffer",
             Cow::Borrowed("SharedArrayBuffer.prototype") => "SharedArrayBuffer",
+            // A view the realm makes (`Body.bytes()`, a BYOB read) is the one
+            // its constructor makes (constructors.rs), over an ArrayBuffer of
+            // its own: `.buffer` is an object, never `undefined`.
+            Cow::Borrowed("DataView.prototype") => "DataView",
+            Cow::Borrowed("Buffer.prototype") => "Buffer",
+            Cow::Borrowed(p)
+                if p.strip_suffix(".prototype")
+                    .is_some_and(|n| super::TYPED_ARRAYS.contains(&n)) =>
+            {
+                "TypedArray"
+            }
             // The URLSearchParams object a URL's `searchParams` getter returns
             // is the one `new URLSearchParams()` makes (constructors.rs),
             // with its modelled members (WHATWG URL 6.2).
@@ -1742,6 +1814,12 @@ impl Run {
             true => site_tmpl_result(m, self.call, what, self.need),
             false => site_tmpl(m, self.call, what),
         };
+        // A Buffer the realm makes may view the pool (lib/buffer.js).
+        if what == "Buffer" {
+            let pool = super::buffer_pool(m);
+            let f = super::viewed_buffer(m, out);
+            m.add_tok(f, pool);
+        }
         if !elems.is_empty() {
             let ofa = m.field_any(out);
             for e in elems {
@@ -2164,12 +2242,44 @@ fn step_key(m: &mut Model, st: &RealmSlotStep) -> Key {
         RealmSlotStep::StrKey => Key::any(),
         RealmSlotStep::FieldArg(_)
         | RealmSlotStep::Elems
+        | RealmSlotStep::Got
         | RealmSlotStep::Iterated
         | RealmSlotStep::OwnValues
         | RealmSlotStep::Proto => {
             unreachable!("an elements or value step has no key")
         }
     }
+}
+
+/// Rule R-EFFECT-READ: a declared effect's [[Get]] of `key` on the values of
+/// `src` (ECMA-262 7.3.2 GetV: a getter runs with each value as `this`), its
+/// throws to the current region, is one node per (src, key, region): every
+/// builtin-model run that reads it shares the node and its one
+/// `Cons::Load`. The Load's result is a function of exactly those three, so
+/// a second run's own node would hold the same values. A store's
+/// destination takes values of its own and is never shared (`Run::writing`).
+/// A rule attached inside a clause or a generation region, or set aside for
+/// an inert body (`Model::foreign_rule`), records where it was made: such a
+/// read is the run's own as before.
+fn effect_read(m: &mut Model, src: NodeId, key: Key) -> NodeId {
+    let region = m.thrown;
+    let tagged = matches!(m.clause, Some((f, _)) if m.cur_fn == f)
+        || m.gen_region.is_some()
+        || m.foreign_rule(src);
+    // Negative control `PERRY_FACTS_SABOTAGE=effectread`: one node per
+    // (src, region) whatever the key.
+    let k = (src, (!m.effectread_sabotage).then_some(key), region);
+    if !tagged {
+        if let Some(&dst) = m.effect_reads.get(&k) {
+            return dst;
+        }
+    }
+    let dst = m.node_l("native-get");
+    m.cons(src, Cons::Load { key, dst, region });
+    if !tagged {
+        m.effect_reads.insert(k, dst);
+    }
+    dst
 }
 
 /// `v`'s values flow into `dst`.
@@ -2373,6 +2483,7 @@ fn run_in(
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
         unborn,
+        writing: false,
     };
     run_block(m, &mut run, entry.effects.iter().filter(|e| pick(e)));
 }

@@ -413,6 +413,8 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             UnknownCalleeEscape
         } else if starts("`new` of an opaque builtin")
             || starts("result of an opaque builtin")
+            // `ret_undescribed`: a builtin method the model gives no result.
+            || starts("result of an undescribed builtin method")
             || starts("result: ")
             || starts("result of unmodeled runtime entry")
             || starts("result of runtime glue")
@@ -436,6 +438,9 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("require.")
             || starts("extern value")
             || starts("runtime extern value")
+            // An import of a native-library package's body-less export
+            // (`Gen::declared_native_export`).
+            || starts("native-library export")
             || starts("native module ref")
             // A declared member no arm models (`unmodelled_member`).
             || starts("undescribed realm member")
@@ -479,6 +484,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("unknown result alternative")
             || starts("value a finally capability is resolved with")
             || starts("Promise static capability value")
+            || starts("a native-born value under rule")
         {
             UnmodeledConstruct
         } else {

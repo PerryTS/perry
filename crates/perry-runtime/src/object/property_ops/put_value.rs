@@ -122,12 +122,16 @@ pub extern "C" fn js_put_value_set(
         if unsafe { crate::object::shape_store::try_own_store(obj, key_ptr, value) } {
             return value;
         }
-    } else if dense_array::try_set(target, key, value, receiver) {
+    } else if let Some(stored) = dense_array::try_set(target, key, value, receiver) {
         // A Number index needs no observable ToPropertyKey. The array's
         // header and slot answer [[Set]] without constructing a String key.
         // The preceding arm's String key cannot hit this lane: named-field
         // misses continue straight to their key-add proof below.
-        return value;
+        return stored;
+    } else if target_bits == receiver.to_bits() {
+        if let Some(value) = crate::array::try_append(target, key, value) {
+            return value;
+        }
     }
     let (target, key, value, receiver) = {
         let mut refreshed = None;
@@ -169,6 +173,15 @@ pub extern "C" fn js_put_value_set(
             property_key,
             "a computed property key converted to \"__proto__\" in an assignment",
         );
+        // A short string may be a name the compiler read; a converted key is not.
+        if !crate::JSValue::from_bits(key.to_bits()).is_short_string() {
+            // The store lands on the receiver (`super[k] = v`).
+            crate::builtin_write_guard::checked_set(
+                receiver_handle.get_nanbox_f64(),
+                property_key,
+                value_handle.get_nanbox_f64(),
+            );
+        }
     }
     // #8495: read the operands AFTER `js_to_property_key`, never before it.
     // ToPropertyKey runs user code (`toString`/`Symbol.toPrimitive`), which
@@ -181,6 +194,7 @@ pub extern "C" fn js_put_value_set(
     // `gc_property_key_operand_rooting_6935`), i.e. exactly the #6935
     // contract, re-broken by reading through the handles too early.
     let target = target_handle.get_nanbox_f64();
+    let property_key = property_key_handle.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let receiver = receiver_handle.get_nanbox_f64();
 
@@ -215,9 +229,11 @@ pub extern "C" fn js_put_value_set(
         (target, property_key, value, receiver)
     };
 
+    // Every store below can run program code and collect: the result is the
+    // value re-read through its handle, never the local.
     if lookup(target).is_none() {
         if set_integer_indexed_exotic(target, property_key, value) {
-            return value;
+            return value_handle.get_nanbox_f64();
         }
         if target.to_bits() == receiver.to_bits() {
             if let Some(stored) = set_nonindexed_buffer_named_self(target, property_key, value) {
@@ -226,7 +242,7 @@ pub extern "C" fn js_put_value_set(
                         key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
                     crate::error::throw_immutable_write(0, &key_name);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
         // Integer-Indexed exotic objects: a key that is *not* a CanonicalNumeric
@@ -241,9 +257,14 @@ pub extern "C" fn js_put_value_set(
         if let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(target) {
             if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
                 unsafe {
-                    crate::symbol::js_object_set_symbol_property(target, property_key, value);
+                    crate::symbol::set_symbol_property_with_strictness(
+                        target,
+                        property_key,
+                        value,
+                        strict,
+                    );
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
             if let Some(name) = key_to_rust_string(property_key) {
                 let stored = unsafe {
@@ -256,7 +277,7 @@ pub extern "C" fn js_put_value_set(
                     let msg = format!("Cannot assign to read only property '{name}' of object");
                     return throw_type_error(&msg);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
         // Date / Error exotic cells: route to the expando-aware
@@ -293,7 +314,7 @@ pub extern "C" fn js_put_value_set(
             // ordinary `[[Set]]` walk, even when the expando write was a
             // no-op (dead handle / hooks absent / non-UTF-8 key). Mirrors
             // the `js_object_set_field_by_name` stream guard.
-            return value;
+            return value_handle.get_nanbox_f64();
         }
         if target.to_bits() == receiver.to_bits() && key_is_length(property_key) {
             // #7574: `sub.length = n` on a `class X extends Array` instance.
@@ -304,11 +325,9 @@ pub extern "C" fn js_put_value_set(
             // value after `sub.length = 1`. Run the Array-exotic
             // `Set(O, "length", n, true)`, which deletes the truncated indices.
             if crate::array::is_array_subclass_value(target) {
-                crate::array::array_object_set_length(
-                    target,
-                    crate::builtins::js_number_coerce(value),
-                );
-                return value;
+                let number = crate::builtins::js_number_coerce(value);
+                crate::array::array_object_set_length(target_handle.get_nanbox_f64(), number);
+                return value_handle.get_nanbox_f64();
             }
             if let Some(arr) = array_ptr_from_value(target) {
                 // PutValue(`arr.length = v`) is `Set(O, "length", v, Throw)`. In
@@ -319,21 +338,13 @@ pub extern "C" fn js_put_value_set(
                 } else {
                     crate::array::js_array_set_length(arr, value);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
     }
 
     if target_bits == TAG_NULL || target_bits == TAG_UNDEFINED {
-        let key_name = key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
-        // Node's wording names which nullish value the base was.
-        let base = if target_bits == TAG_NULL {
-            "null"
-        } else {
-            "undefined"
-        };
-        let msg = format!("Cannot set properties of {base} (setting '{key_name}')");
-        return throw_type_error(&msg);
+        return throw_nullish_base_access(target_bits, property_key, true);
     }
     let ok = if lookup(target).is_some() {
         // A proxy in the prototype chain is the [[Set]] target, but the
@@ -541,8 +552,9 @@ pub unsafe extern "C" fn js_put_value_set_dynamic(
     else {
         return set_dynamic_unresolved(target, key, value, strict);
     };
-    match unsafe { crate::object::layout_probe::own_set(dir, target.to_bits(), atom, hash, value) }
-    {
+    match unsafe {
+        crate::object::layout_probe::own_set::<true>(dir, target.to_bits(), atom, hash, value)
+    } {
         OwnSet::Stored => value,
         OwnSet::Slot(obj, address, slot) => set_dynamic_slot_any(obj, address, slot, value),
         OwnSet::Table(t, address) => set_dynamic_table_barrier(t, address, value),
@@ -551,6 +563,26 @@ pub unsafe extern "C" fn js_put_value_set_dynamic(
         OwnSet::OverflowMiss(r) => set_dynamic_overflow_miss(target, value, atom, hash, r, strict),
         OwnSet::Rest => set_dynamic_rest_atom(target, atom, hash, value, strict),
     }
+}
+
+/// [`js_put_value_set_dynamic`] for a key that is one of the names the
+/// compiler read for this store (`X[c ? "from" : "of"] = f`): the
+/// built-in-member guard (`builtin_write_guard`) does not ask.
+///
+/// # Safety
+/// As [`js_put_value_set_dynamic`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_put_value_set_dynamic_named(
+    dir: *const u8,
+    target: f64,
+    key: f64,
+    value: f64,
+    strict: i32,
+) -> f64 {
+    if crate::builtin_write_guard::may_name(key) && crate::builtin_write_guard::guards(target) {
+        return js_put_value_set(target, key, value, target, strict);
+    }
+    js_put_value_set_dynamic(dir, target, key, value, strict)
 }
 
 /// [`js_put_value_set_dynamic`]'s barriered own-slot store
@@ -650,24 +682,42 @@ fn set_dynamic_overflow_miss(
     set_dynamic_complete(target, f64::from_bits(atom), value, strict)
 }
 
+/// The built-in-member guard ahead of the keyed store's probe, which stores
+/// into an own key of the realm global (the leaf leaves a sealed intrinsic to
+/// it): one bit test on the key's hash, the holder is read only on a hit.
+#[inline(always)]
+fn checked_atom_set(target: f64, atom: u64, hash: u64, value: f64) -> (f64, u64, f64) {
+    if crate::builtin_write_guard::hash_names(hash) {
+        let (target, key, value) =
+            crate::builtin_write_guard::checked_named_set(target, f64::from_bits(atom), value);
+        return (target, key.to_bits(), value);
+    }
+    (target, atom, value)
+}
+
 /// [`js_put_value_set_dynamic`] for a key the leaf resolved no atom for:
 /// the complete resolution, then the keyed store.
 #[inline(never)]
 fn set_dynamic_unresolved(target: f64, key: f64, value: f64, strict: i32) -> f64 {
-    let store = unsafe {
-        crate::object::layout_probe::probe_store_keyed_complete(
-            target.to_bits(),
-            key.to_bits(),
-            value,
-        )
+    let dir = crate::object::shapes::ordinary_dir_addr();
+    let Some((atom, hash)) =
+        (unsafe { crate::object::layout_probe::keyed_complete(dir, key.to_bits()) })
+    else {
+        let store = crate::object::layout_probe::KeyedStore::Unresolved;
+        return set_dynamic_after(store, target, key, value, strict);
     };
-    set_dynamic_after(store, target, key, value, strict)
+    let (target, atom, value) = checked_atom_set(target, atom, hash, value);
+    let store = unsafe {
+        crate::object::layout_probe::probe_store_atom(dir, target.to_bits(), atom, hash, value)
+    };
+    set_dynamic_after(store, target, f64::from_bits(atom), value, strict)
 }
 
 /// [`js_put_value_set_dynamic`] for every case the leaf hands back with the
 /// key's atom resolved: the keyed store from the atom.
 #[inline(never)]
 fn set_dynamic_rest_atom(target: f64, atom: u64, hash: u64, value: f64, strict: i32) -> f64 {
+    let (target, atom, value) = checked_atom_set(target, atom, hash, value);
     let dir = crate::object::shapes::ordinary_dir_addr();
     let store = unsafe {
         crate::object::layout_probe::probe_store_atom(dir, target.to_bits(), atom, hash, value)
@@ -699,13 +749,13 @@ fn set_dynamic_after(
             // before the ordinary-object steps below read the receiver as an
             // ObjectHeader. (A string or symbol key is never a Number key.)
             if (target.to_bits() & !POINTER_MASK) == POINTER_TAG
-                && crate::typedarray_props::typed_array_set_number_key(
+                && let Some(stored) = crate::typedarray_props::typed_array_store_number_key(
                     (target.to_bits() & POINTER_MASK) as usize,
                     key,
                     value,
                 )
             {
-                return value;
+                return stored;
             }
             match unsafe { store_minting_key(target, key, value) } {
                 Ok(stored) => return stored,
@@ -746,6 +796,11 @@ fn set_dynamic_complete(target: f64, key: f64, value: f64, strict: i32) -> f64 {
             return stored;
         }
     }
+    // The built-in-member guard: this entry's key is a run-time one. The steps
+    // above store into ordinary objects only; a built-in function or a native
+    // namespace gets here, and the realm global was asked before its probe
+    // ([`checked_atom_set`]).
+    let (target, key, value) = crate::builtin_write_guard::checked_set(target, key, value);
     js_put_value_set(target, key, value, target, strict)
 }
 
@@ -841,6 +896,9 @@ unsafe fn store_minting_key(target: f64, key: f64, value: f64) -> Result<f64, (f
     let value_h = scope.root_nanbox_f64(value);
     let atom = crate::string::property_atom_from_value(key.to_bits());
     let (target, value) = (target_h.get_nanbox_f64(), value_h.get_nanbox_f64());
+    let (target, key, value) =
+        crate::builtin_write_guard::checked_set(target, f64::from_bits(atom), value);
+    let atom = key.to_bits();
     match crate::object::layout_probe::probe_store_keyed(target.to_bits(), atom, value) {
         KeyedStore::Stored => Ok(value),
         KeyedStore::Append(obj, atom) => match keyed_append(obj, atom, value) {
@@ -1459,3 +1517,36 @@ pub extern "C" fn js_object_array_numeric_write2_guard(
 #[cfg(test)]
 #[path = "put_value/numeric_write_constfn_tests.rs"]
 mod numeric_write_constfn_tests;
+
+/// The TypeError of a property read or write on a `null` / `undefined` base
+/// (ToObject inside GetValue / PutValue, 7.1.18; strict or sloppy alike), in
+/// node's wording: `Cannot read properties of undefined (reading '0')`,
+/// `Cannot set properties of null (setting 'k')`. A primitive key is named by
+/// its string (a Symbol by its descriptive string, `Symbol(x)`); an object
+/// key is not converted, so no user code runs, and node names none.
+pub(crate) fn throw_nullish_base_access(base_bits: u64, key: f64, write: bool) -> f64 {
+    let base = if base_bits == TAG_NULL {
+        "null"
+    } else {
+        "undefined"
+    };
+    let jv = crate::JSValue::from_bits(key.to_bits());
+    let name = if unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+        let text = unsafe { crate::symbol::js_symbol_to_string(key) };
+        key_to_rust_string(crate::value::js_nanbox_string(text))
+    } else if jv.is_pointer() && !jv.is_any_string() && !jv.is_bigint() {
+        None
+    } else {
+        key_to_rust_string(key)
+    };
+    let (verb, doing) = if write {
+        ("set", "setting")
+    } else {
+        ("read", "reading")
+    };
+    let msg = match name {
+        Some(name) => format!("Cannot {verb} properties of {base} ({doing} '{name}')"),
+        None => format!("Cannot {verb} properties of {base}"),
+    };
+    throw_type_error(&msg)
+}

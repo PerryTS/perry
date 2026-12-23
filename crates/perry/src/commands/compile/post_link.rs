@@ -21,8 +21,8 @@ use super::{is_android_target, CompilationContext, ObjectCache};
 /// var in the compile driver, so passing the flag also takes this skip
 /// path on Linux/macOS.
 ///
-/// Plugin hosts and macOS Node-API hosts use `strip -x` to retain the exported
-/// symbols their dynamically loaded libraries resolve from the executable.
+/// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
+/// use `strip -x` to retain the symbols they export from the executable.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn strip_final_binary(
     ctx: &CompilationContext,
@@ -55,6 +55,9 @@ pub(super) fn strip_final_binary(
         // Android and Wear OS ship a dlopen'd .so — stripping would drop the
         // no_mangle JNI/FFI symbols PerryActivity resolves at load.
         || is_android_target(target)
+        // A PE image: the host `strip` of macOS or Linux cannot read it, and
+        // lld-link puts debug data in a PDB, not in the image.
+        || target.is_some_and(|t| target_os_of(t) == Some("windows"))
         || std::env::var("PERRY_DEBUG_SYMBOLS").is_ok()
         // #7803 tooling: keep the symbol table WITHOUT asking for DWARF.
         //
@@ -73,7 +76,9 @@ pub(super) fn strip_final_binary(
     // Apple strip removes executable exports unless asked to preserve them.
     // ELF strip already retains dynamic exports; keeping all ELF globals
     // would add an unrelated static symbol table to the host-size budget.
-    if ctx.needs_plugins || (cfg!(target_os = "macos") && !ctx.native_addons.is_empty()) {
+    if ctx.needs_plugins
+        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools))
+    {
         let _ = std::process::Command::new("strip")
             .arg("-x")
             .arg(exe_path)

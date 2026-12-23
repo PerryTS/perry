@@ -58,8 +58,12 @@ pub(crate) fn expression_has_numeric_length(ctx: &FnCtx<'_>, object: &Expr) -> b
                     | HirType::Array(_)
                     | HirType::Tuple(_),
                 ) => true,
+                // A view's brand proves its storage, but `length` is inherited.
+                // A shadowing descriptor or a relink can supply any JS value.
                 Some(HirType::Named(name)) => {
-                    name == "Buffer" || is_numeric_typed_array_class(name)
+                    (name == "Buffer" || is_numeric_typed_array_class(name))
+                        && !ctx.module_has_shape_barrier_sites
+                        && ctx.wpfacts.typed_metadata_unwritten
                 }
                 _ => false,
             };
@@ -498,10 +502,8 @@ pub(crate) fn expr_may_return_boxed_value_from_raw_f64_fallback(
             }
             // A flat-const table element is a native `[N x i32]` load
             // (issue #50): no boxed fallback edge exists.
-            if let Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } = expr {
-                if crate::expr::flat_const_index_get_target(ctx, object, index).is_some() {
-                    return false;
-                }
+            if crate::expr::flat_const_index_get_target(ctx, object).is_some() {
+                return false;
             }
             receiver_class_name(ctx, object)
                 .as_deref()

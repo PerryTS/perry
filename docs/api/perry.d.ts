@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2184 entries across 105 modules
+// Coverage: 2203 entries across 106 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -274,7 +274,7 @@ declare module "bcrypt" {
 
 declare module "better-sqlite3" {
   /** stdlib */
-  export default function (p0: string): any;
+  export default function (filename?: string, options?: any): any;
 }
 
 declare module "buffer" {
@@ -1970,10 +1970,22 @@ declare module "inspector/promises" {
   /** stdlib */
   export class Session { [key: string]: any; }
   /** stdlib */
+  export const Network: any;
+  /** stdlib */
+  export const console: any;
+  /** stdlib */
   const _default: any;
   export default _default;
   /** stdlib */
   export function Session(...args: any[]): any;
+  /** stdlib */
+  export function close(...args: any[]): any;
+  /** stdlib @perryStub accepts port/host but binds no real WebSocket inspector endpoint; sessions are in-process fakes (#4916) */
+  export function open(...args: any[]): any;
+  /** stdlib @perryStub always undefined: Perry never exposes a real inspector endpoint (#4916) */
+  export function url(...args: any[]): any;
+  /** stdlib @perryStub returns immediately after open(); there is no debugger to wait for (#4916) */
+  export function waitForDebugger(...args: any[]): any;
 }
 
 declare module "module" {
@@ -2366,6 +2378,8 @@ declare module "perry/audio" {
   /** stdlib */
   export function loadSound(...args: any[]): any;
   /** stdlib */
+  export function loadSoundPcm(...args: any[]): any;
+  /** stdlib */
   export function muteBus(...args: any[]): any;
   /** stdlib */
   export function onEnded(...args: any[]): any;
@@ -2379,6 +2393,8 @@ declare module "perry/audio" {
   export function resume(...args: any[]): any;
   /** stdlib */
   export function resumeAll(...args: any[]): any;
+  /** stdlib */
+  export function setLowpass(...args: any[]): any;
   /** stdlib */
   export function setMasterVolume(...args: any[]): any;
   /** stdlib */
@@ -2754,6 +2770,8 @@ declare module "perry/system" {
   /** stdlib */
   export function notificationRegisterRemote(...args: any[]): any;
   /** stdlib */
+  export function notificationSchedule(...args: any[]): any;
+  /** stdlib */
   export function notificationSend(...args: any[]): any;
   /** stdlib */
   export function openURL(...args: any[]): any;
@@ -2776,6 +2794,17 @@ declare module "perry/thread" {
   export function parallelMap(p0: any, p1: any): any;
   /** stdlib */
   export function spawn(p0: any): Promise<any>;
+}
+
+declare module "perry/tools" {
+  /** stdlib */
+  export function appIntent(...args: any[]): any;
+  /** stdlib */
+  export function dispatch(...args: any[]): any;
+  /** stdlib */
+  export function param(...args: any[]): any;
+  /** stdlib */
+  export function tool(...args: any[]): any;
 }
 
 declare module "perry/tui" {
@@ -3169,6 +3198,10 @@ declare module "perry/ui" {
   /** stdlib */
   export function onKeyUp(...args: any[]): any;
   /** stdlib */
+  export function onPointerDelta(...args: any[]): any;
+  /** stdlib */
+  export function onPointerLockLost(...args: any[]): any;
+  /** stdlib */
   export function onTerminate(...args: any[]): any;
   /** stdlib */
   export function openFileDialog(...args: any[]): any;
@@ -3411,6 +3444,8 @@ declare module "perry/ui" {
   /** stdlib */
   export function treeViewGetSelectedId(...args: any[]): any;
   /** stdlib */
+  export function unlockPointer(...args: any[]): any;
+  /** stdlib */
   export function webviewCanGoBack(...args: any[]): any;
   /** stdlib */
   export function webviewClearCookies(...args: any[]): any;
@@ -3456,6 +3491,8 @@ declare module "perry/ui" {
   export function widgetAnimatePosition(...args: any[]): any;
   /** stdlib */
   export function widgetClearChildren(...args: any[]): any;
+  /** stdlib */
+  export function widgetLockPointer(...args: any[]): any;
   /** stdlib */
   export function widgetMatchParentHeight(...args: any[]): any;
   /** stdlib */
@@ -3524,6 +3561,10 @@ declare module "perry/ui" {
   export function widgetSetOnMouseMove(...args: any[]): any;
   /** stdlib */
   export function widgetSetOnMouseUp(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnResize(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnWheel(...args: any[]): any;
   /** stdlib */
   export function widgetSetOpacity(...args: any[]): any;
   /** stdlib */

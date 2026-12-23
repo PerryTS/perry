@@ -372,7 +372,11 @@ pub(crate) fn scan_fs_stream_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
 /// Extract a UTF-8 path from a NaN-boxed string value. Returns
 /// empty string if the value isn't a string.
 pub(crate) fn path_from_value(v: f64) -> String {
-    unsafe { decode_path_value(v).unwrap_or_default() }
+    unsafe {
+        decode_path_value(v)
+            .and_then(crate::fs::FsPath::into_utf8)
+            .unwrap_or_default()
+    }
 }
 
 /// Extract raw bytes from strings, Buffer, TypedArray, and DataView-like
@@ -1058,6 +1062,7 @@ pub(crate) extern "C" fn write_stream_write_impl(
     cb: f64,
 ) -> f64 {
     let id = stream_id_of(closure);
+    crate::validators::refuse_key_chunk(chunk);
     let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
     let Some(chunk_value) = chunk_value else {
         call_stream_callback0(callback.unwrap_or_else(undefined_value));
@@ -1101,6 +1106,7 @@ pub(crate) extern "C" fn write_stream_end_impl(
     cb: f64,
 ) -> f64 {
     let id = stream_id_of(closure);
+    crate::validators::refuse_key_chunk(chunk);
     let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback.unwrap_or_else(undefined_value));
@@ -1624,12 +1630,16 @@ fn create_utf8_stream_with_state(state: Utf8StreamState) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_create_write_stream(path_value: f64, options_value: f64) -> f64 {
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     let state = init_write_state_from_options(path_value, options_value, None);
     create_write_stream_with_state(state)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_create_read_stream(path_value: f64, options_value: f64) -> f64 {
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     let state = init_read_state_from_options(path_value, options_value, None);
     create_read_stream_with_state(state)
 }

@@ -1,7 +1,7 @@
 //! PNG capture of the key window.
 
 use objc2::msg_send;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CGRect, CGSize};
 
 #[unsafe(no_mangle)]
@@ -11,20 +11,12 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
     }
 
     unsafe {
-        // Get the shared UIApplication and its key window
-        let app_cls = AnyClass::get(c"UIApplication").unwrap();
-        let app: *const AnyObject = msg_send![app_cls, sharedApplication];
-        if app.is_null() {
+        let Some(key_window) = super::window::key_window() else {
             return std::ptr::null_mut();
-        }
-
-        let key_window: *const AnyObject = msg_send![app, keyWindow];
-        if key_window.is_null() {
-            return std::ptr::null_mut();
-        }
+        };
 
         // Get window bounds
-        let bounds: CGRect = msg_send![key_window, bounds];
+        let bounds: CGRect = key_window.bounds();
         let size: CGSize = bounds.size;
 
         // UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0.0)
@@ -39,7 +31,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
 
         // drawViewHierarchyInRect:afterScreenUpdates:
         let _: bool =
-            msg_send![key_window, drawViewHierarchyInRect: bounds afterScreenUpdates: true];
+            msg_send![&*key_window, drawViewHierarchyInRect: bounds afterScreenUpdates: true];
 
         let image = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();

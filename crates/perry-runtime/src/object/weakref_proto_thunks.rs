@@ -84,8 +84,10 @@ pub unsafe fn try_weak_method_dispatch(
     // a replacement or getter on the prototype on every site miss.
     if !matches!(
         (method_name, class_id),
-        ("set" | "get", CLASS_ID_WEAKMAP)
-            | ("add", CLASS_ID_WEAKSET)
+        (
+            "set" | "get" | "getOrInsert" | "getOrInsertComputed",
+            CLASS_ID_WEAKMAP
+        ) | ("add", CLASS_ID_WEAKSET)
             | ("has" | "delete", CLASS_ID_WEAKMAP | CLASS_ID_WEAKSET)
             | ("deref", CLASS_ID_WEAKREF)
             | ("register" | "unregister", CLASS_ID_FINALIZATION_REGISTRY)

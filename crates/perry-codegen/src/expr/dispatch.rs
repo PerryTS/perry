@@ -28,6 +28,7 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     crate::verify_facts::dead_site(ctx, expr);
     crate::verify_facts::zero_sign::witness(ctx, expr);
+    let _absorb = crate::verify_facts::zero_sign::enter(ctx, expr);
     // What the expression does to the receiver run in flight.
     let run = crate::expr::layout_read::run_transparency(expr);
     crate::expr::layout_read::run_enter(ctx, &run);
@@ -37,11 +38,13 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // FRAMECL check mode: frame-fated closure arguments die after the call.
     let frame_watch = crate::verify_facts::life::watch_frame_args(ctx, expr);
     let enclosing_callee_text = ctx.strings.replace_pending_callee_text(None);
+    let value_used = !ctx.discard_this_expr;
     let value = lower_expr_inner(ctx, expr);
     ctx.strings
         .replace_pending_callee_text(enclosing_callee_text);
     ctx.snap_lowering = snap_frame;
     let value = crate::verify_facts::life::end_call(ctx, frame_watch, value?)?;
+    crate::verify_facts::value_kinds(ctx, expr, &value, value_used);
     crate::verify_facts::life::birth_lowered(ctx, expr, &value);
     crate::verify_facts::life_measure::birth(ctx, expr, &value);
     crate::expr::layout_read::run_exit(ctx, &run);
@@ -65,6 +68,10 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // one. Handlers that care receive it as an argument, because they consult
     // it after lowering their operands — by which point the field is gone.
     let value_discarded = std::mem::take(&mut ctx.discard_this_expr);
+    // R-INT-OR-MISS: a write of a local with a pair, a node over one.
+    if let Some(v) = super::int_or_miss::try_lower_expr(ctx, expr)? {
+        return Ok(v);
+    }
     // R-STDOUT-WRITE-UNBORN: `process.stdout.on(e, f);` registers without
     // reading the stream, whose value is the only thing that read births.
     if value_discarded {
@@ -116,7 +123,12 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Some(value) = crate::try_lower!(ctx, super::literal_descriptor::try_lower(ctx, expr))? {
         return Ok(value);
     }
-    if let Some(lowered) = lower_expr_value(ctx, expr)? {
+    // BIGINT64: a BigInt that fits 64 bits is computed in a register.
+    let lowered = match super::bigint64::try_lower_value(ctx, expr)? {
+        Some(lowered) => Some(lowered),
+        None => lower_expr_value(ctx, expr)?,
+    };
+    if let Some(lowered) = lowered {
         if ctx.discard_expr_value {
             return Ok(materialize_js_value_without_record(ctx, lowered));
         }
@@ -288,7 +300,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ThisProvenClass(_)
         | Expr::Logical { .. }
         | Expr::ArrayFilter { .. }
-        | Expr::FetchWithOptions { .. }
         | Expr::ArraySome { .. }
         | Expr::ArrayEvery { .. }
         | Expr::ArrayJoin { .. }
@@ -297,7 +308,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ForInKeys(..)
         | Expr::IsFinite(..)
         | Expr::NumberIsFinite(..)
-        | Expr::IsUndefinedOrBareNan(..)
         | Expr::MathMin(..)
         | Expr::MathMinSpread(..)
         | Expr::MathMax(..)
@@ -489,6 +499,7 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined(..)
+        | Expr::AwaitSite { .. }
         | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
         | Expr::CurrentStepClosure
@@ -763,7 +774,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ReflectHasOwnMetadata { .. }
         | Expr::ReflectGetMetadataKeys { .. }
         | Expr::ReflectGetOwnMetadataKeys { .. }
-        | Expr::ReflectDeleteMetadata { .. } => super::proxy_reflect::lower(ctx, expr),
+        | Expr::ReflectDeleteMetadata { .. } => {
+            super::proxy_reflect::lower(ctx, expr, value_discarded)
+        }
         Expr::DynamicImport { .. }
         | Expr::WorkerNew { .. }
         | Expr::ExternFuncRef { .. }
@@ -921,7 +934,7 @@ pub(crate) fn math_operand_is_proven_number(ctx: &FnCtx<'_>, expr: &Expr) -> boo
 pub(crate) fn emit_math_to_number(ctx: &mut FnCtx<'_>, raw: &str) -> String {
     let plain = crate::codegen::emit_plain_number_test(ctx.block(), raw);
     let entry_label = ctx.block().label.clone();
-    let slow_idx = ctx.new_block("math.tonum.slow");
+    let slow_idx = ctx.new_cold_block("math.tonum.slow");
     let merge_idx = ctx.new_block("math.tonum.merge");
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);

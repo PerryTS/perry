@@ -9,6 +9,7 @@
 mod accumulator_scope;
 pub(crate) mod bounded_poll;
 mod bulk_idioms;
+mod clone_body;
 mod counter_bound;
 mod for_loop;
 mod i32_counter;
@@ -18,7 +19,9 @@ mod iterator_record;
 mod length_hoist;
 mod local_mutation;
 mod named_len;
-mod nopoll_clone;
+pub(in crate::stmt) mod nopoll_clone;
+pub(in crate::stmt) use nopoll_clone::note_private_clone;
+pub(crate) use nopoll_clone::{successors as block_successors, NopollPrivate};
 mod object_array_write;
 mod overflow_exit;
 mod packed_numeric;
@@ -33,11 +36,16 @@ use bulk_idioms::{
     lower_numeric_bulk_fill_loop, lower_numeric_range_add_loop, lower_strided_tagged_fill_loop,
     match_numeric_bulk_fill_loop, match_numeric_range_add_loop, match_strided_tagged_fill_loop,
 };
+pub(super) use clone_body::{
+    begin_straight_copy, enter_only_if_leaf, lower_checked_copy, statements_are_proven,
+    trace_unproven_region, CloneScope,
+};
 use counter_bound::dynamic_bound_private_counter_is_safe;
 pub(crate) use counter_bound::emit_js_value_is_number;
 pub(super) use counter_bound::{
-    emit_guarded_i32_bound, emit_guarded_i32_bound_with_start, for_init_literal_counter,
-    loop_counter_bounds_are_safe, loop_counter_entry_i32_range_is_safe, DynamicI32Bound,
+    emit_guarded_i32_bound, emit_guarded_i32_bound_with_start, entry_literal_counter,
+    loop_counter_bounds_are_safe, loop_counter_entry_i32_range_is_safe, resumes_mid_loop,
+    DynamicI32Bound,
 };
 pub(crate) use for_loop::{create_poll_refreshed_receiver_cache, lower_for};
 use for_loop::{lower_counter_versions, lower_for_after_init_impl};
@@ -57,15 +65,15 @@ use overflow_exit::{
     emit_overflow_exit_step, lower_overflow_exit_for, overflow_exit_step_operand,
     CounterEntryCheck,
 };
+pub(super) use packed_numeric::{
+    is_packed_f64_loop_foreign_read_index, local_is_number_array, local_is_untyped_candidate,
+    packed_loop_array_binding_is_eligible, packed_loop_array_binding_storage_is_addressable,
+};
 use packed_numeric::{
     local_allows_packed_f64_loop_store, local_array_element_type, local_is_guardable_untyped_array,
     lower_packed_f64_versioned_for, lower_packed_f64_versioned_for_with_protocol,
     match_indexed_store_shape, packed_loop_reject, record_packed_f64_loop_guard_artifacts,
     written_untyped_binding_is_guardable,
-};
-pub(super) use packed_numeric::{
-    local_is_number_array, local_is_untyped_candidate, packed_loop_array_binding_is_eligible,
-    packed_loop_array_binding_storage_is_addressable,
 };
 use packed_range::lower_packed_f64_range_versioned_for;
 pub(crate) use packed_range::this_field_fast_off;

@@ -1,0 +1,29 @@
+define get TypedArray.prototype.byteOffset: ok
+define value TypedArray.prototype.byteOffset: ok
+delete TypedArray.prototype.byteOffset: ok
+restore TypedArray.prototype.byteOffset: ok
+  mine mine mine mine mine undefined number
+define get TypedArray.prototype.byteLength: ok
+define value TypedArray.prototype.byteLength: ok
+delete TypedArray.prototype.byteLength: ok
+restore TypedArray.prototype.byteLength: ok
+  mine mine mine mine mine undefined number
+define get TypedArray.prototype.length: ok
+define value TypedArray.prototype.length: ok
+delete TypedArray.prototype.length: ok
+restore TypedArray.prototype.length: ok
+  mine mine mine mine mine undefined number
+define get Crypto.prototype.subtle: ok
+define value Crypto.prototype.subtle: ok
+delete Crypto.prototype.subtle: ok
+restore Crypto.prototype.subtle: ok
+  mine mine mine mine mine undefined object
+define get URLSearchParams.prototype.size: ok
+define value URLSearchParams.prototype.size: ok
+delete URLSearchParams.prototype.size: ok
+restore URLSearchParams.prototype.size: ok
+  mine mine mine mine mine undefined number
+mine mine mine
+define Request.url: TypeError: Cannot redefine built-in member Request.prototype.url: built-in objects are read-only in a compiled program (adding a new member is allowed)
+define Response.status: TypeError: Cannot redefine built-in member Response.prototype.status: built-in objects are read-only in a compiled program (adding a new member is allowed)
+define WritableStream.locked: TypeError: Cannot redefine built-in member WritableStream.prototype.locked: built-in objects are read-only in a compiled program (adding a new member is allowed)

@@ -1,6 +1,105 @@
 //! One header-word admission and owner/view resolution for byte cells.
 use super::FnCtx;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{LlvmType, DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+
+/// Which owners an admission lets through. Every caller names its choice:
+/// the choice is a claim about how the caller accesses the elements.
+///
+/// R-SAB-VIEW: a fixed-length SharedArrayBuffer is never detached and never
+/// changes length, and its bytes are a process-global block that neither
+/// moves nor is freed, so everything an admission proves about a plain owner
+/// (header, length, element base) holds for it too. What does not hold is
+/// that this agent is the only writer. ECMA-262 makes a non-`Atomics`
+/// element access an Unordered event: a racing read yields the value of some
+/// write, whole (an integer or BigInt element read is tear-free, 10.4.5.15
+/// TypedArrayGetElement / 25.1.3.16 NoTear), and one evaluation of the read
+/// yields one value. A plain LLVM load promises none of that: racing with a
+/// store it is `undef`, and the optimizer may repeat, split or widen it. An
+/// LLVM `unordered` load or store is exactly the Unordered event (the
+/// ordering exists for Java's plain fields), and on every target Perry emits
+/// it is the same machine instruction as the plain access.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Owners {
+    /// Only owners no other agent can write. The caller's element accesses
+    /// are plain, unaligned or vectorizable.
+    Unshared,
+    /// Also a fixed-length SharedArrayBuffer (`PERRY_SAB_VIEWS=0` refuses it
+    /// here as well). The caller accesses elements only through
+    /// [`lane_load`] / [`lane_store`] with [`LaneMem::shared`], or with
+    /// `seq_cst` instructions.
+    MaybeShared,
+}
+
+impl Owners {
+    fn admits_shared(self) -> bool {
+        self == Owners::MaybeShared && shared_views()
+    }
+}
+
+/// The memory order of a non-`Atomics` element access.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LaneMem {
+    /// Storage only this agent writes ([`Owners::Unshared`]).
+    Plain,
+    /// Storage other agents may write: the ECMA-262 Unordered event.
+    Unordered,
+}
+
+impl LaneMem {
+    /// The order for storage admitted as [`Owners::MaybeShared`].
+    pub(crate) fn shared() -> LaneMem {
+        if shared_views() {
+            LaneMem::Unordered
+        } else {
+            LaneMem::Plain
+        }
+    }
+}
+
+/// An element lane's natural alignment. Every owner store starts 8-aligned
+/// and a view's byte offset is a multiple of its element size.
+pub(crate) fn lane_align(ty: LlvmType) -> u32 {
+    match ty {
+        I8 => 1,
+        I16 => 2,
+        I32 | F32 => 4,
+        _ => 8,
+    }
+}
+
+/// Read one typed-array element lane.
+pub(crate) fn lane_load(
+    blk: &mut crate::block::LlBlock,
+    mem: LaneMem,
+    ty: LlvmType,
+    ptr: &str,
+) -> String {
+    match mem {
+        LaneMem::Plain => blk.load(ty, ptr),
+        LaneMem::Unordered => blk.load_atomic_unordered(ty, ptr, lane_align(ty)),
+    }
+}
+
+/// Write one typed-array element lane.
+pub(crate) fn lane_store(
+    blk: &mut crate::block::LlBlock,
+    mem: LaneMem,
+    ty: LlvmType,
+    value: &str,
+    ptr: &str,
+) {
+    match mem {
+        // GC_STORE_AUDIT(POINTER_FREE): typed-array element bytes.
+        LaneMem::Plain => blk.store(ty, value, ptr),
+        LaneMem::Unordered => {
+            let align = lane_align(ty);
+            // GC_STORE_AUDIT(POINTER_FREE): typed-array element bytes.
+            blk.emit_raw(format!(
+                "store atomic {ty} {value}, ptr {ptr} unordered, align {align}"
+            ));
+        }
+    }
+}
 
 /// Install the hoisted access proof of `id` for exactly `brands`. Every slot
 /// is initialized in the entry block, and the proof starts dirty. Installation
@@ -51,6 +150,7 @@ pub(super) fn install_loop_access(
         data_slot: ctx.func.alloca_entry(I64),
         length_slot: ctx.func.alloca_entry(I32),
         valid_slot: ctx.func.alloca_entry(I8),
+        shared_slot: ctx.func.alloca_entry(I1),
         fixed_receiver: false,
         brands: brands.to_vec(),
     };
@@ -69,6 +169,8 @@ pub(super) fn install_loop_access(
         .entry_allocas_push_store(I32, "0", &access.length_slot);
     ctx.func
         .entry_allocas_push_store(I8, "0", &access.valid_slot);
+    ctx.func
+        .entry_allocas_push_store(I1, "false", &access.shared_slot);
     #[cfg(test)]
     let skip_dirty = std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("call_dirty");
     #[cfg(not(test))]
@@ -91,7 +193,7 @@ fn refresh_param(
     access: &crate::collectors::ByteViewParamAccess,
     boxed: &str,
 ) {
-    let miss = ctx.new_block("bytes.hoist.miss");
+    let miss = ctx.new_cold_block("bytes.hoist.miss");
     let done = ctx.new_block("bytes.hoist.done");
     let miss_l = ctx.block_label(miss);
     let done_l = ctx.block_label(done);
@@ -109,7 +211,15 @@ fn refresh_param(
         crate::proto_constants::emit_word_unshadowed(ctx.block(), &word)
     });
     ctx.block().store(DOUBLE, boxed, &access.receiver_root_slot);
-    let resolved = resolve(ctx, boxed, &access.brands, &miss_l);
+    // One proof serves every access site of the binding, so it records which
+    // kind of owner it found instead of refusing a shared one: a site that
+    // needs an unshared owner also tests `shared_slot` (`proof_admits`).
+    let owners = if data_view {
+        Owners::Unshared
+    } else {
+        Owners::MaybeShared
+    };
+    let resolved = resolve(ctx, boxed, &access.brands, owners, &miss_l);
     // Writes need no per-store frozen test while the proof is clean: freezing
     // is a call, and a call dirties the proof.
     let own = header_word(ctx.block(), &resolved.raw);
@@ -149,9 +259,16 @@ fn refresh_param(
     let valid = ctx
         .block()
         .phi(I1, &[(&writable, &hit_l), ("false", &miss_l)]);
+    let shared = owners.admits_shared().then(|| {
+        ctx.block()
+            .phi(I1, &[(&resolved.shared, &hit_l), ("false", &miss_l)])
+    });
     ctx.block().store(I64, &owner_raw, &access.owner_raw_slot);
     ctx.block().store(I64, &data, &access.data_slot);
     ctx.block().store(I32, &len, &access.length_slot);
+    if let Some(shared) = &shared {
+        ctx.block().store(I1, shared, &access.shared_slot);
+    }
     let state = ctx.block().select(I1, &valid, I8, "1", "2");
     ctx.block().store(I8, &state, &access.valid_slot);
 }
@@ -195,11 +312,61 @@ pub(crate) fn revalidate(
     ctx.current_block = ready;
 }
 
+/// The access `proof` holds for `boxed`, refreshed first unless it is clean:
+/// what [`resolve`] with [`Owners::MaybeShared`] would answer now. A receiver
+/// the proof rejects goes to `miss`.
+pub(crate) fn proven_access(
+    ctx: &mut FnCtx<'_>,
+    proof: &crate::collectors::ByteViewParamAccess,
+    boxed: &str,
+    miss: &str,
+) -> Access {
+    revalidate(ctx, proof, boxed);
+    let valid = proof_admits(ctx.block(), proof, Owners::MaybeShared);
+    let admitted = ctx.new_block("bytes.proven.access");
+    let admitted_l = ctx.block_label(admitted);
+    ctx.block().cond_br(&valid, &admitted_l, miss);
+    ctx.current_block = admitted;
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(boxed);
+    let raw = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+    Access {
+        word: header_word(blk, &raw),
+        raw,
+        owner: blk.load(I64, &proof.owner_raw_slot),
+        data: blk.load(I64, &proof.data_slot),
+        len: blk.load(I32, &proof.length_slot),
+        shared: blk.load(I1, &proof.shared_slot),
+    }
+}
+
 pub(crate) fn brand_for_kind(kind: u8) -> u8 {
     crate::runtime_abi::BYTES_TYPE_BASE | [2, 0, 4, 3, 6, 5, 8, 9, 1, 10, 11, 7][kind as usize]
 }
 
+/// Does the current proof `access` admit a site that accepts `owners`?
+///
+/// Whether the owner is shared has its own slot. Folded into the state as a
+/// fourth value, it kept LLVM from proving that a loop resolves its receiver
+/// once: `state == 1` threads through the refresh, `state & 1` does not.
+pub(crate) fn proof_admits(
+    blk: &mut crate::block::LlBlock,
+    access: &crate::collectors::ByteViewParamAccess,
+    owners: Owners,
+) -> String {
+    let state = blk.load(I8, &access.valid_slot);
+    let valid = blk.icmp_eq(I8, &state, "1");
+    if owners.admits_shared() || !shared_views() {
+        return valid;
+    }
+    let shared = blk.load(I1, &access.shared_slot);
+    blk.select(I1, &shared, I1, "false", &valid)
+}
+
 pub(crate) struct Access {
+    /// i1: the owner is a SharedArrayBuffer. Always `false` for an admission
+    /// of [`Owners::Unshared`] and for a hoisted proof (not needed there).
+    pub shared: String,
     pub raw: String,
     pub word: String,
     pub owner: String,
@@ -212,9 +379,12 @@ pub(crate) fn resolve_read(
     object: &perry_hir::Expr,
     boxed: &str,
     brands: &[u8],
+    owners: Owners,
     miss: &str,
 ) -> Access {
-    if let Some(param) = super::u8_buffer_read::byte_view_param_for(ctx, object, boxed, brands) {
+    if let Some(param) =
+        super::u8_buffer_read::byte_view_param_for(ctx, object, boxed, brands, owners)
+    {
         // The handle dominates both arms: runtime misses consume it too.
         let bits = ctx.block().bitcast_double_to_i64(boxed);
         let raw = ctx.block().and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
@@ -224,6 +394,7 @@ pub(crate) fn resolve_read(
         ctx.current_block = admitted;
         let len = ctx.block().load(I32, &param.length_slot);
         Access {
+            shared: "false".to_string(),
             raw: raw.clone(),
             word: String::new(),
             owner: raw,
@@ -231,7 +402,7 @@ pub(crate) fn resolve_read(
             len,
         }
     } else {
-        resolve(ctx, boxed, brands, miss)
+        resolve(ctx, boxed, brands, owners, miss)
     }
 }
 
@@ -243,7 +414,13 @@ pub(crate) fn header_word(blk: &mut crate::block::LlBlock, raw: &str) -> String 
 
 /// The caller uses the result only on this function's passing continuation.
 /// All failures branch to its existing runtime arm. No call or safepoint occurs.
-pub(crate) fn resolve(ctx: &mut FnCtx<'_>, boxed: &str, brands: &[u8], miss: &str) -> Access {
+pub(crate) fn resolve(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    brands: &[u8],
+    owners: Owners,
+    miss: &str,
+) -> Access {
     let header = ctx.new_block("bytes.header");
     let owner = ctx.new_block("bytes.owner");
     let view = ctx.new_block("bytes.view");
@@ -322,7 +499,7 @@ pub(crate) fn resolve(ctx: &mut FnCtx<'_>, boxed: &str, brands: &[u8], miss: &st
         .block()
         .and(I64, &owner_bits, crate::nanbox::POINTER_MASK_I64);
     let ho = header_word(ctx.block(), &o);
-    let admitted = plain_owner(ctx.block(), &ho);
+    let admitted = plain_owner(ctx.block(), &ho, owners);
     let offset_addr = ctx
         .block()
         .add(I64, &raw, &crate::runtime_abi::BYTES_AUX.to_string());
@@ -341,13 +518,53 @@ pub(crate) fn resolve(ctx: &mut FnCtx<'_>, boxed: &str, brands: &[u8], miss: &st
     let data = ctx.block().add(I64, &base, &offset);
     let len_ptr = ctx.block().inttoptr(I64, &raw);
     let len = ctx.block().load(I32, &len_ptr);
+    let shared = if owners.admits_shared() {
+        let brand = ctx.block().and(I64, &word, "31");
+        ctx.block().icmp_eq(I64, &brand, SHARED_OWNER_BRAND)
+    } else {
+        "false".to_string()
+    };
     Access {
+        shared,
         raw,
         word: h,
         owner: owning,
         data,
         len,
     }
+}
+
+/// `PERRY_SPEC_ENTRY_DATA=0` asks the runtime for the data pointer of every
+/// typed-array parameter of a specialized entry (the lowering before the
+/// header was read inline).
+fn spec_entry_inline_data() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_SPEC_ENTRY_DATA").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// The length and data pointer of a specialized entry's typed-array
+/// parameter. The specialization's proof makes it an owner cell of its kind:
+/// its header names the storage, as at every other proven owner, so the entry
+/// needs no runtime call per parameter.
+pub(crate) fn spec_param_storage(ctx: &mut FnCtx<'_>, boxed: &str) -> (String, String) {
+    let raw = super::unbox_to_i64(ctx.block(), boxed);
+    let header = ctx.block().inttoptr(I64, &raw);
+    // The typed-array header holds the length at +0.
+    let length = ctx.block().load(I32, &header);
+    let data = if spec_entry_inline_data() {
+        let word = header_word(ctx.block(), &raw);
+        let data = owner_data(ctx, &raw, &word, "spec.owner.data");
+        ctx.block().inttoptr(I64, &data)
+    } else {
+        ctx.block()
+            .call(PTR, "js_native_buffer_data_ptr", &[(DOUBLE, boxed)])
+    };
+    (length, data)
 }
 
 /// Resolve an admitted owner's store. The header decides whether BYTES_STORE
@@ -383,11 +600,15 @@ pub(crate) fn owner_data(ctx: &mut FnCtx<'_>, raw: &str, word: &str, prefix: &st
         .phi(I64, &[(&base, &inline_l), (&data, &external_l)])
 }
 
+/// The brand (type byte & 31) of a SharedArrayBuffer owner cell.
+const SHARED_OWNER_BRAND: &str = "15";
+
 /// A view's owner header admits the emitted path when it is an owner role,
-/// Inline or OutOfLine, neither RESIZABLE nor DETACHED, and not a Shared or
-/// NativeArena owner (those keep their atomic/disposal runtime rules). A bag
-/// header (`GC_TYPE_OBJECT`) never passes.
-fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str) -> String {
+/// Inline or OutOfLine, neither RESIZABLE nor DETACHED, and not a NativeArena
+/// owner (it keeps its disposal runtime rule). A Shared owner passes only
+/// where the caller names [`Owners::MaybeShared`]; a growable one carries
+/// RESIZABLE and never passes. A bag header (`GC_TYPE_OBJECT`) never passes.
+pub(crate) fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str, owners: Owners) -> String {
     let mask = 0xe0u64 | (1 << 23) | (1 << 24) | (1 << 30);
     let state = blk.and(I64, ho, &mask.to_string());
     let inl = blk.icmp_eq(
@@ -402,9 +623,13 @@ fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str) -> String {
     );
     let admitted = blk.or(I1, &inl, &ool);
     let owner_brand = blk.and(I64, ho, "31");
-    let shared = blk.icmp_eq(I64, &owner_brand, "15");
     let arena = blk.icmp_eq(I64, &owner_brand, "18");
-    let special = blk.or(I1, &shared, &arena);
+    let special = if owners.admits_shared() {
+        arena
+    } else {
+        let shared = blk.icmp_eq(I64, &owner_brand, SHARED_OWNER_BRAND);
+        blk.or(I1, &shared, &arena)
+    };
     let regular = blk.icmp_eq(I1, &special, "false");
     #[cfg(test)]
     let shared_admit = std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("shared_admit");
@@ -413,9 +638,26 @@ fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str) -> String {
     blk.and(I1, &admitted, if shared_admit { "true" } else { &regular })
 }
 
+/// R-SAB-VIEW is on unless `PERRY_SAB_VIEWS` is `0`, `off` or `false`.
+pub(crate) fn shared_views() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_SAB_VIEWS").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
 /// Stores additionally reject a frozen receiver before deriving a writable access.
-pub(crate) fn resolve_write(ctx: &mut FnCtx<'_>, boxed: &str, brands: &[u8], miss: &str) -> Access {
-    let access = resolve(ctx, boxed, brands, miss);
+pub(crate) fn resolve_write(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    brands: &[u8],
+    owners: Owners,
+    miss: &str,
+) -> Access {
+    let access = resolve(ctx, boxed, brands, owners, miss);
     admit_write(ctx, access, miss)
 }
 
@@ -424,9 +666,10 @@ pub(crate) fn resolve_indexed_write(
     object: &perry_hir::Expr,
     boxed: &str,
     brands: &[u8],
+    owners: Owners,
     miss: &str,
 ) -> Access {
-    let access = resolve_read(ctx, object, boxed, brands, miss);
+    let access = resolve_read(ctx, object, boxed, brands, owners, miss);
     if access.word.is_empty() {
         // A clean proof is valid only for a receiver that was not frozen.
         return access;

@@ -531,7 +531,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
                 let new_arg = group.reread_emitted(ctx, new_root);
                 super::proxy_reflect::lower_put_value_dyn_ic_inline(
-                    ctx, &obj_box, &idx_box, &new_arg, strict_i32,
+                    ctx,
+                    &obj_box,
+                    &idx_box,
+                    &new_arg,
+                    strict_i32,
+                    perry_hir::builtin_write_flag::is_named_key(index),
                 )?;
                 Ok(if *prefix {
                     group.reread_emitted(ctx, new_root)
@@ -820,7 +825,7 @@ fn update_scalar_slot(ctx: &mut FnCtx<'_>, slot: &str, op: &BinaryOp, prefix: bo
     let old = ctx.block().load(DOUBLE, slot);
     let plain = crate::codegen::emit_plain_number_test(ctx.block(), &old);
     let fast_idx = ctx.new_block("scalar_update.num.fast");
-    let slow_idx = ctx.new_block("scalar_update.num.slow");
+    let slow_idx = ctx.new_cold_block("scalar_update.num.slow");
     let merge_idx = ctx.new_block("scalar_update.num.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

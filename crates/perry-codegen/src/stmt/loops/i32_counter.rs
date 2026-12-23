@@ -52,7 +52,7 @@ pub(super) fn lower(
         carried.push((id, slot));
     }
     let fast_idx = ctx.new_block("for.iv.fast.preheader");
-    let slow_idx = ctx.new_block("for.iv.slow.preheader");
+    let slow_idx = ctx.new_cold_block("for.iv.slow.preheader");
     let merge_idx = ctx.new_block("for.iv.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
@@ -101,7 +101,7 @@ pub(super) fn prepare(
         return None;
     };
     // `None`: a non-literal start, tested at entry below.
-    let start = for_init_literal_counter(init, counter_id);
+    let start = entry_literal_counter(ctx, init, counter_id);
     let canonical = bindings
         && ctx.local_slot_reps.get(&counter_id) == Some(&crate::expr::SlotRep::I32)
         && ctx.i32_counter_slots.contains_key(&counter_id);
@@ -222,6 +222,8 @@ pub(super) fn lower_proven(
             (*id, slot.clone(), ctx.locals.remove(id))
         })
         .collect();
+    let preheader = ctx.current_block;
+    let clone_start = ctx.func.num_blocks();
     let lowered = lower_for_after_init_impl(
         ctx,
         init,
@@ -233,6 +235,35 @@ pub(super) fn lower_proven(
         false,
         None,
     );
+    if lowered.is_ok() {
+        // Inside a call-free loop copy the copy also leaves in the middle,
+        // and the ordinary loop resumes from the double slots.
+        let mut private: Vec<(u32, String, String, Option<_>)> = carried_doubles
+            .iter()
+            .filter_map(|(id, slot, double)| {
+                let shadow = ctx.shadow_slot_map.get(id).copied();
+                Some((*id, slot.clone(), double.clone()?, shadow))
+            })
+            .collect();
+        if let Some(double) = &double_slot {
+            private.push((
+                counter_id,
+                guard.counter_i32_slot.clone(),
+                double.clone(),
+                None,
+            ));
+        }
+        super::note_private_clone(ctx, preheader, clone_start, move |ctx| {
+            for (id, slot, double, shadow) in private {
+                let value = ctx.block().load(I32, &slot);
+                let value = ctx.block().sitofp(I32, &value, DOUBLE);
+                crate::expr::int_or_miss::store_number(ctx, id, &value, &double);
+                if let Some(shadow) = shadow {
+                    crate::expr::emit_shadow_slot_clear(ctx, shadow);
+                }
+            }
+        });
+    }
     // Write-back at the copy's one exit block (below); `return` / `throw`
     // leave the frame, where no closure, catch or resumed frame can read
     // the stale double slot (`carried_int32_locals`, `prepare`).
@@ -241,7 +272,7 @@ pub(super) fn lower_proven(
             if lowered.is_ok() && !ctx.block().is_terminated() {
                 let value = ctx.block().load(I32, &slot);
                 let value = ctx.block().sitofp(I32, &value, DOUBLE);
-                ctx.block().store(DOUBLE, &value, &double_slot);
+                crate::expr::int_or_miss::store_number(ctx, id, &value, &double_slot);
                 if let Some(shadow) = ctx.shadow_slot_map.get(&id).copied() {
                     crate::expr::emit_shadow_slot_clear(ctx, shadow);
                 }
@@ -257,7 +288,7 @@ pub(super) fn lower_proven(
         if lowered.is_ok() && !ctx.block().is_terminated() {
             let counter = ctx.block().load(I32, &guard.counter_i32_slot);
             let counter_double = ctx.block().sitofp(I32, &counter, DOUBLE);
-            ctx.block().store(DOUBLE, &counter_double, &double_slot);
+            crate::expr::int_or_miss::store_number(ctx, counter_id, &counter_double, &double_slot);
         }
         ctx.locals.insert(counter_id, double_slot);
     }
@@ -310,6 +341,20 @@ fn carried_int32_locals(
     for e in condition.into_iter().chain(update) {
         deep(e, &mut note);
     }
+    // A declaration in the loop writes its local too (a `var` declarator
+    // stores into the binding the loop carries): no carried slot for it.
+    fn lets<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(u32, &'a Expr)) {
+        fn one<'a>(s: &'a Stmt, f: &mut dyn FnMut(u32, &'a Expr)) {
+            if let Stmt::Let { id, init, .. } = s {
+                f(*id, perry_hir::walker::let_stored_value(init));
+            }
+            perry_hir::walker::stmt_for_each_child(s, &mut |c| one(c, f));
+        }
+        stmts.iter().for_each(|s| one(s, f));
+    }
+    lets(body, &mut |id, _| {
+        stepped.insert(id);
+    });
     let plain = |id: u32| !stepped.contains(&id) && plain_carried_slot(ctx, counter_id, id);
     let mut set: Vec<u32> = writes.keys().copied().filter(|id| plain(*id)).collect();
     loop {
@@ -419,6 +464,7 @@ fn step_count(stmts: &[Stmt], id: u32) -> Option<u32> {
             }
             Stmt::Labeled { body, .. } => n += step_count(std::slice::from_ref(&**body), id)?,
             Stmt::Let { init, .. } => {
+                bad |= perry_hir::walker::stmt_writes_local_itself(stmt, id);
                 if let Some(e) = init {
                     in_expr(e, id, &mut n, &mut bad);
                 }

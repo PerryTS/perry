@@ -50,7 +50,7 @@ macro_rules! export_webview {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_webview_set_allowed_domains(handle: i64, arr_handle: i64) {
-            $($module)::+::set_allowed_domains(handle, arr_handle)
+            $crate::webview::set_allowed_domains(handle, arr_handle)
         }
 
         #[unsafe(no_mangle)]
@@ -60,17 +60,17 @@ macro_rules! export_webview {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_webview_set_on_should_navigate(handle: i64, closure: f64) {
-            $($module)::+::set_on_should_navigate(handle, closure)
+            $crate::webview::set_on_should_navigate(handle, closure)
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_webview_set_on_loaded(handle: i64, closure: f64) {
-            $($module)::+::set_on_loaded(handle, closure)
+            $crate::webview::set_on_loaded(handle, closure)
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_webview_set_on_error(handle: i64, closure: f64) {
-            $($module)::+::set_on_error(handle, closure)
+            $crate::webview::set_on_error(handle, closure)
         }
     };
 }

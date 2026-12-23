@@ -804,15 +804,15 @@ pub(super) fn pure_math_args(e: &Expr) -> Option<Vec<&Expr>> {
     }
 }
 
-/// Anything that makes a body unsuitable for a split: a closure (a second
-/// lowering would emit it twice), `try` (handlers), labels, generators.
+/// Anything that makes a body unsuitable for a split: a closure that captures
+/// anything around it (a second lowering would emit it twice; the inliner keeps
+/// the same rule in `inline/numeric_loop.rs`), `try` (handlers), labels, generators.
 pub(super) fn body_refused(ss: &[Stmt]) -> bool {
     fn e_bad(e: &Expr) -> bool {
-        if matches!(
-            e,
-            Expr::Closure { .. } | Expr::Yield { .. } | Expr::Await(_, _)
-        ) {
-            return true;
+        match e {
+            Expr::Yield { .. } | Expr::Await(_, _) => return true,
+            Expr::Closure { .. } => return !e.is_standalone_function_literal(),
+            _ => {}
         }
         let mut bad = false;
         perry_hir::walker::walk_expr_children(e, &mut |c| bad |= e_bad(c));
@@ -1047,6 +1047,23 @@ pub(super) fn accesses(ss: &[Stmt]) -> Vec<(Recv, String, bool, usize, Option<&E
                 e_walk(a, out);
             }
             return;
+        }
+        // Nor is the guard of `o.m?.(...)`, which tests the method read.
+        if let Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } = e
+        {
+            if crate::lower_call::lookup_first::optional_member_call(
+                condition, then_expr, else_expr,
+            )
+            .is_some()
+            {
+                e_walk(else_expr, out);
+                return;
+            }
         }
         perry_hir::walker::walk_expr_children(e, &mut |c| e_walk(c, out));
     }

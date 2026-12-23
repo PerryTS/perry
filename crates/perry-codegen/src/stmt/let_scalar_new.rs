@@ -92,7 +92,9 @@ pub(super) fn try_lower_scalar_replaced_new(
                 ctx.scalar_replaced.insert(id, field_slots);
 
                 // Register type + dummy slot so LocalGet doesn't fail
-                ctx.local_types.insert(id, refined_ty.clone());
+                let actual = perry_hir::types::Type::Object(Default::default());
+                ctx.local_types
+                    .insert(id, replaced_type(refined_ty.clone(), actual));
                 if !ctx.locals.contains_key(&id) {
                     let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                     ctx.locals.insert(id, dummy_slot);
@@ -275,7 +277,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                     // whose slot map never saw the ctor's locals.
                     crate::expr::root_inlined_ctor_pointer_locals(ctx, &ctor.params, &ctor.body);
                     crate::stmt::lower_stmts(ctx, &ctor.body)?;
-                    ctx.locals = saved_locals;
+                    crate::expr::restore_locals(ctx, saved_locals);
                     ctx.local_types = saved_local_types;
                     ctx.proven_local_types = saved_proven_local_types;
                 } else if class_has_extends {
@@ -321,7 +323,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                         crate::stmt::lower_stmts(ctx, &parent_ctor.body)?;
                         ctx.class_stack.pop();
                         ctx.class_stack.push(class_name.clone());
-                        ctx.locals = saved_locals;
+                        crate::expr::restore_locals(ctx, saved_locals);
                         ctx.local_types = saved_local_types;
                         ctx.proven_local_types = saved_proven_local_types;
                     }
@@ -408,6 +410,30 @@ pub(super) fn scalar_slot(ctx: &mut FnCtx<'_>, existing: Option<&String>) -> Str
 
 /// `s.split("sep")` on a string local with a non-empty literal separator: the
 /// call shape `lower_let` scalar-replaces when its result does not escape.
+/// The type recorded for a binding whose array or object lives in slots of its
+/// own: `declared`, unless that names a typed array. The value is known here
+/// and is none, and the binding's own slot never receives it, so a read or store
+/// selected by the declaration (`const u: Int32Array = ["12"] as any`) would
+/// test an unwritten slot; `actual` selects the element slots.
+pub(super) fn replaced_type(
+    declared: perry_hir::types::Type,
+    actual: perry_hir::types::Type,
+) -> perry_hir::types::Type {
+    use perry_hir::types::Type;
+    fn names_typed_array(ty: &Type) -> bool {
+        match ty {
+            Type::Union(types) => types.iter().any(names_typed_array),
+            Type::Named(name) if name == "Buffer" => true,
+            _ => crate::expr::typed_element::type_kind(ty).is_some(),
+        }
+    }
+    if names_typed_array(&declared) {
+        actual
+    } else {
+        declared
+    }
+}
+
 pub(super) fn is_scalar_split(
     ctx: &FnCtx<'_>,
     callee: &perry_hir::Expr,

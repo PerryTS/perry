@@ -27,15 +27,8 @@ pub(crate) use perry_ffi::copy_string_from_raw as str_from_header;
 const STM_SETIMAGE: u32 = 0x0172;
 
 /// Per-widget tint color (limited use on Win32 — stored for potential custom draw)
-struct ImageTint {
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-}
-
 thread_local! {
-    static IMAGE_TINTS: RefCell<HashMap<i64, ImageTint>> = RefCell::new(HashMap::new());
+    static IMAGE_TINTS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
     /// Store resolved file paths keyed by widget handle
     static IMAGE_PATHS: RefCell<HashMap<i64, String>> = RefCell::new(HashMap::new());
     /// Map from HWND (as isize) -> resolved file path for WM_PAINT lookup
@@ -47,17 +40,37 @@ thread_local! {
 /// reader (image_wnd_proc on the UI thread) reads on each WM_PAINT.
 /// Keyed by HWND (as isize) for the same reason `HWND_TO_PATH` is —
 /// WM_PAINT only sees the HWND, not the widget handle.
-static HWND_URL_BYTES: Mutex<Option<HashMap<isize, Vec<u8>>>> = Mutex::new(None);
+static HWND_URL_BYTES: Mutex<Option<HashMap<isize, Fetched>>> = Mutex::new(None);
+
+#[derive(Default)]
+struct Fetched {
+    /// Counts what the window was told to show. Only the fetch of the last one may store its bytes.
+    request: u64,
+    bytes: Option<Vec<u8>>,
+}
 
 fn url_bytes_get(hwnd_key: isize) -> Option<Vec<u8>> {
     let guard = HWND_URL_BYTES.lock().ok()?;
-    guard.as_ref()?.get(&hwnd_key).cloned()
+    guard.as_ref()?.get(&hwnd_key)?.bytes.clone()
 }
 
-fn url_bytes_set(hwnd_key: isize, bytes: Vec<u8>) {
-    if let Ok(mut guard) = HWND_URL_BYTES.lock() {
-        let map = guard.get_or_insert_with(HashMap::new);
-        map.insert(hwnd_key, bytes);
+/// Forget the bytes of the window, and those of the fetches that did not end yet.
+fn new_request(hwnd_key: isize) -> u64 {
+    let mut guard = HWND_URL_BYTES.lock().unwrap();
+    let fetched = guard
+        .get_or_insert_with(HashMap::new)
+        .entry(hwnd_key)
+        .or_default();
+    fetched.request += 1;
+    fetched.bytes = None;
+    fetched.request
+}
+
+fn url_bytes_set(hwnd_key: isize, request: u64, bytes: Vec<u8>) {
+    let mut guard = HWND_URL_BYTES.lock().unwrap();
+    let fetched = guard.as_mut().and_then(|map| map.get_mut(&hwnd_key));
+    if let Some(fetched) = fetched.filter(|fetched| fetched.request == request) {
+        fetched.bytes = Some(bytes);
     }
 }
 
@@ -215,29 +228,14 @@ fn ensure_image_class_registered() {
     });
 }
 
-/// Resolve a relative asset path against the executable's directory first,
-/// falling back to the path as-is (relative to cwd). Matches macOS/GTK behavior.
-pub(super) fn resolve_asset_path(path: &str) -> String {
-    if std::path::Path::new(path).is_absolute() {
-        return path.to_string();
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let candidate = exe_dir.join(path);
-            if candidate.exists() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
-    }
-    path.to_string()
-}
-
 /// Create an Image from a file path. Returns widget handle.
 pub fn create_file(path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(path_ptr) };
     let control_id = alloc_control_id();
 
-    let resolved = resolve_asset_path(&path);
+    let resolved = perry_ui::assets::resolve(&path)
+        .to_string_lossy()
+        .into_owned();
     ensure_image_class_registered();
 
     let class_name = to_wide("PerryImage");
@@ -379,11 +377,7 @@ unsafe extern "system" fn symbol_wnd_proc(
             if let Some(glyph) = glyph {
                 let handle = super::find_handle_by_hwnd(hwnd);
                 let color = IMAGE_TINTS
-                    .with(|t| {
-                        t.borrow()
-                            .get(&handle)
-                            .map(|t| t.r as u32 | (t.g as u32) << 8 | (t.b as u32) << 16)
-                    })
+                    .with(|t| t.borrow().get(&handle).copied())
                     .map(COLORREF)
                     .unwrap_or_else(crate::theme::text_color);
                 let size = ((rect.right - rect.left).min(rect.bottom - rect.top) as f64 * 0.85)
@@ -503,24 +497,25 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
     }
 }
 
-/// Replace the URL of an existing Image widget — re-fetches and
-/// repaints. No-op when the widget isn't a PerryImage HWND.
-pub fn set_url(handle: i64, url_ptr: *const u8) {
-    let url = unsafe { str_from_header(url_ptr) }.to_string();
-    if let Some(hwnd) = super::get_hwnd(handle) {
-        // Clear the old bytes so the WM_PAINT path falls back to the
-        // file-path arm (or to nothing) until the new fetch resolves.
-        if let Ok(mut guard) = HWND_URL_BYTES.lock() {
-            if let Some(map) = guard.as_mut() {
-                map.remove(&(hwnd.0 as isize));
-            }
+/// Show another page of a gallery: an HTTP address, which arrives later, or a local file.
+pub(super) fn set_source(handle: i64, source: &str) {
+    let Some(hwnd) = super::get_hwnd(handle) else {
+        return;
+    };
+    let key = hwnd.0 as isize;
+    HWND_TO_PATH.with_borrow_mut(|paths| paths.remove(&key));
+    if source.starts_with("http://") || source.starts_with("https://") {
+        fetch_url_async(hwnd, source.to_string());
+    } else {
+        new_request(key);
+        if !source.is_empty() {
+            let path = perry_ui::assets::resolve(source);
+            let path = path.to_string_lossy().into_owned();
+            HWND_TO_PATH.with_borrow_mut(|paths| paths.insert(key, path));
         }
-        unsafe {
-            let _ = InvalidateRect(Some(hwnd), None, true);
-        }
-        if !url.is_empty() {
-            fetch_url_async(hwnd, url);
-        }
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, true);
     }
 }
 
@@ -545,13 +540,14 @@ fn fetch_url_async(hwnd: HWND, url: String) {
     unsafe impl Send for SendableHwnd {}
     let target = SendableHwnd(hwnd);
 
+    let request = new_request(hwnd.0 as isize);
     std::thread::spawn(move || {
         let target = target;
         let bytes = match fetch_url_blocking(&url) {
             Some(b) if !b.is_empty() => b,
             _ => return,
         };
-        url_bytes_set(target.0 .0 as isize, bytes);
+        url_bytes_set(target.0 .0 as isize, request, bytes);
         unsafe {
             let _ = PostMessageW(Some(target.0), WM_USER_IMAGE_LOADED, WPARAM(0), LPARAM(0));
         }
@@ -764,17 +760,11 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
 
 /// Set the tint color for an Image widget.
 /// On Win32, tinting is limited — we store the color for potential custom-draw use.
-pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
     IMAGE_TINTS.with(|tints| {
-        tints.borrow_mut().insert(
-            handle,
-            ImageTint {
-                r: (r * 255.0) as u8,
-                g: (g * 255.0) as u8,
-                b: (b * 255.0) as u8,
-                a: (a * 255.0) as u8,
-            },
-        );
+        tints
+            .borrow_mut()
+            .insert(handle, perry_ui::color::colorref([r, g, b, 1.0]));
     });
 
     // Force repaint (custom-draw could use the tint if implemented)

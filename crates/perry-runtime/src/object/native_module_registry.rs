@@ -212,6 +212,10 @@ pub extern "C" fn js_nm_install_console() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_crypto() {
     super::native_module::constant_getters::crypto();
+    nm_register_ctor(
+        NmBucket::Crypto,
+        super::native_module_dispatch::nm_ctor_crypto,
+    );
     js_nm_install_stream();
     nm_register_attach(
         NmBucket::Crypto,
@@ -237,6 +241,7 @@ pub extern "C" fn js_nm_install_dgram() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_dns() {
     super::native_module::constant_getters::dns();
+    nm_register_attach(NmBucket::Dns, crate::dns::resolver::attach);
     NM_DISPATCH_REGISTRY[NmBucket::Dns as usize].store(
         nm_dispatch_dns as NmDispatchFn as *mut (),
         Ordering::Relaxed,
@@ -567,6 +572,14 @@ pub extern "C" fn js_nm_install_url() {
         Ordering::Relaxed,
     );
 }
+/// Whether the program has read an export of `node:util` as a value, so the
+/// function objects of its exports can be called.
+pub(crate) fn nm_util_installed() -> bool {
+    !NM_DISPATCH_REGISTRY[NmBucket::Util as usize]
+        .load(Ordering::Relaxed)
+        .is_null()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_util() {
     super::native_module::constant_getters::util();

@@ -17,11 +17,12 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<HttpServer
 unsafe extern "C" {
     fn js_node_http_server_state_create(owner: f64) -> f64;
     fn js_node_http_server_state_get(owner: f64) -> f64;
-    fn js_node_http_server_birth() -> f64;
+    fn js_node_http_server_birth(secure: bool) -> f64;
     fn js_http_server_message_class(server: f64, response: bool) -> f64;
     fn js_http_is_default_message_class(class: f64, response: bool) -> bool;
-    fn js_node_http_is_server_instance(receiver: f64) -> f64;
+    fn js_node_http_is_server_instance(receiver: f64, secure: bool) -> f64;
     fn js_is_truthy(v: f64) -> i32;
+    fn js_https_server_install_async_dispose(proto: f64);
     fn js_server_install_async_dispose(proto: f64, http: bool);
     fn js_throw_type_error_immutable_write(kind: u32, key: *const u8, len: usize) -> !;
 
@@ -83,26 +84,28 @@ pub(crate) fn message_class(
     (!unsafe { js_http_is_default_message_class(class, response) }).then_some(class)
 }
 
-pub(in crate::server) fn new_server(first: f64, second: f64) -> f64 {
+pub(in crate::server) fn new_server(first: f64, second: f64, secure: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let first = scope.root_nanbox(first);
     let second = scope.root_nanbox(second);
-    let owner = scope.root_nanbox(unsafe { js_node_http_server_birth() });
-    init(owner.get(), first.get(), second.get());
+    let owner = scope.root_nanbox(unsafe { js_node_http_server_birth(secure) });
+    init(owner.get(), first.get(), second.get(), secure);
     owner.get()
 }
 
-pub(in crate::server) fn call_server(receiver: f64, first: f64, second: f64) -> f64 {
+pub(in crate::server) fn call_server(receiver: f64, first: f64, second: f64, secure: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(receiver);
     let first = scope.root_nanbox(first);
     let second = scope.root_nanbox(second);
-    if !JsValue::from_bits(unsafe { js_node_http_is_server_instance(owner.get()) }.to_bits())
-        .to_bool()
+    if !JsValue::from_bits(
+        unsafe { js_node_http_is_server_instance(owner.get(), secure) }.to_bits(),
+    )
+    .to_bool()
     {
-        return new_server(first.get(), second.get());
+        return new_server(first.get(), second.get(), secure);
     }
-    init(owner.get(), first.get(), second.get());
+    init(owner.get(), first.get(), second.get(), secure);
     undefined()
 }
 
@@ -110,7 +113,7 @@ fn closure(info: &'static perry_ffi::JsFunctionInfo) -> f64 {
     value(perry_ffi::alloc_closure(info, 0) as i64)
 }
 
-fn init(owner: f64, first: f64, second: f64) {
+fn init(owner: f64, first: f64, second: f64, secure: bool) {
     super::ensure_gc_scanner_registered();
     constructor::with_options(
         owner,
@@ -118,6 +121,12 @@ fn init(owner: f64, first: f64, second: f64) {
         second,
         |owner, mut state, listener, options| {
             let scope = TransientRootScope::enter();
+            if secure {
+                let tls = crate::server::https_server::configure(options.value(), |name, value| {
+                    owner.set(name, value)
+                });
+                state.tls = Some(Box::new(tls));
+            }
             let child =
                 scope.root_nanbox(unsafe { js_node_http_server_state_create(owner.value()) });
             if let Some(existing) =
@@ -158,13 +167,35 @@ fn init(owner: f64, first: f64, second: f64) {
                 owner.on("request", listener.get());
             }
             owner.set("httpAllowHalfOpen", f64::from_bits(JsValue::FALSE.bits()));
+            if secure {
+                use crate::server::https_server as https;
+                owner.on(
+                    "connection",
+                    closure(perry_ffi::js_function_info!(https::handshake, 1)),
+                );
+                owner.on(
+                    "tlsClientError",
+                    closure(perry_ffi::js_function_info!(https::client_error, 2)),
+                );
+            }
             owner.on(
-                "connection",
+                if secure {
+                    "secureConnection"
+                } else {
+                    "connection"
+                },
                 closure(perry_ffi::js_function_info!(connection, 1)),
             );
             owner.on(
                 "listening",
-                closure(perry_ffi::js_function_info!(listening, 0)),
+                if secure {
+                    closure(perry_ffi::js_function_info!(
+                        crate::server::https_server::listening,
+                        0
+                    ))
+                } else {
+                    closure(perry_ffi::js_function_info!(listening, 0))
+                },
             );
             owner.set("timeout", 0.0);
             owner.set("maxHeadersCount", f64::from_bits(JsValue::NULL.bits()));
@@ -182,12 +213,22 @@ unsafe extern "C" fn connection(_: *const RawClosureHeader, this: JsThis, socket
     undefined()
 }
 
-unsafe extern "C" fn listening(_: *const RawClosureHeader, this: JsThis) -> f64 {
-    perry_ext_ws::attached_server_listening(object_handle(this.as_f64()));
+pub(in crate::server) unsafe extern "C" fn listening(
+    _: *const RawClosureHeader,
+    this: JsThis,
+) -> f64 {
+    let scope = TransientRootScope::enter();
+    let this = scope.root_nanbox(this.as_f64());
+    super::limits::start_checking(this.get());
+    perry_ext_ws::attached_server_listening(object_handle(this.get()));
     undefined()
 }
 
-unsafe extern "C" fn close(_: *const RawClosureHeader, this: JsThis, cb: f64) -> f64 {
+pub(in crate::server) unsafe extern "C" fn close(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    cb: f64,
+) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(this.as_f64());
     let cb = scope.root_nanbox(cb);
@@ -223,19 +264,50 @@ unsafe extern "C" fn set_timeout(
     owner.get()
 }
 
-pub(in crate::server) unsafe fn install_prototype(proto: f64) {
+/// Install a prototype method as Node's `Class.prototype.name = function` does:
+/// enumerable.
+/// # Safety
+/// `proto` is a live prototype object and `info` describes its method's body.
+pub(crate) unsafe fn enumerable_method(
+    proto: f64,
+    name: &str,
+    info: &'static perry_ffi::JsFunctionInfo,
+    length: u32,
+) {
+    let scope = TransientRootScope::enter();
+    let proto = scope.root_nanbox(proto);
+    unsafe {
+        payload::prototype_method(object_handle(proto.get()) as *mut _, name, info, length);
+        let method =
+            perry_ffi::object_field_by_name(JsValue::from_bits(proto.get().to_bits()), name);
+        payload::PayloadPrototype::from_raw(object_handle(proto.get()) as *mut _).data(
+            name,
+            f64::from_bits(method.bits()),
+            true,
+            true,
+            true,
+        );
+    }
+}
+
+pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
     let scope = TransientRootScope::enter();
     let proto = scope.root_nanbox(proto);
     // Each member is declared on `node:http.Server.prototype`
     // (prototype_objects.rs): an undeclared one reads absent to wpfacts.
-    let method = |name, info, length| unsafe {
-        payload::prototype_method(object_handle(proto.get()) as *mut _, name, info, length)
+    let method = |name, info, length| unsafe { enumerable_method(proto.get(), name, info, length) };
+    let close_info = if secure {
+        perry_ffi::fn_info!(#[realm("node:https.Server.prototype.close", effects = {
+            calls(native("node:net.Server.prototype.close"), this = this, args = [arg(0)]);
+            returns(this)
+        })] reference export crate::server::https_server::close, 1; with_flags(perry_ffi::FN_BUILTIN))
+    } else {
+        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.close", effects = {
+            calls(native("node:net.Server.prototype.close"), this = this, args = [arg(0)]);
+            returns(this)
+        })] reference export crate::server::server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN))
     };
-    method(
-        "close",
-        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.close")] reference export crate::server::server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN)),
-        0,
-    );
+    method("close", close_info, 0);
     method(
         "closeAllConnections",
         perry_ffi::fn_info!(#[realm("node:http.Server.prototype.closeAllConnections")] reference export crate::server::server::object::close_all, 0; with_flags(perry_ffi::FN_BUILTIN)),
@@ -251,7 +323,27 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64) {
         perry_ffi::fn_info!(#[realm("node:http.Server.prototype.setTimeout")] reference export crate::server::server::object::set_timeout, 2; with_flags(perry_ffi::FN_BUILTIN)),
         2,
     );
-    unsafe { js_server_install_async_dispose(proto.get(), true) };
+    if secure {
+        unsafe { js_https_server_install_async_dispose(proto.get()) };
+    } else {
+        unsafe { js_server_install_async_dispose(proto.get(), true) };
+    }
+}
+
+/// `server.emit(...args)` from the pump: whether a listener took the event. A
+/// throwing listener did, and its throw is an uncaught exception.
+pub(crate) fn emit(server: f64, args: &[f64]) -> bool {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    let emitted = unsafe {
+        crate::server::bun_server::call_catching(|| perry_ffi::runtime_call(server, b"emit", args))
+    };
+    if let Some(error) = emitted.thrown {
+        perry_ext_net::native_transport::uncaught(error);
+        return true;
+    }
+    unsafe { js_is_truthy(emitted.value) != 0 }
 }
 
 #[test]
@@ -262,7 +354,7 @@ fn recycled_pending_pairs_preserve_fifo_and_parked_words_across_reinitialization
     unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
     let roots = TransientRootScope::enter();
     let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
-    let owner = roots.root_nanbox(new_server(undefined, undefined));
+    let owner = roots.root_nanbox(new_server(undefined, undefined, false));
     let handle = || object_handle(owner.get());
     let queue = |id: f64| {
         super::queue_server_pending(super::HttpPendingRequest {
@@ -286,7 +378,7 @@ fn recycled_pending_pairs_preserve_fifo_and_parked_words_across_reinitialization
     queue(1.0);
     queue(2.0);
     pop(1.0);
-    init(owner.get(), undefined, undefined);
+    init(owner.get(), undefined, undefined, false);
     queue(3.0);
     assert_eq!(
         with_base_server(handle(), |s| s.next_exchange_slot),

@@ -40,6 +40,7 @@ pub(super) fn to_property_key(m: &mut Model, k: NodeId) {
 fn made_call(m: &mut Model, call: CallId, mk: u8, this: ThisArg, list: NodeId) -> CallId {
     let c = m.calls[call as usize].clone();
     let cs = CallSite {
+        arg_list: crate::model::ArgList::Projected,
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,
@@ -50,7 +51,6 @@ fn made_call(m: &mut Model, call: CallId, mk: u8, this: ThisArg, list: NodeId) -
         site: c.site,
         region: c.region,
         fwd_of: None,
-        top_recv: false,
     };
     match m.solver_call_keyed_id(call, (mk, 0, 0), None, cs) {
         Ok(id) | Err(id) => id,

@@ -176,6 +176,11 @@ Two distinct constructors:
 {{#include ../../examples/ui/widgets/image_symbol.ts}}
 ```
 
+On macOS, iOS, tvOS, visionOS, Linux and Windows, a relative path is looked up in the resources of
+the app bundle (Apple platforms), then beside the executable, and then in the working directory.
+The same rule holds for the other files that a program names by path: the images of a canvas, of an
+`ImageGallery` and of the tray, and, on macOS and Linux, the app icon.
+
 Use `widgetSetWidth(img, N)` / `widgetSetHeight(img, N)` to size the image.
 
 ## ProgressView
@@ -232,7 +237,8 @@ widgetAddChild(more, Text("Bring gloves and a raincoat."));
 
 5-tab bottom bar with icon + label + badge per tab. `onSelect(index)`
 fires when the user taps; `bottomNavSetSelected` is the programmatic
-counterpart and does NOT fire `onSelect`.
+counterpart and does NOT fire `onSelect`. The first tab is selected until
+one of the two happens.
 
 ```typescript,no-test
 import {
@@ -250,10 +256,9 @@ bottomNavAddItem(bar, "bell", "Activity");
 bottomNavSetBadge(bar, 2, "5");
 ```
 
-Real on macOS (`NSStackView` + `NSButton` strip with SF Symbol icons),
-iOS (`UITabBar`), Android (custom `LinearLayout` strip with badge
-overlay), and GTK4 (`GtkBox` + Adwaita CSS). Stub on Windows, tvOS,
-visionOS, watchOS.
+iOS, tvOS and visionOS use `UITabBar`; macOS, GTK4, Android and Windows draw
+the bar from plain views. On Windows a tab has no icon, its badge goes after the
+label, and `bottomNavSetTintColor` has no effect. watchOS has no bar.
 
 ### ImageGallery
 
@@ -269,9 +274,13 @@ imageGalleryAddImage(gallery, "/photos/01.jpg", "Hero shot");
 imageGalleryAddImage(gallery, "https://cdn.example/photo2.jpg", "Wide angle");
 ```
 
-Real on macOS (`NSScrollView` paging), iOS and visionOS (`UIScrollView`
-with `scrollViewDidEndDecelerating`), Android (`HorizontalScrollView`), GTK4
-(`GtkScrolledWindow` + `GtkPicture`). Stub on Windows, tvOS, watchOS.
+The callback gets the index of the page after the user turns to another one, or
+after `imageGallerySetIndex` does. A jump does not report the pages it passes.
+
+Real on macOS (`NSScrollView`), iOS and visionOS (`UIScrollView` paging), Android
+(`HorizontalScrollView`), GTK4 (`GtkScrolledWindow` + `GtkPicture`). Android and
+GTK4 show local files only, and Android reports `imageGallerySetIndex` but not a
+swipe. Stub on Windows, tvOS, watchOS.
 
 ### Pull-to-refresh
 
@@ -303,7 +312,7 @@ no-ops.
 Fires once when the user scrolls past `thresholdPx` (or `thresholdItems`
 for `LazyVStack`) from the bottom; re-arms after the user scrolls back
 up past the threshold so a single fetch is queued at a time.
-On iOS, tvOS, visionOS, Android and the web a `LazyVStack` also re-arms when `lazyvstackUpdate`
+On macOS, iOS, tvOS, visionOS, Android and the web a `LazyVStack` also re-arms when `lazyvstackUpdate`
 adds rows, so a list shorter than the screen keeps loading pages.
 
 ```typescript,no-test
@@ -405,9 +414,11 @@ const picker = DatePicker(2026, 5, (iso) => console.log("date:", iso));
 
 ### Chart (issue #474)
 
-Line / bar / pie via CoreGraphics on macOS. `kind` is `0=line`, `1=bar`,
-`2=pie`. Apple Charts framework / SwiftUI Charts integration on iOS 16+
-is a follow-up.
+A line, bar or pie chart of one series, with an optional title. `kind` is
+`0=line`, `1=bar`, `2=pie`. The chart fits the size of its view. Give bars and
+slices positive values: on macOS, iOS, tvOS, visionOS, Windows and GTK4 any
+other has none, and the labels of the points are not drawn. Android draws the
+labels. watchOS has no charts.
 
 ```typescript,no-test
 import { Chart, chartAddDataPoint, chartSetTitle } from "perry/ui";
@@ -486,10 +497,9 @@ if (pdfViewLoadFile(pdf, "/tmp/report.pdf")) {
 
 ### RichTextEditor (issue #478)
 
-`NSTextView` with `NSAttributedString` storage on macOS. Plain-text and
-HTML round-trip cover persistence; `richTextToggleBold` /
-`ToggleItalic` / `ToggleUnderline` cover inline formatting via
-`NSResponder` actions.
+Plain text and HTML cover persistence; `richTextToggleBold` /
+`ToggleItalic` / `ToggleUnderline` format the selection. On Windows and Linux
+the HTML carries only the text and its lines, not the styles.
 
 ```typescript,no-test
 import {
@@ -512,7 +522,9 @@ trust.
 
 `widgetSetRichTooltip(widget, content, hoverDelayMs)` — like
 `widgetSetTooltip` but the tooltip content is itself a Perry widget.
-macOS uses `NSPanel` + `NSTrackingArea`; other platforms stub. For
+macOS, Windows and Linux show it under the widget after `hoverDelayMs`
+(500 when 0 or less). iOS and visionOS show it over a press of that duration,
+and Android over a long press. tvOS, watchOS and the web do nothing. For
 plain-text tooltips with VoiceOver / a11y support, prefer the simpler
 `widgetSetTooltip`.
 

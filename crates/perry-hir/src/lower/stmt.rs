@@ -30,6 +30,37 @@ pub(super) fn push_class_start(
     }
 }
 
+/// A module class declaration whose binding is assigned holds its value in a
+/// mutable module local seeded with the class; every other class stays a
+/// `ClassRef` for static recognition. Returns whether the local was emitted.
+pub(super) fn push_written_class_binding(
+    ctx: &mut LoweringContext,
+    module: &mut Module,
+    binding_name: &str,
+    class: &Class,
+    ident_span: swc_common::Span,
+    byte_offset: u32,
+) -> bool {
+    if !ctx.assigned_bindings.module.contains(binding_name) {
+        return false;
+    }
+    let class_local_id = match ctx.lookup_local(binding_name) {
+        Some(id) => id,
+        None => ctx.define_local(binding_name.to_string(), Type::Any),
+    };
+    ctx.record_local_source_span(class_local_id, ident_span);
+    module.init.push(Stmt::Let {
+        lexical: false,
+        byte_offset,
+        id: class_local_id,
+        name: binding_name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::ClassRef(class.name.clone())),
+    });
+    true
+}
+
 /// Initializes a top-level class's outer binding once its static elements
 /// have run, before its decorators (#15750).
 pub(super) fn push_class_binding(
@@ -107,19 +138,7 @@ pub(super) fn emit_class_expression_value_binding(
         }
         id
     } else if is_var {
-        // Bind the lookup result first so the `iter_named` borrow of
-        // `ctx.locals` ends before the mutable reuse below (#5267).
-        let existing_var = ctx
-            .locals
-            .iter_named(bind_name)
-            .find(|(_, (_, id, _))| ctx.var_hoisted_ids.contains(id))
-            .map(|(pos, (_, id, _))| (pos, *id));
-        if let Some((reuse_pos, id)) = existing_var {
-            *ctx.locals.type_mut_at(reuse_pos) = ty.clone();
-            id
-        } else {
-            ctx.define_local(bind_name.to_string(), ty.clone())
-        }
+        ctx.var_declarator_target(bind_name, ty.clone())
     } else {
         ctx.define_local(bind_name.to_string(), ty.clone())
     };
@@ -215,18 +234,30 @@ pub(crate) fn collect_for_of_pattern_leaves(
     pat: &ast::Pat,
     out: &mut Vec<(String, LocalId)>,
 ) {
+    collect_head_pattern_leaves(ctx, pat, false, out);
+}
+
+/// [`collect_for_of_pattern_leaves`] for a declaration pattern of kind
+/// `is_var`: a `var` pattern's leaves are the function's `var` bindings
+/// ([`LoweringContext::define_head_binding`]), not fresh ones.
+pub(crate) fn collect_head_pattern_leaves(
+    ctx: &mut LoweringContext,
+    pat: &ast::Pat,
+    is_var: bool,
+    out: &mut Vec<(String, LocalId)>,
+) {
     match pat {
         ast::Pat::Ident(ident) => {
             let name = ident.id.sym.to_string();
-            let id = ctx.define_local_spanned(name.clone(), Type::Any, ident.id.span);
+            let id = ctx.define_head_binding(is_var, &name, Type::Any, ident.id.span);
             out.push((name, id));
         }
         ast::Pat::Array(arr_pat) => {
             for ep in arr_pat.elems.iter().flatten() {
                 if let ast::Pat::Rest(rest) = ep {
-                    collect_for_of_pattern_leaves(ctx, &rest.arg, out);
+                    collect_head_pattern_leaves(ctx, &rest.arg, is_var, out);
                 } else {
-                    collect_for_of_pattern_leaves(ctx, ep, out);
+                    collect_head_pattern_leaves(ctx, ep, is_var, out);
                 }
             }
         }
@@ -235,23 +266,23 @@ pub(crate) fn collect_for_of_pattern_leaves(
                 match prop {
                     ast::ObjectPatProp::Assign(assign) => {
                         let name = assign.key.sym.to_string();
-                        let id = ctx.define_local_spanned(name.clone(), Type::Any, assign.key.span);
+                        let id = ctx.define_head_binding(is_var, &name, Type::Any, assign.key.span);
                         out.push((name, id));
                     }
                     ast::ObjectPatProp::KeyValue(kv) => {
-                        collect_for_of_pattern_leaves(ctx, &kv.value, out);
+                        collect_head_pattern_leaves(ctx, &kv.value, is_var, out);
                     }
                     ast::ObjectPatProp::Rest(rest) => {
-                        collect_for_of_pattern_leaves(ctx, &rest.arg, out);
+                        collect_head_pattern_leaves(ctx, &rest.arg, is_var, out);
                     }
                 }
             }
         }
         ast::Pat::Assign(assign_pat) => {
-            collect_for_of_pattern_leaves(ctx, &assign_pat.left, out);
+            collect_head_pattern_leaves(ctx, &assign_pat.left, is_var, out);
         }
         ast::Pat::Rest(rest) => {
-            collect_for_of_pattern_leaves(ctx, &rest.arg, out);
+            collect_head_pattern_leaves(ctx, &rest.arg, is_var, out);
         }
         _ => {}
     }
@@ -271,10 +302,42 @@ pub(crate) fn emit_for_of_pattern_binding(
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
+    emit_named_pattern_binding(ctx, pat, source, ".for", var_ids, var_idx, out)
+}
+
+/// The same for a `catch` parameter.
+pub(crate) fn emit_catch_pattern_binding(
+    ctx: &mut LoweringContext,
+    pat: &ast::Pat,
+    source: Expr,
+    var_ids: &[(String, LocalId)],
+    out: &mut Vec<Stmt>,
+) -> Result<()> {
+    emit_named_pattern_binding(ctx, pat, source, ".catch", var_ids, &mut 0, out)
+}
+
+/// `source_name` is V8's name for the variable that holds the source.
+fn emit_named_pattern_binding(
+    ctx: &mut LoweringContext,
+    pat: &ast::Pat,
+    source: Expr,
+    source_name: &str,
+    var_ids: &[(String, LocalId)],
+    var_idx: &mut usize,
+    out: &mut Vec<Stmt>,
+) -> Result<()> {
     if matches!(pat, ast::Pat::Array(_) | ast::Pat::Object(_)) && for_of_pattern_protocol_on() {
-        return emit_for_of_pattern_protocol(ctx, pat, source, var_ids, var_idx, out);
+        let source_name = PatternSource::Named(source_name.to_string());
+        return emit_for_of_pattern_protocol(ctx, pat, source, &source_name, var_ids, var_idx, out);
     }
     emit_for_of_pattern_binding_indexed(ctx, pat, source, var_ids, var_idx, out)
+}
+
+/// What a `for (let { a } = o; ..)` declarator's pattern takes apart.
+pub(crate) fn for_init_source(decl: &ast::VarDeclarator) -> PatternSource {
+    decl.init
+        .as_deref()
+        .map_or(PatternSource::Unnamed, PatternSource::of)
 }
 
 /// `PERRY_FOR_OF_PATTERN_PROTOCOL=0` (also `off` / `false`) is main's for-of
@@ -328,6 +391,7 @@ fn emit_for_of_pattern_protocol(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
+    source_name: &PatternSource,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
@@ -343,6 +407,9 @@ fn emit_for_of_pattern_protocol(
                 var_ids.len()
             )
         })?;
+    // The leaves of a `var` head are the function's bindings, which any other
+    // statement may write.
+    let mutable = ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -352,10 +419,18 @@ fn emit_for_of_pattern_protocol(
             let plan =
                 crate::destructuring::plan_for_unproven_source(ctx, source, out, arr_pat.span.lo.0);
             crate::destructuring::lower_array_pattern_binding_guarded(
-                ctx, arr_pat, plan, false, false, out,
+                ctx, arr_pat, plan, mutable, false, out,
             )
         }
-        _ => crate::destructuring::lower_pattern_binding_into(ctx, pat, source, false, false, out),
+        _ => crate::destructuring::lower_pattern_binding_into(
+            ctx,
+            pat,
+            source,
+            source_name,
+            mutable,
+            false,
+            out,
+        ),
     };
     // A leaf the binder did not reach (an error) must not leak its id into a
     // later declaration at the same span.
@@ -385,7 +460,7 @@ fn emit_for_of_pattern_binding_indexed(
                 id,
                 name,
                 ty: Type::Any,
-                mutable: false,
+                mutable: ctx.var_hoisted_ids.contains(&id),
                 init: Some(source),
             });
             Ok(())
@@ -483,7 +558,7 @@ fn emit_for_of_pattern_binding_indexed(
                             id,
                             name,
                             ty: Type::Any,
-                            mutable: false,
+                            mutable: ctx.var_hoisted_ids.contains(&id),
                             init: Some(init),
                         });
                     }
@@ -524,7 +599,10 @@ fn emit_for_of_pattern_binding_indexed(
             let default_val = lower_expr(ctx, &assign_pat.right)?;
             let with_default = Expr::Conditional {
                 byte_offset: assign_pat.span.lo.0,
-                condition: Box::new(Expr::IsUndefinedOrBareNan(Box::new(Expr::LocalGet(tmp_id)))),
+                condition: Box::new(crate::destructuring::is_strictly_undefined(
+                    Expr::LocalGet(tmp_id),
+                    assign_pat.span.lo.0,
+                )),
                 then_expr: Box::new(default_val),
                 else_expr: Box::new(Expr::LocalGet(tmp_id)),
             };
@@ -626,9 +704,11 @@ pub(crate) fn lower_stmt(
     let Some(kind) = crate::lower::jump_frame_kind(stmt) else {
         return lower_stmt_inner(ctx, module, stmt);
     };
+    let head = dead_zone::enter_loop_head(ctx, stmt);
     let depth = ctx.push_jump_frame(kind, Some(stmt));
     let start = module.init.len();
     let lowered = lower_stmt_inner(ctx, module, stmt);
+    dead_zone::leave(ctx, head, &mut module.init[start..]);
     if let Some(label) = ctx.pop_jump_frame(depth) {
         crate::lower::label_lowered_loop(&mut module.init[start..], label);
     }
@@ -1039,7 +1119,6 @@ fn lower_stmt_inner(
                                 // both lower to a receiver-less NativeMethodCall here, so
                                 // this arm covers both shapes.
                                 let http_class = match (mod_name.as_str(), method.as_str()) {
-                                    ("https", "createServer") => Some("HttpsServer"),
                                     ("http2", "createSecureServer") => Some("Http2SecureServer"),
                                     ("tls", "createServer" | "Server") => Some("Server"),
                                     ("async_hooks", "createHook") => Some("AsyncHook"),
@@ -1198,46 +1277,14 @@ fn lower_stmt_inner(
                     push_class_start(ctx, module, &class, class_decl.class.span.lo.0);
                     // R9BIRTH6: the init index its evaluation starts at.
                     class.decl_stmt = (!class.is_nested).then_some(module.init.len() as u32);
-                    // #5833: give the class NAME a real mutable lexical
-                    // binding slot, matching GlobalDeclarationInstantiation's
-                    // "a class declaration creates a MUTABLE binding" step
-                    // (unlike `const`) — test262 `language/global-code/
-                    // decl-lex.js`. Without a local slot, every bare read of
-                    // the name fell through to `ctx.lookup_class` and
-                    // re-derived `Expr::ClassRef` from the class registry,
-                    // and every assignment hit the `lookup_class`/`lookup_func`
-                    // "evaluate RHS, don't shadow the binding" special case in
-                    // `expr_assign.rs` (added for Drizzle's `sql || (sql =
-                    // {})` idiom, #420) — so `Foo = 5; console.log(Foo)`
-                    // silently dropped the store and printed the frozen
-                    // class-id value instead of `5`.
-                    //
-                    // Gated on `reassigned_top_level_identifiers`: `lookup_local`
-                    // is checked before both of those class-registry fallbacks,
-                    // so seeding a local unconditionally would ALSO redirect
-                    // every plain read of the name (not just reassignments) to
-                    // `Expr::LocalGet` — breaking call sites that pattern-match
-                    // `Expr::ClassRef` after lowering a bare class-name
-                    // identifier, e.g. `export default Widget;` (#665). Only
-                    // classes actually reassigned somewhere in the module get a
-                    // local; the overwhelmingly common never-reassigned case is
-                    // untouched.
-                    if ctx.reassigned_top_level_identifiers.contains(&binding_name) {
-                        let class_local_id = match ctx.lookup_local(&binding_name) {
-                            Some(id) => id,
-                            None => ctx.define_local(binding_name.clone(), Type::Any),
-                        };
-                        ctx.record_local_source_span(class_local_id, class_decl.ident.span);
-                        module.init.push(Stmt::Let {
-                            lexical: false,
-                            byte_offset: stmt.span().lo.0,
-                            id: class_local_id,
-                            name: binding_name,
-                            ty: Type::Any,
-                            mutable: true,
-                            init: Some(Expr::ClassRef(class.name.clone())),
-                        });
-                    }
+                    push_written_class_binding(
+                        ctx,
+                        module,
+                        &binding_name,
+                        &class,
+                        class_decl.ident.span,
+                        stmt.span().lo.0,
+                    );
                     // Issue #711: emit dynamic parent-class registration
                     // at the source-order position of the class declaration
                     // BEFORE the static-field-init stmts. Static field
@@ -1433,7 +1480,9 @@ fn lower_stmt_inner(
             });
         }
         ast::Stmt::While(while_stmt) => {
+            let outer = std::mem::replace(&mut ctx.in_module_loop, true);
             let condition = lower_expr(ctx, &while_stmt.test)?;
+            ctx.in_module_loop = outer;
             // A loop owns its block's statement list exactly as in a function
             // body (`lower_control_body_stmt`): a module-level loop lowers
             // like the same loop anywhere else.
@@ -1448,8 +1497,10 @@ fn lower_stmt_inner(
             module.init.push(Stmt::While { condition, body });
         }
         ast::Stmt::DoWhile(do_while_stmt) => {
+            let outer = std::mem::replace(&mut ctx.in_module_loop, true);
             let body = crate::lower_decl::lower_control_body_stmt(ctx, &do_while_stmt.body)?;
             let condition = lower_expr(ctx, &do_while_stmt.test)?;
+            ctx.in_module_loop = outer;
             module.init.push(Stmt::DoWhile { body, condition });
         }
         ast::Stmt::Labeled(labeled_stmt) => {
@@ -1550,7 +1601,12 @@ fn lower_stmt_inner(
                                             anyhow!("Destructuring requires an initializer")
                                         })?;
                                     let stmts = crate::destructuring::lower_pattern_binding(
-                                        ctx, &decl.name, init_expr, true, true,
+                                        ctx,
+                                        &decl.name,
+                                        init_expr,
+                                        &for_init_source(decl),
+                                        true,
+                                        true,
                                     )?;
                                     for stmt in &stmts {
                                         if let Stmt::Let { id, .. } = stmt {
@@ -1563,12 +1619,12 @@ fn lower_stmt_inner(
                                 let name = get_binding_name(&decl.name)?;
                                 let init_expr =
                                     decl.init.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
-                                let id = ctx.define_local_spanned(
-                                    name.clone(),
-                                    Type::Any,
-                                    decl.name.span(),
-                                );
-                                ctx.var_hoisted_ids.insert(id);
+                                let id = if init_expr.is_some() {
+                                    ctx.var_declarator_target(&name, Type::Any)
+                                } else {
+                                    ctx.var_binding(&name, Type::Any)
+                                };
+                                ctx.record_local_source_span(id, decl.name.span());
                                 module.init.push(Stmt::Let {
                                     lexical: false,
                                     byte_offset: stmt.span().lo.0,
@@ -1620,7 +1676,12 @@ fn lower_stmt_inner(
                                             anyhow!("Destructuring requires an initializer")
                                         })?;
                                     let stmts = crate::destructuring::lower_pattern_binding(
-                                        ctx, &decl.name, init_expr, true, false,
+                                        ctx,
+                                        &decl.name,
+                                        init_expr,
+                                        &for_init_source(decl),
+                                        true,
+                                        false,
                                     )?;
                                     for stmt in &stmts {
                                         crate::lower_decl::collect_let_decls_in_stmt(
@@ -1674,8 +1735,19 @@ fn lower_stmt_inner(
                                             anyhow!("Destructuring requires an initializer")
                                         })?;
                                     let stmts = crate::destructuring::lower_pattern_binding(
-                                        ctx, &decl.name, init_expr, true, false,
+                                        ctx,
+                                        &decl.name,
+                                        init_expr,
+                                        &for_init_source(decl),
+                                        true,
+                                        false,
                                     )?;
+                                    for stmt in &stmts {
+                                        crate::lower_decl::collect_let_decls_in_stmt(
+                                            stmt,
+                                            &mut ctx.classic_for_lexical_bindings,
+                                        );
+                                    }
                                     module.init.extend(stmts);
                                     None
                                 } else {
@@ -1765,13 +1837,11 @@ fn lower_stmt_inner(
                     if !matches!(pat, ast::Pat::Ident(_)) {
                         let mut leaves = Vec::new();
                         collect_for_of_pattern_leaves(ctx, pat, &mut leaves);
-                        let mut idx = 0usize;
-                        emit_for_of_pattern_binding(
+                        emit_catch_pattern_binding(
                             ctx,
                             pat,
                             Expr::LocalGet(param_id),
                             &leaves,
-                            &mut idx,
                             &mut binding_stmts,
                         )?;
                     }
@@ -1839,23 +1909,18 @@ fn lower_stmt_inner(
             // `lower_block_stmt` — re-bind their pre-registered
             // forward-captured lets here (all cases up front: one scope), and
             // (#9466) disambiguate the `class` declarations they hold for the
-            // same reason. Every case shares ONE lexical scope, so they take
-            // one shared scope key: a second case re-declaring the name is a
-            // redeclaration, not a shadow.
+            // same reason. Every case shares ONE lexical scope.
             let mut saved_class_renames = Vec::new();
             let mut saved_forward_classes = Vec::new();
             let mut tdz_boxes = Vec::new();
             crate::lower_decl::register_switch_case_tdz_lets(ctx, &switch_stmt.cases);
             for case in &switch_stmt.cases {
                 tdz_boxes.extend(rebind_nested_forward_scope_lets(ctx, &case.cons));
-                saved_class_renames.extend(enter_class_rename_scope(
-                    ctx,
-                    switch_stmt.span.lo.0,
-                    &case.cons,
-                ));
+                saved_class_renames.extend(enter_class_rename_scope(ctx, &case.cons));
                 saved_forward_classes.extend(enter_forward_class_scope(ctx, &case.cons));
             }
 
+            let zone = dead_zone::enter(ctx, dead_zone::case_items(&switch_stmt.cases));
             for case in &switch_stmt.cases {
                 let test = case.test.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
 
@@ -1867,6 +1932,7 @@ fn lower_stmt_inner(
                 cases.push(SwitchCase { test, body });
             }
 
+            dead_zone::leave_switch(ctx, zone, &mut cases);
             exit_forward_class_scope(ctx, saved_forward_classes);
             exit_class_rename_scope(ctx, saved_class_renames);
             exit_interface_scope(ctx, interfaces);
@@ -1882,7 +1948,7 @@ fn lower_stmt_inner(
                     id,
                     name: "__switch_discriminant".into(),
                     ty: Type::Any,
-                    mutable: false,
+                    mutable: ctx.var_hoisted_ids.contains(&id),
                     init: Some(discriminant),
                 });
                 module.init.push(Stmt::PreallocateTdzBoxes(tdz_boxes));

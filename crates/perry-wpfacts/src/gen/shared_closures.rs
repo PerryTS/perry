@@ -27,6 +27,35 @@ impl<'a> Gen<'a> {
             .copied()
     }
 
+    /// A copied closure can run while the canonical creator stays inert.
+    /// Register the capture destinations that span frames as shared cells
+    /// before a creator can claim them. Its own rules still wait for it.
+    pub(crate) fn register_shared_captures(&mut self, mi: u32) {
+        if self.shared_closures.bodies[mi as usize].is_empty() {
+            return;
+        }
+        self.walked(mi as usize).each_expr(&mut |e| {
+            let Expr::Closure {
+                func_id, captures, ..
+            } = e
+            else {
+                return;
+            };
+            let Some(Expr::Closure {
+                captures: canonical,
+                ..
+            }) = self.emitted_closure(mi, *func_id)
+            else {
+                return;
+            };
+            for (&src, &dst) in captures.iter().zip(canonical) {
+                if src != dst {
+                    self.local(mi, dst);
+                }
+            }
+        });
+    }
+
     /// Closure copies create values for one emitted body. Capture indices
     /// relate the creation frame's bindings to that body's lexical bindings.
     pub(crate) fn feed_closure_captures(&mut self, mi: u32, creation: &Expr, canonical: &Expr) {
@@ -44,6 +73,43 @@ impl<'a> Gen<'a> {
             let src = self.local(mi, src);
             let dst = self.local(mi, dst);
             self.m.edge(src, dst);
+        }
+    }
+
+    /// A closure keeps the environment it was created in (ECMA-262 10.2.3
+    /// OrdinaryFunctionCreate), so a capture it writes is the creation
+    /// frame's own binding (9.1.1.1.5 SetMutableBinding): what the one
+    /// emitted body `f` stores, that binding holds. A capture the body only
+    /// reads stays one-way: each specialization keeps its own values.
+    pub(crate) fn feed_capture_writes(
+        &mut self,
+        mi: u32,
+        creation: &Expr,
+        canonical: &Expr,
+        f: FnIdx,
+    ) {
+        let (
+            Expr::Closure { captures: from, .. },
+            Expr::Closure {
+                captures: into,
+                mutable_captures: written,
+                ..
+            },
+        ) = (creation, canonical)
+        else {
+            unreachable!()
+        };
+        for (&src, &dst) in from.iter().zip(into) {
+            if src == dst || !written.contains(&dst) || self.m.shared_capture_sabotage {
+                continue;
+            }
+            let src = self.local(mi, src);
+            let dst = self.local(mi, dst);
+            self.m.edge(dst, src);
+            // `f` never names `src`: mark it captured here, as `local` does
+            // for a variable read across frames.
+            self.m.captures.insert((src, f));
+            self.m.rest_front_watch(src, NO_FN);
         }
     }
 }

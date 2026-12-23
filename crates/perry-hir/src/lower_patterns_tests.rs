@@ -46,3 +46,33 @@ fn destructuring_param_names_do_not_depend_on_earlier_lowerings() {
         crate::stable_hash::hash_module(&second)
     );
 }
+
+/// `Param::is_pattern` holds exactly for the destructuring parameters, on
+/// functions and on arrows: `f([a, b], { c })` and `([x], { y }) => ...`.
+#[test]
+fn is_pattern_marks_exactly_the_destructuring_params() {
+    let m = lower();
+    let mut flags: Vec<bool> = m
+        .functions
+        .iter()
+        .flat_map(|f| f.params.iter().map(|p| p.is_pattern()))
+        .collect();
+    for stmt in &m.init {
+        crate::walker::stmt_any_expr(stmt, &mut |e| {
+            if let crate::ir::Expr::Closure { params, .. } = e {
+                flags.extend(params.iter().map(|p| p.is_pattern()));
+            }
+            false
+        });
+    }
+    assert_eq!(flags, vec![true, true, true, true]);
+    let plain =
+        perry_parser::parse_typescript("function h(a, b = 1, ...c) { return a; }\n", "plain.ts")
+            .expect("source parses");
+    let m = crate::lower::lower_module(&plain, "plain", "plain.ts").expect("source lowers");
+    assert!(m
+        .functions
+        .iter()
+        .flat_map(|f| f.params.iter())
+        .all(|p| !p.is_pattern()));
+}

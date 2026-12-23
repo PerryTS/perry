@@ -236,6 +236,17 @@ impl Model {
         Some(self.key_nodes.get(&n).copied())
     }
 
+    /// Rule R-NUM-KEY: the name a key node holding one Number literal
+    /// (`num_literal_index`) spells: ToPropertyKey of a Number is its
+    /// ToString (ECMA-262 7.1.19, 6.1.6.1.20), the canonical integer form.
+    pub(in crate::solve) fn num_literal_name(&mut self, n: NodeId) -> Option<Atom> {
+        if self.numkey_sabotage {
+            return None;
+        }
+        let i = self.num_literal_index(n)?;
+        Some(self.atom(&i.to_string()))
+    }
+
     /// DEF-KEY (`Cons::DefineKeyed`, `Cons::AccessorKeyed` on key node `n`,
     /// operand `x`): `Object.defineProperty(o, k, d)` with `k` the key of the
     /// for-in body being walked defines the one own property
@@ -257,6 +268,12 @@ impl Model {
     ) -> Vec<Option<Atom>> {
         if let Some(&a) = self.key_nodes.get(&n) {
             return match self.keyed_done.insert((n, x, kind)) {
+                true => vec![Some(a)],
+                false => vec![],
+            };
+        }
+        if let Some(a) = self.num_literal_name(n) {
+            return match self.define_keyed.insert((n, x, a, kind)) {
                 true => vec![Some(a)],
                 false => vec![],
             };
@@ -296,7 +313,12 @@ impl Model {
     /// one the for-in yields for the object deleted from: `Cons::DeleteEnum`
     /// on `o` decides per object.
     pub(super) fn delete_keyed(&mut self, n: NodeId, o: NodeId, reason: u32, enum_subject: bool) {
-        if let Some(&a) = self.key_nodes.get(&n) {
+        if let Some(a) = self
+            .key_nodes
+            .get(&n)
+            .copied()
+            .or_else(|| self.num_literal_name(n))
+        {
             if self.delete_keyed.insert((n, o, a)) {
                 self.cons(o, Cons::DeleteKey { key: a, reason });
             }
@@ -555,11 +577,64 @@ impl Model {
         }
     }
 
+    /// Rule R-TA-KIND-READ: the interval of an element of typed array
+    /// (Buffer) `t` when its kind is an integer kind the allocation proves
+    /// (`Model::ta_elem`; a Buffer is a Uint8Array): the kind's whole range
+    /// (23.2 element types), never one a store narrows, since other views,
+    /// DataView and Atomics write the same bytes. Float, BigInt and unknown
+    /// kinds have none.
+    pub(crate) fn typed_array_elem_range(&self, t: Tok) -> Option<crate::model::Iv> {
+        use perry_hir::{
+            TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8,
+            TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8,
+            TYPED_ARRAY_KIND_UINT8_CLAMPED,
+        };
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return None;
+        };
+        if matches!(
+            self.tmpls[tm as usize].kind,
+            TmplKind::BObj { what: "Buffer", .. }
+        ) {
+            return Some(crate::model::Iv::int(0, 255));
+        }
+        let (lo, hi) = match self.ta_elem.get(&tm).copied()? {
+            TYPED_ARRAY_KIND_INT8 => (-128, 127),
+            TYPED_ARRAY_KIND_UINT8 | TYPED_ARRAY_KIND_UINT8_CLAMPED => (0, 255),
+            TYPED_ARRAY_KIND_INT16 => (-32768, 32767),
+            TYPED_ARRAY_KIND_UINT16 => (0, 65535),
+            TYPED_ARRAY_KIND_INT32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+            TYPED_ARRAY_KIND_UINT32 => (0, i64::from(u32::MAX)),
+            _ => return None,
+        };
+        Some(crate::model::Iv::int(lo, hi))
+    }
+
     /// `t` is the host object of a `values = string` declaration
     /// (`Model::host_string_record`).
     pub(crate) fn string_record(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what: "stringrecord", .. }))
+    }
+
+    /// `t`'s elements are integers or BigInts whatever is stored: a Buffer
+    /// (a Uint8Array), or a program `new K(n)` of an integer or BigInt
+    /// kind (`Model::ta_elem`).
+    fn typed_array_int_kind(&self, t: Tok) -> bool {
+        match self.toks[t as usize] {
+            TokKind::Obj(tm, _) => match self.tmpls[tm as usize].kind {
+                TmplKind::BObj { what: "Buffer", .. } => true,
+                _ => self.ta_elem.get(&tm).is_some_and(|&k| {
+                    !matches!(
+                        k,
+                        perry_hir::TYPED_ARRAY_KIND_FLOAT32
+                            | perry_hir::TYPED_ARRAY_KIND_FLOAT64
+                            | perry_hir::TYPED_ARRAY_KIND_FLOAT16
+                    )
+                }),
+            },
+            _ => false,
+        }
     }
 
     fn typed_array_element_store(&mut self, t: Tok, src: NodeId, site: SiteId) {
@@ -569,6 +644,15 @@ impl Model {
         };
         let p = self.typed_array_elem_prim(t);
         self.add_prim(f, p);
+        // The sign of a zero the store writes (`crate::zero_sign`): an
+        // integer kind stores ToIntN / ToUintN(v) (23.2.5.1.2
+        // NumericToRawBytes; Uint8Clamped rounds), where `-0` and `0` are
+        // the same; a Float16/32/64 element keeps `-0`. The element's reads
+        // take the kind's Numbers, no edge from the store, so a kind that
+        // keeps the sign, or an unknown one, observes the stored value.
+        if !self.typed_array_int_kind(t) {
+            self.zs_observe(&[src]);
+        }
         if self.ta_store_done.insert((src, site)) {
             builtins::string_methods::to_prim(
                 self,
@@ -669,6 +753,10 @@ impl Model {
     }
 
     pub(crate) fn store_into(&mut self, t: Tok, key: Key, src: NodeId, site: SiteId) {
+        if self.is_native_value(t) {
+            let region = self.store_region.unwrap_or(self.thrown);
+            return self.native_value_set(t, key, src, region);
+        }
         // Rule PXASSIGN: [[Set]] of a Proxy is its own internal method
         // (10.5.9) with the Proxy the Receiver (`proxy_store`).
         if let TokKind::Proxy(p) = self.toks[t as usize] {
@@ -805,19 +893,26 @@ impl Model {
         // non-numeric name. Which index it is stays unknown: the length,
         // the hole and the chain's setters are the unknown key's.
         let digits_key = self.is_digits_key(key);
+        // A named constant can also be a canonical numeric index
+        // ("-0", "1.5", "Infinity", ...). Even an invalid index
+        // converts the RHS and never visits a prototype setter.
+        if let Key::Named(a) = key
+            && self.typed_array_elements(t)
+            && !self.own_define_site(site)
+            && self.store_recv.is_none_or(|r| r == t)
+            && super::typed_stores::canonical(&self.atoms[a as usize])
+        {
+            self.typed_array_element_store(t, src, site);
+            return;
+        }
         let digits = digits_key && self.typed_array_elements(t);
         if digits {
             self.typed_array_element_store(t, src, site);
         }
         let digits_other = digits_key && !digits;
-        // Rule C1 (`ta_length_getter`) under the runtime lock: a BufferHeader
-        // view (a Node Buffer, a plain Uint8Array) takes a [[Set]] of a
-        // non-index name as an own data property (`buffer_set_own_prop`, from
-        // `js_object_set_field_by_name` and the computed-key path, without
-        // the inherited accessor that ECMA-262 10.1.9.2 finds), and a typed
-        // array's template does not keep its kind: a [[Set]] that may name
-        // `length` may make an own `length`. A Number-or-BigInt key never
-        // names `length` (its ToString is digits, NaN or Infinity).
+        // A store that may name "length" keeps the own-length gate
+        // open. A replacement descriptor or a relink can let the store
+        // succeed. A Number-or-BigInt key never names "length".
         if !self.is_elem_key(key)
             && !digits_key
             && match key {
@@ -933,6 +1028,15 @@ impl Model {
                 && (!self.global_any_off || self.symbol_only_shape(shape))
                 && !self.key_names_known_str(key, "__proto__")
             {
+                // With `--allow-computed-proto-writes` the unknown String
+                // may be `"__proto__"` (`store_key_names_proto`): that one
+                // case is the named store, which runs the setter on the
+                // global object (B.2.2.1.2); every other String is the own
+                // property below.
+                if !num_only && !self.own_define_site(site) && self.store_key_names_proto(key) {
+                    let pk = Key::Named(self.atom("__proto__"));
+                    self.store_into(t, pk, src, site);
+                }
                 let (ga, replay) = if num_only {
                     (builtins::global_num_field(self), self.elem_key())
                 } else {
@@ -958,6 +1062,18 @@ impl Model {
                 let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let f = builtins::global_field(self, g, a);
                 self.edge(src, f);
+                // NS-OWN-ACC: a [[Set]] of the key finds the accessor the
+                // program defined under it on the global object
+                // (`Object.defineProperty(globalThis, "parseInt", { set })`)
+                // and calls its setter with the receiver as `this`
+                // (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
+                // now or once it is installed (`accessor_walk` files the
+                // visit). A definition is no [[Set]] (`own_define_site`).
+                if !self.own_define_site(site) && !self.ns_own_acc_sabotage {
+                    let origin = self.store_recv.unwrap_or(t);
+                    let region = self.store_region.unwrap_or(self.thrown);
+                    self.accessor_walk(origin, t, key, ChainAct::Store(src, region));
+                }
                 // A key the global-store escape rule keeps (owner 11-24;
                 // a run-time-read name is not one: its runtime call hangs
                 // on this field, `Gen::runtime_global_handlers`) hands the
@@ -1125,11 +1241,15 @@ impl Model {
             self.json_key_fired.push((true, src));
         }
         // An element store's key is a number: it never names `__proto__`.
-        // OPTIMISTIC (owner 2026-11-16): an unknown string key of a store is
-        // never "__proto__" (DECISIONS 217, as for computed reads). Only a
-        // key whose KNOWN strings include it runs the setter, and only with
-        // `--allow-computed-proto-writes` or at a site the program does not
-        // check: at a checked site no computed key does (`proto_checked`).
+        // OPTIMISTIC (owner 2026-11-16): without
+        // `--allow-computed-proto-writes` an unknown string key of a store
+        // is never "__proto__" (DECISIONS 217, as for computed reads): only
+        // a key whose KNOWN strings include it runs the setter, and only at
+        // a site the program does not check: at a checked site no computed
+        // key does (`proto_checked`). With the flag no site is checked and
+        // the program stores as Node does: every key that MAY be the String
+        // "__proto__" may run the setter (`store_key_names_proto`), so each
+        // value it stores may become the receiver's prototype.
         if (key.is_any()
             && (self.computed_proto_writes
                 || !self
@@ -1138,7 +1258,7 @@ impl Model {
                     .is_some_and(|s| s.proto_checked))
             && !num_only
             && !json_key
-            && self.key_names_known_str(key, "__proto__")
+            && self.store_key_names_proto(key)
             || matches!(key, Key::Named(a) if self.is_proto_key(Key::Named(a))))
             && !self.own_define_site(site)
         {
@@ -1544,9 +1664,15 @@ impl Model {
                             let key = &self.atoms[a as usize];
                             if key != crate::model::NUM_KEY
                                 && key != crate::model::ELEM
-                                && !crate::solve::numeric_key(key)
+                                && !(if self.typed_array_elements(t) {
+                                    super::typed_stores::canonical(key)
+                                } else {
+                                    crate::solve::numeric_key(key)
+                                })
                             {
-                                if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
+                                if self.seal_name(t, a) {
+                                    self.seal_named.insert(tm);
+                                } else if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
                                     tpl.named_writes = true;
                                 }
                             }
@@ -1594,6 +1720,10 @@ impl Model {
                     {
                         *self.adds_keys.entry(tm).or_default() += 1;
                         *self.adds_named.entry((tm, a)).or_default() += 1;
+                        *self.adds_by_key.entry(tm).or_default() += 1;
+                    }
+                    if !matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
+                        self.recheck_map_store(tm, Some(a));
                     }
                 }
             }
@@ -1626,7 +1756,10 @@ impl Model {
                     // Rule NUMAPP: this application names a non-numeric key
                     // only if its key is not a number-only key.
                     let bit = if num_only { bit } else { bit | 8 };
-                    *self.any_writer_objs.entry((tm, site)).or_default() |= bit;
+                    let flags = self.any_writer_objs.entry((tm, site)).or_default();
+                    let refuses =
+                        (*flags & 8 == 0 && !num_only) || (*flags == 0 && self.mapkeys_sabotage);
+                    *flags |= bit;
                     let birth = self.stores[site as usize].birth;
                     let w = self.any_writers.entry(tm).or_default();
                     if birth {
@@ -1644,7 +1777,13 @@ impl Model {
                         let class_obj = bit & 2 != 0 && !self.escaped.contains_key(&t);
                         if !effect && !class_obj {
                             *self.adds_keys.entry(tm).or_default() += 1;
+                            if num_only {
+                                *self.adds_by_key.entry(tm).or_default() += 1;
+                            }
                         }
+                    }
+                    if refuses {
+                        self.recheck_map_store(tm, None);
                     }
                 }
             }
@@ -1662,6 +1801,9 @@ impl Model {
         // value or the receiver.
         let private = matches!(key, Key::Named(a) if self.is_private_atom(a));
         if !private && !self.own_define_site(site) {
+            if self.typed_array_elements(t) {
+                self.typed_store_prototypes(t, walk_key, src);
+            }
             self.builtin_field_use(
                 t,
                 key,
@@ -1793,7 +1935,7 @@ impl Model {
                 .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0)
     }
 
-    pub(super) fn define_site(&self, site: SiteId) -> bool {
+    pub(crate) fn define_site(&self, site: SiteId) -> bool {
         self.stores
             .get(site as usize)
             .is_some_and(|s| s.desc.starts_with("defineProperty"))

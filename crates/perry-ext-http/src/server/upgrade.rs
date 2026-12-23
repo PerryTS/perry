@@ -38,17 +38,10 @@ pub(crate) fn fire_upgrade_listeners(
         let head = scope.root_nanbox(upgrade_head_arg(&head_data));
         let event = perry_ffi::alloc_string("upgrade");
         let event = f64::from_bits(perry_ffi::JsValue::from_string_ptr(event.as_raw()).bits());
-        let handled = unsafe {
-            perry_ffi::runtime_call(
-                server.get(),
-                b"emit",
-                &[event, req.get(), socket.get(), head.get()],
-            )
-        };
-        unsafe extern "C" {
-            fn js_is_truthy(v: f64) -> i32;
-        }
-        return unsafe { js_is_truthy(handled) != 0 };
+        return super::server::object::emit(
+            server.get(),
+            &[event, req.get(), socket.get(), head.get()],
+        );
     }
     let listeners = crate::server::server::with_base_server_mut(server_handle, |server| {
         crate::server::server::take_server_event_listeners(server, "upgrade")
@@ -150,15 +143,6 @@ mod tests {
 pub(crate) fn attached_address(handle: i64) -> Option<(String, u16)> {
     perry_ffi::get_handle::<HttpServer>(handle)
         .and_then(|s| s.listening.then(|| (s.bound_host.clone(), s.bound_port)))
-        .or_else(|| {
-            perry_ffi::get_handle::<crate::server::https_server::HttpsServer>(handle).and_then(
-                |s| {
-                    s.base
-                        .listening
-                        .then(|| (s.base.bound_host.clone(), s.base.bound_port))
-                },
-            )
-        })
 }
 
 /// Copy the upgrade request while keeping the ws → HTTP dependency one-way.

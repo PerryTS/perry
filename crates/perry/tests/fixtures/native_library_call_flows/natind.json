@@ -1,0 +1,29 @@
+{
+ "name": "natind",
+ "version": "1.0.0",
+ "main": "src/index.ts",
+ "types": "src/index.ts",
+ "perry": {
+  "nativeLibrary": {
+   "abiVersion": "0.5",
+   "programAccess": "handed",
+   "functions": [
+    {
+     "name": "js_natind_get",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    }
+   ],
+   "targets": {
+    "linux": {
+     "prebuilt": "./libnatind.a"
+    },
+    "macos": {
+     "prebuilt": "./libnatind.a"
+    }
+   }
+  }
+ }
+}

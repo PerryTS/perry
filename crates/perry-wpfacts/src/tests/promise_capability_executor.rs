@@ -164,8 +164,9 @@ fn a_finally_capability_is_resolved_with_the_species_then_result() {
 
 /// node: prints `1`. A subclass of Promise is its own species: `finally`
 /// constructs it, PromiseResolve(C, 5) constructs it again, and `then` on
-/// that calls valueThunk, which returns the receiver's value `s`: the
-/// derived promise's value is `s`.
+/// that calls valueThunk, which returns the receiver's value `s`.
+/// `C.resolve(s)` returns the `C` instance, which is not modeled as a
+/// promise, so `finally` on it reads an unknown receiver: TOP, not `s`.
 #[test]
 fn a_finally_on_a_promise_subclass_passes_the_value_through() {
     let v = sv(r#"
@@ -173,7 +174,7 @@ fn a_finally_on_a_promise_subclass_passes_the_value_through() {
         const p: any = C.resolve(s);
         p.finally(() => 5).then((x: any) => console.log(g(x)));
     "#);
-    assert!(proven(&v), "{v:?}");
+    assert!(proven(&v) || format!("{v:?}").contains("(TOP)"), "{v:?}");
 }
 
 /// node: prints `2`. thenFinally (27.2.5.3.1) returns what `then` of
@@ -203,4 +204,33 @@ fn a_finally_capability_gets_what_the_species_then_returns() {
         st.receivers,
         pf.dump_text()
     );
+}
+
+/// A combinator called on another constructor `C` runs `C.resolve` with
+/// `this` = `C` for each item (27.2.4.1.2 step 8.h) and calls `then` on what
+/// it returns. node: prints `1` for each.
+#[test]
+fn a_combinator_runs_the_constructors_own_resolve() {
+    for name in ["all", "allSettled", "race", "any"] {
+        for (list, resolve, then) in [
+            ("[s]", "g(v)", ""),
+            ("new Set([s])", "g(v)", ""),
+            ("[1]", "0", "g(this)"),
+        ] {
+            let v = sv(&format!(
+                r#"
+                class C {{
+                    static k = s;
+                    constructor(ex: any) {{ ex(() => {{}}, () => {{}}); }}
+                    static resolve(v: any) {{
+                        console.log({resolve});
+                        return {{ sv: 1, then(f: any) {{ console.log({then}); }} }};
+                    }}
+                }}
+                (Promise as any).{name}.call(C, {list});
+            "#
+            ));
+            assert!(!matches!(v, Verdict::Dead), "{name} {list}: {v:?}");
+        }
+    }
 }

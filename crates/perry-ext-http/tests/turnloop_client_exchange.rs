@@ -60,6 +60,8 @@ mod test_async_shims;
 #[unsafe(no_mangle)]
 unsafe extern "C" fn js_bun_http_request_from_json(
     _snapshot: *const perry_ffi::StringHeader,
+    _body: *const u8,
+    _body_len: usize,
 ) -> f64 {
     // TAG_UNDEFINED; see the NaN-boxing table in CLAUDE.md.
     f64::from_bits(0x7FFC_0000_0000_0001)
@@ -70,6 +72,11 @@ unsafe extern "C" fn js_bun_http_response_snapshot_json(
     _response_handle: f64,
 ) -> *mut perry_ffi::StringHeader {
     std::ptr::null_mut()
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
+    f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
 // All requests and Agents below use their actual public app records.
@@ -453,7 +460,15 @@ fn an_agent_with_keep_alive_reuses_one_connection() {
         .iter()
         .all(|h| h.starts_with("GET /pooled HTTP/1.1\r\n")));
     // Close the parked connection so the binary exits with no open handle.
-    client_turnloop::purge_agent(agent);
+    unsafe {
+        perry_ext_http::js_ext_http_agent_dispatch_method(
+            agent,
+            b"destroy".as_ptr(),
+            7,
+            std::ptr::null(),
+            0,
+        )
+    };
     settle();
 }
 

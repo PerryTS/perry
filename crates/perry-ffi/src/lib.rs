@@ -48,7 +48,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod runtime_state_key;
-pub use runtime_state_key::{runtime_call, runtime_get, runtime_set};
+pub use runtime_state_key::{runtime_call, runtime_get, runtime_get_for, runtime_set};
 
 mod async_runtime;
 pub use async_runtime::{
@@ -117,17 +117,17 @@ pub use jsvalue::{
     alloc_null_proto_object, alloc_object, alloc_set, build_object_shape, js_array_alloc,
     js_array_get, js_array_length, js_array_push, js_array_set, js_object_alloc_with_shape,
     js_object_get_field, js_object_live_slot_count, js_object_set_field, object_field_by_name,
-    object_record_field, object_record_set, set_add, set_delete, string_arg_ptr, JsValue,
-    SHORT_STRING_MAX_LEN,
+    object_record_field, object_record_set, optional_number, set_add, set_delete, string_arg_ptr,
+    JsValue, SHORT_STRING_MAX_LEN,
 };
 
 mod closure;
 mod transient_roots;
 pub use closure::{
-    alloc_closure, call_value, closure_capture_f64, set_closure_capture_f64, JsBody, JsBody0,
-    JsBody1, JsBody10, JsBody11, JsBody12, JsBody13, JsBody14, JsBody15, JsBody16, JsBody2,
-    JsBody3, JsBody4, JsBody5, JsBody6, JsBody7, JsBody8, JsBody9, JsClosure, JsFunctionInfo,
-    JsThis, RawClosureHeader, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT,
+    alloc_closure, call_value, catch_throw, closure_capture_f64, set_closure_capture_f64, JsBody,
+    JsBody0, JsBody1, JsBody10, JsBody11, JsBody12, JsBody13, JsBody14, JsBody15, JsBody16,
+    JsBody2, JsBody3, JsBody4, JsBody5, JsBody6, JsBody7, JsBody8, JsBody9, JsClosure,
+    JsFunctionInfo, JsThis, RawClosureHeader, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT,
 };
 pub use transient_roots::{TransientRootScope, TransientRootedAddr, TransientRootedNanbox};
 
@@ -419,7 +419,9 @@ pub use perry_abi::{
 };
 
 mod native_handle_record;
-pub use native_handle_record::{NativePayloadRecord, NativePropertyBag};
+pub use native_handle_record::{
+    DeferredCells, NativePayloadCell, NativePropertyBag, PayloadRemoval,
+};
 
 /// Runtime-owned static record declarations and allocation.
 pub mod runtime_layouts;
@@ -434,6 +436,7 @@ pub fn initialize_runtime_fixture() {
 // Providers share the owning function-info mechanism without linking runtime.
 #[doc(hidden)]
 pub use perry_abi as __fn_info_abi;
+pub use perry_abi::TLS_VERSIONS_NONE;
 /// Declare a provider body's immutable, externally named function-info record.
 /// The symbol derives from its fully qualified body path and ABI builders.
 #[macro_export]

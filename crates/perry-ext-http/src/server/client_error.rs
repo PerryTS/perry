@@ -34,6 +34,8 @@ pub(crate) struct ClientError {
     pub(crate) kind: ClientErrorKind,
     /// The HTTP layer consumed the peer's EOF before the socket moved to `net`.
     pub(crate) read_ended: bool,
+    /// A response head was already sent, so no default answer may follow it.
+    pub(crate) head_sent: bool,
 }
 
 /// node's answer when no `'clientError'` listener takes the socket.
@@ -186,13 +188,7 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             ignore_socket_errors(&socket);
             let name = perry_ffi::alloc_string("clientError");
             let name = f64::from_bits(JsValue::from_string_ptr(name.as_raw()).bits());
-            let handled = unsafe {
-                perry_ffi::runtime_call(owner.get(), b"emit", &[name, value.get(), socket.value()])
-            };
-            unsafe extern "C" {
-                fn js_is_truthy(v: f64) -> i32;
-            }
-            unsafe { js_is_truthy(handled) != 0 }
+            object::emit(owner.get(), &[name, value.get(), socket.value()])
         } else if listeners.is_empty() {
             false
         } else {
@@ -208,7 +204,9 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             }
             true
         };
-        if !delivered
+        if !delivered && error.head_sent {
+            net::destroy(socket.value());
+        } else if !delivered
             && socket
                 .write(default_response(&error.code), 0)
                 .is_some_and(|result| result.is_ok())

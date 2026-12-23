@@ -16,16 +16,11 @@ use std::time::{Duration, Instant};
 
 const HTTP_FIXTURE: &str =
     include_str!("../../../tests/parity/node-suite/http/test_issue_8907_http_link.ts");
-const ARCHIVES: [&str; 3] = [
-    "libperry_runtime.a",
-    "libperry_stdlib.a",
-    "libperry_ext_http.a",
-];
+const ARCHIVES: [&str; 2] = ["libperry_runtime.a", "libperry_stdlib.a"];
 
 fn prebuilt_archives() -> Vec<PathBuf> {
     // A caller may supply a coherent, freshly built release bundle. Otherwise
-    // build all three archives in one Cargo graph so stdlib and ext-http share
-    // the same Tokio instance. Building only the missing wrapper can split it.
+    // build both in one Cargo graph.
     if let Some(dir) = std::env::var_os("PERRY_RUNTIME_DIR") {
         let paths: Vec<_> = ARCHIVES
             .iter()
@@ -46,8 +41,6 @@ fn prebuilt_archives() -> Vec<PathBuf> {
             "perry-runtime-static",
             "-p",
             "perry-stdlib-static",
-            "-p",
-            "perry-ext-http",
         ])
         .output()
         .expect("build coherent prebuilt HTTP archives");

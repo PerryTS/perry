@@ -171,7 +171,6 @@ pub(crate) fn register_native_from_new_and_calls(
                         // dispatch fell through the class_filter
                         // gate and never invoked the cb closure.
                         let http_class = match (module_name.as_str(), method_name.as_str()) {
-                            ("https", "createServer") => Some("HttpsServer"),
                             ("http2", "createSecureServer") => Some("Http2SecureServer"),
                             ("async_hooks", "createHook") => Some("AsyncHook"),
                             ("dns" | "dns/promises", "Resolver") => Some("Resolver"),
@@ -250,7 +249,9 @@ pub(crate) fn register_native_from_new_and_calls(
                                     ("mysql2" | "mysql2/promise", "getConnection") => {
                                         Some("PoolConnection")
                                     }
-                                    ("better-sqlite3", "prepare") => Some("Statement"),
+                                    ("better-sqlite3", "prepare") if !crate::bs3_owner() => {
+                                        Some("Statement")
+                                    }
                                     _ => None,
                                 };
                                 if let Some(class_name) = returns_handle {
@@ -363,7 +364,7 @@ fn native_instance_for_new_ident(
     // lower.rs).
     let module_name = match (class_name, module_name.as_deref()) {
         ("StringDecoder", Some("string_decoder")) => None,
-        ("DiffieHellman" | "DiffieHellmanGroup", Some("crypto" | "node:crypto")) => None,
+        _ if ctx.crypto_handle_constructor(local_name).is_some() => None,
         _ => module_name,
     };
     module_name.map(|module| (module, class_name.to_string()))

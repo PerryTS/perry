@@ -22,6 +22,7 @@ fn read_ir_shape(class: &str, dedicated: bool, global: bool, key: Expr, addition
     let index = Box::new(key);
     let read = if dedicated {
         Expr::Uint8ArrayGet {
+            element_offset: 0,
             array: object,
             index,
         }
@@ -225,6 +226,7 @@ fn byte_scanning_reuses_the_number_loop_scope() {
                                 prefix: false,
                             }),
                             body: vec![Stmt::Expr(Expr::Uint8ArrayGet {
+                                element_offset: 0,
                                 array: Box::new(Expr::LocalGet(1)),
                                 index: Box::new(Expr::LocalGet(2)),
                             })],
@@ -383,6 +385,7 @@ fn byte_result_numeric_facts_require_a_proven_receiver() {
 #[test]
 fn a_boxed_nested_key_cannot_establish_numeric_byte_result_facts() {
     let key = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(1)),
         index: Box::new(Expr::Integer(512)),
     };

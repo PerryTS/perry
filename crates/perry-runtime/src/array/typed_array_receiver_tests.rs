@@ -1041,7 +1041,7 @@ fn find_last_is_served_for_a_buffer_receiver() {
         crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
             buf as usize,
             "findLast",
-            &args,
+            crate::gc::RuntimeHandleScope::new().root_args(&args),
         )
     };
     assert_eq!(
@@ -1255,7 +1255,7 @@ fn last_index_of_nan_follows_the_method_the_caller_chose() {
         crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
             buf as usize,
             "lastIndexOf",
-            args,
+            crate::gc::RuntimeHandleScope::new().root_args(args),
         )
     };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);

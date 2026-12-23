@@ -123,7 +123,7 @@ pub(crate) fn primitive(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// all (a local read, a literal, a branch) is quiet; a call is not this
 /// question (its caller refuses it or asks its effects).
 pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
-    if !enabled() {
+    if !enabled() && !matches!(e, Expr::Uint8ArraySet { .. } | Expr::BufferIndexSet { .. }) {
         return true;
     }
     match e {
@@ -182,11 +182,11 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::MathImul(a, b) | Expr::MathPow(a, b) => primitive(ctx, a) && primitive(ctx, b),
         Expr::MathMin(elems) | Expr::MathMax(elems) => elems.iter().all(|x| primitive(ctx, x)),
         // The message is converted with ToString.
-        Expr::ErrorNew(message) => message.as_ref().is_none_or(|m| primitive(ctx, m)),
-        Expr::TypeErrorNew(message)
-        | Expr::RangeErrorNew(message)
-        | Expr::ReferenceErrorNew(message)
-        | Expr::SyntaxErrorNew(message) => primitive(ctx, message),
+        Expr::ErrorNew(message, _) => message.as_ref().is_none_or(|m| primitive(ctx, m)),
+        Expr::TypeErrorNew(message, _)
+        | Expr::RangeErrorNew(message, _)
+        | Expr::ReferenceErrorNew(message, _)
+        | Expr::SyntaxErrorNew(message, _) => primitive(ctx, message),
         Expr::ErrorNewWithCause { message, .. } => primitive(ctx, message),
         // The options object's `cause` is read: a getter.
         Expr::ErrorNewWithOptions { .. } => false,
@@ -196,7 +196,7 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             .all(|el| !matches!(el, ArrayElement::Spread(_))),
         // `delete` of a Proxy's key runs its trap.
         Expr::Delete(_) => false,
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             crate::expr::can_lower_buffer_access_without_calls(
                 ctx,
                 array,
@@ -204,7 +204,7 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 crate::expr::BufferAccessSpec::uint8array_get(),
             )
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             crate::expr::can_lower_buffer_access_without_calls(
                 ctx,
                 buffer,
@@ -212,33 +212,56 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 crate::expr::BufferAccessSpec::buffer_index_get(),
             )
         }
-        // A byte store converts its value with ToNumber and its key with
-        // ToPropertyKey; a receiver that is no native view takes the
-        // ordinary store.
-        Expr::Uint8ArraySet {
-            array,
-            index,
-            value,
-        } => native_view(ctx, array) && primitive(ctx, index) && primitive(ctx, value),
-        Expr::BufferIndexSet {
-            buffer,
-            index,
-            value,
-        } => native_view(ctx, buffer) && primitive(ctx, index) && primitive(ctx, value),
+        Expr::Uint8ArraySet { array, index, value, element_offset, .. }
+        | Expr::BufferIndexSet { buffer: array, index, value, element_offset, .. } => {
+            byte_store_key(ctx, array, index, *element_offset) && primitive(ctx, value)
+        }
         _ => true,
+    }
+}
+
+/// The integer-indexed branch never walks the chain. For a primitive
+/// that can name an ordinary property, require the store's chain proof.
+fn byte_store_key(ctx: &FnCtx<'_>, object: &Expr, index: &Expr, offset: u32) -> bool {
+    facts(ctx).is_some_and(|f| f.quiet_ta_store_keys.contains(&offset))
+        || (native_view(ctx, object) && crate::expr::ta_element_read::key_is_number(ctx, index))
+}
+
+/// The relocation and poll walkers recurse into operands independently.
+pub(crate) fn inert_operation(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        // A named write can allocate even when no setter runs. Keep the
+        // existing numeric store rule: both walkers visit the operands
+        // independently, including any calls in the RHS.
+        Expr::Uint8ArraySet {
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::BufferIndexSet {
+            index,
+            element_offset,
+            ..
+        } => {
+            facts(ctx).is_some_and(|f| f.numeric_ta_store_keys.contains(element_offset))
+                || crate::expr::ta_element_read::key_is_number(ctx, index)
+        }
+        _ => crate::rooting::expr_is_inert_primitive(ctx, e),
     }
 }
 
 /// `object` is a local codegen or the facts prove a native byte view: an
 /// owned sealed buffer, a proven view, or a binding whose every value is
-/// such an allocation (`indexed_owners`).
+/// such an allocation (`indexed_owners`). An owner written under a name its
+/// chain does not declare (R-SEAL-NAME, `named`) is none: a store under a
+/// key that may be that name may run a setter.
 fn native_view(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     let Expr::LocalGet(id) = object else {
         return false;
     };
     ctx.sealed_buffer_locals.contains(id)
         || crate::expr::proven_view_receiver(ctx, object).is_some()
-        || facts(ctx).is_some_and(|f| f.indexed_owners.contains_key(id))
+        || facts(ctx).is_some_and(|f| f.indexed_owners.get(id).is_some_and(|o| !o.named))
 }
 
 /// The facts' store rule for `object.key = v` (`wpfacts_access::quiet_store`),

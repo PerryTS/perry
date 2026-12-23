@@ -66,7 +66,6 @@ use std::sync::{OnceLock, RwLock, RwLockReadGuard};
 /// None and `stack_maps()` panics), so an older binary cannot run on this
 /// runtime half-understood.
 const GC_MAP_VERSION: u8 = 9;
-const MAX_SAFEPOINT_RETURN_DELTA: usize = 16;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct StackMapLocation {
     dwarf_reg: u16,
@@ -363,7 +362,7 @@ pub(in crate::gc) fn verify_native_slots_post_walk(
         }
         let context = super::super::pin::native_root_slot_context();
         // Break the §40 contradiction: dump EVERY record `match_records`
-        // returns for this ip (the ±16 window can match several) and every
+        // returns for this ip (entries sharing an address can each have one) and every
         // slot value of each, resolving SP-relative addresses from the known
         // victim slot (base = slot_addr - offset). A double-matched frame or
         // a mis-attributed neighbor slot is visible here in one abort.
@@ -1446,7 +1445,10 @@ mod unwind {
         index: &'a StackMapIndex,
         visit: &'a mut F,
         stats: NativeStackWalkStats,
+        /// The outermost frame seen; its null caller does not count.
         last_ip: usize,
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        passed_root: bool,
     }
 
     pub(super) fn visit<F: FnMut(ResolvedRoot)>(
@@ -1461,6 +1463,8 @@ mod unwind {
                 ..NativeStackWalkStats::default()
             },
             last_ip: 0,
+            #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+            passed_root: false,
         };
         let code = unsafe {
             _Unwind_Backtrace(
@@ -1469,7 +1473,11 @@ mod unwind {
             )
         };
         #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-        if code != URC_END_OF_STACK {
+        if code != URC_END_OF_STACK
+            || index
+                .root_frames
+                .lost_frames(state.passed_root, state.last_ip)
+        {
             stopped_short(code, state.last_ip);
         }
         #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
@@ -1482,10 +1490,12 @@ mod unwind {
     const URC_END_OF_STACK: i32 = 5;
 
     /// The unwinder stopped before the stack's end: a frame without usable
-    /// unwind tables. Every frame outward of it went unscanned, so its roots
-    /// were never visited, and under a moving collection the mutator would
-    /// resume on from-space pointers. That is corruption, not a short walk;
-    /// it ends here, naming the frame and the object it belongs to.
+    /// unwind tables. libgcc reports one without any as the end of the stack,
+    /// so a frame of this image that nothing marks outermost counts. Every
+    /// frame outward of it went unscanned, so its roots were never visited,
+    /// and under a moving collection the mutator would resume on from-space
+    /// pointers. That is corruption, not a short walk; it ends here, naming
+    /// the frame and the object it belongs to.
     #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
     #[cold]
     fn stopped_short(code: i32, last_ip: usize) -> ! {
@@ -1519,7 +1529,9 @@ mod unwind {
         let state = &mut *argument.cast::<WalkState<'_, F>>();
         state.stats.frames_visited = state.stats.frames_visited.saturating_add(1);
         let ip = _Unwind_GetIP(context);
-        state.last_ip = ip;
+        if ip != 0 {
+            state.last_ip = ip;
+        }
         if walk_trace_enabled() {
             let mut info: libc::Dl_info = std::mem::zeroed();
             let name =
@@ -1536,6 +1548,10 @@ mod unwind {
             );
         }
         let index = state.index;
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        {
+            state.passed_root |= index.root_frames.contains(ip);
+        }
         let Some(matched) = index.match_records(ip) else {
             return 0;
         };
@@ -1598,7 +1614,7 @@ mod unwind {
 /// **directly** — so unlike the Itanium path above there is no CFA derivation:
 /// an SP-relative root's base is the real `Rsp` the unwinder just restored.
 /// (`Rip` after a step is the return address, same as `_Unwind_GetIP`, which
-/// is what `match_records`' ±16 window plus containment check expects.)
+/// is what `match_records` compares with the record addresses.)
 ///
 /// Fail-closed contract, stricter than the Itanium module because a wrong base
 /// here has no verifying backstop: any anomaly — a base register the virtual
@@ -1839,6 +1855,7 @@ use decode::parse_gc_map;
 // file for the same reason, and re-exported by name for the same reason.
 #[path = "stack_maps_sections.rs"]
 mod sections;
+pub(crate) use sections::loaded_inline_chain_sections as inline_chain_sections;
 use sections::loaded_stack_map_sections;
 
 // `verify` mode, and the report it prints when the two walkers disagree. Its

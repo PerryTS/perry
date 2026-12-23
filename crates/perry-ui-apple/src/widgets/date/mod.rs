@@ -11,7 +11,8 @@ use objc2_foundation::NSString;
 use perry_ui::js;
 
 use super::{get_widget, register_widget, NativeView};
-use crate::callbacks::{action, HeldCallback};
+use crate::callbacks::action;
+use perry_ui::callback::Callback;
 
 /// Register `picker`, showing the first day of a month, and tell `on_change` each date that the
 /// user picks.
@@ -23,11 +24,11 @@ pub unsafe fn adopt(picker: Retained<NativeView>, year: i64, month: i64, on_chan
     let month = if (1..=12).contains(&month) { month } else { 1 };
     show(&picker, year, month, 1);
 
-    let on_change = HeldCallback::new(on_change);
+    let on_change = Callback::new(on_change);
     let changed = move |picker: &AnyObject| {
         // Safety: the sender is `picker`.
         let picker = unsafe { &*(picker as *const AnyObject).cast::<NativeView>() };
-        on_change.call("date onChange", Some(js::string(&iso(&date_of(picker)))));
+        on_change.call(|| js::string(&iso(&date_of(picker))));
     };
     #[cfg(target_os = "macos")]
     unsafe {

@@ -43,11 +43,13 @@ pub(crate) fn empty_module() -> Module {
         init_is_strict: false,
         init: vec![],
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: vec![],
         exported_func_return_native_instances: vec![],
         exported_objects: vec![],
         exported_functions: vec![],
         widgets: vec![],
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         init_was_unrolled: false,
@@ -67,6 +69,8 @@ pub(crate) fn empty_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         imported_globals: Vec::new(),
     }
 }

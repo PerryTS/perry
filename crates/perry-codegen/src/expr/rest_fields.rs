@@ -761,7 +761,7 @@ fn class_guard(ctx: &FnCtx<'_>, property: &str) -> Option<(Vec<u32>, u32)> {
 fn guard(ctx: &mut FnCtx<'_>, recv: &str, cids: &[u32], slot: u32) -> (usize, usize, String) {
     let chk = ctx.new_block("rest_field.guard_cid");
     let hit = ctx.new_block("rest_field.guard_hit");
-    let miss = ctx.new_block("rest_field.guard_miss");
+    let miss = ctx.new_cold_block("rest_field.guard_miss");
     let (chk_l, hit_l, miss_l) = (
         ctx.block_label(chk),
         ctx.block_label(hit),
@@ -962,19 +962,23 @@ fn set(
                 ctx.block().store(I64, &word, &ptr);
                 let merge = ctx.new_block("rest_field.guard_stored");
                 let merge_l = ctx.block_label(merge);
+                let fast_end = ctx.current_block_label();
                 ctx.block().br(&merge_l);
                 ctx.current_block = miss;
-                complete_set(ctx, recv, &property, val, strict);
+                let kept = complete_set(ctx, recv, &property, val, strict);
+                let slow_end = ctx.current_block_label();
                 ctx.block().br(&merge_l);
                 ctx.current_block = merge;
-                return Ok(Some(val.clone()));
+                return Ok(Some(
+                    ctx.block()
+                        .phi(DOUBLE, &[(val, &fast_end), (&kept, &slow_end)]),
+                ));
             }
             super::note_site(&format!(
                 "rest-field-complete-set .{} {}",
                 &property, ctx.func.name
             ));
-            complete_set(ctx, recv, &property, val, strict);
-            return Ok(Some(val.clone()));
+            return Ok(Some(complete_set(ctx, recv, &property, val, strict)));
         };
         super::note_site(&format!("rest-field-set .{} {}", &property, ctx.func.name));
         let Some((_, miss)) = receiver_test(ctx, p, recv) else {
@@ -984,12 +988,17 @@ fn set(
         store(ctx, p, recv, &property, val);
         let merge = ctx.new_block("rest_field.stored");
         let merge_l = ctx.block_label(merge);
+        let fast_end = ctx.current_block_label();
         ctx.block().br(&merge_l);
         ctx.current_block = miss;
-        complete_set(ctx, recv, &property, val, strict);
+        let kept = complete_set(ctx, recv, &property, val, strict);
+        let slow_end = ctx.current_block_label();
         ctx.block().br(&merge_l);
         ctx.current_block = merge;
-        Ok(Some(val.clone()))
+        Ok(Some(
+            ctx.block()
+                .phi(DOUBLE, &[(val, &fast_end), (&kept, &slow_end)]),
+        ))
     })
 }
 
@@ -1105,7 +1114,7 @@ fn witness_value(ctx: &mut FnCtx<'_>, val: &str, zero_ok: bool, property: &str) 
 /// Report a false proof (exit 86) unless `ok`.
 fn miss_unless(ctx: &mut FnCtx<'_>, ok: &str, value: &str, what: &str) {
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("rest_field.verify_miss");
+    let miss = ctx.new_cold_block("rest_field.verify_miss");
     let next = ctx.new_block("rest_field.verify_ok");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(ok, &next_l, &miss_l);

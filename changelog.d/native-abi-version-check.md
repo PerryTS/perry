@@ -1,0 +1,1 @@
+A native library declaring `"abiVersion": "0.6"` loads: the check compares the declared range with the manifest ABI this build implements (0.6, and 0.5 packages still load), not with the compiler's own package version. A package that uses an ABI 0.6 descriptor (`bytes`, `number?`) must declare 0.6; a newer ABI than the build implements is refused with a message naming both.

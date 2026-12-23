@@ -43,6 +43,10 @@ impl FnCtx<'_> {
         if let Some(int) = self.block().widened_i32_source(val) {
             return int;
         }
+        // INTSUM1: `sitofp` of an exact i64 (|k| < 2^53): ToInt32 is `trunc`.
+        if let Some(k) = super::exact_sum::source_of(self, val) {
+            return self.block().trunc(crate::types::I64, &k, crate::types::I32);
+        }
         // `fjcvtzs` is the whole conversion in one instruction: nothing to
         // branch around.
         if crate::codegen::helpers::jscvt_enabled() {

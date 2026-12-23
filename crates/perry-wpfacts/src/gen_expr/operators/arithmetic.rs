@@ -5,11 +5,40 @@ use crate::r#gen::{Fx, Gen};
 use perry_hir::{Expr, UnaryOp};
 
 impl<'a> Gen<'a> {
+    /// A sum or the implicit `"" + value` in a template has one producer.
+    /// No variable, field or call carries this permission to another sum.
+    pub(crate) fn concat_operand(e: &Expr) -> bool {
+        matches!(
+            e,
+            Expr::Binary {
+                op: perry_hir::BinaryOp::Add,
+                ..
+            } | Expr::TemplateStringCoerce(_)
+        )
+    }
+
+    /// Rule R-KEY-CONCAT: whether `e` is the sum `Gen::key_sum` names (a
+    /// computed member key or a direct sum operand of one); clears it, so
+    /// no other expression sees it.
+    pub(crate) fn take_key_sum(&mut self, e: &Expr) -> bool {
+        std::mem::take(&mut self.key_sum) == e as *const Expr as usize
+    }
+
+    /// The `Gen::key_sum` for operand `x` of a sum (`key`: the sum is a
+    /// key sum): `x` when it is itself a sum or a template part.
+    pub(crate) fn key_sum_of(key: bool, x: &Expr) -> usize {
+        if key && Self::concat_operand(x) {
+            x as *const Expr as usize
+        } else {
+            0
+        }
+    }
+
     /// Update, binary and unary operators.
     pub(in crate::gen_expr) fn expr_arithmetic(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
         match e {
-            Expr::Update { id, op, .. } => {
+            Expr::Update { id, op, prefix } => {
                 let site = crate::r#gen::webs::Site::expr(e);
                 let l = self.local_read(mi, site, *id);
                 let r = self.m.reason("ToNumeric");
@@ -35,22 +64,40 @@ impl<'a> Gen<'a> {
                         other: crate::model::NO_NODE,
                     },
                 );
-                for w in self.local_def(mi, site, *id) {
-                    self.m.edge(out, w);
+                // R-TRIP-BOUND: a capped increment writes at most its
+                // nest's cap; a postfix one reads at most the cap less its
+                // step (`gen::trip_bound`). `out` holds both values (the
+                // `Step` hull), so each is a clip of it.
+                let cap = self.trip_cap(e);
+                let w = match cap {
+                    Some((hi, _)) => self.clip_at_most(out, hi),
+                    None => out,
+                };
+                for d in self.local_def(mi, site, *id) {
+                    self.m.edge(w, d);
                 }
-                self.narrowed_write(mi, *id, out);
-                out
+                self.narrowed_write(mi, *id, w);
+                match cap {
+                    Some((hi, k)) if !*prefix => self.clip_at_most(out, hi - k),
+                    Some(_) => w,
+                    None => out,
+                }
             }
             Expr::Binary {
                 op, left, right, ..
             } => {
                 let shift = matches!(op, perry_hir::BinaryOp::UShr);
+                // R-KEY-CONCAT: a key sum's direct sum operands are key sums.
+                let key = self.take_key_sum(e) && matches!(op, perry_hir::BinaryOp::Add);
                 let out = self.tmp("binary");
                 let r = self.m.reason("ToPrimitive operand");
                 // R-B1-CONV: both operands meet ToPrimitive / ToNumeric
                 // only (13.15.3), `+` included.
+                self.key_sum = Self::key_sum_of(key, left);
                 let l = self.expr_conv(fx, left);
+                self.key_sum = Self::key_sum_of(key, right);
                 let rv = self.expr_conv(fx, right);
+                self.key_sum = 0;
                 {
                     use crate::model::RangeOp as R;
                     use perry_hir::BinaryOp as B;
@@ -73,6 +120,17 @@ impl<'a> Gen<'a> {
                         self.range_rule(rop, l, Some(rv), out);
                     }
                 }
+                if self.m.zs_record {
+                    if let Some(key) = crate::zero_absorbs::key(e) {
+                        self.binary_sites.push(crate::zero_absorbs::BinarySite {
+                            module: mi as u32,
+                            key,
+                            l,
+                            r: rv,
+                            out,
+                        });
+                    }
+                }
                 for v in [l, rv] {
                     let ext = self.sync_region();
                     self.m.cons(
@@ -90,11 +148,14 @@ impl<'a> Gen<'a> {
                     // String, and the numeric kinds of one operand reach
                     // the result only when the other may be no String.
                     use crate::model::guard::NOT_STR;
+                    let nested = [Self::concat_operand(left), Self::concat_operand(right)];
                     let nl = self.tmp("plus-num");
                     let nr = self.tmp("plus-num");
                     self.m.cons(
                         l,
                         Cons::Plus {
+                            nested,
+                            key,
                             str: out,
                             num: nl,
                             other: rv,
@@ -104,6 +165,8 @@ impl<'a> Gen<'a> {
                     self.m.cons(
                         rv,
                         Cons::Plus {
+                            nested,
+                            key,
                             str: out,
                             num: nr,
                             other: l,
@@ -179,7 +242,9 @@ impl<'a> Gen<'a> {
             Expr::TypeOf(x) => {
                 let v = self.expr_zs(fx, x);
                 self.typeof_operand = Some(v);
-                self.prim_node(prim::STR)
+                let out = self.tmp("typeof");
+                self.m.cons(v, Cons::TypeofValue { dst: out });
+                out
             }
             Expr::Void(x) => {
                 let _ = self.expr_zs(fx, x);

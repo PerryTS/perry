@@ -1,0 +1,1 @@
+- **perry/ui: `Key`, `Modifier` and `MouseButton` work when imported.** `import { Key } from "perry/ui"` (aliased too) and `import * as ui from "perry/ui"; ui.Key.Escape` gave a run-time "perry/ui.Key is not implemented" error; the members now fold to their numbers.

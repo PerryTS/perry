@@ -12,6 +12,7 @@ mod bare_receiver;
 pub(crate) mod class_holder;
 mod collection_methods;
 mod common_methods;
+mod computed_key;
 pub(crate) use common_methods::call_function_with_explicit_this;
 mod disposal;
 mod function_shape;
@@ -53,6 +54,12 @@ pub(super) use crate::typedarray_hook_slots::dispatch_typed_array_method;
 use bare_receiver::{
     canonicalize_bare_gc_receiver, dispatch_unvouched_bare_as_number, is_unvouched_bare_word,
 };
+pub(crate) use common_methods::apply_argument_list;
+use computed_key::call_field_this;
+pub use computed_key::{
+    js_native_call_method_value, js_native_call_method_value_apply,
+    js_native_call_method_value_text,
+};
 use disposal::{
     js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
 };
@@ -65,13 +72,11 @@ pub(crate) use namespace_override::{namespace_override_check_marks, namespace_ov
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
-    js_object_default_value_of, js_object_is_prototype_of_value,
-    js_object_prototype_to_locale_string,
+    call_object_proto_name, cell_method_get, js_object_default_value_of,
+    js_object_is_prototype_of_value, js_object_prototype_to_locale_string, named_method_cell,
 };
-pub(crate) use proto_dispatch::{
-    is_self_redispatching_proto_method, try_dispatch_instance_method_value,
-    try_dispatch_value_called_proto_method,
-};
+pub(crate) use proto_dispatch::try_dispatch_instance_method_value;
+pub(crate) use proto_dispatch::{fn_proto_receiver_not_callable, throw_fn_proto_not_callable_on};
 pub(crate) use typed_array::typed_array_method_tower;
 
 /// The receiver predicate of a class instance's fast method call
@@ -448,9 +453,8 @@ unsafe fn builtin_proto_accessor_method(
 /// A *user-installed* method on a builtin's prototype object (e.g.
 /// `Number.prototype.toLocaleString = function () { … }`). Returns the resolved
 /// value even when it is not callable: callers implementing `Invoke` must
-/// distinguish a present non-callable property (TypeError) from the
-/// no-op-backed builtin placeholder (`None`, meaning native behavior still
-/// applies).
+/// distinguish a present non-callable property (TypeError) from a builtin that
+/// does not exist (`None`, meaning native behavior still applies).
 unsafe fn builtin_proto_user_value(
     builtin_name: &[u8],
     method_name: &str,
@@ -465,24 +469,18 @@ unsafe fn builtin_proto_user_value(
     if proto_ptr.is_null() {
         return None;
     }
-    let value = match builtin_proto_accessor_method(proto_ptr, method_name, receiver) {
-        Some(value) => value,
-        None => {
-            let key =
-                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
-            js_object_get_field_by_name(proto_ptr, key)
-        }
-    };
-    if (value.bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG {
-        let ptr = (value.bits() & crate::value::POINTER_MASK) as usize;
-        if crate::closure::is_closure_ptr(ptr)
-            && (*(ptr as *const crate::closure::ClosureHeader)).code()
-                == super::global_this::global_this_builtin_noop_thunk as *const u8
-        {
-            return None;
-        }
-    }
-    Some(value)
+    Some(
+        match builtin_proto_accessor_method(proto_ptr, method_name, receiver) {
+            Some(value) => value,
+            None => {
+                let key = crate::string::js_string_from_bytes(
+                    method_name.as_ptr(),
+                    method_name.len() as u32,
+                );
+                js_object_get_field_by_name(proto_ptr, key)
+            }
+        },
+    )
 }
 
 /// Call a method on an object with dynamic dispatch
@@ -657,280 +655,6 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id_text(
     )
 }
 
-/// The numeric property key of an `obj[key](...)` call, as the raw `f64` index
-/// `js_object_get_index_polymorphic` consumes, or `None` when `key` is not a
-/// number. Both representations a numeric key can arrive in are accepted: a
-/// plain IEEE double (what a boxed `Any` capture reads back as — the #6328
-/// async-loop shape) and a NaN-boxed INT32 (the i32 loop-counter lowering).
-#[inline]
-fn numeric_index_key(key: JSValue) -> Option<f64> {
-    // `is_number` accepts every non-Perry-tagged bit pattern, NaN included; a
-    // NaN key is not an index and would only make the polymorphic read return
-    // `undefined`, so screen it out here rather than paying for the probe.
-    let raw = f64::from_bits(key.bits());
-    (key.is_number() && !raw.is_nan()).then_some(raw)
-}
-
-/// Dispatch `obj[key](args)` where `key` is a *runtime value* whose static type
-/// is not provably a string (`cur._op`, `arr[i]`, a `let`-rebound key, etc.).
-///
-/// JS binds `this = obj` for any `obj[k](...)` call regardless of how `k` is
-/// computed. The static-string fast path (`js_native_call_method_str_key`)
-/// covers literal/typed-string keys; this is the dynamic-key sibling. Without
-/// it, codegen fell through to a plain closure-call that dropped `this`, so a
-/// method stored as a class *field* (or any property closure) reached via a
-/// dynamic key read `this === undefined`. This is the dispatch half of #321 —
-/// effect's `FiberRuntime` op loop is exactly `this[(cur)._op](cur)`.
-///
-/// String keys delegate to the full `js_native_call_method` dispatch tower
-/// (own-field scan + prototype/class-id chain, all `this`-binding). Symbol
-/// keys read the symbol property; other keys go through the polymorphic index
-/// read. In every case the resolved callable is invoked with `this` bound.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_value(
-    object: f64,
-    key: f64,
-    args_ptr: *const f64,
-    args_len: usize,
-) -> f64 {
-    native_call_method_value_inner(object, key, args_ptr, args_len, std::ptr::null())
-}
-
-/// [`js_native_call_method_value`] for a call site that names its callee
-/// (`o[1]`): `callee_text` is null or a static NUL-terminated string the
-/// not-a-function TypeError prints.
-///
-/// # Safety
-/// As [`js_native_call_method_value`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_value_text(
-    object: f64,
-    key: f64,
-    args_ptr: *const f64,
-    args_len: usize,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    native_call_method_value_inner(object, key, args_ptr, args_len, callee_text)
-}
-
-/// Call `field` with `object` as its `this`; a site that names its callee
-/// throws with that name when `field` is not callable.
-///
-/// # Safety
-/// As [`js_native_call_method_value`].
-unsafe fn call_field_this(
-    field: f64,
-    object: f64,
-    args_ptr: *const f64,
-    args_len: usize,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    if !callee_text.is_null()
-        && !crate::object::value_is_callable(field)
-        && !crate::proxy_hooks::proxy_wraps_callable(field)
-    {
-        crate::closure::throw_not_callable_named(callee_text);
-    }
-    crate::closure::native_call_value_this(
-        field,
-        crate::closure::JsThis::from_f64(object),
-        args_ptr,
-        args_len,
-    )
-}
-
-/// Is `object` an ordinary Array (GC header kind), not a Proxy or array-like?
-fn receiver_is_plain_array(object: f64) -> bool {
-    let v = JSValue::from_bits(object.to_bits());
-    v.is_pointer()
-        // SAFETY: `try_read_gc_header` validates the address before reading.
-        && unsafe { crate::value::addr_class::try_read_gc_header(v.as_pointer::<u8>() as usize) }
-            .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
-}
-
-/// The body of [`js_native_call_method_value`]; `callee_text` as
-/// [`js_native_call_method_value_text`].
-///
-/// # Safety
-/// As [`js_native_call_method_value`].
-unsafe fn native_call_method_value_inner(
-    object: f64,
-    key: f64,
-    args_ptr: *const f64,
-    args_len: usize,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let key_jsval = JSValue::from_bits(key.to_bits());
-    let is_symbol_key = crate::symbol::js_is_symbol(key) != 0;
-
-    // #6328: NUMERIC key — `fns[i](x)`, `resolvers[i](i)`. `js_to_property_key`
-    // canonicalizes the index to the string `"i"`, and the string branch below
-    // hands that to `js_native_call_method`, which dispatches by *method name*:
-    // own-field scan + prototype/class-id chain. An Array's ELEMENT storage is
-    // none of those, so the lookup misses, the tower returns `undefined`, and
-    // the call SILENTLY EVAPORATES — no throw, no diagnostic, exit code 0.
-    //
-    // Codegen only routes an `arr[i](...)` call here when it cannot prove `i`
-    // numeric (`try_lower_index_get_call` bails to the array element-call
-    // lowering when `is_numeric_expr` holds). Inside an async function it never
-    // can: the async-to-generator transform turns every body local into a
-    // boxed mutable capture typed `Any`, so `i` reads back as an untyped value
-    // and the call lands here. That is why `await Promise.all(ps)` evaporated —
-    // the `for (…) resolvers[i](i)` loop resolved nothing (#6328).
-    //
-    // Per spec `obj[k](...)` is Get(obj, k) then Call — the property READ wins.
-    // Resolve the element/own value first and invoke it when the key names
-    // something; only fall through to the name tower when it names nothing, so
-    // a numerically-named vtable method (`class C { 3() {} }`) keeps working.
-    if !is_symbol_key {
-        if let Some(index) = numeric_index_key(key_jsval) {
-            // The index entry takes a receiver HANDLE (clear top 16 bits =
-            // a raw pointer); a Number receiver with that shape is handed
-            // over as a Number the entry cannot read as an address.
-            let receiver = crate::value::addr_class::number_receiver_for_dispatch(object);
-            let field =
-                crate::object::js_object_get_index_polymorphic(receiver.to_bits() as i64, index);
-            let fv = JSValue::from_bits(field.to_bits());
-            // An undefined answer may still name a numerically-named vtable
-            // method below; an array has none, so its element read is the
-            // whole [[Get]] and calling it throws the TypeError (#6328).
-            if fv.is_undefined() || fv.is_null() {
-                if receiver_is_plain_array(object) {
-                    crate::closure::throw_not_callable_named(callee_text);
-                }
-            } else {
-                return call_field_this(field, object, args_ptr, args_len, callee_text);
-            }
-        }
-    }
-
-    // #6935: on the non-symbol path `js_to_property_key` runs a user
-    // `Symbol.toPrimitive` / `toString` / `valueOf` (and allocates for every
-    // primitive key), so it can trigger a GC that **evacuates** the receiver.
-    // `object` is a raw NaN-boxed Rust local held across it and is dereferenced
-    // by every dispatch arm below. Root it and read it back through the handle.
-    // The inert case (an already-heap string key) keeps the pre-fix shape so
-    // the hot `obj[strKey](...)` dispatch pays nothing.
-    let (property_key, object) =
-        if is_symbol_key || crate::object::property_key_coercion_is_inert(key) {
-            // A heap string is its own property key — `js_to_property_key`
-            // returns the identical NaN-boxed bits without allocating — so the
-            // pre-fix shape is preserved verbatim for the hot path.
-            (key, object)
-        } else {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let object_handle = scope.root_nanbox_u64(object.to_bits());
-            let property_key = crate::object::js_to_property_key(key);
-            (property_key, f64::from_bits(object_handle.get_nanbox_u64()))
-        };
-    if !is_symbol_key && crate::symbol::js_is_symbol(property_key) != 0 {
-        return native_call_method_value_inner(
-            object,
-            property_key,
-            args_ptr,
-            args_len,
-            callee_text,
-        );
-    }
-
-    // String key (incl. SSO short strings): forward to the dispatch tower,
-    // which both finds own-field closures and binds `this`.
-    let property_key_jsval = JSValue::from_bits(property_key.to_bits());
-    if property_key_jsval.is_any_string() {
-        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        if let Some(bytes) = crate::string::js_string_key_bytes(property_key_jsval, &mut scratch) {
-            return native_call_method_tower(
-                object,
-                bytes.as_ptr() as *const i8,
-                bytes.len(),
-                args_ptr,
-                args_len,
-                callee_text,
-            );
-        }
-    }
-
-    // `str[Symbol.iterator]()` — a primitive string carries no symbol property
-    // slot, so the symbol-property read below would return undefined. Route the
-    // well-known iterator symbol on a string receiver to the string method
-    // dispatcher, which builds a real String iterator object.
-    if is_symbol_key {
-        let iter_wk = crate::symbol::well_known_symbol("iterator");
-        let is_iterator_symbol = !iter_wk.is_null() && {
-            let iter_f64 = f64::from_bits(JSValue::pointer(iter_wk as *const u8).bits());
-            crate::symbol::sym_key_from_f64(key) == crate::symbol::sym_key_from_f64(iter_f64)
-        };
-        if is_iterator_symbol {
-            let obj_val = JSValue::from_bits(object.to_bits());
-            if obj_val.is_any_string() {
-                // `str[Symbol.iterator]()` — a primitive string carries no symbol
-                // property slot, so route to the string method dispatcher which
-                // builds a real String iterator object.
-                let name = b"Symbol.iterator";
-                return js_native_call_method(
-                    object,
-                    name.as_ptr() as *const i8,
-                    name.len(),
-                    args_ptr,
-                    args_len,
-                );
-            }
-            if obj_val.is_pointer() {
-                let obj = obj_val.as_pointer::<ObjectHeader>();
-                // `arguments[Symbol.iterator]()` with the member the object
-                // was born with; any other member is called below.
-                if !obj.is_null()
-                    && crate::object::is_arguments_object(obj)
-                    && crate::object::arguments_iterate_as_born(obj)
-                {
-                    return crate::symbol::js_get_iterator(object);
-                }
-            }
-        }
-    }
-
-    // Non-string key: read the property value, then invoke it with the
-    // receiver as its `this`.
-    let field = if is_symbol_key {
-        crate::symbol::js_object_get_symbol_property(object, key)
-    } else {
-        crate::object::js_object_get_index_polymorphic(object.to_bits() as i64, property_key)
-    };
-    let fv = JSValue::from_bits(field.to_bits());
-    if fv.is_undefined() || fv.is_null() {
-        if is_symbol_key {
-            crate::closure::throw_not_callable_named(callee_text);
-        }
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-
-    // #321 (effect Context/Layer): a symbol-keyed method INHERITED via
-    // `Object.create(proto)` is stored under the *prototype's* identity, and
-    // object-literal computed-key methods bake their receiver into a reserved
-    // `this` capture slot at construction time (see
-    // `symbol.rs::js_object_set_symbol_method` /
-    // `dynamic_props.rs::clone_closure_rebind_this`). So when `o = Object.create(P)`
-    // resolves `o[SYM]()`, the closure we get back carries `this === P`, not
-    // `this === o`, and the receiver argument alone can't override the baked-in slot.
-    // When the symbol method is NOT an OWN property of the receiver (i.e. it was
-    // inherited through the prototype chain), rebind its `this` slot to the
-    // receiver before invoking. `clone_closure_rebind_this` is a no-op for
-    // non-`captures_this` closures and for non-closure values, so own methods
-    // (whose slot is already the receiver), effect's Tag-class symbol *statics*
-    // (plain data values), and any closure that doesn't read `this` are all left
-    // untouched — keeping the #1758/#36/#321 closure-proto-chain paths intact.
-    let field = if is_symbol_key && !crate::symbol::has_own_symbol_property(object, key) {
-        f64::from_bits(crate::closure::clone_closure_rebind_this(
-            field.to_bits(),
-            object,
-        ))
-    } else {
-        field
-    };
-
-    call_field_this(field, object, args_ptr, args_len, callee_text)
-}
-
 /// every regular + spread arg already concatenated by codegen), materialises
 /// the f64 elements into a temporary `Vec<f64>`, and forwards to
 /// `js_native_call_method`. Lets the caller use a single uniform shape for
@@ -986,42 +710,6 @@ unsafe fn native_call_method_apply(
     )
 }
 
-/// Apply form of `obj[key](...args)` — the spread-call sibling of
-/// `js_native_call_method_value`. `key` is a *runtime value* (computed member
-/// access, e.g. `receiver[prop](...args)`) and `args_array_handle` is a JS
-/// array holding every regular + spread arg already concatenated by codegen.
-///
-/// Without this, a CallSpread whose callee is a computed member (`IndexGet`)
-/// fell through to the plain closure-spread path (`js_closure_call_apply_with_spread`)
-/// which dropped `this`, so the invoked method saw `this` = a field-less
-/// prototype stub instead of `obj` (NestJS `receiver[prop](...args)` inside its
-/// exception-zone proxy — the instance's data fields and inherited methods all
-/// read as `undefined`). Materialise the array to a temp buffer and forward to
-/// `js_native_call_method_value`, which resolves the method by key and binds
-/// `this = obj`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_value_apply(
-    object: f64,
-    key: f64,
-    args_array_handle: i64,
-) -> f64 {
-    let arr = args_array_handle as *const crate::array::ArrayHeader;
-    let len = if arr.is_null() {
-        0
-    } else {
-        crate::array::js_array_length(arr) as usize
-    };
-    let buf: Vec<f64> = (0..len)
-        .map(|i| crate::array::js_array_get_f64(arr, i as u32))
-        .collect();
-    let (args_ptr, args_len) = if buf.is_empty() {
-        (std::ptr::null::<f64>(), 0_usize)
-    } else {
-        (buf.as_ptr(), buf.len())
-    };
-    js_native_call_method_value(object, key, args_ptr, args_len)
-}
-
 fn throw_type_error_message(message: &[u8]) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
@@ -1033,6 +721,15 @@ pub(crate) fn throw_object_value_of_nullish_receiver() -> ! {
 
 pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
     throw_type_error_message(b"Object.prototype.toLocaleString called on null or undefined")
+}
+
+/// Is `recv.name(..)`'s [[Get]] one the tower performs before every by-name
+/// arm: it can run a getter, and `name` is a property key?
+unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::ReadCode> {
+    if class_holder::is_non_property_member_name(name) {
+        return None;
+    }
+    super::method_call::member_read_code(recv, name)
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not
@@ -1412,6 +1109,12 @@ unsafe fn native_call_method_tower_keyed(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(result) =
+        crate::web_ffi::members::call_method(object, key.bytes, args_ptr, args_len)
+    {
+        return result;
+    }
     // #9675: a LEGACY BARE managed receiver — a real GC pointer that was never
     // NaN-boxed — must be reboxed under its true tag HERE, before the root
     // below and before the first probe. See `bare_receiver` for why the tail
@@ -1433,11 +1136,34 @@ unsafe fn native_call_method_tower_keyed(
             args_len,
         );
     }
+    // The name is validated once; the arms below ask for its text again.
+    key.text = key.text();
+    // The three arms below answer for a heap cell only.
+    let is_cell = JSValue::from_bits(object.to_bits()).is_pointer();
     // A builtin method of a plain Node Buffer (`buffer_dispatch`): no probe
     // below claims such a receiver, and each costs more than the method.
-    if let Some(name) = key.text() {
+    if let (true, Some(name)) = (is_cell, key.text) {
         if let Some(result) =
             super::buffer_dispatch::try_plain_buffer_method(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
+    // R-DECL-CALL: a builtin method of a typed array on its declared chain
+    // (`typed_array_chain::try_declared_chain_call`): as for the plain Buffer
+    // above, no probe below claims such a receiver.
+    if let (true, Some(name)) = (is_cell, key.text) {
+        if let Some(result) =
+            super::typed_array_chain::try_declared_chain_call(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
+    // A name of `%Object.prototype%` on a Promise, an Error, a typed array or a
+    // byte view: one lookup on the receiver's real chain, then the call. Every
+    // probe below would repeat a part of that lookup.
+    if is_cell {
+        if let Some(result) = object_proto::call_object_proto_name(object, &key, args_ptr, args_len)
         {
             return result;
         }
@@ -1576,12 +1302,17 @@ unsafe fn native_call_method_tower_keyed(
     let mut method_name: &str = &method_name_cow;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
-    let original_args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
-    } else {
-        Vec::new()
-    };
-    let arg_handles = root_scope.root_nanbox_f64_slice(&original_args);
+    // The caller's buffer is a plain stack slot that no collection rewrites, so
+    // it is read once, here. From this line on `args_ptr` names cells that are
+    // themselves roots: an arm that reads an argument through it reads where
+    // the argument is now, as one that reads `arg_handles` does.
+    // Declared after `root_scope` on purpose: locals drop in reverse order, so the cells are
+    // dropped first and their root slots are truncated right after, with no collection in
+    // between (a throw truncates them in the landing pad). Do not move it above `root_scope`,
+    // shadow it, or drop it early.
+    let arg_cells = super::arg_cells::ArgCells::copy(args_ptr, args_len);
+    let arg_handles = root_scope.root_arg_cells(arg_cells.cells()).handles();
+    let (args_ptr, args_len) = (arg_cells.as_ptr(), arg_cells.len());
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
     // #7528: these are CLOSURES, not values, and that is the entire fix.
     //
@@ -1688,6 +1419,38 @@ unsafe fn native_call_method_tower_keyed(
             let args = refreshed_args();
             return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
         }
+    }
+
+    // A member read that can run code (a getter on the chain, a Proxy trap) is
+    // the call's one [[Get]] (ECMA-262 13.3.6.1): its value, `undefined`
+    // included, is what the call calls, and no arm below reads the member
+    // again. The arms answer by name only where no read can be observed. A
+    // Proxy receiver has its own arm; a private or symbol member's internal
+    // alias is not a property key.
+    let read_code = if crate::proxy_hooks::proxy_is_proxy(object()) == 0 {
+        member_get_code(object(), method_name.as_bytes())
+    } else {
+        None
+    };
+    if let Some(code) = read_code {
+        // The name can be a heap string's bytes, and the read can collect.
+        let name = crate::string::OwnedStringBytes::copy_from_slice(method_name.as_bytes());
+        let function = root_scope.root_nanbox_f64(super::method_call::member_read_value(
+            object(),
+            name.as_bytes(),
+            code,
+        ));
+        if !super::method_call::member_value_is_callable(function.get_nanbox_f64()) {
+            let name = std::str::from_utf8_unchecked(name.as_bytes());
+            throw_member_not_a_function(&key, "", name);
+        }
+        let args = refreshed_args();
+        return super::method_call::js_method_call_value(
+            function.get_nanbox_f64(),
+            object(),
+            args.as_ptr(),
+            args.len(),
+        );
     }
 
     // An explicit `Object.setPrototypeOf(instance, proto)` replaces the
@@ -2019,13 +1782,18 @@ unsafe fn native_call_method_tower_keyed(
             // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
             // throws. Only a miss asks the links; the intrinsic names proved
             // theirs above. The read can collect: the links are asked of the
-            // rooted receiver, not of `raw_addr`.
+            // rooted receiver, not of `raw_addr`. A getter or a trap on the chain
+            // that answered `undefined` has run: the callee is that value, and
+            // the arms below would run the code a second time.
             let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
                 || override_read
                 || (!intrinsic_name
-                    && crate::closure::closure_chain_ends_in_null(
+                    && (crate::closure::closure_chain_ends_in_null(
                         crate::value::js_nanbox_get_pointer(object()) as usize,
-                    ));
+                    ) || super::method_call::lookup_is_observable(
+                        object(),
+                        method_name.as_bytes(),
+                    )));
             if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for
@@ -2097,50 +1865,6 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // A method stored as an own accessor — `{ get next() { return fn } }` or
-    // `Object.defineProperty(o, "next", { get })` — must invoke the getter
-    // (this = receiver) to obtain the method function, then call THAT. The big
-    // dispatch below reads the raw field slot, which holds no callable for an
-    // accessor-only property, so a fused `o.next(args)` mis-resolved to
-    // undefined (decomposed `const f = o.next; f(args)` worked because the read
-    // goes through the getter-aware property path). Hit by `yield*` over a
-    // sync/async iterator whose `next`/`value`/`done` are getters (test262
-    // yield-star-* with `get next()`). `get_accessor_descriptor` is a cheap
-    // keyed HashMap lookup (no deref), gated on the accessor hot-path flag so
-    // non-accessor programs skip it entirely.
-    if jsval().is_pointer() {
-        let obj_usize = crate::value::js_nanbox_get_pointer(object()) as usize;
-        if crate::value::addr_class::is_above_handle_band(obj_usize) {
-            if let Some(acc) = crate::object::get_accessor_descriptor(obj_usize, method_name) {
-                if acc.get != 0 {
-                    let getter = (acc.get & crate::value::POINTER_MASK)
-                        as *const crate::closure::ClosureHeader;
-                    if !getter.is_null() {
-                        let method_fn = crate::closure::js_closure_call0(
-                            getter,
-                            crate::closure::JsThis::from_f64(object()),
-                        );
-                        let bound = crate::closure::clone_closure_rebind_this(
-                            method_fn.to_bits(),
-                            object(),
-                        );
-                        // #7803: two collection points above this line — the
-                        // getter is USER CODE and the rebind allocates — so
-                        // the caller's raw buffer is stale. Re-read the rooted
-                        // arguments.
-                        let call_args = refreshed_args();
-                        return crate::closure::native_call_value_this(
-                            f64::from_bits(bound),
-                            crate::closure::JsThis::from_f64(object()),
-                            call_args.as_ptr(),
-                            call_args.len(),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
     // Check if this is a JS handle (V8 object from JS runtime)
     if crate::value::is_js_handle(object()) {
         let func_ptr =
@@ -2181,17 +1905,23 @@ unsafe fn native_call_method_tower_keyed(
     // through the target's prototype chain) then `Call(method, proxy, args)`
     // with `this` bound to the proxy itself.
     if crate::proxy_hooks::proxy_is_proxy(object()) == 1 {
-        let key = crate::string::js_string_from_bytes(
+        // The name can be a heap string's bytes, and the trap can collect.
+        let name = crate::string::OwnedStringBytes::copy_from_slice(method_name.as_bytes());
+        let method_name = std::str::from_utf8_unchecked(name.as_bytes());
+        let key_string = crate::string::js_string_from_bytes(
             method_name_ptr as *const u8,
             method_name_len as u32,
         );
-        let key_box = f64::from_bits(JSValue::string_ptr(key).bits());
+        let key_box = f64::from_bits(JSValue::string_ptr(key_string).bits());
         let key_handle = root_scope.root_nanbox_f64(key_box);
         let method_value = crate::proxy_hooks::proxy_get(
             object_handle.get_nanbox_f64(),
             key_handle.get_nanbox_f64(),
         );
         let method_handle = root_scope.root_nanbox_f64(method_value);
+        if !super::method_call::member_value_is_callable(method_handle.get_nanbox_f64()) {
+            throw_member_not_a_function(&key, "", method_name);
+        }
         // First Get the method through the trap. Only the actual Array
         // builtin may enter the generic engine; a trap's replacement must
         // be called with the original Proxy receiver.
@@ -2248,14 +1978,17 @@ unsafe fn native_call_method_tower_keyed(
     // above does it. A BORROWED builtin (`m.get = Map.prototype.get`) is not a
     // user method and falls through to the native arms — dispatching it by
     // name again is how an earlier attempt recursed until the stack ran out.
-    if let Some(result) = crate::object::own_override::call_own_user_method(
-        object,
-        method_name,
-        // SAFETY: a call site's callee text is a static NUL-terminated string.
-        unsafe { key.callee_text() },
-        refreshed_args,
-    ) {
-        return result;
+    // A primitive has no own property to ask for.
+    if jsval().is_pointer() {
+        if let Some(result) = crate::object::own_override::call_own_user_method(
+            object,
+            method_name,
+            // SAFETY: a call site's callee text is a static NUL-terminated string.
+            unsafe { key.callee_text() },
+            refreshed_args,
+        ) {
+            return result;
+        }
     }
 
     // A typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
@@ -2267,6 +2000,9 @@ unsafe fn native_call_method_tower_keyed(
         return result;
     }
 
+    // (The Object.prototype names of a Promise, an Error, a typed array and a
+    // byte view were answered by `call_object_proto_name`.)
+    //
     // `hasOwnProperty` / `propertyIsEnumerable` on a receiver that is not an
     // ordinary object (a primitive, function, class, array, collection, typed
     // array, …): the kind dispatchers below answer by name, and for these two
@@ -2285,6 +2021,7 @@ unsafe fn native_call_method_tower_keyed(
         &object_handle,
         &arg_handles,
         object(),
+        &key,
         method_name,
         method_name_ptr,
         method_name_len,
@@ -2314,8 +2051,7 @@ unsafe fn native_call_method_tower_keyed(
         &arg_handles,
         object(),
         method_name,
-        method_name_ptr,
-        method_name_len,
+        key.callee_text,
         args_ptr,
         args_len,
     ) {
@@ -2334,6 +2070,14 @@ unsafe fn native_call_method_tower_keyed(
         args_len,
     ) {
         return r;
+    }
+
+    if jsval().is_pointer() {
+        if let Some(r) =
+            collection_methods::call_undeclared_member(object(), &key, method_name, refreshed_args)
+        {
+            return r;
+        }
     }
 
     if let Some(r) = collection_methods::dispatch_raw_pointer(
@@ -2554,6 +2298,11 @@ unsafe fn native_call_method_tower_keyed(
                 // method must be looked up on the prototype, as for [[Get]].
                 let field_val = crate::object::key_attrs::object_slot_data(obj as *const _, slot);
                 if field_val.bits() != crate::value::TAG_HOLE {
+                    if !super::method_call::member_value_is_callable(f64::from_bits(
+                        field_val.bits(),
+                    )) {
+                        throw_member_not_a_function(&key, "", method_name);
+                    }
                     // Keep the existing boxed and legacy raw-closure bridge.
                     let bound = crate::closure::clone_closure_rebind_this(
                         field_val.bits(),
@@ -2605,15 +2354,12 @@ unsafe fn native_call_method_tower_keyed(
                         )
                     });
             if let Some(field_val) = inherited {
-                // #11700: an inherited no-op-backed built-in method re-enters
-                // this tower by name; fall through to the native arms below.
-                if !field_val.is_undefined()
-                    && !field_val.is_null()
-                    && !is_self_redispatching_proto_method(
-                        f64::from_bits(field_val.bits()),
-                        method_name,
-                    )
-                {
+                if !field_val.is_undefined() && !field_val.is_null() {
+                    if !super::method_call::member_value_is_callable(f64::from_bits(
+                        field_val.bits(),
+                    )) {
+                        throw_member_not_a_function(&key, "", method_name);
+                    }
                     let bound = crate::closure::clone_closure_rebind_this(
                         field_val.bits(),
                         f64::from_bits(jsval().bits()),
@@ -2789,8 +2535,6 @@ unsafe fn native_call_method_tower_keyed(
     // subclass, an inherits-pattern alias): every user-defined layer (own
     // fields, vtable, prototype walk) has missed, so only an inherited
     // built-in reaches here, and it runs on the instance's native backing.
-    // The same forward serves the built-in prototype method VALUE the
-    // instance's holder chain answers (`try_dispatch_value_called_proto_method`).
     {
         let args = refreshed_args();
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {
@@ -3019,6 +2763,7 @@ mod receiver_repr_guard_tests {
                 &object,
                 &[],
                 1.25,
+                &class_holder::MethodKey::bytes(b"receiver_repr_miss"),
                 "receiver_repr_miss",
                 std::ptr::null(),
                 0,

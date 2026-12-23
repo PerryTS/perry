@@ -1,0 +1,1 @@
+- Release binaries are smaller (Freehand: 74 KB, idle RSS -0.35 MB): fetch request headers, diagnostic backtraces, the interpreter finalizer and fs error properties take less code; fetch now sends headers in order and every set-cookie (#17123).

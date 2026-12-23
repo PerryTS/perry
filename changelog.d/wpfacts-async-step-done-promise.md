@@ -1,0 +1,1 @@
+wpfacts: an async generator's `next()`/`return()` promise settles with its iterator result (`AsyncStepDone` = `Promise.resolve(value)`), so a `.then` handler's `r.value` is no longer proven dead; `tls.rootCertificates` and `module.globalPaths` (namespace references to string-element host arrays) are declared `strings`, so their elements are strings, not nothing.

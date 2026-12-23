@@ -15,17 +15,20 @@
 //!   - `get_value(handle) -> f64` (NaN-boxed string)
 
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::HeldCallback;
+use crate::widgets::text_input;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, AnyThread, DefinedClass};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;
+use perry_ui::callback::Callback;
 use perry_ui::js;
 use std::cell::RefCell;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
+
+pub use crate::widgets::text_input::{get_value, set_string as set_value};
 
 /// Both the data source and the delegate of the wheel. The text field owns it, through the
 /// action of its edits.
@@ -33,7 +36,7 @@ pub struct PerryComboboxDelegateIvars {
     handle: i64,
     /// The rows of the wheel.
     items: RefCell<Vec<String>>,
-    on_change: HeldCallback,
+    on_change: Callback,
 }
 
 define_class!(
@@ -90,7 +93,7 @@ impl PerryComboboxDelegate {
         let this = Self::alloc().set_ivars(PerryComboboxDelegateIvars {
             handle,
             items: RefCell::default(),
-            on_change: HeldCallback::new(on_change),
+            on_change: Callback::new(on_change),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -102,7 +105,7 @@ impl PerryComboboxDelegate {
     fn changed(&self, value: &str) {
         // The callback may end the life of the field, which owns this delegate.
         let on_change = self.ivars().on_change.clone();
-        on_change.call("combobox onChange", Some(js::string(value)));
+        on_change.call(|| js::string(value));
     }
 }
 
@@ -146,8 +149,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
         let _: () = msg_send![&*field_view, setInputView: &*picker];
 
         on_event(&field_view, event::EDITING_CHANGED, move |field| {
-            let text: Retained<NSString> = unsafe { msg_send![field, text] };
-            delegate.changed(&text.to_string());
+            delegate.changed(&unsafe { text_input::read(field) });
         });
 
         handle
@@ -173,25 +175,4 @@ pub fn add_item(handle: i64, value_ptr: *const u8) {
         // Safe also while the picker is offscreen.
         let _: () = msg_send![&*picker, reloadAllComponents];
     }
-}
-
-/// Replace the editable text content of the combobox. Does not fire
-/// `on_change` — matches macOS `setStringValue:` semantics.
-pub fn set_value(handle: i64, value_ptr: *const u8) {
-    let value = unsafe { str_from_header(value_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns = NSString::from_str(&value);
-        unsafe {
-            let _: () = msg_send![&*view, setText: &*ns];
-        }
-    }
-}
-
-/// Get the current editable text content as a NaN-boxed string.
-pub fn get_value(handle: i64) -> f64 {
-    let text = super::get_widget(handle).map(|view| {
-        let text: Retained<NSString> = unsafe { msg_send![&*view, text] };
-        text.to_string()
-    });
-    js::optional_string(text.as_deref())
 }

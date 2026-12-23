@@ -39,7 +39,7 @@ pub(crate) mod builder_fold;
 mod context;
 mod context_new;
 pub(crate) use context::perry_ui_factory_returns_handle;
-mod call_site_text;
+pub(crate) mod call_site_text;
 pub(crate) mod class_capture_scope;
 pub(crate) mod expr_assign;
 mod expr_call;
@@ -65,6 +65,8 @@ pub fn native_frontend_host_constructor_name(name: &str) -> bool {
         false
     }
 }
+
+pub(crate) use expr_new::written_global::constructs_written_global;
 
 /// `new <callee>` constructs with the host realm's constructor
 /// ([`native_host::host_constructs`]); never without a native host.
@@ -98,10 +100,21 @@ pub(crate) fn native_host_builds_web_object(
 }
 
 pub(crate) use expr_member::{
-    is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ,
-    PRIV_OP_WRITE,
+    is_fetch_response_getter_name, private_storage_property, unwrap_transparent,
+    wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
 };
 mod expr_misc;
+/// The Web constructors exported by node:buffer and the argument index
+/// of their options dictionary. A bare global is a live property read,
+/// while a resolved module export holds the intrinsic.
+pub fn buffer_constructor_options_index(name: &str) -> Option<usize> {
+    match name {
+        "Blob" => Some(1),
+        "File" => Some(2),
+        _ => None,
+    }
+}
+
 mod expr_new;
 mod expr_new_builtins;
 mod expr_object;
@@ -130,12 +143,14 @@ mod pre_scan;
 pub(crate) use pre_scan::*;
 mod closure_analysis;
 mod const_fold_fn;
+pub(crate) mod dead_zone;
 mod enum_image;
 mod eval_super_scan;
 pub(crate) mod fn_ctor_env;
 mod global_eval_hoist;
 mod run_once;
 pub use run_once::class_names as run_once_class_names;
+mod loop_head_cells;
 pub(crate) mod shared_mutable_capture;
 pub(crate) mod type_widening;
 pub(crate) mod unrebound_params;
@@ -145,6 +160,10 @@ pub(crate) use decorators::*;
 pub use decorators::{installs_reflect_metadata, prepend_reflect_metadata_install};
 mod template;
 pub(crate) use template::*;
+mod tool_decl;
+pub(crate) use tool_decl::{
+    is_tools_annotation, lower_tool_decl, pre_register_tools_import, tool_registrations,
+};
 mod widget_decl;
 pub(crate) use widget_decl::*;
 
@@ -167,10 +186,7 @@ mod typed_parse;
 pub(crate) use typed_parse::{extract_typed_parse_source_order, resolve_typed_parse_ty};
 
 mod array_fold;
-pub(crate) use array_fold::{
-    is_known_array_prototype_method, is_known_namespace_static_function,
-    is_known_object_prototype_method, is_known_string_prototype_method, try_fold_array_method_call,
-};
+pub(crate) use array_fold::{is_known_array_prototype_method, try_fold_array_method_call};
 
 pub mod class_tdz;
 mod lower_module_fn;
@@ -217,11 +233,15 @@ mod for_of_counter_tests;
 #[cfg(test)]
 mod late_assigned_client_request_tests;
 #[cfg(test)]
+mod module_lexical_ids_tests;
+#[cfg(test)]
 mod proxy_binding_tests;
 #[cfg(test)]
 mod reflect_metadata_install_tests;
 #[cfg(test)]
 mod shim_named_import_tests;
+#[cfg(test)]
+mod suspending_destructuring_tests;
 #[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]

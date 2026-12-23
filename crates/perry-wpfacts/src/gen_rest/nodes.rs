@@ -32,6 +32,17 @@ impl<'a> Gen<'a> {
             }
         }
         let owner = self.begin_indexed_owner(mi, t, e);
+        // R-TA-SLICE-OWNER: the element kind of this birth, whatever its
+        // argument (a receiver kind for `ta_slice`).
+        let kind = match e {
+            Expr::TypedArrayNew { kind, .. } => Some(*kind),
+            Expr::Uint8ArrayNew(..) | Expr::Uint8ArrayFrom(..) => Some(1),
+            _ => None,
+        };
+        if let (Some(k), TokKind::Obj(tm, _)) = (kind, &self.m.toks[t as usize]) {
+            let tm = *tm;
+            crate::ta_slice::site_kind_of(&mut self.m, tm, k);
+        }
         self.note_ta_birth_len(mi, t, e, args.first().copied());
         if let Some(&v) = args.first() {
             let vals = crate::builtins::typed_array_methods::source(&mut self.m, call, v);
@@ -250,13 +261,20 @@ impl<'a> Gen<'a> {
 
     /// A primitive container whose operands were already evaluated and are
     /// coerced by nothing.
-    pub(super) fn primbox_kids_none(&mut self, fx: &Fx, why: &str) -> NodeId {
-        self.prim_box_op(fx, &[], why, Protocol::OwnKeys)
+    pub(super) fn primbox_kids_none(&mut self, fx: &Fx, why: &str, nested: bool) -> NodeId {
+        self.prim_box_op(fx, &[], why, Protocol::OwnKeys, nested)
     }
 
-    pub(super) fn primbox_kids(&mut self, fx: &Fx, e: &Expr, why: &str, proto: Protocol) -> NodeId {
+    pub(super) fn primbox_kids(
+        &mut self,
+        fx: &Fx,
+        e: &Expr,
+        why: &str,
+        proto: Protocol,
+        nested: bool,
+    ) -> NodeId {
         let ks = kids(e);
-        self.prim_box_op(fx, &ks, why, proto)
+        self.prim_box_op(fx, &ks, why, proto, nested)
     }
 
     pub(crate) fn bobj(&mut self, mi: u32, what: &'static str) -> (Tok, NodeId) {

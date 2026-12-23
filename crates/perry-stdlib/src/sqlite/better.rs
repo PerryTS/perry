@@ -242,6 +242,12 @@ pub(crate) unsafe fn params_from_array(
             } else {
                 params.push(Box::new(rusqlite::types::Null));
             }
+        } else if JSValue::from_bits(bits).is_short_string() {
+            // An inline (SSO) string carries its characters in the value; its
+            // NaN bits are not a number.
+            let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
+            let n = JSValue::from_bits(bits).short_string_to_buf(&mut buf);
+            params.push(Box::new(String::from_utf8_lossy(&buf[..n]).into_owned()));
         } else {
             // Regular f64 number
             if val.fract() == 0.0 && val >= i64::MIN as f64 && val <= i64::MAX as f64 {
@@ -434,47 +440,6 @@ pub unsafe extern "C" fn js_sqlite_stmt_all(
         }
     }
     result.get_raw_mut_ptr()
-}
-
-/// db.pragma(pragma, value?) -> any
-///
-/// Execute a PRAGMA statement.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_sqlite_pragma(
-    db_handle: Handle,
-    pragma_ptr: *const StringHeader,
-    value_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let pragma = match string_from_header(pragma_ptr) {
-        Some(p) => p,
-        None => return std::ptr::null_mut(),
-    };
-
-    require_database_open(db_handle);
-
-    let value = string_from_header(value_ptr);
-
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
-        if let Ok(conn) = db.conn.lock() {
-            let sql = if let Some(v) = value {
-                format!("PRAGMA {} = {}", pragma, v)
-            } else {
-                format!("PRAGMA {}", pragma)
-            };
-
-            if let Ok(mut stmt) = conn.prepare(&sql) {
-                let mut rows = stmt.query([]);
-                if let Ok(ref mut rows) = rows {
-                    if let Ok(Some(row)) = rows.next() {
-                        let result: String = row.get(0).unwrap_or_default();
-                        return js_string_from_bytes(result.as_ptr(), result.len() as u32);
-                    }
-                }
-            }
-        }
-    }
-
-    std::ptr::null_mut()
 }
 
 /// The transaction wrapper function — called when the returned closure is invoked.

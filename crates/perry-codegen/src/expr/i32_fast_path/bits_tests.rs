@@ -28,7 +28,7 @@ use super::{i32_chain_magnitude_bits, FlatConstInfo, I32ChainEnv};
 struct Tables {
     i32_slots: HashMap<u32, String>,
     flat_const_arrays: HashMap<u32, FlatConstInfo>,
-    array_row_aliases: HashMap<u32, (u32, Box<Expr>)>,
+    array_row_aliases: HashMap<u32, (u32, String)>,
     integer_locals: HashSet<u32>,
     const_number_locals: HashMap<u32, f64>,
     empty_fns: HashSet<u32>,
@@ -59,6 +59,8 @@ impl Tables {
             clamp_u8_fns: &self.empty_fns,
             integer_returning_fns: &self.empty_fns,
             i32_identity_fns: &self.empty_fns,
+            unsigned_locals: &self.empty_fns,
+            fact_consts: None,
         }
     }
 }
@@ -106,6 +108,7 @@ fn k() -> Expr {
 
 fn byte() -> Expr {
     Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(3)),
         index: Box::new(Expr::Integer(0)),
     }
@@ -236,7 +239,14 @@ fn unproven_byte_reads_are_leaves_only_under_toint32() {
     assert_eq!(bits(&byte()), None);
     assert_eq!(bits(&mul(byte(), byte())), None);
     assert_eq!(bits(&add(byte(), Expr::Integer(1))), None);
-    assert_eq!(bits(&bin(BinaryOp::BitOr, add(byte(), Expr::Integer(1)), Expr::Integer(0))), Some(32));
+    assert_eq!(
+        bits(&bin(
+            BinaryOp::BitOr,
+            add(byte(), Expr::Integer(1)),
+            Expr::Integer(0)
+        )),
+        Some(32)
+    );
     assert_eq!(bits(&and(byte(), Expr::Integer(0x0f))), Some(4));
     assert_eq!(bits(&bin(BinaryOp::BitXor, byte(), x())), Some(32));
     assert_eq!(bits(&add(and(byte(), Expr::Integer(0xff)), x())), Some(33));
@@ -441,4 +451,111 @@ fn clz32_is_a_six_bit_leaf() {
     let step = bin(BinaryOp::Sub, Expr::Integer(31), clz32(lowest));
     assert_eq!(bits(&step), Some(7));
     assert_eq!(bits(&bin(BinaryOp::UShr, step, Expr::Integer(3))), Some(29));
+}
+
+/// R-CONST-LEAF: the facts' constants, keyed by local.
+struct FactConsts(HashMap<u32, i64>);
+
+impl super::FactConstLeaf for FactConsts {
+    fn fact_const_leaf(&self, id: u32) -> Option<i64> {
+        self.0.get(&id).copied()
+    }
+}
+
+/// R-CONST-LEAF: local 9 (`c1 = 4017`, 12 bits) is a literal leaf, local 10
+/// (`2^32 + 1`) is outside int32 and no leaf, and neither is in
+/// `integer_locals`. The 2^53 rule applies as to a literal: `4017 * x * x`
+/// (12 + 32 + 32 bits) leaves the chain, `4017 * x` stays.
+#[test]
+fn fact_const_is_a_literal_leaf() {
+    let tables = Tables::new();
+    let consts = FactConsts(HashMap::from([(9, 4017), (10, (1i64 << 32) + 1)]));
+    let env = super::I32ChainEnv {
+        fact_consts: Some(&consts),
+        ..tables.env()
+    };
+    let c1 = || Expr::LocalGet(9);
+    assert_eq!(i32_chain_magnitude_bits(&c1(), env), Some(12));
+    assert_eq!(i32_chain_magnitude_bits(&mul(c1(), x()), env), Some(44));
+    assert_eq!(
+        i32_chain_magnitude_bits(&mul(mul(c1(), x()), x()), env),
+        None
+    );
+    assert_eq!(
+        i32_chain_magnitude_bits(&mul(Expr::LocalGet(10), x()), env),
+        None
+    );
+    // Without the facts the binding is no leaf at all.
+    assert_eq!(bits(&mul(c1(), x())), None);
+}
+
+/// A clamp compares its arguments, so each must be an exact int32. The low 32
+/// bits of `x + x` (33 bits) and of `x >>> 0` are another number: past 2^31
+/// `clampU8(x + x)` is 255, not 0. An identity helper passes its argument's
+/// bound on.
+#[test]
+fn a_clamp_call_needs_exact_int32_arguments() {
+    let tables = Tables::new();
+    let only = |id: u32| HashSet::from([id]);
+    let (clamp3, clamp_u8, identity) = (only(20), only(21), only(22));
+    let env = super::I32ChainEnv {
+        clamp3_fns: &clamp3,
+        clamp_u8_fns: &clamp_u8,
+        integer_returning_fns: &identity,
+        i32_identity_fns: &identity,
+        ..tables.env()
+    };
+    let call = |id: u32, args: Vec<Expr>| Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(id)),
+        args,
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    };
+    let bits = |e: Expr| i32_chain_magnitude_bits(&e, env);
+    let sum = || bin(BinaryOp::Add, x(), x());
+    let wrapped = || bin(BinaryOp::BitOr, sum(), Expr::Integer(0));
+    let unsigned = || bin(BinaryOp::UShr, x(), Expr::Integer(0));
+    let byte = || bin(BinaryOp::BitAnd, x(), Expr::Integer(255));
+    assert_eq!(bits(call(21, vec![wrapped()])), Some(8));
+    assert_eq!(bits(call(21, vec![byte()])), Some(8));
+    assert_eq!(bits(call(21, vec![sum()])), None);
+    assert_eq!(bits(call(21, vec![unsigned()])), None);
+    assert_eq!(bits(call(21, vec![])), None);
+    let zero = || Expr::Integer(0);
+    assert_eq!(
+        bits(call(20, vec![byte(), zero(), Expr::Integer(9)])),
+        Some(8)
+    );
+    assert_eq!(bits(call(20, vec![sum(), zero(), Expr::Integer(9)])), None);
+    assert_eq!(bits(call(20, vec![byte(), zero()])), None);
+    assert_eq!(bits(call(22, vec![sum()])), Some(33));
+    assert_eq!(bits(call(22, vec![])), None);
+}
+
+/// `Math.min` and `Math.max` compare their operands, so each must be an int32:
+/// `x + 1` may be 2^31, and the slot of an unsigned local holds other bits.
+#[test]
+fn a_selection_compares_int32_operands() {
+    let mut tables = Tables::new();
+    tables.i32_slots = HashMap::from([(1, "%a".into()), (2, "%b".into())]);
+    let unsigned = HashSet::from([2]);
+    let env = super::I32ChainEnv {
+        unsigned_locals: &unsigned,
+        ..tables.env()
+    };
+    let min = |a: Expr| i32_chain_magnitude_bits(&Expr::MathMin(vec![a, Expr::Integer(5)]), env);
+    let binary = |op, right| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(x()),
+        right: Box::new(Expr::Integer(right)),
+    };
+    assert_eq!(min(x()), Some(32));
+    assert_eq!(min(binary(BinaryOp::BitOr, 0)), Some(32));
+    assert_eq!(min(binary(BinaryOp::BitAnd, 255)), Some(8));
+    assert_eq!(min(binary(BinaryOp::Add, 1)), None);
+    assert_eq!(min(Expr::LocalGet(2)), None);
+    assert_eq!(min(Expr::MathMax(vec![binary(BinaryOp::Add, 1)])), None);
 }

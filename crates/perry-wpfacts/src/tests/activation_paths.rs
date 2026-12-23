@@ -5,8 +5,10 @@
 //! claim that dropped those paths would exclude a body Node runs. Two paths
 //! carry one transfer where the solver activates twice: a plain call into a
 //! summarized callee (`call` and its `this` binding), a getter under a
-//! constant computed key (`computed` at registration and `accessor` at the
-//! read). Leaving out either alone keeps the body active (a control).
+//! constant computed key (`computed` at registration, `accessor` at the
+//! read, and `call` and `this` where the read is the getter's ordinary call
+//! on its receiver, rule R-ACC-RECV). Leaving out either alone keeps the
+//! body active (a control).
 //! A private method called from the constructor of a class a mixin extends
 //! is the first kind: its call selects the declaring member (CXCHK0 found
 //!  excluded while Node ran it, before private calls were followed).
@@ -76,8 +78,16 @@ const k = "dyn";
 class C { get [k]() { return hit() + 6; } }
 console.log((new C() as any).dyn);
 "#,
-        "computed+accessor",
-        &["computed", "accessor", "call"],
+        // Rule R-ACC-RECV: the read is the getter's ordinary call on its
+        // receiver, so the call binding (`call` and its `this`) carries the
+        // getter's body, and it also carries `hit()` inside that body. Of
+        // all 64 subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`: no set
+        // without `call` does. The set names every path that carries the
+        // getter: registration (`computed`), the group (`accessor`) and the
+        // read's call binding (`call`, `this`).
+        "computed+accessor+call+this",
+        &["computed", "accessor", "this", "call"],
     ),
     (
         "private-method-of-a-mixin-base",
@@ -125,7 +135,12 @@ function hit() { return 1; }
 class G { static get x() { return hit(); } }
 console.log(G.x);
 "#,
-        "accessor",
+        // Rule R-ACC-RECV: the access is the accessor's ordinary call on
+        // the class object, so the call binding (`call` and its `this`)
+        // carries the accessor's body and `hit()` inside it. Of all 64
+        // subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`.
+        "accessor+call+this",
         &["call", "this", "escape", "computed"],
     ),
     (
@@ -137,7 +152,12 @@ class T extends S {}
 T.c = 1;
 console.log("set");
 "#,
-        "accessor",
+        // Rule R-ACC-RECV: the access is the accessor's ordinary call on
+        // the class object, so the call binding (`call` and its `this`)
+        // carries the accessor's body and `hit()` inside it. Of all 64
+        // subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`.
+        "accessor+call+this",
         &["call", "this", "escape", "computed"],
     ),
 ];
@@ -202,6 +222,30 @@ function live() {
 console.log(live());
 "#;
     assert!(!hit_runs(src, None), "hit active through a dead closure");
+}
+
+#[test]
+fn apply_reads_and_converts_length_before_passing_elements() {
+    for target in ["function f(x: any) {}", "function f(...xs: any[]) {}"] {
+        let src = format!(
+            r#"
+function hit() {{ return 1; }}
+function unrelated() {{ return 2; }}
+{target}
+const list = {{
+  get length() {{ return {{ valueOf() {{ return hit(); }} }}; }},
+  get extra() {{ return unrelated(); }},
+  0: 42
+}};
+f.apply(null, list as any);
+"#
+        );
+        assert!(hit_runs(&src, None), "{src}");
+        let control = src
+            .replace("return hit();", "return 1;")
+            .replace("return unrelated();", "return hit();");
+        assert!(!hit_runs(&control, None), "{control}");
+    }
 }
 
 #[test]
@@ -470,4 +514,176 @@ console.log(live(), box.f());
         hit_runs(src, None),
         "hit inactive through a live closure's store"
     );
+}
+
+#[test]
+fn a_specialized_creator_feeds_the_shared_executor_without_running_the_generic() {
+    let src = r#"
+function hit() { console.log("called"); }
+function wrap<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>(resolve => {
+    p.then(value => { hit(); resolve(value); });
+  });
+}
+wrap<boolean>(Promise.resolve(true));
+"#;
+    let module = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    perry_hir::monomorphize_module(&mut hir);
+    let pf = crate::compute(&[("t.ts".into(), &hir)], &FactsConfig::default());
+    assert!(pf.body_reach.complete);
+    let active = |name: &str| {
+        let f = hir.functions.iter().find(|f| f.name == name).expect(name);
+        pf.body_reach.bodies.iter().any(|(_, id, _)| *id == f.id)
+    };
+    assert!(active("wrap$bool"));
+    assert!(!active("wrap"));
+    assert!(active("hit"));
+}
+
+/// The primitive kinds of each binding `name` a specialization declares, in
+/// function order, and whether one of them is claimed a constant.
+fn specialized(src: &str, name: &str, sabotage: Option<&str>) -> (Vec<u16>, bool) {
+    let module = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    perry_hir::monomorphize_module(&mut hir);
+    let mut ids = Vec::new();
+    for f in hir.functions.iter().filter(|f| f.name.contains('$')) {
+        perry_hir::tdz_check::for_each_stmt_deep(&f.body, &mut |s| match s {
+            perry_hir::Stmt::Let { id, name: n, .. } if n == name => ids.push(*id),
+            _ => {}
+        });
+    }
+    assert!(!ids.is_empty(), "no specialization declares {name}");
+    let cfg = FactsConfig {
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    let pf = crate::compute(&[("t.ts".into(), &hir)], &cfg);
+    let mb = pf.bindings_for("t.ts").unwrap();
+    let kinds = ids.iter().map(|id| {
+        let b = mb.locals.iter().find(|(i, _)| i == id).expect("facts");
+        assert!(!b.1.top, "{name} is unknown");
+        b.1.prims
+    });
+    let constant = mb.const_numbers.iter().any(|(id, _)| ids.contains(id));
+    (kinds.collect(), constant)
+}
+
+/// ECMA-262 10.2.3 and 9.1.1.1.5: the closure's store is a store of the
+/// binding of the frame that created it.
+#[test]
+fn a_store_in_a_shared_closure_body_reaches_the_specializations_binding() {
+    use crate::model::prim::{NUM, STR};
+    let src = r#"
+function last<T>(xs: T[]): any { let v: any = 0; xs.forEach((x) => { v = x; }); return v; }
+console.log(last<string>(["a"]));
+"#;
+    assert_eq!(specialized(src, "v", None), (vec![NUM | STR], false));
+    let nested = r#"
+function last<T>(xs: T[]): any {
+  let v: any = 0;
+  xs.forEach((x) => { xs.forEach((y) => { v = y; }); });
+  return v;
+}
+console.log(last<string>(["a"]));
+"#;
+    assert_eq!(specialized(nested, "v", None), (vec![NUM | STR], false));
+    let counter = r#"
+function count<T>(xs: T[]): number { let n = 0; xs.forEach(() => { n++; }); return n; }
+console.log(count<string>(["a", "b"]));
+"#;
+    assert_eq!(specialized(counter, "n", None), (vec![NUM], false));
+    // Negative control: without the edge the initializer is all there is.
+    let cut = Some("sharedcapture");
+    assert_eq!(specialized(src, "v", cut), (vec![NUM], true));
+    assert_eq!(specialized(counter, "n", cut), (vec![NUM], true));
+}
+
+/// A capture the body only reads stays one-way: the specializations share
+/// the body, not their bindings.
+#[test]
+fn a_read_only_capture_keeps_each_specializations_values_apart() {
+    use crate::model::prim::{NUM, STR};
+    let src = r#"
+function read<T>(x: T): any { const v: any = x; const get = () => v; get(); return v; }
+console.log(read<number>(1), read<string>("a"));
+"#;
+    let (mut kinds, _) = specialized(src, "v", None);
+    kinds.sort_unstable();
+    let mut want = vec![NUM, STR];
+    want.sort_unstable();
+    assert_eq!(kinds, want);
+}
+
+/// The bindings the statements of `f` itself declare (closure bodies not
+/// entered).
+fn frame_declarations(f: &perry_hir::Function) -> Vec<u32> {
+    let mut ids = Vec::new();
+    perry_hir::tdz_check::for_each_stmt_shallow(&f.body, &mut |s| match s {
+        perry_hir::Stmt::Let { id, .. } => ids.push(*id),
+        perry_hir::Stmt::PreallocateBoxes(b) | perry_hir::Stmt::PreallocateTdzBoxes(b) => {
+            ids.extend(b.iter().copied())
+        }
+        _ => {}
+    });
+    ids
+}
+
+/// ECMA-262 10.2.3 (OrdinaryFunctionCreate): a step body names the bindings
+/// of the frame that created it. The generator lowering declares a local
+/// that lives across a step in the frame and initializes it in the step
+/// body; each specialization's frame has its own. Under one id the never
+/// called template owned the binding of `f`, and the call `f(x)` after the
+/// step had no callee.
+#[test]
+fn a_local_function_of_a_generic_step_function_runs() {
+    let forms = [
+        (
+            "generator",
+            "function* run<T>(xs: T[]): Generator<any> { const f = (x: T) => { hit(); }; for (const x of xs) { f(x); yield 1; } }
+             console.log([...run<number>([1, 2])].length);",
+        ),
+        (
+            "generator, the function calls itself",
+            "function* run<T>(xs: T[]): Generator<any> { const f = (x: T, d: number = 1) => { if (d > 0) { f(x, d - 1); return; } hit(); }; for (const x of xs) { f(x); yield 1; } }
+             console.log([...run<number>([1, 2])].length);",
+        ),
+        (
+            "async function",
+            "async function run<T>(xs: T[]): Promise<number> { const f = (x: T) => { hit(); }; for (const x of xs) { await null; f(x); } return xs.length; }
+             run<number>([1, 2]).then((n) => console.log(n));",
+        ),
+        (
+            "async generator",
+            "async function* run<T>(xs: T[]): AsyncGenerator<any> { const f = (x: T) => { hit(); }; for (const x of xs) { await null; f(x); yield 1; } }
+             (async () => { for await (const v of run<number>([1, 2])) console.log(v); })();",
+        ),
+    ];
+    for (name, body) in forms {
+        let src = format!("function hit() {{ console.log(\"called\"); }}\n{body}");
+        let module = perry_parser::parse_typescript(&src, "t.ts").unwrap();
+        let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+        perry_transform::transform_async_to_generator(&mut hir);
+        perry_transform::transform_generators(&mut hir);
+        perry_hir::monomorphize_module(&mut hir);
+        let frames: Vec<_> = hir
+            .functions
+            .iter()
+            .filter(|f| f.name == "run" || f.name.starts_with("run$"))
+            .collect();
+        assert_eq!(frames.len(), 2, "{name}: a template and a specialization");
+        let (a, b) = (frame_declarations(frames[0]), frame_declarations(frames[1]));
+        assert!(a.len() > 1, "{name}: the frame declares its step locals");
+        for id in &a {
+            assert!(!b.contains(id), "{name}: two frames declare local {id}");
+        }
+        let pf = crate::compute(&[("t.ts".into(), &hir)], &FactsConfig::default());
+        assert!(pf.body_reach.complete, "{name}");
+        let hit = hir.functions.iter().find(|f| f.name == "hit").unwrap();
+        assert!(
+            pf.body_reach.bodies.iter().any(|(_, id, _)| *id == hit.id),
+            "{name}: the local function's body is held never to run"
+        );
+    }
 }

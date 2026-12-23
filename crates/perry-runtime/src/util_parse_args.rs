@@ -54,7 +54,10 @@ struct ParseSpecs<'s> {
 
 impl<'s> ParseSpecs<'s> {
     fn option(&self, name: &str) -> Option<&OptionSpec<'s>> {
-        self.options.iter().find(|(n, _)| n == name).map(|(_, spec)| spec)
+        self.options
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, spec)| spec)
     }
 
     /// The long option `-<short>` names: the first option declaring `short`,
@@ -103,8 +106,7 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
 
     let args_value = scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_ARGS)));
     let args = args_from_value(&scope, &args_value);
-    let options =
-        scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_OPTIONS)));
+    let options = scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_OPTIONS)));
     let specs = specs_from_value(&scope, &options);
 
     let values = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto_ordinary(0));
@@ -171,7 +173,16 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
         }
 
         if let Some(long) = arg_text.strip_prefix("--") {
-            parse_long_option(&args, &mut i, long, &specs, allow_negative, strict, &values, tokens);
+            parse_long_option(
+                &args,
+                &mut i,
+                long,
+                &specs,
+                allow_negative,
+                strict,
+                &values,
+                tokens,
+            );
             i += 1;
             continue;
         }
@@ -198,8 +209,14 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     // on its declared layout: the hole in the optional `tokens` slot leaves
     // that key absent. The builder's cells are rooted across the birth.
     crate::object::runtime_layouts::runtime_record!(result, PARSE_ARGS_RESULT);
-    result.set(slot::VALUES, JSValue::pointer(values.get_raw_const_ptr::<u8>()));
-    result.set(slot::POSITIONALS, JSValue::pointer(positionals.get_raw_const_ptr::<u8>()));
+    result.set(
+        slot::VALUES,
+        JSValue::pointer(values.get_raw_const_ptr::<u8>()),
+    );
+    result.set(
+        slot::POSITIONALS,
+        JSValue::pointer(positionals.get_raw_const_ptr::<u8>()),
+    );
     result.set(
         slot::TOKENS,
         match tokens {
@@ -436,14 +453,20 @@ fn parse_short_option(
 /// CopyDataProperties proof of object spread) the entries are read by one
 /// walk of its key list; any other `options` takes `Object.keys` + a by-name
 /// get per key.
-fn specs_from_value<'s>(scope: &'s RuntimeHandleScope, options: &RuntimeHandle<'s>) -> ParseSpecs<'s> {
+fn specs_from_value<'s>(
+    scope: &'s RuntimeHandleScope,
+    options: &RuntimeHandle<'s>,
+) -> ParseSpecs<'s> {
     let mut specs = ParseSpecs::default();
     let options_value = options.get_nanbox_f64();
     if is_nullish(options_value) {
         return specs;
     };
     if object_ptr(options_value).is_none() {
-        throw_invalid_arg_type("The \"options\" argument must be of type object", options_value);
+        throw_invalid_arg_type(
+            "The \"options\" argument must be of type object",
+            options_value,
+        );
     }
 
     let mut entries: Vec<(String, RuntimeHandle<'s>)> = Vec::new();
@@ -452,8 +475,9 @@ fn specs_from_value<'s>(scope: &'s RuntimeHandleScope, options: &RuntimeHandle<'
         // handle, and each descriptor is rooted before the next push.
         entries.reserve(count as usize);
         for pos in 0..count {
-            let (key, desc) = unsafe { crate::object::plain_data_entry(options.get_nanbox_f64(), pos) }
-                .expect("a plain options record keeps its keys during the walk");
+            let (key, desc) =
+                unsafe { crate::object::plain_data_entry(options.get_nanbox_f64(), pos) }
+                    .expect("a plain options record keeps its keys during the walk");
             let Some(name) = string_from_value(f64::from_bits(key)) else {
                 continue;
             };
@@ -508,7 +532,10 @@ fn specs_from_value<'s>(scope: &'s RuntimeHandleScope, options: &RuntimeHandle<'
             };
             let mut letters = short_string.chars();
             let (Some(short), None) = (letters.next(), letters.next()) else {
-                throw_invalid_arg_value_single_char(&format!("options.{name}.short"), &short_string);
+                throw_invalid_arg_value_single_char(
+                    &format!("options.{name}.short"),
+                    &short_string,
+                );
             };
             specs.shorts.push((short, specs.options.len()));
         }
@@ -627,7 +654,10 @@ impl<'s> DescFields<'s> {
             return (self.present.get() & (1 << field as u8) != 0)
                 .then(|| self.slots[field as usize].get_nanbox_f64());
         }
-        if !has_own(|| object_ptr(desc.get_nanbox_f64()), Name::Atom(field.atom())) {
+        if !has_own(
+            || object_ptr(desc.get_nanbox_f64()),
+            Name::Atom(field.atom()),
+        ) {
             return None;
         }
         Some(get_prop(desc, Name::Atom(field.atom())))
@@ -673,7 +703,10 @@ fn validate_default_element(name: &str, kind: OptionKind, value: f64) {
     }
 }
 
-fn args_from_value<'s>(scope: &'s RuntimeHandleScope, args: &RuntimeHandle<'s>) -> Vec<ArgValue<'s>> {
+fn args_from_value<'s>(
+    scope: &'s RuntimeHandleScope,
+    args: &RuntimeHandle<'s>,
+) -> Vec<ArgValue<'s>> {
     let args_value = args.get_nanbox_f64();
     let jsvalue = JSValue::from_bits(args_value.to_bits());
     if jsvalue.is_undefined() {
@@ -688,9 +721,16 @@ fn args_from_value<'s>(scope: &'s RuntimeHandleScope, args: &RuntimeHandle<'s>) 
         return Vec::new();
     }
     if array_ptr(args_value).is_none() {
-        throw_invalid_arg_type("The \"args\" argument must be an instance of Array", args_value);
+        throw_invalid_arg_type(
+            "The \"args\" argument must be an instance of Array",
+            args_value,
+        );
     }
-    args_from_array(scope, || array_ptr(args.get_nanbox_f64()).expect("checked above"), 0)
+    args_from_array(
+        scope,
+        || array_ptr(args.get_nanbox_f64()).expect("checked above"),
+        0,
+    )
 }
 
 /// The elements of an array from index `start`, each rooted; `array` reads
@@ -755,7 +795,12 @@ fn push_array_value(arr_handle: &RuntimeHandle<'_>, value: f64) {
     arr_handle.set_raw_mut_ptr(arr);
 }
 
-fn set_option_value(values: &RuntimeHandle<'_>, name: &str, value: &RuntimeHandle<'_>, spec: &OptionSpec<'_>) {
+fn set_option_value(
+    values: &RuntimeHandle<'_>,
+    name: &str,
+    value: &RuntimeHandle<'_>,
+    spec: &OptionSpec<'_>,
+) {
     if !spec.multiple {
         set_prop(values, Name::User(name), value);
         return;
@@ -804,7 +849,9 @@ impl Name<'_> {
     fn key(self) -> *mut StringHeader {
         match self {
             // SAFETY: an image atom's string is immutable image data.
-            Name::Atom(atom) => unsafe { crate::string::property_atom(atom.string) as *mut StringHeader },
+            Name::Atom(atom) => unsafe {
+                crate::string::property_atom(atom.string) as *mut StringHeader
+            },
             Name::Fixed(name) => crate::string::static_key_atom(name),
             Name::User(name) => js_string_from_bytes(name.as_ptr(), name.len() as u32),
         }
@@ -957,7 +1004,9 @@ fn string_ptr_from_value(value: f64) -> Option<*const StringHeader> {
 }
 
 fn string_from_value(value: f64) -> Option<String> {
-    crate::string::with_string_value_bytes(value, |bytes| String::from_utf8_lossy(bytes).into_owned())
+    crate::string::with_string_value_bytes(value, |bytes| {
+        String::from_utf8_lossy(bytes).into_owned()
+    })
 }
 
 fn throw_unknown_option(raw_name: &str) -> ! {

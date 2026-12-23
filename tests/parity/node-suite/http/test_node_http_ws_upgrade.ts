@@ -1,53 +1,52 @@
-// Phase 4 acceptance — `httpServer.on('upgrade', (req, wsId, head) => …)`
-// fires when a WebSocket client connects. The TS-side handler
-// receives a `wsId` registered as a `("ws", "Client")` native
-// instance via the upgrade pre-scan in HIR, so `wsId.send(...)` /
-// `wsId.on(...)` / `wsId.close()` dispatch through NATIVE_MODULE_TABLE
-// entries with class_filter=Some("Client") to the dedicated
-// `js_ws_send_client_i64` / `js_ws_on_client_i64` /
-// `js_ws_close_client_i64` shims (handles arrive as raw i64 after
-// `unbox_to_i64` strips the POINTER_TAG that upgrade dispatch wraps
-// the wsId in).
-//
-// Test pattern: server boots, websocat connects, exchanges a
-// message via the standard ws.on/ws.send shape.
+// `server.on('upgrade', (req, socket, head) => ...)` hands over the raw socket:
+// the handler completes a WebSocket handshake on it and exchanges messages with
+// the global WebSocket client. Plain requests still reach the request handler.
 
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 
-const port = 18881;
+const server = createServer((_req, res) => res.end("plain"));
 
-const server = createServer((req: any, res: any) => {
-  // Plain HTTP — confirms server is up before websocat dials.
-  res.statusCode = 200;
-  res.setHeader("Content-Type", "text/plain");
-  res.end("perry-http-server with ws upgrade ready");
-});
+// Short unmasked text frame from the server; the client's frames are masked.
+const frame = (text: string) => Buffer.concat([Buffer.from([0x81, text.length]), Buffer.from(text)]);
 
-server.on("upgrade", (req: any, wsId: any, _head: any) => {
-  console.log("[ws upgrade] " + req.method + " " + req.url + " — connecting client");
-  wsId.on("message", (msg: string) => {
-    console.log("[ws upgrade] received: " + msg);
-    wsId.send("echo:" + msg);
+server.on("upgrade", (req, socket, head) => {
+  console.log("upgrade", req.method, req.url, req.headers.upgrade, head.length);
+  const accept = createHash("sha1")
+    .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    .digest("base64");
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+    `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.write(frame("hello"));
+  let input = Buffer.alloc(0);
+  socket.on("data", (chunk: Buffer) => {
+    input = Buffer.concat([input, chunk]);
+    while (input.length >= 6 && input.length >= 6 + (input[1] & 0x7f)) {
+      const end = 6 + (input[1] & 0x7f);
+      const body = Buffer.from(input.subarray(6, end).map((byte, i) => byte ^ input[2 + (i % 4)]));
+      if ((input[0] & 0x0f) === 8) {
+        socket.end(Buffer.concat([Buffer.from([0x88, body.length]), body]));
+        return;
+      }
+      console.log("server received", body.toString());
+      socket.write(frame("echo:" + body));
+      input = input.subarray(end);
+    }
   });
-  // Send greeting so the client sees something on connect.
-  wsId.send("perry-hello");
 });
 
-console.log("[node:http upgrade test] starting on " + port);
-server.listen(port);
-
-/*
-@covers
-crates/perry-stdlib/src/ws.rs:
-  - js_ws_connect
-  - js_ws_connect_start
-  - js_ws_handle_to_i64
-  - js_ws_is_open
-  - js_ws_message_count
-  - js_ws_process_pending
-  - js_ws_receive
-  - js_ws_send_to_client
-  - js_ws_server_close
-  - js_ws_server_new
-  - js_ws_wait_for_message
-*/
+server.listen(0, "127.0.0.1", async () => {
+  const address = "127.0.0.1:" + (server.address() as any).port;
+  const res = await fetch("http://" + address, { headers: { connection: "close" } });
+  console.log("plain request", res.status, await res.text());
+  const client = new WebSocket("ws://" + address + "/chat");
+  client.onmessage = (event) => {
+    console.log("client received", event.data);
+    if (event.data === "hello") client.send("ping");
+    else client.close(1000);
+  };
+  client.onclose = (event) => {
+    console.log("client closed", event.code, event.wasClean);
+    server.close(() => console.log("closed"));
+  };
+});

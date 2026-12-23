@@ -38,21 +38,45 @@ pub struct ReadState {
     pub close_pending: bool,
     /// NaN-boxed error handed to `destroy(err)`; 0 when there is none.
     pub pending_error: u64,
+    /// `destroy()` took the socket down before the body was read, so the
+    /// request gets that error too, before this message does.
+    pub request_error: bool,
+    /// The request's `'close'` follows this message's.
+    pub request_close: bool,
     /// `(wrapper, original)` for `once()` listeners so `removeListener(original)`
     /// finds the wrapper that was registered.
     pub once_targets: Vec<(i64, i64)>,
+    /// Event names in the order their listener lists were created
+    /// (`eventNames()`); an entry whose list is empty is skipped.
+    pub event_order: Vec<String>,
+    /// `setMaxListeners(n)`; `None` reads as Node's default of 10.
+    pub max_listeners: Option<f64>,
+    /// Node's client-installed `'end'` listener is still registered
+    /// (`client_incoming_emitter`).
+    pub response_on_end: bool,
+    /// The exchange ends with the message's `'end'`, as that listener does it.
+    pub finish_due: bool,
+    /// Nobody listened for the response, so nobody will read it.
+    pub unheard: bool,
+    /// That listener as a function value once something read it; 0 before.
+    pub response_on_end_fn: i64,
 }
 
 fn null_value() -> f64 {
     f64::from_bits(TAG_NULL)
 }
 
-fn bool_value(value: bool) -> f64 {
+pub(crate) fn bool_value(value: bool) -> f64 {
     f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE })
 }
 
-fn self_value(handle: Handle) -> f64 {
+pub(crate) fn self_value(handle: Handle) -> f64 {
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
+}
+
+/// `this` for a listener of `handle`: the response itself, as in Node's `emit`.
+pub(crate) fn this_value(handle: Handle) -> perry_ffi::JsThis {
+    perry_ffi::JsThis::from_f64(self_value(handle))
 }
 
 fn has_listener(im: &IncomingMessageHandle, event: &str) -> bool {
@@ -69,7 +93,7 @@ fn flows(im: &IncomingMessageHandle) -> bool {
     !im.read.readable_listening && !im.read.paused && (im.read.resumed || has_consumer(im))
 }
 
-fn queue_drain(incoming: Handle) {
+pub(crate) fn queue_drain(incoming: Handle) {
     let Some((owner, request_handle)) =
         with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             if im.read.drain_queued {
@@ -97,7 +121,18 @@ fn queue_drain(incoming: Handle) {
 
 /// A listener was registered on a client `IncomingMessage`.
 pub(crate) fn on_listener_added(incoming: Handle, event: &str) {
-    let queue = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| match event {
+    let queue = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+        crate::client_incoming_emitter::note_listener_added(im, event);
+        listener_needs_drain(im, event)
+    })
+    .unwrap_or(false);
+    if queue {
+        queue_drain(incoming);
+    }
+}
+
+fn listener_needs_drain(im: &mut IncomingMessageHandle, event: &str) -> bool {
+    match event {
         "readable" => {
             im.read.readable_listening = true;
             (!im.body.is_empty() && !im.read.signaled) || (im.read.eof_seen && !im.read.ended)
@@ -108,15 +143,15 @@ pub(crate) fn on_listener_added(incoming: Handle, event: &str) {
                 && ((!im.body.is_empty()) || (im.read.eof_seen && !im.read.ended))
         }
         _ => false,
-    })
-    .unwrap_or(false);
-    if queue {
-        queue_drain(incoming);
     }
 }
 
-/// `res.pipe(dest)` registered a destination.
+/// `res.pipe(dest)` registered a destination. Like Node's `pipe`, it resumes a
+/// paused source, so piping again after the last `unpipe` restarts the flow.
 pub(crate) fn on_pipe_added(incoming: Handle) {
+    with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+        im.read.paused = false;
+    });
     on_listener_added(incoming, "data");
 }
 
@@ -206,16 +241,42 @@ pub(crate) unsafe fn deliver_to_consumers(incoming: Handle, bytes: &[u8], end: b
             return;
         };
         let arg = scope.root_nanbox(arg);
+        let this = this_value(incoming);
         for cb in data_listeners {
             if cb.get() != 0 {
                 let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
-                let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, arg.get());
+                let _ = closure.call1(this, arg.get());
             }
         }
         for dest in pipes {
             crate::client_events::forward_pipe_write_value(dest.get(), arg.get());
         }
     }
+}
+
+/// The transport has the whole response. The connection serves another request
+/// only after the program read it, as in Node.
+pub(crate) unsafe fn complete(incoming: Handle, request: Handle) {
+    unsafe {
+        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.finish_due = true);
+        on_body_complete(incoming);
+        let unread = get_handle::<IncomingMessageHandle>(incoming)
+            .is_some_and(|im| !im.read.unheard && !im.read.destroyed);
+        // A response destroyed unread ends the request after its own events.
+        if (!unread || !crate::keeps_socket(request))
+            && take_finish(incoming)
+            && !crate::client_request_surface::close_is_owed(request)
+        {
+            crate::finish_exchange(request);
+        }
+    }
+}
+
+fn take_finish(incoming: Handle) -> bool {
+    with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+        std::mem::take(&mut im.read.finish_due)
+    })
+    .unwrap_or(false)
 }
 
 /// Emit `'end'`, end pipe destinations, then auto-destroy with `'close'`.
@@ -244,6 +305,20 @@ unsafe fn emit_end(incoming: Handle) {
             .collect::<Vec<_>>();
         for dest in pipes {
             crate::client_events::forward_pipe_end(dest.get().to_bits());
+        }
+        if take_finish(incoming) {
+            let request =
+                get_handle::<IncomingMessageHandle>(incoming).map_or(0, |im| im.request_handle);
+            crate::finish_exchange(request);
+            crate::client_payloads::park_client_exchange(request);
+        }
+        // Read after the pipe loop: a destination's `end()` can destroy us too.
+        let destroyed_by_listener =
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.close_pending)
+                .unwrap_or(false);
+        if destroyed_by_listener {
+            // `destroy()` queued its own `'error'`/`'close'`.
+            return;
         }
         with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             im.read.destroyed = true;
@@ -301,7 +376,7 @@ unsafe fn advance(incoming: Handle) {
 
 /// The whole body has been received (streaming end edge, or the buffered
 /// single-event response after the user callbacks ran).
-pub(crate) unsafe fn on_body_complete(incoming: Handle) {
+unsafe fn on_body_complete(incoming: Handle) {
     unsafe {
         let (readable, end_now) = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             im.read.eof_seen = true;
@@ -337,24 +412,66 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
     unsafe {
         let close = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             im.read.drain_queued = false;
-            std::mem::take(&mut im.read.close_pending)
-                .then(|| std::mem::take(&mut im.read.pending_error))
+            std::mem::take(&mut im.read.close_pending).then(|| {
+                (
+                    std::mem::take(&mut im.read.pending_error),
+                    im.request_handle,
+                    std::mem::take(&mut im.read.request_error),
+                )
+            })
         })
         .flatten();
-        let Some(error) = close else {
+        let Some((error, request, request_error)) = close else {
             advance(incoming);
             return;
         };
-        if error != 0 {
-            crate::client_events::fire_incoming_event(
-                incoming,
-                "error",
-                Some(f64::from_bits(error)),
-            );
+        let scope = perry_ffi::TransientRootScope::enter();
+        let error = (error != 0).then(|| scope.root_nanbox(f64::from_bits(error)));
+        if let Some(error) = error.as_ref().filter(|_| request_error) {
+            emit_edge(|| crate::client_events::raise_request_error(request, error.get()));
         }
         with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.closed = true);
-        crate::client_events::fire_incoming_event(incoming, "close", None);
+        let heard = error.as_ref().is_none_or(|error| {
+            emit_edge(|| {
+                crate::client_events::fire_incoming_event(incoming, "error", Some(error.get()))
+            })
+        });
+        // Node emits both in one step, so a throw from 'error' skips 'close'.
+        if heard {
+            emit_edge(|| crate::client_events::fire_incoming_event(incoming, "close", None));
+        }
+        // Owed until here: a listener's `req.destroy()` must not close first.
+        let request_close = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+            std::mem::take(&mut im.read.request_close)
+        });
+        if request_close == Some(true) {
+            emit_edge(|| crate::client_events::fire_request_close_once(request));
+        }
     }
+}
+
+/// Emit one of a destroyed message's queued events. What a listener throws is
+/// uncaught, and must not take the later events with it. Returns whether none
+/// threw.
+fn emit_edge(emit: impl FnOnce()) -> bool {
+    match thrown_by(emit) {
+        Some(error) => {
+            perry_ext_net::native_transport::uncaught(error);
+            false
+        }
+        None => true,
+    }
+}
+
+fn thrown_by(emit: impl FnOnce()) -> Option<f64> {
+    // SAFETY: the listeners are rooted by the emit they run in.
+    let result = unsafe {
+        crate::server::call_catching(|| {
+            emit();
+            f64::from_bits(TAG_UNDEFINED)
+        })
+    };
+    result.thrown
 }
 
 /// `res.read([size])`: a Buffer (a string after `setEncoding`), or `null` when
@@ -420,39 +537,65 @@ pub(crate) fn mark_destroyed(incoming: Handle) {
     });
 }
 
-/// `res.destroy([err])`: drop the buffered body, stop the exchange when the
-/// body is still streaming, then queue `'error'` (with `err`) and `'close'`.
+/// `res.destroy([err])`: drop the buffered body and queue `'error'` (with
+/// `err`) and `'close'`. A message not read to its end also gets `'aborted'`
+/// at once, and takes the socket down with `err`: the request's own `'error'`
+/// and `'close'` surround the message's, as in Node. A request that already
+/// closed has no socket to take down and gets neither.
 pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
-    let Some((request_handle, complete)) =
-        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
-            if im.read.destroyed {
-                return None;
-            }
-            im.read.destroyed = true;
-            im.read.close_pending = true;
-            im.read.pending_error = error.map_or(0, f64::to_bits);
-            im.body.clear();
-            Some((im.request_handle, im.complete))
-        })
-        .flatten()
-    else {
+    let request = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.request_handle);
+    let request = request.filter(|request| crate::client_request_surface::is_open(*request));
+    let Some(unread) = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        if im.read.destroyed {
+            return None;
+        }
+        im.read.destroyed = true;
+        im.read.close_pending = true;
+        im.read.pending_error = error.map_or(0, f64::to_bits);
+        im.body.clear();
+        let unread = !(im.complete && im.read.ended);
+        im.read.request_close = unread && request.is_some();
+        Some(unread)
+    })
+    .flatten() else {
         return self_value(handle);
     };
-    if !complete && request_handle != 0 {
-        // The response already exists, so the request must not report a hang up.
-        with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.completed = true);
-        crate::client_request_surface::js_http_client_request_destroy(
-            request_handle,
-            f64::from_bits(TAG_UNDEFINED),
-        );
-    }
     queue_drain(handle);
+    if unread {
+        let thrown = thrown_by(|| unsafe {
+            crate::client_events::fire_incoming_event(handle, "aborted", None)
+        });
+        // Node's destroy catches the throw, which replaces the reason, before
+        // it gets to the socket.
+        if let Some(thrown) = thrown {
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+                im.read.pending_error = thrown.to_bits();
+                im.read.request_close = false;
+            });
+        } else if let Some(request) = request {
+            // A listener that destroyed the request left it no error to report.
+            let request_error = !crate::client_request_surface::request_destroyed(request);
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+                im.read.request_error = request_error;
+            });
+            crate::client_request_surface::abandon(request);
+        }
+    }
     self_value(handle)
 }
 
 /// `res.removeListener(event, cb)` / `res.off(event, cb)`.
 pub(crate) fn remove_listener(handle: Handle, event: &str, callback: i64) -> f64 {
     let removed_readable = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        if event == "end"
+            && im.read.response_on_end
+            && callback != 0
+            && callback == im.read.response_on_end_fn
+        {
+            im.read.response_on_end = false;
+            im.read.response_on_end_fn = 0;
+            return false;
+        }
         let targets = &im.read.once_targets;
         let Some(listeners) = im.listeners.get_mut(event) else {
             return false;
@@ -481,6 +624,222 @@ pub(crate) fn remove_listener(handle: Handle, event: &str, callback: i64) -> f64
         queue_drain(handle);
     }
     self_value(handle)
+}
+
+/// `res.unpipe(dest)` drops `dest`; `res.unpipe()` drops every destination.
+/// Losing the last destination pauses the message, then each dropped
+/// destination gets `'unpipe'`, in Node's order.
+pub(crate) unsafe fn unpipe(handle: Handle, dest: Option<f64>) -> f64 {
+    let dest = dest
+        .map(f64::to_bits)
+        .filter(|bits| !matches!(*bits, TAG_UNDEFINED | TAG_NULL));
+    let dropped = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        let dropped = match dest {
+            Some(bits) => match im.pipes.iter().position(|d| *d == bits) {
+                Some(index) => vec![im.pipes.remove(index)],
+                None => Vec::new(),
+            },
+            None => std::mem::take(&mut im.pipes),
+        };
+        if !dropped.is_empty() && im.pipes.is_empty() {
+            im.read.paused = true;
+        }
+        dropped
+    })
+    .unwrap_or_default();
+    let scope = perry_ffi::TransientRootScope::enter();
+    let dropped = dropped
+        .iter()
+        .map(|bits| scope.root_nanbox(f64::from_bits(*bits)))
+        .collect::<Vec<_>>();
+    for dest in dropped {
+        unsafe { crate::client_events::forward_pipe_unpipe(dest.get(), self_value(handle)) };
+    }
+    self_value(handle)
+}
+
+unsafe extern "C" {
+    fn js_util_types_is_native_error(value: f64) -> f64;
+    fn js_util_inspect(value: f64, options: f64) -> f64;
+}
+
+/// Node's unhandled `'error'` emit: an `Error` is thrown as is; any other
+/// value becomes `ERR_UNHANDLED_ERROR` naming its inspection. Called before
+/// any root scope opens, since the throw does not return.
+fn throw_unhandled_error(args: &[f64]) -> ! {
+    let first = args
+        .first()
+        .copied()
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    if unsafe { js_util_types_is_native_error(first) }.to_bits() == TAG_TRUE {
+        perry_ffi::throw_program_value(first);
+    }
+    let inspected = unsafe { js_util_inspect(first, f64::from_bits(TAG_UNDEFINED)) };
+    let inspected = perry_ffi::JsValue::from_bits(inspected.to_bits())
+        .to_owned_string()
+        .unwrap_or_default();
+    perry_ffi::throw_with_code(
+        &format!("Unhandled error. ({inspected})"),
+        "ERR_UNHANDLED_ERROR",
+        perry_ffi::ErrorKind::Error,
+    )
+}
+
+/// `res.emit(event, ...args)`: call `event`'s listeners with `args` and
+/// `this` = `res`; a `'data'` emit also writes `args[0]` to every pipe
+/// destination, which Node reaches through the `'data'` listener `pipe`
+/// installs. Returns whether any listener or destination received it; an
+/// `'error'` no listener receives is thrown.
+pub(crate) unsafe fn emit(handle: Handle, event: &str, args: &[f64]) -> f64 {
+    unsafe {
+        let Some((listeners, pipes, internal)) = get_handle_mut::<IncomingMessageHandle>(handle)
+            .map(|im| {
+                let pipes = if event == "data" {
+                    im.pipes.clone()
+                } else {
+                    Vec::new()
+                };
+                (
+                    im.listeners.get(event).cloned().unwrap_or_default(),
+                    pipes,
+                    event == "end" && im.read.response_on_end,
+                )
+            })
+        else {
+            return bool_value(false);
+        };
+        if event == "error" && listeners.is_empty() {
+            throw_unhandled_error(args);
+        }
+        let scope = perry_ffi::TransientRootScope::enter();
+        let listeners = scope.root_addrs(&listeners);
+        let pipes = pipes
+            .iter()
+            .map(|bits| scope.root_nanbox(f64::from_bits(*bits)))
+            .collect::<Vec<_>>();
+        let args = args
+            .iter()
+            .map(|value| scope.root_nanbox(*value))
+            .collect::<Vec<_>>();
+        let this = this_value(handle);
+        let mut delivered = internal;
+        for callback in listeners {
+            if callback.get() == 0 {
+                continue;
+            }
+            delivered = true;
+            let values = args.iter().map(|arg| arg.get()).collect::<Vec<_>>();
+            let closure = JsClosure::from_raw(callback.get() as *const RawClosureHeader);
+            let _ = closure.call_slice(this, &values);
+        }
+        for dest in pipes {
+            delivered = true;
+            // Reloaded per write: an earlier destination's `write` can move the chunk.
+            let chunk = args
+                .first()
+                .map_or(f64::from_bits(TAG_UNDEFINED), |arg| arg.get());
+            crate::client_events::forward_pipe_write_value(dest.get(), chunk);
+        }
+        bool_value(delivered)
+    }
+}
+
+/// `res.isPaused()`: Node's paused flag, or `flowing === false`, which a
+/// `'readable'` listener sets.
+pub(crate) fn is_paused(handle: Handle) -> f64 {
+    let paused = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        im.read.paused || im.read.readable_listening
+    })
+    .unwrap_or(false);
+    bool_value(paused)
+}
+
+/// The bytes `res.unshift(chunk, encoding)` puts back, as Node's
+/// `Buffer.from(chunk, encoding)`; `None` for a value that is neither a string
+/// nor bytes.
+pub(crate) fn unshift_bytes(chunk: f64, encoding: f64) -> Option<Vec<u8>> {
+    unsafe extern "C" {
+        fn js_encoding_tag_from_value(value: f64) -> i32;
+        fn js_buffer_from_value(value: i64, encoding: i32) -> *mut perry_ffi::BufferHeader;
+    }
+    let value = perry_ffi::JsValue::from_bits(chunk.to_bits());
+    if value.is_any_string() {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let chunk = scope.root_nanbox(chunk);
+        let tag = unsafe { js_encoding_tag_from_value(encoding) };
+        let buffer = scope
+            .root_addr(unsafe { js_buffer_from_value(chunk.get().to_bits() as i64, tag) } as i64);
+        return Some(perry_ffi::bytes::no_gc(|guard| {
+            perry_ffi::read_buffer_bytes(buffer.get() as *const perry_ffi::BufferHeader, guard)
+                .unwrap_or(&[])
+                .to_vec()
+        }));
+    }
+    perry_ffi::bytes::no_gc(|scope| perry_ffi::bytes::borrow(value, scope).map(<[u8]>::to_vec))
+}
+
+/// `res.unshift(chunk[, encoding])`: put `chunk` back in front of the unread
+/// body. A flowing message with nothing buffered hands it to its consumers at
+/// once, as Node's `readableAddChunk`; otherwise it waits in the buffer. After
+/// `'end'` it destroys the message with `ERR_STREAM_UNSHIFT_AFTER_END_EVENT`.
+pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
+    let Some(&chunk) = args.first() else {
+        return bool_value(true);
+    };
+    let (ended, destroyed) = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        (im.read.ended, im.read.destroyed)
+    })
+    .unwrap_or((false, true));
+    if ended {
+        let error = perry_ffi::error_value_with_code(
+            "stream.unshift() after end event",
+            "ERR_STREAM_UNSHIFT_AFTER_END_EVENT",
+            perry_ffi::ErrorKind::Error,
+        );
+        unsafe { destroy(handle, Some(f64::from_bits(error.bits()))) };
+        return bool_value(false);
+    }
+    if destroyed || chunk.to_bits() == TAG_NULL {
+        return bool_value(false);
+    }
+    if chunk.to_bits() == TAG_UNDEFINED {
+        return bool_value(true);
+    }
+    let encoding = args
+        .get(1)
+        .copied()
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    let Some(bytes) = unshift_bytes(chunk, encoding) else {
+        let received = crate::client_incoming_emitter::describe_received(chunk);
+        let error = perry_ffi::error_value_with_code(
+            &format!(
+                "The \"chunk\" argument must be of type string or an instance of Buffer, \
+                 TypedArray, or DataView. Received {received}"
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
+        unsafe { destroy(handle, Some(f64::from_bits(error.bits()))) };
+        return bool_value(false);
+    };
+    if bytes.is_empty() {
+        return bool_value(true);
+    }
+    let deliver_now = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        if flows(im) && im.body.is_empty() && has_consumer(im) {
+            return true;
+        }
+        im.body.splice(0..0, bytes.iter().copied());
+        im.read.signaled = false;
+        false
+    })
+    .unwrap_or(false);
+    if deliver_now {
+        unsafe { deliver_to_consumers(handle, &bytes, false) };
+    } else {
+        queue_drain(handle);
+    }
+    bool_value(true)
 }
 
 /// `res.readable`, `res.readableEnded`, `res.closed`, `res.destroyed`.

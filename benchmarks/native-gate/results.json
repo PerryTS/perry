@@ -1,0 +1,482 @@
+{
+  "perry_version": "perry 0.5.1663",
+  "perry_build": "installed perry 0.5.1663",
+  "compiler": {
+    "c": "/opt/homebrew/opt/llvm@22/bin/clang",
+    "c_version": "Homebrew clang version 22.1.8"
+  },
+  "c_flags": [
+    "-O3",
+    "-pthread"
+  ],
+  "cpu": "Apple M1 Max",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "seed": "12345",
+  "time_method": "best of 15 runs per count of the child's user+system CPU time (RUSAGE_CHILDREN), C and Perry runs interleaved; ns_per_op is the difference between the two counts over the extra iterations",
+  "reps": 15,
+  "machine_load": {
+    "logical_cpus": 10,
+    "loadavg_start": [
+      64.96,
+      66.32,
+      56.19
+    ],
+    "loadavg_end": [
+      70.81,
+      77.5,
+      64.55
+    ]
+  },
+  "max_instruction_ratio": 1.1,
+  "max_time_ratio": 1.25,
+  "kernels": {
+    "k1_private": {
+      "n1": 2000000,
+      "n2": 4000000,
+      "c_n1": 4000000,
+      "c_n2": 8000000,
+      "loadavg": {
+        "before": [
+          64.96,
+          66.32,
+          56.19
+        ],
+        "after": [
+          65.29,
+          66.33,
+          56.55
+        ]
+      },
+      "c": {
+        "checksum_n1": "k1_private 4000000 3898166862",
+        "checksum_n2": "k1_private 8000000 3500959202",
+        "instructions_n1": 492782415,
+        "instructions_n2": 965881222,
+        "best_cpu_s_n1": 0.1477279999999997,
+        "best_cpu_s_n2": 0.3096310000000002,
+        "best_wall_s_n1": 0.1501354998908937,
+        "best_wall_s_n2": 0.41383191698696464,
+        "instructions_per_op": 118.27470175,
+        "ns_per_op": 40.47575000000013,
+        "wall_ns_per_op": 65.92410427401774
+      },
+      "ts": {
+        "checksum_n1": "k1_private 2000000 4098655345",
+        "checksum_n2": "k1_private 4000000 3898166862",
+        "instructions_n1": 679577298,
+        "instructions_n2": 1231136404,
+        "best_cpu_s_n1": 0.20989399999999975,
+        "best_cpu_s_n2": 0.4717220000000015,
+        "best_wall_s_n1": 0.21570345805957913,
+        "best_wall_s_n2": 0.6925736250123009,
+        "instructions_per_op": 275.779553,
+        "ns_per_op": 130.91400000000084,
+        "wall_ns_per_op": 238.43508347636086
+      },
+      "ratio_instructions": 2.3316867336763334,
+      "ratio_time": 3.2343810800294106
+    },
+    "k1_shared": {
+      "n1": 1000000,
+      "n2": 2000000,
+      "c_n1": 4000000,
+      "c_n2": 8000000,
+      "loadavg": {
+        "before": [
+          64.86,
+          66.23,
+          56.57
+        ],
+        "after": [
+          72.59,
+          68.68,
+          58.34
+        ]
+      },
+      "c": {
+        "checksum_n1": "k1_shared 4000000 3898166862",
+        "checksum_n2": "k1_shared 8000000 3500959202",
+        "instructions_n1": 490478901,
+        "instructions_n2": 966270298,
+        "best_cpu_s_n1": 0.12611000000000216,
+        "best_cpu_s_n2": 0.3159670000000019,
+        "best_wall_s_n1": 0.13071479089558125,
+        "best_wall_s_n2": 0.3643882089527324,
+        "instructions_per_op": 118.94784925,
+        "ns_per_op": 47.46424999999993,
+        "wall_ns_per_op": 58.418354514287785
+      },
+      "ts": {
+        "checksum_n1": "k1_shared 1000000 2049033808",
+        "checksum_n2": "k1_shared 2000000 4098655345",
+        "instructions_n1": 3056491477,
+        "instructions_n2": 5602468612,
+        "best_cpu_s_n1": 0.5381600000000034,
+        "best_cpu_s_n2": 1.0850399999999993,
+        "best_wall_s_n1": 0.7895633749430999,
+        "best_wall_s_n2": 1.9115972080035135,
+        "instructions_per_op": 2545.977135,
+        "ns_per_op": 546.879999999996,
+        "wall_ns_per_op": 1122.0338330604136
+      },
+      "ratio_instructions": 21.4041460274659,
+      "ratio_time": 11.521934929973545
+    },
+    "k2_seq_u32": {
+      "n1": 20000000,
+      "n2": 40000000,
+      "c_n1": 100000000,
+      "c_n2": 200000000,
+      "loadavg": {
+        "before": [
+          72.59,
+          68.68,
+          58.34
+        ],
+        "after": [
+          74.83,
+          69.55,
+          58.96
+        ]
+      },
+      "c": {
+        "checksum_n1": "k2_seq_u32 100000000 699087488",
+        "checksum_n2": "k2_seq_u32 200000000 3003471104",
+        "instructions_n1": 616922768,
+        "instructions_n2": 1217956844,
+        "best_cpu_s_n1": 0.06375299999999107,
+        "best_cpu_s_n2": 0.12650699999999837,
+        "best_wall_s_n1": 0.0696647500153631,
+        "best_wall_s_n2": 0.17303970805369318,
+        "instructions_per_op": 6.01034076,
+        "ns_per_op": 0.627540000000073,
+        "wall_ns_per_op": 1.0337495803833008
+      },
+      "ts": {
+        "checksum_n1": "k2_seq_u32 20000000 354998400",
+        "checksum_n2": "k2_seq_u32 40000000 4038398208",
+        "instructions_n1": 222749835,
+        "instructions_n2": 405149206,
+        "best_cpu_s_n1": 0.14923000000000708,
+        "best_cpu_s_n2": 0.2913350000000021,
+        "best_wall_s_n1": 0.2777350000105798,
+        "best_wall_s_n2": 0.5954754999838769,
+        "instructions_per_op": 9.11996855,
+        "ns_per_op": 7.105249999999752,
+        "wall_ns_per_op": 15.887024998664854
+      },
+      "ratio_instructions": 1.5173796152616144,
+      "ratio_time": 11.322385824009505
+    },
+    "k3_fnv64": {
+      "n1": 100000,
+      "n2": 200000,
+      "c_n1": 50000000,
+      "c_n2": 100000000,
+      "loadavg": {
+        "before": [
+          74.83,
+          69.55,
+          58.96
+        ],
+        "after": [
+          80.84,
+          70.97,
+          59.58
+        ]
+      },
+      "c": {
+        "checksum_n1": "k3_fnv64 50000000 15346459335667874588",
+        "checksum_n2": "k3_fnv64 100000000 2692231754838912796",
+        "instructions_n1": 311839157,
+        "instructions_n2": 611989222,
+        "best_cpu_s_n1": 0.07216299999999864,
+        "best_cpu_s_n2": 0.13849799999999446,
+        "best_wall_s_n1": 0.07678083295468241,
+        "best_wall_s_n2": 0.15413020795676857,
+        "instructions_per_op": 6.0030013,
+        "ns_per_op": 1.3266999999999163,
+        "wall_ns_per_op": 1.5469875000417233
+      },
+      "ts": {
+        "checksum_n1": "k3_fnv64 100000 10185068464980937564",
+        "checksum_n2": "k3_fnv64 200000 355347023361798684",
+        "instructions_n1": 477938373,
+        "instructions_n2": 918522705,
+        "best_cpu_s_n1": 0.03236999999999446,
+        "best_cpu_s_n2": 0.060698000000002805,
+        "best_wall_s_n1": 0.0373374589253217,
+        "best_wall_s_n2": 0.06404212501365691,
+        "instructions_per_op": 4405.84332,
+        "ns_per_op": 283.2800000000835,
+        "wall_ns_per_op": 267.04666088335216
+      },
+      "ratio_instructions": 733.9400909341798,
+      "ratio_time": 213.52227330979224
+    },
+    "k4_atomic_load": {
+      "n1": 500000,
+      "n2": 1000000,
+      "c_n1": 50000000,
+      "c_n2": 100000000,
+      "loadavg": {
+        "before": [
+          80.84,
+          70.97,
+          59.58
+        ],
+        "after": [
+          80.84,
+          70.97,
+          59.58
+        ]
+      },
+      "c": {
+        "checksum_n1": "k4_atomic_load 50000000 3399760832",
+        "checksum_n2": "k4_atomic_load 100000000 1941264256",
+        "instructions_n1": 213728491,
+        "instructions_n2": 413566440,
+        "best_cpu_s_n1": 0.031893999999997424,
+        "best_cpu_s_n2": 0.060909000000005875,
+        "best_wall_s_n1": 0.03600683307740837,
+        "best_wall_s_n2": 0.06447308300994337,
+        "instructions_per_op": 3.99675898,
+        "ns_per_op": 0.580300000000169,
+        "wall_ns_per_op": 0.5693249986506999
+      },
+      "ts": {
+        "checksum_n1": "k4_atomic_load 500000 1757814384",
+        "checksum_n2": "k4_atomic_load 1000000 126861536",
+        "instructions_n1": 632609157,
+        "instructions_n2": 1223675377,
+        "best_cpu_s_n1": 0.0384629999999937,
+        "best_cpu_s_n2": 0.07186499999999563,
+        "best_wall_s_n1": 0.04171558399684727,
+        "best_wall_s_n2": 0.07511762494686991,
+        "instructions_per_op": 1182.13244,
+        "ns_per_op": 66.80400000000385,
+        "wall_ns_per_op": 66.80408190004528
+      },
+      "ratio_instructions": 295.77276135875474,
+      "ratio_time": 115.11976563843598
+    },
+    "k5_row_field": {
+      "n1": 20000000,
+      "n2": 40000000,
+      "c_n1": 40000000,
+      "c_n2": 80000000,
+      "loadavg": {
+        "before": [
+          80.84,
+          70.97,
+          59.58
+        ],
+        "after": [
+          93.59,
+          74.57,
+          61.14
+        ]
+      },
+      "c": {
+        "checksum_n1": "k5_row_field 40000000 3065448448",
+        "checksum_n2": "k5_row_field 80000000 1835929600",
+        "instructions_n1": 313638042,
+        "instructions_n2": 613659120,
+        "best_cpu_s_n1": 0.04720999999999931,
+        "best_cpu_s_n2": 0.08986699999999859,
+        "best_wall_s_n1": 0.052035875036381185,
+        "best_wall_s_n2": 0.0925170419504866,
+        "instructions_per_op": 7.50052695,
+        "ns_per_op": 1.066424999999982,
+        "wall_ns_per_op": 1.0120291728526354
+      },
+      "ts": {
+        "checksum_n1": "k5_row_field 20000000 3680207872",
+        "checksum_n2": "k5_row_field 40000000 3065448448",
+        "instructions_n1": 776006102,
+        "instructions_n2": 1459519276,
+        "best_cpu_s_n1": 0.15987499999999955,
+        "best_cpu_s_n2": 0.3195599999999996,
+        "best_wall_s_n1": 0.20278083300217986,
+        "best_wall_s_n2": 0.6533062499947846,
+        "instructions_per_op": 34.1756587,
+        "ns_per_op": 7.984250000000004,
+        "wall_ns_per_op": 22.526270849630237
+      },
+      "ratio_instructions": 4.556434358255322,
+      "ratio_time": 7.486930632721606
+    },
+    "k6_crc32c_page": {
+      "n1": 4000,
+      "n2": 8000,
+      "c_n1": 20000,
+      "c_n2": 40000,
+      "loadavg": {
+        "before": [
+          93.59,
+          74.57,
+          61.14
+        ],
+        "after": [
+          114.44,
+          80.89,
+          63.8
+        ]
+      },
+      "c": {
+        "checksum_n1": "k6_crc32c_page 20000 20260466",
+        "checksum_n2": "k6_crc32c_page 40000 4081630272",
+        "instructions_n1": 258618012,
+        "instructions_n2": 504997618,
+        "best_cpu_s_n1": 0.042959000000002856,
+        "best_cpu_s_n2": 0.08391900000001318,
+        "best_wall_s_n1": 0.04578179202508181,
+        "best_wall_s_n2": 0.08816370903514326,
+        "instructions_per_op": 12318.9803,
+        "ns_per_op": 2048.000000000516,
+        "wall_ns_per_op": 2119.095850503072
+      },
+      "ts": {
+        "checksum_n1": "k6_crc32c_page 4000 2565232628",
+        "checksum_n2": "k6_crc32c_page 8000 3347772220",
+        "instructions_n1": 553952330,
+        "instructions_n2": 1089464854,
+        "best_cpu_s_n1": 0.1817890000000011,
+        "best_cpu_s_n2": 0.36412699999999854,
+        "best_wall_s_n1": 0.2868278339738026,
+        "best_wall_s_n2": 0.8236927920952439,
+        "instructions_per_op": 133878.131,
+        "ns_per_op": 45584.49999999936,
+        "wall_ns_per_op": 134216.23953036033
+      },
+      "ratio_instructions": 10.867630902859712,
+      "ratio_time": 22.258056640619078
+    },
+    "k7_filter_sum": {
+      "n1": 60000,
+      "n2": 120000,
+      "c_n1": 420000,
+      "c_n2": 840000,
+      "loadavg": {
+        "before": [
+          114.44,
+          80.89,
+          63.8
+        ],
+        "after": [
+          116.12,
+          82.37,
+          64.53
+        ]
+      },
+      "c": {
+        "checksum_n1": "k7_filter_sum 420000 660266204845",
+        "checksum_n2": "k7_filter_sum 840000 1320532421635",
+        "instructions_n1": 453552597,
+        "instructions_n2": 890816208,
+        "best_cpu_s_n1": 0.030292000000005093,
+        "best_cpu_s_n2": 0.058322000000011975,
+        "best_wall_s_n1": 0.03320308297406882,
+        "best_wall_s_n2": 0.0627267500385642,
+        "instructions_per_op": 1041.1038357142857,
+        "ns_per_op": 66.73809523811163,
+        "wall_ns_per_op": 70.29444539165569
+      },
+      "ts": {
+        "checksum_n1": "k7_filter_sum 60000 94323737222",
+        "checksum_n2": "k7_filter_sum 120000 188647492591",
+        "instructions_n1": 551184977,
+        "instructions_n2": 1045964496,
+        "best_cpu_s_n1": 0.10315099999999067,
+        "best_cpu_s_n2": 0.20509499999999825,
+        "best_wall_s_n1": 0.10716258396860212,
+        "best_wall_s_n2": 0.34008262504357845,
+        "instructions_per_op": 8246.325316666667,
+        "ns_per_op": 1699.066666666793,
+        "wall_ns_per_op": 3882.000684582939
+      },
+      "ratio_instructions": 7.920752026630454,
+      "ratio_time": 25.458722796998853
+    },
+    "k8_log_append": {
+      "n1": 200000,
+      "n2": 400000,
+      "c_n1": 200000,
+      "c_n2": 400000,
+      "loadavg": {
+        "before": [
+          116.12,
+          82.37,
+          64.53
+        ],
+        "after": [
+          116.12,
+          82.37,
+          64.53
+        ]
+      },
+      "c": {
+        "checksum_n1": "k8_log_append 200000 429472547679264",
+        "checksum_n2": "k8_log_append 400000 858951950220864",
+        "instructions_n1": 18610004,
+        "instructions_n2": 22785147,
+        "best_cpu_s_n1": 0.006025999999986098,
+        "best_cpu_s_n2": 0.01981900000000847,
+        "best_wall_s_n1": 0.010251665953546762,
+        "best_wall_s_n2": 0.014150624978356063,
+        "instructions_per_op": 20.875715,
+        "ns_per_op": 68.96500000011186,
+        "wall_ns_per_op": 19.494795124046504
+      },
+      "ts": {
+        "unsupported": "Perry's Atomics.add is not atomic across parallelMap threads: summing the returned indexes of 8 x 125 calls gave 499500 (expected) in only 2 of 6 runs (others 497048, 399806, 476051, 497249), so the reserved slots collide"
+      }
+    },
+    "k9_btree": {
+      "n1": 200000,
+      "n2": 400000,
+      "c_n1": 200000,
+      "c_n2": 400000,
+      "loadavg": {
+        "before": [
+          116.12,
+          82.37,
+          64.53
+        ],
+        "after": [
+          70.81,
+          77.5,
+          64.55
+        ]
+      },
+      "c": {
+        "checksum_n1": "k9_btree 200000 2820230816",
+        "checksum_n2": "k9_btree 400000 2690788672",
+        "instructions_n1": 316572303,
+        "instructions_n2": 632213165,
+        "best_cpu_s_n1": 0.05133199999999727,
+        "best_cpu_s_n2": 0.11054300000001005,
+        "best_wall_s_n1": 0.05443012504838407,
+        "best_wall_s_n2": 0.11416316591203213,
+        "instructions_per_op": 1578.20431,
+        "ns_per_op": 296.0550000000639,
+        "wall_ns_per_op": 298.6652043182403
+      },
+      "ts": {
+        "checksum_n1": "k9_btree 200000 2820230816",
+        "checksum_n2": "k9_btree 400000 2690788672",
+        "instructions_n1": 9185310938,
+        "instructions_n2": 18447047774,
+        "best_cpu_s_n1": 0.7186119999999798,
+        "best_cpu_s_n2": 1.5166159999999964,
+        "best_wall_s_n1": 1.213230666005984,
+        "best_wall_s_n2": 2.76719462510664,
+        "instructions_per_op": 46308.68418,
+        "ns_per_op": 3990.0200000000827,
+        "wall_ns_per_op": 7769.819795503281
+      },
+      "ratio_instructions": 29.34264206894733,
+      "ratio_time": 13.477293070541695
+    }
+  }
+}

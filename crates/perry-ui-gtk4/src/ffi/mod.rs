@@ -6,7 +6,7 @@
 
 pub mod image_sheet_toolbar;
 pub mod layout;
-pub mod platform_audio_camera_toast;
+pub mod platform_audio_camera;
 pub mod scrollview_styling;
 pub mod shared;
 pub mod stubs_webview_attrtext_screenshot;

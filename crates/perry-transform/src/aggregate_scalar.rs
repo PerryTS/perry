@@ -808,6 +808,12 @@ fn return_record_stmts_are_safe(
     }
 
     for stmt in stmts {
+        // A `var` declarator of the record's name (`var r = {..}` in a later
+        // block, `for (var r of ..)`) stores into the same binding, which the
+        // scalar fields would not see: only the merge assignments may write it.
+        if perry_hir::walker::stmt_writes_local_itself(stmt, record_id) {
+            return false;
+        }
         if allow_assignments && is_return_record_assignment(stmt, record_id, admitted_shapes) {
             let Stmt::Expr(Expr::LocalSet(_, value)) = stmt else {
                 unreachable!();

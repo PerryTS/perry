@@ -535,9 +535,14 @@ object PerryBridge {
 
     // --- Content view ---
 
+    private var content: View? = null
+
     @JvmStatic
     fun setContentView(view: View) {
+        content = view
         uiHandler.post {
+            // A later call may have put this view inside the one that it shows.
+            if (content !== view) return@post
             rootLayout.removeAllViews()
             rootLayout.addView(view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2119,6 +2124,13 @@ object PerryBridge {
 
     @JvmStatic
     external fun nativeInit()
+
+    /**
+     * A linked native library's verdict on this device, asked before nativeInit: null when the
+     * app may start, else the reason to show (see crates/perry-ui-android/src/device_check.rs).
+     */
+    @JvmStatic
+    external fun nativeDeviceUnsupportedReason(filesDir: String, build: String): String?
 
     @JvmStatic
     external fun nativeMain()

@@ -62,6 +62,8 @@ mod rejection_loop_tests;
 #[cfg(test)]
 mod resolving_function_kind_tests;
 pub mod scanners;
+#[cfg(test)]
+mod settle_hook_gc_tests;
 mod settled_step;
 #[cfg(all(test, perry_gc_instruments))]
 mod snap_pending_job_tests;
@@ -572,6 +574,20 @@ pub enum PromiseState {
 /// Closure pointer type for promise handlers (closures, not raw function pointers)
 pub type ClosurePtr = *const crate::closure::ClosureHeader;
 
+/// Claim an internal promise's producer completion if it is still available.
+/// A previous producer can still own the slot across a writer lock change.
+///
+/// # Safety
+/// Both pointers must be live. The closure must accept the settlement value
+/// and a fulfillment flag and be safe to run during settlement.
+pub unsafe fn try_attach_step_completion(promise: *mut Promise, completion: ClosurePtr) -> bool {
+    if (*promise).state != PromiseState::Pending || (*promise).reason.to_bits() != 0 {
+        return false;
+    }
+    step_completion::attach_step_completion(promise, completion);
+    true
+}
+
 /// A Promise represents an eventual completion (or failure) of an async operation
 #[repr(C)]
 pub struct Promise {
@@ -588,14 +604,21 @@ pub struct Promise {
     /// its rejection is never reported as unhandled. It is a bit on the promise
     /// itself, so it moves with the promise when a collection relocates it.
     pub(crate) internally_handled: u8,
-    /// RULE 3 (single-path object model): the five bytes between
-    /// `internally_handled` and `value` are struct padding, and payload `+4` — the
+    /// What the manifest declares of a native `promise<T>` result while it is
+    /// pending, or 0: that its rejection is an `Error` (every build), and in
+    /// verify-facts builds the payload kind (VFPROM1). Its settlement
+    /// checks the value (`wpfacts_check::native_promise_settles`); every other
+    /// promise pays one load of this byte, on `state`'s cache line. Byte 3,
+    /// below the ShapeId word.
+    pub(crate) vf_payload: u8,
+    /// RULE 3 (single-path object model): the four bytes between
+    /// `vf_payload` and `value` are struct padding, and payload `+4` — the
     /// word the emitted read path loads as a ShapeId — falls inside them.
     /// Neither `gc_malloc` nor the arena zeroes reused memory and Rust does
     /// not guarantee writing implicit padding, so a Promise born at a dead
     /// shaped object's address inherited that object's LIVE ShapeId there.
     /// Naming the padding makes `ptr::write(p, Promise::new())` zero it.
-    pub(crate) _shape_word_pad: [u8; 5],
+    pub(crate) _shape_word_pad: [u8; 4],
     /// The resolved value (if fulfilled). During rejection settlement this
     /// carries the producer completion until it is called and cleared.
     pub(crate) value: f64,
@@ -636,7 +659,8 @@ impl Promise {
             state: PromiseState::Pending,
             native_pinned: 0,
             internally_handled: 0,
-            _shape_word_pad: [0; 5],
+            vf_payload: 0,
+            _shape_word_pad: [0; 4],
             value: 0.0,
             reason: 0.0,
             on_fulfilled: ptr::null(),

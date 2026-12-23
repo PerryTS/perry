@@ -20,6 +20,7 @@ mod builtin_objects;
 mod collections;
 mod nodes;
 mod reflection;
+mod ui_row;
 mod web;
 
 /// `PERRY_PUSH_METHOD_TIERS=0` (`off`, `false`): the native array push
@@ -153,13 +154,6 @@ impl<'a> Gen<'a> {
                     let n = self.tmp("iterout");
                     self.step_out.replace(n)
                 });
-                // An iterator record's source: the GetIterator among this
-                // payload's arguments is the record's payload.
-                if module == "__perry_runtime" && method == "arrayRecordPayload" {
-                    if let Some(Expr::LocalGet(s)) = args.first() {
-                        self.record_sources.insert((mi, *s));
-                    }
-                }
                 let a: Vec<NodeId> = args.iter().map(|x| self.expr(fx, x)).collect();
                 let m0 = module.strip_prefix("node:").unwrap_or(module);
                 // R-HOSTREPORT: `process.on(event, listener)` lowers here (the
@@ -193,15 +187,6 @@ impl<'a> Gen<'a> {
                         crate::builtins::process_listener_registered(&mut self.m, call);
                     }
                     if crate::builtins::process_emitter_call(&mut self.m, method, call) {
-                        process_ret = Some(ret);
-                    } else if method == "emit" && !self.m.unit_mode {
-                        // `process.emit(e, ..args)`: perry-runtime
-                        // `js_process_emit` (`builtins::process_emit`).
-                        let may_be_error = !matches!(
-                            args.first(),
-                            Some(Expr::String(e)) if e != "error"
-                        );
-                        crate::builtins::process_emit(&mut self.m, call, may_be_error);
                         process_ret = Some(ret);
                     }
                 }
@@ -415,6 +400,11 @@ impl<'a> Gen<'a> {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
                     }
+                    if module == "perry/ui" {
+                        if let Some(r) = self.ui_row_call(fx, o, method, args, &a) {
+                            return r;
+                        }
+                    }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a.iter().copied()) {
                         self.to_sink(n, &why);
@@ -546,6 +536,30 @@ impl<'a> Gen<'a> {
                 self.m.edge(a, n);
                 n
             }
+            // `os.userInfo({ encoding: "buffer" })`: an ordinary object whose
+            // text fields are Buffers (Node lib/os.js; perry-runtime os.rs
+            // `js_os_user_info_impl(true)`), `shell` null where the system
+            // has none, `uid` and `gid` Numbers.
+            Expr::OsUserInfoBuffer => {
+                let (info, n) = self.bobj(fx.module, "Object()");
+                for key in ["username", "homedir", "shell"] {
+                    let (text, held) = self.bobj(fx.module, "Buffer");
+                    let bytes = self.m.field_any(text);
+                    self.m.add_prim(bytes, prim::NUM);
+                    let name = self.m.atom(key);
+                    let field = self.m.field(info, name);
+                    self.m.edge(held, field);
+                    if key == "shell" {
+                        self.m.add_prim(field, prim::NULL);
+                    }
+                }
+                for key in ["uid", "gid"] {
+                    let key = self.m.atom(key);
+                    let field = self.m.field(info, key);
+                    self.m.add_prim(field, prim::NUM);
+                }
+                n
+            }
             Expr::ProcessEnv
             | Expr::ProcessMemoryUsage
             | Expr::ProcessVersions
@@ -558,7 +572,6 @@ impl<'a> Gen<'a> {
             | Expr::OsCpus
             | Expr::OsNetworkInterfaces
             | Expr::OsUserInfo
-            | Expr::OsUserInfoBuffer
             | Expr::OsLoadavg
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
@@ -578,9 +591,14 @@ impl<'a> Gen<'a> {
                     for k in cooked {
                         let _ = self.expr(fx, k);
                     }
-                    return self.primbox_kids_none(fx, "primitive container builtin");
+                    // GetTemplateObject (13.2.8.4): an Array of the cooked
+                    // Strings whose `raw` is an Array of the raw ones.
+                    return self.primbox_kids_none(fx, "primitive container builtin", true);
                 }
-                self.primbox_kids(fx, e, "primitive container builtin", proto)
+                // An Array of records with a `times` record; a record of
+                // Arrays of records.
+                let nested = matches!(e, Expr::OsCpus | Expr::OsNetworkInterfaces);
+                self.primbox_kids(fx, e, "primitive container builtin", proto, nested)
             }
             // The calls they lower (`builtins` Object.keys, Reflect.ownKeys):
             // a fresh Array of the operand's own keys, no primitive.
@@ -858,6 +876,21 @@ impl<'a> Gen<'a> {
                 self.m.add_prim(out, prim::STR);
                 out
             }
+            // R-BYTES-OPERAND: the path is `Any`'s; the data is a
+            // `BytesOperand` (a byte view's bytes copied natively).
+            Expr::FsWriteFileSync(path, data) | Expr::FsAppendFileSync(path, data) => {
+                let data_proto = if self.m.bytes_operand_off {
+                    Protocol::Any
+                } else {
+                    Protocol::BytesOperand
+                };
+                self.prim_op_each(
+                    fx,
+                    &[(&**path, Protocol::Any), (&**data, data_proto)],
+                    prim::ALL,
+                    "primitive builtin operand",
+                )
+            }
             // A spread `fromCharCode` iterates its operand: a String.
             Expr::StringFromCharCodeSpread(..) => {
                 self.prim_kids(fx, e, prim::STR, "primitive builtin operand", Protocol::Any)
@@ -865,8 +898,6 @@ impl<'a> Gen<'a> {
             Expr::PathFormat(..)
             | Expr::PathWin32 { .. }
             | Expr::FsReadFileSync(..)
-            | Expr::FsWriteFileSync(..)
-            | Expr::FsAppendFileSync(..)
             | Expr::FileURLToPath(..)
             | Expr::BufferIsBuffer(..)
             | Expr::BufferByteLength { .. }
@@ -1078,7 +1109,12 @@ impl<'a> Gen<'a> {
             // valueOf / toString the program does not write). So
             // `x '${ key }'` over constant keys is constants.
             Expr::TemplateStringCoerce(x) => {
+                // R-KEY-CONCAT: a template part of a key sum is one too
+                // (`"" + x`), and so is its direct sum operand.
+                let key = self.take_key_sum(e);
+                self.key_sum = Self::key_sum_of(key, x);
                 let v = self.expr(fx, x);
+                self.key_sum = 0;
                 let r = self.m.reason("primitive builtin operand");
                 let ext = self.sync_region();
                 self.m.cons(
@@ -1095,6 +1131,8 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     empty,
                     Cons::Plus {
+                        nested: [false, Self::concat_operand(x)],
+                        key,
                         str: out,
                         num: nl,
                         other: v,
@@ -1104,6 +1142,8 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     v,
                     Cons::Plus {
+                        nested: [false, Self::concat_operand(x)],
+                        key,
                         str: out,
                         num: nr,
                         other: empty,
@@ -1137,6 +1177,8 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     empty,
                     Cons::Plus {
+                        nested: [false; 2],
+                        key: false,
                         str: out,
                         num: nl,
                         other: v,
@@ -1146,6 +1188,8 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     v,
                     Cons::Plus {
+                        nested: [false; 2],
+                        key: false,
                         str: out,
                         num: nr,
                         other: empty,
@@ -1194,7 +1238,6 @@ impl<'a> Gen<'a> {
             // operand and nothing is called on it.
             Expr::ArrayIsArray(..)
             | Expr::BooleanCoerce(..)
-            | Expr::IsUndefinedOrBareNan(..)
             | Expr::NumberIsNaN(..)
             | Expr::NumberIsFinite(..)
             | Expr::NumberIsInteger(..)
@@ -1339,6 +1382,7 @@ impl<'a> Gen<'a> {
             | Expr::AsyncStepChain { .. }
             | Expr::AsyncStepResumeNow { .. }
             | Expr::AsyncStepDeclined { .. }
+            | Expr::AwaitSite { .. }
             | Expr::AsyncStepAdmitted { .. }
             | Expr::AsyncStepDone { .. }
             | Expr::CurrentStepClosure { .. }
@@ -1371,7 +1415,6 @@ impl<'a> Gen<'a> {
             | Expr::ChildProcessExecFile { .. }
             | Expr::ChildProcessExecFileSync { .. }
             | Expr::ChildProcessSpawnBackground { .. }
-            | Expr::FetchWithOptions { .. }
             | Expr::FetchGetWithAuth { .. }
             | Expr::FetchPostWithAuth { .. }
             | Expr::NetCreateServer { .. }

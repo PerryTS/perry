@@ -49,13 +49,14 @@ fn node_width(text: &str, child_indent: usize) -> usize {
 
 /// node `isBelowBreakLength` with `base === ''`.
 fn is_below_break_length(output: &[String], start: usize, child_indent: usize) -> bool {
+    let break_length = super::inspect_settings().break_length;
     let mut total = output.len() + start;
-    if total + output.len() > BREAK_LENGTH {
+    if total + output.len() > break_length {
         return false;
     }
     for text in output {
         total += node_len(text, child_indent);
-        if total > BREAK_LENGTH {
+        if total > break_length {
             return false;
         }
     }
@@ -71,6 +72,7 @@ fn group_array_elements(
     indentation: usize,
     pad_start: bool,
 ) -> Option<Vec<String>> {
+    let break_length = super::inspect_settings().break_length;
     let child_indent = indentation + 2;
     let data_len: Vec<usize> = output.iter().map(|t| node_width(t, child_indent)).collect();
     let total_length: usize = data_len.iter().map(|len| len + SEPARATOR_SPACE).sum();
@@ -78,7 +80,7 @@ fn group_array_elements(
     let actual_max = max_length + SEPARATOR_SPACE;
     // At least three entries fit next to each other, and no entry is longer
     // than a fifth of all of them together.
-    if !(actual_max * 3 + indentation < BREAK_LENGTH
+    if !(actual_max * 3 + indentation < break_length
         && (total_length as f64 / actual_max as f64 > 5.0 || max_length <= 6))
     {
         return None;
@@ -89,7 +91,7 @@ fn group_array_elements(
     let columns = [
         ((approx_char_heights * biased_max * output.len() as f64).sqrt() / biased_max).round()
             as usize,
-        (BREAK_LENGTH - indentation) / actual_max,
+        (break_length - indentation) / actual_max,
         COMPACT * 4,
         15,
     ]
@@ -168,23 +170,71 @@ pub(crate) fn reduce_array_entries(
     pad_start: bool,
     compact: bool,
 ) -> String {
+    array_body(entries, depth, pad_start, compact, 0, 0)
+}
+
+pub(crate) fn format_view(
+    owner: usize,
+    name: &str,
+    len: usize,
+    depth: usize,
+    element: impl Fn(usize) -> String,
+) -> String {
+    let mut prefix = format!("{name}({len}) ");
+    let max = super::inspect_settings().max_array_length;
+    let shown = len.min(max.unwrap_or(100));
+    let mut entries: Vec<_> = (0..shown).map(element).collect();
+    // A data tag changes inspection, never the underlying element kind.
+    let key = crate::symbol::well_known_symbol_if_cached("toStringTag") as usize;
+    if key != 0
+        && let Some(bits) = crate::symbol::symbol_property_root_bits(owner, key)
+        && let Some(tag) = super::jsvalue_string_content(f64::from_bits(bits))
+    {
+        if crate::symbol::symbol_property_is_enumerable(owner, key) {
+            entries.push(format!(
+                "Symbol(Symbol.toStringTag): {}",
+                quote_inspect_string(&tag)
+            ));
+        } else if !tag.is_empty() && tag != name {
+            prefix.push_str(&format!("[{tag}] "));
+        }
+    }
+    let body = array_body(
+        entries,
+        depth,
+        true,
+        super::inspect_settings().compact,
+        utf16_len(&prefix),
+        len - shown,
+    );
+    prefix + &body
+}
+
+fn array_body(
+    entries: Vec<String>,
+    depth: usize,
+    pad_start: bool,
+    compact: bool,
+    prefix: usize,
+    omitted: usize,
+) -> String {
     if entries.is_empty() {
         return "[]".to_string();
-    }
-    if !compact {
-        return one_entry_per_line(&entries);
     }
     let indentation = indentation_for_depth(depth);
     let entry_count = entries.len();
     let mut output = entries;
-    if entry_count > 6 {
-        if let Some(grouped) = group_array_elements(&output, indentation, pad_start) {
-            output = grouped;
-        }
+    if compact
+        && entry_count > 6
+        && let Some(grouped) = group_array_elements(&output, indentation, pad_start)
+    {
+        output = grouped;
     }
-    if output.len() == entry_count {
+    let grouped = output.len() < entry_count;
+    output.extend(super::value_repr::more_items_label(omitted));
+    if compact && !grouped {
         // `[`.length + 10, node's allowance for what else shares the line.
-        let start = output.len() + indentation + 1 + 10;
+        let start = output.len() + indentation + prefix + 1 + 10;
         if is_below_break_length(&output, start, indentation + 2) {
             let joined = output.join(", ");
             if !joined.contains('\n') {
@@ -232,16 +282,21 @@ pub(crate) fn quote_inspect_string(s: &str) -> String {
 /// a string longer than 16 that does not fit the line is printed as one
 /// quoted piece per source line, joined with ` +`.
 pub(crate) fn inspect_string_value(s: &str, depth: usize) -> String {
+    let break_length = super::inspect_settings().break_length;
+    inspect_string_pieces(s, depth, break_length as f64).join(STRING_PIECE_SEPARATOR)
+}
+
+pub(super) const STRING_PIECE_SEPARATOR: &str = " +\n  ";
+
+/// The quoted pieces of [`inspect_string_value`] under a given `breakLength`;
+/// node styles each one on its own.
+pub(super) fn inspect_string_pieces(s: &str, depth: usize, break_length: f64) -> Vec<String> {
     let len = utf16_len(s);
     let indentation = indentation_for_depth(depth);
-    if len > MIN_LINE_LENGTH && len + indentation + 4 > BREAK_LENGTH {
-        return s
-            .split_inclusive('\n')
-            .map(quote_inspect_string)
-            .collect::<Vec<_>>()
-            .join(" +\n  ");
+    if len > MIN_LINE_LENGTH && (len + indentation + 4) as f64 > break_length {
+        return s.split_inclusive('\n').map(quote_inspect_string).collect();
     }
-    quote_inspect_string(s)
+    vec![quote_inspect_string(s)]
 }
 
 #[cfg(test)]

@@ -34,7 +34,10 @@ pub(crate) fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<(
     if let Some(parent) = parent {
         create_dir_all(parent)?;
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let tmp_name = format!(
         ".{name}.tmp.{}.{}",
         std::process::id(),

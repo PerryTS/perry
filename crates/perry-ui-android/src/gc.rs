@@ -14,9 +14,7 @@ pub(crate) fn ensure_registered() {
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::app::scan_android_app_gc_roots(visitor);
     crate::callback::scan_android_callback_gc_roots(visitor);
-    crate::media_playback::scan_android_media_playback_gc_roots(visitor);
-    crate::widgets::lazyvstack::scan_android_lazyvstack_gc_roots(visitor);
+    crate::media_playback::scan_gc_roots(visitor);
     crate::widgets::picker::scan_android_picker_gc_roots(visitor);
-    crate::widgets::webview::scan_android_webview_gc_roots(visitor);
     crate::ws::scan_android_ws_gc_roots(visitor);
 }

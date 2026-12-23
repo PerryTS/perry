@@ -32,6 +32,7 @@
 
 use crate::common::async_bridge::{queue_deferred_resolution, queue_promise_resolution};
 use crate::turnloop_client::{self, ClientError, Outcome, RequestSpec, ResponseOut, Sink};
+use perry_runtime::gc::RuntimeHandle;
 
 use super::{
     alloc_fetch_handle_id, handle_to_f64,
@@ -45,7 +46,6 @@ pub(crate) struct FetchDispatch {
     pub(crate) method: String,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Option<Vec<u8>>,
-    pub(crate) abort_key: Option<usize>,
     /// `RequestInit.redirect`. Only `js_fetch_with_options` can carry a
     /// non-default mode; the fixed-shape entry points (`js_fetch_get`,
     /// `js_fetch_post`, …) have no init object to read one from and always
@@ -71,7 +71,7 @@ pub(super) fn engine_redirect(
 /// `FetchInputs`.
 pub(crate) fn dispatch_inputs(
     inputs: super::request_handle::FetchInputs,
-    abort_key: Option<usize>,
+    signal: Option<&RuntimeHandle<'_>>,
     promise_ptr: usize,
 ) {
     let super::request_handle::FetchInputs {
@@ -85,11 +85,11 @@ pub(crate) fn dispatch_inputs(
         FetchDispatch {
             url,
             method,
-            headers: custom_headers.into_iter().collect(),
+            headers: custom_headers,
             body,
-            abort_key,
             redirect,
         },
+        signal,
         promise_ptr,
     );
 }
@@ -168,14 +168,38 @@ fn stream_done(ctx: usize, outcome: Outcome) {
 
 /// Hand one fetch to the engine. The promise is settled exactly once either
 /// way: by the engine's completion, or here with the refusal's rejection.
-pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
-    let spec = RequestSpec {
+/// A URL whose scheme is not `http(s)` never reaches the engine: the scheme
+/// fetch answers it (`scheme_fetch`).
+///
+/// `signal` stays a handle until the request is submitted: its address is the
+/// cancellation key, and the allocations before the submission can move it.
+pub(crate) fn dispatch(
+    dispatch: FetchDispatch,
+    signal: Option<&RuntimeHandle<'_>>,
+    promise_ptr: usize,
+) {
+    if super::scheme_fetch::settle(
+        &dispatch.url,
+        &dispatch.method,
+        &dispatch.headers,
+        signal,
+        promise_ptr,
+    ) {
+        return;
+    }
+    // Refused before the request is built, so the answer does not depend on
+    // the transport. See `forbidden_header_failure`.
+    if let Some(failure) = super::forbidden_header_failure(&dispatch.headers) {
+        queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
+        return;
+    }
+    let mut spec = RequestSpec {
         url: dispatch.url,
         method: dispatch.method,
         headers: dispatch.headers,
         body: dispatch.body,
         redirect: engine_redirect(dispatch.redirect),
-        abort_key: dispatch.abort_key,
+        abort_key: None,
     };
     let (url, method) = (spec.url.clone(), spec.method.clone());
     let (stream, ctx) = crate::streams::alloc_native_readable(
@@ -193,6 +217,7 @@ pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
         on_done: response_done,
         alive: Some(crate::streams::native_alive),
     };
+    spec.abort_key = signal.map(super::abort_bridge::signal_key);
     if let Err(declined) = turnloop_client::submit(spec, sink) {
         turnloop_client::note_declined();
         crate::streams::take_native_promise(stream);
@@ -220,7 +245,8 @@ fn response_head(ctx: usize, response: &ResponseOut) {
     };
     let mut headers = super::HeadersStore::default();
     for (name, value) in &response.headers {
-        headers.append(name, value);
+        // Node lowercases the names of a network response.
+        headers.append(&name.to_ascii_lowercase(), value);
     }
     let id = alloc_fetch_handle_id();
     FETCH_RESPONSES.lock().unwrap().insert(
@@ -239,11 +265,17 @@ fn response_head(ctx: usize, response: &ResponseOut) {
                 "basic"
             }
             .into(),
-            url: response.final_url.clone(),
+            url: response
+                .final_url
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
             redirected: response.redirected,
             cached_headers: 0,
             cached_body_stream: response.body_present.then_some(stream.bits()),
             body_stream: response.body_present.then_some(stream.bits()),
+            file_error: None,
         },
     );
     queue_promise_resolution(promise as usize, true, handle_to_f64(id).to_bits());

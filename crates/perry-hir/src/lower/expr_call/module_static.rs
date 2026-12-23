@@ -1148,11 +1148,14 @@ pub(super) fn try_module_static_methods(
 
             // #2902: generic `<TypedArray>.from(src)` / `<TypedArray>.of(...items)`
             // for the multi-byte numeric kinds (Int16/Uint16/Int32/Uint32/
-            // Float16/Float32/Float64). Uint8Array is handled by the Buffer
-            // path above; with a mapFn we fall through to dynamic dispatch.
-            // `from(src)` and `of(...items)` both reduce to copying a JS array
-            // into a fresh typed array, which `TypedArrayNew` already does
-            // (no mapFn). This intentionally only fires when the receiver name
+            // Float16/Float32/Float64/BigInt64/BigUint64). Uint8Array is handled
+            // by the Buffer path above. `from(src)` and `of(...items)` both
+            // reduce to copying a JS array into a fresh typed array, which
+            // `TypedArrayNew` already does. With a mapFn the call goes to the
+            // runtime's `%TypedArray%.from`: it exhausts the source before the
+            // first callback and stores each result before the next one, which
+            // a copy of an `Array.from` result cannot do (#16879).
+            // This intentionally only fires when the receiver name
             // is a real global typed-array constructor (not shadowed by a
             // local/import/class binding).
             if let Some(kind) = crate::ir::typed_array_kind_for_name(obj_name) {
@@ -1333,6 +1336,7 @@ pub(super) fn try_module_static_methods(
                     let method_name = method_ident.sym.as_ref();
                     if matches!(method_name, "timeout" | "abort" | "any") {
                         return Ok(Ok(Expr::StaticMethodCall {
+                            callee_text: None,
                             byte_offset: crate::lower::call_token(call),
                             class_name: "AbortSignal".to_string(),
                             method_name: method_name.to_string(),

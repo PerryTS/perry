@@ -211,7 +211,7 @@ fn emit_loop<'a>(
     let body_idx = ctx.new_block("arrcb.body");
     let prefix_idx = ctx.new_block("arrcb.prefix");
     let slot_idx = ctx.new_block("arrcb.slot");
-    let cold_idx = ctx.new_block("arrcb.cold");
+    let cold_idx = ctx.new_cold_block("arrcb.cold");
     let present_idx = ctx.new_block("arrcb.present");
     let call_idx = ctx.new_block("arrcb.call");
     let next_idx = ctx.new_block("arrcb.next");

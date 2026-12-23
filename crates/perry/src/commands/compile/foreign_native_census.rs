@@ -95,6 +95,7 @@ mod tests {
         // ABI descriptors constrain marshalling, not a foreign body's effects
         // or the values it can retain and reach through the runtime.
         ctx.native_libraries.push(NativeLibraryManifest {
+            handed_only: false,
             module: "arbitrary-foreign-library".into(),
             abi_version: Some("0.5".into()),
             functions: vec![NativeFunctionDecl {

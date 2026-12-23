@@ -53,6 +53,20 @@
 //! nothing else is evaluated; and when the body can write, the update is the
 //! counter's increment and the counter provably holds a Number (so every cut
 //! in the update's lowering needs a non-Number counter and is dead).
+//!
+//! A `PERRY_VERIFY_FACTS=1` build adds calls the HIR does not show: the
+//! counter's int32 check carries `call void @perry_verify_facts_tick()`, and
+//! every other witness is a `perry_verify_facts_*` call. If these counted as
+//! calls, the update block would be cut AFTER the body wrote its outer local,
+//! and the iteration would run twice (`maybe 527` for `maybe 427`). The
+//! verifier's own entry points are therefore not calls here ([`verifier_leaf`]):
+//! the ones codegen emits run no JavaScript, allocate nothing in the GC heap
+//! and cannot arm a collection (the passing path is atomics, header reads and a
+//! flag store; a failing one ends the process with `_exit(86)`). The three
+//! life hooks (`perry_verify_facts_life_*`, instrumented runtime only) do
+//! allocate and can collect, so they stay calls, and a copy that would be cut
+//! at one is discarded whole (`cut` returns Err): a cut there could sit after
+//! the body's write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,6 +75,62 @@ use perry_hir::{BinaryOp, CompareOp, Expr, Stmt};
 
 use crate::expr::FnCtx;
 use crate::inst::LlInst;
+
+/// R-NOPOLL-PRIVATE: the state of a call-free copy being lowered.
+///
+/// The generic copy resumes from the locals' ordinary slots. A tier inside
+/// the copy may keep some of them in private storage (`number_local_loop`:
+/// F64 allocas and an i32 counter) and write them back only at its own
+/// exits. An edge the copy leaves by from inside such a clone (a cut call
+/// block, a stride look) is none of those exits, so it must pass a block that
+/// writes the private values back first. The private values are the state after
+/// the last whole iteration at every such edge: the replay rule (module docs)
+/// puts an iteration's one outer write after everything that can leave.
+pub(crate) struct NopollPrivate {
+    /// Label of the generic copy.
+    generic: String,
+    /// Innermost first: a clone's blocks and its write-back block's label.
+    clones: Vec<(Vec<usize>, String)>,
+}
+
+/// Record a clone that holds locals in private storage inside a call-free
+/// copy: `preheader` (which filled the storage) and every block from `start`
+/// on. `write_back` emits the stores to the ordinary slots. Nothing outside a
+/// call-free copy.
+pub(in crate::stmt) fn note_private_clone(
+    ctx: &mut FnCtx<'_>,
+    preheader: usize,
+    start: usize,
+    write_back: impl FnOnce(&mut FnCtx<'_>),
+) {
+    let Some(generic) = ctx.nopoll_private.as_ref().map(|p| p.generic.clone()) else {
+        return;
+    };
+    let blocks: Vec<usize> = std::iter::once(preheader)
+        .chain(start..ctx.func.num_blocks())
+        .collect();
+    let leave = ctx.new_cold_block("nopoll.leave");
+    let leave_l = ctx.block_label(leave);
+    let saved = std::mem::replace(&mut ctx.current_block, leave);
+    write_back(ctx);
+    ctx.block().br(&generic);
+    ctx.current_block = saved;
+    if let Some(private) = ctx.nopoll_private.as_mut() {
+        private.clones.push((blocks, leave_l));
+    }
+}
+
+/// Route every edge from a private clone to the generic copy through the
+/// clone's write-back block. Innermost first: an inner clone's write-back
+/// block belongs to the enclosing clone, whose own block it then passes.
+fn route_private_exits(ctx: &mut FnCtx<'_>, private: NopollPrivate) {
+    let from = HashSet::from([private.generic]);
+    for (blocks, leave) in private.clones {
+        for b in blocks {
+            retarget(&mut ctx.func.blocks_mut()[b], &from, &leave);
+        }
+    }
+}
 
 type LowerRest =
     fn(&mut FnCtx<'_>, Option<&Stmt>, Option<&Expr>, Option<&Expr>, &[Stmt]) -> Result<()>;
@@ -81,6 +151,20 @@ fn diag() -> bool {
     std::env::var("PERRY_LOOP_NOPOLL_DIAG").as_deref() == Ok("1")
 }
 
+/// `PERRY_LOOP_NOPOLL_WHILE=0` lowers every `while` loop once (A/B arm of
+/// [`lower_while`]; `PERRY_LOOP_NOPOLL=0` turns off both).
+fn while_enabled() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        enabled()
+            && !matches!(
+                std::env::var("PERRY_LOOP_NOPOLL_WHILE").ok().as_deref(),
+                Some("0") | Some("off") | Some("false")
+            )
+    })
+}
+
 /// Lower the loop after its init: once, or as a generic copy plus a
 /// call-free fast copy.
 pub(super) fn lower(
@@ -91,16 +175,280 @@ pub(super) fn lower(
     body: &[Stmt],
     rest: LowerRest,
 ) -> Result<()> {
-    if !enabled()
-        || ctx.nopoll_clone_depth > 0
-        || !ctx.pending_labels.is_empty()
-        || ctx.block().is_terminated()
-        || !admit(init, condition, update, body)
+    if !enabled() || !admit(init, condition, update, body) {
+        return rest(ctx, init, condition, update, body);
+    }
+    split(ctx, init, condition, update, body, rest, Bound::None)
+}
+
+/// R-LOOP-NOPOLL-WHILE: `while (condition) body`, as [`lower`] lowers a
+/// `for`. A while loop has no update clause, so the replay rule is the body
+/// rule alone ([`admit_while`]): a cut re-enters the generic copy at its
+/// condition, which is where every iteration of a while loop starts.
+pub(super) fn lower_while(
+    ctx: &mut FnCtx<'_>,
+    condition: &Expr,
+    body: &[Stmt],
+    rest: LowerRest,
+) -> Result<()> {
+    if !while_enabled() || !admit_while(condition, body) {
+        return rest(ctx, None, Some(condition), None, body);
+    }
+    let bound = if bisect_enabled() {
+        bisection(condition, body).map(|b| Bound::Bisection(b.lo, b.hi))
+    } else {
+        None
+    };
+    split(
+        ctx,
+        None,
+        Some(condition),
+        None,
+        body,
+        rest,
+        bound.unwrap_or(Bound::Stride),
+    )
+}
+
+/// How a `while` copy bounds the back edges it runs between two looks at
+/// the runtime's arming word (a `for` copy: `None`, its existing rule).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    None,
+    /// R-LOOP-NOPOLL-STRIDE: a counted look every
+    /// [`super::safepoint::NOPOLL_STRIDE`] back edges.
+    Stride,
+    /// R-LOOP-BISECT: `(lo, hi)` of a bisection; an entry test, no count.
+    Bisection(u32, u32),
+}
+
+/// `PERRY_LOOP_BISECT_BOUND=0`: a bisection `while` copy counts its stride
+/// like any other (R-LOOP-NOPOLL-STRIDE) instead of its trip bound.
+fn bisect_enabled() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_LOOP_BISECT_BOUND").ok().as_deref(),
+            Some("0") | Some("off") | Some("false")
+        )
+    })
+}
+
+/// The bindings of a loop [`bisection`] recognizes.
+pub(in crate::stmt) struct Bisection {
+    pub lo: u32,
+    pub hi: u32,
+    pub mid: u32,
+    /// The `if`'s first arm is `lo = m + 1` (else it is `hi = m`).
+    pub then_raises_lo: bool,
+}
+
+/// R-LOOP-BISECT: `while (lo < hi) { <lets>; if (P) lo = m + 1; else hi = m; }`
+/// (either arm order) where one of the lets is `const m = (lo + hi) >>> 1`
+/// (either operand order), the lets and `P` only read ([`admit_while`]
+/// proved that), and nothing else in the loop writes `lo`, `hi` or `m`.
+///
+/// When `lo` and `hi` are integers in `[0, 2^31)` at entry (the copy's entry
+/// test), every iteration that starts has `0 <= lo < hi < 2^31`, so `lo + hi`
+/// is below `2^32` and `m = floor((lo + hi) / 2)` lies in `[lo, hi)`. The
+/// next interval is `[m + 1, hi)` or `[lo, m)`, both of at most half the
+/// length of `[lo, hi)` and again in `[0, 2^31)`. A length below `2^31`
+/// reaches 0 after at most 31 halvings: at most 32 tests of the condition
+/// per entry, so the copy needs no stride count.
+pub(in crate::stmt) fn bisection(condition: &Expr, body: &[Stmt]) -> Option<Bisection> {
+    let Expr::Compare {
+        op: CompareOp::Lt,
+        left,
+        right,
+        ..
+    } = condition
+    else {
+        return None;
+    };
+    let (Expr::LocalGet(lo), Expr::LocalGet(hi)) = (left.as_ref(), right.as_ref()) else {
+        return None;
+    };
+    let (lo, hi) = (*lo, *hi);
+    if lo == hi {
+        return None;
+    }
+    let (last, lets) = body.split_last()?;
+    let is_local = |e: &Expr, id: u32| matches!(e, Expr::LocalGet(l) if *l == id);
+    let is_one =
+        |e: &Expr| matches!(e, Expr::Integer(1)) || matches!(e, Expr::Number(n) if *n == 1.0);
+    let mut mid = None;
+    for s in lets {
+        let Stmt::Let { id, init, .. } = s else {
+            return None;
+        };
+        if *id == lo || *id == hi {
+            return None;
+        }
+        let Some(Expr::Binary {
+            op: BinaryOp::UShr,
+            left: sum,
+            right: shift,
+            ..
+        }) = init
+        else {
+            continue;
+        };
+        let Expr::Binary {
+            op: BinaryOp::Add,
+            left: a,
+            right: b,
+            ..
+        } = sum.as_ref()
+        else {
+            continue;
+        };
+        if is_one(shift)
+            && ((is_local(a, lo) && is_local(b, hi)) || (is_local(a, hi) && is_local(b, lo)))
+        {
+            mid.get_or_insert(*id);
+        }
+    }
+    let m = mid?;
+    if lets
+        .iter()
+        .any(|s| matches!(s, Stmt::Let { init: Some(e), .. } if expr_writes(e, lo) || expr_writes(e, hi) || expr_writes(e, m)))
     {
+        return None;
+    }
+    let Stmt::If {
+        condition: test,
+        then_branch,
+        else_branch: Some(else_branch),
+    } = last
+    else {
+        return None;
+    };
+    if expr_writes(test, lo) || expr_writes(test, hi) || expr_writes(test, m) {
+        return None;
+    }
+    // `lo = m + 1` or `hi = m`, which binding it writes.
+    let arm = |stmts: &[Stmt]| -> Option<u32> {
+        let [Stmt::Expr(Expr::LocalSet(id, value))] = stmts else {
+            return None;
+        };
+        match value.as_ref() {
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+                ..
+            } if *id == lo && is_local(left, m) && is_one(right) => Some(lo),
+            v if *id == hi && is_local(v, m) => Some(hi),
+            _ => None,
+        }
+    };
+    match (arm(then_branch)?, arm(else_branch)?) {
+        (a, b) if a != b => Some(Bisection {
+            lo,
+            hi,
+            mid: m,
+            then_raises_lo: a == lo,
+        }),
+        _ => None,
+    }
+}
+
+/// R-LOOP-BISECT's entry test ([`bisection`]): `lo` and `hi` hold integers
+/// in `[0, 2^31)`, else the whole loop runs generic (nothing has run yet).
+fn bisection_entry(ctx: &mut FnCtx<'_>, lo: u32, hi: u32, generic: &str) -> Result<()> {
+    use crate::types::{DOUBLE, I1, I32};
+    let mut ok = "true".to_string();
+    for id in [lo, hi] {
+        let v = crate::expr::lower_expr(ctx, &Expr::LocalGet(id))?;
+        let blk = ctx.block();
+        let converted = blk.fptosi(DOUBLE, &v, I32);
+        let int = blk.freeze(I32, &converted);
+        let back = blk.sitofp(I32, &int, DOUBLE);
+        let exact = blk.fcmp("oeq", &back, &v);
+        let nonnegative = blk.icmp_sge(I32, &int, "0");
+        let both = blk.and(I1, &exact, &nonnegative);
+        ok = blk.and(I1, &ok, &both);
+    }
+    let bounded = ctx.new_block("nopoll.bisect");
+    let bounded_l = ctx.block_label(bounded);
+    ctx.block().cond_br(&ok, &bounded_l, generic);
+    ctx.current_block = bounded;
+    Ok(())
+}
+
+/// R-LOOP-NOPOLL-STRIDE: whether every cycle of the copy (`fast` plus
+/// `start..end`) passes a block of `ticks` (the blocks that count the
+/// stride down, `safepoint::emit_stride_test`): with those blocks removed,
+/// the copy's blocks form no cycle. The copy then runs at most
+/// [`super::safepoint::NOPOLL_STRIDE`] back edges between two looks at the
+/// arming word.
+fn every_cycle_strided(
+    ctx: &FnCtx<'_>,
+    fast: usize,
+    start: usize,
+    end: usize,
+    ticks: &[usize],
+) -> bool {
+    let blocks = ctx.func.blocks();
+    let range: Vec<usize> = std::iter::once(fast).chain(start..end).collect();
+    let index: HashMap<&str, usize> = range
+        .iter()
+        .map(|&b| (blocks[b].label.as_str(), b))
+        .collect();
+    let tick = |b: usize| ticks.contains(&b);
+    // Iterative DFS with colors: 1 on the stack, 2 done.
+    let mut color: HashMap<usize, u8> = HashMap::new();
+    for &root in &range {
+        if tick(root) || color.contains_key(&root) {
+            continue;
+        }
+        let mut stack: Vec<(usize, Vec<usize>)> = Vec::new();
+        let succ = |b: usize| -> Vec<usize> {
+            successors(&blocks[b])
+                .iter()
+                .filter_map(|s| index.get(s.as_str()).copied())
+                .filter(|&t| !tick(t))
+                .collect()
+        };
+        color.insert(root, 1);
+        stack.push((root, succ(root)));
+        while let Some((_, next)) = stack.last_mut() {
+            match next.pop() {
+                Some(t) => match color.get(&t) {
+                    Some(1) => return false,
+                    Some(_) => {}
+                    None => {
+                        color.insert(t, 1);
+                        let s = succ(t);
+                        stack.push((t, s));
+                    }
+                },
+                None => {
+                    let (b, _) = stack.pop().expect("non-empty");
+                    color.insert(b, 2);
+                }
+            }
+        }
+    }
+    true
+}
+
+fn split(
+    ctx: &mut FnCtx<'_>,
+    init: Option<&Stmt>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+    rest: LowerRest,
+    bound: Bound,
+) -> Result<()> {
+    let strided = bound == Bound::Stride;
+    if ctx.nopoll_clone_depth > 0 || !ctx.pending_labels.is_empty() || ctx.block().is_terminated() {
         return rest(ctx, init, condition, update, body);
     }
     let entry = ctx.current_block;
-    let generic = ctx.new_block("nopoll.generic");
+    let generic = ctx.new_cold_block("nopoll.generic");
     let fast = ctx.new_block("nopoll.fast");
     let join = ctx.new_block("nopoll.join");
     let generic_l = ctx.block_label(generic);
@@ -114,7 +462,13 @@ pub(super) fn lower(
     ctx.current_block = generic;
     let g_start = ctx.func.num_blocks();
     let tier_loops = ctx.call_free_tier_loops;
-    rest(ctx, init, condition, update, body)?;
+    let saved_resumed = std::mem::replace(
+        &mut ctx.nopoll_resumed_init,
+        init.map(|s| std::ptr::from_ref(s) as usize),
+    );
+    let lowered = rest(ctx, init, condition, update, body);
+    ctx.nopoll_resumed_init = saved_resumed;
+    lowered?;
     // A call-free clone tier already took this loop: its fast clone holds no
     // poll and its slow clone is the only one that polls. A second copy would
     // duplicate the clone and its guards for nothing.
@@ -143,20 +497,45 @@ pub(super) fn lower(
         ctx.current_block = fast;
         let f_start = ctx.func.num_blocks();
         ctx.nopoll_clone_depth += 1;
-        let hoisted = hoist_typed(ctx, condition, update, body, &generic_l);
+        let stride = strided.then(|| {
+            let slot = ctx.func.alloca_entry(crate::types::I32);
+            let n = super::safepoint::NOPOLL_STRIDE.to_string();
+            ctx.block().store(crate::types::I32, &n, &slot);
+            (slot, generic_l.clone(), Vec::new())
+        });
+        let saved_stride = std::mem::replace(&mut ctx.nopoll_stride, stride);
+        let saved_private = ctx.nopoll_private.replace(NopollPrivate {
+            generic: generic_l.clone(),
+            clones: Vec::new(),
+        });
+        if let Bound::Bisection(lo, hi) = bound {
+            bisection_entry(ctx, lo, hi, &generic_l)?;
+        }
+        let hoisted = hoist_typed(ctx, condition, update, body, &generic_l, strided);
         let saved = std::mem::replace(&mut ctx.nopoll_typed, hoisted.unwrap_or_default());
         let saved_live = std::mem::replace(&mut ctx.nopoll_live, live.iter().copied().collect());
         let r = rest(ctx, init, condition, update, body);
         ctx.nopoll_typed = saved;
         ctx.nopoll_live = saved_live;
+        let ticks = std::mem::replace(&mut ctx.nopoll_stride, saved_stride)
+            .map(|(_, _, ticks)| ticks)
+            .unwrap_or_default();
+        let private = std::mem::replace(&mut ctx.nopoll_private, saved_private);
         ctx.nopoll_clone_depth -= 1;
         r?;
         if !ctx.block().is_terminated() {
             ctx.block().br(&join_l);
         }
         let f_end = ctx.func.num_blocks();
-        let outcome = cut(ctx, entry, fast, f_start, f_end, &generic_l);
+        let outcome = if strided && !every_cycle_strided(ctx, fast, f_start, f_end, &ticks) {
+            Err("a cycle without a stride tick".to_string())
+        } else {
+            cut(ctx, entry, fast, f_start, f_end, &generic_l)
+        };
         entered = outcome.is_ok();
+        if let Some(private) = private.filter(|_| entered) {
+            route_private_exits(ctx, private);
+        }
         if diag() {
             eprintln!(
                 "[perry nopoll] {} fast copy {} ({} blocks)",
@@ -198,18 +577,24 @@ pub(super) fn lower(
 /// yet) and its length and element base are loaded once. The copy holds no
 /// call, so nothing can move, grow, detach or rebind the receiver while it
 /// runs; views (a growable SharedArrayBuffer's included) fail the brand.
+///
+/// R-NOPOLL-DECLARED: in a `while` copy (`declared`), a receiver whose
+/// declaration alone selects the kind (`ta_element_read::receiver_kind`) is
+/// admitted the same way; its element compares then read the hoisted
+/// length and base (`typed_element::try_lower_int_compare`).
 fn hoist_typed(
     ctx: &mut FnCtx<'_>,
     condition: Option<&Expr>,
     update: Option<&Expr>,
     body: &[Stmt],
     generic: &str,
+    declared: bool,
 ) -> Result<HashMap<u32, crate::expr::typed_element::HoistedOwner>> {
     let mut kinds: std::collections::BTreeMap<u32, Option<u8>> = Default::default();
     let mut lets = HashSet::new();
     collect_lets(body, &mut lets);
     {
-        let mut visit = |e: &Expr| typed_reads(ctx, e, &mut kinds);
+        let mut visit = |e: &Expr| typed_reads(ctx, e, &mut kinds, declared);
         condition.into_iter().chain(update).for_each(&mut visit);
         stmt_exprs(body, &mut visit);
     }
@@ -402,22 +787,43 @@ fn local_reads(e: &Expr, out: &mut std::collections::BTreeSet<u32>) {
 
 /// `id[..]` reads with the typed-element kind each selects; `None` once two
 /// sites of one binding disagree.
-fn typed_reads(ctx: &FnCtx<'_>, e: &Expr, kinds: &mut std::collections::BTreeMap<u32, Option<u8>>) {
+fn typed_reads(
+    ctx: &FnCtx<'_>,
+    e: &Expr,
+    kinds: &mut std::collections::BTreeMap<u32, Option<u8>>,
+    declared: bool,
+) {
     if let Expr::IndexGet {
         object,
+        element_offset,
+        ..
+    }
+    | Expr::Uint8ArrayGet {
+        array: object,
+        element_offset,
+        ..
+    }
+    | Expr::BufferIndexGet {
+        buffer: object,
         element_offset,
         ..
     } = e
     {
         if let Expr::LocalGet(id) = object.as_ref() {
-            let kind = crate::expr::typed_element::binding_kind(ctx, *id, *element_offset);
+            let kind =
+                crate::expr::typed_element::binding_kind(ctx, *id, *element_offset).or_else(|| {
+                    declared
+                        .then(|| crate::expr::ta_element_read::receiver_kind(ctx, object))
+                        .flatten()
+                        .filter(|k| !crate::expr::typed_element::is_bigint(*k))
+                });
             let entry = kinds.entry(*id).or_insert(kind);
             if *entry != kind {
                 *entry = None;
             }
         }
     }
-    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| typed_reads(ctx, c, kinds));
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| typed_reads(ctx, c, kinds, declared));
 }
 
 /// Every expression of an admitted body (`Walk` refuses other statements).
@@ -461,10 +867,13 @@ fn block_polls(block: &crate::block::LlBlock) -> bool {
 fn inst_is_call(inst: &LlInst) -> bool {
     const NOT_CALLS: [&str; 2] = ["js_shadow_slot_bind", "perry_array_index_normalize_i32"];
     let exempt = match inst {
-        LlInst::Call { callee, .. } => NOT_CALLS.contains(&callee.as_str()),
+        LlInst::Call { callee, .. } => {
+            NOT_CALLS.contains(&callee.as_str()) || verifier_leaf(callee)
+        }
         LlInst::Raw(s) => {
             s.matches("call ").count() == 1
-                && NOT_CALLS.iter().any(|c| s.contains(&format!("@{c}(")))
+                && (NOT_CALLS.iter().any(|c| s.contains(&format!("@{c}(")))
+                    || raw_callee(s).is_some_and(verifier_leaf))
         }
         _ => false,
     };
@@ -486,6 +895,33 @@ fn inst_is_call(inst: &LlInst) -> bool {
     }
 }
 
+/// The callee of a one-call raw line.
+fn raw_callee(s: &str) -> Option<&str> {
+    let at = s.find("call ")?;
+    let rest = &s[at..];
+    let name = &rest[rest.find('@')? + 1..];
+    Some(&name[..name.find('(')?])
+}
+
+/// A `perry_verify_facts_*` entry point that runs no JavaScript, allocates
+/// nothing in the GC heap and cannot arm a collection: tick, init, field,
+/// call, call_miss, miss, entry, record_claim, record_identity, record_array,
+/// families, family_observed (`perry-runtime/src/wpfacts_check*`). The life
+/// hooks are not leaves: they keep Rust-side tables and `life_dead` forces a
+/// minor collection.
+fn verifier_leaf(callee: &str) -> bool {
+    callee.starts_with("perry_verify_facts_") && !callee.starts_with("perry_verify_facts_life_")
+}
+
+/// A call to one of the life hooks (instrumented verify builds).
+fn is_life_hook(inst: &LlInst) -> bool {
+    match inst {
+        LlInst::Call { callee, .. } => callee.starts_with("perry_verify_facts_life_"),
+        LlInst::Raw(s) => s.contains("@perry_verify_facts_life_"),
+        _ => false,
+    }
+}
+
 fn is_label_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '-'
 }
@@ -497,7 +933,7 @@ fn raw_labels(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn successors(block: &crate::block::LlBlock) -> Vec<String> {
+pub(crate) fn successors(block: &crate::block::LlBlock) -> Vec<String> {
     match block.insts().last() {
         Some(LlInst::Br { label, .. }) => vec![label.clone()],
         Some(LlInst::CondBr { t, f, .. }) => vec![t.clone(), f.clone()],
@@ -523,6 +959,26 @@ fn redirect_raw(s: &str, cut: &HashSet<String>, to: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Point every edge of `block`'s terminator into `from` at `to`.
+fn retarget(block: &mut crate::block::LlBlock, from: &HashSet<String>, to: &str) {
+    match block.insts_mut().last_mut() {
+        Some(LlInst::Br { label, .. }) if from.contains(label.as_str()) => {
+            *label = to.to_string();
+        }
+        Some(LlInst::CondBr { t, f, .. }) => {
+            for label in [t, f] {
+                if from.contains(label.as_str()) {
+                    *label = to.to_string();
+                }
+            }
+        }
+        Some(LlInst::Raw(s)) if raw_labels(s).iter().any(|l| from.contains(l)) => {
+            *s = redirect_raw(s, from, to);
+        }
+        _ => {}
+    }
 }
 
 /// Cut every call block of the fast copy (`fast` plus `start..end`): its
@@ -553,6 +1009,14 @@ fn cut(
     }
     if calls.contains(&fast) {
         return Err("call in the entry block".into());
+    }
+    // A cut at a life hook could sit after the body's write: replay (module
+    // docs). Only the instrumented verify variant emits these.
+    if calls
+        .iter()
+        .any(|&b| blocks[b].insts().iter().any(is_life_hook))
+    {
+        return Err("a verifier life hook".into());
     }
     // The copy is a region: nothing outside it (the entry is still open)
     // jumps into it, so its only way in is `fast`.
@@ -598,30 +1062,7 @@ fn cut(
         if calls.contains(&b) {
             continue;
         }
-        let Some(last) = blocks[b].insts_mut().last_mut() else {
-            continue;
-        };
-        match last {
-            LlInst::Br { label, .. } => {
-                if cut_labels.contains(label.as_str()) {
-                    *label = generic.to_string();
-                }
-            }
-            LlInst::CondBr { t, f, .. } => {
-                if cut_labels.contains(t.as_str()) {
-                    *t = generic.to_string();
-                }
-                if cut_labels.contains(f.as_str()) {
-                    *f = generic.to_string();
-                }
-            }
-            LlInst::Raw(s) => {
-                if raw_labels(s).iter().any(|l| cut_labels.contains(l)) {
-                    *s = redirect_raw(s, &cut_labels, generic);
-                }
-            }
-            _ => {}
-        }
+        retarget(&mut blocks[b], &cut_labels, generic);
     }
     Ok(())
 }
@@ -652,7 +1093,7 @@ fn admit(
         written: false,
         ok: true,
     };
-    collect_lets(body, &mut walk.body_locals);
+    walk.body_locals = per_iteration_bindings(Some(condition), body);
     walk.expr(condition);
     if walk.written || !walk.ok {
         return false;
@@ -671,6 +1112,27 @@ fn admit(
     counter_is_number(init, counter)
         && !writes_local(body, counter)
         && !expr_writes(condition, counter)
+}
+
+/// [`admit`] for a `while`: the condition only reads, and the body only
+/// reads, writes its own locals and transfers control until at most one
+/// write of an outer local, after which nothing else is evaluated. The next
+/// thing a while loop evaluates after its body is its condition, the
+/// generic copy's entry, so a cut anywhere replays nothing that ran.
+fn admit_while(condition: &Expr, body: &[Stmt]) -> bool {
+    let mut walk = Walk {
+        body_locals: per_iteration_bindings(Some(condition), body),
+        allowed: HashSet::new(),
+        record: false,
+        written: false,
+        ok: true,
+    };
+    walk.expr(condition);
+    if walk.written || !walk.ok {
+        return false;
+    }
+    walk.stmts(body);
+    walk.ok
 }
 
 /// The for-of record's bookkeeping locals (completion state, step output):
@@ -920,11 +1382,16 @@ impl Walk {
 
     fn stmt(&mut self, s: &Stmt) {
         match s {
-            Stmt::Let { init, .. } => {
+            Stmt::Let { id, init, .. } => {
                 if let Some(e) = init {
                     self.expr(e);
                 } else if self.written {
                     self.ok = false;
+                }
+                // A binding not given afresh by every iteration (a `var`)
+                // is an outer local: its declaration writes it.
+                if self.ok && !self.body_locals.contains(id) {
+                    self.local_write(*id);
                 }
             }
             Stmt::Expr(e) => self.expr(e),
@@ -959,3 +1426,174 @@ impl Walk {
         }
     }
 }
+
+/// The bindings a replayed iteration gives the same value again, so writing
+/// them before a cut or side exit is unobservable: every `let`/`const` the
+/// body declares, and a binding not known lexical (a `var`, for-of's element,
+/// a compiler temporary) whose `Let` stands at the top level of the body, has
+/// an initializer, and is not mentioned by anything the iteration evaluates
+/// before it (the condition, an earlier statement, its own initializer). Any
+/// other binding keeps its value between iterations.
+pub(in crate::stmt) fn per_iteration_bindings(
+    condition: Option<&Expr>,
+    body: &[Stmt],
+) -> HashSet<u32> {
+    fn lexical(stmts: &[Stmt], out: &mut HashSet<u32>) {
+        for s in stmts {
+            match s {
+                Stmt::Let {
+                    id, lexical: true, ..
+                } => {
+                    out.insert(*id);
+                }
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    lexical(then_branch, out);
+                    if let Some(b) = else_branch {
+                        lexical(b, out);
+                    }
+                }
+                Stmt::Labeled { body, .. } => lexical(std::slice::from_ref(body.as_ref()), out),
+                _ => {}
+            }
+        }
+    }
+    fn mentions(e: &Expr, out: &mut HashSet<u32>) {
+        match e {
+            Expr::LocalGet(id) | Expr::Update { id, .. } => {
+                out.insert(*id);
+            }
+            Expr::LocalSet(id, _) => {
+                out.insert(*id);
+            }
+            _ => {}
+        }
+        perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| mentions(c, out));
+    }
+    /// False for a statement whose mentions this does not enumerate.
+    fn stmt_mentions(s: &Stmt, out: &mut HashSet<u32>) -> bool {
+        match s {
+            Stmt::Let { id, init, .. } => {
+                out.insert(*id);
+                if let Some(e) = init {
+                    mentions(e, out);
+                }
+                true
+            }
+            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => {
+                mentions(e, out);
+                true
+            }
+            Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => true,
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                mentions(condition, out);
+                then_branch.iter().all(|s| stmt_mentions(s, out))
+                    && else_branch
+                        .as_ref()
+                        .is_none_or(|b| b.iter().all(|s| stmt_mentions(s, out)))
+            }
+            Stmt::Labeled { body, .. } => stmt_mentions(body, out),
+            _ => false,
+        }
+    }
+    let mut fresh = HashSet::new();
+    lexical(body, &mut fresh);
+    let mut mentioned = HashSet::new();
+    if let Some(c) = condition {
+        mentions(c, &mut mentioned);
+    }
+    for s in body {
+        if let Stmt::Let {
+            id,
+            init: Some(init),
+            lexical: false,
+            ..
+        } = s
+        {
+            mentions(init, &mut mentioned);
+            if !mentioned.contains(id) {
+                fresh.insert(*id);
+            }
+            mentioned.insert(*id);
+        } else if !stmt_mentions(s, &mut mentioned) {
+            break;
+        }
+    }
+    fresh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(callee: &str) -> LlInst {
+        LlInst::Call {
+            dst: None,
+            ret: crate::types::VOID,
+            callee: callee.to_string(),
+            args: Vec::new(),
+            cconv: None,
+            gc_leaf: false,
+            no_inline: false,
+            cold: false,
+        }
+    }
+
+    /// A verify build's fast copy is not cut at the counter's check (the
+    /// update block, after the body's write): the verifier's own leaf entry
+    /// points are not calls, in both instruction forms.
+    #[test]
+    fn the_verifiers_leaf_entry_points_are_not_calls() {
+        for name in [
+            "perry_verify_facts_tick",
+            "perry_verify_facts_field",
+            "perry_verify_facts_call",
+            "perry_verify_facts_call_miss",
+            "perry_verify_facts_miss",
+            "perry_verify_facts_entry",
+            "perry_verify_facts_record_claim",
+            "perry_verify_facts_record_identity",
+            "perry_verify_facts_record_array",
+            "perry_verify_facts_families",
+            "perry_verify_facts_family_observed",
+        ] {
+            assert!(!inst_is_call(&call(name)), "{name}");
+            let raw = LlInst::Raw(format!("  call void @{name}()"));
+            assert!(!inst_is_call(&raw), "{name} raw");
+        }
+    }
+
+    /// The life hooks allocate and can collect; everything else stays a call.
+    #[test]
+    fn the_life_hooks_and_the_runtime_stay_calls() {
+        for name in [
+            "perry_verify_facts_life_dead",
+            "perry_verify_facts_life_arg",
+            "perry_verify_facts_life_arg_dead",
+            "js_array_push_f64",
+            "perry_wpfacts_check_miss",
+        ] {
+            assert!(inst_is_call(&call(name)), "{name}");
+            let raw = LlInst::Raw(format!("  %r = call i64 @{name}(i64 1)"));
+            assert!(inst_is_call(&raw), "{name} raw");
+        }
+        assert!(is_life_hook(&call("perry_verify_facts_life_dead")));
+        assert!(!is_life_hook(&call("perry_verify_facts_tick")));
+        // A raw line with a second call is still a call.
+        let two = LlInst::Raw(
+            "  call void @perry_verify_facts_tick() ; call void @js_gc_collect()".to_string(),
+        );
+        assert!(inst_is_call(&two));
+    }
+}
+
+#[cfg(test)]
+#[path = "nopoll_while_tests.rs"]
+mod while_tests;

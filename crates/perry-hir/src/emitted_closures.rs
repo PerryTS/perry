@@ -163,3 +163,28 @@ pub fn emitted_closures(module: &crate::Module) -> Vec<(crate::types::FuncId, &c
     collect_closure_refs_in_stmts(&module.init, &mut seen, &mut out);
     out
 }
+
+/// Pairs `(creation, body)` of ids that name one binding: a closure literal
+/// copied into another frame captures that frame's binding, and the one
+/// emitted body names it by its own id. Every fact that decides how the
+/// binding is stored must hold for both ids.
+pub fn shared_capture_bindings(
+    module: &crate::Module,
+) -> Vec<(crate::types::LocalId, crate::types::LocalId)> {
+    let emitted: std::collections::HashMap<_, _> = emitted_closures(module).into_iter().collect();
+    let mut out = Vec::new();
+    crate::walker::module_for_each_expr(module, &mut |e| {
+        let crate::Expr::Closure {
+            func_id, captures, ..
+        } = e
+        else {
+            return;
+        };
+        let Some(crate::Expr::Closure { captures: body, .. }) = emitted.get(func_id) else {
+            return;
+        };
+        let pairs = captures.iter().zip(body).filter(|(a, b)| a != b);
+        out.extend(pairs.map(|(a, b)| (*a, *b)));
+    });
+    out
+}

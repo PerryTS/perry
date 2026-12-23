@@ -205,3 +205,24 @@ fn fresh_frames_do_not_inherit_retained_metadata_of_removed_bindings() {
         "an ordinary copy must not inherit a removed async generator's kind"
     );
 }
+
+#[test]
+fn a_relocated_class_owns_every_function_and_binding_it_holds() {
+    let module = lowered(
+        "class C { f = (x: number) => x; constructor(p: number) { const q = p; } \
+         m(a: number) { return () => a; } get g() { return 1; } static s(b: number) { return b; } }\
+         console.log(new C(1).m(2)(), C.s(3));",
+    );
+    let source = module.classes.iter().find(|c| c.name == "C").unwrap();
+    let mut before = Owned::default();
+    before.class(source);
+    assert!(before.funcs.len() >= 6 && before.locals.len() >= 5);
+    let mut copy = source.clone();
+    relocated_class(&mut copy, &mut FrameIds::new(&module));
+    let mut after = Owned::default();
+    after.class(&copy);
+    assert_eq!(after.funcs.len(), before.funcs.len());
+    assert_eq!(after.locals.len(), before.locals.len());
+    assert!(after.funcs.is_disjoint(&before.funcs));
+    assert!(after.locals.is_disjoint(&before.locals));
+}

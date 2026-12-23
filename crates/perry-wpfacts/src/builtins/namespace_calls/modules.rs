@@ -225,20 +225,12 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let fresh_n = m.node_l("require: a record the runtime caches");
     m.add_tok(fresh_n, fresh);
     let site = m.anon_store_site();
-    // Rule CJS-FRESH-KEY: `require_path` makes that record only for a file
-    // name the path registry does not answer (`registered_path_module_value`
-    // is undefined: a text module, a `.json` read from disk, an addon), and
-    // the registry looks a name up as it was registered, canonicalized
-    // (`gen_cjs.rs`). So the record is never stored under the name of a
-    // compiled module, spelled or canonical (`Model::cjs_paths`): the static
-    // edge's read of its own slot (`__perry_require_static_N`) does not see
-    // it. A registration under a name no constant spells is not excluded.
-    let registered: Vec<String> = m
-        .cjs_paths
-        .keys()
-        .map(|&a| m.atoms[a as usize].clone())
-        .collect();
-    let fresh_key = Key::Any(m.except_shape(registered));
+    // Rule CJS-FRESH-KEY: the names `require_path` never caches that record
+    // under, read from the program text before any body is walked
+    // (`cjs_fresh_key`): a static edge's read of its own slot
+    // (`__perry_require_static_N`) does not see the record.
+    let never = m.cjs_compiled.clone();
+    let fresh_key = Key::Any(m.except_shape(never));
     m.cons(
         cache_node,
         Cons::Store {
@@ -270,7 +262,6 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let record = cached;
     let file = m.node_l("require: resolved file name");
     m.add_prim(file, prim::STR);
-    let hret = m.node_l("require: extension handler result");
     let site = m.calls.len() as CallId;
     let region = m.calls[call as usize].region;
     let _ = m.chain_call(
@@ -278,17 +269,17 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         0,
         handlers,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
             args: vec![record, file],
             spread: vec![],
-            ret: hret,
+            ret: crate::model::NO_NODE,
             site,
             region,
             fwd_of: None,
-            top_recv: false,
         },
         |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );

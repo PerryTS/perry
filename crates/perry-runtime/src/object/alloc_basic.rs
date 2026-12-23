@@ -143,6 +143,7 @@ pub(crate) fn object_alloc_created(
                 // GC_STORE_AUDIT(POINTER_FREE): birth publication is a ShapeId.
                 // Keyless: no keys array to log.
                 shapes::debug_assert_keyless_stamp(shape);
+                crate::object::layout_desc::debug_assert_word_admits(obj, 0, LayoutWord(shape));
                 (*obj).parent_class_id = shape;
             } else {
                 shapes::stamp_object_shape_id_with_carrier_note(obj, LayoutWord(shape));
@@ -187,6 +188,7 @@ pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
         if crate::arena::pointer_in_nursery(object as usize) {
             // GC_STORE_AUDIT(POINTER_FREE): the sole birth publication is a ShapeId.
             // Keyless (asserted above): nothing to log.
+            crate::object::layout_desc::debug_assert_word_admits(object, 0, LayoutWord(shape));
             (*object).parent_class_id = shape;
         } else {
             shapes::stamp_object_shape_id_with_carrier_note(object, LayoutWord(shape));
@@ -347,6 +349,7 @@ fn object_alloc_with_parent_impl<
                     // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
                     // Keyless (checked above): no keys array to log.
                     crate::object::shapes::debug_assert_keyless_stamp(id);
+                    crate::object::layout_desc::debug_assert_word_admits(ptr, 0, LayoutWord(id));
                     (*ptr).parent_class_id = id;
                 } else {
                     crate::object::shapes::stamp_object_shape_id_with_carrier_note(
@@ -452,6 +455,7 @@ fn object_alloc_plain_born_slow(
         if rep.is_some() {
             if crate::arena::pointer_in_nursery(object as usize) {
                 // GC_STORE_AUDIT(POINTER_FREE): fresh nursery receiver's scalar ShapeId.
+                crate::object::layout_desc::debug_assert_word_admits(object, 0, shape_id);
                 (*object).parent_class_id = shape_id.0;
                 shapes::log_stamped_shape_keys(shape_id.0);
             } else {
@@ -493,6 +497,7 @@ fn object_alloc_born_impl(
             // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
             // A keyless birth record: no keys array to log.
             crate::object::shapes::debug_assert_keyless_stamp(shape_id.0);
+            crate::object::layout_desc::debug_assert_word_admits(ptr, 0, shape_id);
             (*ptr).parent_class_id = shape_id.0;
         } else {
             crate::object::shapes::stamp_object_shape_id_with_carrier_note(ptr, shape_id);
@@ -533,6 +538,7 @@ pub(super) unsafe fn init_unpublished(
             // GC_STORE_AUDIT(INIT): freshly allocated object field slot is initialized pointer-free.
             ptr::write(fields_ptr.add(i), JSValue::undefined());
         }
+        crate::object::layout_desc::debug_assert_word_admits(ptr, 0, shape);
         // Objects carry layout in the birth shape; layout_init_pointer_free
         // would classify this known object only to return without a write.
     }

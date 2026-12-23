@@ -15,80 +15,16 @@ use super::*;
 // matching Node.js' `util.inspect.table` output (box-drawing characters, single-quoted
 // strings in cells, left-aligned everything).
 
-/// Format a single JSValue for use as a table cell.
-/// Strings get single-quote-wrapped (matching Node's util.inspect default).
-/// Numbers, booleans, null, undefined are stringified verbatim.
-/// Nested arrays/objects collapse to a JS-ish summary.
+/// Format a value as a table cell: Node inspects it at depth 0, or at depth -1
+/// when it is an object of more than two keys (`[Object]`).
 fn format_table_cell(value: f64) -> String {
-    let jsval = JSValue::from_bits(value.to_bits());
-    unsafe {
-        if jsval.is_undefined() {
-            "undefined".to_string()
-        } else if jsval.is_null() {
-            "null".to_string()
-        } else if jsval.is_bool() {
-            jsval.as_bool().to_string()
-        } else if let Some(s) = read_string_from_jsvalue(jsval) {
-            // #1781: covers both heap STRING_TAG and inline SSO short
-            // strings — without the SSO branch a <=5-char cell fell through
-            // to the numeric arm and rendered as "NaN".
-            format!("'{}'", s)
-        } else if jsval.is_pointer() {
-            // Nested array/object: use the existing pretty-printer (un-quoted strings inside)
-            format_jsvalue(value, 0)
-        } else if jsval.is_bigint() {
-            // Reuse format_jsvalue's bigint formatter
-            format_jsvalue(value, 0)
-        } else {
-            // Plain number
-            let n = value;
-            if n.is_nan() {
-                "NaN".to_string()
-            } else if n.is_infinite() {
-                if n > 0.0 {
-                    "Infinity".to_string()
-                } else {
-                    "-Infinity".to_string()
-                }
-            } else if is_negative_zero(n) {
-                "-0".to_string()
-            } else if n.fract() == 0.0 && n.abs() < crate::builtins::INT_EXACT_FASTPATH_LIMIT {
-                (n as i64).to_string()
-            } else {
-                format_finite_number_js(n)
-            }
-        }
-    }
-}
-
-/// Read a string out of a NaN-boxed string JSValue. SSO-aware (#1781):
-/// accepts both heap `STRING_TAG` pointers and inline `SHORT_STRING_TAG`
-/// values; returns `None` for non-strings.
-unsafe fn read_string_from_jsvalue(jsval: JSValue) -> Option<String> {
-    if jsval.is_short_string() {
-        let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let n = jsval.short_string_to_buf(&mut buf);
-        return Some(
-            std::str::from_utf8(&buf[..n])
-                .unwrap_or("[invalid utf8]")
-                .to_string(),
-        );
-    }
-    if !jsval.is_string() {
-        return None;
-    }
-    let ptr = jsval.as_string_ptr();
-    if ptr.is_null() {
-        return Some(String::new());
-    }
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    Some(
-        std::str::from_utf8(bytes)
-            .unwrap_or("[invalid utf8]")
-            .to_string(),
-    )
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let collapse = unsafe { crate::gc_type_is_object!(get_gc_type(value.get_nanbox_f64())) } && {
+        let keys = crate::object::js_object_keys_value(value.get_nanbox_f64());
+        crate::array::js_array_length(keys) > 2
+    };
+    inspect_table_cell(value.get_nanbox_f64(), collapse)
 }
 
 /// Get the GC type tag for a value's pointed-to allocation, if any.
@@ -203,94 +139,183 @@ fn render_table(headers: &[String], rows: &[Vec<String>]) {
     println!("{}", bottom);
 }
 
-/// Read all keys from an object's keys_array as Strings.
-unsafe fn object_key_names(obj_ptr: *const crate::object::ObjectHeader) -> Vec<String> {
-    object_key_entries(obj_ptr)
-        .into_iter()
-        .map(|(_, name)| name)
-        .collect()
-}
-
-/// Own string keys of `obj_ptr`, each paired with the SLOT index it occupies in
-/// the object's field storage.
-///
-/// #9462: the slot index is the load-bearing half. A tombstoned key (`delete
-/// o.a` — default-on since #9331) leaves a non-string in the keys array, and
-/// dropping it from a `Vec` renumbers every later key. Reading the fields back
-/// by the COMPACTED position then reads the tombstone itself, so
-/// `console.table({a:1,b:2})` after `delete o.a` would print `b | NaN`.
-/// `format_object_as_json` and both `console.rs` option decoders already
-/// iterate `0..key_count` and `continue` on a non-string key for exactly this
-/// reason; this is that same walk, with the index kept.
-unsafe fn object_key_entries(obj_ptr: *const crate::object::ObjectHeader) -> Vec<(u32, String)> {
-    let keys_array_view = crate::object::object_keys(obj_ptr);
-    let keys_array = keys_array_view.arr();
-    if keys_array.is_null() {
-        return Vec::new();
-    }
-    let count = keys_array_view.count() as usize;
-    let mut keys = Vec::with_capacity(count);
-    for i in 0..count {
-        let key_val = crate::array::js_array_get(keys_array, i as u32);
-        if let Some(s) = read_string_from_jsvalue(key_val) {
-            keys.push((i as u32, s));
-        }
-    }
-    keys
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_table(value: f64) {
     js_console_table_with_properties(value, f64::from_bits(JSValue::undefined().bits()))
 }
 
+/// The columns a `properties` array asks for. Naming one can run its `toString`.
 fn table_properties_from_value(value: f64) -> Option<Vec<String>> {
-    unsafe {
-        let jsval = JSValue::from_bits(value.to_bits());
-        if jsval.is_undefined() || jsval.is_null() {
-            return None;
-        }
-        if crate::gc_type_is_not_array!(get_gc_type(value)) {
-            return None;
-        }
-        let arr_ptr = crate::array::clean_arr_ptr(jsval.as_pointer::<crate::array::ArrayHeader>());
-        if arr_ptr.is_null() {
-            return None;
-        }
-        let length = (*arr_ptr).length as usize;
-        let data_ptr = crate::array::array_elements_ptr(arr_ptr as *const crate::array::ArrayHeader)
-            as *const f64;
-        let mut out = Vec::with_capacity(length);
-        for i in 0..length {
-            let prop = *data_ptr.add(i);
-            let prop_js = JSValue::from_bits(prop.to_bits());
-            if let Some(s) = read_string_from_jsvalue(prop_js) {
-                if !out.contains(&s) {
-                    out.push(s);
-                }
-            } else {
-                let s = format_jsvalue(prop, 0);
-                if !out.contains(&s) {
-                    out.push(s);
-                }
+    if crate::gc_type_is_not_array!(unsafe { get_gc_type(value) }) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let properties = scope.root_nanbox_f64(value);
+    let array = || rooted_array(&properties);
+    let mut names = Vec::new();
+    // The names it began with: a `toString` that adds one would never end it.
+    for i in 0..crate::array::js_array_length(array()) {
+        let property = crate::array::js_array_get_f64(array(), i);
+        let key = unsafe { crate::object::js_to_property_key(property) };
+        // A symbol names no column.
+        if let Some(name) = jsvalue_string_content(key) {
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
-        Some(out)
     }
+    Some(names)
+}
+
+/// The own enumerable string keys of `value`, as `Object.keys` lists them.
+fn own_key_names(value: f64) -> Vec<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let keys = scope.root_raw_const_ptr(crate::object::js_object_keys_value(value));
+    let key_at = |i| keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, i));
+    (0..keys.with_const_ptr(|keys| crate::array::js_array_length(keys)))
+        .filter_map(|i| jsvalue_string_content(key_at(i)))
+        .collect()
+}
+
+/// `object[name]`, or `None` when `name` is not an own property.
+fn own_property(object: &crate::gc::RuntimeHandle<'_>, name: &str) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
+    let owned = crate::object::js_object_has_own(object.get_nanbox_f64(), key.get_nanbox_f64());
+    // For a native handle that answers only for keys the program added; its
+    // built-in ones (`StringDecoder.encoding`) are in the key list alone.
+    let listed = || {
+        JSValue::from_bits(object.get_nanbox_u64()).is_handle()
+            && own_key_names(object.get_nanbox_f64())
+                .iter()
+                .any(|key| key == name)
+    };
+    (crate::value::js_is_truthy(owned) != 0 || listed())
+        .then(|| crate::value::js_dyn_index_get(object.get_nanbox_f64(), key.get_nanbox_f64()))
+}
+
+/// A row that has columns: any object or function, but no primitive.
+fn is_row_object(value: f64) -> bool {
+    let value = JSValue::from_bits(value.to_bits());
+    value.is_reference() && !crate::symbol::is_registered_symbol(value.reference_payload() as usize)
+}
+
+/// Node's walk of a table of rows: one line per own key of `data`, one column
+/// per key of its rows, and a `Values` column for the rows that are primitives.
+/// With `properties` the columns are those names, whatever the rows are.
+/// Reading or formatting a cell can run a getter or an inspect hook that moves
+/// `data` and its rows.
+fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<String>>) {
+    let indices = own_key_names(data.get_nanbox_f64());
+    let mut columns: Vec<(String, Vec<(usize, String)>)> = Vec::new();
+    let mut column_of = std::collections::HashMap::new();
+    let mut values = Vec::new();
+    for (line, index) in indices.iter().enumerate() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let row = scope.root_nanbox_f64(own_property(data, index).unwrap_or(undefined));
+        let is_object = is_row_object(row.get_nanbox_f64());
+        if !is_object && properties.is_none() {
+            values.push((line, format_table_cell(row.get_nanbox_f64())));
+            continue;
+        }
+        let names = properties
+            .clone()
+            .unwrap_or_else(|| own_key_names(row.get_nanbox_f64()));
+        for name in names {
+            let column = *column_of.entry(name.clone()).or_insert_with(|| {
+                columns.push((name.clone(), Vec::new()));
+                columns.len() - 1
+            });
+            if !is_object {
+                continue;
+            }
+            if let Some(cell) = own_property(&row, &name) {
+                columns[column].1.push((line, format_table_cell(cell)));
+            }
+        }
+    }
+    // Node keeps the columns as an object's keys: index keys first, ascending.
+    crate::cold_sort::sort_by_key(&mut columns, |(name, _)| {
+        crate::object::canonical_array_index(name).map_or(u64::MAX, u64::from)
+    });
+    if !values.is_empty() {
+        columns.push(("Values".to_string(), values));
+    }
+
+    let mut headers = vec!["(index)".to_string()];
+    let mut rows: Vec<Vec<String>> = indices
+        .into_iter()
+        .map(|index| {
+            let mut row = vec![String::new(); columns.len() + 1];
+            row[0] = index;
+            row
+        })
+        .collect();
+    for (column, (name, cells)) in columns.into_iter().enumerate() {
+        headers.push(name);
+        for (line, cell) in cells {
+            rows[line][column + 1] = cell;
+        }
+    }
+    render_table(&headers, &rows);
+}
+
+/// A Map's or Set's table. Its entries are read before any of them is
+/// formatted, so a hook that adds one on each call does not extend it.
+fn table_of_entries(entry_headers: &[&str], entries: &[Vec<crate::gc::RuntimeHandle<'_>>]) {
+    let mut headers = vec!["(iteration index)".to_string()];
+    headers.extend(entry_headers.iter().map(|header| header.to_string()));
+    let rows: Vec<Vec<String>> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let mut row = vec![i.to_string()];
+            row.extend(entry.iter().map(|v| format_table_cell(v.get_nanbox_f64())));
+            row
+        })
+        .collect();
+    render_table(&headers, &rows);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) {
     unsafe {
+        let is_array = crate::array::js_array_is_array(properties);
+        if !JSValue::from_bits(properties.to_bits()).is_undefined()
+            && crate::value::js_is_truthy(is_array) == 0
+        {
+            crate::fs::validate::throw_received_type_error(
+                "The \"properties\" argument must be an instance of Array. Received ",
+                properties,
+            );
+        }
         let jsval = JSValue::from_bits(value.to_bits());
-        if !jsval.is_pointer() {
+        if !jsval.is_reference() {
             // Primitives just print via the dynamic logger.
             js_console_log_dynamic(value);
             return;
         }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let data = scope.root_nanbox_f64(value);
         let only_properties = table_properties_from_value(properties);
+        let value = data.get_nanbox_f64();
+        let jsval = JSValue::from_bits(value.to_bits());
+        if jsval.is_handle() {
+            // An id, not an address: nothing below may read it.
+            table_of_rows(&data, only_properties);
+            return;
+        }
         let raw_addr = jsval.as_pointer::<u8>() as usize;
-        if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some() {
+        let is_typed_array =
+            crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some();
+        let is_view = is_typed_array || crate::buffer::is_uint8_view_buffer(raw_addr);
+        if is_view && only_properties.is_some() {
+            table_of_rows(&data, only_properties);
+            return;
+        }
+        if is_typed_array {
             let ta = raw_addr as *const crate::typedarray_hook_slots::TypedArrayHeader;
             let length = crate::typedarray_hook_slots::js_typed_array_length(ta).max(0) as usize;
             let headers = vec!["(index)".to_string(), "Values".to_string()];
@@ -306,7 +331,7 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
             render_table(&headers, &rows);
             return;
         }
-        if crate::buffer::is_uint8_view_buffer(raw_addr) {
+        if is_view {
             let buf = raw_addr as *const crate::buffer::BufferHeader;
             let length = crate::buffer::store::length(buf as usize);
             let headers = vec!["(index)".to_string(), "Values".to_string()];
@@ -322,335 +347,24 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
         }
         let gc_type = get_gc_type(value);
 
-        if crate::gc_type_is_array!(gc_type) {
-            // Array case — peek at first element to decide shape.
-            let arr_ptr =
-                crate::array::clean_arr_ptr(jsval.as_pointer::<crate::array::ArrayHeader>());
-            if arr_ptr.is_null() {
-                println!("undefined");
-                return;
-            }
-            let length = (*arr_ptr).length as usize;
-            let data_ptr =
-                crate::array::array_elements_ptr(arr_ptr as *const crate::array::ArrayHeader)
-                    as *const f64;
-
-            if length == 0 {
-                render_table(&["(index)".to_string()], &[]);
-                return;
-            }
-
-            // Decide: array of objects vs array of arrays vs array of primitives.
-            let mut has_array = false;
-            let mut has_object = false;
-            for i in 0..length {
-                match get_gc_type(*data_ptr.add(i)) {
-                    t if crate::gc_type_is_array!(t) => has_array = true,
-                    t if crate::gc_type_is_object!(t) => has_object = true,
-                    _ => {}
-                }
-            }
-
-            if has_object && !has_array {
-                // Array of objects: union all keys, or honor the optional
-                // `properties` argument (`console.table(rows, ["a"])`).
-                let mut all_keys: Vec<String> = only_properties.clone().unwrap_or_default();
-                let mut row_keys: Vec<Vec<String>> = Vec::with_capacity(length);
-                for i in 0..length {
-                    let elem = *data_ptr.add(i);
-                    let elem_jsval = JSValue::from_bits(elem.to_bits());
-                    if crate::gc_type_is_object!(get_gc_type(elem)) {
-                        let obj_ptr = elem_jsval.as_pointer::<crate::object::ObjectHeader>();
-                        let keys = object_key_names(obj_ptr);
-                        if only_properties.is_none() {
-                            for k in &keys {
-                                if !all_keys.contains(k) {
-                                    all_keys.push(k.clone());
-                                }
-                            }
-                        }
-                        row_keys.push(keys);
-                    } else {
-                        row_keys.push(Vec::new());
-                    }
-                }
-
-                let mut headers: Vec<String> = Vec::with_capacity(1 + all_keys.len());
-                headers.push("(index)".to_string());
-                for k in &all_keys {
-                    headers.push(k.clone());
-                }
-
-                let mut rows: Vec<Vec<String>> = Vec::with_capacity(length);
-                for i in 0..length {
-                    let elem = *data_ptr.add(i);
-                    let elem_jsval = JSValue::from_bits(elem.to_bits());
-                    let mut row: Vec<String> = Vec::with_capacity(headers.len());
-                    row.push(i.to_string());
-                    if crate::gc_type_is_object!(get_gc_type(elem)) {
-                        let obj_ptr = elem_jsval.as_pointer::<crate::object::ObjectHeader>();
-                        for key in &all_keys {
-                            let present = row_keys
-                                .get(i)
-                                .map(|keys| keys.contains(key))
-                                .unwrap_or(false);
-                            // Build a temporary StringHeader for the lookup
-                            let key_ptr = build_temp_string_header(key);
-                            let v =
-                                crate::object::js_object_get_field_by_name_f64(obj_ptr, key_ptr);
-                            free_temp_string_header(key_ptr);
-                            let v_jsval = JSValue::from_bits(v.to_bits());
-                            if v_jsval.is_undefined() && !present {
-                                row.push("".to_string());
-                            } else {
-                                row.push(format_table_cell(v));
-                            }
-                        }
-                    } else {
-                        for _ in &all_keys {
-                            row.push("".to_string());
-                        }
-                    }
-                    rows.push(row);
-                }
-
-                render_table(&headers, &rows);
-            } else if has_array {
-                // Array of arrays (or mixed array / primitive). Issue #1276:
-                // Node skips the "Values" column entirely when *every* row is
-                // an array — only mixed cases (e.g. `[Symbol(), 5, [10]]`)
-                // get the trailing Values column for the non-array rows.
-                let mut max_len = 0usize;
-                let mut all_arrays = true;
-                for i in 0..length {
-                    let elem = *data_ptr.add(i);
-                    let elem_jsval = JSValue::from_bits(elem.to_bits());
-                    if crate::gc_type_is_array!(get_gc_type(elem)) {
-                        let sub = crate::array::clean_arr_ptr(
-                            elem_jsval.as_pointer::<crate::array::ArrayHeader>(),
-                        );
-                        let l = if sub.is_null() {
-                            0
-                        } else {
-                            (*sub).length as usize
-                        };
-                        if l > max_len {
-                            max_len = l;
-                        }
-                    } else {
-                        all_arrays = false;
-                    }
-                }
-
-                // #9462: node derives the columns from the UNION of each
-                // row's OWN keys (`Object.keys(row)`), and a hole is not an own
-                // key — so `console.table([[1, , 3]])` prints columns `0` and
-                // `2`, never three columns with a `NaN` in the middle. A cell-
-                // only fix cannot match node; the header derivation needs the
-                // same treatment. Ascending order is node's too: its column map
-                // is keyed by index strings, which `Object.keys` returns in
-                // numeric order however the rows contributed them
-                // (`[[1, , 3], [4, 5, 6]]` → `0 1 2`, not `0 2 1`).
-                let mut present = vec![false; max_len];
-                for i in 0..length {
-                    let elem = *data_ptr.add(i);
-                    if crate::gc_type_is_not_array!(get_gc_type(elem)) {
-                        continue;
-                    }
-                    let sub = crate::array::clean_arr_ptr(
-                        JSValue::from_bits(elem.to_bits())
-                            .as_pointer::<crate::array::ArrayHeader>(),
-                    );
-                    if sub.is_null() {
-                        continue;
-                    }
-                    let sub_len = ((*sub).length as usize).min(max_len);
-                    let sub_data =
-                        crate::array::array_elements_ptr(sub as *const crate::array::ArrayHeader)
-                            as *const f64;
-                    for (j, slot) in present.iter_mut().enumerate().take(sub_len) {
-                        if (*sub_data.add(j)).to_bits() != crate::value::TAG_HOLE {
-                            *slot = true;
-                        }
-                    }
-                }
-                let columns: Vec<usize> = (0..max_len).filter(|j| present[*j]).collect();
-
-                let include_values_col = !all_arrays;
-                let mut headers: Vec<String> = Vec::with_capacity(2 + columns.len());
-                headers.push("(index)".to_string());
-                for j in &columns {
-                    headers.push(j.to_string());
-                }
-                if include_values_col {
-                    headers.push("Values".to_string());
-                }
-
-                let mut rows: Vec<Vec<String>> = Vec::with_capacity(length);
-                for i in 0..length {
-                    let elem = *data_ptr.add(i);
-                    let elem_jsval = JSValue::from_bits(elem.to_bits());
-                    let mut row: Vec<String> = Vec::with_capacity(headers.len());
-                    row.push(i.to_string());
-                    if crate::gc_type_is_array!(get_gc_type(elem)) {
-                        let sub = crate::array::clean_arr_ptr(
-                            elem_jsval.as_pointer::<crate::array::ArrayHeader>(),
-                        );
-                        let sub_len = if sub.is_null() {
-                            0
-                        } else {
-                            (*sub).length as usize
-                        };
-                        let sub_data = if sub.is_null() {
-                            std::ptr::null()
-                        } else {
-                            crate::array::array_elements_ptr(sub) as *const f64
-                        };
-                        for &j in &columns {
-                            // A slot this row does not own renders as an empty
-                            // cell, exactly like a short row's missing tail —
-                            // never as the hole sentinel's `NaN` (#9462).
-                            let empty = j >= sub_len
-                                || (*sub_data.add(j)).to_bits() == crate::value::TAG_HOLE;
-                            if empty {
-                                row.push("".to_string());
-                            } else {
-                                row.push(format_table_cell(*sub_data.add(j)));
-                            }
-                        }
-                        if include_values_col {
-                            row.push("".to_string());
-                        }
-                    } else {
-                        for _ in &columns {
-                            row.push("".to_string());
-                        }
-                        row.push(format_table_cell(elem));
-                    }
-                    rows.push(row);
-                }
-
-                render_table(&headers, &rows);
-            } else {
-                // Array of primitives: single "Values" column.
-                let headers = vec!["(index)".to_string(), "Values".to_string()];
-                let mut rows: Vec<Vec<String>> = Vec::with_capacity(length);
-                for i in 0..length {
-                    let elem = *data_ptr.add(i);
-                    if elem.to_bits() == crate::value::TAG_HOLE
-                        || JSValue::from_bits(elem.to_bits()).is_undefined()
-                    {
-                        continue;
-                    }
-                    rows.push(vec![i.to_string(), format_table_cell(elem)]);
-                }
-                render_table(&headers, &rows);
-            }
-        } else if crate::gc_type_is_object!(gc_type) {
-            // Single object: rows are property name → "Values" column.
-            let obj_ptr = jsval.as_pointer::<crate::object::ObjectHeader>();
-            let keys = object_key_entries(obj_ptr);
-            if keys.is_empty() {
-                return;
-            }
-            // Object whose values are row objects: union nested keys into
-            // columns, e.g. console.table({ a: { a: 1, b: 2 } }).
-            let mut nested_keys: Vec<String> = Vec::new();
-            let mut all_nested = true;
-            for (slot, _) in &keys {
-                let v = crate::object::key_attrs::object_slot_data_f64(obj_ptr, *slot);
-                if crate::gc_type_is_object!(get_gc_type(v)) {
-                    let vp =
-                        JSValue::from_bits(v.to_bits()).as_pointer::<crate::object::ObjectHeader>();
-                    for k in object_key_names(vp) {
-                        if !nested_keys.contains(&k) {
-                            nested_keys.push(k);
-                        }
-                    }
-                } else {
-                    all_nested = false;
-                }
-            }
-            if !nested_keys.is_empty() {
-                let include_values_col = !all_nested;
-                let mut headers = vec!["(index)".to_string()];
-                headers.extend(nested_keys.iter().cloned());
-                if include_values_col {
-                    headers.push("Values".to_string());
-                }
-                let mut rows: Vec<Vec<String>> = Vec::with_capacity(keys.len());
-                for (slot, key) in &keys {
-                    let v = crate::object::key_attrs::object_slot_data_f64(obj_ptr, *slot);
-                    let mut row = vec![key.clone()];
-                    if crate::gc_type_is_object!(get_gc_type(v)) {
-                        let vp = JSValue::from_bits(v.to_bits())
-                            .as_pointer::<crate::object::ObjectHeader>();
-                        for nested_key in &nested_keys {
-                            let key_ptr = build_temp_string_header(nested_key);
-                            let cell = crate::object::js_object_get_field_by_name_f64(vp, key_ptr);
-                            free_temp_string_header(key_ptr);
-                            if JSValue::from_bits(cell.to_bits()).is_undefined() {
-                                row.push("".to_string());
-                            } else {
-                                row.push(format_table_cell(cell));
-                            }
-                        }
-                        if include_values_col {
-                            row.push("".to_string());
-                        }
-                    } else {
-                        for _ in &nested_keys {
-                            row.push("".to_string());
-                        }
-                        if include_values_col {
-                            row.push(format_table_cell(v));
-                        }
-                    }
-                    rows.push(row);
-                }
-                render_table(&headers, &rows);
-                return;
-            }
-            let headers = vec!["(index)".to_string(), "Values".to_string()];
-            let mut rows: Vec<Vec<String>> = Vec::with_capacity(keys.len());
-            for (slot, key) in &keys {
-                // Read the value by the key's OWN slot index — never by its
-                // position in the compacted name list (#9462).
-                let v = crate::object::key_attrs::object_slot_data_f64(obj_ptr, *slot);
-                rows.push(vec![key.clone(), format_table_cell(v)]);
-            }
-            render_table(&headers, &rows);
-        } else if gc_type == crate::gc::GC_TYPE_MAP
-            || crate::map::is_registered_map(jsval.as_pointer::<u8>() as usize)
-        {
-            let map = jsval.as_pointer::<crate::map::MapHeader>();
-            let size = crate::map::js_map_size(map) as usize;
-            let headers = vec![
-                "(iteration index)".to_string(),
-                "Key".to_string(),
-                "Values".to_string(),
-            ];
-            let mut rows = Vec::with_capacity(size);
-            for i in 0..size {
-                rows.push(vec![
-                    i.to_string(),
-                    format_table_cell(crate::map::js_map_entry_key_at(map, i as u32)),
-                    format_table_cell(crate::map::js_map_entry_value_at(map, i as u32)),
-                ]);
-            }
-            render_table(&headers, &rows);
-        } else if crate::set::is_registered_set(jsval.as_pointer::<u8>() as usize) {
-            let set = jsval.as_pointer::<crate::set::SetHeader>();
-            let size = crate::set::js_set_size(set) as usize;
-            let headers = vec!["(iteration index)".to_string(), "Values".to_string()];
-            let mut rows = Vec::with_capacity(size);
-            for i in 0..size {
-                rows.push(vec![
-                    i.to_string(),
-                    format_table_cell(crate::set::js_set_value_at(set, i as u32)),
-                ]);
-            }
-            render_table(&headers, &rows);
+        if crate::gc_type_is_array!(gc_type) || crate::gc_type_is_object!(gc_type) {
+            table_of_rows(&data, only_properties);
+        } else if gc_type == crate::gc::GC_TYPE_MAP || crate::map::is_registered_map(raw_addr) {
+            let map = raw_addr as *const crate::map::MapHeader;
+            let entries: Vec<_> = (0..crate::map::js_map_size(map))
+                .map(|i| {
+                    let key = crate::map::js_map_entry_key_at(map, i);
+                    let value = crate::map::js_map_entry_value_at(map, i);
+                    scope.root_nanbox_f64_slice(&[key, value])
+                })
+                .collect();
+            table_of_entries(&["Key", "Values"], &entries);
+        } else if crate::set::is_registered_set(raw_addr) {
+            let set = raw_addr as *const crate::set::SetHeader;
+            let entries: Vec<_> = (0..crate::set::js_set_size(set))
+                .map(|i| scope.root_nanbox_f64_slice(&[crate::set::js_set_value_at(set, i)]))
+                .collect();
+            table_of_entries(&["Values"], &entries);
         } else {
             // Unknown pointer kind — fall back to console.log
             js_console_log_dynamic(value);
@@ -658,34 +372,11 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
     }
 }
 
-/// Build a temporary GC-allocated StringHeader for use in
-/// `js_object_get_field_by_name`. The GC will reclaim it.
-unsafe fn build_temp_string_header(s: &str) -> *const StringHeader {
-    let bytes = s.as_bytes();
-    js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as *const StringHeader
-}
-
-unsafe fn free_temp_string_header(_ptr: *const StringHeader) {
-    // No-op: GC-allocated, will be collected.
-}
-
 #[cfg(test)]
 mod sso_tests_1781 {
     use super::*;
 
-    /// #1781: `console.table` cells/headers that are strings <= 5 bytes are
-    /// inline SSO values. `is_string()` (STRING_TAG-only) missed them, so a
-    /// short cell fell through to the numeric arm and rendered as "NaN", and
-    /// a short header decoded to None.
-    #[test]
-    fn read_string_from_jsvalue_handles_sso() {
-        for s in ["", "a", "id", "abc", "hello"] {
-            let v = JSValue::try_short_string(s.as_bytes()).expect("len <= 5 -> SSO");
-            let got = unsafe { read_string_from_jsvalue(v) };
-            assert_eq!(got.as_deref(), Some(s), "header decode mismatch for {s:?}");
-        }
-    }
-
+    /// #1781: a string of up to 5 bytes is an inline SSO value.
     #[test]
     fn format_table_cell_quotes_sso_string() {
         let v = JSValue::try_short_string(b"abc").expect("SSO");

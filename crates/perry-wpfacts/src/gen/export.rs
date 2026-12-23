@@ -9,6 +9,7 @@ use super::*;
 pub(crate) const UNDESCRIBED: &str = "published to another unit, described by no contract";
 
 mod cells;
+mod early;
 mod leave;
 mod publish;
 
@@ -25,6 +26,19 @@ impl<'a> Gen<'a> {
             .node_named("export", || format!("export({mi},{name})"));
         self.exports.insert((mi, name), n);
         n
+    }
+
+    /// Whether `import x from` program module `t` binds its namespace: the
+    /// compiler's own test (`perry_hir::default_import_binds_namespace`), on
+    /// the modules it compiles (a unit's view included: the import's binding
+    /// is the whole module's).
+    pub(crate) fn default_binds_namespace(&self, t: u32) -> bool {
+        !self.default_ns_sabotage
+            && perry_hir::default_import_binds_namespace(
+                &t,
+                &|&mi| Some(self.modules[mi as usize].1),
+                &|&mi, source| self.resolve_source(mi, self.modules[mi as usize].1, source),
+            )
     }
 
     /// Connect every module's export declarations to their export nodes.
@@ -70,6 +84,7 @@ impl<'a> Gen<'a> {
                 self.m.ns_own.insert((ns, a));
             }
         }
+        let early = self.exports_may_run_early();
         for (mi, (_, module)) in modules.iter().enumerate() {
             let mi = mi as u32;
             let ns = self.mods[mi as usize].ns_tok;
@@ -95,11 +110,15 @@ impl<'a> Gen<'a> {
                         }
                         let src = self.scope_value(mi, local);
                         self.m.edge(src, en);
+                        self.export_read_early(&early, mi, local, en);
                         // An export to the module's other units only is
-                        // not on the namespace (§12.3).
+                        // not on the namespace (§12.3): no namespace read
+                        // resolves it (`ns_unit_only`).
                         if !self.view.is_some_and(|v| v.unit_exports.contains(exported)) {
                             let f = self.m.field(ns, a);
                             self.m.edge(en, f);
+                        } else {
+                            self.m.ns_unit_only.insert((ns, a));
                         }
                     }
                     Export::ReExport {
@@ -200,6 +219,7 @@ impl<'a> Gen<'a> {
                 let en = self.export_node(mi, a);
                 let src = self.scope_value(mi, name);
                 self.m.edge(src, en);
+                self.export_read_early(&early, mi, name, en);
                 let fl = self.m.field(ns, a);
                 self.m.edge(en, fl);
             }
@@ -217,11 +237,52 @@ impl<'a> Gen<'a> {
             {
                 continue;
             }
-            let ns = self.mods[mi as usize].ns_tok;
             let en = self.exports[&(mi, a)];
+            // An ambient export used as a value is a foreign function.
+            // Direct manifest calls consume their binding in native_call.
+            if self.declared_native_export(mi, a) && !self.native_export_sabotage {
+                // With a manifest signature the extern is its own function
+                // value (R-EXT-CALLEE); without one it stays unknown code.
+                let name = self.m.atoms[a as usize].to_string();
+                let symbol = self
+                    .m
+                    .native_externs
+                    .get(&(String::new(), name.clone()))
+                    .filter(|s| s.handed)
+                    .map(|s| s.symbol.clone());
+                let v = match symbol {
+                    Some(symbol) => self.native_fn_value(mi, &symbol),
+                    None => {
+                        self.m.foreign_fn_value = true;
+                        self.m.top_val(&format!("native-library export {name}"))
+                    }
+                };
+                self.m.edge(v, en);
+                continue;
+            }
+            let ns = self.mods[mi as usize].ns_tok;
             let fl = self.m.field(ns, a);
             self.m.edge(fl, en);
         }
+    }
+
+    /// `a` names a body-less `declare function` of module `mi`
+    /// (`Module::extern_funcs`, an FFI symbol) that no binding of the module
+    /// shadows: what an import of `a` from `mi` binds.
+    pub(crate) fn declared_native_export(&self, mi: u32, a: Atom) -> bool {
+        let name = &self.m.atoms[a as usize];
+        self.declares_extern(mi, name)
+    }
+
+    /// Module `mi` declares `name` as a body-less `declare function`
+    /// (`Module::extern_funcs`) and binds it to nothing else.
+    pub(crate) fn declares_extern(&self, mi: u32, name: &str) -> bool {
+        !self.mods[mi as usize].scope.contains_key(name)
+            && self.modules[mi as usize]
+                .1
+                .extern_funcs
+                .iter()
+                .any(|(n, _, _)| n == name)
     }
 
     /// Per-unit mode: these modules are one unit of a larger program, and
@@ -1409,7 +1470,7 @@ impl<'a> Gen<'a> {
     /// Unresolved, the export is ⊤ (a native or unknown module); a program
     /// module must never land there, or its namespace members are called
     /// through a ⊤ that never escaped them.
-    fn resolve_source(&self, mi: u32, module: &Module, source: &str) -> Option<u32> {
+    pub(crate) fn resolve_source(&self, mi: u32, module: &Module, source: &str) -> Option<u32> {
         let path = self.modules[mi as usize].0;
         if let Some(p) = self.export_sources.get(path).and_then(|m| m.get(source)) {
             return self.path_index.get(p).copied();

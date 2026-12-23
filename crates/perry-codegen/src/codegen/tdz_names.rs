@@ -1,4 +1,5 @@
-//! Preserve source names for checked reads of forward lexical boxes.
+//! Preserve source names for checked reads of forward lexical boxes, and
+//! list the bindings whose cell can hold the dead-zone sentinel at all.
 use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Expr, Function, Module, Stmt};
@@ -9,7 +10,13 @@ struct Names {
     tdz: HashSet<u32>,
 }
 
-pub(super) fn collect(module: &Module) -> HashMap<u32, String> {
+/// The module's TDZ-capable bindings: their names (for the ReferenceError of
+/// a checked read), and every id a `Stmt::PreallocateTdzBoxes` seeds. That
+/// statement is the only writer of `TAG_TDZ` into a box or scope slot
+/// (`stmt::emit_preallocate_boxes`), so a cell of any other binding (a `var`,
+/// a function declaration, a lexical binding no hoisted closure reads early)
+/// never holds the sentinel, and a read of it needs no dead-zone test.
+pub(super) fn collect(module: &Module) -> (HashMap<u32, String>, HashSet<u32>) {
     let mut names = Names::default();
     names.stmts(&module.init);
     for function in &module.functions {
@@ -39,7 +46,7 @@ pub(super) fn collect(module: &Module) -> HashMap<u32, String> {
         }
     }
     names.bindings.retain(|id, _| names.tdz.contains(id));
-    names.bindings
+    (names.bindings, names.tdz)
 }
 
 impl Names {
@@ -184,7 +191,11 @@ mod tests {
                 is_strict: true,
             }),
         ];
-        let mut names = super::collect(&hir).into_values().collect::<Vec<_>>();
+        let (names, seeded) = super::collect(&hir);
+        let mut seeded = seeded.into_iter().collect::<Vec<_>>();
+        seeded.sort();
+        assert_eq!(seeded, [1, 2]);
+        let mut names = names.into_values().collect::<Vec<_>>();
         names.sort();
         assert_eq!(names, ["later", "nested"]);
     }

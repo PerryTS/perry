@@ -245,8 +245,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     // #2154 — sockets/freeSockets/requests accessors return `{}` for an
     // idle agent; destroyed reflects whether `.destroy()` has been
     // called; the `__set_*` rows enforce ERR_OUT_OF_RANGE on invalid
-    // writes (matches Node's `_http_agent.js` setter behavior);
-    // createConnection / createSocket closure pointers round-trip.
+    // writes (matches Node's `_http_agent.js` setter behavior).
     method("http", "__get_sockets", true, Some("Agent")),
     method("http", "sockets", true, Some("Agent")),
     method("http", "__get_freeSockets", true, Some("Agent")),
@@ -260,10 +259,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("http", "__set_maxTotalSockets", true, Some("Agent")),
     method("http", "__set_keepAlive", true, Some("Agent")),
     method("http", "__set_keepAliveMsecs", true, Some("Agent")),
-    method("http", "__set_createConnection", true, Some("Agent")),
-    method("http", "__set_createSocket", true, Some("Agent")),
-    method("http", "__get_createConnection", true, Some("Agent")),
-    method("http", "__get_createSocket", true, Some("Agent")),
     method("https", "createServer", false, None),
     // `https.Server(options, handler)` is Node's callable-constructor
     // alias for `createServer` (works with or without `new`). #2132.
@@ -582,6 +577,12 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "widgetSetOnMouseDown", false, None),
     method("perry/ui", "widgetSetOnMouseUp", false, None),
     method("perry/ui", "widgetSetOnMouseMove", false, None),
+    method("perry/ui", "widgetSetOnWheel", false, None),
+    method("perry/ui", "widgetSetOnResize", false, None),
+    method("perry/ui", "widgetLockPointer", false, None),
+    method("perry/ui", "unlockPointer", false, None),
+    method("perry/ui", "onPointerDelta", false, None),
+    method("perry/ui", "onPointerLockLost", false, None),
     method("perry/ui", "widgetAnimateOpacity", false, None),
     method("perry/ui", "widgetAnimatePosition", false, None),
     method("perry/ui", "widgetAddOverlay", false, None),
@@ -678,6 +679,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
         TypeSpec::Void,
     ),
     method("perry/system", "notificationSend", false, None),
+    method("perry/system", "notificationSchedule", false, None),
     method("perry/system", "notificationCancel", false, None),
     method("perry/system", "notificationOnTap", false, None),
     method("perry/system", "notificationOnReceive", false, None),
@@ -772,6 +774,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ios", "destroyLanguageModelSession", false, None),
     // --- perry/audio (issue #1867) — auto-derivable from PERRY_AUDIO_TABLE. ---
     method("perry/audio", "loadSound", false, None),
+    method("perry/audio", "loadSoundPcm", false, None),
+    method("perry/audio", "setLowpass", false, None),
     method("perry/audio", "unload", false, None),
     method("perry/audio", "play", false, None),
     method("perry/audio", "stop", false, None),
@@ -880,6 +884,12 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     //     export `Widget(config)` produces a WidgetDecl in HIR; see
     //     try_lower_widget_decl in perry-hir/src/lower.rs. ---
     method("perry/widget", "Widget", false, None),
+    // --- perry/tools — compile-time `@tool` / `@param` annotations that
+    //     expose class methods to agents; see lower/tool_decl.rs. ---
+    method("perry/tools", "tool", false, None),
+    method("perry/tools", "param", false, None),
+    method("perry/tools", "appIntent", false, None),
+    method("perry/tools", "dispatch", false, None),
     // --- fetch — well-known alias for perry-ext-fetch. Same surface
     //     as node-fetch (the more common alias above). ---
     method("fetch", "default", false, None),

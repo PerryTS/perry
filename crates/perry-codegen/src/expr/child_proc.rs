@@ -6,7 +6,7 @@
 //!
 //! Every entry point here has the same skeleton — an ordered argument list with
 //! optional slots, a run of setup-time validators, a run of
-//! [`unbox_to_i64`] strips, and one consuming `js_child_process_*` call.
+//! [`slot_raw`] strips, and one consuming `js_child_process_*` call.
 //! [`lower_cp_args`] is the skeleton, and every arm is an argument list plus a consuming
 //! call, so no arm holds a **raw heap pointer** unrooted across arbitrary user lowerings.
 //!
@@ -34,9 +34,7 @@ use crate::nanbox::double_literal;
 use crate::rooting::{any_operand_may_collect, with_rooted_group, RootedGroup};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::{
-    emit_string_literal_global, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64, FnCtx,
-};
+use super::{emit_string_literal_global, nanbox_pointer_inline, FnCtx};
 
 /// Flatten an argument list's optional slots into one ordered operand list.
 ///
@@ -61,7 +59,7 @@ fn operand_slots<'a>(slots: &[Option<&'a Expr>]) -> (Vec<&'a Expr>, Vec<Option<u
 }
 
 /// What `spawn` and `spawnSync` emit below their argument list: the validators
-/// ([`emit_cp_validators`]) and the SSO command copy ([`slot_str_ptr`]).
+/// ([`emit_cp_validators`]) and the raw strips ([`slot_raw`]).
 const SPAWN_BELOW: &[&str] = &[
     "js_child_process_validate_command",
     "js_child_process_validate_spawn_args",
@@ -73,19 +71,15 @@ const SPAWN_BELOW: &[&str] = &[
 const EXEC_FILE_BELOW: &[&str] = &[
     "js_child_process_validate_command",
     "js_child_process_validate_args",
+    "js_ffi_arg_ptr",
 ];
 
 /// Lower one `child_process` argument list into `group`, rooting each operand
 /// across the lowering of the operands that follow it.
 ///
-/// `discarded` names a slot whose lowered value has no consumer — only
-/// `spawnBackground`'s `args`, which is evaluated for its side effects and then
-/// dropped. A value with no consumer has no window, so it is lowered in place
-/// (evaluation order is observable) and protected not at all.
-///
 /// `below` names the runtime calls the arm emits after the list and before
-/// its consuming call: the #3079 validators, `js_ffi_arg_ptr` for an SSO
-/// command, `fork`'s `js_jsvalue_to_string_coerce`. Every operand is re-read
+/// its consuming call: the #3079 validators, the `js_ffi_arg_ptr` strips,
+/// `fork`'s `js_jsvalue_to_string_coerce`. Every operand is re-read
 /// after them, so when one of them can collect (the effects table says so:
 /// `js_child_process_validate_options` reads the option bag through its
 /// getters), every consumed operand is rooted, the last one too.
@@ -95,7 +89,6 @@ fn lower_cp_args<'a>(
     ctx: &mut FnCtx<'_>,
     group: &mut RootedGroup<'a>,
     exprs: &[&'a Expr],
-    discarded: Option<usize>,
     below: &[&str],
 ) -> Result<()> {
     let gc = ctx.func.gc_effects();
@@ -103,9 +96,7 @@ fn lower_cp_args<'a>(
         .iter()
         .any(|callee| !gc.external_callee_cannot_collect(callee));
     for (i, expr) in exprs.iter().enumerate() {
-        let consumed = Some(i) != discarded;
-        let collects = consumed
-            && (across_call || any_operand_may_collect(ctx, exprs[i + 1..].iter().copied()));
+        let collects = across_call || any_operand_may_collect(ctx, exprs[i + 1..].iter().copied());
         group.lower(ctx, expr, collects)?;
     }
     Ok(())
@@ -129,31 +120,28 @@ fn slot_box(
 /// [`slot_box`] followed by the raw-pointer strip, or the `0` sentinel the
 /// `i64`-argument entry points use for an absent slot.
 ///
-/// The strip is deliberately fused to the re-read: `unbox_to_i64` produces a
-/// bare heap pointer, and #7280's taxonomy (a) is precisely a pointer that has
-/// already left the NaN-boxed representation a rooted slot can be re-read into.
-/// Holding one across anything is unrepairable, so it is produced immediately
-/// above its use and never crosses another operand.
-fn slot_ptr(ctx: &mut FnCtx<'_>, group: &RootedGroup<'_>, slot: Option<usize>) -> Result<String> {
-    match slot {
-        Some(i) => {
-            let boxed = group.reread(ctx, i)?;
-            Ok(unbox_to_i64(ctx.block(), &boxed))
-        }
-        None => Ok("0".to_string()),
-    }
-}
-
-/// [`slot_ptr`] for the `command`/`file` operand, which the runtime reads as a
-/// `*const StringHeader`. An inline SSO command (`"ls"`, `"echo"` built at
-/// runtime) has no header behind its masked bits, so it goes through
-/// `js_ffi_arg_ptr`'s scratch copy instead (#11519). The runtime copies the
-/// command out before it does anything else.
-fn slot_str_ptr(
-    ctx: &mut FnCtx<'_>,
-    group: &RootedGroup<'_>,
-    slot: Option<usize>,
-) -> Result<String> {
+/// This is the only strip in this file, and only the `command`/`file` string
+/// is stripped: the runtime copies it into a Rust `String` before anything
+/// else and never boxes or roots it again. Every other operand (`args`,
+/// `options`, a callback, spawnBackground's command and log path) reaches the
+/// runtime as its JS value, re-read from its rooted slot: an entry that reads
+/// an option or roots the bag across a getter needs a value it can box, and a
+/// stripped inline string names a scratch header, not a GC object
+/// (`execSync("echo a", "utf8")` rooted that scratch address as a pointer).
+///
+/// The strip goes through `js_ffi_arg_ptr`, which is the bare
+/// `bits & POINTER_MASK` for every value but an inline (SSO) string, and copies
+/// an inline string into a scratch `StringHeader` (#11430). A mask alone turns
+/// an inline string's payload bytes into an address: `execFileSync("echo")`
+/// read `"echo"` as a pointer and segfaulted once a short literal became its
+/// inline value.
+///
+/// `js_ffi_arg_ptr` is a GC leaf: it allocates nothing and runs no user code,
+/// so the strip is not a collection point. It is fused to the re-read and
+/// produced immediately above its use: #7280's taxonomy (a) is a raw pointer
+/// that has left the NaN-boxed representation a rooted slot can be re-read
+/// into, and holding one across anything is unrepairable.
+fn slot_raw(ctx: &mut FnCtx<'_>, group: &RootedGroup<'_>, slot: Option<usize>) -> Result<String> {
     match slot {
         Some(i) => {
             let boxed = group.reread(ctx, i)?;
@@ -266,13 +254,13 @@ fn emit_cp_validators(
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::ChildProcessExecSync { command, options } => {
+            let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let (exprs, at) = operand_slots(&[Some(command), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
                 lower_cp_args(
                     ctx,
                     g,
                     &exprs,
-                    None,
                     &["js_child_process_validate_command", "js_ffi_arg_ptr"],
                 )?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string
@@ -281,16 +269,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // been evaluated).
                 let cmd_box = g.reread(ctx, 0)?;
                 emit_cp_validate_command(ctx, &cmd_box, "command");
-                let cmd_str = slot_str_ptr(ctx, g, at[0])?;
-                let opts_str = slot_ptr(ctx, g, at[1])?;
-                // js_child_process_exec_sync(cmd: i64, opts: i64) -> f64.
+                let opts_v = slot_box(ctx, g, at[1], &undef)?;
+                let cmd_str = slot_raw(ctx, g, at[0])?;
+                // js_child_process_exec_sync(cmd: i64, opts: f64) -> f64.
                 // #1937/#1938: the runtime returns an already-NaN-boxed value
                 // (Buffer by default, string with `encoding`) and throws on a
                 // non-zero exit, so we pass the result straight through.
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_child_process_exec_sync",
-                    &[(I64, &cmd_str), (I64, &opts_str)],
+                    &[(I64, &cmd_str), (DOUBLE, &opts_v)],
                 ))
             })
         }
@@ -300,18 +288,19 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             args,
             options,
         } => {
+            let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let (exprs, at) = operand_slots(&[Some(command), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, SPAWN_BELOW)?;
+                lower_cp_args(ctx, g, &exprs, SPAWN_BELOW)?;
                 emit_cp_validators(ctx, g, &at, "file", true, false)?;
-                let cmd_str = slot_str_ptr(ctx, g, at[0])?;
-                let args_str = slot_ptr(ctx, g, at[1])?;
-                let opts_str = slot_ptr(ctx, g, at[2])?;
-                // js_child_process_spawn_sync(cmd: i64, args: i64, opts: i64) -> i64
+                let args_v = slot_box(ctx, g, at[1], &undef)?;
+                let opts_v = slot_box(ctx, g, at[2], &undef)?;
+                let cmd_str = slot_raw(ctx, g, at[0])?;
+                // js_child_process_spawn_sync(cmd: i64, args: f64, opts: f64) -> i64
                 let result = ctx.block().call(
                     I64,
                     "js_child_process_spawn_sync",
-                    &[(I64, &cmd_str), (I64, &args_str), (I64, &opts_str)],
+                    &[(I64, &cmd_str), (DOUBLE, &args_v), (DOUBLE, &opts_v)],
                 );
                 Ok(nanbox_pointer_inline(ctx.block(), &result))
             })
@@ -330,24 +319,26 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 env_json.as_deref(),
             ]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, at[1], &[])?;
+                lower_cp_args(ctx, g, &exprs, &[])?;
+                // js_child_process_spawn_background(cmd: f64, args: f64,
+                // logFile: f64, envJson: f64) -> i64. Every operand reaches
+                // the runtime as its value (it reads either string form, and
+                // `args` only when it is an array).
+                let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let args_v = slot_box(ctx, g, at[1], &undef)?;
+                let cmd_box = g.reread(ctx, 0)?;
                 let log_box = g.reread(ctx, at[2].expect("log_file is not optional"))?;
-                let log_str = unbox_to_i64(ctx.block(), &log_box);
-                let log_nanbox = nanbox_string_inline(ctx.block(), &log_str);
                 let env_box = match at[3] {
                     Some(i) => g.reread(ctx, i)?,
                     None => double_literal(0.0),
                 };
-                // js_child_process_spawn_background(cmd: f64, args_arr: i64, logFile: f64, envJson: f64) -> i64
-                let cmd_box = g.reread(ctx, 0)?;
-                let cmd_str = unbox_to_i64(ctx.block(), &cmd_box);
                 let result = ctx.block().call(
                     I64,
                     "js_child_process_spawn_background",
                     &[
                         (DOUBLE, &cmd_box),
-                        (I64, &cmd_str),
-                        (DOUBLE, &log_nanbox),
+                        (DOUBLE, &args_v),
+                        (DOUBLE, &log_box),
                         (DOUBLE, &env_box),
                     ],
                 );
@@ -360,20 +351,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             args,
             options,
         } => {
+            let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let (exprs, at) = operand_slots(&[Some(command), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, SPAWN_BELOW)?;
+                lower_cp_args(ctx, g, &exprs, SPAWN_BELOW)?;
                 emit_cp_validators(ctx, g, &at, "file", false, false)?;
-                let cmd_str = slot_str_ptr(ctx, g, at[0])?;
-                let args_str = slot_ptr(ctx, g, at[1])?;
-                let opts_str = slot_ptr(ctx, g, at[2])?;
+                let args_v = slot_box(ctx, g, at[1], &undef)?;
+                let opts_v = slot_box(ctx, g, at[2], &undef)?;
+                let cmd_str = slot_raw(ctx, g, at[0])?;
                 // #1780: spawn returns a streaming ChildProcess (EventEmitter with
                 // Readable stdout/stderr), not the spawnSync result object. The
                 // runtime returns an already-NaN-boxed pointer value.
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_child_process_spawn_streams",
-                    &[(I64, &cmd_str), (I64, &args_str), (I64, &opts_str)],
+                    &[(I64, &cmd_str), (DOUBLE, &args_v), (DOUBLE, &opts_v)],
                 ))
             })
         }
@@ -386,6 +378,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // `fork(modulePath[, args][, options])` — like spawn, but the
             // runtime wires up an IPC channel + send/disconnect/'message'. The
             // runtime returns an already-NaN-boxed ChildProcess pointer. #1933.
+            let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let (exprs, at) = operand_slots(&[Some(module), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
                 // `js_jsvalue_to_string_coerce` below runs a user `toString` on
@@ -395,7 +388,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ctx,
                     g,
                     &exprs,
-                    None,
                     &[
                         "js_child_process_validate_fork_module",
                         "js_child_process_validate_spawn_args",
@@ -423,12 +415,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let mod_str =
                     ctx.block()
                         .call(I64, "js_jsvalue_to_string_coerce", &[(DOUBLE, &mod_box)]);
-                let args_str = slot_ptr(ctx, g, at[1])?;
-                let opts_str = slot_ptr(ctx, g, at[2])?;
+                let args_v = slot_box(ctx, g, at[1], &undef)?;
+                let opts_v = slot_box(ctx, g, at[2], &undef)?;
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_child_process_fork",
-                    &[(I64, &mod_str), (I64, &args_str), (I64, &opts_str)],
+                    &[(I64, &mod_str), (DOUBLE, &args_v), (DOUBLE, &opts_v)],
                 ))
             })
         }
@@ -452,7 +444,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ctx,
                     g,
                     &exprs,
-                    None,
                     &["js_child_process_validate_command", "js_ffi_arg_ptr"],
                 )?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string command.
@@ -460,7 +451,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 emit_cp_validate_command(ctx, &cmd_box, "command");
                 let arg1 = slot_box(ctx, g, at[1], &undef)?;
                 let arg2 = slot_box(ctx, g, at[2], &undef)?;
-                let cmd_str = slot_str_ptr(ctx, g, at[0])?;
+                let cmd_str = slot_raw(ctx, g, at[0])?;
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_child_process_exec",
@@ -488,7 +479,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 callback.as_deref(),
             ]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, EXEC_FILE_BELOW)?;
+                lower_cp_args(ctx, g, &exprs, EXEC_FILE_BELOW)?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string file.
                 let file_box = g.reread(ctx, 0)?;
                 emit_cp_validate_command(ctx, &file_box, "file");
@@ -499,7 +490,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let args_v = slot_box(ctx, g, at[1], &undef)?;
                 let opts_v = slot_box(ctx, g, at[2], &undef)?;
                 let cb_v = slot_box(ctx, g, at[3], &undef)?;
-                let file_str = slot_ptr(ctx, g, at[0])?;
+                let file_str = slot_raw(ctx, g, at[0])?;
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_child_process_exec_file",
@@ -525,7 +516,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let (exprs, at) = operand_slots(&[Some(file), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, EXEC_FILE_BELOW)?;
+                lower_cp_args(ctx, g, &exprs, EXEC_FILE_BELOW)?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string file.
                 let file_box = g.reread(ctx, 0)?;
                 emit_cp_validate_command(ctx, &file_box, "file");
@@ -535,7 +526,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 let args_v = slot_box(ctx, g, at[1], &undef)?;
                 let opts_v = slot_box(ctx, g, at[2], &undef)?;
-                let file_str = slot_ptr(ctx, g, at[0])?;
+                let file_str = slot_raw(ctx, g, at[0])?;
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_child_process_exec_file_sync",

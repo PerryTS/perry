@@ -1,9 +1,9 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::HeldCallback;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UILabel, UIStackView, UISwitch, UIView};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -41,10 +41,10 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
             msg_send![objc2::runtime::AnyClass::get(c"UISwitch").unwrap(), new];
         let _: () = msg_send![&*switch, setAccessibilityLabel: &*ns_label];
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         on_event(&switch, event::VALUE_CHANGED, move |switch| {
             let on: bool = unsafe { msg_send![switch, isOn] };
-            changed.call("toggle onChange", Some(perry_ui::js::boolean(on)));
+            changed.call(|| perry_ui::js::boolean(on));
         });
 
         // Create horizontal UIStackView container

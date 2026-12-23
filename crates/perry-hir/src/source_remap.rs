@@ -126,6 +126,18 @@ pub fn baked_path(real: &str) -> Cow<'_, str> {
     }
 }
 
+/// Node's name for a CommonJS module's top-level frame, `Object.<anonymous>
+/// (<absolute file path>)`, for the module at `baked` ([`baked_path`]).
+/// Stack-parsing libraries read the file name out of it (fastify-plugin names
+/// an anonymous plugin from the caller frame's path).
+pub fn commonjs_frame_label(baked: &str) -> String {
+    format!("{COMMONJS_FRAME}{})", baked.replace('\\', "/"))
+}
+
+/// The start of every [`commonjs_frame_label`]; no other function's display
+/// name has it.
+pub const COMMONJS_FRAME: &str = "Object.<anonymous> (";
+
 /// [`baked_path`] for a [`Path`], lossily converted as the baked text always was.
 pub fn baked_path_of(real: &Path) -> Cow<'_, str> {
     match rebased(real) {

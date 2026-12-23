@@ -33,11 +33,7 @@ pub fn dispatch(manifest: &str) -> Result<Vec<Dispatch>> {
     let v: serde_json::Value = serde_json::from_str(manifest).context("realm manifest JSON")?;
     let mut out = Vec::new();
     for d in v["dispatch"].as_array().into_iter().flatten() {
-        let at = format!(
-            "{}:{}",
-            d["source"].as_str().unwrap_or_default(),
-            d["line"]
-        );
+        let at = format!("{}:{}", d["source"].as_str().unwrap_or_default(), d["line"]);
         let keys = d["keys"]
             .as_array()
             .with_context(|| format!("{at}: dispatch without keys"))?
@@ -85,7 +81,12 @@ pub struct Report {
     pub failures: usize,
 }
 
-fn backward(g: &Graph, extra_pred: &[Vec<usize>], seeds: &[usize], cut: &[bool]) -> Vec<Option<usize>> {
+fn backward(
+    g: &Graph,
+    extra_pred: &[Vec<usize>],
+    seeds: &[usize],
+    cut: &[bool],
+) -> Vec<Option<usize>> {
     let mut next = vec![None; g.nodes.len()];
     let mut work = VecDeque::new();
     for &i in seeds {
@@ -115,7 +116,14 @@ fn path(g: &Graph, next: &[Option<usize>], mut i: usize) -> String {
     }
     steps
         .iter()
-        .map(|s| s.rsplit("::").next().unwrap_or(s).chars().take(60).collect::<String>())
+        .map(|s| {
+            s.rsplit("::")
+                .next()
+                .unwrap_or(s)
+                .chars()
+                .take(60)
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join(" -> ")
 }
@@ -286,7 +294,10 @@ mod tests {
 
     #[test]
     fn a_multi_key_helper_needs_a_call_on_one_key() {
-        let keys = [HeldKey::Internal("listeners"), HeldKey::Internal("nodelisteners")];
+        let keys = [
+            HeldKey::Internal("listeners"),
+            HeldKey::Internal("nodelisteners"),
+        ];
         let listeners = slot(
             RealmSlotRoot::This,
             vec![

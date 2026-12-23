@@ -9,11 +9,13 @@
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use perry_ffi::{
-    alloc_string, drop_handle, error_value_with_code, gc_register_mutable_root_scanner_named,
-    get_handle, iter_handles_of_mut, js_array_alloc, js_array_get, js_array_length, js_array_push,
-    js_object_set_field, notify_main_thread, object_field_by_name, read_string,
-    register_aux_event_pump, register_handle, ErrorKind, GcRootVisitor, Handle, JsClosure,
-    JsPromise, JsString, JsValue, Promise, RawClosureHeader, StringHeader, TransientRootScope,
+    alloc_closure, alloc_string, build_object_shape, closure_capture_f64, drop_handle,
+    error_value_with_code, gc_register_mutable_root_scanner_named, get_handle, iter_handles_of_mut,
+    js_array_alloc, js_array_get, js_array_length, js_array_push, js_function_info,
+    js_object_alloc_with_shape, js_object_set_field, notify_main_thread, object_field_by_name,
+    read_string, register_aux_event_pump, register_handle, set_closure_capture_f64, ErrorKind,
+    GcRootVisitor, Handle, JsClosure, JsPromise, JsString, JsThis, JsValue, Promise,
+    RawClosureHeader, StringHeader, TransientRootScope,
 };
 use perry_perex::{Budget, Limits, Regex};
 use serde::{Deserialize, Serialize};
@@ -342,6 +344,14 @@ fn changes_from_notify(event: Event) -> Vec<Change> {
         }
         EventKind::Access(_) => Vec::new(),
     }
+}
+
+/// Whether `error` only names descendants of `root` that the recursive walk could
+/// not watch. The rest of the tree stays covered unless the OS watch limit was hit.
+fn is_skipped_descendant(root: &Path, error: &notify::Error) -> bool {
+    !matches!(error.kind, notify::ErrorKind::MaxFilesWatch)
+        && !error.paths.is_empty()
+        && error.paths.iter().all(|path| path != root)
 }
 
 fn snapshot_entry(path: &Path) -> Option<SnapshotEntry> {
@@ -690,7 +700,10 @@ pub extern "C" fn js_parcel_watcher_native_event_count() -> f64 {
     NATIVE_EVENT_COUNT.load(Ordering::Relaxed) as f64
 }
 
-/// `binding.subscribe(dir, callback, options) -> Promise<void>`.
+/// `subscribe(dir, callback, options) -> Promise<{ unsubscribe() }>`.
+///
+/// The root package resolves to the subscription; `@parcel/watcher/wrapper`
+/// discards the binding's result, so one resolution serves both.
 ///
 /// # Safety
 ///
@@ -740,6 +753,7 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let active = Arc::new(AtomicBool::new(true));
         let callback_active = active.clone();
+        let watched_root = root.clone();
         let mut watcher = match notify::recommended_watcher(move |result: notify::Result<Event>| {
             if !callback_active.load(Ordering::Acquire) {
                 return;
@@ -752,6 +766,7 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
                         queue_pending(Pending::Changes(id, changes));
                     }
                 }
+                Err(error) if is_skipped_descendant(&watched_root, &error) => {}
                 Err(error) => queue_pending(Pending::Error(id, error.to_string())),
             }
         }) {
@@ -778,8 +793,57 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
                 snapshot,
             },
         );
-        promise.resolve_undefined();
+        let scope = TransientRootScope::enter();
+        let subscription = scope.root_nanbox(subscription_object(id));
+        promise.resolve(JsValue::from_bits(subscription.get().to_bits()));
         raw
+    }
+}
+
+fn subscription_object(id: u64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let unsubscribe = alloc_closure(js_function_info!(subscription_unsubscribe, 0), 1);
+    let unsubscribe = scope.root_nanbox(f64::from_bits(
+        JsValue::from_object_ptr(unsubscribe as *mut u8).bits(),
+    ));
+    unsafe {
+        set_closure_capture_f64(
+            JsValue::from_bits(unsubscribe.get().to_bits()).as_pointer(),
+            0,
+            id as f64,
+        );
+    }
+    let (packed, shape_id) = build_object_shape(&["unsubscribe"]);
+    let object =
+        unsafe { js_object_alloc_with_shape(shape_id, 1, packed.as_ptr(), packed.len() as u32) };
+    unsafe { js_object_set_field(object, 0, JsValue::from_bits(unsubscribe.get().to_bits())) };
+    f64::from_bits(JsValue::from_object_ptr(object).bits())
+}
+
+extern "C" fn subscription_unsubscribe(closure: *const RawClosureHeader, _this: JsThis) -> f64 {
+    let id = unsafe { closure_capture_f64(closure, 0) } as u64;
+    remove_subscription(id);
+    let promise = JsPromise::new();
+    let raw = promise.as_raw();
+    promise.resolve_undefined();
+    f64::from_bits(JsValue::from_object_ptr(raw).bits())
+}
+
+fn remove_subscription(id: u64) {
+    let removed = SUBSCRIPTIONS.lock().unwrap().remove(&id);
+    if let Some(subscription) = removed {
+        let callback_handle = subscription.callback_handle;
+        subscription.active.store(false, Ordering::Release);
+        // Drop synchronously: notify stops and joins before the callback
+        // root is released. Then discard anything already queued.
+        drop(subscription);
+        PENDING.lock().unwrap().retain(|pending| match pending {
+            PendingItem {
+                event: Pending::Changes(pending_id, _) | Pending::Error(pending_id, _),
+                ..
+            } => *pending_id != id,
+        });
+        drop_handle(callback_handle);
     }
 }
 
@@ -814,21 +878,7 @@ pub unsafe extern "C" fn js_parcel_watcher_unsubscribe(
             })
         });
         if let Some(id) = id {
-            let removed = SUBSCRIPTIONS.lock().unwrap().remove(&id);
-            if let Some(subscription) = removed {
-                let callback_handle = subscription.callback_handle;
-                subscription.active.store(false, Ordering::Release);
-                // Drop synchronously: notify stops and joins before the callback
-                // root is released. Then discard anything already queued.
-                drop(subscription);
-                PENDING.lock().unwrap().retain(|pending| match pending {
-                    PendingItem {
-                        event: Pending::Changes(pending_id, _) | Pending::Error(pending_id, _),
-                        ..
-                    } => *pending_id != id,
-                });
-                drop_handle(callback_handle);
-            }
+            remove_subscription(id);
         }
         promise.resolve_undefined();
         raw
@@ -1044,6 +1094,18 @@ mod tests {
     }
 
     #[test]
+    fn skipped_descendants_are_not_subscription_errors() {
+        let root = Path::new("/w/root");
+        let at = |error: notify::Error, path: &str| error.add_path(PathBuf::from(path));
+        let looped = || notify::Error::generic("symbolic link loop");
+        assert!(is_skipped_descendant(root, &at(looped(), "/w/root/link")));
+        assert!(!is_skipped_descendant(root, &at(looped(), "/w/root")));
+        assert!(!is_skipped_descendant(root, &looped()));
+        let limit = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        assert!(!is_skipped_descendant(root, &at(limit, "/w/root/sub")));
+    }
+
+    #[test]
     fn rename_is_delete_then_create() {
         let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(PathBuf::from("old"))
@@ -1196,6 +1258,83 @@ mod tests {
 
 #[cfg(test)]
 mod static_record_layout_tests {
+    use perry_ffi::Promise;
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        fn js_promise_new() -> *mut Promise;
+        fn js_promise_resolve(promise: *mut Promise, value: f64);
+        fn js_promise_reject(promise: *mut Promise, reason: f64);
+        fn js_promise_state(promise: *mut Promise) -> i32;
+        fn js_promise_value(promise: *mut Promise) -> f64;
+    }
+
+    // perry-stdlib provides these in a linked program; the test binary has no stdlib.
+    #[unsafe(no_mangle)]
+    extern "C" fn perry_ffi_promise_new() -> *mut Promise {
+        unsafe { js_promise_new() }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u64) {
+        unsafe { js_promise_resolve(promise, f64::from_bits(bits)) }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn perry_ffi_promise_reject_deferred(
+        promise: *mut Promise,
+        ctx: *mut c_void,
+        invoke: extern "C" fn(*mut c_void) -> u64,
+    ) {
+        unsafe { js_promise_reject(promise, f64::from_bits(invoke(ctx))) }
+    }
+
+    extern "C" fn ignore_events(
+        _: *const perry_ffi::RawClosureHeader,
+        _: perry_ffi::JsThis,
+        _: f64,
+        _: f64,
+    ) -> f64 {
+        0.0
+    }
+
+    #[test]
+    fn subscribe_resolves_to_a_subscription_whose_unsubscribe_stops_it() {
+        perry_ffi::initialize_runtime_fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let callback = roots
+            .root_addr(
+                perry_ffi::alloc_closure(perry_ffi::js_function_info!(ignore_events, 2), 0) as i64,
+            );
+        let path = perry_ffi::alloc_string(dir.path().to_str().unwrap());
+        let promise = unsafe {
+            super::js_parcel_watcher_subscribe(
+                path.as_raw(),
+                callback.get(),
+                f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+            )
+        };
+        assert_eq!(unsafe { js_promise_state(promise) }, 1);
+        let subscription =
+            perry_ffi::JsValue::from_bits(unsafe { js_promise_value(promise) }.to_bits());
+        let unsubscribe = perry_ffi::object_field_by_name(subscription, "unsubscribe");
+        assert!(
+            unsubscribe.is_pointer(),
+            "subscription has no unsubscribe()"
+        );
+        assert_eq!(super::SUBSCRIPTIONS.lock().unwrap().len(), 1);
+        let done = unsafe {
+            perry_ffi::call_value(
+                f64::from_bits(unsubscribe.bits()),
+                perry_ffi::JsThis::UNDEFINED,
+                &[],
+            )
+        };
+        assert!(perry_ffi::JsValue::from_bits(done.to_bits()).is_pointer());
+        assert!(super::SUBSCRIPTIONS.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn static_layout_binding_records_keep_all_declared_properties() {
         perry_ffi::initialize_runtime_fixture();

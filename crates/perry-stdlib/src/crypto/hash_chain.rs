@@ -95,7 +95,7 @@ pub unsafe extern "C" fn js_crypto_chain_hmac_init(
     alg_ptr: i64,
     key_ptr: i64,
 ) -> f64 {
-    let state = new_hmac_state_or_throw(alg_ptr, key_ptr);
+    let state = new_hmac_state_or_throw(alg_ptr, secret_bytes_from_ptr(key_ptr));
     // GC_STORE_AUDIT(POINTER_FREE): the chain state is plain digest words in a
     // codegen-owned frame slot; it holds no GC reference.
     std::ptr::write(
@@ -200,13 +200,20 @@ impl DigestEncoding {
             };
         }
         let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-        // `object_field_bits` rejects non-object payloads itself.
         if (bits >> 48) as u16 == 0x7FFD && !perry_runtime::buffer::is_registered_buffer(addr) {
-            let output_len = object_field_bits(bits, b"outputLength")
-                .and_then(|b| nanboxed_to_usize(f64::from_bits(b)));
-            let kind = object_field_string(bits, b"outputEncoding")
-                .map(|name| digest_kind(&name))
-                .unwrap_or(DigestKind::Hex);
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let options = scope.root_nanbox_f64(arg);
+            let encoding = object_field_bits(bits, b"outputEncoding");
+            if let Some(encoding) = encoding {
+                let encoding = f64::from_bits(encoding);
+                perry_runtime::validators::validate_string(encoding, "outputEncoding");
+            }
+            let kind = encoding
+                .and_then(|encoding| string_from_jsvalue(encoding))
+                .map_or(DigestKind::Hex, |name| digest_kind(&name));
+            let output_len =
+                uint32_option(options.get_nanbox_f64(), b"outputLength", "outputLength")
+                    .map(|length| length as usize);
             return DigestEncoding { kind, output_len };
         }
         buffer

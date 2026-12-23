@@ -54,7 +54,9 @@ pub(crate) unsafe fn plain_data_len(value: f64) -> Option<u32> {
 #[inline]
 unsafe fn plain_data_record(value: f64) -> Option<(*const ObjectHeader, shapes::ShapeRecordRef)> {
     let (object, _, record) = source_record(value)?;
-    record.keys_in_enumeration_order().then_some((object, record))
+    record
+        .keys_in_enumeration_order()
+        .then_some((object, record))
 }
 
 /// Entry `position` (key bits, value bits) of a value [`plain_data_len`]
@@ -705,6 +707,7 @@ fn allocate_fields(count: u32, tail: u32) -> *mut ObjectHeader {
 #[inline]
 unsafe fn finish_header(object: *mut ObjectHeader, shape: LayoutWord) -> *mut ObjectHeader {
     (*object).class_id = 0;
+    super::layout_desc::debug_assert_word_admits(object, 0, shape);
     (*object).parent_class_id = shape.0;
     shapes::log_stamped_shape_keys(shape.0);
     // GC_STORE_AUDIT(INIT): unpublished fresh object has no metadata.

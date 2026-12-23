@@ -5,7 +5,7 @@
 //! triplicated stubs. miniaudio (single-header C, MIT) picks the native
 //! audio API at runtime: PulseAudio / PipeWire / ALSA on Linux.
 //!
-//! All 24 dispatch-table symbols (see
+//! All 26 dispatch-table symbols (see
 //! `crates/perry-dispatch/src/audio_table.rs`) are exported by
 //! `perry-audio-miniaudio` as `#[unsafe(no_mangle)] extern "C"`. The thin
 //! re-export wrappers below force the linker to keep them in
@@ -54,3 +54,5 @@ reexport!(fn perry_audio_get_duration(sound: f64) -> f64);
 reexport!(fn perry_audio_get_position(playback: f64) -> f64);
 reexport!(fn perry_audio_on_ended(playback: f64, callback: f64));
 reexport!(fn perry_audio_on_loaded(sound: f64, callback: f64));
+reexport!(fn perry_audio_load_sound_pcm(samples: *const u8, samples_len: usize, channels: f64, sample_rate: f64, bus: f64) -> i64);
+reexport!(fn perry_audio_set_lowpass(playback: f64, cutoff_hz: f64));

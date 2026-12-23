@@ -56,8 +56,7 @@ pub(super) fn alloc_born<T: 'static>(
     accessors: &[OwnAccessor],
     memo: &'static BirthMemo,
 ) -> f64 {
-    let proto = family_prototype(family);
-    if proto.is_null() {
+    if family_prototype(family).is_null() {
         return undefined();
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -108,6 +107,8 @@ pub(super) fn alloc_born<T: 'static>(
         .collect();
     all.push((JS_STATE_KEY, state_value));
     let slots = all.len() + accessors.len();
+    // Read after the replay attempt and the state record: both allocate and can move it.
+    let proto = family_prototype(family);
     let value = scope.root_nanbox_f64(alloc_with_cell(
         family,
         &cell,
@@ -137,6 +138,138 @@ pub(super) fn alloc_born<T: 'static>(
     value.get_nanbox_f64()
 }
 
+/// [`alloc_born`] for an instance with no own key but its payload and no JS
+/// state: the memo's high half records the instance's ShapeId.
+pub(super) fn alloc_payload_only<T: 'static>(
+    family: &'static NativePayloadFamily,
+    payload: T,
+    external_bytes: usize,
+    memo: &'static BirthMemo,
+) -> f64 {
+    if family_prototype(family).is_null() {
+        return undefined();
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cell = new_cell(family, Some(payload), plain_vtable::<T>()).root(&scope);
+    let recorded = (memo.with(std::cell::Cell::get) >> 32) as u32;
+    if recorded != 0 {
+        if let Some(obj) = unsafe { born_payload_only(family, recorded, cell.get()) } {
+            let obj = scope.root_raw_mut_ptr(obj);
+            link_cell(&obj, cell.get(), external_bytes);
+            return obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
+                crate::value::js_nanbox_pointer(obj as i64)
+            });
+        }
+    }
+    // Read after the replay attempt: its allocation can move the prototype.
+    let proto = family_prototype(family);
+    let value = scope.root_nanbox_f64(alloc_with_cell(
+        family,
+        &cell,
+        external_bytes,
+        &[],
+        0,
+        proto,
+    ));
+    let js = crate::JSValue::from_bits(value.get_nanbox_u64());
+    if js.is_pointer() {
+        let instance =
+            unsafe { crate::object::shapes::object_shape_stamp(js.as_pointer::<ObjectHeader>()) };
+        memo.with(|m| m.set(u64::from(instance.0) << 32));
+    }
+    value.get_nanbox_f64()
+}
+
+/// [`alloc_payload_only`] for a family whose instances are exotic read
+/// receivers (`proto_validity::mark_exotic_read_receiver`). The memo's low
+/// half records the shape that mark reaches from the recorded birth shape, so
+/// a later birth is stamped with it instead of transitioning to it.
+pub(super) fn alloc_payload_only_exotic_read<T: 'static>(
+    family: &'static NativePayloadFamily,
+    payload: T,
+    external_bytes: usize,
+    memo: &'static BirthMemo,
+) -> f64 {
+    let value = alloc_payload_only(family, payload, external_bytes, memo);
+    let js = crate::JSValue::from_bits(value.to_bits());
+    if !js.is_pointer() {
+        return value;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let restamp = |obj: *mut ObjectHeader| {
+        let recorded = memo.with(std::cell::Cell::get);
+        let born = unsafe { crate::object::shapes::object_shape_stamp(obj) };
+        if born.0 != (recorded >> 32) as u32 {
+            unsafe { crate::object::shapes::restamp_object_proto_id(obj) };
+            return;
+        }
+        let marked = LayoutWord(recorded as u32);
+        if unsafe { marked_shape_replays(obj, born, marked) } {
+            unsafe { stamp(obj, marked) };
+        } else {
+            let reached = unsafe { crate::object::shapes::restamp_object_proto_id(obj) };
+            memo.with(|m| m.set(recorded & !0xFFFF_FFFF | u64::from(reached)));
+        }
+    };
+    unsafe {
+        crate::object::proto_validity::mark_exotic_read_receiver_then(
+            js.as_pointer::<ObjectHeader>() as usize,
+            restamp,
+        )
+    };
+    value.get_nanbox_f64()
+}
+
+/// Whether `marked` is still the shape the exotic mark takes a receiver in the
+/// birth shape `born` to: the same keys, a per-object prototype identity.
+unsafe fn marked_shape_replays(
+    obj: *mut ObjectHeader,
+    born: LayoutWord,
+    marked: LayoutWord,
+) -> bool {
+    use crate::object::shapes::{self, PROTO_ID_PER_OBJECT};
+    marked.0 != 0
+        && shapes::shape_is_attributed_filled_birth(
+            marked,
+            PROTO_ID_PER_OBJECT,
+            1,
+            shapes::store_kind::receiver_ordinary_kind(obj),
+        )
+        && any_lanes(marked, 1)
+        && shapes::shape_keys_and_proto_for_word(marked).map(|(keys, ..)| keys)
+            == shapes::shape_keys_and_proto_for_word(born).map(|(keys, ..)| keys)
+}
+
+/// The payload-only instance in the recorded shape `instance_id`, or `None`
+/// when the record no longer names a one-slot birth on the family prototype.
+unsafe fn born_payload_only(
+    family: &'static NativePayloadFamily,
+    instance_id: u32,
+    cell: PayloadCell,
+) -> Option<*mut ObjectHeader> {
+    let obj = crate::object::object_alloc_unpublished(family.class_id, 1);
+    let proto_id = family_proto_id(family_prototype(family))?;
+    let kind = crate::object::shapes::store_kind::receiver_ordinary_kind(obj);
+    if !crate::object::shapes::shape_is_attributed_filled_birth(
+        LayoutWord(instance_id),
+        proto_id,
+        1,
+        kind,
+    ) || !any_lanes(LayoutWord(instance_id), 1)
+    {
+        return None;
+    }
+    stamp(obj, LayoutWord(instance_id));
+    // The cell is a malloc cell that never moves; its word is current.
+    init_slot(
+        obj,
+        0,
+        crate::object::slot_value::SlotValue::bits(cell).to_bits(),
+    );
+    Some(obj)
+}
+
 /// The prototype identity a family instance's shape names: its class-default
 /// link to the family prototype (`born_instance`'s birth record).
 unsafe fn family_proto_id(proto: *mut ObjectHeader) -> Option<u64> {
@@ -151,9 +284,10 @@ unsafe fn unpublished_state(count: u32) -> *mut ObjectHeader {
 }
 
 /// Stamp a fresh, unobserved object with `id`.
-unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
+pub(super) unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
     if crate::arena::pointer_in_nursery(obj as usize) {
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+        crate::object::layout_desc::debug_assert_word_admits(obj, 0, id);
         (*obj).parent_class_id = id.0;
         // As the funnel's stamp: during an incremental full's mark the memo
         // names `id` without carrying it, so the table may hold its keys
@@ -257,7 +391,7 @@ unsafe fn pairs_match(pairs: f64, accessors: &[OwnAccessor]) -> bool {
 
 /// Do the recorded shape's lanes hold any value in slots `0..count` (no
 /// typed lane), so a newborn's slots take plain initializing stores?
-fn any_lanes(id: LayoutWord, count: usize) -> bool {
+pub(super) fn any_lanes(id: LayoutWord, count: usize) -> bool {
     let rep = crate::object::shapes::shape_rep_for_word(id);
     (0..count as u32).all(|slot| {
         crate::object::field_rep::slot_rep(rep, slot) == crate::object::field_rep::REP_ANY
@@ -267,7 +401,7 @@ fn any_lanes(id: LayoutWord, count: usize) -> bool {
 /// Initialize slot `i` of an unobserved newborn stamped with an all-`Any`
 /// shape: the canonical store's string alias and barrier work; the shape's
 /// rep is what traces the slot.
-unsafe fn init_slot(obj: *mut ObjectHeader, i: usize, bits: u64) {
+pub(super) unsafe fn init_slot(obj: *mut ObjectHeader, i: usize, bits: u64) {
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *mut u64;
     crate::gc::runtime_store_jsvalue_slot_layout_deferred(
         obj as usize,
@@ -355,3 +489,7 @@ unsafe fn born_final(
     }
     Some(obj)
 }
+
+#[cfg(test)]
+#[path = "native_payload_birth_tests.rs"]
+mod tests;

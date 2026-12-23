@@ -289,13 +289,10 @@ fn stdio_spec(
         });
     }
     if cp_object_ptr(value_now).is_some() {
-        let std_fd = cp_get_field(value.get_nanbox_f64(), BUN_STD_FD_KEY);
-        if let Some(fd) = number_i32(std_fd).filter(|fd| *fd >= 0) {
+        if let Some(fd) = bun_std_fd(value.get_nanbox_f64()) {
             return Ok(StdioSpec::Fd(fd));
         }
-        let path = cp_get_field(value.get_nanbox_f64(), BUN_FILE_PATH_KEY);
-        if !is_undefined(path) {
-            let path = value_to_string(path);
+        if let Some(path) = bun_file_path(value.get_nanbox_f64()) {
             #[cfg(unix)]
             {
                 let opened = if fd_index == 0 {
@@ -1166,18 +1163,31 @@ pub extern "C" fn js_bun_spawn(command_or_options: f64, options: f64) -> f64 {
     }
     let command_value = scope.root_nanbox_f64(cp_box_string(&command));
     let command_ptr = crate::value::js_nanbox_get_pointer(command_value.get_nanbox_f64());
-    let options_ptr = cp_object_ptr(normalized.get_nanbox_f64())
-        .map(|ptr| ptr as i64)
-        .unwrap_or(0);
     let subprocess = crate::child_process::reactor::js_child_process_spawn_streams(
         command_ptr,
-        cp_array_ptr(args_array.get_nanbox_f64())
-            .map(|ptr| ptr as i64)
-            .unwrap_or(0),
-        options_ptr,
+        args_array.get_nanbox_f64(),
+        normalized.get_nanbox_f64(),
     );
     // Keep BunFile-backed descriptors open through `Command::spawn`; the
     // child-process layer duplicates them before this vector is dropped.
     drop(held_files);
     finish_non_pty_subprocess(subprocess, options.get_nanbox_f64())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_data_is_never_a_stdio_file_or_descriptor() {
+        let text = br#"{"__perryBunFilePath":"/etc/passwd","__perryBunStdFd":2}"#;
+        let text = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        let forged = unsafe { crate::json_hooks::parse_result(text) }.unwrap();
+        let mut held = Vec::new();
+        let spec = stdio_spec(f64::from_bits(forged.bits()), 0, &mut held);
+        assert!(matches!(spec, Ok(StdioSpec::Pipe)));
+        assert!(held.is_empty());
+        let spec = stdio_spec(js_bun_stderr(), 1, &mut held);
+        assert!(matches!(spec, Ok(StdioSpec::Fd(2))));
+    }
 }

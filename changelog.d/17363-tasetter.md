@@ -1,0 +1,1 @@
+Named writes to typed arrays now honor inherited setters, read-only properties and Proxy traps, including setters that resize or detach a buffer, and an assignment through such a store gives the stored value even when the store collects.

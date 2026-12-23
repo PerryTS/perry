@@ -407,7 +407,11 @@ pub(in crate::rooting) fn expr_may_trigger_gc(ctx: &FnCtx<'_>, expr: &Expr) -> b
         | Expr::GlobalGet(_) => false,
         // Reading a deferred arguments binding is its object birth point.
         // This fact belongs to the binding, so every operand window agrees.
-        Expr::LocalGet(id) => crate::codegen::arguments::arguments_read_may_collect(ctx, *id),
+        // A BigInt-slot local's read allocates its BigInt.
+        Expr::LocalGet(id) => {
+            crate::codegen::arguments::arguments_read_may_collect(ctx, *id)
+                || crate::expr::int64_local::bigint_fit(ctx, *id).is_some()
+        }
         // A string literal is materialized once into a module-global handle by
         // `__perry_init_strings_*` and registered as a GC root there; the use
         // site is a load.
@@ -514,13 +518,15 @@ pub(crate) fn expr_is_inert_primitive(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
         // `buf[i]` as collecting made `buf[i] = (buf[i] + 1) & 255` discard
         // the enclosing store's cached-view proof even though the RHS lowers
         // to a load and integer arithmetic only.
-        Expr::Uint8ArrayGet { array, index } => crate::expr::can_lower_buffer_access_without_calls(
-            ctx,
-            array,
-            index,
-            crate::expr::BufferAccessSpec::uint8array_get(),
-        ),
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
+            crate::expr::can_lower_buffer_access_without_calls(
+                ctx,
+                array,
+                index,
+                crate::expr::BufferAccessSpec::uint8array_get(),
+            )
+        }
+        Expr::BufferIndexGet { buffer, index, .. } => {
             crate::expr::can_lower_buffer_access_without_calls(
                 ctx,
                 buffer,
@@ -830,7 +836,17 @@ impl RootedOperands {
                 let idx = idx.clone();
                 temp_root_get_double(ctx, &idx)
             }
-            None if self.reloadable[i] => crate::expr::lower_expr(ctx, operands[i])?,
+            None if self.reloadable[i] => {
+                // A group may be re-read at more than one point
+                // (`with_operands_rooted_across_reread`): what is lowered
+                // again here must have no effect. An update, assignment or
+                // call is never reloadable, it has a slot or a register.
+                debug_assert!(
+                    operand_is_reloadable(operands[i]),
+                    "re-reading an operand would evaluate it a second time"
+                );
+                crate::expr::lower_expr(ctx, operands[i])?
+            }
             None => self.values[i].clone(),
         })
     }

@@ -33,48 +33,6 @@ impl JsEmitter {
             }
 
             // --- Fetch ---
-            Expr::FetchWithOptions {
-                url,
-                method,
-                body,
-                headers,
-                headers_dynamic,
-                signal,
-                redirect,
-            } => {
-                self.output.push_str("fetch(");
-                self.emit_expr(url);
-                self.output.push_str(", {method: ");
-                self.emit_expr(method);
-                self.output.push_str(", body: ");
-                self.emit_expr(body);
-                self.output.push_str(", headers: ");
-                if let Some(hexpr) = headers_dynamic {
-                    // Dynamically-built headers (variable / spread / call): emit
-                    // the expression verbatim so the JS engine enumerates it.
-                    self.emit_expr(hexpr);
-                } else {
-                    self.output.push('{');
-                    for (i, (key, val)) in headers.iter().enumerate() {
-                        if i > 0 {
-                            self.output.push_str(", ");
-                        }
-                        self.output.push_str(&self.quote_string(key));
-                        self.output.push_str(": ");
-                        self.emit_expr(val);
-                    }
-                    self.output.push('}');
-                }
-                if let Some(sig) = signal {
-                    self.output.push_str(", signal: ");
-                    self.emit_expr(sig);
-                }
-                if let Some(mode) = redirect {
-                    self.output.push_str(", redirect: ");
-                    self.emit_expr(mode);
-                }
-                self.output.push_str("})");
-            }
             Expr::FetchGetWithAuth { url, auth_header } => {
                 self.output.push_str("fetch(");
                 self.emit_expr(url);
@@ -701,7 +659,7 @@ impl JsEmitter {
             }
 
             // --- Error ---
-            Expr::ErrorNew(msg) => {
+            Expr::ErrorNew(msg, _) => {
                 if let Some(m) = msg {
                     self.output.push_str("new Error(");
                     self.emit_expr(m);
@@ -714,7 +672,7 @@ impl JsEmitter {
                 self.emit_expr(err);
                 self.output.push_str(".message");
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 self.output.push_str("new Error(");
                 self.emit_expr(message);
                 self.output.push_str(", { cause: ");
@@ -725,6 +683,7 @@ impl JsEmitter {
                 kind,
                 message,
                 options,
+                ..
             } => {
                 let ctor = match kind {
                     1 => "TypeError",
@@ -741,22 +700,22 @@ impl JsEmitter {
                 self.emit_expr(options);
                 self.output.push(')');
             }
-            Expr::TypeErrorNew(msg) => {
+            Expr::TypeErrorNew(msg, _) => {
                 self.output.push_str("new TypeError(");
                 self.emit_expr(msg);
                 self.output.push(')');
             }
-            Expr::RangeErrorNew(msg) => {
+            Expr::RangeErrorNew(msg, _) => {
                 self.output.push_str("new RangeError(");
                 self.emit_expr(msg);
                 self.output.push(')');
             }
-            Expr::ReferenceErrorNew(msg) => {
+            Expr::ReferenceErrorNew(msg, _) => {
                 self.output.push_str("new ReferenceError(");
                 self.emit_expr(msg);
                 self.output.push(')');
             }
-            Expr::SyntaxErrorNew(msg) => {
+            Expr::SyntaxErrorNew(msg, _) => {
                 self.output.push_str("new SyntaxError(");
                 self.emit_expr(msg);
                 self.output.push(')');
@@ -765,6 +724,7 @@ impl JsEmitter {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 self.output.push_str("new AggregateError(");
                 self.emit_expr(errors);
@@ -1022,35 +982,24 @@ impl JsEmitter {
                 exclude_keys,
                 computed_keys,
             } => {
-                self.output.push_str("(({");
-                for (i, key) in exclude_keys.iter().enumerate() {
-                    if i > 0 {
-                        self.output.push_str(", ");
-                    }
-                    self.output.push_str(key);
-                }
-                self.output.push_str("}, ..._rest) => _rest[0])("); // Actually use Object.keys approach
-                                                                    // Better approach: use destructuring
-                self.output.clear(); // Redo this
+                // Every excluded key gets its own quoted key and binding name: a
+                // repeated `const` binding and a non-identifier key are SyntaxErrors.
                 self.output.push_str("((() => { const {");
-                for (i, key) in exclude_keys.iter().enumerate() {
-                    if i > 0 {
-                        self.output.push_str(", ");
-                    }
-                    self.output.push_str(key);
-                    self.output.push_str(": _");
+                for key in exclude_keys {
+                    let quoted = self.quote_string(key);
+                    let binding = self.fresh_name("__excluded");
+                    let _ = write!(self.output, "{quoted}: {binding}, ");
                 }
-                for (i, key) in computed_keys.iter().enumerate() {
-                    if i > 0 || !exclude_keys.is_empty() {
-                        self.output.push_str(", ");
-                    }
+                for key in computed_keys {
                     self.output.push('[');
                     self.emit_expr(key);
-                    self.output.push_str(&format!("]: _computed{i}"));
+                    let binding = self.fresh_name("__computed");
+                    let _ = write!(self.output, "]: {binding}, ");
                 }
-                self.output.push_str(", ...__rest} = ");
+                let rest = self.fresh_name("__rest");
+                let _ = write!(self.output, "...{rest}}} = ");
                 self.emit_expr(object);
-                self.output.push_str("; return __rest; })())");
+                let _ = write!(self.output, "; return {rest}; }})())");
             }
 
             // --- Array static methods ---
@@ -1155,14 +1104,6 @@ impl JsEmitter {
                 self.output.push_str("isNaN(");
                 self.emit_expr(val);
                 self.output.push(')');
-            }
-            Expr::IsUndefinedOrBareNan(val) => {
-                // JS fallback: (v === undefined || Number.isNaN(v))
-                self.output.push_str("((");
-                self.emit_expr(val);
-                self.output.push_str(") === undefined || Number.isNaN(");
-                self.emit_expr(val);
-                self.output.push_str("))");
             }
             Expr::IsFinite(val) => {
                 self.output.push_str("isFinite(");

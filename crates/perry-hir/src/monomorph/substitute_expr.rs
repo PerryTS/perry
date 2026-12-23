@@ -405,8 +405,10 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
             method_name,
             args,
             byte_offset,
+            callee_text,
         } => Expr::StaticMethodCall {
             byte_offset: *byte_offset,
+            callee_text: callee_text.clone(),
             class_name: class_name.clone(),
             method_name: method_name.clone(),
             args: args
@@ -1092,9 +1094,6 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
             Expr::ObjectCoerce(Box::new(substitute_expr(value, substitutions)))
         }
         Expr::IsNaN(value) => Expr::IsNaN(Box::new(substitute_expr(value, substitutions))),
-        Expr::IsUndefinedOrBareNan(value) => {
-            Expr::IsUndefinedOrBareNan(Box::new(substitute_expr(value, substitutions)))
-        }
         Expr::IsFinite(value) => Expr::IsFinite(Box::new(substitute_expr(value, substitutions))),
         Expr::StaticPluginResolve(value) => {
             Expr::StaticPluginResolve(Box::new(substitute_expr(value, substitutions)))
@@ -1154,8 +1153,9 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
         Expr::OsLoadavg => Expr::OsLoadavg,
         Expr::OsMachine => Expr::OsMachine,
         Expr::OsVersion => Expr::OsVersion,
-        // Catch-all for any other expressions that don't need type substitution
-        _ => expr.clone(),
+        _ => crate::walker::map_expr_children(expr, &mut |child| {
+            substitute_expr(child, substitutions)
+        }),
     }
 }
 

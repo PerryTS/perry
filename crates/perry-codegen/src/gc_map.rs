@@ -128,7 +128,56 @@ const ELF_UNIQUE_BASE: u64 = 1 << 30;
 const LOCATION_DIRECT: u8 = 2;
 const LOCATION_INDIRECT: u8 = 3;
 
-pub(crate) const HOME_RANGE_ID: u64 = 0x5045_5252_0000_0000;
+/// Perry's statepoint ID, a client value LLVM copies into each stack-map
+/// record: bits 48-63 are the tag below, bit 47 says the record reports a
+/// native home range, bits 32-46 are the record's inline chain (an index into
+/// its function's chain table plus one; 0 = none) and bits 0-31 are the home
+/// range's length in GC words. An ID without the tag is LLVM's default and
+/// carries neither.
+pub(crate) const STATEPOINT_ID_TAG: u64 = 0x5045 << 48;
+const STATEPOINT_ID_TAG_MASK: u64 = 0xffff << 48;
+const STATEPOINT_ID_HOME_BIT: u64 = 1 << 47;
+const STATEPOINT_ID_CHAIN_SHIFT: u32 = 32;
+/// The largest inline-chain index the ID holds (15 bits). A function that
+/// would need more is refused the inlining, never wrapped.
+pub(crate) const MAX_INLINE_CHAINS: u32 = 0x7fff;
+/// Tag and home bit; OR in the words and keep the chain bits.
+pub(crate) const HOME_RANGE_ID: u64 = STATEPOINT_ID_TAG | STATEPOINT_ID_HOME_BIT;
+
+/// The chain bits of `id` (an ID without the tag has none).
+pub(crate) fn statepoint_id_chain_bits(id: u64) -> u64 {
+    if id & STATEPOINT_ID_TAG_MASK == STATEPOINT_ID_TAG {
+        id & (u64::from(MAX_INLINE_CHAINS) << STATEPOINT_ID_CHAIN_SHIFT)
+    } else {
+        0
+    }
+}
+
+/// The ID of a call whose record names inline chain `chain` (1-based).
+pub(crate) fn inline_chain_statepoint_id(chain: u32) -> u64 {
+    debug_assert!(chain != 0 && chain <= MAX_INLINE_CHAINS);
+    STATEPOINT_ID_TAG | (u64::from(chain) << STATEPOINT_ID_CHAIN_SHIFT)
+}
+
+/// Whether `id` reports a native home range.
+fn statepoint_id_has_home(id: u64) -> bool {
+    id & STATEPOINT_ID_TAG_MASK == STATEPOINT_ID_TAG && id & STATEPOINT_ID_HOME_BIT != 0
+}
+
+/// The 1-based inline chain of `id`, 0 when it has none.
+fn statepoint_id_chain(id: u64) -> u32 {
+    (statepoint_id_chain_bits(id) >> STATEPOINT_ID_CHAIN_SHIFT) as u32
+}
+
+// R-INLINE-FRAMES: the cold inline-chain table, its own file for the
+// 2000-line cap. A child module, so `use super::*` reaches this one.
+#[path = "gc_map_inline_chains.rs"]
+mod inline_chains;
+pub(crate) use inline_chains::INLINE_CHAIN_LINE;
+use inline_chains::{
+    cold_chains, cold_len, definitions, emit_cold_chains, external_spelling, llvm_name_of,
+    macho_function_end, take_inline_chains, ColdChains, InlineChains,
+};
 
 /// One safepoint: where it is in its function, and which frame slots are live.
 ///
@@ -156,6 +205,10 @@ struct Record {
     /// array moves, which dangles the cursor. Deduplicated and sorted by
     /// frame offset, like `roots`.
     derived: Vec<(u32, u16, i32)>,
+    /// The record's inline chain (1-based into its function's chains; 0 =
+    /// none). Not part of the record stream: it goes to the cold chain table
+    /// only, so `same_roots` and the encoding ignore it.
+    chain: u32,
 }
 
 /// One function's safepoints, keyed by the symbol the linker will relocate.
@@ -630,7 +683,8 @@ fn decode_v3(block: &RawBlock) -> Result<Vec<FunctionMap>, String> {
                 // LLVM emits explicitly supplied gc-live allocas AFTER
                 // base/derived pairs. Our client ID gives the range length;
                 // its Direct location supplies the actual native address.
-                let native_range = if point_id & 0xffff_ffff_0000_0000 == HOME_RANGE_ID {
+                let chain = statepoint_id_chain(point_id);
+                let native_range = if statepoint_id_has_home(point_id) {
                     let words = point_id as u32;
                     let (kind, size, reg, offset) = locations
                         .pop()
@@ -748,6 +802,7 @@ fn decode_v3(block: &RawBlock) -> Result<Vec<FunctionMap>, String> {
                     native_range,
                     roots,
                     derived,
+                    chain,
                 });
             }
             out.push(FunctionMap {
@@ -1267,6 +1322,20 @@ fn push_line(out: &mut String, index: usize, line: &str, labels: &HashMap<usize,
     }
 }
 
+/// [`push_line`], then the directives that go after that line, if any.
+fn push_line_with(
+    out: &mut String,
+    index: usize,
+    line: &str,
+    labels: &HashMap<usize, String>,
+    after: &HashMap<usize, String>,
+) {
+    push_line(out, index, line, labels);
+    if let Some(text) = after.get(&index) {
+        out.push_str(text);
+    }
+}
+
 /// `entry_labels` maps a function symbol to the local label the map names it
 /// by (ELF — see [`elf_entry_labels`]); a symbol not in it is named directly.
 fn emit_asm(
@@ -1274,6 +1343,7 @@ fn emit_asm(
     compact: &CompactStream,
     format: ObjectFormat,
     entry_labels: &HashMap<String, String>,
+    cold: &[Option<ColdChains>],
 ) -> String {
     let stream = &compact.bytes[..];
     let mut out = String::new();
@@ -1342,6 +1412,9 @@ fn emit_asm(
         ));
         out.push_str(&format!("\t.long\t{rec_label}-{map_label}\n"));
         out.push_str(&format!("\t.long\t{records_len}\n"));
+        if let Some(Some(cold)) = cold.get(index) {
+            emit_cold_chains(&mut out, function, index, format, entry, &rec_label, cold);
+        }
     }
     out
 }
@@ -1373,9 +1446,21 @@ struct GcMapStats {
 /// that fails to parse is a hard error in `compact_and_assemble`. Keeping
 /// LLVM's section in that case would look conservative and would in fact lose
 /// the module's roots, because the runtime reads only the compact section.
+#[cfg(test)]
 fn compact_stack_map_asm(asm: &str, target: &str) -> Result<Option<(String, GcMapStats)>, String> {
+    compact_stack_map_asm_with_chains(asm, target, &Vec::new())
+}
+
+fn compact_stack_map_asm_with_chains(
+    asm: &str,
+    target: &str,
+    chains: &InlineChains,
+) -> Result<Option<(String, GcMapStats)>, String> {
     let lines: Vec<&str> = asm.lines().collect();
     if find_block_start(&lines).is_none() {
+        if !chains.is_empty() {
+            return Err("inline chains were stamped but the module has no stack map".into());
+        }
         return Ok(None);
     }
     let block = parse_block(&lines, word_width_for(target))?;
@@ -1396,11 +1481,128 @@ fn compact_stack_map_asm(asm: &str, target: &str) -> Result<Option<(String, GcMa
     };
 
     let format = format_for(target);
-    let (entry_labels, label_lines) = match format {
+    let (mut entry_labels, mut label_lines) = match format {
         ObjectFormat::Elf => elf_entry_labels(&lines, &block, &functions)?,
         ObjectFormat::MachO | ObjectFormat::Coff => (HashMap::new(), HashMap::new()),
     };
-    let replacement = emit_asm(&functions, &stream, format, &entry_labels);
+    let mut after_lines: HashMap<usize, String> = HashMap::new();
+    let stamped = functions
+        .iter()
+        .any(|f| f.records.iter().any(|r| r.chain != 0));
+    let cold = if chains.is_empty() && !stamped {
+        Vec::new()
+    } else {
+        if matches!(format, ObjectFormat::Coff) {
+            return Err("inline chains are not supported for COFF targets".into());
+        }
+        let defined = definitions(&lines, &block, format);
+        // A chain names a function by its entry. On ELF a defined function
+        // is named through a local label at its entry, as the map names it
+        // (a PC-relative reference to a preemptible symbol does not link
+        // into a shared object); elsewhere by its symbol.
+        let label_of = std::cell::RefCell::new((&mut entry_labels, &mut label_lines));
+        let symbol_of = |name: &str| -> Option<String> {
+            match defined.get(name) {
+                Some((line, spelling)) => {
+                    if !matches!(format, ObjectFormat::Elf) {
+                        return Some(spelling.clone());
+                    }
+                    let mut guard = label_of.borrow_mut();
+                    let (labels, lines_map) = &mut *guard;
+                    if let Some(label) = labels.get(spelling) {
+                        return Some(label.clone());
+                    }
+                    if let Some(label) = lines_map.get(line) {
+                        return Some(label.clone());
+                    }
+                    let label = format!(".Lperry_gcinl_fn{}", lines_map.len());
+                    lines_map.insert(*line, label.clone());
+                    labels.insert(spelling.clone(), label.clone());
+                    Some(label)
+                }
+                // Defined in another codegen unit of the program.
+                None => Some(external_spelling(name, format)),
+            }
+        };
+        let cold = cold_chains(&functions, chains, format, &symbol_of)?;
+        // The chain functions are referenced from the caller's own text, so
+        // the link marks them exactly as it marks a called function. The
+        // cold section alone is not enough, on either format: it is tied to
+        // the caller (`SHF_LINK_ORDER`, `live_support`), and a function
+        // reached only from such a section is marked after the pass that
+        // keeps the tied sections, its own name record among them. The
+        // function stays and its frame loses its name.
+        //
+        // ELF: a no-op relocation at the caller's entry. Mach-O has no such
+        // relocation: a branch after the caller's last instruction, inside
+        // its atom and never reached (`macho_function_end`).
+        for (function, cold) in functions.iter().zip(&cold) {
+            let Some(cold) = cold else { continue };
+            let Some((line, _)) = defined.get(&llvm_name_of(&function.symbol, format)) else {
+                return Err(format!(
+                    "`{}` has inline chains but no definition here",
+                    function.symbol
+                ));
+            };
+            let (at, reference): (usize, Box<dyn Fn(&str) -> String>) = match format {
+                ObjectFormat::Elf => {
+                    let none = if target.starts_with("x86_64") {
+                        "R_X86_64_NONE"
+                    } else {
+                        "R_AARCH64_NONE"
+                    };
+                    (
+                        *line,
+                        Box::new(move |symbol| format!("\t.reloc\t., {none}, {symbol}\n")),
+                    )
+                }
+                ObjectFormat::MachO => {
+                    let Some(end) = macho_function_end(&lines, *line, block.start_line) else {
+                        return Err(format!(
+                            "`{}` has inline chains but no `.cfi_endproc` to end it",
+                            function.symbol
+                        ));
+                    };
+                    let branch = if target.starts_with("x86_64") {
+                        "jmp"
+                    } else {
+                        "b"
+                    };
+                    (
+                        end,
+                        Box::new(move |symbol| format!("\t{branch}\t{symbol}\n")),
+                    )
+                }
+                // Refused above.
+                ObjectFormat::Coff => continue,
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            let text = after_lines.entry(at).or_default();
+            for symbol in cold.chains.iter().flatten().flatten() {
+                if seen.insert(symbol.clone()) {
+                    text.push_str(&reference(symbol));
+                }
+            }
+        }
+        cold
+    };
+    let stats = GcMapStats {
+        compact_bytes: stats.compact_bytes + cold_len(&cold),
+        ..stats
+    };
+    if !cold.is_empty() && std::env::var_os("PERRY_INLINE_FRAMES_STATS").is_some() {
+        let pairs: usize = cold.iter().flatten().map(|c| c.pairs.len()).sum();
+        let records: usize = functions.iter().map(|f| f.records.len()).sum();
+        eprintln!(
+            "[perry] inline frames: {} functions with chains, {} chained records of {}, cold table {} bytes, gc map {} bytes",
+            cold.iter().flatten().count(),
+            pairs,
+            records,
+            cold_len(&cold),
+            compact_len(&functions, stream.bytes.len()),
+        );
+    }
+    let replacement = emit_asm(&functions, &stream, format, &entry_labels, &cold);
     let mut out = String::with_capacity(asm.len());
     for (index, line) in lines[..block.start_line].iter().enumerate() {
         // `.no_dead_strip` named LLVM's block from outside it. The compact
@@ -1409,7 +1611,7 @@ fn compact_stack_map_asm(asm: &str, target: &str) -> Result<Option<(String, GcMa
         if line.contains(".no_dead_strip") && line.contains("__LLVM_StackMaps") {
             continue;
         } else {
-            push_line(&mut out, index, line, &label_lines);
+            push_line_with(&mut out, index, line, &label_lines, &after_lines);
         }
     }
     out.push_str(&replacement);
@@ -1428,7 +1630,7 @@ fn compact_stack_map_asm(asm: &str, target: &str) -> Result<Option<(String, GcMa
         if line.contains("__LLVM_StackMaps") {
             continue;
         }
-        push_line(&mut out, index, line, &label_lines);
+        push_line_with(&mut out, index, line, &label_lines, &after_lines);
     }
     Ok(Some((out, stats)))
 }
@@ -1552,7 +1754,9 @@ pub fn compact_and_assemble(
         ));
     }
 
-    let compacted = compact_stack_map_asm(&asm, target).map_err(|reason| {
+    let (asm, chains) = take_inline_chains(&asm)
+        .map_err(|reason| anyhow!("perry: inline chain table: {reason}"))?;
+    let compacted = compact_stack_map_asm_with_chains(&asm, target, &chains).map_err(|reason| {
         anyhow!(
             "perry: this module emits an LLVM stack map that the compact-map \
              rewriter could not parse, so its GC roots would be invisible to \

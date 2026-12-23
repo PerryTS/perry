@@ -83,3 +83,38 @@ fn a_two_access_body_keeps_its_region() {
         "two bare accesses keep the region:\n{two}"
     );
 }
+
+/// The guard of `o.m?.()` tests the method read, as a method callee it is no
+/// own-slot read: the optional call versions no loop, like the plain one.
+#[test]
+fn an_optional_method_call_opens_no_region() {
+    let ir = ir(r#"
+function opt(s: any, n: number): number {
+  let r = 0;
+  for (let i = 0; i < n; i++) { r += s.toUpperCase?.().length; }
+  return r;
+}
+console.log(opt("ab", 3));
+"#);
+    let opt = function_body(&ir, "__opt");
+    assert!(!has_label(&opt, "rloop."), "{opt}");
+    assert!(has_label(&opt, "optcall.short"), "{opt}");
+}
+
+#[test]
+fn a_literal_method_that_captures_nothing_keeps_the_region() {
+    let looped = |method: &str| {
+        let src = format!(
+            "function f(o: any, k: number, r: any[]) {{ let s = 0; \
+             for (let i = 0; i < k; i++) {{ s += o.x + o.y; r[0] = {{ {method} }}; }} return s; }} \
+             console.log(f({{ x: 1, y: 2 }}, 9, []));"
+        );
+        has_label(&function_body(&ir(&src), "__f"), "rloop.")
+    };
+    assert!(looped("m: 1"), "the loop without a method has a region");
+    assert!(looped("m() { return 1; }"));
+    assert!(
+        !looped("m() { return k; }"),
+        "a captured binding refuses it"
+    );
+}

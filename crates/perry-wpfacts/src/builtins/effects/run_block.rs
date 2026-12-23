@@ -160,7 +160,7 @@ pub(super) fn run_block(
                         // The elements of a value read off a slot
                         // (`elems(field(arg(0), pathname))`): a load of any
                         // key on those values, which runs their getters.
-                        [_, .., RealmSlotStep::Elems] => {
+                        [_, .., RealmSlotStep::Elems | RealmSlotStep::Got] => {
                             let v = run.slot(m, s);
                             let ek = m.elem_key();
                             let dst = m.node_l("native-elems-read");
@@ -199,6 +199,47 @@ pub(super) fn run_block(
             // (`typed_array_elem_prim`, ECMA-262 10.4.5.15) and no [[Set]]
             // runs, so nothing flows; the slot's values are not kept.
             RealmEffect::StoresBytes(_) => {}
+            // A transfer of the buffer of each view in the slot (rule
+            // R-DETACH-VIEW): the view is exposed (B1: its length and
+            // elements are what the buffer holds, now nothing; rule TA-LEN no
+            // longer fixes its length) and the buffer it views is transferred
+            // (B3), which every other view of it sees.
+            RealmEffect::Detaches(s) => {
+                if let Some(n) = run.node(m, s) {
+                    let rv = m.reason(&format!("B1 {} detaches its {}", run.name, slot_text(s)));
+                    m.cons(
+                        n,
+                        Cons::Hard {
+                            kind: Hard::B1Exposed,
+                            reason: rv,
+                        },
+                    );
+                    let a = m.internal_atom(crate::model::VIEWED_BUFFER);
+                    let b = m.node_l("detached-buffer");
+                    m.cons(
+                        n,
+                        Cons::Load {
+                            key: Key::Named(a),
+                            dst: b,
+                            region: m.thrown,
+                        },
+                    );
+                    let rb = m.reason(&format!("B3 {} transfers a viewed buffer", run.name));
+                    m.cons(
+                        b,
+                        Cons::Hard {
+                            kind: Hard::B3Transfer,
+                            reason: rb,
+                        },
+                    );
+                }
+            }
+            // Indexed Array entries and non-Array yields, as for Worker.
+            RealmEffect::TransferList(s) => {
+                if let Some(n) = run.node(m, s) {
+                    super::collections::transfer_list(m, call, n);
+                }
+            }
             // The body compares the slot's values by identity:
             // recorded for the value-record derive only.
             RealmEffect::Identity(s) if m.value_records => {
@@ -404,6 +445,8 @@ pub(super) fn run_block(
                                 cb,
                                 this,
                                 args,
+                                // An effect can describe a prefix only.
+                                ArgList::Unstated,
                                 spread,
                                 thrown,
                                 first_literal,
@@ -471,7 +514,15 @@ pub(super) fn run_block(
                     Some(i) => crate::host::effects::is(m, value, i),
                     None => value,
                 };
-                held(m, run, dst, &Vals { nodes: vec![value], spread: Vec::new() });
+                held(
+                    m,
+                    run,
+                    dst,
+                    &Vals {
+                        nodes: vec![value],
+                        spread: Vec::new(),
+                    },
+                );
                 if let (RealmSlotRoot::Callee, [], RealmSlotStep::Internal(k)) =
                     (dst.root, inner, st)
                 {
@@ -581,7 +632,12 @@ pub(super) fn run_block(
                     (RealmSlotRoot::This, [RealmSlotStep::Elems], Some(t)) => {
                         Some(m.array_like_put(t))
                     }
-                    _ => run.node(m, dst),
+                    _ => {
+                        let writing = std::mem::replace(&mut run.writing, true);
+                        let d = run.node(m, dst);
+                        run.writing = writing;
+                        d
+                    }
                 };
                 held(m, run, dst, &v);
                 if let Some(d) = d {
@@ -603,12 +659,14 @@ pub(super) fn run_block(
 
 /// The one member of the declared result union `o` a call `c` of realm
 /// function `name` returns, when its arguments fix it: node's fs
-/// readFileSync, readlinkSync and mkdtempSync return a string for an
-/// encoding and a Buffer for none or `"buffer"` (getOptions; `buffer` is
-/// the Buffer encoding). A string literal second argument (a `STRLIT`
-/// source, which never holds another value) other than `"buffer"` picks
-/// the string; no second argument, or `"buffer"`, picks the Buffer. Any
-/// other argument keeps the whole union. node's crypto.randomBytes returns
+/// readFileSync, readlinkSync, realpathSync and mkdtempSync return a string
+/// for an encoding and a Buffer for `"buffer"` (getOptions; `buffer` is the
+/// Buffer encoding). A string literal second argument (a `STRLIT` source,
+/// which never holds another value) other than `"buffer"` picks the string,
+/// `"buffer"` the Buffer. No second argument leaves the default encoding:
+/// readFileSync's is `null`, a Buffer; a path's is `utf8`, a string (node
+/// lib/fs.js; src/node_file.cc ParseEncoding with default UTF8). Any other
+/// argument keeps the whole union. node's crypto.randomBytes returns
 /// its Buffer for one argument and `undefined` for two or more (the callback
 /// form, perry-stdlib random.rs: the dispatcher picks the form by the
 /// argument count), so a call without a spread argument picks by its count.
@@ -618,11 +676,6 @@ pub(super) fn native_exact_result<'o>(
     c: &CallSite,
     o: &'o RealmOperand,
 ) -> &'o RealmOperand {
-    const ENCODED: [&str; 3] = [
-        "node:fs.readFileSync",
-        "node:fs.readlinkSync",
-        "node:fs.mkdtempSync",
-    ];
     let RealmOperand::Union(us) = o else {
         return o;
     };
@@ -636,11 +689,13 @@ pub(super) fn native_exact_result<'o>(
             .find(|u| matches!(u, RealmOperand::Prim(_)) == undefined)
             .unwrap_or(o);
     }
-    if !ENCODED.contains(&name) {
-        return o;
-    }
+    let default_is_string = match name {
+        "node:fs.readFileSync" => false,
+        "node:fs.readlinkSync" | "node:fs.realpathSync" | "node:fs.mkdtempSync" => true,
+        _ => return o,
+    };
     let string = match c.args.get(1) {
-        None => false,
+        None => default_is_string,
         Some(&n) if m.labels[n as usize] == "STRLIT" => {
             let Some(a) = m
                 .str_literals
@@ -826,6 +881,7 @@ pub(super) fn slot_text(s: &RealmSlot) -> String {
     for st in s.steps.iter() {
         out = match st {
             RealmSlotStep::Elems => format!("elems({out})"),
+            RealmSlotStep::Got => format!("got({out})"),
             RealmSlotStep::Iterated => format!("iterated({out})"),
             RealmSlotStep::OwnValues => format!("values({out})"),
             RealmSlotStep::StrKey => format!("strkey({out})"),

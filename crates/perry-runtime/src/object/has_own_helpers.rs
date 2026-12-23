@@ -97,6 +97,68 @@ pub extern "C" fn js_require_object_coercible(value: f64) -> f64 {
     value
 }
 
+/// [`js_require_object_coercible`] for a destructuring pattern. `text` is a
+/// static NUL-terminated string that words the TypeError
+/// (`perry_hir::destructuring::source_text`); a source that is not nullish
+/// never reads it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_require_object_coercible_at(value: f64, text: *const std::ffi::c_char) -> f64 {
+    let bits = value.to_bits();
+    if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {
+        // SAFETY: the compiler passes the address of a string constant.
+        let text = unsafe { std::ffi::CStr::from_ptr(text) };
+        throw_nullish_pattern_source(bits == crate::value::TAG_NULL, text);
+    }
+    value
+}
+
+#[cold]
+#[optimize(size)]
+#[inline(never)]
+fn throw_nullish_pattern_source(null: bool, text: &std::ffi::CStr) -> ! {
+    let message = nullish_pattern_source_message(null, &text.to_string_lossy());
+    let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    drop(message); // the throw skips it
+    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
+}
+
+/// Undoes `escape` of `perry_hir::destructuring::source_text`.
+fn unescape(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\x02' {
+            out.push(c);
+        } else if let Some(code) = chars.next() {
+            out.push(char::from(code as u8 - b'0'));
+        }
+    }
+    out
+}
+
+fn nullish_pattern_source_message(null: bool, text: &str) -> String {
+    let value = if null { "null" } else { "undefined" };
+    let Some((property, source)) = text.split_once('\x01') else {
+        let read = format!("Cannot read properties of {value}");
+        return if text.is_empty() {
+            read
+        } else {
+            format!("{read} (reading '{}')", unescape(text))
+        };
+    };
+    let source = match (source, null) {
+        ("", true) => "object null",
+        ("", false) => "undefined",
+        _ => &unescape(source),
+    };
+    if property.is_empty() {
+        format!("Cannot destructure '{source}' as it is {value}.")
+    } else {
+        let property = unescape(property);
+        format!("Cannot destructure property '{property}' of '{source}' as it is {value}.")
+    }
+}
+
 pub(crate) fn throw_to_object_nullish_type_error() -> ! {
     let message = "Cannot convert undefined or null to object";
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -201,4 +263,46 @@ pub(super) unsafe fn buffer_own_key_present(
         return false;
     };
     index < crate::buffer::store::raw_length(buf as usize)
+}
+
+#[cfg(test)]
+mod nullish_pattern_source_tests {
+    use super::nullish_pattern_source_message as message;
+
+    #[test]
+    fn words_the_type_error_as_v8() {
+        assert_eq!(
+            message(true, "n\x01obj.x"),
+            "Cannot destructure property 'n' of 'obj.x' as it is null."
+        );
+        assert_eq!(
+            message(false, "\x01obj"),
+            "Cannot destructure 'obj' as it is undefined."
+        );
+        assert_eq!(
+            message(true, "n\x01"),
+            "Cannot destructure property 'n' of 'object null' as it is null."
+        );
+        assert_eq!(
+            message(false, "\x01"),
+            "Cannot destructure 'undefined' as it is undefined."
+        );
+        assert_eq!(
+            message(true, "n"),
+            "Cannot read properties of null (reading 'n')"
+        );
+        assert_eq!(message(false, ""), "Cannot read properties of undefined");
+        assert_eq!(
+            message(true, "\x02\x01null"),
+            "Cannot destructure property '' of 'null' as it is null."
+        );
+        assert_eq!(
+            message(true, "\x02"),
+            "Cannot read properties of null (reading '')"
+        );
+        assert_eq!(
+            message(true, "a\x020\x021\x022b\x01o"),
+            "Cannot destructure property 'a\0\x01\x02b' of 'o' as it is null."
+        );
+    }
 }

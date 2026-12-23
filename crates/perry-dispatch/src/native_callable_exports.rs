@@ -1,7 +1,7 @@
 /// Sorted (module → sorted props) table of every static callable export.
 /// Replaces a ~42 KB compiled match ladder with ~20 KB of data + two binary
-/// searches (also faster than the ladder). The dynamic cases (`vm` module
-/// flags, platform `lchmod`) stay as code in the lookup below. Generated
+/// searches (also faster than the ladder). The dynamic case (`vm` module
+/// flags) stays as code in the lookup below. Generated
 /// mechanically from the reference ladder; the `callable_export_table_*`
 /// tests prove exact equivalence over the full literal universe.
 pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
@@ -68,7 +68,14 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ),
     (
         "buffer",
-        &["atob", "btoa", "isAscii", "isUtf8", "resolveObjectURL"],
+        &[
+            "atob",
+            "btoa",
+            "isAscii",
+            "isUtf8",
+            "resolveObjectURL",
+            "transcode",
+        ],
     ),
     (
         "buffer.Buffer",
@@ -116,6 +123,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "zstdDecompressSync",
         ],
     ),
+    ("bun-pty", &["spawn"]),
     (
         "bun.ant",
         &["getPeerPid", "getPeerUid", "memoryPressureLevel"],
@@ -495,7 +503,6 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     (
         "http2",
         &[
-            "Server",
             "connect",
             "createSecureServer",
             "createServer",
@@ -549,7 +556,10 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "post",
         ],
     ),
-    ("inspector/promises", &["Session"]),
+    (
+        "inspector/promises",
+        &["Session", "close", "open", "url", "waitForDebugger"],
+    ),
     (
         "inspector/promises.Session",
         &[
@@ -773,6 +783,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "getuid",
             "hasUncaughtExceptionCaptureCallback",
             "hrtime",
+            "hrtime.bigint",
             "initgroups",
             "kill",
             "listenerCount",
@@ -809,7 +820,15 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ("punycode.ucs2", &["decode", "encode"]),
     (
         "querystring",
-        &["escape", "parse", "stringify", "unescape", "unescapeBuffer"],
+        &[
+            "decode",
+            "encode",
+            "escape",
+            "parse",
+            "stringify",
+            "unescape",
+            "unescapeBuffer",
+        ],
     ),
     (
         "readline",
@@ -1184,6 +1203,21 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The `node:crypto` constructors whose instances are native handles: the
+/// compiler types them as such and the runtime constructs them.
+pub const CRYPTO_HANDLE_CONSTRUCTORS: [&str; 10] = [
+    "Cipheriv",
+    "Decipheriv",
+    "DiffieHellman",
+    "DiffieHellmanGroup",
+    "ECDH",
+    "Hash",
+    "Hmac",
+    "KeyObject",
+    "Sign",
+    "Verify",
+];
+
 /// Export bodies use the same module dispatch implementation with constant
 /// module/member operands. The runtime specializes away the other arms.
 pub fn export_bucket(module: &str) -> Option<&'static str> {
@@ -1237,6 +1271,7 @@ pub fn canonical_native_callable_property<'a>(
         ("querystring", "decode") => "parse",
         ("querystring", "encode") => "stringify",
         ("cluster", "setupMaster") => "setupPrimary",
+        ("util", "debug") => "debuglog",
         _ => property_name,
     }
 }

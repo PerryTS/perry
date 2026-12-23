@@ -35,6 +35,7 @@ const bundle = compile(root, program("ffi.ts"));
 const calls = compile(root, program("ffi-calls.ts"));
 const pageObjects = compile(root, program("ffi-page-objects.ts"));
 const pageRelease = compile(root, program("ffi-page-release.ts"));
+const pageMembers = compile(root, program("ffi-page-members.ts"));
 const builtins = compile(root, program("ffi-builtins.ts"));
 copyFileSync(program("ffi-metadata-lib.ts"), join(root, "ffi-metadata-lib.ts"));
 const metadata = compile(root, program("ffi-metadata.ts"));
@@ -124,6 +125,43 @@ function releaseStubs() {
     };
 }
 
+// Node's output for the same program with these functions as globals.
+const PAGE_MEMBERS = `page page 3 20 3 undefined
+true false object function object
+page greets x page greets y page greets z
+page greets w
+20,40,60 hi!!
+7 true true [object Object] {"depth":3}
+true broken
+true
+2 3 5
+60 10 2 10+20+30
+a 1
+b 2
+true page
+`;
+
+function pageMemberStubs() {
+    globalThis.__ffiImports = {
+        host_object: () => {
+            const o = {
+                name: "page", inner: { depth: 3 }, items: [10, 20, 30],
+                greet(who) { return this.name + " greets " + who; },
+                each(fn) { return this.items.map(fn); },
+                twice(fn, s) { return fn(fn(s)); },
+                fail(message) { throw new RangeError(message); },
+            };
+            o.self = o;
+            return o;
+        },
+        host_class: () => class Point {
+            constructor(x, y) { this.x = x; this.y = y; }
+            sum() { return this.x + this.y; }
+        },
+        host_map: () => new Map([["a", 1], ["b", 2]]),
+    };
+}
+
 eachEngine(({ open }) => {
     test("a page object the program dropped is released, one it kept stays the same", async t => {
         const { page } = await open(t, pageRelease, { init: releaseStubs });
@@ -137,6 +175,12 @@ eachEngine(({ open }) => {
         await session.send("HeapProfiler.collectGarbage");
         const alive = await page.evaluate(() => window.alive());
         assert.ok(alive >= 1 && alive < 100000, `${alive} of 200000 alive`);
+    });
+
+    test("a page object is read, called, constructed and iterated on the page", async t => {
+        const { page } = await open(t, pageMembers, { init: pageMemberStubs });
+        await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+        assert.equal(page.printed(), PAGE_MEMBERS);
     });
 
     test("a page object converts to text and JSON, and a page promise is awaited", async t => {

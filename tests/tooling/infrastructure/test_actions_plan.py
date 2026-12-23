@@ -41,13 +41,25 @@ class PathPatternTests(unittest.TestCase):
 
 
 class CategoryRoutingTests(unittest.TestCase):
-    def test_workflow_contract_has_39_owned_modules_and_six_parents(self):
+    def test_workflow_contract_has_40_owned_modules_and_six_parents(self):
         categories = CATALOG["categories"]
         self.assertEqual(len(categories), 10)
         self.assertEqual(len({category['entrypoint'] for category in categories.values()}), 6)
         files = [module["file"] for c in categories.values() for module in c["modules"]]
-        self.assertEqual(len(files), 39)
-        self.assertEqual(len(set(files)), 39)
+        self.assertEqual(len(files), 40)
+        self.assertEqual(len(set(files)), 40)
+
+    def test_windows_parity_snapshots_is_an_isolated_manual_suite(self):
+        result = select("ci", "workflow_dispatch", {}, suite="windows-parity-snapshots", catalog=CATALOG)
+        self.assertEqual(result["run_core"], "false")
+        self.assertEqual(selected("ci", "workflow_dispatch", {}, suite="windows-parity-snapshots"),
+                         ["windows-parity-snapshots"])
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "workflow_dispatch", {}, suite="core"))
+        event = {"action": "synchronize", "pull_request": {"base": {"ref": "main"}}}
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "pull_request", event,
+                         paths=["scripts/parity.py"]))
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "push", {"ref": "refs/heads/main"}))
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "schedule", {"schedule": "0 4 * * *"}))
 
     def test_native_host_qualification_is_an_isolated_manual_suite(self):
         result = select("ci", "workflow_dispatch", {}, suite="wasi-hosts", catalog=CATALOG)
@@ -180,6 +192,7 @@ class CategoryRoutingTests(unittest.TestCase):
             "native-result-ledger": "native-result-ledger / suite result",
             "npm-launcher": "npm-launcher / suite result",
             "wasi-hosts": "wasi-hosts / suite result",
+            "windows-parity-snapshots": "windows-parity-snapshots / suite result",
         }.items():
             self.assertEqual(jobs[module]["name"], display_name)
 
@@ -190,6 +203,21 @@ class CategoryRoutingTests(unittest.TestCase):
         self.assertEqual(workflow["jobs"]["test262"]["if"],
                          "${{ !cancelled() && needs.plan.result == 'success' && needs.gap-suite-build.result == 'success'"
                          " && fromJSON(needs.plan.outputs.plan).jobs.test262 }}")
+
+    def test_lint_gates_run_after_a_sibling_lint_step_fails(self):
+        # #15737: a step without a status check inherits `success()`, so an
+        # earlier failing lint audit skips it and hides what it would report.
+        from pathlib import Path
+        import yaml
+        workflow = yaml.load(Path(".github/workflows/test.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["lint"]["steps"]
+        first = next(i for i, step in enumerate(steps) if step.get("name") == "Check formatting")
+        gates = [step for step in steps[first + 1:] if "run" in step]
+        self.assertTrue(any("runtime_abi_check.py --check-wasm-abi" in step["run"] for step in gates))
+        for step in gates:
+            with self.subTest(step=step.get("name")):
+                self.assertRegex(step.get("if", ""), r"!cancelled\(\)|always\(\)")
+                self.assertNotIn("continue-on-error", step)
 
     def test_required_wasi_job_executes_all_command_suites(self):
         from pathlib import Path

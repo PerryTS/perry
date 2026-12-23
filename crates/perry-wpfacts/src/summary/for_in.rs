@@ -295,7 +295,12 @@ impl Model {
             KeyList::OwnNames if t != TOP => self.proto_names(t)?,
             KeyList::OwnNames => return None,
         };
+        // A map of rule R-DESCS-KEYED defines the accessors of an object it
+        // describes: a definition under a key not named before installs them
+        // for the lookups made before it too (`accessor_installed`), as for
+        // a key a descriptor map gained (rule R-MAP-KEYS).
         if self.for_in_defines.contains(&f)
+            && !self.descs_maps.contains_key(&t)
             && keys.iter().any(|a| !self.for_in_define_keys.contains(a))
         {
             return None;
@@ -326,6 +331,9 @@ impl Model {
     /// (`unknown_key_written`), the entries of its shaped and numeric
     /// stores then being listed by `own_keys_of` (rule EK-ENTRY).
     fn literal_enum_keys(&self, t: Tok, own_only: bool, strict: bool) -> Option<Vec<Atom>> {
+        if self.descs_maps.contains_key(&t) {
+            return self.descs_enum_keys(t, own_only, self.written_unlisted(t, strict));
+        }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -655,6 +663,20 @@ impl Model {
     /// `__proto__`, or is another unit's class (its prototype lists only
     /// its contract's methods).
     pub(crate) fn proto_names(&self, t: Tok) -> Option<Vec<Atom>> {
+        self.proto_keys(t, false)
+    }
+
+    /// The own keys of `t` as `proto_names` lists them, and the symbols
+    /// among them (10.1.11.1 OrdinaryOwnPropertyKeys): never a private name
+    /// nor an internal slot, which are no property keys.
+    pub(crate) fn proto_own_keys(&self, t: Tok) -> Option<Vec<Atom>> {
+        if t == TOP {
+            return None;
+        }
+        self.proto_keys(t, true)
+    }
+
+    fn proto_keys(&self, t: Tok, symbols: bool) -> Option<Vec<Atom>> {
         let TokKind::Proto(tm) = self.toks[t as usize] else {
             return None;
         };
@@ -702,10 +724,11 @@ impl Model {
                 return None;
             }
             // A symbol is no String key.
-            if !name.starts_with(crate::builtins::WK_PREFIX)
-                && self.enum_string_key(a)
-                && !keys.contains(&a)
-            {
+            let listed = match symbols {
+                true => !self.is_private_atom(a) && !self.is_internal_atom(a),
+                false => !name.starts_with(crate::builtins::WK_PREFIX) && self.enum_string_key(a),
+            };
+            if listed && !keys.contains(&a) {
                 keys.push(a);
             }
         }
@@ -750,7 +773,7 @@ impl Model {
     /// noted on it), and a literal whose keys are exactly its own is not
     /// escaped, so not in ⊤ either. The write into ⊤ stays a fact about
     /// ⊤'s members, which lookups through ⊤ already read as anything.
-    fn object_proto_written(&self) -> bool {
+    pub(crate) fn object_proto_written(&self) -> bool {
         self.native_writes
             .keys()
             .any(|&(w, _)| matches!(self.toks[w as usize], TokKind::ObjectProto))

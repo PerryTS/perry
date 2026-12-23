@@ -1,10 +1,12 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
+use crate::widgets::graphics;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIButton, UIView};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 /// UIButtonTypeSystem on tvOS, where only a system button shows that it has the
@@ -65,9 +67,9 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
         let _: () = msg_send![&*button, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let on_press_held = HeldCallback::new(on_press);
+        let on_press_held = Callback::new(on_press);
         on_event(&button, event::TOUCH_UP_INSIDE, move |_| {
-            call_later("button onPress", on_press_held.clone(), None);
+            call_later(on_press_held.clone(), None);
         });
 
         let view: Retained<UIView> = Retained::cast_unchecked(button);
@@ -124,13 +126,7 @@ pub fn set_bordered(handle: i64, bordered: bool) {
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            let color: Retained<AnyObject> = msg_send![
-                objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
-                colorWithRed: r,
-                green: g,
-                blue: b,
-                alpha: a
-            ];
+            let color = graphics::color([r, g, b, a]);
             // setTitleColor:forState: UIControlStateNormal = 0
             let _: () = msg_send![&*view, setTitleColor: &*color, forState: 0u64];
             // Mirror onto tintColor so any SF Symbol image attached via
@@ -276,13 +272,7 @@ pub fn set_image_position(_handle: i64, _position: i64) {
 pub fn set_content_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            let color: objc2::rc::Retained<AnyObject> = msg_send![
-                objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
-                colorWithRed: r,
-                green: g,
-                blue: b,
-                alpha: a
-            ];
+            let color = graphics::color([r, g, b, a]);
             let _: () = msg_send![&*view, setTintColor: &*color];
         }
     }

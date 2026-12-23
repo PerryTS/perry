@@ -245,7 +245,6 @@ const SYNC_NAMES: &[&str] = &[
     "ParseFloat",
     "IsNaN",
     "IsFinite",
-    "IsUndefinedOrBareNan",
     "EncodeURI",
     "DecodeURI",
     "EncodeURIComponent",

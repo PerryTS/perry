@@ -7,11 +7,14 @@
 
 mod all_pointer_arrays;
 pub(crate) mod anon_key_adds;
+pub(crate) mod bigint64_locals;
 mod byte_read_key;
 #[cfg(test)]
 mod byte_read_key_tests;
 mod cjs_scaffolding;
 mod clamp_detect;
+#[cfg(test)]
+mod clamp_detect_tests;
 mod class_accessors;
 mod closures;
 pub(crate) mod contents_stable;
@@ -25,6 +28,7 @@ mod escape_objects;
 pub(crate) mod exact_i32_range;
 #[cfg(test)]
 mod exact_i32_range_source_tests;
+mod flat_const_tables;
 mod hir_facts;
 mod hoisted_callback_calls;
 mod hot_callees;
@@ -38,7 +42,7 @@ pub(crate) mod life_claims;
 mod literal_method_home;
 mod local_refs;
 mod loop_bounded_i32;
-pub(crate) use loop_bounded_i32::collect_written_locals;
+pub(crate) use loop_bounded_i32::{collect_written_locals, with_set_fallback_local};
 mod loop_pushed_arrays;
 #[cfg(test)]
 mod loop_pushed_arrays_tests;
@@ -80,6 +84,9 @@ pub(crate) mod suffix_strings;
 mod this_as_value;
 pub(crate) mod typed_locals;
 mod uppercase_strings;
+pub(crate) mod var_proof_scope;
+#[cfg(test)]
+mod walker_coverage_tests;
 
 use perry_hir::Stmt;
 
@@ -95,11 +102,12 @@ pub use clamp_detect::{detect_clamp3, detect_clamp_u8, returns_i32_identity_arg,
 pub(crate) use byte_read_key::{collect_numeric_typed_locals, uint8array_get_reads_a_byte};
 pub(crate) use class_accessors::{is_class_getter, is_class_setter};
 pub(crate) use closures::{collect_closures_in_expr, collect_closures_in_stmts};
-pub(crate) use contents_stable::contents_stable_bindings;
+pub(crate) use contents_stable::{contents_stable_bindings, option_stable_bindings};
 pub(crate) use definite_init::DefiniteInit;
 pub(crate) use escape_arrays::{const_index, MAX_SCALAR_OBJECT_FIELDS};
 pub(crate) use escape_check::{check_escapes_in_stmts, find_new_candidates};
 pub(crate) use escape_news::MAX_SCALAR_ARRAY_LEN;
+pub(crate) use flat_const_tables::flat_const_tables;
 pub(crate) use hir_facts::{
     collect_native_region_fact_graph, collect_native_region_fact_graph_with_spec_params,
     NativeRegionFactGraph,
@@ -123,9 +131,7 @@ pub(crate) use integer_locals::{
 pub(crate) use literal_method_home::literal_method_home_classes;
 pub(crate) use local_refs::{expr_contains_local_get, mark_all_candidate_refs_in_expr};
 pub(crate) use loop_pushed_arrays::{loop_pushed_arrays, PushedArrays};
-pub(crate) use mutation::{
-    body_contains_closure, flat_const_array_uses_are_read_only, has_any_mutation,
-};
+pub(crate) use mutation::{body_contains_closure, declares_local, has_any_mutation};
 pub(crate) use number_by_construction::collect_number_by_construction_locals;
 pub(crate) use object_create_proto::{object_create_protos, ObjectCreateProtos};
 pub(crate) use object_literal_exports::{
@@ -171,8 +177,9 @@ pub(crate) use shadow_slots::{
 };
 pub(crate) use spec_abi_sites::{
     callee_demoted_params, collect_spec_abi_facts_with, guarded_number_array_param_eligible,
-    reassigned_locals, reassigned_locals_in_module, rebound_locals, string_accumulator_locals,
-    utf16_cursor_bindings, SpecParamRep, SpecTaBinding, StringAppendLocals,
+    reassigned_locals, reassigned_locals_and_globals, reassigned_locals_in_module, rebound_locals,
+    string_accumulator_locals, utf16_cursor_bindings, SpecParamRep, SpecTaBinding,
+    StringAppendLocals,
 };
 pub(crate) use straight_line_stores::count_straight_line_store_sites;
 pub(crate) use this_as_value::{

@@ -9,6 +9,8 @@ accessor	%Global%	navigator	navigator.<get>
 accessor	%Global%	performance	performance.<get>	performance.<set>
 accessor	%Global%	sessionStorage	sessionStorage.<get>	sessionStorage.<set>
 accessor	%IteratorPrototype%	constructor	%IteratorPrototype%.constructor.<get>	%IteratorPrototype%.constructor.<set>
+accessor	%NodeEnvironmentFlagEntries%	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	%NodeEnvironmentFlagEntries%	size	Set.prototype.size.<get>
 accessor	%ReadableStatePrototype%	autoDestroy	%ReadableStatePrototype%.autoDestroy.<get>	%ReadableStatePrototype%.autoDestroy.<set>
 accessor	%ReadableStatePrototype%	closeEmitted	%ReadableStatePrototype%.closeEmitted.<get>	%ReadableStatePrototype%.closeEmitted.<set>
 accessor	%ReadableStatePrototype%	closed	%ReadableStatePrototype%.closed.<get>	%ReadableStatePrototype%.closed.<set>
@@ -97,6 +99,7 @@ accessor	Boolean	caller	Function.prototype.caller.<get>	Function.prototype.calle
 accessor	BroadcastChannel	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	BroadcastChannel	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	BroadcastChannel	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	BroadcastChannel.prototype	name	BroadcastChannel.prototype.name.<get>
 accessor	BroadcastChannel.prototype	onmessage	BroadcastChannel.prototype.onmessage.<get>	BroadcastChannel.prototype.onmessage.<set>
 accessor	BroadcastChannel.prototype	onmessageerror	BroadcastChannel.prototype.onmessageerror.<get>	BroadcastChannel.prototype.onmessageerror.<set>
 accessor	Buffer	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -235,6 +238,9 @@ accessor	Intl.Locale.prototype	numeric	Intl.Locale.prototype.numeric.<get>
 accessor	Intl.Locale.prototype	region	Intl.Locale.prototype.region.<get>
 accessor	Intl.Locale.prototype	script	Intl.Locale.prototype.script.<get>
 accessor	Intl.NumberFormat.prototype	format	Intl.NumberFormat.prototype.format.<get>
+accessor	Iterator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	Iterator	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	Iterator	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
 accessor	JSON	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Map	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Map	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
@@ -660,11 +666,9 @@ accessor	node:cluster.settings	__proto__	Object.prototype.__proto__.<get>	Object
 accessor	node:cluster.workers	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:console.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:constants.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:crypto.Certificate	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.X509Certificate.prototype	issuerCertificate	node:crypto.X509Certificate.prototype.issuerCertificate.<get>
 accessor	node:crypto.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:crypto.default.Certificate	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.subtle	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.webcrypto	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -679,6 +683,8 @@ accessor	node:domain.default._stack	__proto__	Object.prototype.__proto__.<get>	O
 accessor	node:events.EventEmitterAsyncResource.prototype	asyncId	node:events.EventEmitterAsyncResource.prototype.asyncId.<get>
 accessor	node:events.EventEmitterAsyncResource.prototype	asyncResource	node:events.EventEmitterAsyncResource.prototype.asyncResource.<get>
 accessor	node:events.EventEmitterAsyncResource.prototype	triggerAsyncId	node:events.EventEmitterAsyncResource.prototype.triggerAsyncId.<get>
+accessor	node:ffi	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:ffi.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:fs.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:fs.default	FileReadStream	node:fs.default.FileReadStream.<get>	node:fs.default.FileReadStream.<set>
 accessor	node:fs.default	FileWriteStream	node:fs.default.FileWriteStream.<get>	node:fs.default.FileWriteStream.<set>
@@ -710,17 +716,13 @@ accessor	node:http.OutgoingMessage.prototype	writableObjectMode	node:http.Outgoi
 accessor	node:http.STATUS_CODES	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http.globalAgent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:http.globalAgent.freeSockets	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:http.globalAgent.requests	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:http.globalAgent.sockets	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http2.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http2.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http2.default.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:https.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:https.globalAgent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:https.globalAgent.freeSockets	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:https.globalAgent.requests	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:https.globalAgent.sockets	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:https.globalAgent._sessionCache	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:https.globalAgent._sessionCache.map	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:inspector.Network	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:inspector.console	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:inspector.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -744,10 +746,11 @@ accessor	node:path.default	__proto__	Object.prototype.__proto__.<get>	Object.pro
 accessor	node:path.posix	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:path.win32	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:perf_hooks.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:process.NodeEnvironmentFlagsSet.prototype	size	node:process.NodeEnvironmentFlagsSet.prototype.size.<get>
 accessor	node:process._events	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process._preload_modules	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.allowedNodeEnvironmentFlags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:process.allowedNodeEnvironmentFlags	size	Set.prototype.size.<get>
+accessor	node:process.allowedNodeEnvironmentFlags	size	node:process.NodeEnvironmentFlagsSet.prototype.size.<get>
 accessor	node:process.config	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.config.target_defaults	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.config.target_defaults.cflags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -762,11 +765,13 @@ accessor	node:process.features	__proto__	Object.prototype.__proto__.<get>	Object
 accessor	node:process.moduleLoadList	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.release	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.versions	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:punycode.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:querystring.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:readline.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:readline.promises	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:repl.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:sea.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:sqlite.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:stream.Duplex.prototype	destroyed	node:stream.Duplex.prototype.destroyed.<get>	node:stream.Duplex.prototype.destroyed.<set>
 accessor	node:stream.Duplex.prototype	writable	node:stream.Duplex.prototype.writable.<get>	node:stream.Duplex.prototype.writable.<set>
 accessor	node:stream.Duplex.prototype	writableBuffer	node:stream.Duplex.prototype.writableBuffer.<get>
@@ -790,7 +795,6 @@ accessor	node:stream.Readable.prototype	readableFlowing	node:stream.Readable.pro
 accessor	node:stream.Readable.prototype	readableHighWaterMark	node:stream.Readable.prototype.readableHighWaterMark.<get>
 accessor	node:stream.Readable.prototype	readableLength	node:stream.Readable.prototype.readableLength.<get>
 accessor	node:stream.Readable.prototype	readableObjectMode	node:stream.Readable.prototype.readableObjectMode.<get>
-accessor	node:stream.Stream.promises	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:stream.Writable.prototype	closed	node:stream.Writable.prototype.closed.<get>
 accessor	node:stream.Writable.prototype	destroyed	node:stream.Writable.prototype.destroyed.<get>	node:stream.Writable.prototype.destroyed.<set>
 accessor	node:stream.Writable.prototype	errored	node:stream.Writable.prototype.errored.<get>
@@ -880,6 +884,9 @@ accessor	node:v8.promiseHooks	__proto__	Object.prototype.__proto__.<get>	Object.
 accessor	node:v8.startupSnapshot	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:vm.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:wasi.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:worker_threads.Worker.prototype	resourceLimits	node:worker_threads.Worker.prototype.resourceLimits.<get>
+accessor	node:worker_threads.Worker.prototype	threadId	node:worker_threads.Worker.prototype.threadId.<get>
+accessor	node:worker_threads.Worker.prototype	threadName	node:worker_threads.Worker.prototype.threadName.<get>
 accessor	node:worker_threads.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:worker_threads.default.resourceLimits	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:worker_threads.locks	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -897,7 +904,7 @@ accessor	process	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__p
 accessor	process._events	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process._preload_modules	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.allowedNodeEnvironmentFlags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	process.allowedNodeEnvironmentFlags	size	Set.prototype.size.<get>
+accessor	process.allowedNodeEnvironmentFlags	size	node:process.NodeEnvironmentFlagsSet.prototype.size.<get>
 accessor	process.config	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.config.target_defaults	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.config.target_defaults.cflags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -950,7 +957,6 @@ enum	%Global%	clearTimeout
 enum	%Global%	crypto
 enum	%Global%	fetch
 enum	%Global%	global
-enum	%Global%	localStorage
 enum	%Global%	navigator
 enum	%Global%	performance
 enum	%Global%	queueMicrotask
@@ -1021,6 +1027,7 @@ global	%Global%	Int16Array
 global	%Global%	Int32Array
 global	%Global%	Int8Array
 global	%Global%	Intl
+global	%Global%	Iterator
 global	%Global%	JSON
 global	%Global%	Map
 global	%Global%	Math
@@ -1180,6 +1187,7 @@ native	%AsyncGeneratorFunctionPrototype%	constructor	%AsyncGeneratorFunctionProt
 native	%AsyncGeneratorPrototype%	next	%AsyncGeneratorPrototype%.next
 native	%AsyncGeneratorPrototype%	return	%AsyncGeneratorPrototype%.return
 native	%AsyncGeneratorPrototype%	throw	%AsyncGeneratorPrototype%.throw
+native	%AsyncIteratorPrototype%	@@asyncDispose	%AsyncIteratorPrototype%["@@asyncDispose"]
 native	%AsyncIteratorPrototype%	@@asyncIterator	%AsyncIteratorPrototype%["@@asyncIterator"]
 native	%BufferSpeciesConstructor%	@@hasInstance	Function.prototype["@@hasInstance"]
 native	%BufferSpeciesConstructor%	__defineGetter__	Object.prototype.__defineGetter__
@@ -1239,6 +1247,7 @@ native	%Global%	Headers	Headers
 native	%Global%	Int16Array	Int16Array
 native	%Global%	Int32Array	Int32Array
 native	%Global%	Int8Array	Int8Array
+native	%Global%	Iterator	Iterator
 native	%Global%	Map	Map
 native	%Global%	MessageChannel	MessageChannel
 native	%Global%	MessageEvent	MessageEvent
@@ -1330,6 +1339,8 @@ native	%Global%	toLocaleString	Object.prototype.toLocaleString
 native	%Global%	toString	Object.prototype.toString
 native	%Global%	unescape	unescape
 native	%Global%	valueOf	Object.prototype.valueOf
+native	%IteratorHelperPrototype%	next	%IteratorHelperPrototype%.next
+native	%IteratorHelperPrototype%	return	%IteratorHelperPrototype%.return
 native	%IteratorPrototype%	@@dispose	%IteratorPrototype%["@@dispose"]
 native	%IteratorPrototype%	@@iterator	%IteratorPrototype%["@@iterator"]
 native	%IteratorPrototype%	drop	%IteratorPrototype%.drop
@@ -1346,6 +1357,33 @@ native	%IteratorPrototype%	some	%IteratorPrototype%.some
 native	%IteratorPrototype%	take	%IteratorPrototype%.take
 native	%IteratorPrototype%	toArray	%IteratorPrototype%.toArray
 native	%MapIteratorPrototype%	next	%MapIteratorPrototype%.next
+native	%NodeEnvironmentFlagEntries%	@@iterator	Set.prototype.keys
+native	%NodeEnvironmentFlagEntries%	__defineGetter__	Object.prototype.__defineGetter__
+native	%NodeEnvironmentFlagEntries%	__defineSetter__	Object.prototype.__defineSetter__
+native	%NodeEnvironmentFlagEntries%	__lookupGetter__	Object.prototype.__lookupGetter__
+native	%NodeEnvironmentFlagEntries%	__lookupSetter__	Object.prototype.__lookupSetter__
+native	%NodeEnvironmentFlagEntries%	add	Set.prototype.add
+native	%NodeEnvironmentFlagEntries%	clear	Set.prototype.clear
+native	%NodeEnvironmentFlagEntries%	constructor	Set
+native	%NodeEnvironmentFlagEntries%	delete	Set.prototype.delete
+native	%NodeEnvironmentFlagEntries%	difference	Set.prototype.difference
+native	%NodeEnvironmentFlagEntries%	entries	Set.prototype.entries
+native	%NodeEnvironmentFlagEntries%	forEach	Set.prototype.forEach
+native	%NodeEnvironmentFlagEntries%	has	Set.prototype.has
+native	%NodeEnvironmentFlagEntries%	hasOwnProperty	Object.prototype.hasOwnProperty
+native	%NodeEnvironmentFlagEntries%	intersection	Set.prototype.intersection
+native	%NodeEnvironmentFlagEntries%	isDisjointFrom	Set.prototype.isDisjointFrom
+native	%NodeEnvironmentFlagEntries%	isPrototypeOf	Object.prototype.isPrototypeOf
+native	%NodeEnvironmentFlagEntries%	isSubsetOf	Set.prototype.isSubsetOf
+native	%NodeEnvironmentFlagEntries%	isSupersetOf	Set.prototype.isSupersetOf
+native	%NodeEnvironmentFlagEntries%	keys	Set.prototype.keys
+native	%NodeEnvironmentFlagEntries%	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	%NodeEnvironmentFlagEntries%	symmetricDifference	Set.prototype.symmetricDifference
+native	%NodeEnvironmentFlagEntries%	toLocaleString	Object.prototype.toLocaleString
+native	%NodeEnvironmentFlagEntries%	toString	Object.prototype.toString
+native	%NodeEnvironmentFlagEntries%	union	Set.prototype.union
+native	%NodeEnvironmentFlagEntries%	valueOf	Object.prototype.valueOf
+native	%NodeEnvironmentFlagEntries%	values	Set.prototype.keys
 native	%NodeEventTarget.prototype%	addListener	%NodeEventTarget.prototype%.addListener
 native	%NodeEventTarget.prototype%	emit	%NodeEventTarget.prototype%.emit
 native	%NodeEventTarget.prototype%	eventNames	%NodeEventTarget.prototype%.eventNames
@@ -1410,6 +1448,8 @@ native	%TypedArray%.prototype	toSorted	%TypedArray%.prototype.toSorted
 native	%TypedArray%.prototype	toString	Array.prototype.toString
 native	%TypedArray%.prototype	values	%TypedArray%.prototype.values
 native	%TypedArray%.prototype	with	%TypedArray%.prototype.with
+native	%WrapForValidIteratorPrototype%	next	%WrapForValidIteratorPrototype%.next
+native	%WrapForValidIteratorPrototype%	return	%WrapForValidIteratorPrototype%.return
 native	AbortController	@@hasInstance	Function.prototype["@@hasInstance"]
 native	AbortController	__defineGetter__	Object.prototype.__defineGetter__
 native	AbortController	__defineSetter__	Object.prototype.__defineSetter__
@@ -1670,6 +1710,7 @@ native	Blob.prototype	constructor	Blob
 native	Blob.prototype	slice	Blob.prototype.slice
 native	Blob.prototype	stream	Blob.prototype.stream
 native	Blob.prototype	text	Blob.prototype.text
+native	Blob.prototype	textStream	Blob.prototype.textStream
 native	Boolean	@@hasInstance	Function.prototype["@@hasInstance"]
 native	Boolean	__defineGetter__	Object.prototype.__defineGetter__
 native	Boolean	__defineSetter__	Object.prototype.__defineSetter__
@@ -2181,12 +2222,7 @@ native	File	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	File	toLocaleString	Object.prototype.toLocaleString
 native	File	toString	Function.prototype.toString
 native	File	valueOf	Object.prototype.valueOf
-native	File.prototype	arrayBuffer	File.prototype.arrayBuffer
-native	File.prototype	bytes	File.prototype.bytes
 native	File.prototype	constructor	File
-native	File.prototype	slice	File.prototype.slice
-native	File.prototype	stream	File.prototype.stream
-native	File.prototype	text	File.prototype.text
 native	FinalizationRegistry	@@hasInstance	Function.prototype["@@hasInstance"]
 native	FinalizationRegistry	__defineGetter__	Object.prototype.__defineGetter__
 native	FinalizationRegistry	__defineSetter__	Object.prototype.__defineSetter__
@@ -2456,6 +2492,25 @@ native	Intl.RelativeTimeFormat.prototype	resolvedOptions	Intl.RelativeTimeFormat
 native	Intl.Segmenter.prototype	constructor	Intl.Segmenter
 native	Intl.Segmenter.prototype	resolvedOptions	Intl.Segmenter.prototype.resolvedOptions
 native	Intl.Segmenter.prototype	segment	Intl.Segmenter.prototype.segment
+native	Iterator	@@hasInstance	Function.prototype["@@hasInstance"]
+native	Iterator	__defineGetter__	Object.prototype.__defineGetter__
+native	Iterator	__defineSetter__	Object.prototype.__defineSetter__
+native	Iterator	__lookupGetter__	Object.prototype.__lookupGetter__
+native	Iterator	__lookupSetter__	Object.prototype.__lookupSetter__
+native	Iterator	apply	Function.prototype.apply
+native	Iterator	bind	Function.prototype.bind
+native	Iterator	call	Function.prototype.call
+native	Iterator	concat	Iterator.concat
+native	Iterator	constructor	Function
+native	Iterator	from	Iterator.from
+native	Iterator	hasOwnProperty	Object.prototype.hasOwnProperty
+native	Iterator	isPrototypeOf	Object.prototype.isPrototypeOf
+native	Iterator	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	Iterator	toLocaleString	Object.prototype.toLocaleString
+native	Iterator	toString	Function.prototype.toString
+native	Iterator	valueOf	Object.prototype.valueOf
+native	Iterator	zip	Iterator.zip
+native	Iterator	zipKeyed	Iterator.zipKeyed
 native	JSON	__defineGetter__	Object.prototype.__defineGetter__
 native	JSON	__defineSetter__	Object.prototype.__defineSetter__
 native	JSON	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -2494,6 +2549,8 @@ native	Map.prototype	delete	Map.prototype.delete
 native	Map.prototype	entries	Map.prototype.entries
 native	Map.prototype	forEach	Map.prototype.forEach
 native	Map.prototype	get	Map.prototype.get
+native	Map.prototype	getOrInsert	Map.prototype.getOrInsert
+native	Map.prototype	getOrInsertComputed	Map.prototype.getOrInsertComputed
 native	Map.prototype	has	Map.prototype.has
 native	Map.prototype	keys	Map.prototype.keys
 native	Map.prototype	set	Map.prototype.set
@@ -3704,6 +3761,7 @@ native	URLSearchParams	toLocaleString	Object.prototype.toLocaleString
 native	URLSearchParams	toString	Function.prototype.toString
 native	URLSearchParams	valueOf	Object.prototype.valueOf
 native	URLSearchParams.prototype	@@iterator	URLSearchParams.prototype.entries
+native	URLSearchParams.prototype	@for:nodejs.util.inspect.custom	URLSearchParams.prototype["@runtime:nodejs.util.inspect.custom"]
 native	URLSearchParams.prototype	append	URLSearchParams.prototype.append
 native	URLSearchParams.prototype	constructor	URLSearchParams
 native	URLSearchParams.prototype	delete	URLSearchParams.prototype.delete
@@ -3813,6 +3871,8 @@ native	WeakMap	valueOf	Object.prototype.valueOf
 native	WeakMap.prototype	constructor	WeakMap
 native	WeakMap.prototype	delete	WeakMap.prototype.delete
 native	WeakMap.prototype	get	WeakMap.prototype.get
+native	WeakMap.prototype	getOrInsert	WeakMap.prototype.getOrInsert
+native	WeakMap.prototype	getOrInsertComputed	WeakMap.prototype.getOrInsertComputed
 native	WeakMap.prototype	has	WeakMap.prototype.has
 native	WeakMap.prototype	set	WeakMap.prototype.set
 native	WeakRef	@@hasInstance	Function.prototype["@@hasInstance"]
@@ -4165,6 +4225,25 @@ native	node:async_hooks.default	toLocaleString	Object.prototype.toLocaleString
 native	node:async_hooks.default	toString	Object.prototype.toString
 native	node:async_hooks.default	triggerAsyncId	node:async_hooks.triggerAsyncId
 native	node:async_hooks.default	valueOf	Object.prototype.valueOf
+native	node:better-sqlite3	SqliteError	node:better-sqlite3.SqliteError
+native	node:better-sqlite3	default	node:better-sqlite3.Database
+native	node:better-sqlite3	module.exports	node:better-sqlite3.Database
+native	node:better-sqlite3.Core.prototype	close	node:better-sqlite3.Core.prototype.close
+native	node:better-sqlite3.Core.prototype	constructor	node:better-sqlite3.Core
+native	node:better-sqlite3.Core.prototype	exec	node:better-sqlite3.Core.prototype.exec
+native	node:better-sqlite3.Core.prototype	prepare	node:better-sqlite3.Core.prototype.prepare
+native	node:better-sqlite3.Database.prototype	close	node:better-sqlite3.Database.prototype.close
+native	node:better-sqlite3.Database.prototype	constructor	node:better-sqlite3.Database
+native	node:better-sqlite3.Database.prototype	exec	node:better-sqlite3.Database.prototype.exec
+native	node:better-sqlite3.Database.prototype	prepare	node:better-sqlite3.Database.prototype.prepare
+native	node:better-sqlite3.SqliteError.prototype	constructor	node:better-sqlite3.SqliteError
+native	node:better-sqlite3.Statement.prototype	all	node:better-sqlite3.Statement.prototype.all
+native	node:better-sqlite3.Statement.prototype	columns	node:better-sqlite3.Statement.prototype.columns
+native	node:better-sqlite3.Statement.prototype	constructor	node:better-sqlite3.Statement
+native	node:better-sqlite3.Statement.prototype	get	node:better-sqlite3.Statement.prototype.get
+native	node:better-sqlite3.Statement.prototype	raw	node:better-sqlite3.Statement.prototype.raw
+native	node:better-sqlite3.Statement.prototype	run	node:better-sqlite3.Statement.prototype.run
+native	node:better-sqlite3.Statement.prototype	safeIntegers	node:better-sqlite3.Statement.prototype.safeIntegers
 native	node:buffer	Blob	Blob
 native	node:buffer	Buffer	Buffer
 native	node:buffer	File	File
@@ -4173,6 +4252,7 @@ native	node:buffer	btoa	node:buffer.btoa
 native	node:buffer	isAscii	node:buffer.isAscii
 native	node:buffer	isUtf8	node:buffer.isUtf8
 native	node:buffer	resolveObjectURL	node:buffer.resolveObjectURL
+native	node:buffer	transcode	node:buffer.transcode
 native	node:buffer.constants	__defineGetter__	Object.prototype.__defineGetter__
 native	node:buffer.constants	__defineSetter__	Object.prototype.__defineSetter__
 native	node:buffer.constants	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -4202,6 +4282,7 @@ native	node:buffer.default	propertyIsEnumerable	Object.prototype.propertyIsEnume
 native	node:buffer.default	resolveObjectURL	node:buffer.resolveObjectURL
 native	node:buffer.default	toLocaleString	Object.prototype.toLocaleString
 native	node:buffer.default	toString	Object.prototype.toString
+native	node:buffer.default	transcode	node:buffer.transcode
 native	node:buffer.default	valueOf	Object.prototype.valueOf
 native	node:buffer.default.constants	__defineGetter__	Object.prototype.__defineGetter__
 native	node:buffer.default.constants	__defineSetter__	Object.prototype.__defineSetter__
@@ -4392,6 +4473,7 @@ native	node:constants.default	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:constants.default	toLocaleString	Object.prototype.toLocaleString
 native	node:constants.default	toString	Object.prototype.toString
 native	node:constants.default	valueOf	Object.prototype.valueOf
+native	node:crypto	Certificate	node:crypto.Certificate
 native	node:crypto	Cipheriv	node:crypto.Cipheriv
 native	node:crypto	Decipheriv	node:crypto.Decipheriv
 native	node:crypto	DiffieHellman	node:crypto.DiffieHellman
@@ -4452,6 +4534,7 @@ native	node:crypto	randomFill	node:crypto.randomFill
 native	node:crypto	randomFillSync	node:crypto.randomFillSync
 native	node:crypto	randomInt	node:crypto.randomInt
 native	node:crypto	randomUUID	node:crypto.randomUUID
+native	node:crypto	randomUUIDv7	node:crypto.randomUUIDv7
 native	node:crypto	scrypt	node:crypto.scrypt
 native	node:crypto	scryptSync	node:crypto.scryptSync
 native	node:crypto	secureHeapUsed	node:crypto.secureHeapUsed
@@ -4459,23 +4542,20 @@ native	node:crypto	setFips	node:crypto.setFips
 native	node:crypto	sign	node:crypto.sign
 native	node:crypto	timingSafeEqual	node:crypto.timingSafeEqual
 native	node:crypto	verify	node:crypto.verify
-native	node:crypto.Certificate	__defineGetter__	Object.prototype.__defineGetter__
-native	node:crypto.Certificate	__defineSetter__	Object.prototype.__defineSetter__
-native	node:crypto.Certificate	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:crypto.Certificate	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:crypto.Certificate	constructor	Object
-native	node:crypto.Certificate	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:crypto.Certificate	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:crypto.Certificate	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:crypto.Certificate	toLocaleString	Object.prototype.toLocaleString
-native	node:crypto.Certificate	toString	Object.prototype.toString
-native	node:crypto.Certificate	valueOf	Object.prototype.valueOf
+native	node:crypto.Certificate.prototype	constructor	node:crypto.Certificate
+native	node:crypto.Certificate.prototype	exportChallenge	node:crypto.Certificate.exportChallenge
+native	node:crypto.Certificate.prototype	exportPublicKey	node:crypto.Certificate.exportPublicKey
+native	node:crypto.Certificate.prototype	verifySpkac	node:crypto.Certificate.verifySpkac
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
+native	node:crypto.Hash.prototype	_flush	node:crypto.Hash.prototype._flush
+native	node:crypto.Hash.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
 native	node:crypto.Hash.prototype	copy	node:crypto.Hash.prototype.copy
 native	node:crypto.Hash.prototype	digest	node:crypto.Hash.prototype.digest
 native	node:crypto.Hash.prototype	update	node:crypto.Hash.prototype.update
+native	node:crypto.Hmac.prototype	_flush	node:crypto.Hmac.prototype._flush
+native	node:crypto.Hmac.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constructor
 native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
 native	node:crypto.Hmac.prototype	update	node:crypto.Hmac.prototype.update
@@ -4494,6 +4574,7 @@ native	node:crypto.constants	propertyIsEnumerable	Object.prototype.propertyIsEnu
 native	node:crypto.constants	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.constants	toString	Object.prototype.toString
 native	node:crypto.constants	valueOf	Object.prototype.valueOf
+native	node:crypto.default	Certificate	node:crypto.Certificate
 native	node:crypto.default	Cipheriv	node:crypto.Cipheriv
 native	node:crypto.default	Decipheriv	node:crypto.Decipheriv
 native	node:crypto.default	DiffieHellman	node:crypto.DiffieHellman
@@ -4562,7 +4643,7 @@ native	node:crypto.default	randomFill	node:crypto.randomFill
 native	node:crypto.default	randomFillSync	node:crypto.randomFillSync
 native	node:crypto.default	randomInt	node:crypto.randomInt
 native	node:crypto.default	randomUUID	node:crypto.randomUUID
-native	node:crypto.default	randomUUIDv7	node:crypto.default.randomUUIDv7
+native	node:crypto.default	randomUUIDv7	node:crypto.randomUUIDv7
 native	node:crypto.default	scrypt	node:crypto.scrypt
 native	node:crypto.default	scryptSync	node:crypto.scryptSync
 native	node:crypto.default	secureHeapUsed	node:crypto.secureHeapUsed
@@ -4573,17 +4654,6 @@ native	node:crypto.default	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.default	toString	Object.prototype.toString
 native	node:crypto.default	valueOf	Object.prototype.valueOf
 native	node:crypto.default	verify	node:crypto.verify
-native	node:crypto.default.Certificate	__defineGetter__	Object.prototype.__defineGetter__
-native	node:crypto.default.Certificate	__defineSetter__	Object.prototype.__defineSetter__
-native	node:crypto.default.Certificate	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:crypto.default.Certificate	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:crypto.default.Certificate	constructor	Object
-native	node:crypto.default.Certificate	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:crypto.default.Certificate	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:crypto.default.Certificate	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:crypto.default.Certificate	toLocaleString	Object.prototype.toLocaleString
-native	node:crypto.default.Certificate	toString	Object.prototype.toString
-native	node:crypto.default.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.default.constants	__defineGetter__	Object.prototype.__defineGetter__
 native	node:crypto.default.constants	__defineSetter__	Object.prototype.__defineSetter__
 native	node:crypto.default.constants	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -4701,6 +4771,22 @@ native	node:dns	resolveTxt	node:dns.resolveTxt
 native	node:dns	reverse	node:dns.reverse
 native	node:dns	setDefaultResultOrder	node:dns.setDefaultResultOrder
 native	node:dns	setServers	node:dns.setServers
+native	node:dns.Resolver.prototype	constructor	node:dns.Resolver
+native	node:dns.Resolver.prototype	resolve	node:dns.Resolver.prototype.resolve
+native	node:dns.Resolver.prototype	resolve4	node:dns.Resolver.prototype.queryA
+native	node:dns.Resolver.prototype	resolve6	node:dns.Resolver.prototype.queryAaaa
+native	node:dns.Resolver.prototype	resolveAny	node:dns.Resolver.prototype.queryAny
+native	node:dns.Resolver.prototype	resolveCaa	node:dns.Resolver.prototype.queryCaa
+native	node:dns.Resolver.prototype	resolveCname	node:dns.Resolver.prototype.queryCname
+native	node:dns.Resolver.prototype	resolveMx	node:dns.Resolver.prototype.queryMx
+native	node:dns.Resolver.prototype	resolveNaptr	node:dns.Resolver.prototype.queryNaptr
+native	node:dns.Resolver.prototype	resolveNs	node:dns.Resolver.prototype.queryNs
+native	node:dns.Resolver.prototype	resolvePtr	node:dns.Resolver.prototype.queryPtr
+native	node:dns.Resolver.prototype	resolveSoa	node:dns.Resolver.prototype.querySoa
+native	node:dns.Resolver.prototype	resolveSrv	node:dns.Resolver.prototype.querySrv
+native	node:dns.Resolver.prototype	resolveTlsa	node:dns.Resolver.prototype.queryTlsa
+native	node:dns.Resolver.prototype	resolveTxt	node:dns.Resolver.prototype.queryTxt
+native	node:dns.Resolver.prototype	reverse	node:dns.Resolver.prototype.getHostByAddr
 native	node:dns.default	Resolver	node:dns.Resolver
 native	node:dns.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:dns.default	__defineSetter__	Object.prototype.__defineSetter__
@@ -4789,6 +4875,22 @@ native	node:dns/promises	resolveTxt	node:dns/promises.resolveTxt
 native	node:dns/promises	reverse	node:dns/promises.reverse
 native	node:dns/promises	setDefaultResultOrder	node:dns/promises.setDefaultResultOrder
 native	node:dns/promises	setServers	node:dns/promises.setServers
+native	node:dns/promises.Resolver.prototype	constructor	node:dns/promises.Resolver
+native	node:dns/promises.Resolver.prototype	resolve	node:dns/promises.Resolver.prototype.resolve
+native	node:dns/promises.Resolver.prototype	resolve4	node:dns/promises.Resolver.prototype.queryA
+native	node:dns/promises.Resolver.prototype	resolve6	node:dns/promises.Resolver.prototype.queryAaaa
+native	node:dns/promises.Resolver.prototype	resolveAny	node:dns/promises.Resolver.prototype.queryAny
+native	node:dns/promises.Resolver.prototype	resolveCaa	node:dns/promises.Resolver.prototype.queryCaa
+native	node:dns/promises.Resolver.prototype	resolveCname	node:dns/promises.Resolver.prototype.queryCname
+native	node:dns/promises.Resolver.prototype	resolveMx	node:dns/promises.Resolver.prototype.queryMx
+native	node:dns/promises.Resolver.prototype	resolveNaptr	node:dns/promises.Resolver.prototype.queryNaptr
+native	node:dns/promises.Resolver.prototype	resolveNs	node:dns/promises.Resolver.prototype.queryNs
+native	node:dns/promises.Resolver.prototype	resolvePtr	node:dns/promises.Resolver.prototype.queryPtr
+native	node:dns/promises.Resolver.prototype	resolveSoa	node:dns/promises.Resolver.prototype.querySoa
+native	node:dns/promises.Resolver.prototype	resolveSrv	node:dns/promises.Resolver.prototype.querySrv
+native	node:dns/promises.Resolver.prototype	resolveTlsa	node:dns/promises.Resolver.prototype.queryTlsa
+native	node:dns/promises.Resolver.prototype	resolveTxt	node:dns/promises.Resolver.prototype.queryTxt
+native	node:dns/promises.Resolver.prototype	reverse	node:dns/promises.Resolver.prototype.getHostByAddr
 native	node:domain	Domain	node:domain.Domain
 native	node:domain	create	node:domain.create
 native	node:domain	createDomain	node:domain.create
@@ -4941,6 +5043,26 @@ native	node:events.EventEmitter.prototype	setMaxListeners	node:events.EventEmitt
 native	node:events.EventEmitterAsyncResource.prototype	constructor	node:events.EventEmitterAsyncResource
 native	node:events.EventEmitterAsyncResource.prototype	emit	node:events.EventEmitterAsyncResource.prototype.emit
 native	node:events.EventEmitterAsyncResource.prototype	emitDestroy	node:events.EventEmitterAsyncResource.prototype.emitDestroy
+native	node:ffi	__defineGetter__	Object.prototype.__defineGetter__
+native	node:ffi	__defineSetter__	Object.prototype.__defineSetter__
+native	node:ffi	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:ffi	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:ffi	constructor	Object
+native	node:ffi	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:ffi	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:ffi	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:ffi	toLocaleString	Object.prototype.toLocaleString
+native	node:ffi	valueOf	Object.prototype.valueOf
+native	node:ffi.default	__defineGetter__	Object.prototype.__defineGetter__
+native	node:ffi.default	__defineSetter__	Object.prototype.__defineSetter__
+native	node:ffi.default	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:ffi.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:ffi.default	constructor	Object
+native	node:ffi.default	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:ffi.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:ffi.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:ffi.default	toLocaleString	Object.prototype.toLocaleString
+native	node:ffi.default	valueOf	Object.prototype.valueOf
 native	node:fs	Dir	node:fs.Dir
 native	node:fs	Dirent	node:fs.Dirent
 native	node:fs	FileReadStream	node:fs.FileReadStream
@@ -5253,7 +5375,15 @@ native	node:http	setGlobalProxyFromEnv	node:http.setGlobalProxyFromEnv
 native	node:http	setMaxIdleHTTPParsers	node:http.setMaxIdleHTTPParsers
 native	node:http	validateHeaderName	node:http.validateHeaderName
 native	node:http	validateHeaderValue	node:http.validateHeaderValue
+native	node:http.Agent.prototype	addRequest	node:http.Agent.prototype.addRequest
 native	node:http.Agent.prototype	constructor	node:http.Agent
+native	node:http.Agent.prototype	createConnection	node:http.Agent.prototype.createConnection
+native	node:http.Agent.prototype	createSocket	node:http.Agent.prototype.createSocket
+native	node:http.Agent.prototype	destroy	node:http.Agent.prototype.destroy
+native	node:http.Agent.prototype	getName	node:http.Agent.prototype.getName
+native	node:http.Agent.prototype	keepSocketAlive	node:http.Agent.prototype.keepSocketAlive
+native	node:http.Agent.prototype	removeSocket	node:http.Agent.prototype.removeSocket
+native	node:http.Agent.prototype	reuseSocket	node:http.Agent.prototype.reuseSocket
 native	node:http.ClientRequest.prototype	constructor	node:http.ClientRequest
 native	node:http.IncomingMessage.prototype	@runtime:kAttachAbortSignal	node:http.IncomingMessage.prototype["@runtime:kAttachAbortSignal"]
 native	node:http.IncomingMessage.prototype	@runtime:kDetachAbortSignal	node:http.IncomingMessage.prototype["@runtime:kDetachAbortSignal"]
@@ -5400,53 +5530,36 @@ native	node:http.globalAgent	__defineGetter__	Object.prototype.__defineGetter__
 native	node:http.globalAgent	__defineSetter__	Object.prototype.__defineSetter__
 native	node:http.globalAgent	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:http.globalAgent	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:http.globalAgent	addRequest	node:http.globalAgent.<prototype>.addRequest
-native	node:http.globalAgent	constructor	Object
-native	node:http.globalAgent	destroy	node:http.globalAgent.<prototype>.destroy
-native	node:http.globalAgent	getName	node:http.globalAgent.<prototype>.getName
+native	node:http.globalAgent	addListener	node:events.EventEmitter.prototype.addListener
+native	node:http.globalAgent	addRequest	node:http.Agent.prototype.addRequest
+native	node:http.globalAgent	constructor	node:http.Agent
+native	node:http.globalAgent	createConnection	node:http.Agent.prototype.createConnection
+native	node:http.globalAgent	createSocket	node:http.Agent.prototype.createSocket
+native	node:http.globalAgent	destroy	node:http.Agent.prototype.destroy
+native	node:http.globalAgent	emit	node:events.EventEmitter.prototype.emit
+native	node:http.globalAgent	eventNames	node:events.EventEmitter.prototype.eventNames
+native	node:http.globalAgent	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
+native	node:http.globalAgent	getName	node:http.Agent.prototype.getName
 native	node:http.globalAgent	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:http.globalAgent	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:http.globalAgent	keepSocketAlive	node:http.globalAgent.<prototype>.keepSocketAlive
-native	node:http.globalAgent	on	node:http.globalAgent.<prototype>.on
-native	node:http.globalAgent	once	node:http.globalAgent.<prototype>.once
+native	node:http.globalAgent	keepSocketAlive	node:http.Agent.prototype.keepSocketAlive
+native	node:http.globalAgent	listenerCount	node:events.EventEmitter.prototype.listenerCount
+native	node:http.globalAgent	listeners	node:events.EventEmitter.prototype.listeners
+native	node:http.globalAgent	off	node:events.EventEmitter.prototype.off
+native	node:http.globalAgent	on	node:events.EventEmitter.prototype.addListener
+native	node:http.globalAgent	once	node:events.EventEmitter.prototype.once
+native	node:http.globalAgent	prependListener	node:events.EventEmitter.prototype.prependListener
+native	node:http.globalAgent	prependOnceListener	node:events.EventEmitter.prototype.prependOnceListener
 native	node:http.globalAgent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:http.globalAgent	reuseSocket	node:http.globalAgent.<prototype>.reuseSocket
+native	node:http.globalAgent	rawListeners	node:events.EventEmitter.prototype.rawListeners
+native	node:http.globalAgent	removeAllListeners	node:events.EventEmitter.prototype.removeAllListeners
+native	node:http.globalAgent	removeListener	node:events.EventEmitter.prototype.off
+native	node:http.globalAgent	removeSocket	node:http.Agent.prototype.removeSocket
+native	node:http.globalAgent	reuseSocket	node:http.Agent.prototype.reuseSocket
+native	node:http.globalAgent	setMaxListeners	node:events.EventEmitter.prototype.setMaxListeners
 native	node:http.globalAgent	toLocaleString	Object.prototype.toLocaleString
 native	node:http.globalAgent	toString	Object.prototype.toString
 native	node:http.globalAgent	valueOf	Object.prototype.valueOf
-native	node:http.globalAgent.freeSockets	__defineGetter__	Object.prototype.__defineGetter__
-native	node:http.globalAgent.freeSockets	__defineSetter__	Object.prototype.__defineSetter__
-native	node:http.globalAgent.freeSockets	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:http.globalAgent.freeSockets	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:http.globalAgent.freeSockets	constructor	Object
-native	node:http.globalAgent.freeSockets	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:http.globalAgent.freeSockets	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:http.globalAgent.freeSockets	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:http.globalAgent.freeSockets	toLocaleString	Object.prototype.toLocaleString
-native	node:http.globalAgent.freeSockets	toString	Object.prototype.toString
-native	node:http.globalAgent.freeSockets	valueOf	Object.prototype.valueOf
-native	node:http.globalAgent.requests	__defineGetter__	Object.prototype.__defineGetter__
-native	node:http.globalAgent.requests	__defineSetter__	Object.prototype.__defineSetter__
-native	node:http.globalAgent.requests	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:http.globalAgent.requests	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:http.globalAgent.requests	constructor	Object
-native	node:http.globalAgent.requests	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:http.globalAgent.requests	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:http.globalAgent.requests	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:http.globalAgent.requests	toLocaleString	Object.prototype.toLocaleString
-native	node:http.globalAgent.requests	toString	Object.prototype.toString
-native	node:http.globalAgent.requests	valueOf	Object.prototype.valueOf
-native	node:http.globalAgent.sockets	__defineGetter__	Object.prototype.__defineGetter__
-native	node:http.globalAgent.sockets	__defineSetter__	Object.prototype.__defineSetter__
-native	node:http.globalAgent.sockets	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:http.globalAgent.sockets	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:http.globalAgent.sockets	constructor	Object
-native	node:http.globalAgent.sockets	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:http.globalAgent.sockets	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:http.globalAgent.sockets	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:http.globalAgent.sockets	toLocaleString	Object.prototype.toLocaleString
-native	node:http.globalAgent.sockets	toString	Object.prototype.toString
-native	node:http.globalAgent.sockets	valueOf	Object.prototype.valueOf
 native	node:http2	Http2ServerRequest	node:http2.Http2ServerRequest
 native	node:http2	Http2ServerResponse	node:http2.Http2ServerResponse
 native	node:http2	connect	node:http2.connect
@@ -5505,8 +5618,19 @@ native	node:https	Server	node:https.Server
 native	node:https	createServer	node:https.createServer
 native	node:https	get	node:https.get
 native	node:https	request	node:https.request
+native	node:https.Agent.prototype	_cacheSession	node:https.Agent.prototype._cacheSession
+native	node:https.Agent.prototype	_evictSession	node:https.Agent.prototype._evictSession
+native	node:https.Agent.prototype	_getSession	node:https.Agent.prototype._getSession
 native	node:https.Agent.prototype	constructor	node:https.Agent
+native	node:https.Agent.prototype	createConnection	node:https.Agent.prototype.createConnection
+native	node:https.Agent.prototype	getName	node:https.Agent.prototype.getName
+native	node:https.Agent.prototype	keepSocketAlive	node:https.Agent.prototype.keepSocketAlive
+native	node:https.Server.prototype	@@asyncDispose	node:https.Server.prototype["@@asyncDispose"]
+native	node:https.Server.prototype	close	node:https.Server.prototype.close
+native	node:https.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
+native	node:https.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
 native	node:https.Server.prototype	constructor	node:https.Server
+native	node:https.Server.prototype	setTimeout	node:http.Server.prototype.setTimeout
 native	node:https.default	Agent	node:https.Agent
 native	node:https.default	Server	node:https.Server
 native	node:https.default	__defineGetter__	Object.prototype.__defineGetter__
@@ -5527,53 +5651,61 @@ native	node:https.globalAgent	__defineGetter__	Object.prototype.__defineGetter__
 native	node:https.globalAgent	__defineSetter__	Object.prototype.__defineSetter__
 native	node:https.globalAgent	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:https.globalAgent	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:https.globalAgent	addRequest	node:https.globalAgent.<prototype>.addRequest
-native	node:https.globalAgent	constructor	Object
-native	node:https.globalAgent	destroy	node:https.globalAgent.<prototype>.destroy
-native	node:https.globalAgent	getName	node:https.globalAgent.<prototype>.getName
+native	node:https.globalAgent	_cacheSession	node:https.Agent.prototype._cacheSession
+native	node:https.globalAgent	_evictSession	node:https.Agent.prototype._evictSession
+native	node:https.globalAgent	_getSession	node:https.Agent.prototype._getSession
+native	node:https.globalAgent	addListener	node:events.EventEmitter.prototype.addListener
+native	node:https.globalAgent	addRequest	node:http.Agent.prototype.addRequest
+native	node:https.globalAgent	constructor	node:https.Agent
+native	node:https.globalAgent	createConnection	node:https.Agent.prototype.createConnection
+native	node:https.globalAgent	createSocket	node:http.Agent.prototype.createSocket
+native	node:https.globalAgent	destroy	node:http.Agent.prototype.destroy
+native	node:https.globalAgent	emit	node:events.EventEmitter.prototype.emit
+native	node:https.globalAgent	eventNames	node:events.EventEmitter.prototype.eventNames
+native	node:https.globalAgent	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
+native	node:https.globalAgent	getName	node:https.Agent.prototype.getName
 native	node:https.globalAgent	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:https.globalAgent	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:https.globalAgent	keepSocketAlive	node:https.globalAgent.<prototype>.keepSocketAlive
-native	node:https.globalAgent	on	node:https.globalAgent.<prototype>.on
-native	node:https.globalAgent	once	node:https.globalAgent.<prototype>.once
+native	node:https.globalAgent	keepSocketAlive	node:https.Agent.prototype.keepSocketAlive
+native	node:https.globalAgent	listenerCount	node:events.EventEmitter.prototype.listenerCount
+native	node:https.globalAgent	listeners	node:events.EventEmitter.prototype.listeners
+native	node:https.globalAgent	off	node:events.EventEmitter.prototype.off
+native	node:https.globalAgent	on	node:events.EventEmitter.prototype.addListener
+native	node:https.globalAgent	once	node:events.EventEmitter.prototype.once
+native	node:https.globalAgent	prependListener	node:events.EventEmitter.prototype.prependListener
+native	node:https.globalAgent	prependOnceListener	node:events.EventEmitter.prototype.prependOnceListener
 native	node:https.globalAgent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:https.globalAgent	reuseSocket	node:https.globalAgent.<prototype>.reuseSocket
+native	node:https.globalAgent	rawListeners	node:events.EventEmitter.prototype.rawListeners
+native	node:https.globalAgent	removeAllListeners	node:events.EventEmitter.prototype.removeAllListeners
+native	node:https.globalAgent	removeListener	node:events.EventEmitter.prototype.off
+native	node:https.globalAgent	removeSocket	node:http.Agent.prototype.removeSocket
+native	node:https.globalAgent	reuseSocket	node:http.Agent.prototype.reuseSocket
+native	node:https.globalAgent	setMaxListeners	node:events.EventEmitter.prototype.setMaxListeners
 native	node:https.globalAgent	toLocaleString	Object.prototype.toLocaleString
 native	node:https.globalAgent	toString	Object.prototype.toString
 native	node:https.globalAgent	valueOf	Object.prototype.valueOf
-native	node:https.globalAgent.freeSockets	__defineGetter__	Object.prototype.__defineGetter__
-native	node:https.globalAgent.freeSockets	__defineSetter__	Object.prototype.__defineSetter__
-native	node:https.globalAgent.freeSockets	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:https.globalAgent.freeSockets	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:https.globalAgent.freeSockets	constructor	Object
-native	node:https.globalAgent.freeSockets	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:https.globalAgent.freeSockets	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:https.globalAgent.freeSockets	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:https.globalAgent.freeSockets	toLocaleString	Object.prototype.toLocaleString
-native	node:https.globalAgent.freeSockets	toString	Object.prototype.toString
-native	node:https.globalAgent.freeSockets	valueOf	Object.prototype.valueOf
-native	node:https.globalAgent.requests	__defineGetter__	Object.prototype.__defineGetter__
-native	node:https.globalAgent.requests	__defineSetter__	Object.prototype.__defineSetter__
-native	node:https.globalAgent.requests	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:https.globalAgent.requests	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:https.globalAgent.requests	constructor	Object
-native	node:https.globalAgent.requests	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:https.globalAgent.requests	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:https.globalAgent.requests	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:https.globalAgent.requests	toLocaleString	Object.prototype.toLocaleString
-native	node:https.globalAgent.requests	toString	Object.prototype.toString
-native	node:https.globalAgent.requests	valueOf	Object.prototype.valueOf
-native	node:https.globalAgent.sockets	__defineGetter__	Object.prototype.__defineGetter__
-native	node:https.globalAgent.sockets	__defineSetter__	Object.prototype.__defineSetter__
-native	node:https.globalAgent.sockets	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:https.globalAgent.sockets	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:https.globalAgent.sockets	constructor	Object
-native	node:https.globalAgent.sockets	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:https.globalAgent.sockets	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:https.globalAgent.sockets	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:https.globalAgent.sockets	toLocaleString	Object.prototype.toLocaleString
-native	node:https.globalAgent.sockets	toString	Object.prototype.toString
-native	node:https.globalAgent.sockets	valueOf	Object.prototype.valueOf
+native	node:https.globalAgent._sessionCache	__defineGetter__	Object.prototype.__defineGetter__
+native	node:https.globalAgent._sessionCache	__defineSetter__	Object.prototype.__defineSetter__
+native	node:https.globalAgent._sessionCache	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:https.globalAgent._sessionCache	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:https.globalAgent._sessionCache	constructor	Object
+native	node:https.globalAgent._sessionCache	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:https.globalAgent._sessionCache	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:https.globalAgent._sessionCache	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:https.globalAgent._sessionCache	toLocaleString	Object.prototype.toLocaleString
+native	node:https.globalAgent._sessionCache	toString	Object.prototype.toString
+native	node:https.globalAgent._sessionCache	valueOf	Object.prototype.valueOf
+native	node:https.globalAgent._sessionCache.map	__defineGetter__	Object.prototype.__defineGetter__
+native	node:https.globalAgent._sessionCache.map	__defineSetter__	Object.prototype.__defineSetter__
+native	node:https.globalAgent._sessionCache.map	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:https.globalAgent._sessionCache.map	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:https.globalAgent._sessionCache.map	constructor	Object
+native	node:https.globalAgent._sessionCache.map	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:https.globalAgent._sessionCache.map	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:https.globalAgent._sessionCache.map	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:https.globalAgent._sessionCache.map	toLocaleString	Object.prototype.toLocaleString
+native	node:https.globalAgent._sessionCache.map	toString	Object.prototype.toString
+native	node:https.globalAgent._sessionCache.map	valueOf	Object.prototype.valueOf
 native	node:inspector	Session	node:inspector.Session
 native	node:inspector	close	node:inspector.close
 native	node:inspector	open	node:inspector.open
@@ -5665,6 +5797,10 @@ native	node:inspector.default.NetworkResources	toLocaleString	Object.prototype.t
 native	node:inspector.default.NetworkResources	toString	Object.prototype.toString
 native	node:inspector.default.NetworkResources	valueOf	Object.prototype.valueOf
 native	node:inspector/promises	Session	node:inspector/promises.Session
+native	node:inspector/promises	close	node:inspector.close
+native	node:inspector/promises	open	node:inspector.open
+native	node:inspector/promises	url	node:inspector.url
+native	node:inspector/promises	waitForDebugger	node:inspector.waitForDebugger
 native	node:inspector/promises.Session.prototype	constructor	node:inspector/promises.Session
 native	node:inspector/promises.Session.prototype	post	node:inspector/promises.Session.prototype.post
 native	node:inspector/promises.default	Session	node:inspector/promises.Session
@@ -5848,6 +5984,9 @@ native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
 native	node:net.Server.prototype	@@asyncDispose	node:net.Server.prototype["@@asyncDispose"]
+native	node:net.Server.prototype	_emitCloseIfDrained	node:net.Server.prototype._emitCloseIfDrained
+native	node:net.Server.prototype	_listen2	node:net.Server.prototype._listen2
+native	node:net.Server.prototype	_setupWorker	node:net.Server.prototype._setupWorker
 native	node:net.Server.prototype	address	node:net.Server.prototype.address
 native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server
@@ -5855,7 +5994,24 @@ native	node:net.Server.prototype	getConnections	node:net.Server.prototype.getCon
 native	node:net.Server.prototype	listen	node:net.Server.prototype.listen
 native	node:net.Server.prototype	ref	node:net.Server.prototype.ref
 native	node:net.Server.prototype	unref	node:net.Server.prototype.unref
+native	node:net.Socket.prototype	addListener	node:net.Socket.prototype.on
+native	node:net.Socket.prototype	connect	node:net.Socket.prototype.connect
 native	node:net.Socket.prototype	constructor	node:net.Socket
+native	node:net.Socket.prototype	destroy	node:net.Socket.prototype.destroy
+native	node:net.Socket.prototype	end	node:net.Socket.prototype.end
+native	node:net.Socket.prototype	on	node:net.Socket.prototype.on
+native	node:net.Socket.prototype	once	node:net.Socket.prototype.once
+native	node:net.Socket.prototype	pause	node:net.Socket.prototype.pause
+native	node:net.Socket.prototype	pipe	node:net.Socket.prototype.pipe
+native	node:net.Socket.prototype	prependListener	node:net.Socket.prototype.prependListener
+native	node:net.Socket.prototype	prependOnceListener	node:net.Socket.prototype.prependOnceListener
+native	node:net.Socket.prototype	read	node:net.Socket.prototype.read
+native	node:net.Socket.prototype	resetAndDestroy	node:net.Socket.prototype.resetAndDestroy
+native	node:net.Socket.prototype	resume	node:net.Socket.prototype.resume
+native	node:net.Socket.prototype	setTimeout	node:net.Socket.prototype.setTimeout
+native	node:net.Socket.prototype	uncork	node:net.Socket.prototype.uncork
+native	node:net.Socket.prototype	unpipe	node:net.Socket.prototype.unpipe
+native	node:net.Socket.prototype	write	node:net.Socket.prototype.write
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server
 native	node:net.default	Socket	node:net.Socket
@@ -6130,7 +6286,16 @@ native	node:process	threadCpuUsage	node:process.threadCpuUsage
 native	node:process	umask	node:process.umask
 native	node:process	unref	process.unref
 native	node:process	uptime	process.uptime
+native	node:process.NodeEnvironmentFlagsSet.prototype	@@iterator	node:process.NodeEnvironmentFlagsSet.prototype.values
+native	node:process.NodeEnvironmentFlagsSet.prototype	add	node:process.NodeEnvironmentFlagsSet.prototype.add
+native	node:process.NodeEnvironmentFlagsSet.prototype	clear	node:process.NodeEnvironmentFlagsSet.prototype.clear
+native	node:process.NodeEnvironmentFlagsSet.prototype	constructor	node:process.NodeEnvironmentFlagsSet
+native	node:process.NodeEnvironmentFlagsSet.prototype	delete	node:process.NodeEnvironmentFlagsSet.prototype.delete
+native	node:process.NodeEnvironmentFlagsSet.prototype	entries	node:process.NodeEnvironmentFlagsSet.prototype.entries
+native	node:process.NodeEnvironmentFlagsSet.prototype	forEach	node:process.NodeEnvironmentFlagsSet.prototype.forEach
 native	node:process.NodeEnvironmentFlagsSet.prototype	has	node:process.NodeEnvironmentFlagsSet.prototype.has
+native	node:process.NodeEnvironmentFlagsSet.prototype	keys	node:process.NodeEnvironmentFlagsSet.prototype.values
+native	node:process.NodeEnvironmentFlagsSet.prototype	values	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process._events	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process._events	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process._events	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -6190,18 +6355,18 @@ native	node:process._preload_modules	unshift	Array.prototype.unshift
 native	node:process._preload_modules	valueOf	Object.prototype.valueOf
 native	node:process._preload_modules	values	Array.prototype.values
 native	node:process._preload_modules	with	Array.prototype.with
-native	node:process.allowedNodeEnvironmentFlags	@@iterator	Set.prototype.keys
+native	node:process.allowedNodeEnvironmentFlags	@@iterator	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process.allowedNodeEnvironmentFlags	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process.allowedNodeEnvironmentFlags	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process.allowedNodeEnvironmentFlags	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:process.allowedNodeEnvironmentFlags	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:process.allowedNodeEnvironmentFlags	add	Set.prototype.add
-native	node:process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
-native	node:process.allowedNodeEnvironmentFlags	constructor	Set
-native	node:process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	node:process.allowedNodeEnvironmentFlags	add	node:process.NodeEnvironmentFlagsSet.prototype.add
+native	node:process.allowedNodeEnvironmentFlags	clear	node:process.NodeEnvironmentFlagsSet.prototype.clear
+native	node:process.allowedNodeEnvironmentFlags	constructor	node:process.NodeEnvironmentFlagsSet
+native	node:process.allowedNodeEnvironmentFlags	delete	node:process.NodeEnvironmentFlagsSet.prototype.delete
 native	node:process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
-native	node:process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
-native	node:process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
+native	node:process.allowedNodeEnvironmentFlags	entries	node:process.NodeEnvironmentFlagsSet.prototype.entries
+native	node:process.allowedNodeEnvironmentFlags	forEach	node:process.NodeEnvironmentFlagsSet.prototype.forEach
 native	node:process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	node:process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
@@ -6209,14 +6374,14 @@ native	node:process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isD
 native	node:process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
 native	node:process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
 native	node:process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
-native	node:process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
+native	node:process.allowedNodeEnvironmentFlags	keys	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	node:process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	node:process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
 native	node:process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	node:process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
-native	node:process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
+native	node:process.allowedNodeEnvironmentFlags	values	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process.config	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process.config	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process.config	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -6593,6 +6758,17 @@ native	node:process.versions	propertyIsEnumerable	Object.prototype.propertyIsEnu
 native	node:process.versions	toLocaleString	Object.prototype.toLocaleString
 native	node:process.versions	toString	Object.prototype.toString
 native	node:process.versions	valueOf	Object.prototype.valueOf
+native	node:punycode.default	__defineGetter__	Object.prototype.__defineGetter__
+native	node:punycode.default	__defineSetter__	Object.prototype.__defineSetter__
+native	node:punycode.default	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:punycode.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:punycode.default	constructor	Object
+native	node:punycode.default	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:punycode.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:punycode.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:punycode.default	toLocaleString	Object.prototype.toLocaleString
+native	node:punycode.default	toString	Object.prototype.toString
+native	node:punycode.default	valueOf	Object.prototype.valueOf
 native	node:querystring	decode	node:querystring.decode
 native	node:querystring	encode	node:querystring.encode
 native	node:querystring	escape	node:querystring.escape
@@ -6693,6 +6869,17 @@ native	node:sea.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerab
 native	node:sea.default	toLocaleString	Object.prototype.toLocaleString
 native	node:sea.default	toString	Object.prototype.toString
 native	node:sea.default	valueOf	Object.prototype.valueOf
+native	node:sqlite.default	__defineGetter__	Object.prototype.__defineGetter__
+native	node:sqlite.default	__defineSetter__	Object.prototype.__defineSetter__
+native	node:sqlite.default	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:sqlite.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:sqlite.default	constructor	Object
+native	node:sqlite.default	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:sqlite.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:sqlite.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:sqlite.default	toLocaleString	Object.prototype.toLocaleString
+native	node:sqlite.default	toString	Object.prototype.toString
+native	node:sqlite.default	valueOf	Object.prototype.valueOf
 native	node:stream	Duplex	node:stream.Duplex
 native	node:stream	PassThrough	node:stream.PassThrough
 native	node:stream	Readable	node:stream.Readable
@@ -6762,17 +6949,6 @@ native	node:stream.Readable.prototype	toArray	node:stream.Readable.prototype.toA
 native	node:stream.Readable.prototype	unpipe	node:stream.Readable.prototype.unpipe
 native	node:stream.Readable.prototype	unshift	node:stream.Readable.prototype.unshift
 native	node:stream.Readable.prototype	wrap	node:stream.Readable.prototype.wrap
-native	node:stream.Stream.promises	__defineGetter__	Object.prototype.__defineGetter__
-native	node:stream.Stream.promises	__defineSetter__	Object.prototype.__defineSetter__
-native	node:stream.Stream.promises	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:stream.Stream.promises	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:stream.Stream.promises	constructor	Object
-native	node:stream.Stream.promises	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:stream.Stream.promises	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:stream.Stream.promises	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:stream.Stream.promises	toLocaleString	Object.prototype.toLocaleString
-native	node:stream.Stream.promises	toString	Object.prototype.toString
-native	node:stream.Stream.promises	valueOf	Object.prototype.valueOf
 native	node:stream.Stream.prototype	constructor	node:stream.Stream
 native	node:stream.Stream.prototype	eventNames	node:stream.Stream.prototype.eventNames
 native	node:stream.Stream.prototype	pipe	node:stream.Stream.prototype.pipe
@@ -6937,12 +7113,17 @@ native	node:sys	styleText	node:sys.styleText
 native	node:sys	toUSVString	node:sys.toUSVString
 native	node:sys	transferableAbortController	node:sys.transferableAbortController
 native	node:sys	transferableAbortSignal	node:sys.transferableAbortSignal
+native	node:sys.default	MIMEParams	node:sys.MIMEParams
+native	node:sys.default	MIMEType	node:sys.MIMEType
 native	node:sys.default	TextDecoder	TextDecoder
 native	node:sys.default	TextEncoder	TextEncoder
 native	node:sys.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:sys.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:sys.default	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:sys.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:sys.default	_errnoException	node:sys._errnoException
+native	node:sys.default	_exceptionWithHostPort	node:sys._exceptionWithHostPort
+native	node:sys.default	_extend	node:sys._extend
 native	node:sys.default	aborted	node:sys.aborted
 native	node:sys.default	callbackify	node:sys.callbackify
 native	node:sys.default	constructor	Object
@@ -6964,6 +7145,7 @@ native	node:sys.default	isArray	node:sys.isArray
 native	node:sys.default	isDeepStrictEqual	node:sys.isDeepStrictEqual
 native	node:sys.default	isPrototypeOf	Object.prototype.isPrototypeOf
 native	node:sys.default	parseArgs	node:sys.parseArgs
+native	node:sys.default	parseEnv	node:sys.parseEnv
 native	node:sys.default	promisify	node:sys.promisify
 native	node:sys.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:sys.default	setTraceSigInt	node:sys.setTraceSigInt
@@ -9335,7 +9517,10 @@ native	node:tls	getCertificateCompressionAlgorithms	node:tls.getCertificateCompr
 native	node:tls	getCiphers	node:tls.getCiphers
 native	node:tls	setDefaultCACertificates	node:tls.setDefaultCACertificates
 native	node:tls.SecureContext.prototype	constructor	node:tls.SecureContext
+native	node:tls.Server.prototype	addContext	node:tls.Server.prototype.addContext
 native	node:tls.Server.prototype	constructor	node:tls.Server
+native	node:tls.Server.prototype	setSecureContext	node:tls.Server.prototype.setSecureContext
+native	node:tls.Server.prototype	setTicketKeys	node:tls.Server.prototype.setTicketKeys
 native	node:tls.TLSSocket.prototype	constructor	node:tls.TLSSocket
 native	node:tls.TLSSocket.prototype	getPeerX509Certificate	node:tls.TLSSocket.prototype.getPeerX509Certificate
 native	node:tls.TLSSocket.prototype	getSharedSigalgs	node:tls.TLSSocket.prototype.getSharedSigalgs
@@ -9544,8 +9729,30 @@ native	node:v8	startCpuProfile	node:v8.startCpuProfile
 native	node:v8	stopCoverage	node:v8.stopCoverage
 native	node:v8	takeCoverage	node:v8.takeCoverage
 native	node:v8	writeHeapSnapshot	node:v8.writeHeapSnapshot
+native	node:v8.DefaultDeserializer.prototype	constructor	node:v8.DefaultDeserializer
+native	node:v8.DefaultSerializer.prototype	constructor	node:v8.DefaultSerializer
+native	node:v8.Deserializer.prototype	_readRawBytes	node:v8.Deserializer.prototype._readRawBytes
+native	node:v8.Deserializer.prototype	constructor	node:v8.Deserializer
+native	node:v8.Deserializer.prototype	getWireFormatVersion	node:v8.Deserializer.prototype.getWireFormatVersion
+native	node:v8.Deserializer.prototype	readDouble	node:v8.Deserializer.prototype.readDouble
+native	node:v8.Deserializer.prototype	readHeader	node:v8.Deserializer.prototype.readHeader
+native	node:v8.Deserializer.prototype	readRawBytes	node:v8.Deserializer.prototype.readRawBytes
+native	node:v8.Deserializer.prototype	readUint32	node:v8.Deserializer.prototype.readUint32
+native	node:v8.Deserializer.prototype	readUint64	node:v8.Deserializer.prototype.readUint64
+native	node:v8.Deserializer.prototype	readValue	node:v8.Deserializer.prototype.readValue
+native	node:v8.Deserializer.prototype	transferArrayBuffer	node:v8.Deserializer.prototype.transferArrayBuffer
 native	node:v8.GCProfiler.prototype	@@dispose	node:v8.GCProfiler.prototype["@@dispose"]
 native	node:v8.GCProfiler.prototype	constructor	node:v8.GCProfiler
+native	node:v8.Serializer.prototype	_getDataCloneError	Error
+native	node:v8.Serializer.prototype	constructor	node:v8.Serializer
+native	node:v8.Serializer.prototype	releaseBuffer	node:v8.Serializer.prototype.releaseBuffer
+native	node:v8.Serializer.prototype	transferArrayBuffer	node:v8.Serializer.prototype.transferArrayBuffer
+native	node:v8.Serializer.prototype	writeDouble	node:v8.Serializer.prototype.writeDouble
+native	node:v8.Serializer.prototype	writeHeader	node:v8.Serializer.prototype.writeHeader
+native	node:v8.Serializer.prototype	writeRawBytes	node:v8.Serializer.prototype.writeRawBytes
+native	node:v8.Serializer.prototype	writeUint32	node:v8.Serializer.prototype.writeUint32
+native	node:v8.Serializer.prototype	writeUint64	node:v8.Serializer.prototype.writeUint64
+native	node:v8.Serializer.prototype	writeValue	node:v8.Serializer.prototype.writeValue
 native	node:v8.default	DefaultDeserializer	node:v8.DefaultDeserializer
 native	node:v8.default	DefaultSerializer	node:v8.DefaultSerializer
 native	node:v8.default	Deserializer	node:v8.Deserializer
@@ -9558,16 +9765,20 @@ native	node:v8.default	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.default	cachedDataVersionTag	node:v8.cachedDataVersionTag
 native	node:v8.default	constructor	Object
 native	node:v8.default	deserialize	node:v8.deserialize
+native	node:v8.default	getCppHeapStatistics	node:v8.getCppHeapStatistics
 native	node:v8.default	getHeapCodeStatistics	node:v8.getHeapCodeStatistics
 native	node:v8.default	getHeapSnapshot	node:v8.getHeapSnapshot
 native	node:v8.default	getHeapSpaceStatistics	node:v8.getHeapSpaceStatistics
 native	node:v8.default	getHeapStatistics	node:v8.getHeapStatistics
 native	node:v8.default	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.default	isStringOneByteRepresentation	node:v8.isStringOneByteRepresentation
 native	node:v8.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:v8.default	queryObjects	node:v8.queryObjects
 native	node:v8.default	serialize	node:v8.serialize
 native	node:v8.default	setFlagsFromString	node:v8.setFlagsFromString
 native	node:v8.default	setHeapSnapshotNearHeapLimit	node:v8.setHeapSnapshotNearHeapLimit
+native	node:v8.default	startCpuProfile	node:v8.startCpuProfile
 native	node:v8.default	stopCoverage	node:v8.stopCoverage
 native	node:v8.default	takeCoverage	node:v8.takeCoverage
 native	node:v8.default	toLocaleString	Object.prototype.toLocaleString
@@ -9579,8 +9790,13 @@ native	node:v8.default.promiseHooks	__defineSetter__	Object.prototype.__defineSe
 native	node:v8.default.promiseHooks	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:v8.default.promiseHooks	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.default.promiseHooks	constructor	Object
+native	node:v8.default.promiseHooks	createHook	node:v8.promiseHooks.createHook
 native	node:v8.default.promiseHooks	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.default.promiseHooks	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.default.promiseHooks	onAfter	node:v8.promiseHooks.onAfter
+native	node:v8.default.promiseHooks	onBefore	node:v8.promiseHooks.onBefore
+native	node:v8.default.promiseHooks	onInit	node:v8.promiseHooks.onInit
+native	node:v8.default.promiseHooks	onSettled	node:v8.promiseHooks.onSettled
 native	node:v8.default.promiseHooks	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:v8.default.promiseHooks	toLocaleString	Object.prototype.toLocaleString
 native	node:v8.default.promiseHooks	toString	Object.prototype.toString
@@ -9601,8 +9817,13 @@ native	node:v8.promiseHooks	__defineSetter__	Object.prototype.__defineSetter__
 native	node:v8.promiseHooks	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:v8.promiseHooks	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.promiseHooks	constructor	Object
+native	node:v8.promiseHooks	createHook	node:v8.promiseHooks.createHook
 native	node:v8.promiseHooks	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.promiseHooks	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.promiseHooks	onAfter	node:v8.promiseHooks.onAfter
+native	node:v8.promiseHooks	onBefore	node:v8.promiseHooks.onBefore
+native	node:v8.promiseHooks	onInit	node:v8.promiseHooks.onInit
+native	node:v8.promiseHooks	onSettled	node:v8.promiseHooks.onSettled
 native	node:v8.promiseHooks	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:v8.promiseHooks	toLocaleString	Object.prototype.toLocaleString
 native	node:v8.promiseHooks	toString	Object.prototype.toString
@@ -9968,6 +10189,7 @@ native	process	constructor	Object
 native	process	cpuUsage	process.cpuUsage
 native	process	cwd	process.cwd
 native	process	dlopen	process.dlopen
+native	process	emit	process.emit
 native	process	emitWarning	node:process.emitWarning
 native	process	eventNames	process.eventNames
 native	process	execve	process.execve
@@ -10077,18 +10299,18 @@ native	process._preload_modules	unshift	Array.prototype.unshift
 native	process._preload_modules	valueOf	Object.prototype.valueOf
 native	process._preload_modules	values	Array.prototype.values
 native	process._preload_modules	with	Array.prototype.with
-native	process.allowedNodeEnvironmentFlags	@@iterator	Set.prototype.keys
+native	process.allowedNodeEnvironmentFlags	@@iterator	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	process.allowedNodeEnvironmentFlags	__defineGetter__	Object.prototype.__defineGetter__
 native	process.allowedNodeEnvironmentFlags	__defineSetter__	Object.prototype.__defineSetter__
 native	process.allowedNodeEnvironmentFlags	__lookupGetter__	Object.prototype.__lookupGetter__
 native	process.allowedNodeEnvironmentFlags	__lookupSetter__	Object.prototype.__lookupSetter__
-native	process.allowedNodeEnvironmentFlags	add	Set.prototype.add
-native	process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
-native	process.allowedNodeEnvironmentFlags	constructor	Set
-native	process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	process.allowedNodeEnvironmentFlags	add	node:process.NodeEnvironmentFlagsSet.prototype.add
+native	process.allowedNodeEnvironmentFlags	clear	node:process.NodeEnvironmentFlagsSet.prototype.clear
+native	process.allowedNodeEnvironmentFlags	constructor	node:process.NodeEnvironmentFlagsSet
+native	process.allowedNodeEnvironmentFlags	delete	node:process.NodeEnvironmentFlagsSet.prototype.delete
 native	process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
-native	process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
-native	process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
+native	process.allowedNodeEnvironmentFlags	entries	node:process.NodeEnvironmentFlagsSet.prototype.entries
+native	process.allowedNodeEnvironmentFlags	forEach	node:process.NodeEnvironmentFlagsSet.prototype.forEach
 native	process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
@@ -10096,14 +10318,14 @@ native	process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjoi
 native	process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
 native	process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
-native	process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
+native	process.allowedNodeEnvironmentFlags	keys	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
 native	process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
-native	process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
+native	process.allowedNodeEnvironmentFlags	values	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	process.config	__defineGetter__	Object.prototype.__defineGetter__
 native	process.config	__defineSetter__	Object.prototype.__defineSetter__
 native	process.config	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10836,6 +11058,13 @@ ns	Intl	RelativeTimeFormat
 ns	Intl	Segmenter
 ns	Intl	getCanonicalLocales
 ns	Intl	supportedValuesOf
+ns	Iterator	concat
+ns	Iterator	from
+ns	Iterator	length
+ns	Iterator	name
+ns	Iterator	prototype
+ns	Iterator	zip
+ns	Iterator	zipKeyed
 ns	JSON	isRawJSON
 ns	JSON	parse
 ns	JSON	rawJSON
@@ -11382,6 +11611,13 @@ ns	node:async_hooks.executionAsyncResource	length
 ns	node:async_hooks.executionAsyncResource	name
 ns	node:async_hooks.triggerAsyncId	length
 ns	node:async_hooks.triggerAsyncId	name
+ns	node:better-sqlite3.Database	SqliteError
+ns	node:better-sqlite3.Database	length
+ns	node:better-sqlite3.Database	name
+ns	node:better-sqlite3.Database	prototype
+ns	node:better-sqlite3.SqliteError	length
+ns	node:better-sqlite3.SqliteError	name
+ns	node:better-sqlite3.SqliteError	prototype
 ns	node:buffer.atob	length
 ns	node:buffer.atob	name
 ns	node:buffer.btoa	length
@@ -11392,6 +11628,8 @@ ns	node:buffer.isUtf8	length
 ns	node:buffer.isUtf8	name
 ns	node:buffer.resolveObjectURL	length
 ns	node:buffer.resolveObjectURL	name
+ns	node:buffer.transcode	length
+ns	node:buffer.transcode	name
 ns	node:child_process.ChildProcess	length
 ns	node:child_process.ChildProcess	name
 ns	node:child_process.ChildProcess	prototype
@@ -11420,6 +11658,12 @@ ns	node:cluster.fork	length
 ns	node:cluster.fork	name
 ns	node:cluster.setupMaster	length
 ns	node:cluster.setupMaster	name
+ns	node:crypto.Certificate	exportChallenge
+ns	node:crypto.Certificate	exportPublicKey
+ns	node:crypto.Certificate	length
+ns	node:crypto.Certificate	name
+ns	node:crypto.Certificate	prototype
+ns	node:crypto.Certificate	verifySpkac
 ns	node:crypto.Cipheriv	length
 ns	node:crypto.Cipheriv	name
 ns	node:crypto.Cipheriv	prototype
@@ -11488,8 +11732,6 @@ ns	node:crypto.createVerify	length
 ns	node:crypto.createVerify	name
 ns	node:crypto.decapsulate	length
 ns	node:crypto.decapsulate	name
-ns	node:crypto.default.randomUUIDv7	length
-ns	node:crypto.default.randomUUIDv7	name
 ns	node:crypto.diffieHellman	length
 ns	node:crypto.diffieHellman	name
 ns	node:crypto.encapsulate	length
@@ -11552,6 +11794,8 @@ ns	node:crypto.randomInt	length
 ns	node:crypto.randomInt	name
 ns	node:crypto.randomUUID	length
 ns	node:crypto.randomUUID	name
+ns	node:crypto.randomUUIDv7	length
+ns	node:crypto.randomUUIDv7	name
 ns	node:crypto.scrypt	length
 ns	node:crypto.scrypt	name
 ns	node:crypto.scryptSync	length
@@ -11589,6 +11833,7 @@ ns	node:diagnostics_channel.unsubscribe	length
 ns	node:diagnostics_channel.unsubscribe	name
 ns	node:dns.Resolver	length
 ns	node:dns.Resolver	name
+ns	node:dns.Resolver	prototype
 ns	node:dns.getDefaultResultOrder	length
 ns	node:dns.getDefaultResultOrder	name
 ns	node:dns.getServers	length
@@ -11633,6 +11878,7 @@ ns	node:dns.setServers	length
 ns	node:dns.setServers	name
 ns	node:dns/promises.Resolver	length
 ns	node:dns/promises.Resolver	name
+ns	node:dns/promises.Resolver	prototype
 ns	node:dns/promises.getDefaultResultOrder	length
 ns	node:dns/promises.getDefaultResultOrder	name
 ns	node:dns/promises.getServers	length
@@ -12006,20 +12252,6 @@ ns	node:http.createServer	length
 ns	node:http.createServer	name
 ns	node:http.get	length
 ns	node:http.get	name
-ns	node:http.globalAgent.<prototype>.addRequest	length
-ns	node:http.globalAgent.<prototype>.addRequest	name
-ns	node:http.globalAgent.<prototype>.destroy	length
-ns	node:http.globalAgent.<prototype>.destroy	name
-ns	node:http.globalAgent.<prototype>.getName	length
-ns	node:http.globalAgent.<prototype>.getName	name
-ns	node:http.globalAgent.<prototype>.keepSocketAlive	length
-ns	node:http.globalAgent.<prototype>.keepSocketAlive	name
-ns	node:http.globalAgent.<prototype>.on	length
-ns	node:http.globalAgent.<prototype>.on	name
-ns	node:http.globalAgent.<prototype>.once	length
-ns	node:http.globalAgent.<prototype>.once	name
-ns	node:http.globalAgent.<prototype>.reuseSocket	length
-ns	node:http.globalAgent.<prototype>.reuseSocket	name
 ns	node:http.request	length
 ns	node:http.request	name
 ns	node:http.setGlobalProxyFromEnv	length
@@ -12060,20 +12292,6 @@ ns	node:https.createServer	length
 ns	node:https.createServer	name
 ns	node:https.get	length
 ns	node:https.get	name
-ns	node:https.globalAgent.<prototype>.addRequest	length
-ns	node:https.globalAgent.<prototype>.addRequest	name
-ns	node:https.globalAgent.<prototype>.destroy	length
-ns	node:https.globalAgent.<prototype>.destroy	name
-ns	node:https.globalAgent.<prototype>.getName	length
-ns	node:https.globalAgent.<prototype>.getName	name
-ns	node:https.globalAgent.<prototype>.keepSocketAlive	length
-ns	node:https.globalAgent.<prototype>.keepSocketAlive	name
-ns	node:https.globalAgent.<prototype>.on	length
-ns	node:https.globalAgent.<prototype>.on	name
-ns	node:https.globalAgent.<prototype>.once	length
-ns	node:https.globalAgent.<prototype>.once	name
-ns	node:https.globalAgent.<prototype>.reuseSocket	length
-ns	node:https.globalAgent.<prototype>.reuseSocket	name
 ns	node:https.request	length
 ns	node:https.request	name
 ns	node:inspector.Network.dataReceived	length
@@ -12367,6 +12585,9 @@ ns	node:path/win32.relative	length
 ns	node:path/win32.relative	name
 ns	node:path/win32.resolve	length
 ns	node:path/win32.resolve	name
+ns	node:process.NodeEnvironmentFlagsSet	length
+ns	node:process.NodeEnvironmentFlagsSet	name
+ns	node:process.NodeEnvironmentFlagsSet	prototype
 ns	node:process.availableMemory	length
 ns	node:process.availableMemory	name
 ns	node:process.constrainedMemory	length
@@ -12890,15 +13111,19 @@ ns	node:util/types.isWeakSet	length
 ns	node:util/types.isWeakSet	name
 ns	node:v8.DefaultDeserializer	length
 ns	node:v8.DefaultDeserializer	name
+ns	node:v8.DefaultDeserializer	prototype
 ns	node:v8.DefaultSerializer	length
 ns	node:v8.DefaultSerializer	name
+ns	node:v8.DefaultSerializer	prototype
 ns	node:v8.Deserializer	length
 ns	node:v8.Deserializer	name
+ns	node:v8.Deserializer	prototype
 ns	node:v8.GCProfiler	length
 ns	node:v8.GCProfiler	name
 ns	node:v8.GCProfiler	prototype
 ns	node:v8.Serializer	length
 ns	node:v8.Serializer	name
+ns	node:v8.Serializer	prototype
 ns	node:v8.cachedDataVersionTag	length
 ns	node:v8.cachedDataVersionTag	name
 ns	node:v8.deserialize	length
@@ -12915,6 +13140,16 @@ ns	node:v8.getHeapStatistics	length
 ns	node:v8.getHeapStatistics	name
 ns	node:v8.isStringOneByteRepresentation	length
 ns	node:v8.isStringOneByteRepresentation	name
+ns	node:v8.promiseHooks.createHook	length
+ns	node:v8.promiseHooks.createHook	name
+ns	node:v8.promiseHooks.onAfter	length
+ns	node:v8.promiseHooks.onAfter	name
+ns	node:v8.promiseHooks.onBefore	length
+ns	node:v8.promiseHooks.onBefore	name
+ns	node:v8.promiseHooks.onInit	length
+ns	node:v8.promiseHooks.onInit	name
+ns	node:v8.promiseHooks.onSettled	length
+ns	node:v8.promiseHooks.onSettled	name
 ns	node:v8.queryObjects	length
 ns	node:v8.queryObjects	name
 ns	node:v8.serialize	length
@@ -13120,6 +13355,7 @@ ns	process	debugPort
 ns	process	disconnect
 ns	process	dlopen
 ns	process	domain
+ns	process	emit
 ns	process	emitWarning
 ns	process	env
 ns	process	eventNames
@@ -13226,6 +13462,7 @@ ns	process.getActiveResourcesInfo	length
 ns	process.getActiveResourcesInfo	name
 ns	process.getBuiltinModule	length
 ns	process.getBuiltinModule	name
+ns	process.hrtime	bigint
 ns	process.hrtime	length
 ns	process.hrtime	name
 ns	process.kill	length
@@ -13266,12 +13503,10 @@ object	node:cluster.default	settings	node:cluster.settings
 object	node:cluster.default	workers	node:cluster.workers
 object	node:console	default	node:console.default
 object	node:constants	default	node:constants.default
-object	node:crypto	Certificate	node:crypto.Certificate
 object	node:crypto	constants	node:crypto.constants
 object	node:crypto	default	node:crypto.default
 object	node:crypto	subtle	node:crypto.subtle
 object	node:crypto	webcrypto	node:crypto.webcrypto
-object	node:crypto.default	Certificate	node:crypto.default.Certificate
 object	node:crypto.default	constants	node:crypto.default.constants
 object	node:crypto.default	subtle	node:crypto.subtle
 object	node:crypto.default	webcrypto	node:crypto.webcrypto
@@ -13283,7 +13518,10 @@ object	node:dns.default	promises	node:dns.promises
 object	node:dns/promises	default	node:dns.promises
 object	node:domain	_stack	node:domain._stack
 object	node:domain	default	node:domain.default
+object	node:domain._stack	@@unscopables	Array.prototype["@@unscopables"]
 object	node:domain.default	_stack	node:domain.default._stack
+object	node:domain.default._stack	@@unscopables	Array.prototype["@@unscopables"]
+object	node:ffi	default	node:ffi.default
 object	node:fs	constants	node:fs.constants
 object	node:fs	default	node:fs.default
 object	node:fs	promises	node:fs.promises
@@ -13295,10 +13533,12 @@ object	node:http	METHODS	node:http.METHODS
 object	node:http	STATUS_CODES	node:http.STATUS_CODES
 object	node:http	default	node:http.default
 object	node:http	globalAgent	node:http.globalAgent
+object	node:http.METHODS	@@unscopables	Array.prototype["@@unscopables"]
 object	node:http.default	METHODS	node:http.METHODS
 object	node:http.default	STATUS_CODES	node:http.STATUS_CODES
 object	node:http.default	globalAgent	node:http.globalAgent
 object	node:http.globalAgent	freeSockets	node:http.globalAgent.freeSockets
+object	node:http.globalAgent	options	node:http.globalAgent.options
 object	node:http.globalAgent	requests	node:http.globalAgent.requests
 object	node:http.globalAgent	sockets	node:http.globalAgent.sockets
 object	node:http2	constants	node:http2.constants
@@ -13307,9 +13547,12 @@ object	node:http2.default	constants	node:http2.default.constants
 object	node:https	default	node:https.default
 object	node:https	globalAgent	node:https.globalAgent
 object	node:https.default	globalAgent	node:https.globalAgent
+object	node:https.globalAgent	_sessionCache	node:https.globalAgent._sessionCache
 object	node:https.globalAgent	freeSockets	node:https.globalAgent.freeSockets
+object	node:https.globalAgent	options	node:https.globalAgent.options
 object	node:https.globalAgent	requests	node:https.globalAgent.requests
 object	node:https.globalAgent	sockets	node:https.globalAgent.sockets
+object	node:https.globalAgent._sessionCache	map	node:https.globalAgent._sessionCache.map
 object	node:inspector	Network	node:inspector.Network
 object	node:inspector	console	node:inspector.console
 object	node:inspector	default	node:inspector.default
@@ -13317,6 +13560,8 @@ object	node:inspector.default	DOMStorage	node:inspector.default.DOMStorage
 object	node:inspector.default	Network	node:inspector.Network
 object	node:inspector.default	NetworkResources	node:inspector.default.NetworkResources
 object	node:inspector.default	console	node:inspector.console
+object	node:inspector/promises	Network	node:inspector.Network
+object	node:inspector/promises	console	node:inspector.console
 object	node:inspector/promises	default	node:inspector/promises.default
 object	node:inspector/promises.default	DOMStorage	node:inspector.default.DOMStorage
 object	node:inspector/promises.default	Network	node:inspector.Network
@@ -13327,6 +13572,8 @@ object	node:module	_extensions	node:module._extensions
 object	node:module	_pathCache	node:module._pathCache
 object	node:module	builtinModules	node:module.builtinModules
 object	node:module	constants	node:module.constants
+object	node:module.Module.wrapper	@@unscopables	Array.prototype["@@unscopables"]
+object	node:module.builtinModules	@@unscopables	Array.prototype["@@unscopables"]
 object	node:module.constants	compileCacheStatus	node:module.constants.compileCacheStatus
 object	node:net	default	node:net.default
 object	node:os	constants	node:os.constants
@@ -13362,6 +13609,7 @@ object	node:process	stderr	process.stderr
 object	node:process	stdin	process.stdin
 object	node:process	stdout	process.stdout
 object	node:process	versions	node:process.versions
+object	node:process._preload_modules	@@unscopables	Array.prototype["@@unscopables"]
 object	node:process.config	target_defaults	node:process.config.target_defaults
 object	node:process.config	variables	node:process.config.variables
 object	node:process.config.target_defaults	cflags	node:process.config.target_defaults.cflags
@@ -13370,7 +13618,14 @@ object	node:process.config.target_defaults	configurations	node:process.config.ta
 object	node:process.config.target_defaults	defines	node:process.config.target_defaults.defines
 object	node:process.config.target_defaults	include_dirs	node:process.config.target_defaults.include_dirs
 object	node:process.config.target_defaults	libraries	node:process.config.target_defaults.libraries
+object	node:process.config.target_defaults.cflags	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.config.target_defaults.conditions	@@unscopables	Array.prototype["@@unscopables"]
 object	node:process.config.target_defaults.configurations	Release	node:process.config.target_defaults.configurations.Release
+object	node:process.config.target_defaults.defines	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.config.target_defaults.include_dirs	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.config.target_defaults.libraries	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.moduleLoadList	@@unscopables	Array.prototype["@@unscopables"]
+object	node:punycode	default	node:punycode.default
 object	node:querystring	default	node:querystring.default
 object	node:readline	default	node:readline.default
 object	node:readline	promises	node:readline.promises
@@ -13379,8 +13634,8 @@ object	node:repl	builtinModules	node:module.builtinModules
 object	node:repl	default	node:repl.default
 object	node:repl.default	builtinModules	node:module.builtinModules
 object	node:sea	default	node:sea.default
+object	node:sqlite	default	node:sqlite.default
 object	node:stream	promises	node:stream.promises
-object	node:stream.promises	default	node:stream.promises
 object	node:stream/consumers	default	node:stream/consumers.default
 object	node:stream/promises	default	node:stream.promises
 object	node:stream/web	default	node:stream/web.default
@@ -13432,6 +13687,50 @@ object	node:sys.inspect.colors	white	node:sys.inspect.colors.white
 object	node:sys.inspect.colors	whiteBright	node:sys.inspect.colors.whiteBright
 object	node:sys.inspect.colors	yellow	node:sys.inspect.colors.yellow
 object	node:sys.inspect.colors	yellowBright	node:sys.inspect.colors.yellowBright
+object	node:sys.inspect.colors.bgBlack	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgBlue	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgBlueBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgCyan	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgCyanBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgGray	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgGreen	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgGreenBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgMagenta	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgMagentaBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgRed	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgRedBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgWhite	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgWhiteBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgYellow	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgYellowBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.black	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.blink	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.blue	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.blueBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bold	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.cyan	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.cyanBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.dim	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.doubleunderline	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.framed	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.gray	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.green	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.greenBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.hidden	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.inverse	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.italic	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.magenta	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.magentaBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.overlined	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.red	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.redBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.reset	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.strikethrough	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.underline	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.white	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.whiteBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.yellow	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.yellowBright	@@unscopables	Array.prototype["@@unscopables"]
 object	node:test	assert	node:test.assert
 object	node:test	mock	node:test.mock
 object	node:test	snapshot	node:test.snapshot
@@ -13467,6 +13766,13 @@ object	node:zlib	constants	node:zlib.constants
 object	node:zlib	default	node:zlib.default
 object	node:zlib.default	codes	node:zlib.codes
 object	node:zlib.default	constants	node:zlib.constants
+object	process._preload_modules	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.cflags	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.conditions	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.defines	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.include_dirs	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.libraries	@@unscopables	Array.prototype["@@unscopables"]
+object	process.moduleLoadList	@@unscopables	Array.prototype["@@unscopables"]
 prim	node:process	arch	string
 prim	node:process	argv0	string
 prim	node:process	execPath	string
@@ -13504,7 +13810,16 @@ proto	Object.prototype	toString
 proto	Object.prototype	valueOf
 record	node:process	env	process.env
 record	process	env	process.env
+strings	node:http	METHODS	node:http.METHODS
+strings	node:http.default	METHODS	node:http.METHODS
+strings	node:https.globalAgent._sessionCache	list	node:https.globalAgent._sessionCache.list
+strings	node:module	builtinModules	node:module.builtinModules
+strings	node:module	globalPaths	node:module.globalPaths
 strings	node:process	argv	process.argv
 strings	node:process	execArgv	process.execArgv
+strings	node:repl	builtinModules	node:module.builtinModules
+strings	node:repl.default	builtinModules	node:module.builtinModules
+strings	node:tls	rootCertificates	node:tls.rootCertificates
+strings	node:tls.default	rootCertificates	node:tls.rootCertificates
 strings	process	argv	process.argv
 strings	process	execArgv	process.execArgv

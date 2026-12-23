@@ -21,7 +21,7 @@ impl IntRange {
         }
     }
 
-    fn is_nonnegative(self) -> bool {
+    pub(crate) fn is_nonnegative(self) -> bool {
         self.min >= 0
     }
 }
@@ -413,7 +413,14 @@ pub(crate) fn facts_local_ranges() -> bool {
 /// control `PERRY_FACTS_SABOTAGE=localrange` claims the interval's lower
 /// bound alone.
 pub(crate) fn facts_local_range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
-    if !facts_local_ranges() || ctx.wpfacts_off || !ctx.facts_int32_locals.contains(&id) {
+    if !facts_local_ranges() || ctx.wpfacts_off {
+        return None;
+    }
+    // INT64D: an i64-slot local's interval is the same proof, one width up.
+    if let Some(range) = super::int64_local::range(ctx, id) {
+        return Some(range);
+    }
+    if !ctx.facts_int32_locals.contains(&id) {
         return None;
     }
     let &(min, max) = ctx.wpfacts.int32_ranges.get(&id)?;
@@ -554,6 +561,13 @@ fn int_range_expr_inner(
             if !ctx.clamp3_functions.contains(fid) {
                 return None;
             }
+            // The call returns `v` itself where it lies between the bounds:
+            // a fraction, NaN or a string `v` is no integer of the range.
+            if int_range_expr_inner(ctx, &args[0], seen).is_none()
+                && !is_integer_chain(ctx, &args[0])
+            {
+                return None;
+            }
             let lo = int_range_expr_inner(ctx, &args[1], seen)?;
             let hi = int_range_expr_inner(ctx, &args[2], seen)?;
             if lo.max <= hi.min {
@@ -567,6 +581,23 @@ fn int_range_expr_inner(
         }
         _ => None,
     }
+}
+
+/// The ctx-free i32 chain admits `e`: its value is an integer Number.
+fn is_integer_chain(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    super::can_lower_expr_as_i32(
+        e,
+        &ctx.i32_counter_slots,
+        ctx.flat_const_arrays,
+        &ctx.array_row_aliases,
+        ctx.native_facts.integer_locals(),
+        &ctx.const_number_locals,
+        ctx.clamp3_functions,
+        ctx.clamp_u8_functions,
+        ctx.integer_returning_functions,
+        ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
+    )
 }
 
 pub(crate) fn int_range_expr(ctx: &FnCtx<'_>, expr: &Expr) -> Option<IntRange> {
@@ -695,12 +726,17 @@ pub(crate) fn record_int_facts_for_let(
     init: Option<&Expr>,
     mutable: bool,
 ) {
+    keep_copied_ranges(ctx, id);
     let Some(init_expr) = init else {
         ctx.int_range_aliases.remove(&id);
         ctx.nonnegative_integer_locals.remove(&id);
         return;
     };
     let range = int_range_expr(ctx, init_expr);
+    if !mutable {
+        // What an earlier copy of this declaration kept.
+        ctx.int_range_facts.retain(|fact| fact.local_id != id);
+    }
     if !mutable && range.is_some()
         || ctx.index_alias_writers.contains_key(&id)
             && super::index_key::is_char_code(ctx, init_expr)
@@ -709,25 +745,105 @@ pub(crate) fn record_int_facts_for_let(
     } else {
         ctx.int_range_aliases.remove(&id);
     }
-    if range.is_some_and(IntRange::is_nonnegative) {
-        ctx.nonnegative_integer_locals.insert(id);
+    if range.is_some_and(IntRange::is_nonnegative)
+        && !(mutable && super::loop_carried::shared(ctx, id))
+    {
+        start_nonnegative(ctx, id);
     } else {
         ctx.nonnegative_integer_locals.remove(&id);
     }
 }
 
+/// `id` is a non-negative integer from here to the end of the statement list
+/// (`stmt::lower_stmts_from`).
+pub(crate) fn start_nonnegative(ctx: &mut FnCtx<'_>, id: u32) {
+    if ctx.nonnegative_integer_locals.insert(id) {
+        ctx.nonnegative_integer_starts.insert(id);
+    }
+}
+
+/// `id` is about to change: a constant that was computed from it
+/// (`const k = id + 1`) keeps the range it had, and no longer follows what is
+/// proved about `id` from here on.
+fn keep_copied_ranges(ctx: &mut FnCtx<'_>, id: u32) {
+    let copies: Vec<u32> = ctx
+        .int_range_aliases
+        .iter()
+        .filter(|(alias, value)| {
+            **alias != id
+                && super::loop_carried::reads(value, id)
+                && !super::index_key::is_char_code(ctx, value)
+        })
+        .map(|(alias, _)| *alias)
+        .collect();
+    for alias in copies {
+        let range = int_range_expr(ctx, &Expr::LocalGet(alias));
+        ctx.int_range_aliases.remove(&alias);
+        if let Some(range) = range {
+            ctx.int_range_facts.push(IntRangeFact {
+                local_id: alias,
+                // Of no loop: the constant never changes.
+                scope_id: u32::MAX,
+                range,
+            });
+        }
+    }
+}
+
+/// A write keeps "a non-negative integer", or ends it. It cannot start it: it
+/// may run in one branch only, and what follows the branch is lowered with the
+/// same facts. [`starts_nonnegative`] does that where it is known to run.
 pub(crate) fn record_int_facts_for_local_set(ctx: &mut FnCtx<'_>, id: u32, value: &Expr) {
-    ctx.int_range_aliases.remove(&id);
     let remains_nonnegative = int_range_expr(ctx, value).is_some_and(IntRange::is_nonnegative);
+    keep_copied_ranges(ctx, id);
+    ctx.int_range_aliases.remove(&id);
     ctx.int_range_facts.retain(|fact| fact.local_id != id);
-    if remains_nonnegative {
-        ctx.nonnegative_integer_locals.insert(id);
-    } else {
+    if !remains_nonnegative {
         ctx.nonnegative_integer_locals.remove(&id);
     }
+}
+
+/// The local that the statement `expr` makes a non-negative integer.
+pub(crate) fn starts_nonnegative(ctx: &FnCtx<'_>, expr: &Expr) -> Option<u32> {
+    match expr {
+        Expr::LocalSet(id, value)
+            if int_range_expr(ctx, value).is_some_and(IntRange::is_nonnegative)
+                && !super::loop_carried::shared(ctx, *id) =>
+        {
+            Some(*id)
+        }
+        _ => None,
+    }
+}
+
+/// Drop everything lowering proved about the value of the `var` `id`.
+pub(crate) fn forget_var_proofs(ctx: &mut FnCtx<'_>, id: u32) {
+    keep_copied_ranges(ctx, id);
+    ctx.proven_local_types.remove(&id);
+    ctx.array_length_snapshots.remove(&id);
+    ctx.int_range_aliases.remove(&id);
+    ctx.nonnegative_integer_locals.remove(&id);
+    ctx.int_range_facts.retain(|fact| fact.local_id != id);
+    invalidate_local_write_facts(ctx, id);
 }
 
 pub(crate) fn invalidate_local_write_facts(ctx: &mut FnCtx<'_>, id: u32) {
+    invalidate_value_facts(ctx, id);
+    ctx.bounded_buffer_index_pairs
+        .retain(|fact| fact.index_local_id != id && fact.buffer_local_id != id);
+    ctx.guarded_buffer_index_pairs
+        .retain(|fact| fact.index_local_id != id && fact.buffer_local_id != id);
+    ctx.receiver_descriptors
+        .invalidate_bounded_indices_for_local(id);
+}
+
+/// The part of [`invalidate_local_write_facts`] about the value `id` has at
+/// this point: aliases of it, lengths it is a bound or the source of.
+///
+/// The rest are facts of a whole loop. The loop that makes one has checked
+/// that its body does not write the counter, so they outlive the start of
+/// that loop, which ends the facts here (`loop_carried::enter`).
+pub(crate) fn invalidate_value_facts(ctx: &mut FnCtx<'_>, id: u32) {
     ctx.guarded_discriminant_aliases.remove(&id);
     // Drop the forward link AND any alias whose chain passes through `id` —
     // a stale `other -> id` link would otherwise resolve `other` to the
@@ -743,13 +859,6 @@ pub(crate) fn invalidate_local_write_facts(ctx: &mut FnCtx<'_>, id: u32) {
 
     ctx.min_length_bounds
         .retain(|bound_id, buffer_ids| *bound_id != id && !buffer_ids.contains(&id));
-
-    ctx.bounded_buffer_index_pairs
-        .retain(|fact| fact.index_local_id != id && fact.buffer_local_id != id);
-    ctx.guarded_buffer_index_pairs
-        .retain(|fact| fact.index_local_id != id && fact.buffer_local_id != id);
-    ctx.receiver_descriptors
-        .invalidate_bounded_indices_for_local(id);
 
     let mut stale_length_views = Vec::new();
     let mut owner_reassignment_views = Vec::new();
@@ -785,6 +894,7 @@ pub(crate) fn invalidate_local_write_facts(ctx: &mut FnCtx<'_>, id: u32) {
 }
 
 pub(crate) fn record_int_facts_for_update(ctx: &mut FnCtx<'_>, id: u32, op: UpdateOp) {
+    keep_copied_ranges(ctx, id);
     ctx.int_range_aliases.remove(&id);
     let was_nonnegative = ctx.nonnegative_integer_locals.contains(&id);
 
@@ -816,9 +926,7 @@ pub(crate) fn record_int_facts_for_update(ctx: &mut FnCtx<'_>, id: u32, op: Upda
     let active_range = int_range_for_local(ctx, id, &mut std::collections::HashSet::new());
     let remains_nonnegative = active_range.is_some_and(IntRange::is_nonnegative)
         || matches!(op, UpdateOp::Increment) && was_nonnegative;
-    if remains_nonnegative {
-        ctx.nonnegative_integer_locals.insert(id);
-    } else {
+    if !remains_nonnegative {
         ctx.nonnegative_integer_locals.remove(&id);
     }
 }
@@ -846,6 +954,8 @@ fn index_local_with_addend(expr: &Expr) -> Option<(u32, i64)> {
     }
 }
 
+/// `i < K` / `i <= K` at the top of a `while` body: `i` is in `[0, K]` when it
+/// is a non-negative integer in every iteration.
 pub(crate) fn while_condition_range_fact(
     ctx: &FnCtx<'_>,
     condition: &Expr,
@@ -864,27 +974,27 @@ pub(crate) fn while_condition_range_fact(
     let upper = exact_i64_expr(ctx, right)?
         .checked_sub(addend)?
         .checked_sub(if matches!(op, CompareOp::Lt) { 1 } else { 0 })?;
-    let lower = if let Some(range) =
-        int_range_for_local(ctx, local_id, &mut std::collections::HashSet::new())
-    {
-        range.min
-    } else if ctx.nonnegative_integer_locals.contains(&local_id) {
+    // A call in the body can write a shared counter.
+    if super::loop_carried::shared(ctx, local_id) {
+        return None;
+    }
+    // The entry of the loop left only what every iteration keeps
+    // (`loop_carried::enter`).
+    let lower = if ctx.nonnegative_integer_locals.contains(&local_id) {
         0
     } else {
-        return None;
+        int_range_for_local(ctx, local_id, &mut std::collections::HashSet::new())
+            .filter(|range| range.is_nonnegative())?
+            .min
     };
-    if lower <= upper {
-        Some(IntRangeFact {
-            local_id,
-            scope_id,
-            range: IntRange {
-                min: lower.max(0),
-                max: upper,
-            },
-        })
-    } else {
-        None
-    }
+    (lower <= upper).then_some(IntRangeFact {
+        local_id,
+        scope_id,
+        range: IntRange {
+            min: lower,
+            max: upper,
+        },
+    })
 }
 
 pub(crate) fn bounds_for_buffer_access_width(
@@ -1143,6 +1253,10 @@ fn guarded_buffer_index(
         .receiver_descriptors
         .buffer_view(buffer_local_id)
         .is_some_and(|view| view.length_fixed)
+    {
+        return None;
+    }
+    if super::loop_carried::shared(ctx, index_local_id) || ctx.boxed_vars.contains(&buffer_local_id)
     {
         return None;
     }

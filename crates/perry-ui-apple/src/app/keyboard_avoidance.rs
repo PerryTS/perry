@@ -160,16 +160,14 @@ unsafe fn scroll_focused_field_into_view(keyboard_height: f64) {
     }
 
     // Find the first responder
-    let app: *const AnyObject =
-        msg_send![AnyClass::get(c"UIApplication").unwrap(), sharedApplication];
-    let key_window: *const AnyObject = msg_send![app, keyWindow];
-    if key_window.is_null() {
+    let Some(key_window) = crate::uikit::window::key_window() else {
         return;
-    }
+    };
 
     // Use a private but widely-used method to find first responder
     // Alternatively, walk the view hierarchy
-    let first_responder: *const AnyObject = find_first_responder(key_window as *const AnyObject);
+    let first_responder: *const AnyObject =
+        find_first_responder(Retained::as_ptr(&key_window).cast());
     if first_responder.is_null() {
         return;
     }

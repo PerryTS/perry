@@ -121,14 +121,30 @@ unsafe fn array_own_indices_in(arr: *const ArrayHeader, from: u32, to: u32) -> V
 /// # Safety
 /// `arr` is a live, forwarding-resolved plain Array (`clean_arr_ptr`'s
 /// result) that does not move while the walk runs: a visit that can collect
-/// must root it and pass its address back through a fresh call.
+/// needs [`array_for_each_own_element_at`].
 pub(crate) unsafe fn array_for_each_own_element(
     arr: *const ArrayHeader,
+    visit: impl FnMut(u32, f64) -> bool,
+) {
+    array_for_each_own_element_at(|| arr, visit)
+}
+
+/// [`array_for_each_own_element`] for a visit that can move the Array: `arr`
+/// answers its address each time it is read.
+///
+/// # Safety
+/// As above, for every answer of `arr`.
+pub(crate) unsafe fn array_for_each_own_element_at(
+    current: impl Fn() -> *const ArrayHeader,
     mut visit: impl FnMut(u32, f64) -> bool,
 ) {
-    let len = (*arr).length;
+    let len = (*current()).length;
     let mut index = 0u32;
-    while index < (*arr).length.min((*arr).capacity) {
+    loop {
+        let arr = current();
+        if index >= (*arr).length.min((*arr).capacity) {
+            break;
+        }
         let bits = *(array_elements_ptr(arr) as *const u64).add(index as usize);
         if bits != crate::value::TAG_HOLE && !visit(index, f64::from_bits(bits)) {
             return;
@@ -138,7 +154,8 @@ pub(crate) unsafe fn array_for_each_own_element(
     if index >= len {
         return;
     }
-    for far in array_own_indices_in(arr, index, len) {
+    for far in array_own_indices_in(current(), index, len) {
+        let arr = current();
         if far >= (*arr).length {
             return;
         }

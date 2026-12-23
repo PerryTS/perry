@@ -1,33 +1,49 @@
 pub mod ad_banner;
+pub mod assets;
 pub mod binding;
+pub mod bottom_nav;
 pub mod callback;
 pub mod canvas;
 pub mod capture;
+pub mod color;
 pub mod command_palette;
 pub mod dialog;
 pub mod drag_drop;
 mod exports;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod frame;
+pub mod gallery;
 pub mod geisterhand;
 pub mod js;
 pub mod key_dispatch;
 pub mod keys;
+pub mod lazy_list;
 pub mod link;
 pub mod locale;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod main_window;
 pub mod media;
 pub mod menu;
+pub mod navigation;
+pub mod pointer;
+pub mod pump;
 pub mod reactive;
+pub mod resize;
+pub mod rich_text;
 pub mod screenshot;
+pub mod scroll_view;
 pub mod slots;
 pub mod sound_level;
 pub mod state;
 pub mod storage;
 pub mod styling_matrix;
 pub mod test_mode;
+pub mod toast;
+pub mod toolbar;
+pub mod tooltip;
 pub mod tree;
 pub mod unsupported;
-pub mod webview_navigation;
+pub mod webview;
 pub mod widget;
 pub mod window;
 
@@ -38,7 +54,7 @@ use perry_ffi::{
 };
 
 pub use keys::{KeyCode, KEY_TABLE};
-pub use perry_ui_model::scroll_end;
+pub use perry_ui_model::{control_size::ControlSize, scroll_end};
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
 

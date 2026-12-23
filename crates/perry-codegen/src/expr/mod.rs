@@ -65,7 +65,7 @@ pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> Str
     let bits = ctx.block().bitcast_double_to_i64(&cached);
     let empty = ctx.block().icmp_eq(I64, &bits, "0");
     let from_l = ctx.block_label(ctx.current_block);
-    let miss_idx = ctx.new_block("classval.miss");
+    let miss_idx = ctx.new_cold_block("classval.miss");
     let join_idx = ctx.new_block("classval.join");
     let miss_l = ctx.block_label(miss_idx);
     let join_l = ctx.block_label(join_idx);
@@ -147,6 +147,8 @@ mod rest_fields_tests;
 pub(crate) mod stack_guard;
 #[cfg(test)]
 mod stack_guard_leaf_tests;
+#[cfg(test)]
+mod store_order_tests;
 pub(crate) mod tdz_module_check;
 pub(crate) use bitset_test::is_u32_bitset_test;
 pub(crate) mod accessor_literal;
@@ -162,6 +164,9 @@ pub(crate) mod facts_number;
 mod helpers;
 mod i32_fast_path;
 mod index;
+pub(crate) mod loop_carried;
+#[cfg(test)]
+mod loop_carried_tests;
 pub(crate) mod nanbox_inline;
 mod native_memory;
 mod native_record;
@@ -175,7 +180,7 @@ mod proven_view_guarded;
 mod range_facts;
 mod regex_literal;
 mod strings;
-mod typed_feedback;
+pub(crate) mod typed_feedback;
 mod url_helpers;
 mod v8_interop;
 pub(crate) mod wpfacts_access;
@@ -210,11 +215,14 @@ pub(crate) use helpers::{
     is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
     unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
+pub(crate) use i32_fast_path::clamp_calls;
+pub(crate) use i32_fast_path::exact as exact_sum;
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
-    can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region, flat_const_index_get_target,
-    imul_operand_i32_lowerable_in_current_region, is_exact_int32_write, is_known_i32_range,
-    lower_expr_as_i32, lower_expr_native, lower_imul_operand_i32, lower_packed_u32_loop_index_get,
+    bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
+    flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
+    is_exact_int32_write, is_known_i32_range, lower_expr_as_i32, lower_expr_native,
+    lower_imul_operand_i32, lower_packed_u32_loop_index_get, selection_lowers_as_i32,
     try_flat_const_2d_int, try_lower_flat_const_index_get,
 };
 pub(crate) use index::lower_index_set_fast;
@@ -241,11 +249,11 @@ pub(crate) use proven_view_guarded::{
     try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
 };
 pub(crate) use range_facts::{
-    bounds_for_buffer_access_width, effective_alias_state_for_access,
+    bounds_for_buffer_access_width, effective_alias_state_for_access, forget_var_proofs,
     guarded_buffer_indices_for_condition, int_range_expr, invalidate_local_write_facts,
     local_value_alias_root, record_int_facts_for_let, record_int_facts_for_local_set,
-    record_int_facts_for_update, record_local_value_alias_for_write, while_condition_range_fact,
-    IntRange, IntRangeFact,
+    record_int_facts_for_update, record_local_value_alias_for_write, start_nonnegative,
+    starts_nonnegative, while_condition_range_fact, IntRange, IntRangeFact,
 };
 pub(crate) use range_facts::{facts_local_range, facts_local_ranges};
 pub(crate) use strings::emit_string_literal_global;
@@ -261,8 +269,7 @@ pub(crate) use v8_interop::{
 pub(crate) use write_barrier::{
     emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
     emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
-    emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_scalar_aware_on_block,
-    emit_jsvalue_slot_store_value_tested, emit_jsvalue_slot_store_with_value_bits_on_block,
+    emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_value_tested,
     emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
     emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
     emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier,
@@ -313,13 +320,15 @@ mod index_append_layout_note_tests;
 #[cfg(test)]
 mod index_set_add_tests;
 #[cfg(test)]
-mod index_set_boxed_tests;
-#[cfg(test)]
 mod index_set_barrier_tests;
+#[cfg(test)]
+mod index_set_boxed_tests;
 #[cfg(test)]
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
+#[cfg(test)]
+mod oob_nan_tests;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]
@@ -331,8 +340,6 @@ mod region_loop_tests;
 mod repsel_gates;
 mod scalar_slot_root;
 pub(crate) mod shadow_inline;
-#[cfg(test)]
-mod oob_nan_tests;
 #[cfg(test)]
 mod typed_element_tests;
 #[cfg(all(test, feature = "target-wasi"))]
@@ -372,7 +379,7 @@ pub(crate) use slot_rep::{
     canonical_i32_locals_enabled, canonical_local_i32_slot, canonical_str_locals_enabled,
     collect_canonical_str_ineligible_locals, collect_closure_referenced_locals,
     deny_canonical_context, deny_canonical_i32, load_canonical_local_boxed, local_is_canonical_str,
-    local_rep_is_canonical_i32, note_canonical_local, ptr_shape_context_rule_text,
+    local_rep_is_canonical_i32, note_canonical_local, ptr_shape_context_rule_text, restore_locals,
     store_canonical_local_from_double, CanonicalI32Denial, SlotRep, PTR_SHAPE_NO_ACCESS_SITE,
     PTR_SHAPE_REGION_AUTHORITY, PTR_SHAPE_SCALAR_REPLACED,
 };
@@ -537,6 +544,9 @@ pub(crate) struct FnCtx<'a> {
     /// initializer. Unlike `local_types`, this map never receives a declared
     /// annotation or a type inferred from one.
     pub proven_local_types: std::collections::HashMap<u32, HirType>,
+    /// `var` bindings whose declarator's proofs end before some later read
+    /// (`collectors::var_proof_scope`, applied by `stmt::end_var_proofs`).
+    pub var_proof_scopes: &'a crate::collectors::var_proof_scope::VarProofScopes,
     /// Closed World 5d (`collectors/typed_locals.rs`): body locals whose
     /// every executable write produces this type by construction and whose
     /// every read follows a write. Holds at every read, reassigned or not.
@@ -869,7 +879,7 @@ pub(crate) struct FnCtx<'a> {
     /// Per-function param signature: `(declared_param_count,
     /// has_rest_param)`. Used by FuncRef call sites to know whether
     /// to bundle trailing arguments into a rest array.
-    pub func_signatures: &'a std::collections::HashMap<u32, (usize, bool, bool, bool)>,
+    pub func_signatures: &'a std::collections::HashMap<u32, (usize, bool, bool)>,
     /// Function declarations where Perry appended a synthetic trailing
     /// `arguments` binding. Unlike a real rest parameter, it must receive
     /// every actual argument while fixed parameters still receive their
@@ -932,6 +942,10 @@ pub(crate) struct FnCtx<'a> {
     /// (`collectors::contents_stable_bindings`): the only bindings that may
     /// keep a proof about their object's contents (`admits_contents_proof`).
     pub contents_stable_bindings: &'a std::collections::HashSet<u32>,
+    /// Module-wide option-stable bindings
+    /// (`collectors::option_stable_bindings`): a bound option literal is read
+    /// at compile time only for these (`option_object_locals`).
+    pub option_stable_bindings: &'a std::collections::HashSet<u32>,
     /// Empty-literal bindings a later loop pushes into
     /// (`collectors::loop_pushed_arrays`): their `[]` is born with the larger
     /// append reserve.
@@ -994,6 +1008,11 @@ pub(crate) struct FnCtx<'a> {
     /// for the invocation, so these SSA values remain valid across safepoints
     /// even though the closure object itself may relocate.
     pub trusted_box_capture_ptrs: std::collections::HashMap<u32, TrustedBoxCapturePtr>,
+    /// R-SCOPE-BASE-ROOT: a closure body's captured scope object bases, by
+    /// capture index, loaded once at entry into a frame root
+    /// (`closure_capture_cells::cache_scope_bases`). `scope_env::access::load_base`
+    /// reads these instead of the closure's capture slot.
+    pub scope_capture_bases: std::collections::HashMap<u32, String>,
     /// Cell roots a statement of an enclosing (or the current) statement
     /// list initialized, so a closure born below needs no birth check for them
     /// (`crate::stmt::binding_cell`).
@@ -1007,7 +1026,10 @@ pub(crate) struct FnCtx<'a> {
     /// initialized from object literals / anonymous-shape literals. This lets
     /// native constructor lowering read `const init = {...}; new Request(url,
     /// init)` with the same field extractor used for inline object literals.
-    pub option_object_locals: std::collections::HashMap<u32, Vec<(String, Expr)>>,
+    /// `None`: a bound option literal code may write before a call reads it
+    /// (not option-stable): a call reads it from the object at run time, and
+    /// a call that only reads a literal refuses it.
+    pub option_object_locals: std::collections::HashMap<u32, Option<Vec<(String, Expr)>>>,
     /// Immutable locals initialized directly by an ordinary object allocation
     /// (literal, spread, or a completely proven literal constructor). This
     /// structural provenance excludes factory return
@@ -1255,6 +1277,12 @@ pub(crate) struct FnCtx<'a> {
     /// `number_by_construction_locals` this says nothing about the operands
     /// of the writes, which keep their own lowering.
     pub facts_number_locals: &'a std::collections::HashSet<u32>,
+    /// Boxed or captured bindings the whole-program facts prove hold only
+    /// Numbers (R-NUM-CELL, `codegen/facts_number_locals.rs`). They keep
+    /// their cell; a read is the raw double, an update is inline and a store
+    /// has no write barrier. Never in `facts_number_locals`, which also
+    /// promises a plain frame slot without a root.
+    pub facts_number_cells: &'a std::collections::HashSet<u32>,
     /// Locals the whole-program interval proof shows hold only int32 values
     /// (`codegen/facts_int32_locals.rs`).
     pub facts_int32_locals: &'a std::collections::HashSet<u32>,
@@ -1443,10 +1471,35 @@ pub(crate) struct FnCtx<'a> {
     /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
     /// call blocks are cut afterwards.
     pub nopoll_clone_depth: u32,
+    /// Depth of loop copies being lowered whose emitted blocks
+    /// `clone_body::enter_only_if_leaf` checks afterwards: a copy that keeps
+    /// a collecting call is never entered.
+    pub leaf_checked_copy_depth: u32,
     /// Typed receivers a nopoll fast copy loaded once at its entry
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// R-TA-INT-CMP-BRANCH: the `if` test being lowered (by address) and its
+    /// then/else labels. When that very expression lowers as an integer
+    /// element compare, both of its arms branch to the labels and the block
+    /// is left terminated (`stmt/if_stmt.rs`). Taken by the first compare
+    /// that sees it.
+    pub branch_test: Option<(usize, String, String)>,
+    /// R-LOOP-NOPOLL-STRIDE: while a `while` loop's call-free copy is
+    /// lowered, its stride counter slot, the generic copy's label, and the
+    /// blocks that count it down (`safepoint::emit_stride_test`).
+    pub nopoll_stride: Option<(String, String, Vec<usize>)>,
+    /// R-NOPOLL-PRIVATE: while a loop's call-free copy is lowered, where it
+    /// leaves to and the inner clones that hold locals in private storage.
+    pub nopoll_private: Option<crate::stmt::NopollPrivate>,
+    /// R-NOPOLL-RESUME: while a split loop's generic copy is lowered, the
+    /// address of that loop's init. A cut from the call-free copy enters the
+    /// generic copy mid-loop, where the init's literal is not the counter.
+    pub nopoll_resumed_init: Option<usize>,
+    /// R-TA-HOLD: binding -> (kind, length slot, base slot).
+    pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
+    /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
+    pub ta_hold_regions: Vec<crate::expr::ta_hold::Region>,
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
     /// path, so that lowering does not take the rule again and recurse.
     pub ta_int_cmp_off: bool,
@@ -1490,6 +1543,26 @@ pub(crate) struct FnCtx<'a> {
     /// genuinely-boxed use sites. See `expr/slot_rep.rs` for the mechanism,
     /// eligibility, and the range-soundness audit.
     pub local_slot_reps: std::collections::HashMap<u32, SlotRep>,
+    /// INT64D: LocalId -> the `i64` alloca of a local the facts give `I64`
+    /// (`int64_local`), its only storage. Its `local_slot_reps` entry is
+    /// `SlotRep::I64`; it is never in `i32_counter_slots` or `locals` (a
+    /// bound parameter keeps its unwritten entry slot in `locals`).
+    pub i64_local_slots: std::collections::HashMap<u32, int64_local::IntSlot>,
+    /// R-U8-ARITH lane locals (`u8_arith::lower_let`): a `const` whose
+    /// initializer is a lane value, held as the pair beside its own slot.
+    pub u8_lane_locals: std::collections::HashMap<u32, crate::expr::u8_arith::LaneLocal>,
+    /// R-INT-OR-MISS (`int_or_miss`): the body's walk and its pair locals.
+    pub iom: crate::expr::int_or_miss::State,
+    /// The `const` the statement being lowered declares, when every later
+    /// read of it stands in a lane (`u8_arith::lane_only_let`).
+    pub u8_lane_let: Option<u32>,
+    /// R-U8-ARITH miss arm (`u8_arith::MissArm`): set while the value tree
+    /// of a one-statement lane store is lowered; a lane read then ends its
+    /// cold arm by finishing the statement instead of merging a miss flag.
+    pub u8_miss_arm: Option<crate::expr::u8_arith::MissArm>,
+    /// R-U32-LANE (`exact_local::lower_let`): a `const` whose value is an
+    /// exact integer, held as an `i64` beside its own slot.
+    pub exact_lane_locals: std::collections::HashMap<u32, crate::expr::exact_local::ExactLocal>,
 
     /// Whether this function context permits canonical-i32 storage selection.
     /// False for async / generator / `was_plain_async` bodies — the async-to-
@@ -1658,6 +1731,9 @@ pub(crate) struct FnCtx<'a> {
     /// an I32 `return` hands back the raw i32, and check
     /// mode witnesses every returned value against it (§5).
     pub sig_return: Option<crate::codegen::FactsRep>,
+    /// Check mode: the typed entry's I32 result is tolerated
+    /// (`FactsSignature::ret_zero_tol`): its witness admits `-0`.
+    pub sig_return_zero_tol: bool,
     /// VR-3b: the value record this typed entry returns as its
     /// lanes (`codegen::record_sig::lower_return`).
     pub sig_record_return: Option<crate::codegen::FactsRecRep>,
@@ -1834,6 +1910,9 @@ pub(crate) struct FnCtx<'a> {
     /// constructor being inlined. Pushed when entering a scalar-replaced
     /// ctor body, popped on exit. PropertySet on `this` inside the ctor
     /// routes to the alloca in `scalar_replaced[top]`.
+    /// Non-empty exactly while `this` names a scalar-replaced binding: an
+    /// inlined construction with a heap instance (`lower_call::new`) sets it
+    /// aside for its extent.
     pub scalar_ctor_target: Vec<u32>,
 
     /// Non-escaping `new` locals identified by escape analysis. Maps
@@ -1939,6 +2018,8 @@ pub(crate) struct FnCtx<'a> {
     pub typed_i1_method_param_reps:
         &'a std::collections::HashMap<(String, String), Vec<crate::codegen::TypedParamRep>>,
     pub typed_f64_closures: &'a std::collections::HashSet<u32>,
+    /// R-CLOSURE-SIG: closures with a typed `C$sig` body (CrossModuleCtx).
+    pub closure_signatures: &'a std::collections::HashMap<u32, crate::codegen::FactsSignature>,
     pub typed_i32_closures: &'a std::collections::HashSet<u32>,
     pub typed_i1_closures: &'a std::collections::HashSet<u32>,
     pub typed_i1_closure_param_reps:
@@ -1987,11 +2068,11 @@ pub(crate) struct FnCtx<'a> {
 
     /// (Issue #50) Per-function row aliases. When a function declares
     /// `let krow = X[i]` where `X` is in `flat_const_arrays`, this map
-    /// records `krow_id → (X_id, <cloned row_index expr>)`. The
+    /// records `krow_id → (X_id, <i32 slot of the row>)`. The
     /// `IndexGet` lowering then recognises `krow[j]` as a flat-const
     /// access and emits the same fast path as the inline `X[i][j]`
     /// shape.
-    pub array_row_aliases: std::collections::HashMap<u32, (u32, Box<perry_hir::Expr>)>,
+    pub array_row_aliases: std::collections::HashMap<u32, (u32, String)>,
 
     /// Pre-computed `ptr`-typed data-base-pointer slots for Buffer/Uint8Array
     /// locals. When HIR facts prove a non-mutable local owns a fresh u8 buffer,
@@ -2045,6 +2126,17 @@ pub(crate) struct FnCtx<'a> {
     pub int32_shadow_plan: std::collections::HashSet<u32>,
     /// Local id → the i32 slot holding its ToInt32 (`int32_shadow`).
     pub int32_shadows: std::collections::HashMap<u32, String>,
+    /// Locals of this body worth a double shadow of their ToNumber
+    /// (`number_shadow::plan`).
+    pub number_shadow_plan: std::collections::HashSet<u32>,
+    /// Local id → the double slot holding its ToNumber (`number_shadow`).
+    pub number_shadows: std::collections::HashMap<u32, String>,
+    /// i32 slots of the raw element word a `let` was initialized from
+    /// (`int_twin`).
+    pub int_twins: crate::expr::int_twin::Twins,
+    /// R-REGION-VAR: counters whose `for (var j = a; ...)` head was lowered as
+    /// the declaration in front of the loop.
+    pub var_heads: std::collections::HashSet<u32>,
     /// Scoped local integer ranges derived from loop/while guards.
     pub int_range_facts: Vec<IntRangeFact>,
     /// Monotonic source for loop-local proof scopes. Loop exit removes only
@@ -2054,6 +2146,9 @@ pub(crate) struct FnCtx<'a> {
     /// Mutable locals known to be non-negative at the current point. While
     /// guards provide the upper bound; this set supplies the lower bound.
     pub nonnegative_integer_locals: std::collections::HashSet<u32>,
+    /// Those of them that the statement list being lowered made one
+    /// (`range_facts::start_nonnegative`): they end with the list.
+    pub nonnegative_integer_starts: std::collections::HashSet<u32>,
     /// #10509: synthesized `arguments` locals whose slot holds the caller's
     /// raw argument bundle because the prologue proved the Arguments object
     /// unobservable (`codegen::arguments::arguments_elision`). Their
@@ -2090,6 +2185,9 @@ pub(crate) struct TrustedBoxCapturePtr {
     /// Integer address of the cell (`bits` for a box, `bits + 8 * index` for
     /// a scope slot), for the trusted accessor's cold TDZ arm.
     pub cell_bits: String,
+    /// Whether `bits` was loaded from a frame root (the reload pass re-reads
+    /// it below each collection point). An unrooted entry is a plain load.
+    pub rooted: bool,
 }
 
 /// (Issue #50) Info about a flat-folded const 2D int array.
@@ -2841,7 +2939,7 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
     let resume_ptr = ctx.block().gep(I64, &context, &[(I64, "2")]);
     let resume = ctx.block().load(I64, &resume_ptr);
     let unmarked = ctx.block().icmp_eq(I64, &resume, "-1");
-    let mark_idx = ctx.new_block("versioned_callback.deopt.mark");
+    let mark_idx = ctx.new_cold_block("versioned_callback.deopt.mark");
     let continue_idx = ctx.new_block("versioned_callback.deopt.continue");
     let mark_label = ctx.block_label(mark_idx);
     let continue_label = ctx.block_label(continue_idx);
@@ -3074,7 +3172,13 @@ impl<'a> FnCtx<'a> {
     /// narrowing that outlives its branch, which is the wrong-code shape this
     /// module exists to prevent. Inventoried by
     /// `scripts/local_binding_type_audit.py` like the other two accessors.
+    ///
+    /// A `var` whose proofs end with a statement list has none to restore: the
+    /// code in between may have ended it.
     pub(crate) fn snapshot_guarded_proof(&self, id: &u32) -> Option<HirType> {
+        if self.var_proof_scopes.contains_key(id) {
+            return None;
+        }
         self.proven_local_types.get(id).cloned()
     }
 
@@ -3393,6 +3497,15 @@ impl<'a> FnCtx<'a> {
         self.func.num_blocks() - 1
     }
 
+    /// [`Self::new_block`] for a slow arm this emitter creates itself: a guard
+    /// miss, a generic fallback, a cold or deopt path. A conditional branch
+    /// into it from a non-cold block carries `!prof` weights marking it
+    /// unlikely ([`crate::inst::COLD_ARM_WEIGHTS`]).
+    pub fn new_cold_block(&mut self, name: &str) -> usize {
+        let _ = self.func.create_cold_block(name);
+        self.func.num_blocks() - 1
+    }
+
     /// Label of a block by index — needed when emitting a branch.
     pub fn block_label(&self, idx: usize) -> String {
         self.func
@@ -3434,6 +3547,7 @@ pub(crate) mod array_pop;
 mod array_push;
 mod array_push_own;
 mod arrays_finds;
+pub(crate) mod bigint64;
 mod bigint_set;
 mod binary;
 #[cfg(test)]
@@ -3464,8 +3578,13 @@ mod fs_await;
 mod hit_path_tests;
 pub(crate) mod index_get;
 pub(crate) use index_get::guarded_array::emit_spread_stack_admission;
+mod await_site;
 pub(crate) mod booleans;
+#[cfg(test)]
+mod const_read_binding_tests;
+pub(crate) mod exact_local;
 pub(crate) mod heal_holder;
+pub(crate) mod held_extent;
 pub(crate) mod held_len;
 #[cfg(test)]
 mod index_get_claim_tests;
@@ -3473,7 +3592,10 @@ pub(crate) mod index_key;
 pub(crate) mod int32_key;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
+pub(crate) mod int64_local;
+pub(crate) mod int_or_miss;
 pub(crate) mod int_product;
+pub(crate) mod int_twin;
 #[cfg(test)]
 mod kind_entry_selection_tests;
 pub(crate) mod literal_strings;
@@ -3482,6 +3604,7 @@ mod map_entry_fusion_tests;
 pub(crate) mod masked_window;
 #[cfg(test)]
 mod null_default_numeric_add_tests;
+pub(crate) mod number_shadow;
 pub(crate) mod string_length;
 pub(crate) mod string_window;
 pub(crate) mod suffix_cursor;
@@ -3489,18 +3612,22 @@ pub(crate) mod suffix_cursor;
 #[cfg(test)]
 mod bigint_bitwise_tests;
 #[cfg(test)]
-mod neg_clz_coerce_tests;
+mod bitwise_i32_merge_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
-mod ptr_numarray_access;
+#[cfg(test)]
+mod neg_clz_coerce_tests;
 pub(crate) mod oob_nan;
+mod ptr_numarray_access;
 pub(crate) mod ta_element_read;
+pub(crate) mod ta_hold;
 mod ta_param_f64_read;
 mod toint32;
 #[cfg(test)]
 mod toint32_tests;
 pub(crate) mod typed_element;
+pub(crate) mod u8_arith;
 pub(crate) mod u8_buffer_read;
 #[cfg(test)]
 mod unary_bigint_tests;
@@ -3512,6 +3639,7 @@ pub(crate) use index_get::{
     packed_f64_loop_index_parts,
 };
 pub(crate) use masked_window::masked_window_fact_for_index;
+pub(crate) mod builtin_write_guard;
 /// Rooting coverage for the computed-store arms the TS corpora cannot reach
 /// (#7637, #7638, #7639) — see the module header for why they cannot.
 #[cfg(test)]
@@ -3930,6 +4058,14 @@ pub(crate) fn is_compiler_private_async_i1_control_local(ctx: &FnCtx<'_>, id: u3
 }
 
 pub(crate) fn load_boxed_local_pointer(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<String>> {
+    // R-INT-CELL: an int cell's address is never handed out. Its word is not
+    // a JS value, so a `js_box_get/set` caller would read or write garbage.
+    if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+        anyhow::bail!(
+            "R-INT-CELL: raw cell pointer requested for int cell {id} in {}",
+            ctx.func.name
+        );
+    }
     if generator_control_slots::is_fixed(ctx, id) {
         return generator_control_slots::address(ctx, id).map(Some);
     }
@@ -4047,14 +4183,19 @@ fn lower_async_i32_control_const_compare(
     left: &Expr,
     right: &Expr,
 ) -> Result<Option<LoweredValue>> {
+    // R-INT-CELL: an int cell against an int32 literal is the same `icmp`.
+    let i32_cell = |ctx: &FnCtx<'_>, id: u32| {
+        is_compiler_private_async_i32_control_local(ctx, id)
+            || crate::scope_env::int_cell::is_int_cell(ctx, id)
+    };
     let (id, constant, local_on_left) = match (left, right) {
-        (Expr::LocalGet(id), other) if is_compiler_private_async_i32_control_local(ctx, *id) => {
+        (Expr::LocalGet(id), other) if i32_cell(ctx, *id) => {
             let Some(constant) = i32_constant_expr(other) else {
                 return Ok(None);
             };
             (*id, constant, true)
         }
-        (other, Expr::LocalGet(id)) if is_compiler_private_async_i32_control_local(ctx, *id) => {
+        (other, Expr::LocalGet(id)) if i32_cell(ctx, *id) => {
             let Some(constant) = i32_constant_expr(other) else {
                 return Ok(None);
             };
@@ -4062,10 +4203,14 @@ fn lower_async_i32_control_const_compare(
         }
         _ => return Ok(None),
     };
-    let Some(ptr) = load_boxed_local_pointer(ctx, id)? else {
-        return Ok(None);
+    let value = if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+        crate::scope_env::int_cell::load_i32(ctx, id)?
+    } else {
+        let Some(ptr) = load_boxed_local_pointer(ctx, id)? else {
+            return Ok(None);
+        };
+        generator_control_slots::load_i32(ctx, id, &ptr)
     };
-    let value = generator_control_slots::load_i32(ctx, id, &ptr);
     let constant_s = constant.to_string();
     let (lhs, rhs) = if local_on_left {
         (value.as_str(), constant_s.as_str())
@@ -4193,6 +4338,7 @@ fn finish_numeric_binary(
         }
     };
 
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left_expr, right, &left_value, &right_value);
     let value = match op {
         BinaryOp::Add => ctx.block().fadd(&left_value, &right_value),
         BinaryOp::Sub => ctx.block().fsub(&left_value, &right_value),
@@ -4376,8 +4522,7 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         operand,
     } = expr
     {
-        return Ok(lower_bitwise_operand_i32(ctx, operand)?
-            .map(|v| ctx.block().sub(I32, "0", &v)));
+        return Ok(lower_bitwise_operand_i32(ctx, operand)?.map(|v| ctx.block().sub(I32, "0", &v)));
     }
     if matches!(expr, Expr::IterResultGetValue) {
         return Ok(Some(
@@ -4387,6 +4532,17 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     if let Expr::LocalGet(id) = expr {
         if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
             return Ok(Some(ctx.block().load(I32, &slot)));
+        }
+        // R-U32-LANE: ToInt32 of an exact integer is its low 32 bits.
+        if let Some(low) = exact_local::load_i32(ctx, *id) {
+            return Ok(Some(low));
+        }
+        // R-TOINT32-LOCAL: ToInt32 of a lane local is its lane.
+        // INT64D / R-U32-LANE: ToInt32 of an integer-slot local is the low
+        // 32 bits of its integer.
+        let lane = u8_arith::lower_local_toint32(ctx, *id)?;
+        if let Some(int) = lane.or_else(|| int64_local::load_low32(ctx, *id)) {
+            return Ok(Some(int));
         }
     }
 
@@ -4405,6 +4561,12 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         return Ok(Some(
             lower_expr_native(ctx, expr, ExpectedNativeRep::I32)?.value,
         ));
+    }
+
+    // R-DV-LANE: a facts-proven DataView integer read, and a conditional of
+    // operands, are the operator's i32 without a Number in between.
+    if let Some(value) = i32_fast_path::try_lower_toint32_only_operand(ctx, expr)? {
+        return Ok(Some(value));
     }
 
     let lowered = match crate::try_lower!(ctx, lower_numeric_operand_value(ctx, expr))? {
@@ -4948,6 +5110,14 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             // `lower_expr_native`, which keeps its own raw-f64/i32/i1 reads.
             Ok(None)
         }
+        // R-INT-CELL (`scope_env::int_cell`): an int cell's read is its i32,
+        // its store the stored value's i32 (the expression yields the value).
+        Expr::LocalGet(id) if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            crate::scope_env::int_cell::lower_get(ctx, *id).map(Some)
+        }
+        Expr::LocalSet(id, value) if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            crate::scope_env::int_cell::lower_set(ctx, *id, value).map(Some)
+        }
         Expr::LocalGet(id) if is_compiler_private_async_i32_control_local(ctx, *id) => {
             let Some(ptr) = load_boxed_local_pointer(ctx, *id)? else {
                 return Ok(None);
@@ -5182,6 +5352,23 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             op, left, right, ..
         } => {
             // R-TA-INT-CMP: integer element reads compare as integers.
+            if let Some((_, then_l, else_l)) = ctx
+                .branch_test
+                .take_if(|(at, _, _)| *at == expr as *const Expr as usize)
+            {
+                if typed_element::try_branch_int_compare(
+                    ctx,
+                    *op,
+                    left,
+                    right,
+                    |ctx| compare::lower_unfused(ctx, expr),
+                    &then_l,
+                    &else_l,
+                )? {
+                    // The block is terminated; the `if` emits no branch.
+                    return Ok(Some(LoweredValue::i1("false".to_string())));
+                }
+            }
             if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
                 compare::lower_unfused(ctx, expr)
             })? {
@@ -5265,6 +5452,13 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
         Expr::Binary {
             op, left, right, ..
         } => {
+            // INTSUM1 R-EXACT-SUM: an exact integer chain past int32 is an
+            // i64 sum, `sitofp` once (exact below 2^53).
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+                if let Some(d) = i32_fast_path::exact::try_lower_double(ctx, expr)? {
+                    return Ok(Some(LoweredValue::f64(d)));
+                }
+            }
             if let Some(lowered) = lower_bitwise_binary_value(ctx, *op, left, right)? {
                 return Ok(Some(lowered));
             }

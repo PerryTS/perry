@@ -392,63 +392,124 @@ fn reloadleak_cases(scope: &crate::gc::RuntimeHandleScope) {
     if on("sym") {
         let sym = unsafe { crate::symbol::js_symbol_new(skey("docSym")) };
         let o = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("before"), 1.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("before"),
+            1.0,
+        );
         let _ = crate::value::js_dyn_index_set(f64::from_bits(o.get_nanbox_u64()), sym, num(2.0));
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("after"), 3.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("after"),
+            3.0,
+        );
     }
     if on("heapkey") {
         let k = crate::string::js_string_concat(key("heap"), key("Key"));
         let kv = f64::from_bits(crate::value::JSValue::string_ptr(k).bits());
         let o = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
         let _ = crate::value::js_dyn_index_set(f64::from_bits(o.get_nanbox_u64()), kv, num(1.0));
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("tail"), 3.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("tail"),
+            3.0,
+        );
     }
     if on("nullproto") {
         let o = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
         let o = scope.root_nanbox_u64(o.to_bits());
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("n1"), 1.0);
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("n2"), 2.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("n1"),
+            1.0,
+        );
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("n2"),
+            2.0,
+        );
     }
     if on("docproto") {
         let p = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(p.get_nanbox_u64())), key("pk"), 1.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(p.get_nanbox_u64())),
+            key("pk"),
+            1.0,
+        );
         let o = crate::object::js_object_create(f64::from_bits(p.get_nanbox_u64()));
         let o = scope.root_nanbox_u64(o.to_bits());
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("d1"), 1.0);
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("d2"), 2.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("d1"),
+            1.0,
+        );
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(o.get_nanbox_u64())),
+            key("d2"),
+            2.0,
+        );
     }
     if on("fnprop") || on("fnsym") {
         let c = crate::closure::js_closure_alloc(crate::fn_info!(reloadleak_fn, 0), 0);
         let cv = scope.root_nanbox_u64(crate::value::JSValue::pointer(c as *mut u8).bits());
-        let _ = crate::value::js_dyn_index_set(f64::from_bits(cv.get_nanbox_u64()), skey("fp"), num(1.0));
+        let _ = crate::value::js_dyn_index_set(
+            f64::from_bits(cv.get_nanbox_u64()),
+            skey("fp"),
+            num(1.0),
+        );
         if on("fnsym") {
             let sym = unsafe { crate::symbol::js_symbol_new(skey("fnSym")) };
-            let _ = crate::value::js_dyn_index_set(f64::from_bits(cv.get_nanbox_u64()), sym, num(2.0));
+            let _ =
+                crate::value::js_dyn_index_set(f64::from_bits(cv.get_nanbox_u64()), sym, num(2.0));
         }
     }
     if on("bulk") {
         // RELOADLEAK2: a page-sized document mints many records: objects on
         // a per-document prototype and plain objects with per-document keys.
-        let n: usize = std::env::var("RELOADLEAK_BULK").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let n: usize = std::env::var("RELOADLEAK_BULK")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200);
         let p = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
-        crate::object::js_object_set_field_by_name(obj(f64::from_bits(p.get_nanbox_u64())), key("pk"), 1.0);
+        crate::object::js_object_set_field_by_name(
+            obj(f64::from_bits(p.get_nanbox_u64())),
+            key("pk"),
+            1.0,
+        );
         for i in 0..n {
             let o = crate::object::js_object_create(f64::from_bits(p.get_nanbox_u64()));
             let o = scope.root_nanbox_u64(o.to_bits());
-            crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key(&format!("b{}", i % 17)), 1.0);
-            crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key(&format!("c{i}")), 2.0);
+            crate::object::js_object_set_field_by_name(
+                obj(f64::from_bits(o.get_nanbox_u64())),
+                key(&format!("b{}", i % 17)),
+                1.0,
+            );
+            crate::object::js_object_set_field_by_name(
+                obj(f64::from_bits(o.get_nanbox_u64())),
+                key(&format!("c{i}")),
+                2.0,
+            );
             let q = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
-            crate::object::js_object_set_field_by_name(obj(f64::from_bits(q.get_nanbox_u64())), key(&format!("d{i}")), 1.0);
+            crate::object::js_object_set_field_by_name(
+                obj(f64::from_bits(q.get_nanbox_u64())),
+                key(&format!("d{i}")),
+                1.0,
+            );
             let k = crate::string::js_string_concat(key("e"), key(&format!("{i}")));
             let kv = f64::from_bits(crate::value::JSValue::string_ptr(k).bits());
-            let _ = crate::value::js_dyn_index_set(f64::from_bits(q.get_nanbox_u64()), kv, num(2.0));
+            let _ =
+                crate::value::js_dyn_index_set(f64::from_bits(q.get_nanbox_u64()), kv, num(2.0));
         }
     }
     let _ = undef;
 }
 
 /// RELOADLEAK1: one line per document end.
-fn reloadleak_line(realm: u32, prev: &mut Vec<(u32, u8, u64, u64, u64, u32, bool)>, reached: &HashSet<usize>) {
+fn reloadleak_line(
+    realm: u32,
+    prev: &mut Vec<(u32, u8, u64, u64, u64, u32, bool)>,
+    reached: &HashSet<usize>,
+) {
     let mut by_type: std::collections::BTreeMap<u8, (usize, usize)> = Default::default();
     for &a in reached {
         let h = unsafe { &*((a - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader) };
@@ -456,18 +517,36 @@ fn reloadleak_line(realm: u32, prev: &mut Vec<(u32, u8, u64, u64, u64, u32, bool
         e.0 += 1;
         e.1 += h.size as usize;
     }
-    eprintln!("RELOADLEAK-TYPES doc={realm} {}", by_type.iter().map(|(t, (n, b))| format!("t{t}={n}/{b}B")).collect::<Vec<_>>().join(" "));
+    eprintln!(
+        "RELOADLEAK-TYPES doc={realm} {}",
+        by_type
+            .iter()
+            .map(|(t, (n, b))| format!("t{t}={n}/{b}B"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let recs = crate::object::shapes::reloadleak_records();
     let (canon, backings) = crate::object::canonical_keys::reloadleak_canon_counts();
     let mut b = [0usize; 8];
     for r in &recs {
-        if r.6 { b[0] += 1; continue; }
-        if r.3 != 0 { b[1] += 1; }
-        for (i, (f, _)) in crate::object::shapes::RELOADLEAK_FLAGS.iter().enumerate() {
-            if r.1 & f != 0 { b[2 + i] += 1; }
+        if r.6 {
+            b[0] += 1;
+            continue;
         }
-        if r.2 >> 62 == 1 { b[6] += 1; }
-        if r.2 == u64::MAX { b[7] += 1; }
+        if r.3 != 0 {
+            b[1] += 1;
+        }
+        for (i, (f, _)) in crate::object::shapes::RELOADLEAK_FLAGS.iter().enumerate() {
+            if r.1 & f != 0 {
+                b[2 + i] += 1;
+            }
+        }
+        if r.2 >> 62 == 1 {
+            b[6] += 1;
+        }
+        if r.2 == u64::MAX {
+            b[7] += 1;
+        }
     }
     eprintln!(
         "RELOADLEAK doc={realm} records={} static={} protoword={} ext={} cache={} old={} seen={} classid={} nullproto={} canon_published={canon} backings={backings} rss_kb={}",
@@ -576,7 +655,12 @@ fn run_child(name: &str) -> bool {
     true
 }
 
-fn cycles() -> u32 { std::env::var("RELOADLEAK_DOCS").ok().and_then(|v| v.parse().ok()).unwrap_or(10) }
+fn cycles() -> u32 {
+    std::env::var("RELOADLEAK_DOCS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10)
+}
 
 #[test]
 fn a_dead_document_realm_is_unreachable() {

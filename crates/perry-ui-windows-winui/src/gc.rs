@@ -6,7 +6,7 @@
 //! goes bad at collection #0 and stays bad, surfacing later as
 //! `TypeError: value is not a function` (see
 //! `docs/src/internals/gc-rooting-invariant.md`). Same shape and same fix as
-//! the sibling backends (`perry-ui-macos/src/gc.rs`, `perry-ui-ios/src/gc.rs`,
+//! the sibling backends (`perry-ui-apple/src/gc.rs`, `perry-ui-windows/src/gc.rs`,
 //! #8713).
 //!
 //! Registration also chains `perry-ui-windows`: on the Fluent path this crate

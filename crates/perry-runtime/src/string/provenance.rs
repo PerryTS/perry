@@ -54,7 +54,7 @@ pub(crate) fn raw_string_metadata(data: *const u8, len: u32) -> (u32, u32) {
 /// string-making entry that validates (`js_nanbox_string`, the URL getters,
 /// `js_string_builder_new`, ...) turns Reenters.
 #[inline]
-pub(super) fn is_utf8(bytes: &[u8]) -> bool {
+pub(crate) fn is_utf8(bytes: &[u8]) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         // simdutf8's own cut-over: below one SIMD chunk the scalar check wins.
@@ -122,5 +122,5 @@ fn valid_wtf8_metadata(bytes: &[u8]) -> Option<(u32, bool, bool)> {
 #[inline]
 pub(super) fn combine_string_flags(a: u32, b: u32) -> u32 {
     let proofs = STRING_FLAG_WTF8_VALIDATED | STRING_FLAG_JSON_ESCAPE_FREE;
-    ((a | b) & !proofs) | (a & b & proofs)
+    ((a | b) & STRING_FLAG_HAS_LONE_SURROGATES) | (a & b & proofs)
 }

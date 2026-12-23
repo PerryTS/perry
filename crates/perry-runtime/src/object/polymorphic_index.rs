@@ -60,6 +60,12 @@ unsafe fn rooted_property_key_set(raw: u64, idx: f64, value: f64) {
     let value_handle = scope.root_nanbox_f64(value);
     let key = crate::object::js_to_property_key(idx);
     let key_h = scope.root_nanbox_f64(key);
+    // The built-in-member guard: `idx` is a run-time key.
+    crate::builtin_write_guard::checked_set(
+        crate::value::js_nanbox_pointer(recv.get_raw_const_ptr::<ObjectHeader>() as i64),
+        key_h.get_nanbox_f64(),
+        value_handle.get_nanbox_f64(),
+    );
     let key = key_h.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let recv_bits =
@@ -187,6 +193,12 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
             }
             _ => return f64::from_bits(crate::value::TAG_UNDEFINED),
         }
+    } else if (obj_handle as u64) >> 48 != 0 {
+        // A Number: codegen hands a receiver that is no heap pointer over
+        // with its own bits (`classref_preserving_handle`), and a positive
+        // double has top bits below the NaN-box band. No heap address has
+        // them, so its low 48 bits are no object; a Number has no own index.
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     } else {
         obj_handle as u64
     };
@@ -285,21 +297,53 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
                     return f64::from_bits(v.bits());
                 }
             }
-            if let Some(name) = buffer_key_name(idx) {
-                if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, &name) {
-                    return v;
-                }
-                // The bound closure keeps the name POINTER and re-reads it at
-                // call time, so it must not borrow from `name` — a local
-                // `String` freed the moment this returns.
-                if let Some(method) =
-                    crate::object::buffer_dispatch::buffer_method_name_static(&name)
-                {
-                    return crate::object::js_class_method_bind(
-                        crate::value::js_nanbox_pointer(raw as i64),
-                        method.as_ptr(),
-                        method.len(),
+            let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            if let Some(bytes) = unsafe {
+                crate::string::js_string_key_bytes(
+                    crate::value::JSValue::from_bits(idx.to_bits()),
+                    &mut short,
+                )
+            } {
+                if let Ok(name) = std::str::from_utf8(bytes) {
+                    if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, name) {
+                        return v;
+                    }
+                    if let Some(member) =
+                        crate::object::buffer_dispatch::buffer_written_member(raw as usize, name)
+                    {
+                        return f64::from_bits(member.bits());
+                    }
+                    // #10527: return the canonical `Buffer.prototype` closure
+                    // without allocating a bound closure or key String per read.
+                    if let Some(method) =
+                        crate::object::buffer_dispatch::buffer_prototype_method(raw as usize, name)
+                    {
+                        return f64::from_bits(method.bits());
+                    }
+                    // An inherited method is the function the chain holds.
+                    let inherited = crate::object::field_get_set::byte_view_inherited(
+                        raw as usize,
+                        name.as_bytes(),
                     );
+                    if !inherited.is_undefined() || !crate::buffer::is_key_cell(raw as usize) {
+                        return f64::from_bits(inherited.bits());
+                    }
+                    // The bound closure keeps the name POINTER and re-reads it at
+                    // call time, so it must not borrow from `bytes` (stack/GC).
+                    if let Some(method) =
+                        crate::object::buffer_dispatch::buffer_method_name_static(name)
+                    {
+                        return crate::object::js_class_method_bind(
+                            crate::value::js_nanbox_pointer(raw as i64),
+                            method.as_ptr(),
+                            method.len(),
+                        );
+                    }
+                } else {
+                    let name = String::from_utf8_lossy(bytes);
+                    if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, &name) {
+                        return v;
+                    }
                 }
             }
             return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -495,7 +539,9 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
     }
 
     if let Some(index) = numeric_key_u32_index(idx) {
-        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) } {
+        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value, 0) }
+            .is_some()
+        {
             return;
         }
     }
@@ -528,7 +574,17 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         // Node's Buffer is an ordinary object, so the own key shadows the
         // prototype method, so the write must be kept.
         if let Some(name) = buffer_key_name(idx) {
-            crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
+            if crate::typedarray_props::is_typed_array_owner(raw as usize) {
+                unsafe {
+                    crate::typedarray_props::typed_array_set_property_by_name(
+                        raw as usize,
+                        &name,
+                        value,
+                    );
+                }
+            } else {
+                crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
+            }
         }
         return;
     }

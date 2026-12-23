@@ -152,8 +152,11 @@ thread_local! {
     /// `.stack` shows `at <file>:<line>` instead of `at <anonymous>`.
     ///
     /// Only populated when the program was compiled with `--debug-symbols`
-    /// (the flag that gates the codegen emission). `None` in the default
-    /// build, so release perf and the `<anonymous>` fallback are unchanged.
+    /// (the flag that gates the codegen emission) for a target whose `Error`
+    /// capture records no native frames (Windows, Android, 32-bit). Where
+    /// frames are walked, nothing is stored per call: the line comes from
+    /// the innermost frame's return address through the DWARF line table
+    /// (CALLLOC1, `error_debug_lines.rs`).
     /// Raw `(file_ptr, file_len, line)` of the pending call site. The
     /// pointer is a codegen string-pool rodata global (process lifetime;
     /// `js_set_call_location` is a generated-code-only callee), so storing
@@ -638,9 +641,23 @@ impl CoreError {
     /// order, raised from Node's C++ layer: no `[CODE]` header in its stack
     /// (`new URL` failing: `Object.keys(e)` is `["code", "input", "base"]`).
     pub fn type_error_with_own_strings(message: &[u8], props: &[(&str, &str)]) -> Self {
+        Self::with_own_strings(js_typeerror_new, message, props)
+    }
+
+    /// `RangeError(message)` raised from Node's C++ layer, as
+    /// [`Self::type_error_with_own_strings`].
+    pub fn range_error_with_own_strings(message: &[u8], props: &[(&str, &str)]) -> Self {
+        Self::with_own_strings(js_rangeerror_new, message, props)
+    }
+
+    fn with_own_strings(
+        make: extern "C" fn(*mut StringHeader) -> *mut ErrorHeader,
+        message: &[u8],
+        props: &[(&str, &str)],
+    ) -> Self {
         let scope = crate::gc::RuntimeHandleScope::new();
         let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-        let err = scope.root_raw_mut_ptr(js_typeerror_new(msg));
+        let err = scope.root_raw_mut_ptr(make(msg));
         for &(key, text) in props {
             let text = js_string_from_bytes(text.as_ptr(), text.len() as u32);
             let text = scope.root_nanbox_f64(crate::value::js_nanbox_string(text as i64));
@@ -1035,9 +1052,13 @@ pub extern "C" fn js_error_new_kind_from_value(kind: u32, value: f64) -> *mut Er
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_with_cause_from_value(value: f64, cause: f64) -> *mut ErrorHeader {
+    // The message conversion (a `toString` runs JS) and the error allocation
+    // can run a moving collection: `cause` is read from its root after them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cause = scope.root_args(&[cause]);
     unsafe {
         let ptr = js_error_new_from_value(value);
-        error_set_cause(ptr, cause);
+        error_set_cause(ptr, cause.at(0));
         ptr
     }
 }
@@ -2028,6 +2049,8 @@ static KEEP_ERROR_IS_ERROR: extern "C" fn(f64) -> f64 = js_error_is_error;
 
 #[path = "error_stack_frames.rs"]
 mod stack_frames;
+#[cfg(unix)]
+pub(crate) use stack_frames::native_stack;
 pub(crate) use stack_frames::{
     capture_frames_payload, capture_ips, describe_chain, frames_payload_to_lines, join_stack,
     materialize_error_stack, MAX_CAPTURED_FRAMES,

@@ -1,6 +1,6 @@
 use super::let_buffer_views::{math_min_length_buffer_ids, register_noalias_buffer_view};
 use super::let_object_facts::record_imported_object_alias;
-use super::let_scalar_new::{is_scalar_split, scalar_rebind, scalar_slot};
+use super::let_scalar_new::{is_scalar_split, replaced_type, scalar_rebind, scalar_slot};
 use super::let_stmt_facts::{
     buffer_local_alias_source, is_global_this_value, native_i32_alias_source,
     pod_view_count_source, record_array_length_snapshot, record_pod_rejection,
@@ -31,6 +31,29 @@ pub(crate) fn lower_let(
     // when the initializer emits no call. Invalidate its existing proof at
     // the binding, then use the same receiver-invariance proof as parameters.
     let immutable = !mutable && !ctx.reassigned_locals.contains(&id);
+    // R-U8-ARITH: a `const` of lane arithmetic read only inside lanes keeps
+    // the integer pair; this declaration then stores the pair's value.
+    if ctx.u8_lane_let.take() == Some(id) && immutable {
+        if let Some(init) = init {
+            if crate::expr::u8_arith::lower_let(ctx, id, name, init, ty, mutable)? {
+                return Ok(());
+            }
+        }
+    }
+    // R-U32-LANE: a `const` of an exact integer wider than int32 keeps the
+    // integer in an i64 slot beside its own.
+    if immutable {
+        if let Some(init) = init {
+            if crate::expr::exact_local::lower_let(ctx, id, name, init, ty, mutable)? {
+                return Ok(());
+            }
+        }
+    }
+    // R-INT-OR-MISS: a binding whose every write is an integer-or-miss node
+    // keeps the pair beside its own slot.
+    if crate::expr::int_or_miss::lower_let(ctx, id, name, init, ty, mutable)? {
+        return Ok(());
+    }
     // DYNP E13: a for-in desugar's keys binding; its begin call then takes a
     // bound slot, read by the desugar's `let __n = __keys.length`.
     if let Some(perry_hir::Expr::ForInKeys(recv)) = init {
@@ -117,8 +140,17 @@ pub(crate) fn lower_let(
             } {
                 ctx.const_number_locals.insert(id, value);
             }
-            if let Some(props) = crate::lower_call::extract_options_fields(ctx, init_expr) {
-                ctx.option_object_locals.insert(id, props);
+            // A bound option literal: its fields when no code can write the
+            // object before a call reads it, else `None` (an alias of one is
+            // the same object).
+            let bound = match init_expr {
+                perry_hir::Expr::LocalGet(other) => ctx.option_object_locals.get(other).cloned(),
+                e => crate::lower_call::extract_options_fields(ctx, e).map(Some),
+            };
+            if let Some(props) = bound {
+                let stable = ctx.option_stable_bindings.contains(&id);
+                ctx.option_object_locals
+                    .insert(id, props.filter(|_| stable));
             }
             // Structural allocation provenance, independent of annotations.
             // Do not recognize factories by a parameter name or first argument:
@@ -274,11 +306,12 @@ pub(crate) fn lower_let(
     }
 
     // Issue #50: row-alias detection. When `let krow = X[i]` where
-    // `X` is a folded flat-const 2D int array, record
-    // `krow_id → (X_id, i)` so a later `krow[j]` can lower through
-    // the same flat `[N x i32]` load path as an inline `X[i][j]`.
-    // Only fires for non-mutable lets (reassignment would invalidate
-    // the alias relationship).
+    // `X` is a folded flat-const 2D int array, evaluate the row `i`
+    // here (once, before anything can change its operands) and record
+    // `krow_id → (X_id, row slot)` so a later `krow[j]` can lower
+    // through the same flat `[N x i32]` load path as an inline
+    // `X[i][j]`. Only fires for non-mutable lets (reassignment would
+    // invalidate the alias relationship).
     if !mutable {
         if let Some(
             perry_hir::Expr::IndexGet { object, index, .. }
@@ -287,8 +320,7 @@ pub(crate) fn lower_let(
         {
             if let perry_hir::Expr::LocalGet(const_id) = object.as_ref() {
                 if ctx.flat_const_arrays.contains_key(const_id) {
-                    ctx.array_row_aliases
-                        .insert(id, (*const_id, Box::new((**index).clone())));
+                    crate::expr::bind_flat_const_row(ctx, id, *const_id, index)?;
                 }
             }
         }
@@ -342,6 +374,14 @@ pub(crate) fn lower_let(
             perry_hir::types::Type::Object(Default::default())
         }
         _ => refined_ty,
+    };
+
+    // A row alias of a folded constant table is read from the table and its own
+    // slot holds `undefined`, so a typed-array annotation must not select it.
+    let refined_ty = if ctx.array_row_aliases.contains_key(&id) {
+        replaced_type(refined_ty, perry_hir::types::Type::Any)
+    } else {
+        refined_ty
     };
 
     // Keep runtime-derived evidence separate from the erased declaration.
@@ -468,11 +508,7 @@ pub(crate) fn lower_let(
     // `LocalSet` would heap-allocate into the dummy while the reads kept
     // loading the field slots, which only the first copy wrote, so they read
     // `undefined`. The scalar paths below reuse the existing slots.
-    if (ctx.locals.contains_key(&id)
-        || ctx.local_slot_reps.contains_key(&id)
-        || ctx.closure_captures.contains_key(&id))
-        && !scalar_rebind(ctx, id, init)
-    {
+    if local_is_bound(ctx, id) && !scalar_rebind(ctx, id, init) {
         // A birth table already bore this declaration's closure and stored it
         // in the binding's scope slot (`closure_births`). Record what the
         // store records; the binding is a preallocated cell, so its type
@@ -783,7 +819,9 @@ pub(crate) fn lower_let(
                 ctx.scalar_replaced_split_part_lengths
                     .insert(id, length_slots);
             }
-            ctx.local_types.insert(id, refined_ty);
+            let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
+            ctx.local_types
+                .insert(id, replaced_type(refined_ty, actual));
             if !ctx.locals.contains_key(&id) {
                 let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                 ctx.locals.insert(id, dummy_slot);
@@ -869,7 +907,9 @@ pub(crate) fn lower_let(
             // expression shapes the collector conservatively rejected)
             // still resolves; the actual scalar-replaced reads short-
             // circuit before hitting this slot.
-            ctx.local_types.insert(id, refined_ty);
+            let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
+            ctx.local_types
+                .insert(id, replaced_type(refined_ty, actual));
             if !ctx.locals.contains_key(&id) {
                 let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                 ctx.locals.insert(id, dummy_slot);
@@ -948,7 +988,9 @@ pub(crate) fn lower_let(
             // (conservative collector rejects are possible) resolves
             // — the scalar-replaced PropertyGet/Set paths short-
             // circuit before loading this slot.
-            ctx.local_types.insert(id, refined_ty);
+            let actual = perry_hir::types::Type::Object(Default::default());
+            ctx.local_types
+                .insert(id, replaced_type(refined_ty, actual));
             if !ctx.locals.contains_key(&id) {
                 let dummy_slot = ctx.func.alloca_entry(DOUBLE);
                 ctx.locals.insert(id, dummy_slot);
@@ -972,8 +1014,22 @@ pub(crate) fn lower_let(
     // then store. Same for stack-local lets.
     if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
         ctx.local_types.insert(id, refined_ty.clone());
+        // A function binding initialized at link time already holds its
+        // function, or whatever a cycle partner made the module assign since.
+        if let Some(perry_hir::Expr::FuncRef(func)) = init {
+            if ctx
+                .strings
+                .link_function_bindings
+                .get(&id)
+                .is_some_and(|(linked, _, _)| linked == func)
+            {
+                return Ok(());
+            }
+        }
         if let Some(init_expr) = init {
             let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
+            // R-NUM-GLOBAL: the declarator is a store of the binding.
+            let v = crate::codegen::facts_number_locals::accept_let_value(ctx, id, init_expr, v);
             let g_ref = format!("@{}", global_name);
             emit_root_nanbox_store_for_expr(ctx, &v, &g_ref, init_expr);
 
@@ -1102,6 +1158,12 @@ pub(crate) fn lower_let(
     // the ordinary `ctx.locals` double slot, so a re-declaration must take
     // exactly the pre-phase plain path below (`local_rep_is_canonical_i32`
     // is false for `SlotRep::Str`).
+    // INT64D: a local the facts give `I64` lives in an i64 slot, its only
+    // storage (`expr::int64_local`); a re-declaration stores into the same.
+    if crate::expr::int64_local::lower_let(ctx, id, init)? {
+        ctx.local_types.insert(id, refined_ty.clone());
+        return Ok(());
+    }
     if crate::expr::local_rep_is_canonical_i32(ctx, id) {
         if let Some(init_expr) = init {
             let i32_slots = ctx.i32_counter_slots.clone();
@@ -1111,18 +1173,20 @@ pub(crate) fn lower_let(
             // Check mode witnesses a proven int32 local's stores on the
             // double path (`facts_int32_locals::checked`).
             if !crate::codegen::facts_int32_locals::checked(ctx, id)
-                && crate::expr::can_lower_expr_as_i32(
-                    init_expr,
-                    &i32_slots,
-                    &flat_ca,
-                    &ara,
-                    &int_locals,
-                    &ctx.const_number_locals,
-                    ctx.clamp3_functions,
-                    ctx.clamp_u8_functions,
-                    ctx.integer_returning_functions,
-                    ctx.i32_identity_functions,
-                )
+                && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
+                    || crate::expr::can_lower_expr_as_i32(
+                        init_expr,
+                        &i32_slots,
+                        &flat_ca,
+                        &ara,
+                        &int_locals,
+                        &ctx.const_number_locals,
+                        ctx.clamp3_functions,
+                        ctx.clamp_u8_functions,
+                        ctx.integer_returning_functions,
+                        ctx.i32_identity_functions,
+                        ctx.unsigned_i32_locals,
+                    ))
             {
                 let v_i32 = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
                 let slot = ctx
@@ -1264,7 +1328,7 @@ pub(crate) fn lower_let(
         ctx.i32_counter_slots.insert(id, i32_slot.clone());
         ctx.local_slot_reps.insert(id, rep);
         ctx.local_types.insert(id, refined_ty.clone());
-        crate::expr::note_canonical_local(ctx, id, name, rep);
+        crate::expr::note_canonical_local(ctx, id, name, rep, true);
         if let Some(init_expr) = init {
             let i32_slots = ctx.i32_counter_slots.clone();
             let flat_ca = ctx.flat_const_arrays.clone();
@@ -1273,18 +1337,20 @@ pub(crate) fn lower_let(
             // Check mode witnesses a proven int32 local's stores on the
             // double path (`facts_int32_locals::checked`).
             if !crate::codegen::facts_int32_locals::checked(ctx, id)
-                && crate::expr::can_lower_expr_as_i32(
-                    init_expr,
-                    &i32_slots,
-                    &flat_ca,
-                    &ara,
-                    &int_locals,
-                    &ctx.const_number_locals,
-                    ctx.clamp3_functions,
-                    ctx.clamp_u8_functions,
-                    ctx.integer_returning_functions,
-                    ctx.i32_identity_functions,
-                )
+                && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
+                    || crate::expr::can_lower_expr_as_i32(
+                        init_expr,
+                        &i32_slots,
+                        &flat_ca,
+                        &ara,
+                        &int_locals,
+                        &ctx.const_number_locals,
+                        ctx.clamp3_functions,
+                        ctx.clamp_u8_functions,
+                        ctx.integer_returning_functions,
+                        ctx.i32_identity_functions,
+                        ctx.unsigned_i32_locals,
+                    ))
             {
                 // i32-native init: compute directly in i32, single store.
                 let v_i32 = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
@@ -1337,7 +1403,11 @@ pub(crate) fn lower_let(
     }
     if canonical_str {
         ctx.local_slot_reps.insert(id, crate::expr::SlotRep::Str);
-        crate::expr::note_canonical_local(ctx, id, name, crate::expr::SlotRep::Str);
+        // The selection rests on the static type; the report's `string` needs
+        // the value itself (a user `toString` returns anything).
+        let proven =
+            init.is_some_and(|e| crate::type_analysis::string_value_is_runtime_guaranteed(ctx, e));
+        crate::expr::note_canonical_local(ctx, id, name, crate::expr::SlotRep::Str, proven);
         // Fall through: storage, init lowering, aliasing demotes, and GC
         // binding are exactly the plain path's.
     }
@@ -1468,18 +1538,20 @@ pub(crate) fn lower_let(
             // Check mode witnesses a proven int32 local's stores on the
             // double path (`facts_int32_locals::checked`).
             if !crate::codegen::facts_int32_locals::checked(ctx, id)
-                && crate::expr::can_lower_expr_as_i32(
-                    init_expr,
-                    &i32_slots,
-                    &flat_ca,
-                    &ara,
-                    &int_locals,
-                    &ctx.const_number_locals,
-                    ctx.clamp3_functions,
-                    ctx.clamp_u8_functions,
-                    ctx.integer_returning_functions,
-                    ctx.i32_identity_functions,
-                )
+                && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
+                    || crate::expr::can_lower_expr_as_i32(
+                        init_expr,
+                        &i32_slots,
+                        &flat_ca,
+                        &ara,
+                        &int_locals,
+                        &ctx.const_number_locals,
+                        ctx.clamp3_functions,
+                        ctx.clamp_u8_functions,
+                        ctx.integer_returning_functions,
+                        ctx.i32_identity_functions,
+                        ctx.unsigned_i32_locals,
+                    ))
             {
                 let i32_v = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
                 let unsigned_i32 = ctx.unsigned_i32_locals.contains(&id);
@@ -1766,4 +1838,13 @@ pub(crate) fn lower_let(
         ctx.block().store(DOUBLE, &lit, &slot);
     }
     Ok(())
+}
+
+/// Whether local `id` already has its binding in this function (a slot, an
+/// i32 representation or a closure cell), so a `Stmt::Let` of it stores into
+/// that binding (a hoisted `var`'s declarator, #1803) instead of making one.
+pub(crate) fn local_is_bound(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.locals.contains_key(&id)
+        || ctx.local_slot_reps.contains_key(&id)
+        || ctx.closure_captures.contains_key(&id)
 }

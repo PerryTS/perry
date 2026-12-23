@@ -9,7 +9,9 @@ mod alloc;
 pub(crate) mod births;
 pub(crate) mod body_call;
 mod dispatch;
-pub(crate) use dispatch::bound_intrinsic::{packed_apply_values, try_native_apply};
+pub(crate) use dispatch::bound_intrinsic::{
+    packed_apply_slice, packed_apply_values, try_native_apply,
+};
 mod dynamic_props;
 mod entry_bundle;
 pub(crate) mod native_constructor;
@@ -21,6 +23,8 @@ mod v8_stubs;
 pub(crate) mod wasm_funcref;
 mod wide_call;
 
+#[cfg(test)]
+mod generator_prototype_read_tests;
 #[cfg(test)]
 mod receiver_param_tests;
 #[cfg(test)]
@@ -78,7 +82,9 @@ pub(crate) use dispatch::{
     bound_method_source_func_ptr, coerce_call_this, reify_function_method_value,
     reset_throw_not_callable_counter,
 };
-pub(crate) use dispatch::{call_compiled_body_this, native_call_value_this};
+pub(crate) use dispatch::{
+    call_compiled_body_this, is_primitive_never_callable, native_call_value_this,
+};
 pub(crate) use dispatch::{
     call_with_explicit_this, forward_with_explicit_this, receiver_may_box, ReceiverBinding,
 };
@@ -99,7 +105,7 @@ pub use unbox::{
 pub(crate) use dynamic_props::{
     clone_closure_rebind_this, closure_get_dynamic_prop_keyed, closure_reads_this_from_capture,
     closure_set_via_function_prototype_descriptor, closure_static_prototype_proven,
-    function_prototype_inherited_get,
+    debug_assert_flagged_is_no_arrow, function_prototype_inherited_get,
 };
 pub(crate) use dynamic_props::{
     closure_chain_ends_in_null, closure_define_data_with_attrs,

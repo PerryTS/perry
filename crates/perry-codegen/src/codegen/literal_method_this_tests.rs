@@ -412,10 +412,10 @@ fn anon_shape_is_registered_before_its_shape_id_is_minted() {
 }
 
 /// Cyclic imports can invoke hoisted functions before dependency bodies finish.
-/// Literal infrastructure must be ready then, without publishing declared-class
-/// keys/prototypes/constructors ahead of their existing evaluation boundary.
+/// They may create instances of a declared class and write a module variable, so
+/// literals, class records and global roots must all be ready then.
 #[test]
-fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classes() {
+fn a_module_is_prepared_before_its_dependencies_run() {
     let mut hir = literal_module(method(METHOD, false, false));
     hir.classes.push(anon_shape(2, "Declared", 91, 70));
     let opts = CompileOptions {
@@ -468,26 +468,28 @@ fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classe
         prepare.contains("load i8") && prepare.contains("br i1"),
         "{prepare}"
     );
-    assert!(!prepare.contains("_class_chunk"), "{prepare}");
-    let literal_chunks = ir
+    let chunks = ir
         .split("\n}\n")
         .filter(|chunk| {
             chunk.lines().any(|line| {
                 line.starts_with("define ")
-                    && line.contains("__perry_init_strings_literal_method_this_test_literal_chunk")
+                    && line.contains("__perry_init_strings_literal_method_this_test_chunk")
             })
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(literal_chunks.contains("call void @js_register_class_declaration"));
-    assert!(literal_chunks.contains("@perry_class_keys_literal_method_this_test____AnonShape_"));
-    assert!(!literal_chunks.contains("@perry_class_keys_literal_method_this_test__Declared"));
-    assert!(!literal_chunks.contains("call void @js_register_class_constructor"));
-    assert!(!literal_chunks.contains("call void @js_register_class_getter"));
+    // A dependency in a cycle may create an instance of any class through a
+    // hoisted function, so declared classes are prepared with the literals.
+    assert!(chunks.contains("call void @js_register_class_declaration"));
+    assert!(chunks.contains("@perry_class_keys_literal_method_this_test____AnonShape_"));
+    assert!(chunks.contains("@perry_class_keys_literal_method_this_test__Declared"));
+    assert!(chunks.contains("call void @js_register_class_constructor"));
     let strings = body("__perry_init_strings_literal_method_this_test");
     assert!(
-        strings.find("@__perry_prepare_literals_").unwrap() < strings.find("_class_chunk").unwrap()
+        strings.contains("@__perry_prepare_literals_") && !strings.contains("_chunk"),
+        "every chunk runs in the preparation: {strings}"
     );
+    assert!(prepare.contains("_chunk0()"), "{prepare}");
     assert!(body("literal_method_this_test__init_body")
         .contains("call void @__perry_init_strings_literal_method_this_test()"));
 }

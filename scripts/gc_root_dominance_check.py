@@ -507,7 +507,7 @@ NONCOLLECTING = {
     "js_closure_set_box_capture_ptr", # declared box edge + same raw slot write
     "js_closure_get_capture_bits",   # closure/alloc.rs:463 raw slot read
     "js_closure_set_capture_ptr", "js_closure_get_capture_ptr",
-    "js_box_set_bits", "js_box_set_bits_trusted_no_barrier",
+    "js_box_set_bits",
     "js_capture_cell_assert",                        # box.rs: cell probe, aborts on a non-cell
     "js_box_get_bits",                               # box.rs: raw cell access
     "js_i32_box_set", "js_bool_box_set",
@@ -960,10 +960,10 @@ def _nm_candidates():
                                       "llvm-nm"))
     except OSError:
         pass
-    prefix = os.environ.get("LLVM_SYS_221_PREFIX")
+    prefix = os.environ.get("LLVM_SYS_231_PREFIX")
     if prefix:
         cands.append(os.path.join(prefix, "bin", "llvm-nm"))
-    cands += ["llvm-nm-22", "/opt/homebrew/opt/llvm/bin/llvm-nm",
+    cands += ["llvm-nm-23", "/opt/homebrew/opt/llvm/bin/llvm-nm",
               "/usr/local/opt/llvm/bin/llvm-nm", "llvm-nm", "nm"]
     seen, out = set(), []
     for c in cands:
@@ -1217,7 +1217,7 @@ def verify_symbols_against_archives(archives, roots=SYMBOL_ROOTS):
                   file=sys.stderr)
         if not tried:
             print("  no symbol reader found: install llvm-nm (rustup component "
-                  "add llvm-tools, or LLVM 22) or set PERRY_NM", file=sys.stderr)
+                  "add llvm-tools, or LLVM 23) or set PERRY_NM", file=sys.stderr)
         return 2
     print(f"=== verify-symbols: read with {reader}")
     scanner = runtime_symbols(roots)
@@ -1854,6 +1854,7 @@ POLL_CAPABLE_RUNTIME = {
     "js_symbol_new",
     "js_text_decoder_new",
     "js_url_coerce_base", "js_url_coerce_string",
+    "js_value_to_string_method_arg",
     "js_value_to_string_with_encoding",
     "js_value_to_string_with_encoding_or_radix",
     "js_writable_stream_new_from_sink_object",

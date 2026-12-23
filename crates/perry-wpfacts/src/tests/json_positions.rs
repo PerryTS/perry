@@ -10,15 +10,9 @@
 //! children it walks.
 use super::*;
 
-/// The rule is behind `FactsConfig::json_positions` (default off).
+/// Position classes are on by default (`FactsConfig::no_json_positions`).
 fn facts_on(src: &str) -> ProgramFacts {
-    facts_with(
-        src,
-        FactsConfig {
-            json_positions: true,
-            ..FactsConfig::default()
-        },
-    )
+    facts_with(src, FactsConfig::default())
 }
 
 const CLASSES: &str = "class M { go() { return 1; } }\nclass S { go() { return 2; } }\nconst j: any = JSON.parse(process.argv[2]);\n";
@@ -131,11 +125,18 @@ fn element_class_fields_stay_apart_by_name() {
     );
 }
 
-/// Switch off (the default): one token per parse, so a store into one named
-/// child is read from another (today's merged solve).
+/// Control, without position classes (`FactsConfig::no_json_positions`):
+/// one token per parse, so a store into one named child is read from
+/// another.
 #[test]
 fn control_switch_off_merges_the_children() {
-    let pf = facts(&format!("{CLASSES}j.a.x = new M();\nj.b.x.go();"));
+    let pf = facts_with(
+        &format!("{CLASSES}j.a.x = new M();\nj.b.x.go();"),
+        FactsConfig {
+            no_json_positions: true,
+            ..FactsConfig::default()
+        },
+    );
     let v: Vec<_> = pf
         .sites
         .iter()

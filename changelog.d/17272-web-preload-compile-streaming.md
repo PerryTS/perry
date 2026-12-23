@@ -1,0 +1,1 @@
+perf(web): the `--target web` host compiles the module with `WebAssembly.compileStreaming` while it downloads when the server sends exactly `Content-Type: application/wasm`. Any other `Content-Type`, a parameter such as `; charset=utf-8` included, still works: the host then compiles the downloaded bytes.

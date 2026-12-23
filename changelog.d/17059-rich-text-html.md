@@ -1,0 +1,1 @@
+On GTK4 and Windows, the HTML of a `RichTextEditor` keeps its lines and its special characters through `richTextGetHtml` and `richTextSetHtml`. White space is read as in a browser, so HTML that an earlier version saved there, with bare line feeds, shows its lines joined.

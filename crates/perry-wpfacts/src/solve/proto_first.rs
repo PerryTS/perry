@@ -287,17 +287,46 @@ impl Model {
         }
     }
 
+    /// An exports store is a [[Set]] even on a literal. Its prototype can
+    /// refuse it when frozen, unlike the birth keys in `objproto_set_fails`.
+    pub(crate) fn exports_sure(&self, tm: TmplId, a: Atom) -> bool {
+        let key = &self.atoms[a as usize];
+        let top = self.top_reshaped_any || self.top_reshaped_keys.contains(&a) || self.top_frozen;
+        self.exports_tmpls.contains(&tm)
+            && !self.keys_unsure.contains(&tm)
+            && !self.inst_lose.contains(&tm)
+            && !(top && self.inst_escaped.contains(&tm))
+            && !self.exports_blocked.contains(&tm)
+            && !self.needs_accessor_walk(Key::Named(a))
+            && !self.reshaped_any
+            && !self.reshaped_keys.contains(&a)
+            && !self.objproto_accessor
+            && !(self.objproto_frozen.is_some() && !crate::builtins::object_proto_lacks(key))
+    }
+
+    pub(crate) fn recheck_exports(&mut self) {
+        for tm in self.exports_tmpls.iter().copied().collect::<Vec<_>>() {
+            if self.present_reads.contains_key(&tm) {
+                self.flush_present_reads(tm);
+            }
+        }
+    }
+
     /// The reads of `tm` that found a key no longer sure read `undefined`.
     pub(crate) fn flush_present_reads(&mut self, tm: TmplId) {
         let reads = self.present_reads.remove(&tm).unwrap_or_default();
         let mut kept = Vec::new();
-        for (a, dst) in reads {
-            let sure = !self.keys_unsure.contains(&tm)
-                && (self.tmpls[tm as usize].definite.contains(&a)
-                    || self.spread_sure(tm, a)
-                    || self.inert_sure(tm, a));
+        for (a, dst, exports) in reads {
+            let sure = if exports {
+                self.exports_sure(tm, a)
+            } else {
+                !self.keys_unsure.contains(&tm)
+                    && (self.tmpls[tm as usize].definite.contains(&a)
+                        || self.spread_sure(tm, a)
+                        || self.inert_sure(tm, a))
+            };
             if sure {
-                kept.push((a, dst));
+                kept.push((a, dst, exports));
             } else {
                 self.add_prim(dst, prim::UNDEF);
                 let open = !crate::builtins::object_final_read(&self.atoms[a as usize]);

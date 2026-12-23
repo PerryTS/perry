@@ -133,7 +133,7 @@ fn lower_read(ctx: &mut FnCtx<'_>, e: &Expr, receiver: u32, numeric: bool) -> Re
     let check_deref = ctx.new_block("dread.revalidate.deref");
     let fast = ctx.new_block("dread.fast");
     let load = ctx.new_block("dread.load");
-    let slow = ctx.new_block("dread.slow");
+    let slow = ctx.new_cold_block("dread.slow");
     let merge = ctx.new_block("dread.merge");
     let l = |ctx: &FnCtx<'_>, i| ctx.block_label(i);
     let (check_l, deref_l, fast_l, load_l, slow_l, merge_l) = (
@@ -411,7 +411,7 @@ pub(crate) fn install(ctx: &mut FnCtx<'_>, body: &[Stmt], controls: &[&Expr]) ->
     if receivers.is_empty() {
         return Installed(Vec::new());
     }
-    let is_inert = |x: &Expr| crate::rooting::expr_is_inert_primitive(ctx, x);
+    let is_inert = |x: &Expr| crate::quiet::inert_operation(ctx, x);
     let trusted_of = |e: &Expr| receivers.iter().find(|&&r| read_shape(ctx, e, r)).copied();
     let enders =
         crate::collectors::region_enders_in_stmts_classified(body, controls, &is_inert, &|e| {

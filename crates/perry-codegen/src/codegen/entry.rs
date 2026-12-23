@@ -13,8 +13,7 @@ use crate::types::{DOUBLE, I1, I32, I64, I8, PTR, VOID};
 
 use super::helpers::{
     emit_namespace_populator, enable_module_init_shadow_frame, init_static_fields_early,
-    init_static_fields_late, is_macos_triple, register_module_globals_as_gc_roots,
-    write_barriers_enabled,
+    init_static_fields_late, is_macos_triple, write_barriers_enabled,
 };
 use super::opts::CrossModuleCtx;
 
@@ -129,7 +128,7 @@ pub(super) fn compile_module_entry(
     enums: &HashMap<(String, String), perry_hir::EnumValue>,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool, bool)>,
+    func_signatures: &HashMap<u32, (usize, bool, bool)>,
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     module_prefix: &str,
     is_entry: bool,
@@ -619,6 +618,16 @@ pub(super) fn compile_module_entry(
                 cross_module.app_metadata.module_source_path.as_deref(),
             );
         }
+        // The members the program calls directly, for the guard `main` arms.
+        let direct_members = perry_hir::builtin_write_flag::direct_members();
+        let direct_members_len = direct_members.len();
+        if direct_members_len > 0 {
+            llmod.add_raw_global(format!(
+                "@__perry_direct_builtin_members = private unnamed_addr constant [{} x i8] {}",
+                direct_members_len + 1,
+                crate::expr::typed_feedback::escape_bytes_for_llvm_ir(direct_members.as_bytes())
+            ));
+        }
         let main = if browser_eval {
             llmod.define_function(
                 "perry_module_eval_v2",
@@ -636,8 +645,14 @@ pub(super) fn compile_module_entry(
             // the Swift `@main` shell references via @_silgen_name).
             let entry_name =
                 std::env::var("PERRY_ENTRY_SYMBOL").unwrap_or_else(|_| "main".to_string());
-            llmod.define_function(&entry_name, I32, vec![])
+            let params = if main_takes_argv(&entry_name, &cross_module.target_triple) {
+                vec![(I32, MAIN_ARGC.to_string()), (PTR, MAIN_ARGV.to_string())]
+            } else {
+                vec![]
+            };
+            llmod.define_function(&entry_name, I32, params)
         };
+        let hands_argv = main.params.len() == 2;
         main.startup = true;
         main.add_pre_return_void_call("js_typed_feedback_maybe_dump_trace");
         let _ = main.create_block("entry");
@@ -671,6 +686,13 @@ pub(super) fn compile_module_entry(
         }
         {
             let blk = main.block_mut(0).unwrap();
+            // argc/argv go to the runtime first: Rust's `std::env::args` is
+            // empty on musl and bionic, because a Perry `main` bypasses
+            // `lang_start` (see `js_set_process_args`). It precedes every
+            // other startup call, so any reader of argv sees them.
+            if hands_argv {
+                blk.call_void("js_set_process_args", &[(I32, MAIN_ARGC), (PTR, MAIN_ARGV)]);
+            }
             // SNAP census: the program's TLS slots lie between the anchors the
             // driver links before and after the program objects; the runner
             // protects those pages only (never runtime thread-locals).
@@ -729,6 +751,15 @@ pub(super) fn compile_module_entry(
             // converted `"__proto__"` key unless the flag is on.
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
+            }
+            if direct_members_len > 0 {
+                blk.call_void(
+                    "js_builtin_write_guard_arm",
+                    &[
+                        (PTR, "@__perry_direct_builtin_members"),
+                        (I64, &direct_members_len.to_string()),
+                    ],
+                );
             }
             if write_barriers_enabled() {
                 blk.call_void("js_gc_write_barriers_emitted", &[(I32, "1")]);
@@ -1105,7 +1136,7 @@ pub(super) fn compile_module_entry(
             performance_now_is_clock: cross_module.performance_now_is_clock,
             process_stdio_unlinked: cross_module.process_stdio_unlinked,
             program_has_thread_agents: cross_module.program_has_thread_agents,
-            func: main,
+            func: main.owning_js_frame(),
             module_slug: crate::expr::native_region_slug(strings.module_prefix()),
             source_function: "module_init".to_string(),
             source_function_slug: crate::expr::native_region_slug("module_init"),
@@ -1118,14 +1149,23 @@ pub(super) fn compile_module_entry(
             typed_locals: std::collections::HashMap::new(),
             code_unit_locals: std::collections::HashSet::new(),
             confined_arrays: &cross_module.definite_init.confined,
+            var_proof_scopes: &cross_module.var_proof_scopes,
             confined_array_read: false,
             guarded_discriminant_aliases: HashMap::new(),
             module_global_proven_types: &cross_module.module_global_proven_types,
             module_global_transfers: &cross_module.module_global_transfers,
-            reassigned_locals: crate::collectors::reassigned_locals(main_init),
+            reassigned_locals: crate::collectors::reassigned_locals_and_globals(
+                main_init,
+                cross_module
+                    .module_dispatch
+                    .globals_written_by_functions(module_globals),
+            ),
             index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
                 main_init,
                 &[],
+                cross_module
+                    .module_dispatch
+                    .globals_written_by_functions(module_globals),
             ),
             const_string_locals: HashMap::new(),
             const_number_locals: HashMap::new(),
@@ -1209,6 +1249,7 @@ pub(super) fn compile_module_entry(
             scope_map: &cross_module.scope_map,
             string_accumulator_locals: &cross_module.string_accumulator_locals,
             contents_stable_bindings: &cross_module.contents_stable_bindings,
+            option_stable_bindings: &cross_module.option_stable_bindings,
             loop_pushed_arrays: &cross_module.loop_pushed_arrays,
             pushed_array_birth: 0,
             non_escaping_read_of: None,
@@ -1225,6 +1266,7 @@ pub(super) fn compile_module_entry(
             resume_locals: None,
             versioned_loop_deopt_context: None,
             trusted_box_capture_ptrs: HashMap::new(),
+            scope_capture_bases: HashMap::new(),
             ready_cell_roots: Default::default(),
             local_func_ref_ids: HashMap::new(),
             option_object_locals: HashMap::new(),
@@ -1270,6 +1312,7 @@ pub(super) fn compile_module_entry(
             not_bigint_locals: main_native_facts.not_bigint_locals(),
             number_by_construction_locals: main_native_facts.number_by_construction_locals(),
             facts_number_locals: crate::codegen::facts_number_locals::none(),
+            facts_number_cells: crate::codegen::facts_number_locals::none(),
             facts_int32_locals: crate::codegen::facts_int32_locals::none(),
             unsigned_i32_locals: main_native_facts.unsigned_i32_locals(),
             shadow_slots_bound: main_shadow_slot_map.values().copied().collect(),
@@ -1301,12 +1344,25 @@ pub(super) fn compile_module_entry(
             poll_stride_counter_slot: None,
             poll_reenter: None,
             nopoll_clone_depth: 0,
+            leaf_checked_copy_depth: 0,
             nopoll_typed: Default::default(),
+            branch_test: None,
+            nopoll_stride: None,
+            nopoll_private: None,
+            nopoll_resumed_init: None,
+            ta_held: Default::default(),
+            ta_hold_regions: Vec::new(),
             ta_int_cmp_off: false,
             nopoll_live: Default::default(),
             nopoll_region_sites: Default::default(),
             call_free_tier_loops: 0,
             deferred_integer_update_accumulators: HashSet::new(),
+            i64_local_slots: std::collections::HashMap::new(),
+            u8_lane_locals: std::collections::HashMap::new(),
+            iom: Default::default(),
+            u8_lane_let: None,
+            u8_miss_arm: None,
+            exact_lane_locals: std::collections::HashMap::new(),
             local_slot_reps: HashMap::new(),
             // #7109: this entry body selects canonical i32/u32/Str on the same
             // per-value rules as a function body. Phase 1 (#6903) excluded it
@@ -1333,6 +1389,7 @@ pub(super) fn compile_module_entry(
             spec_i32_params: std::collections::HashSet::new(),
             spec_bool_params: std::collections::HashSet::new(),
             sig_return: None,
+            sig_return_zero_tol: false,
             sig_record_return: None,
             typed_methods: &cross_module.typed_methods,
             typed_element_locals: std::collections::HashSet::new(),
@@ -1410,6 +1467,7 @@ pub(super) fn compile_module_entry(
             typed_string_methods: &cross_module.typed_string_methods,
             typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
             typed_f64_closures: &cross_module.typed_f64_closures,
+            closure_signatures: &cross_module.closure_signatures,
             typed_i32_closures: &cross_module.typed_i32_closures,
             typed_i1_closures: &cross_module.typed_i1_closures,
             typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -1433,9 +1491,14 @@ pub(super) fn compile_module_entry(
             int_range_aliases: HashMap::new(),
             int32_shadow_plan: std::collections::HashSet::new(),
             int32_shadows: std::collections::HashMap::new(),
+            number_shadow_plan: std::collections::HashSet::new(),
+            number_shadows: std::collections::HashMap::new(),
+            int_twins: Default::default(),
+            var_heads: Default::default(),
             int_range_facts: Vec::new(),
             next_loop_proof_scope_id: 0,
             nonnegative_integer_locals: HashSet::new(),
+            nonnegative_integer_starts: HashSet::new(),
             elided_arguments: HashMap::new(),
             native_rep_records: Vec::new(),
             known_noalias_buffer_locals: main_native_facts.known_noalias_buffer_locals(),
@@ -1468,19 +1531,6 @@ pub(super) fn compile_module_entry(
                     .call_void(&format!("{}__init", module_prefix), &[]);
             }
         } else {
-            // Register every module-level global's ADDRESS as a GC root so
-            // the mark phase can discover pointer-typed values (Maps, Arrays,
-            // user class instances) stored in them. Without this, a Map
-            // held only in a module `const CACHE = new Map<...>()` would be
-            // freed by the next GC cycle because the conservative stack
-            // scan can't see the global's address — only `js_gc_register_global_root`
-            // populates `GLOBAL_ROOTS`, which `mark_global_roots` scans.
-            // Closes issue #36 (pg driver's CONN_STATES Map crash after bulk
-            // decode crossed the malloc-count GC threshold). Safe to register
-            // number-valued globals too — `try_mark_value` + the raw-pointer
-            // fallback both validate against the known-heap-pointer set and
-            // discard non-matching bits.
-            register_module_globals_as_gc_roots(&mut ctx, module_globals);
             // ESM entry (import/export syntax or top-level await — Node's module
             // detection): mark the pending module-evaluation checkpoint so the
             // first microtask drain finishes promise/queueMicrotask jobs before
@@ -1565,6 +1615,10 @@ pub(super) fn compile_module_entry(
             crate::expr::agent_ptr::begin_activation(&mut ctx);
             stmt::lower_top_level_stmts(&mut ctx, main_init)
                 .with_context(|| format!("lowering init statements of module '{}'", hir.name))?;
+            debug_assert_eq!(
+                ctx.leaf_checked_copy_depth, 0,
+                "a checked loop copy was left open"
+            );
             crate::expr::agent_ptr::finish_activation(&mut ctx);
             init_static_fields_late(&mut ctx, hir)?;
 
@@ -1902,6 +1956,31 @@ pub(super) fn compile_module_entry(
         }
     }
     Ok(())
+}
+
+const MAIN_ARGC: &str = "%argc";
+const MAIN_ARGV: &str = "%argv";
+
+/// Whether the generated entry is the C `main(int argc, char **argv)` the
+/// platform's C runtime calls, so it can hand both to the runtime. A renamed
+/// entry (`PERRY_ENTRY_SYMBOL`, e.g. the iOS/watchOS `_perry_user_main`) is
+/// called with no arguments by its host shell. iOS, tvOS, watchOS and
+/// visionOS keep `main()` too: the link step may rename `_main` afterwards
+/// (`__perry_user_main` for the game loop, `_perry_main_init` for the Swift
+/// shell, or an arm64_32 `ld -r -alias`), and those callers pass nothing.
+/// They lose nothing: Rust's std reads argv there via `_NSGetArgv`. Android
+/// and HarmonyOS keep `main()`: their entry is a library symbol that the JNI
+/// bridge (`perry-ui-android`) and the ArkTS NAPI shim (`ohos_napi.rs`) call
+/// with no arguments. wasm keeps `main()`: the rename to `__main_argc_argv`
+/// would make wasi-libc fetch the arguments at startup, and Rust's std
+/// already reads them there with `args_get`.
+fn main_takes_argv(entry_name: &str, target_triple: &str) -> bool {
+    entry_name == "main"
+        && !target_triple.starts_with("wasm")
+        && !matches!(
+            super::helpers::target_os_of(target_triple),
+            Some("wasi" | "ios" | "tvos" | "watchos" | "visionos" | "android" | "ohos")
+        )
 }
 
 fn staticlib_asset_anchor_enabled(output_type: &str, target_triple: &str) -> bool {

@@ -10,8 +10,6 @@ pub(crate) fn declare_stdlib_ffi_part2(module: &mut LlModule) {
     // #5011 — ref()/unref() return the receiver handle (Node returns `this`).
     module.declare_function("js_node_http_server_ref", I64, &[I64]);
     module.declare_function("js_node_http_server_unref", I64, &[I64]);
-    module.declare_function("js_node_https_server_ref", I64, &[I64]);
-    module.declare_function("js_node_https_server_unref", I64, &[I64]);
     // Streaming-bodies PR — client flushHeaders early dispatch + numeric
     // httpVersion halves.
     module.declare_function(

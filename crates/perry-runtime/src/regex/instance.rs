@@ -40,6 +40,11 @@ pub(super) fn new(data: impl FnOnce() -> *const RegExpData) -> *mut RegExpHeader
             // no record lookup or layout validation belongs to this birth.
             unsafe {
                 (*receiver).class_id = 0;
+                crate::object::layout_desc::debug_assert_word_admits(
+                    receiver.cast(),
+                    0,
+                    LayoutWord(shape),
+                );
                 (*receiver).parent_class_id = shape;
                 crate::object::shapes::log_stamped_shape_keys(shape);
                 // GC_STORE_AUDIT(INIT): unpublished nursery object's empty metadata.

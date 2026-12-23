@@ -36,6 +36,17 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
         } else {
             super::super::js_object_coerce(value).to_bits()
         });
+        if crate::builtin_write_guard::guards(target.get_nanbox_f64()) {
+            // What is defined is what was checked, read once.
+            properties.set_nanbox_u64(
+                crate::builtin_write_guard::snapshot(properties.get_nanbox_f64()).to_bits(),
+            );
+            crate::builtin_write_guard::check_copy(
+                target.get_nanbox_f64(),
+                properties.get_nanbox_f64(),
+                false,
+            );
+        }
         let current_properties = &properties;
         let proxy =
             crate::proxy_hooks::proxy_is_proxy(f64::from_bits(current_properties.get_nanbox_u64()))
@@ -250,6 +261,11 @@ pub extern "C" fn js_object_set_prototype_of(obj_value: f64, proto: f64) -> f64 
         }
         return obj_value;
     }
+
+    // The built-in-member guard: a static that a direct call takes from the
+    // prototype. The check can collect.
+    let (obj_value, proto) = crate::builtin_write_guard::checked_relink(obj_value, proto);
+    let (obj_bits, proto_bits) = (obj_value.to_bits(), proto.to_bits());
 
     // OrdinarySetPrototypeOf step 7: detect prototype cycles.
     // Walk the prototype chain of the proposed new prototype; if any ancestor

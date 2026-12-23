@@ -14,17 +14,19 @@
 //! rather than accepting both. Interior/trailing ASCII whitespace is
 //! tolerated in base64 input.
 
-use super::header::{buffer_alloc, BufferHeader};
+use super::header::BufferHeader;
 fn codec_output_alloc(len: u32) -> *mut BufferHeader {
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
         return crate::typedarray::typed_array_alloc(crate::typedarray::KIND_UINT8, len);
     }
-    buffer_alloc(len)
+    super::js_uint8array_alloc(len as i32)
 }
 
 use crate::object::{js_object_alloc, js_object_set_field_by_name};
-use crate::string::{js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader};
+use crate::string::{
+    compute_utf16_len_wtf8, js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader,
+};
 use crate::value::JSValue;
 
 const HEX_ENCODE: &[u8; 16] = b"0123456789abcdef";
@@ -96,27 +98,17 @@ unsafe fn buffer_from_addr(addr: usize) -> *mut BufferHeader {
     unbox_ptr(addr as u64) as *mut BufferHeader
 }
 
-/// Copy the input string's bytes out; `None` when the handle is null. The
-/// handle is a NaN-boxed string, heap or inline SSO (#11519:
-/// `Uint8Array.fromHex("4" + "869")` masked an SSO value into an address), or
-/// a raw `StringHeader` pointer. The copy also keeps the bytes valid across
-/// the result buffer's allocation, which can move a heap string. Payloads up
-/// to 64 bytes are copied without allocating.
-unsafe fn string_bytes(str_handle: i64) -> Option<crate::string::OwnedStringBytes> {
-    let raw = str_handle as u64;
-    if let Some(copy) = crate::string::with_string_value_bytes(
-        f64::from_bits(raw),
+/// The bytes of the text argument, a NaN-boxed value: a primitive String (heap
+/// or inline, #11519), else a TypeError (ECMA-262 23.3.1.1 step 1; it is never
+/// converted). The copy keeps the bytes valid across the option reads and the
+/// result's allocation, which can move a heap string. Payloads up to 64 bytes
+/// are copied without allocating.
+unsafe fn string_bytes(value_bits: i64) -> crate::string::OwnedStringBytes {
+    crate::string::with_string_value_bytes(
+        f64::from_bits(value_bits as u64),
         crate::string::OwnedStringBytes::copy_from_slice,
-    ) {
-        return Some(copy);
-    }
-    let addr = unbox_ptr(raw);
-    if addr < 0x1000 {
-        return None;
-    }
-    Some(crate::string::OwnedStringBytes::copy_from_header(
-        addr as *const StringHeader,
-    ))
+    )
+    .unwrap_or_else(|| throw_type(b"input argument must be a string"))
 }
 
 fn throw_syntax(message: &[u8]) -> ! {
@@ -144,58 +136,65 @@ unsafe fn read_written_object(read: usize, written: usize) -> f64 {
     })
 }
 
-/// Read the `alphabet` option ("base64" | "base64url") from an options object.
-/// Returns true when base64url is requested. Non-object / missing → false.
-unsafe fn opt_is_base64url(opts_bits: f64) -> bool {
-    match opt_string_field(opts_bits, b"alphabet") {
-        Some(s) => s == "base64url",
-        None => false,
+/// GetOptionsObject: `undefined` stands for an empty object, an Object is
+/// itself, anything else is a TypeError.
+unsafe fn options_object(options: f64) -> Option<f64> {
+    if options.to_bits() == crate::value::TAG_UNDEFINED {
+        return None;
+    }
+    if !crate::builtins::arithmetic::js_value_is_object(options) {
+        throw_type(b"The \"options\" argument must be of type object");
+    }
+    Some(options)
+}
+
+/// The option `name`: one [[Get]] on the options object, which can run a
+/// getter or a Proxy trap and collect.
+unsafe fn option_value(options: Option<&crate::gc::RuntimeHandle>, name: &[u8]) -> f64 {
+    match options {
+        Some(options) => crate::object::method_call::spec_get_value(options.get_nanbox_f64(), name),
+        None => f64::from_bits(crate::value::TAG_UNDEFINED),
     }
 }
 
-unsafe fn opt_omit_padding(opts_bits: f64) -> bool {
-    let raw = opts_bits.to_bits();
-    if (raw >> 48) as u16 != 0x7FFD {
-        return false;
+/// An option that is one of `allowed` (its index) or absent (0, the default).
+/// Any other value, a String object included, is a TypeError: the value is
+/// compared, never converted.
+unsafe fn string_option(
+    options: Option<&crate::gc::RuntimeHandle>,
+    name: &[u8],
+    allowed: &[&[u8]],
+    message: &[u8],
+) -> u8 {
+    let value = option_value(options, name);
+    if value.to_bits() == crate::value::TAG_UNDEFINED {
+        return 0;
     }
-    let obj = (raw & 0x0000_FFFF_FFFF_FFFF) as *const crate::object::ObjectHeader;
-    if (obj as usize) < 0x1000 {
-        return false;
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_const_ptr(obj);
-    let key = crate::string::js_string_from_bytes(b"omitPadding".as_ptr(), 11);
-    let val = obj.with_const_ptr(|obj| crate::object::js_object_get_field_by_name(obj, key));
-    crate::value::js_is_truthy(f64::from_bits(val.bits())) != 0
+    crate::string::with_string_value_bytes(value, |bytes| {
+        allowed.iter().position(|text| *text == bytes)
+    })
+    .flatten()
+    .unwrap_or_else(|| throw_type(message)) as u8
+}
+
+/// `alphabet`: true for "base64url".
+unsafe fn alphabet_is_url(options: Option<&crate::gc::RuntimeHandle>) -> bool {
+    string_option(
+        options,
+        b"alphabet",
+        &[b"base64", b"base64url"],
+        b"expected alphabet to be either \"base64\" or \"base64url\"",
+    ) == 1
 }
 
 /// `lastChunkHandling`: 0 = loose (default), 1 = strict, 2 = stop-before-partial.
-unsafe fn opt_last_chunk_handling(opts_bits: f64) -> u8 {
-    match opt_string_field(opts_bits, b"lastChunkHandling") {
-        Some(s) if s == "strict" => 1,
-        Some(s) if s == "stop-before-partial" => 2,
-        _ => 0,
-    }
-}
-
-unsafe fn opt_string_field(opts_bits: f64, name: &[u8]) -> Option<String> {
-    let raw = opts_bits.to_bits();
-    if (raw >> 48) as u16 != 0x7FFD {
-        return None;
-    }
-    let obj = (raw & 0x0000_FFFF_FFFF_FFFF) as *const crate::object::ObjectHeader;
-    if (obj as usize) < 0x1000 {
-        return None;
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_const_ptr(obj);
-    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = obj.with_const_ptr(|obj| crate::object::js_object_get_field_by_name(obj, key));
-    // Heap or inline SSO string (#11519): `"loose"` fits inline.
-    crate::string::with_string_value_bytes(f64::from_bits(val.bits()), |bytes| {
-        std::str::from_utf8(bytes).ok().map(str::to_string)
-    })
-    .flatten()
+unsafe fn last_chunk_handling(options: Option<&crate::gc::RuntimeHandle>) -> u8 {
+    string_option(
+        options,
+        b"lastChunkHandling",
+        &[b"loose", b"strict", b"stop-before-partial"],
+        b"expected lastChunkHandling to be either \"loose\", \"strict\", or \"stop-before-partial\"",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -227,22 +226,20 @@ struct DecodeResult {
 }
 
 /// Strict TC39 hex decode. Throws SyntaxError on odd length or invalid char.
-/// Writes up to `dst.len()` bytes; returns chars-read / bytes-written.
+/// Writes up to `dst.len()` bytes; returns chars-read / bytes-written. The
+/// length is in code units, and characters past a full `dst` are not looked at.
 fn hex_decode_strict(input: &[u8], dst: &mut [u8]) -> Result<DecodeResult, &'static [u8]> {
-    if !input.len().is_multiple_of(2) {
+    if !compute_utf16_len_wtf8(input).is_multiple_of(2) {
         return Err(b"Input string must contain hex characters in even length");
     }
     let mut written = 0usize;
     let mut read = 0usize;
     let mut i = 0usize;
-    while i + 2 <= input.len() {
+    while i + 2 <= input.len() && written < dst.len() {
         let hi = HEX_DECODE[input[i] as usize];
         let lo = HEX_DECODE[input[i + 1] as usize];
         if hi == 255 || lo == 255 {
             return Err(b"Input string must contain only hex characters");
-        }
-        if written >= dst.len() {
-            break;
         }
         dst[written] = (hi << 4) | lo;
         written += 1;
@@ -256,7 +253,8 @@ fn hex_decode_strict(input: &[u8], dst: &mut [u8]) -> Result<DecodeResult, &'sta
 ///
 /// `bounded` controls the partial-final-chunk behavior for `setFromBase64`:
 /// when true, a final group whose decoded bytes would overflow `dst` is not
-/// written at all (matching Node's chunk-boundary `{read, written}`).
+/// written at all (matching Node's chunk-boundary `{read, written}`), and
+/// an empty `dst` ends the decode before the input is looked at.
 fn base64_decode_strict(
     input: &[u8],
     url: bool,
@@ -268,6 +266,12 @@ fn base64_decode_strict(
     // Collect the 6-bit values of significant characters, tracking input
     // offsets so `read` reflects characters consumed from the source string.
     let mut written = 0usize;
+    if bounded && dst.is_empty() {
+        return Ok(DecodeResult {
+            read: 0,
+            written: 0,
+        });
+    }
     // Sextet accumulator for the current 4-char group.
     let mut group: [u8; 4] = [0; 4];
     let mut group_len = 0usize;
@@ -422,9 +426,9 @@ pub extern "C" fn js_u8_to_base64(addr: i64, opts_bits: f64) -> *mut StringHeade
         }
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_u64(JSValue::pointer(buf as *mut u8).bits());
-        let opts = scope.root_nanbox_u64(opts_bits.to_bits());
-        let url = opt_is_base64url(f64::from_bits(opts.get_nanbox_u64()));
-        let omit = opt_omit_padding(f64::from_bits(opts.get_nanbox_u64()));
+        let opts = options_object(opts_bits).map(|options| scope.root_nanbox_f64(options));
+        let url = alphabet_is_url(opts.as_ref());
+        let omit = crate::value::js_is_truthy(option_value(opts.as_ref(), b"omitPadding")) != 0;
         let bytes = super::bytes::ReadLease::new(f64::from_bits(receiver.get_nanbox_u64()))
             .unwrap_or_else(|_| throw_type(b"Invalid Uint8Array receiver"));
         super::coding::encode_base64_string(&bytes, url, omit)
@@ -446,17 +450,16 @@ pub extern "C" fn js_u8_to_hex(addr: i64) -> *mut StringHeader {
 }
 
 /// `Uint8Array.fromBase64(str, { alphabet?, lastChunkHandling? })`.
+/// `str_handle` is the argument's value bits, whatever its type.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut BufferHeader {
     unsafe {
-        let Some(input) = string_bytes(str_handle) else {
-            throw_type(b"input argument must be a string");
-        };
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let opts = scope.root_nanbox_u64(opts_bits.to_bits());
-        let url = opt_is_base64url(f64::from_bits(opts.get_nanbox_u64()));
-        let last_chunk = opt_last_chunk_handling(f64::from_bits(opts.get_nanbox_u64()));
+        let opts = options_object(opts_bits).map(|options| scope.root_nanbox_f64(options));
+        let url = alphabet_is_url(opts.as_ref());
+        let last_chunk = last_chunk_handling(opts.as_ref());
         let max = base64_max_bytes(input);
         let buf = codec_output_alloc(max as u32);
         super::store::set_length(buf as usize, max as u32);
@@ -471,13 +474,11 @@ pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut Buf
     }
 }
 
-/// `Uint8Array.fromHex(str)`.
+/// `Uint8Array.fromHex(str)`. `str_handle` is the argument's value bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_from_hex(str_handle: i64) -> *mut BufferHeader {
     unsafe {
-        let Some(input) = string_bytes(str_handle) else {
-            throw_type(b"input argument must be a string");
-        };
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let max = input.len() / 2;
         let buf = codec_output_alloc(max as u32);
@@ -494,7 +495,9 @@ pub extern "C" fn js_u8_from_hex(str_handle: i64) -> *mut BufferHeader {
 }
 
 /// `Uint8Array.prototype.setFromBase64(str, { alphabet?, lastChunkHandling? })`.
-/// Returns `{ read, written }`.
+/// Returns `{ read, written }`. `str_handle` is the argument's value bits. The
+/// receiver's bytes are looked up after the option getters, which can detach
+/// or resize its buffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_set_from_base64(addr: i64, str_handle: i64, opts_bits: f64) -> f64 {
     unsafe {
@@ -504,14 +507,12 @@ pub extern "C" fn js_u8_set_from_base64(addr: i64, str_handle: i64, opts_bits: f
         }
         let receiver_scope = crate::gc::RuntimeHandleScope::new();
         let receiver = receiver_scope.root_nanbox_u64(JSValue::pointer(buf as *mut u8).bits());
-        let Some(input) = string_bytes(str_handle) else {
-            throw_type(b"input argument must be a string");
-        };
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let opts = scope.root_nanbox_u64(opts_bits.to_bits());
-        let url = opt_is_base64url(f64::from_bits(opts.get_nanbox_u64()));
-        let last_chunk = opt_last_chunk_handling(f64::from_bits(opts.get_nanbox_u64()));
+        let opts = options_object(opts_bits).map(|options| scope.root_nanbox_f64(options));
+        let url = alphabet_is_url(opts.as_ref());
+        let last_chunk = last_chunk_handling(opts.as_ref());
         let res = super::bytes::no_gc(|scope| {
             super::bytes::bytes_mut(f64::from_bits(receiver.get_nanbox_u64()), scope)
                 .map(|dst| base64_decode_strict(input, url, last_chunk, dst, true))
@@ -523,6 +524,7 @@ pub extern "C" fn js_u8_set_from_base64(addr: i64, str_handle: i64, opts_bits: f
 }
 
 /// `Uint8Array.prototype.setFromHex(str)`. Returns `{ read, written }`.
+/// `str_handle` is the argument's value bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_set_from_hex(addr: i64, str_handle: i64) -> f64 {
     unsafe {
@@ -532,9 +534,7 @@ pub extern "C" fn js_u8_set_from_hex(addr: i64, str_handle: i64) -> f64 {
         }
         let receiver_scope = crate::gc::RuntimeHandleScope::new();
         let receiver = receiver_scope.root_nanbox_u64(JSValue::pointer(buf as *mut u8).bits());
-        let Some(input) = string_bytes(str_handle) else {
-            throw_type(b"input argument must be a string");
-        };
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let res = super::bytes::no_gc(|scope| {
             super::bytes::bytes_mut(f64::from_bits(receiver.get_nanbox_u64()), scope)

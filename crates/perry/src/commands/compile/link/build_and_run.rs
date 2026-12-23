@@ -175,6 +175,11 @@ pub(crate) fn build_and_run_link(
     for obj_path in obj_paths {
         cmd.arg(obj_path);
     }
+    if let Some(platform) = super::super::app_intents_build::platform(target) {
+        cmd.args(super::super::app_intents_build::link_inputs(
+            ctx, &platform,
+        )?);
+    }
     cmd.args(super::link_pad_args());
 
     // HarmonyOS: pick up native C objects that build.rs scripts emitted
@@ -287,6 +292,9 @@ pub(crate) fn build_and_run_link(
                     android_exports_map(&android_companion_imports),
                 )?;
                 cmd.arg(format!("-Wl,--version-script={}", script.display()));
+                // Only `dlsym` refers to the hook, so nothing else extracts its archive
+                // member. Without a definition, lld ignores the option.
+                cmd.arg(format!("-Wl,-u,{ANDROID_DEVICE_CHECK_HOOK}"));
                 android_exports_script = Some(script);
             }
         } else if is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos {
@@ -304,14 +312,18 @@ pub(crate) fn build_and_run_link(
             // `--version` was ~80% dyld). Nothing consumes those exports —
             // plugins dlopen their own dylibs and resolve from their own
             // handle (never `dlsym(RTLD_DEFAULT/SELF)` into the host) — except
-            // the plugin-host mode, which force-exports its API via `-u` and
-            // must keep the trie. A link whose PERRY_EXTRA_LINK_ARGS names its
+            // the plugin-host mode and a program with `@tool` methods, which
+            // force-export their API via `-u` and must keep the trie. A link whose PERRY_EXTRA_LINK_ARGS names its
             // exports (the agent framework's `-exported_symbols_list`) keeps
             // exactly those; ld64 rejects both flags together.
             let names_exports = super::extra_link_args()
                 .iter()
                 .any(|arg| arg.contains("-exported_symbol"));
-            if !ctx.needs_plugins && ctx.native_addons.is_empty() && !names_exports {
+            if !ctx.needs_plugins
+                && ctx.native_addons.is_empty()
+                && ctx.tool_host_exports().is_empty()
+                && !names_exports
+            {
                 cmd.arg("-Wl,-no_exported_symbols");
             }
         }
@@ -347,21 +359,6 @@ pub(crate) fn build_and_run_link(
                 && matches!(target, None | Some("linux")),
             verbose,
         )?;
-        super::wrapper_hooks::add_link_args(
-            &mut cmd,
-            !(is_linux || is_android || is_harmonyos),
-            is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos,
-            is_watchos || is_visionos,
-            well_known_libs,
-        );
-        if let Some(object) = super::wrapper_hooks::absent_hook_object(
-            !(is_linux || is_android || is_harmonyos),
-            target,
-            well_known_libs,
-            &ctx.cache_dir,
-        )? {
-            cmd.arg(object);
-        }
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol
         // resolves from) for diagnosing dup-symbol / shadowing bugs. Honor it on
         // every non-Windows linker, not just native macOS. GNU ld (ELF) spells
@@ -437,20 +434,6 @@ pub(crate) fn build_and_run_link(
             || is_watchos
             || is_tvos
             || is_windows);
-    // Install hooks of the linked wrappers, named from the SOURCE archives:
-    // `prepare_well_known` below rewrites them into cache files whose names
-    // no longer map to a hook (#Windows: no /INCLUDE was emitted, the weak
-    // stdlib defaults won, and the first call through a routed wrapper
-    // aborted with "wrapper archive is not linked").
-    let wrapper_install_hooks: Vec<&'static str> = source_well_known_libs
-        .iter()
-        .filter_map(|wk| {
-            wk.file_stem()
-                .and_then(|stem| stem.to_str())
-                .map(|stem| stem.trim_start_matches("lib"))
-                .and_then(perry_codegen::ext_registry::wrapper_install_hook)
-        })
-        .collect();
     let prepare_well_known = || {
         let cacheable = std::sync::atomic::AtomicBool::new(true);
         let failed = || cacheable.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -538,7 +521,7 @@ pub(crate) fn build_and_run_link(
                 },
                 prepare_well_known,
             );
-            // ld64 can satisfy js_sqlite_open/prepare from the full stdlib even
+            // ld64 can satisfy js_sqlite_prepare from the full stdlib even
             // with the chosen wrapper first. Root a wrapper-exclusive entry so
             // those handles and their registered property getter have one owner.
             if is_macos
@@ -549,9 +532,9 @@ pub(crate) fn build_and_run_link(
                 )
             {
                 if is_cross_macos {
-                    cmd.args(["-u", "_js_sqlite_stmt_safe_integers"]);
+                    cmd.args(["-u", "_js_better_sqlite3_open"]);
                 } else {
-                    cmd.arg("-Wl,-u,_js_sqlite_stmt_safe_integers");
+                    cmd.arg("-Wl,-u,_js_better_sqlite3_open");
                 }
             }
             (prepared.paths, prepared.safe_to_precede_stdlib)
@@ -587,17 +570,6 @@ pub(crate) fn build_and_run_link(
                 if wrappers_precede_stdlib {
                     for wk in &well_known_libs {
                         cmd.arg(wk);
-                    }
-                }
-                // The stdlib's `external-*` adapters name wrapper symbols that
-                // carry weak defaults on MSVC (perry-stdlib
-                // `common::wrapper_imports`), and a weak reference does not
-                // pull an archive member. Force each linked wrapper's own
-                // object in through its install hook, so its definitions
-                // always replace the defaults whatever else references it.
-                if is_windows {
-                    for hook in &wrapper_install_hooks {
-                        cmd.arg(format!("/INCLUDE:{hook}"));
                     }
                 }
                 // Tier-3 (tvOS/watchOS) std-duplication dedup; no-op elsewhere.
@@ -1285,6 +1257,14 @@ pub(crate) fn build_and_run_link(
                         prebuilt.display()
                     ));
                 }
+                if native_lib.handed_only {
+                    let stdlib = stdlib_lib.clone().or_else(|| find_stdlib_library(target));
+                    let runtime: Vec<&Path> = std::iter::once(runtime_lib)
+                        .chain(stdlib.as_deref())
+                        .collect();
+                    handed_imports::verify(&native_lib.module, prebuilt, &runtime)
+                        .map_err(|e| anyhow!(e))?;
+                }
                 cmd.arg(prebuilt);
                 match format {
                     OutputFormat::Text => {
@@ -1415,6 +1395,10 @@ pub(crate) fn build_and_run_link(
                         }
                     }
 
+                    crate::commands::cargo_paths::remap_paths(
+                        &mut cargo_cmd,
+                        rust_target_triple(target),
+                    );
                     let cargo_status =
                         super::super::tool_output::run_internal_tool(&mut cargo_cmd, verbose)?;
                     if !cargo_status.success() {
@@ -1444,6 +1428,14 @@ pub(crate) fn build_and_run_link(
 
                     if let Some(lib) = lib_path {
                         let lib = dedup_native_lib_for_tier3(target, lib_name, lib);
+                        if native_lib.handed_only {
+                            let stdlib = stdlib_lib.clone().or_else(|| find_stdlib_library(target));
+                            let runtime: Vec<&Path> = std::iter::once(runtime_lib)
+                                .chain(stdlib.as_deref())
+                                .collect();
+                            handed_imports::verify(&native_lib.module, &lib, &runtime)
+                                .map_err(|e| anyhow!(e))?;
+                        }
                         // For shared libraries (.so) on Android, use -L/-l so the linker
                         // records just the soname (not the full build path) in DT_NEEDED.
                         if is_android && lib_name.ends_with(".so") {
@@ -1885,6 +1877,32 @@ pub(crate) fn build_and_run_link(
         }
     }
 
+    // The start tier of the default hot-text order (`hot_text_start`): the
+    // runtime functions this program's start run reaches, read from the
+    // inputs of this link. After the link-cache key, like the stubs above.
+    // Not for the CTEVAL runner (it links the `_cteval` archives): it runs
+    // once, inside the compile.
+    let mut start_script_to_clean: Option<PathBuf> = None;
+    let runner_link = runtime_lib
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.ends_with("_cteval"));
+    if !runner_link {
+        let stdlib_archive = stdlib_lib.as_deref().filter(|_| ctx.needs_stdlib);
+        let runtime_archives: Vec<&Path> =
+            std::iter::once(runtime_lib).chain(stdlib_archive).collect();
+        if let Some((start_cmd, script)) = super::hot_text_start::apply(
+            &cmd,
+            obj_paths,
+            &runtime_archives,
+            &ctx.cache_dir,
+            verbose,
+        ) {
+            cmd = start_cmd;
+            start_script_to_clean = Some(script);
+        }
+    }
+
     let mut response_file_to_clean: Option<PathBuf> = None;
     if cfg!(target_os = "windows")
         || std::env::var_os("PERRY_FORCE_LINK_RESPONSE_FILE").is_some()
@@ -1924,6 +1942,9 @@ pub(crate) fn build_and_run_link(
     if let Some(path) = lazy_stubs_to_clean {
         let _ = fs::remove_file(path);
     }
+    if let Some(path) = start_script_to_clean {
+        let _ = fs::remove_file(path);
+    }
     if let Some(path) = embedded_info_plist_path {
         let _ = fs::remove_file(path);
     }
@@ -1941,12 +1962,17 @@ pub(crate) fn build_and_run_link(
 /// `-Zbuild-std` / `-Zbuild-std-features` exactly as the workspace's
 /// `.cargo/config.toml` `[unstable]` table sets them for every perry archive.
 /// A native crate built outside the workspace gets them on its command line.
-/// The Android version script: the JNI entry points (patterns: lld rejects
-/// a named global the program doesn't define) plus, by name, the Perry
-/// symbols that bundled companion `.so` files import.
+/// The optional device check of a native library, which `perry-ui-android`'s
+/// `device_check` finds with `dlsym`.
+const ANDROID_DEVICE_CHECK_HOOK: &str = "perry_device_unsupported_reason";
+
+/// The Android version script: the JNI entry points and the device check hook
+/// (patterns: lld rejects a named global the program doesn't define) plus, by
+/// name, the Perry symbols that bundled companion `.so` files import.
 fn android_exports_map(companion_imports: &std::collections::BTreeSet<String>) -> String {
-    let mut map =
-        String::from("{\n  global:\n    Java_*;\n    JNI_On*;\n    ANativeActivity_on*;\n");
+    let mut map = format!(
+        "{{\n  global:\n    Java_*;\n    JNI_On*;\n    ANativeActivity_on*;\n    {ANDROID_DEVICE_CHECK_HOOK}*;\n"
+    );
     for symbol in companion_imports {
         map.push_str(&format!("    {symbol};\n"));
     }
@@ -2031,6 +2057,18 @@ mod native_glibc_link_tests {
             false,
             Some("aarch64-linux-android")
         ));
+    }
+}
+
+#[cfg(test)]
+mod android_exports_tests {
+    /// A pattern, because most apps have no hook and lld rejects an undefined exact name.
+    #[test]
+    fn the_optional_device_check_hook_is_exported() {
+        let map = super::android_exports_map(&Default::default());
+        let (global, local) = map.split_once("local:").expect("a local section");
+        assert!(global.contains("perry_device_unsupported_reason*;"));
+        assert!(local.contains("*;"));
     }
 }
 

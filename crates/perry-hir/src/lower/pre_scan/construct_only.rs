@@ -121,6 +121,13 @@ impl Visit for Gate {
         }
         n.visit_children_with(self);
     }
+    fn visit_super_prop_expr(&mut self, n: &ast::SuperPropExpr) {
+        if matches!(&n.prop, ast::SuperProp::Ident(p) if &*p.sym == "constructor" || &*p.sym == "callee")
+        {
+            self.poisoned = true;
+        }
+        n.visit_children_with(self);
+    }
     // A string key reaches the property from any position: `o["constructor"]`,
     // `{ "constructor": f } = o`, `Reflect.get(o, "constructor")`, a const key.
     fn visit_str(&mut self, s: &ast::Str) {
@@ -268,6 +275,7 @@ mod tests {
             r#"let e: any; (e as any) = new E(); const f = e["constr" + "uctor"]; console.log(f());"#,
             // `super[k]` reads a home object's prototype, which is not tracked.
             r#"const o = { __proto__: new E(), m() { return super["constr" + "uctor"]; } }; const f = o.m(); console.log(f());"#,
+            r#"const o = { __proto__: new E(), m() { return super.constructor; } }; const f = o.m(); console.log(f());"#,
         ];
         let kept: Vec<&str> = tails
             .into_iter()

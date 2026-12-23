@@ -149,11 +149,8 @@ fn typeof_string_undefined_and_boolean_are_decided_without_the_classifier() {
 }
 
 #[test]
-fn typeof_object_function_symbol_bigint_ask_the_integer_classifier_once() {
-    for (i, literal) in ["object", "function", "symbol", "bigint"]
-        .into_iter()
-        .enumerate()
-    {
+fn typeof_object_function_symbol_ask_the_integer_classifier_once() {
+    for (i, literal) in ["object", "function", "symbol"].into_iter().enumerate() {
         let ir = init_ir(
             &format!("typeof_classifier_{i}"),
             vec![typeof_cmp(CompareOp::Ne, Expr::LocalGet(X), literal)],
@@ -166,6 +163,23 @@ fn typeof_object_function_symbol_bigint_ask_the_integer_classifier_once() {
         assert!(!ir.contains("@js_value_typeof("), "{literal}:\n{ir}");
         assert!(!ir.contains("@js_string_equals("), "{literal}:\n{ir}");
     }
+}
+
+/// R-TYPEOF-INLINE: the BigInt tag is disjoint from every other kind, so
+/// `typeof x !== "bigint"` is one compare of the top 16 bits, no classifier.
+#[test]
+fn typeof_bigint_is_one_tag_compare() {
+    let ir = init_ir(
+        "typeof_classifier_bigint",
+        vec![typeof_cmp(CompareOp::Ne, Expr::LocalGet(X), "bigint")],
+    );
+    assert!(!ir.contains("@js_value_typeof_tag("), "{ir}");
+    assert!(!ir.contains("@js_value_typeof("), "{ir}");
+    assert!(!ir.contains("@js_string_equals("), "{ir}");
+    assert!(
+        ir.contains(&format!(", {}", crate::nanbox::BIGINT_TAG_TOP16_I64)),
+        "the top 16 bits are compared with the BigInt tag:\n{ir}"
+    );
 }
 
 #[test]

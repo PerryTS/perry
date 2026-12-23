@@ -63,9 +63,9 @@ pub(crate) use generic_dispatch::lower_generic_property_get;
 pub(crate) use globalget::lower_globalget_property;
 pub(crate) use helpers::{
     builtin_prototype_method_read, class_has_evaluated_accessor,
-    guarded_declared_class_get_candidate, is_global_builtin_value_expr, lower_class_method_bind,
-    lower_global_builtin_static_value, lower_raw_f64_class_field_get_for_number_context,
-    lower_runtime_property_get_by_name, promise_static_function_length_expr,
+    guarded_declared_class_get_candidate, lower_class_method_bind,
+    lower_raw_f64_class_field_get_for_number_context, lower_runtime_property_get_by_name,
+    promise_static_function_length_expr,
 };
 
 use super::{
@@ -293,24 +293,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         Expr::PropertyGet {
             object, property, ..
-        } if is_global_builtin_value_expr(object, "Promise")
-            && matches!(
-                property.as_str(),
-                "resolve"
-                    | "reject"
-                    | "all"
-                    | "race"
-                    | "allSettled"
-                    | "any"
-                    | "withResolvers"
-                    | "try"
-            ) =>
-        {
-            lower_global_builtin_static_value(ctx, "Promise", property)
-        }
-
-        Expr::PropertyGet {
-            object, property, ..
         } if property == "length" && promise_static_function_length_expr(object).is_some() => {
             let len = promise_static_function_length_expr(object).unwrap();
             Ok(double_literal(len as f64))
@@ -349,7 +331,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ));
             }
             let native_idx = ctx.new_block("named.native");
-            let slow_idx = ctx.new_block("named.slow");
+            let slow_idx = ctx.new_cold_block("named.slow");
             let done_idx = ctx.new_block("named.done");
             let native_label = ctx.block_label(native_idx);
             let slow_label = ctx.block_label(slow_idx);
@@ -621,7 +603,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let check_gc_idx = ctx.new_block("plen.check_gc");
             let fast_idx = ctx.new_block("plen.fast");
             let typed_array_idx = ctx.new_block("plen.typed_array");
-            let slow_idx = ctx.new_block("plen.slow");
+            let slow_idx = ctx.new_cold_block("plen.slow");
             let merge_idx = ctx.new_block("plen.merge");
             let check_gc_label = ctx.block_label(check_gc_idx);
             let fast_label = ctx.block_label(fast_idx);

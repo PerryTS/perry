@@ -33,7 +33,12 @@ pub(super) fn lower_for_stmt(
                                 .transpose()?
                                 .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?;
                             let stmts = crate::destructuring::lower_pattern_binding(
-                                ctx, &decl.name, init_expr, true, true,
+                                ctx,
+                                &decl.name,
+                                init_expr,
+                                &crate::lower::for_init_source(decl),
+                                true,
+                                true,
                             )?;
                             for stmt in &stmts {
                                 if let Stmt::Let { id, .. } = stmt {
@@ -46,9 +51,12 @@ pub(super) fn lower_for_stmt(
                         let name = get_binding_name(&decl.name)?;
                         let init_expr =
                             decl.init.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
-                        let id =
-                            ctx.define_local_spanned(name.clone(), Type::Any, decl.name.span());
-                        ctx.var_hoisted_ids.insert(id);
+                        let id = if init_expr.is_some() {
+                            ctx.var_declarator_target(&name, Type::Any)
+                        } else {
+                            ctx.var_binding(&name, Type::Any)
+                        };
+                        ctx.record_local_source_span(id, decl.name.span());
                         result.push(Stmt::Let {
                             lexical: false,
                             byte_offset: stmt.span().lo.0,
@@ -95,7 +103,12 @@ pub(super) fn lower_for_stmt(
                                 .transpose()?
                                 .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?;
                             let stmts = crate::destructuring::lower_pattern_binding(
-                                ctx, &decl.name, init_expr, true, false,
+                                ctx,
+                                &decl.name,
+                                init_expr,
+                                &crate::lower::for_init_source(decl),
+                                true,
+                                false,
                             )?;
                             for stmt in &stmts {
                                 crate::lower_decl::collect_let_decls_in_stmt(
@@ -144,8 +157,19 @@ pub(super) fn lower_for_stmt(
                                 .transpose()?
                                 .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?;
                             let stmts = crate::destructuring::lower_pattern_binding(
-                                ctx, &decl.name, init_expr, true, false,
+                                ctx,
+                                &decl.name,
+                                init_expr,
+                                &crate::lower::for_init_source(decl),
+                                true,
+                                false,
                             )?;
+                            for stmt in &stmts {
+                                crate::lower_decl::collect_let_decls_in_stmt(
+                                    stmt,
+                                    &mut ctx.classic_for_lexical_bindings,
+                                );
+                            }
                             result.extend(stmts);
                             None
                         } else {

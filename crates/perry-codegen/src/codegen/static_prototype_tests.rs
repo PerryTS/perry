@@ -259,8 +259,18 @@ fn methods_past_slot_31_get_constfn_births() {
 /// (`constructor`, then the members, each with its attribute entry) and their
 /// image key list cell. Without an identity, or outside a permanent image,
 /// the module emits neither and the declaration names null.
+///
+/// The link keeps the list with its records: on ELF the list's section is
+/// ordered after them (`!associated`), because the realm section itself is
+/// retained. Mach-O strips per symbol, and the declaration names both.
 #[test]
 fn a_static_prototype_declaration_names_its_image_key_list() {
+    for target in crate::testing::NATIVE_TARGETS {
+        the_declaration_names_the_image_key_list(target);
+    }
+}
+
+fn the_declaration_names_the_image_key_list(target: &str) {
     let hir = module(
         "/img",
         "export class Img { next() { return 1; } get size() { return 2; } }",
@@ -271,6 +281,7 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
     let content = crate::module_birth_shapes(
         &hir,
         crate::CompileOptions {
+            target: Some(target.to_string()),
             emit_ir_only: true,
             output_type: "executable".to_string(),
             ..Default::default()
@@ -290,6 +301,7 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
             crate::compile_module(
                 &hir,
                 crate::CompileOptions {
+                    target: Some(target.to_string()),
                     emit_ir_only: true,
                     output_type: "executable".to_string(),
                     static_shape_ids: ids,
@@ -325,9 +337,14 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
     }
     let cell = format!("@perry_proto_keys_{cid}_image_keys = internal global ");
     let list = line(&image, &cell).unwrap_or_else(|| panic!("no list cell\n{image}"));
-    assert!(
+    assert_eq!(
         list.contains(&format!("!associated !{{ptr @perry_proto_keys_{cid}}}")),
+        !target.contains("apple"),
         "the list lives and dies with its records: {list}"
+    );
+    assert!(
+        !target.contains("apple") || !list.contains("no_dead_strip"),
+        "an unnamed list is stripped: {list}"
     );
     assert!(
         line(

@@ -1,8 +1,7 @@
 // #15733: an Ed25519 certificate's `publicKey`, and an Ed25519 PKCS#8 / SPKI
 // PEM, are KeyObjects that sign, verify and derive like node's.
 // Fixtures are a self-signed test key pair and its `openssl pkey -pubout` SPKI.
-// Not covered here (#15733): `typeof` of a KeyObject, and `export()` to JWK
-// or SPKI PEM of an Ed25519 key, which Perry's KeyObject surrogate cannot express.
+// `typeof` and `export()` are covered by curve25519-public-key-object.ts.
 import { X509Certificate, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 
 const ED_CRT = `-----BEGIN CERTIFICATE-----

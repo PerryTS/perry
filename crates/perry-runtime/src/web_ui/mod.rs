@@ -5,6 +5,7 @@ use crate::ui_text_registry::{
     js_register_widget_hidden_handler,
 };
 use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
+use perry_ui_model::control_size::ControlSize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -693,14 +694,13 @@ pub extern "C" fn perry_ui_accessibility_announce(text: i64) {
     with_text(&text, Web::announce);
 }
 
-/// 0 regular, 1 small, 2 mini, 3 large.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_widget_set_control_size(widget: i64, size: i64) {
-    let font = match size {
-        1 => "0.85em",
-        2 => "0.75em",
-        3 => "1.2em",
-        _ => "",
+    let font = match ControlSize::from(size) {
+        ControlSize::Mini => "0.75em",
+        ControlSize::Small => "0.85em",
+        ControlSize::Regular => "",
+        ControlSize::Large => "1.2em",
     };
     Web::set_style(widget, "font-size", font);
 }

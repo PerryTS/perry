@@ -121,14 +121,24 @@ fn emit_fill_with_writeback(
     callee: &str,
     rest: &[(crate::types::LlvmType, &str)],
 ) -> Result<String> {
-    let call = |ctx: &mut FnCtx<'_>| {
+    emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
         let blk = ctx.block();
         let recv_handle = unbox_to_i64(blk, recv_box);
         let mut call_args = vec![(I64, recv_handle.as_str())];
         call_args.extend_from_slice(rest);
         let result = blk.call(I64, callee, &call_args);
         nanbox_pointer_inline(blk, &result)
-    };
+    })
+}
+
+/// [`emit_fill_with_writeback`] for any mutator `call` that returns the
+/// receiver's (possibly new) head, boxed: `push` and the mutators below.
+fn emit_mutator_with_writeback(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    recv_box: &str,
+    call: impl FnOnce(&mut FnCtx<'_>) -> String,
+) -> Result<String> {
     let Expr::LocalGet(array_id) = object else {
         // Non-local receiver (property chain): nothing to write back.
         return Ok(call(ctx));
@@ -155,6 +165,59 @@ fn emit_fill_with_writeback(
     })
 }
 
+/// The length of the array head `array_box`, the value `push` and `unshift`
+/// return.
+fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
+    let handle = unbox_to_i64(ctx.block(), array_box);
+    let len = crate::expr::array_length::emit_array_length_i32(ctx, &handle);
+    ctx.block().uitofp(I32, &len, DOUBLE)
+}
+
+/// `recv.push(..args)` with a spread, where the facts prove the member the
+/// realm's `Array.prototype.push` (R3): the arguments become one list
+/// (13.3.8.1), then one call pushes it. `None`: any other call.
+pub(crate) fn try_lower_proven_spread_push(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[perry_hir::CallArg],
+) -> Result<Option<String>> {
+    use perry_hir::folded_call::{named_callee, Site, SITE_ARRAY_MEMBER};
+    let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if ctx.wpfacts_off
+        || property != "push"
+        || !named_callee(callee)
+        || !ctx
+            .wpfacts
+            .method_sites
+            .get(&(Site::Callee(*byte_offset), property.clone()))
+            .is_some_and(|flags| flags & SITE_ARRAY_MEMBER != 0)
+    {
+        return Ok(None);
+    }
+    rooting::with_rooted_group(ctx, 1, |ctx, group| {
+        let recv = group.lower(ctx, object, true)?;
+        crate::expr::call_spread::bundle_args_rooted(ctx, args, false, |ctx, list| {
+            let recv_box = group.reread(ctx, recv)?;
+            let new_box = emit_fill_with_writeback(
+                ctx,
+                object,
+                &recv_box,
+                "js_array_push_list",
+                &[(I64, list)],
+            )?;
+            Ok(Some(emit_new_length(ctx, &new_box)))
+        })
+    })
+}
+
 /// How many **leading** arguments the arm for `property` lowers, in source
 /// order. The module's operand contract, stated once.
 ///
@@ -177,12 +240,12 @@ fn lowered_arg_count(property: &str, args: &[Expr]) -> usize {
         // not a rooting fix.
         "reverse" => 0,
         // One: separator, depth, callback, comparator or index.
-        "join" | "flat" | "sort" | "at" | "findLast" | "findLastIndex" => 1,
+        "join" | "flat" | "sort" | "at" => 1,
         // Two: callback + thisArg, value + fromIndex, start + end, source +
         // offset, index + value.
-        "some" | "every" | "find" | "findIndex" | "map" | "filter" | "forEach" | "flatMap"
-        | "reduce" | "reduceRight" | "includes" | "indexOf" | "lastIndexOf" | "slice" | "set"
-        | "subarray" => 2,
+        "some" | "every" | "find" | "findIndex" | "findLast" | "findLastIndex" | "map"
+        | "filter" | "forEach" | "flatMap" | "reduce" | "reduceRight" | "includes" | "indexOf"
+        | "lastIndexOf" | "slice" | "set" | "subarray" => 2,
         // `arr.with(i, v)` only claims its two arguments when the guarded arm
         // below actually fires; otherwise it falls through to the catch-all,
         // which is variadic.
@@ -229,13 +292,61 @@ pub(crate) fn lower_array_method(
     property: &str,
     args: &[Expr],
 ) -> Result<String> {
+    lower_array_arms(ctx, object, property, args, None, false)
+}
+
+/// Whether [`lower_array_member`] runs `property` with `argc` arguments as a
+/// direct runtime call that evaluates every argument: the arms below, each
+/// at the arities it lowers without the by-name dispatcher. A surplus
+/// argument an arm would not evaluate is no direct form.
+pub(crate) fn has_direct_form(property: &str, argc: usize) -> bool {
+    match property {
+        "pop" | "shift" | "entries" | "keys" | "values" | "concat" => true,
+        "reverse" => argc == 0,
+        "join" | "flat" | "sort" | "at" | "toReversed" | "toSorted" => argc <= 1,
+        // With a `thisArg` the arm needs the static type.
+        "some" | "every" | "find" | "findIndex" | "findLast" | "findLastIndex" | "map"
+        | "filter" | "forEach" | "flatMap" => argc <= 1,
+        "reduce" | "reduceRight" | "includes" | "indexOf" | "lastIndexOf" | "slice" => argc <= 2,
+        "with" => argc == 2,
+        "fill" | "copyWithin" => (1..=3).contains(&argc),
+        "push" | "toSpliced" | "unshift" | "splice" => true,
+        _ => false,
+    }
+}
+
+/// The call of a member the facts prove the realm's `Array.prototype`
+/// built-in, with the receiver's `nullish` test, if it has one, before the
+/// arguments (`lower_call::member_call`).
+pub(crate) fn lower_array_member(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    args: &[Expr],
+    nullish: crate::lower_call::member_call::NullishEdge,
+) -> Result<String> {
+    lower_array_arms(ctx, object, property, args, nullish, true)
+}
+
+/// The arms. `proven`: the member is the built-in. A static Array type alone
+/// says nothing about an own `push` or a relinked prototype, so the `push`
+/// arms need the proof; without it the call is by name.
+fn lower_array_arms(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    args: &[Expr],
+    nullish: crate::lower_call::member_call::NullishEdge,
+    proven: bool,
+) -> Result<String> {
     // The receiver and every argument this arm consumes, lowered left to right
     // with each already-evaluated value rooted across the ones that follow and
     // re-read below the last of them. Before the migration the receiver was
     // lowered above the `match` and held in a register across every argument
     // lowering — #7453's window, in every arm at once.
     let operands = operand_exprs(object, property, args);
-    rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
+    use crate::lower_call::member_call::with_receiver_tested;
+    with_receiver_tested(ctx, property, nullish, &operands, |ctx, vals| {
         let recv_box = &vals[0];
         let arg_vals = &vals[1..];
 
@@ -267,24 +378,14 @@ pub(crate) fn lower_array_method(
             "some" | "every" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
                     let gen_fn = if property == "some" {
                         "js_arraylike_some"
                     } else {
                         "js_arraylike_every"
                     };
-                    return Ok(blk.call(
-                        DOUBLE,
-                        gen_fn,
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    return this_arg_call(ctx, object, recv_box, property, arg_vals, gen_fn);
                 }
 
                 // `arr.some()` / `arr.every()` with no callback must throw a
@@ -404,19 +505,15 @@ pub(crate) fn lower_array_method(
                 ))
             }
             // An explicit `thisArg` binds the mapper's `this`; the dense helper
-            // takes none, so route through the generic engine, as `map` does.
-            "flatMap" if args.len() >= 2 => {
-                let blk = ctx.block();
-                Ok(blk.call(
-                    DOUBLE,
-                    "js_arraylike_flatMap",
-                    &[
-                        (DOUBLE, recv_box),
-                        (DOUBLE, &arg_vals[0]),
-                        (DOUBLE, &arg_vals[1]),
-                    ],
-                ))
-            }
+            // takes none, so [`this_arg_call`] calls the receiver's method.
+            "flatMap" if args.len() >= 2 => this_arg_call(
+                ctx,
+                object,
+                recv_box,
+                property,
+                arg_vals,
+                "js_arraylike_flatMap",
+            ),
             "flat" | "flatMap" => Ok(emit_array_method_on_values(
                 ctx, property, recv_box, arg_vals,
             )),
@@ -426,19 +523,16 @@ pub(crate) fn lower_array_method(
             "find" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_find",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -456,19 +550,16 @@ pub(crate) fn lower_array_method(
             "findIndex" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_findIndex",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -485,6 +576,17 @@ pub(crate) fn lower_array_method(
                 Ok(blk.sitofp(I32, &i32_v, DOUBLE))
             }
             "findLast" => {
+                // An explicit `thisArg` binds the predicate's `this`, as for `find`.
+                if args.len() >= 2 {
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
+                        "js_arraylike_findLast",
+                    );
+                }
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
@@ -498,6 +600,17 @@ pub(crate) fn lower_array_method(
                 ))
             }
             "findLastIndex" => {
+                // An explicit `thisArg` binds the predicate's `this`, as for `find`.
+                if args.len() >= 2 {
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
+                        "js_arraylike_findLastIndex",
+                    );
+                }
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
@@ -556,19 +669,16 @@ pub(crate) fn lower_array_method(
             "map" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_map",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -593,19 +703,16 @@ pub(crate) fn lower_array_method(
             "filter" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_filter",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -624,19 +731,16 @@ pub(crate) fn lower_array_method(
             "forEach" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_forEach",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -856,6 +960,30 @@ pub(crate) fn lower_array_method(
                     ),
                 }
             }
+            // R3: one call does the whole algorithm (23.1.3.23: one length
+            // read, the Sets, one length Set), so `push(a, b)` is not two
+            // pushes.
+            "push" if proven && arg_vals.len() == 1 => {
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    recv_box,
+                    "js_array_push_f64_spec",
+                    &[(DOUBLE, &arg_vals[0])],
+                )?;
+                Ok(emit_new_length(ctx, &new_box))
+            }
+            "push" if proven => {
+                let (buf_ptr, count_str) = lower_js_args_array(ctx, &arg_vals);
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    recv_box,
+                    "js_array_push_variadic",
+                    &[(PTR, &buf_ptr), (I32, &count_str)],
+                )?;
+                Ok(emit_new_length(ctx, &new_box))
+            }
             "unshift" => {
                 // #2814 + Issue #656: returns the new array length per ECMA-262.
                 // 0 args -> no mutation per spec, but frozen/non-writable guards
@@ -867,27 +995,19 @@ pub(crate) fn lower_array_method(
                 // so in-place mutation stays visible to the receiver slot.
                 // #10463: an entry-block buffer (null/0 for no arguments).
                 let (buf_ptr, count_str) = lower_js_args_array(ctx, &arg_vals);
-                let recv_handle = {
-                    let blk = ctx.block();
-                    unbox_to_i64(blk, recv_box)
-                };
-                let new_handle = ctx.block().call(
-                    I64,
-                    "js_array_unshift_variadic",
-                    &[(I64, &recv_handle), (PTR, &buf_ptr), (I32, &count_str)],
-                );
                 // #6229: write the (possibly reallocated) header back to the
                 // receiver's storage. Growth installs a forwarding stub on the old
                 // header, but a boxed async/closure local is read through its box
                 // cell and never observes that forwarding, so a growing `unshift`
-                // inside an async fn left the variable reading `undefined`. Route
-                // through the same storage resolution `ArrayPush` uses.
-                if let Expr::LocalGet(array_id) = object {
-                    let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-                    emit_grow_mutator_writeback(ctx, *array_id, &new_box)?;
-                }
-                let len_i32 = crate::expr::array_length::emit_array_length_i32(ctx, &new_handle);
-                Ok(ctx.block().uitofp(I32, &len_i32, DOUBLE))
+                // inside an async fn left the variable reading `undefined`.
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    recv_box,
+                    "js_array_unshift_variadic",
+                    &[(PTR, &buf_ptr), (I32, &count_str)],
+                )?;
+                Ok(emit_new_length(ctx, &new_box))
             }
             // Issue #655 (chained-receiver path): without this arm, a
             // chained `obj.field.splice(...)` resolved through `is_array_expr`
@@ -924,39 +1044,34 @@ pub(crate) fn lower_array_method(
                 let out_slot = ctx.func.alloca_entry(I64);
                 let blk = ctx.block();
                 blk.store(I64, "0", &out_slot);
-                let recv_handle = unbox_to_i64(blk, recv_box);
-                // ToIntegerOrInfinity via the clamping helper: `fptosi` on
-                // ±Infinity/NaN is LLVM poison — `splice(Infinity, 3)` deleted
-                // from index 0 (test262 splice/S15.4.4.12_A2.1_T3). The helper
-                // clamps +Inf → i32::MAX (→ len downstream), -Inf → i32::MIN
-                // (→ 0 after relative-index resolution), NaN → 0.
-                let start_i32 =
-                    blk.call(I32, "js_array_splice_delete_count", &[(DOUBLE, &start_d)]);
-                let count_i32 =
-                    blk.call(I32, "js_array_splice_delete_count", &[(DOUBLE, &count_d)]);
+                // The runtime converts both operands (clamped: `fptosi` of an
+                // infinite index is poison, test262 splice/S15.4.4.12_A2.1_T3),
+                // with the array, the count and the items rooted.
                 let (items_ptr, items_count_str) = lower_js_args_array(ctx, &item_vals);
-                let deleted_handle = ctx.block().call(
-                    I64,
-                    "js_array_splice",
-                    &[
-                        (I64, &recv_handle),
-                        (I32, &start_i32),
-                        (I32, &count_i32),
-                        (PTR, &items_ptr),
-                        (I32, &items_count_str),
-                        (PTR, &out_slot),
-                    ],
-                );
+                let mut deleted_handle = String::new();
                 // Best-effort writeback when the receiver is a single local
                 // — mirrors the `Expr::ArraySplice` lowering. For
                 // property-chained receivers we leave the parent pointing
                 // at the original header; growth-induced reallocation is
                 // a corner case that doesn't fire on queue-shrink usage.
-                if let Expr::LocalGet(array_id) = object {
-                    let modified_handle = ctx.block().load(I64, &out_slot);
-                    let modified_box = nanbox_pointer_inline(ctx.block(), &modified_handle);
-                    emit_grow_mutator_writeback(ctx, *array_id, &modified_box)?;
-                }
+                emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
+                    let blk = ctx.block();
+                    let recv_handle = unbox_to_i64(blk, recv_box);
+                    deleted_handle = blk.call(
+                        I64,
+                        "js_array_splice_values",
+                        &[
+                            (I64, &recv_handle),
+                            (DOUBLE, &start_d),
+                            (DOUBLE, &count_d),
+                            (PTR, &items_ptr),
+                            (I32, &items_count_str),
+                            (PTR, &out_slot),
+                        ],
+                    );
+                    let modified_handle = blk.load(I64, &out_slot);
+                    nanbox_pointer_inline(blk, &modified_handle)
+                })?;
                 Ok(nanbox_pointer_inline(ctx.block(), &deleted_handle))
             }
             // #2384: build a real `.next()`-bearing iterator OBJECT (not an eager
@@ -1091,7 +1206,10 @@ pub(crate) fn lower_array_method(
 /// `argc` arguments without a compile-time arity error.
 pub(crate) fn is_array_method_on_values(property: &str, argc: usize) -> bool {
     match property {
-        "flat" | "flatMap" | "toReversed" | "toSorted" | "toSpliced" => true,
+        "flat" | "toReversed" | "toSorted" | "toSpliced" => true,
+        // `js_array_flatMap` takes no `thisArg`; a second argument binds the
+        // mapper's `this` (23.1.3.14), so that call keeps its method call.
+        "flatMap" => argc <= 1,
         "reduceRight" => argc <= 2,
         "copyWithin" => argc >= 1,
         _ => false,
@@ -1233,6 +1351,37 @@ pub(crate) fn emit_array_method_on_values(
         _ => blk.call(I64, "js_array_to_reversed", &[(I64, &recv_handle)]),
     };
     nanbox_pointer_inline(ctx.block(), &result)
+}
+
+/// `recv.<m>(callback, thisArg)`: the callback is called with `thisArg` as
+/// its `this` (23.1.3.* / 23.2.3.*), which the dense one-argument helpers
+/// cannot pass. `generic` is the `Array.prototype` algorithm over an
+/// array-like (`js_arraylike_*`); it is the receiver's method only when the
+/// receiver is an Array. A typed-array receiver's method is
+/// `%TypedArray%.prototype.<m>` (its own element read, length and
+/// TypedArraySpeciesCreate), and a receiver whose static type admits both
+/// (`Uint32Array | number[]`) is decided by its value: both call the
+/// receiver's own method through the dispatcher, which binds `thisArg`.
+fn this_arg_call(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    recv_box: &str,
+    property: &str,
+    arg_vals: &[String],
+    generic: &str,
+) -> Result<String> {
+    if !crate::type_analysis::is_plain_array_expr(ctx, object) {
+        return emit_native_method_dispatch(ctx, recv_box, property, arg_vals);
+    }
+    Ok(ctx.block().call(
+        DOUBLE,
+        generic,
+        &[
+            (DOUBLE, recv_box),
+            (DOUBLE, &arg_vals[0]),
+            (DOUBLE, &arg_vals[1]),
+        ],
+    ))
 }
 
 /// `js_native_call_method(recv, name, name_len, argv, argc)` over already-lowered

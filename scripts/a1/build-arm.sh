@@ -6,7 +6,7 @@
 set -e
 src=$1; td=$2; out=$3; shift 3
 cd "$src"
-export CARGO_TARGET_DIR=$td PATH=/usr/lib/llvm-22/bin:$PATH PERRY_LLVM_OPT=/usr/lib/llvm-22/bin/opt
+export CARGO_TARGET_DIR=$td PATH=/usr/lib/llvm-23/bin:$PATH PERRY_LLVM_OPT=/usr/lib/llvm-23/bin/opt
 cargo build-perry --release "$@"
 scripts/gc_call_effects/sidecars.sh "$td/release"
 mkdir -p "$out"

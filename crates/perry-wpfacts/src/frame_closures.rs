@@ -126,6 +126,7 @@ impl Held {
             match step {
                 RealmSlotStep::FieldArg(i) => self.arg(*i),
                 RealmSlotStep::Elems
+                | RealmSlotStep::Got
                 | RealmSlotStep::Iterated
                 | RealmSlotStep::OwnValues
                 | RealmSlotStep::StrKey
@@ -233,6 +234,8 @@ impl Held {
             | RealmEffect::Escapes(slot)
             | RealmEffect::AsyncResource(slot)
             | RealmEffect::StoresBytes(slot)
+            | RealmEffect::Detaches(slot)
+            | RealmEffect::TransferList(slot)
             | RealmEffect::Identity(slot) => self.slot(slot),
             RealmEffect::Stores { src, dst, .. } => {
                 self.operand(src);

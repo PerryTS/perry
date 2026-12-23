@@ -86,6 +86,7 @@ pub use http2_server::*;
 pub use https_server::*;
 pub use request::*;
 pub use response::*;
+pub(crate) use server::object::enumerable_method;
 pub use server::*;
 
 // ============================================================================
@@ -93,6 +94,11 @@ pub use server::*;
 // ============================================================================
 
 static GC_REGISTERED: Once = Once::new();
+
+/// `IncomingMessage.prototype._read`'s `readStart(this.socket)`.
+unsafe extern "C" fn incoming_read(socket: f64) {
+    turnloop_serve::resume_body(socket);
+}
 
 /// Register the http-server GC root scanner exactly once. User
 /// closures (request handler, per-request event listeners on
@@ -109,12 +115,15 @@ pub(crate) fn ensure_gc_scanner_registered() {
             fn js_register_http_incoming_body_reader(f: unsafe extern "C" fn(f64) -> f64);
         }
         unsafe { js_register_http_incoming_body_reader(request::incoming_body_reader) };
+        unsafe extern "C" {
+            fn js_register_http_incoming_read_hook(f: unsafe extern "C" fn(f64));
+        }
+        unsafe { js_register_http_incoming_read_hook(incoming_read) };
         // The pump below walks the server handles every tick (keepalive
         // probe + drain). Index them so that walk costs O(servers), not
         // O(every live handle): each keep-alive connection holds a
         // `req.socket` handle, which made the per-tick walk O(connections).
         perry_ffi::index_handle_type::<HttpServer>();
-        perry_ffi::index_handle_type::<HttpsServer>();
         perry_ffi::index_handle_type::<Http2SecureServer>();
         // Register the extension's pump and keepalive contributor with runtime;
         // stdlib intentionally does not name either HTTP symbol (#9696).
@@ -220,13 +229,6 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     iter_handles_of_mut::<HttpServer, _>(|s| {
         scan_base_server_roots(s, visitor);
     });
-    iter_handles_of_mut::<HttpsServer, _>(|s| {
-        visitor.visit_i64_slot(&mut s.handler);
-        if s.alpn_callback != 0 {
-            visitor.visit_i64_slot(&mut s.alpn_callback);
-        }
-        scan_base_server_roots(&mut s.base, visitor);
-    });
     iter_handles_of_mut::<Http2SecureServer, _>(|s| {
         visitor.visit_i64_slot(&mut s.handler);
         scan_base_server_roots(&mut s.base, visitor);
@@ -241,6 +243,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         scan_listener_roots(&mut im.listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut im.signal_controller);
         visitor.visit_nanbox_f64_slot(&mut im.signal);
+        visitor.visit_nanbox_f64_slot(&mut im.error);
         if im.owner_agent == perry_ffi::agent_post::current_agent() {
             visitor.visit_nanbox_f64_slot(&mut im.socket_value);
         }
@@ -256,13 +259,17 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         // #8163: `res.once(event, cb)` stores into a SECOND table that
         // `take_event_listeners` merges into every emit. It was never scanned,
         // so a `once('close')` closure that a moving minor relocated (or, with
-        // no other referent, freed) reached `emit_no_arg_to_listeners` as a
+        // no other referent, freed) reached the emit as a
         // pre-move address — Next's `pipeToNodeResponse` registers exactly
         // that, and the production App Route fixture faulted on it under
         // forced evacuation.
         scan_listener_roots(&mut sr.once_listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut sr.standalone_socket);
-        for cb in sr.pending_write_callbacks.iter_mut() {
+        for cb in sr
+            .pending_write_callbacks
+            .iter_mut()
+            .chain(sr.held_end.iter_mut().flatten().map(|(_, cb)| cb))
+        {
             visitor.visit_i64_slot(cb);
         }
     });
@@ -274,13 +281,19 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         for cb in session.close_callbacks.iter_mut() {
             visitor.visit_i64_slot(cb);
         }
-        for cb in session.pending_callbacks.iter_mut() {
+        for (_, cb) in session.ping_sent.iter_mut() {
+            visitor.visit_i64_slot(cb);
+        }
+        for (_, _, cb) in session.settings_sent.iter_mut() {
             visitor.visit_i64_slot(cb);
         }
         visitor.visit_i64_slot(&mut session.timeout_callback);
     });
     iter_handles_of_mut::<Http2StreamHandle, _>(|stream| {
         scan_listener_roots(&mut stream.listeners, visitor);
+        if let Some(exchange) = stream.exchange.as_mut() {
+            visitor.visit_nanbox_f64_slot(&mut exchange.error);
+        }
     });
 
     // Closures parked in the HTTP/2 pending-event queue between a JS-side
@@ -307,7 +320,6 @@ extern "C" fn retire_transport_edges(agent: u64) {
         }
     };
     iter_handles_of_mut::<HttpServer, _>(clear_server);
-    iter_handles_of_mut::<HttpsServer, _>(|server| clear_server(&mut server.base));
     iter_handles_of_mut::<Http2SecureServer, _>(|server| {
         clear_server(&mut server.base);
     });
@@ -526,7 +538,7 @@ mod tests {
 
     #[test]
     fn http_server_options_store_keep_alive_timeout_buffer() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let _guard = GcTestGuard::new_with_slots(1);
         let options_json = perry_ffi::alloc_string(
             r#"{"headersTimeout":111,"keepAliveTimeout":222,"keepAliveTimeoutBuffer":321,"requestTimeout":444}"#,
@@ -545,6 +557,84 @@ mod tests {
     }
 
     #[test]
+    fn https_callbacks_survive_collection_on_the_receiver() {
+        use perry_ffi::{closure_capture_f64, set_closure_capture_f64, JsThis, RawClosureHeader};
+        use perry_runtime::node_stream::{
+            js_node_stream_method_listener_count, js_node_stream_method_listeners,
+            js_node_stream_method_on,
+        };
+        extern "C" fn listener(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+            unsafe { closure_capture_f64(closure, 0) }
+        }
+        fn event_name(name: &str) -> f64 {
+            let key = perry_ffi::alloc_string(name);
+            f64::from_bits(perry_ffi::JsValue::from_string_ptr(key.as_raw()).bits())
+        }
+        perry_ffi::initialize_runtime_fixture();
+        unsafe { native_dispatch::js_ext_http_nm_install() };
+        let guard = GcTestGuard::new();
+        let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+        let owner = guard
+            .roots
+            .root_nanbox_f64(js_node_https_create_server(undefined, undefined));
+        let server = || owner.get_nanbox_f64();
+        assert!(server::object::state(server::object_handle(server())).is_some());
+        assert!(perry_ext_net::native_transport::server_link(server()).is_ok());
+        let keys = ["request", "connection", "listening", "ALPNCallback"];
+        let before = keys.map(|name| {
+            let scope = perry_ffi::TransientRootScope::enter();
+            let callback = scope
+                .root_addr(
+                    perry_ffi::alloc_closure(perry_ffi::js_function_info!(listener, 0), 1) as i64,
+                );
+            let value = young_gc_value();
+            unsafe { set_closure_capture_f64(callback.get() as *mut _, 0, value) };
+            if name == "ALPNCallback" {
+                unsafe {
+                    perry_ffi::runtime_set(
+                        server(),
+                        b"ALPNCallback",
+                        server::object::value(callback.get()),
+                    )
+                };
+            } else {
+                // This fixture has no compiled module prologue. Exercise the
+                // EventEmitter builtins directly on the public server.
+                let event = scope.root_nanbox(event_name(name));
+                let handle = || server::object_handle(server());
+                let count = js_node_stream_method_listener_count(handle(), event.get());
+                js_node_stream_method_on(
+                    handle(),
+                    event.get(),
+                    server::object::value(callback.get()),
+                );
+                assert_eq!(
+                    js_node_stream_method_listener_count(handle(), event.get()),
+                    count + 1.0,
+                    "{name}"
+                );
+            }
+            value
+        });
+        let _ = perry_runtime::gc::gc_collect_minor();
+        for (name, original) in keys.into_iter().zip(before) {
+            let callback = if name == "ALPNCallback" {
+                unsafe { perry_ffi::runtime_get(server(), b"ALPNCallback") }
+            } else {
+                let event = event_name(name);
+                let array = js_node_stream_method_listeners(server::object_handle(server()), event)
+                    as *const perry_ffi::ArrayHeader;
+                let count = unsafe { perry_ffi::js_array_length(array) };
+                assert!(count > 0, "{name}");
+                f64::from_bits(unsafe { perry_ffi::js_array_get(array, count - 1) }.bits())
+            };
+            let current =
+                unsafe { closure_capture_f64(server::object_handle(callback) as *const _, 0) };
+            assert_nanbox_rewritten(original, current);
+        }
+    }
+
+    #[test]
     fn gc_mutable_scanner_rewrites_server_wrapper_and_request_response_roots() {
         let _guard = GcTestGuard::new();
         perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-http", scan_http_server_roots);
@@ -559,23 +649,6 @@ mod tests {
         server::register_listen_callback(&mut http, http_listen_callback);
         server::deferred_events::register_close_callback(&mut http, http_close_callback);
         let http_handle = register_handle(http);
-
-        let https_handler = young_gc_root();
-        let https_base_handler = young_gc_root();
-        let https_listener = young_gc_root();
-        let https_alpn_callback = young_gc_root();
-        let https_handle = register_handle(HttpsServer {
-            handler: https_handler,
-            tls_config: None,
-            base: http_server(
-                https_base_handler,
-                listener_map("listening", https_listener),
-            ),
-            alpn_protocols: Some(vec![8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1']),
-            alpn_callback: https_alpn_callback,
-            ticket_key: crate::server::tls::NodeTicketKey::random(300).unwrap(),
-            certificate_cn: None,
-        });
 
         let h2_handler = young_gc_root();
         let h2_base_handler = young_gc_root();
@@ -604,6 +677,8 @@ mod tests {
         let incoming_signal = young_gc_value();
         incoming.signal_controller = incoming_signal_controller;
         incoming.signal = incoming_signal;
+        let incoming_error = young_gc_value();
+        incoming.error = incoming_error;
         let incoming_handle = register_handle(incoming);
 
         let response_listener = young_gc_root();
@@ -615,23 +690,28 @@ mod tests {
         // too, or `res.once('close', cb)` hands a pre-move closure to the emit.
         response.once_listeners = listener_map("close", response_once_listener);
         response.pending_write_callbacks = vec![response_write_cb];
+        let response_end_cb = young_gc_root();
+        response.held_end = Some(vec![(response::EndOf::Response, response_end_cb)]);
         let response_handle = register_handle(response);
+
+        let stream_handle =
+            super::http2_server::register_turnloop_stream_handle(0, 0, 0, Vec::new());
+        super::http2_server::server_stream::attach_exchange(stream_handle, 0, 0, false);
+        let stream_error = young_gc_value();
+        super::http2_server::server_stream::set_error(stream_handle, Some(stream_error));
 
         let _ = perry_runtime::gc::gc_collect_minor();
 
         {
+            let stored = super::http2_server::server_stream::errored(stream_handle);
+            assert_nanbox_rewritten(stream_error, stored);
+
             let http = get_handle::<HttpServer>(http_handle).expect("http server");
             assert_rewritten(http_handler, http.handler);
             assert_rewritten(http_listener, http.listeners["request"][0]);
             assert_rewritten(http_once_listener, http.once_listeners["connection"][0]);
             assert_rewritten(http_listen_callback, http.deferred_listen_cbs[0]);
             assert_rewritten(http_close_callback, http.deferred_close_cbs[0]);
-
-            let https = get_handle::<HttpsServer>(https_handle).expect("https server");
-            assert_rewritten(https_handler, https.handler);
-            assert_rewritten(https_base_handler, https.base.handler);
-            assert_rewritten(https_listener, https.base.listeners["listening"][0]);
-            assert_rewritten(https_alpn_callback, https.alpn_callback);
 
             let h2 = get_handle::<Http2SecureServer>(h2_handle).expect("http2 server");
             assert_rewritten(h2_handler, h2.handler);
@@ -642,18 +722,23 @@ mod tests {
             assert_rewritten(incoming_listener, incoming.listeners["data"][0]);
             assert_nanbox_rewritten(incoming_signal_controller, incoming.signal_controller);
             assert_nanbox_rewritten(incoming_signal, incoming.signal);
+            assert_nanbox_rewritten(incoming_error, incoming.error);
 
             let response = get_handle::<ServerResponse>(response_handle).expect("response");
             assert_rewritten(response_listener, response.listeners["finish"][0]);
             assert_rewritten(response_once_listener, response.once_listeners["close"][0]);
             assert_rewritten(response_write_cb, response.pending_write_callbacks[0]);
+            assert_rewritten(
+                response_end_cb,
+                response.held_end.as_ref().expect("held end")[0].1,
+            );
         }
 
         drop_handle(http_handle);
-        drop_handle(https_handle);
         drop_handle(h2_handle);
         drop_handle(incoming_handle);
         drop_handle(response_handle);
+        drop_handle(stream_handle);
     }
 
     /// CodeRabbit (flagged on #5663) — `requestTimeout` was stored as a
@@ -708,7 +793,7 @@ mod tests {
     /// sanitized value. Pre-fix, both stored the raw `f64` verbatim.
     #[test]
     fn request_timeout_setter_paths_store_sanitized_values() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         // Property-setter path: `Infinity` previously stored verbatim.
         let handle = register_handle(HttpServer::with_handler(0));
         let ret =
@@ -744,7 +829,7 @@ mod tests {
 
     #[test]
     fn public_server_owns_decoded_exchange_across_collection() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         unsafe { native_dispatch::js_ext_http_nm_install() };
         let guard = GcTestGuard::new();
         let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
@@ -765,7 +850,6 @@ mod tests {
             request: req,
             response: res,
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,
@@ -795,7 +879,6 @@ mod tests {
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response: pending_response,
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,
@@ -829,6 +912,7 @@ mod tests {
                 code: "HPE_INVALID_METHOD".into(),
                 kind: client_error::ClientErrorKind::Timeout,
                 read_ended: false,
+                head_sent: false,
             });
         let handle = register_handle(http);
 

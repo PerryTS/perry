@@ -23,6 +23,8 @@ pub(super) enum Mem {
     Fn,
     /// A data property or accessor whose value is a primitive of these kinds.
     Prim(u16),
+    /// A shared null-prototype record with declared primitive data fields.
+    NullRecord(&'static str),
     /// The family's constructor (`constructor`).
     Ctor,
     /// `__proto__`: the prototype object itself.
@@ -132,7 +134,10 @@ const ARRAY: &[(&str, Mem)] = &[
     ("values", Mem::Fn),
     ("with", Mem::Fn),
     (super::WK_ITERATOR, Mem::Fn),
-    ("@@__perry_wk_unscopables", Mem::Prim(prim::UNDEF)),
+    (
+        "@@__perry_wk_unscopables",
+        Mem::NullRecord("Array.prototype[\"@@unscopables\"]"),
+    ),
 ];
 
 const STRING: &[(&str, Mem)] = &[
@@ -235,6 +240,8 @@ const COLLECTION: &[(&str, Mem)] = &[
     ("entries", Mem::Fn),
     ("forEach", Mem::Fn),
     ("get", Mem::Fn),
+    ("getOrInsert", Mem::Fn),
+    ("getOrInsertComputed", Mem::Fn),
     ("has", Mem::Fn),
     ("intersection", Mem::Fn),
     ("isDisjointFrom", Mem::Fn),
@@ -395,7 +402,7 @@ pub(crate) fn builtin_member_name(name: &str) -> bool {
 }
 
 /// The families of a primitive mask (`null`/`undefined` have none).
-pub(super) fn prim_families(p: u16) -> impl Iterator<Item = Family> {
+pub(crate) fn prim_families(p: u16) -> impl Iterator<Item = Family> {
     [
         (prim::STR, Family::Str),
         (prim::NUM, Family::Num),
@@ -434,6 +441,8 @@ const MAP_KEYS: &[&str] = &[
     "entries",
     "forEach",
     "get",
+    "getOrInsert",
+    "getOrInsertComputed",
     "has",
     "keys",
     "set",
@@ -467,6 +476,8 @@ const WEAKMAP_KEYS: &[&str] = &[
     "constructor",
     "delete",
     "get",
+    "getOrInsert",
+    "getOrInsertComputed",
     "has",
     "set",
     "@@__perry_wk_toStringTag",
@@ -785,6 +796,13 @@ pub(super) enum NsProto {
     Constructor(BuiltinNs),
     /// An undescribed chain; the family only preserves generic call summaries.
     Unknown(Family),
+    /// An ordinary object (never callable) whose [[Prototype]] is the realm
+    /// prototype its declaration names (`RealmEntry::proto`:
+    /// `node:crypto.webcrypto`'s is `Crypto.prototype`, a host array's
+    /// `Array.prototype`): its [[Prototype]] value is that prototype's token
+    /// (`stand_in_proto_value`); the members of that chain are not described
+    /// here.
+    Realm(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -851,12 +869,24 @@ pub(crate) fn realm_parent_constructor(identity: &str) -> Option<&'static str> {
 /// What a method lookup of a named key finds on the [[Prototype]] chain of
 /// an object a realm declaration made (`fresh(P)`, builtin object kind `P`):
 /// the own property of the first declaration on `P`'s declared chain that
-/// has the key (with that declaration, its holder), or that no declaration
-/// on it does.
+/// has the key (with that declaration, its holder), that no declaration
+/// on it does, or that one without the key does not state its object's
+/// properties (`states_layout`), so it may have it.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum RealmFind {
+pub(crate) enum RealmFind {
     Own(&'static RealmOwn, &'static RealmEntry),
     Absent,
+    Unstated,
+}
+
+/// Does declaration `e` state what its object holds? One with neither an own
+/// property nor a [[Prototype]] names a runtime birth and nothing more (the
+/// native packages' module objects, `node:better-sqlite3`, `node:ws`,
+/// `node:sqlite`, are born by one generic site that adds their exports by
+/// name: native_module.rs): a key it does not list is unknown, never absent.
+/// An object a program can reach has a property or a prototype to state.
+pub(super) fn states_layout(e: &RealmEntry) -> bool {
+    !e.own.is_empty() || e.proto.is_some()
 }
 
 /// The realm declaration `P` of a builtin object of kind `what` that a
@@ -923,37 +953,94 @@ pub(super) fn ownless_inherited(
     proto_inherited(&format!("{what}.prototype"), name)
 }
 
+/// The realm declaration to look member `name` of an object of kind `what`
+/// up from, when no prototype below `Object.prototype` declares it: a view's
+/// chain is its kind's prototype, `%TypedArray%.prototype`, then
+/// `Object.prototype`; a TextEncoder's, a TextDecoder's and a Timeout's
+/// prototypes declare none of `Object.prototype`'s methods.
+pub(super) fn object_proto_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let born = realm_entry(match what {
+        "Buffer" => "Buffer.prototype",
+        "TypedArray" => "%TypedArray%.prototype",
+        "TextCodec" | "Timer" => "Object.prototype",
+        _ => return None,
+    })?;
+    match realm_chain_find(born, name) {
+        found if held_by_object_proto(&found) => Some(born),
+        // A symbol key no prototype of the chain declares.
+        RealmFind::Absent if name.starts_with(super::WK_PREFIX) && what != "Timer" => Some(born),
+        _ => None,
+    }
+}
+
+/// Is member `name` of an object of kind `what` one its realm chain declares
+/// as an accessor or a primitive data property, never as a method?
+pub(super) fn declared_value_member(what: &str, name: &str) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let start = match what {
+        "Buffer" | "TypedArray" => super::loads::view_chain(Some(what)),
+        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "Date" | "RegExp" | "URL"
+        | "URLSearchParams" => realm_entry(&format!("{what}.prototype")),
+        _ => None,
+    };
+    start.is_some_and(|p| {
+        matches!(
+            realm_chain_find(p, name),
+            RealmFind::Own(
+                RealmOwn {
+                    value: V::Accessor { .. }
+                        | V::Undefined
+                        | V::Null
+                        | V::Boolean
+                        | V::Number
+                        | V::String
+                        | V::Symbol,
+                    ..
+                },
+                _
+            )
+        )
+    })
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,
     name: &str,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     let p = realm_entry(proto).filter(|e| e.kind == RealmKind::Prototype)?;
-    let own = name.starts_with(super::WK_PREFIX) || p.own.iter().any(|o| realm_key_is(o, name));
+    let own = matches!(realm_chain_find(p, name), RealmFind::Own(_, h) if h.name == p.name);
     (!own).then_some(p)
 }
 
 /// `Worker.prototype`'s realm declaration when a Worker's member `name` is
-/// neither one of the Worker's own keys nor `Worker.prototype`'s (the
-/// runtime's declaration, perry-runtime-manifest `worker_shape`): the
+/// neither one of the Worker's own keys (the runtime's list,
+/// perry-runtime-manifest `worker_shape`) nor an accessor that
+/// `Worker.prototype`'s realm declaration gives it (its metadata getters): the
 /// runtime Worker (`worker_object_with_id`) has the worker_threads
 /// constructor's prototype as its [[Prototype]], whose declared chain is
 /// `EventEmitter.prototype`, then `Object.prototype`.
 pub(super) fn worker_inherited(name: &str) -> Option<&'static RealmEntry> {
-    use perry_runtime_manifest::worker_shape::{WORKER_OWN_KEYS, WORKER_PROTOTYPE_ACCESSORS};
+    use perry_hir::realm_manifest::RealmOwnValue;
+    use perry_runtime_manifest::worker_shape::WORKER_OWN_KEYS;
+    let proto = realm_entry("node:worker_threads.Worker.prototype")
+        .filter(|e| e.kind == RealmKind::Prototype)?;
     let own = name.starts_with(super::WK_PREFIX)
         || WORKER_OWN_KEYS.contains(&name)
-        || WORKER_PROTOTYPE_ACCESSORS.contains(&name);
-    if own {
-        return None;
-    }
-    realm_entry("node:worker_threads.Worker.prototype").filter(|e| e.kind == RealmKind::Prototype)
+        || proto
+            .own
+            .iter()
+            .any(|p| realm_key_is(p, name) && matches!(p.value, RealmOwnValue::Accessor { .. }));
+    (!own).then_some(proto)
 }
 
 /// The lookup of `name` (spelled as atoms are) on the chain of `born`
 /// (`realm_born`): its realm-declared own properties, then those of its
 /// declared [[Prototype]]s, to `null`.
-pub(super) fn realm_chain_find(
+pub(crate) fn realm_chain_find(
     born: &'static perry_hir::realm_manifest::RealmEntry,
     name: &str,
 ) -> RealmFind {
@@ -964,9 +1051,16 @@ pub(super) fn realm_chain_find(
         }
         match at.proto.and_then(realm_entry) {
             Some(next) => at = next,
-            None => return RealmFind::Absent,
+            None if states_layout(at) => return RealmFind::Absent,
+            None => return RealmFind::Unstated,
         }
     }
+}
+
+/// Is the member a chain lookup found `Object.prototype`'s, with no link below
+/// it declaring the key?
+pub(super) fn held_by_object_proto(found: &RealmFind) -> bool {
+    matches!(found, RealmFind::Own(_, holder) if holder.name == "Object.prototype")
 }
 
 /// The keys the realm declares on `start` and on every [[Prototype]] of its
@@ -1002,6 +1096,22 @@ pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
         }
     }
     static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
+}
+
+/// Does the row of the method or getter that the realm gives prototype `holder` under
+/// `name` declare it `member = replaceable`
+/// (`Intl.DurationFormat.prototype.format`, `crypto.subtle`)? The runtime does not lock such a
+/// member (DEC 250): no read of it is final.
+pub(super) fn replaceable(holder: &str, name: &str) -> bool {
+    realm_entry(holder)
+        .and_then(|e| e.own.iter().find(|o| o.key == name))
+        .is_some_and(|o| match o.value {
+            RealmOwnValue::Reference(member)
+            | RealmOwnValue::Accessor {
+                get: Some(member), ..
+            } => realm_entry(member).is_some_and(|e| e.facts.contains("\"replaceable\":true")),
+            _ => false,
+        })
 }
 
 /// Perry's own realm declaration `name` (perry_realm_table::REALM).
@@ -1121,6 +1231,13 @@ fn host_statics(name: &str) -> NsStatics {
     NsStatics { prototype, members }
 }
 
+/// `Atomics`' realm declaration describes its statics unless
+/// `PERRY_FACTS_ATOMICS_NS` is `0`.
+fn atomics_described() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_ATOMICS_NS").as_deref() != Ok("0"))
+}
+
 /// The own properties the realm declares for namespace `ns` when that
 /// declaration describes all of them (`Own::Realm`: `host_statics`,
 /// `console`'s one birth, every own key, attribute and value).
@@ -1128,6 +1245,22 @@ pub(crate) fn realm_declared_own(ns: BuiltinNs) -> Option<&'static [RealmOwn]> {
     match ns_statics(ns).members {
         Some(Own::Realm(own)) => Some(own),
         _ => None,
+    }
+}
+
+/// The [[Prototype]] the realm declares for host object `name`
+/// (`RealmEntry::proto`): `Object.prototype`, or another prototype the realm
+/// declares (`NsProto::Realm`). No declaration, or none of its prototype:
+/// `Object.prototype`, as every module object is born.
+fn declared_object_proto(name: &str) -> NsProto {
+    match realm_entry(name).and_then(|e| e.proto) {
+        Some(p)
+            if p != "Object.prototype"
+                && realm_entry(p).is_some_and(|e| e.kind == RealmKind::Prototype) =>
+        {
+            NsProto::Realm(p)
+        }
+        _ => NsProto::Object,
     }
 }
 
@@ -1393,6 +1526,8 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
                 ("prototype", Mem::Proto),
                 ("from", Mem::Fn),
                 ("concat", Mem::Fn),
+                ("zip", Mem::Fn),
+                ("zipKeyed", Mem::Fn),
             ]),
         ),
         // `console` is one native namespace object (native_module.rs
@@ -1404,9 +1539,17 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::ReadlineStdinHandle => (NsProto::Unknown(Family::Object), None),
         // `Other`, the HIR global sentinel (what a bare global name is read
         // off), is the global object: an ordinary object, not callable.
-        BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process | BuiltinNs::Module(_) => {
-            (NsProto::Object, None)
-        }
+        BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process => (NsProto::Object, None),
+        // `Atomics` is one ordinary object the realm declares in full
+        // (install_static.rs: `Object.prototype`, its thirteen functions and
+        // `@@toStringTag`), as `console` is: its own keys and [[Prototype]]
+        // are that declaration, so a call of one of its members can be the
+        // intrinsic (`derive::namespace_callee`). `PERRY_FACTS_ATOMICS_NS=0`
+        // leaves it undescribed.
+        BuiltinNs::Module("Atomics") if atomics_described() => return host_statics("Atomics"),
+        // A host object the realm declares: its [[Prototype]] is the one its
+        // declaration names, `Object.prototype` for a module object.
+        BuiltinNs::Module(name) => (declared_object_proto(name), None),
         BuiltinNs::Require => (NsProto::Unknown(Family::Function), None),
     };
     NsStatics {
@@ -1625,7 +1768,8 @@ fn realm_layout_find(start: &str, name: &str) -> StdioHas {
             return StdioHas::Realm(p, at);
         }
         match at.proto {
-            None => return StdioHas::Absent,
+            None if states_layout(at) => return StdioHas::Absent,
+            None => return StdioHas::Undescribed,
             Some(next) => match realm_entry(next) {
                 Some(e) => at = e,
                 None => return StdioHas::Undescribed,
@@ -1852,9 +1996,19 @@ pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> b
             if chain {
                 matches!(realm_layout_find(d, name), StdioHas::Absent)
             } else {
-                realm_entry(d).is_some_and(|e| !e.own.iter().any(|p| realm_key_is(p, name)))
+                realm_entry(d).is_some_and(|e| {
+                    states_layout(e) && !e.own.iter().any(|p| realm_key_is(p, name))
+                })
             }
         })
+}
+
+/// Does declaration `e` state none of its object's own members? Its only
+/// own property is then `__module__`, the field that names the runtime's
+/// member table (`fs.constants`, `os.constants`: perry-runtime
+/// native_module/constants.rs), which answers a member by name.
+pub(crate) fn members_unstated(e: &RealmEntry) -> bool {
+    matches!(e.own, [p] if p.key == "__module__")
 }
 
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
@@ -1895,7 +2049,7 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
         NsProto::Function => Some(member(Family::Function, name)),
         NsProto::Object => Some(member(Family::Object, name)),
         NsProto::Constructor(parent) => described_member(ns_statics(parent), name),
-        NsProto::Unknown(_) => None,
+        NsProto::Unknown(_) | NsProto::Realm(_) => None,
     }
 }
 
@@ -1904,7 +2058,7 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
 /// constructor on its chain (`NsProto::Constructor`: `TypeError`, then
 /// `Error`) hold it? A host or undescribed namespace, or a chain that ends
 /// elsewhere: false.
-pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
+pub(crate) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
     let mut at = ns;
     loop {
         if is_host(at) {
@@ -1918,7 +2072,7 @@ pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
         match d.prototype {
             NsProto::Function => return true,
             NsProto::Constructor(parent) => at = parent,
-            NsProto::Object | NsProto::Unknown(_) => return false,
+            NsProto::Object | NsProto::Unknown(_) | NsProto::Realm(_) => return false,
         }
     }
 }
@@ -1930,7 +2084,7 @@ pub(super) fn ns_chain(ns: BuiltinNs) -> Family {
     loop {
         match prototype {
             NsProto::Function => return Family::Function,
-            NsProto::Object => return Family::Object,
+            NsProto::Object | NsProto::Realm(_) => return Family::Object,
             NsProto::Constructor(parent) => prototype = ns_statics(parent).prototype,
             NsProto::Unknown(family) => return family,
         }
@@ -1941,12 +2095,15 @@ pub(super) fn ns_chain(ns: BuiltinNs) -> Family {
 /// describes its [[Prototype]] as `Object.prototype` (`NsProto::Object`:
 /// `Reflect`, `JSON`, `Math`, the global object, `process`, a node module
 /// namespace object, a host object declared with that prototype such as
-/// `console`). Every realm function object has `Function.prototype` or a
+/// `console`) or as another declared prototype object (`NsProto::Realm`). Every realm function object has `Function.prototype` or a
 /// constructor as its [[Prototype]] (CreateBuiltinFunction, ECMA-262
 /// 10.3.4), and [[Call]] is fixed at birth. An undescribed chain
 /// (`NsProto::Unknown`) may be a function.
 pub(super) fn ns_ordinary_object(ns: BuiltinNs) -> bool {
-    matches!(ns_statics(ns).prototype, NsProto::Object)
+    matches!(
+        ns_statics(ns).prototype,
+        NsProto::Object | NsProto::Realm(_)
+    )
 }
 
 /// What a key that may name any member reads on the family's chain
@@ -1982,7 +2139,7 @@ pub(super) fn described(fam: Family) -> bool {
 /// The names on family `fam`'s intrinsic chain: its own prototype's, then
 /// the `Object.prototype` ones it does not shadow (`member`'s order).
 /// `None`: the family has no member table.
-pub(super) fn chain_names(fam: Family) -> Option<impl Iterator<Item = &'static str>> {
+pub(crate) fn chain_names(fam: Family) -> Option<impl Iterator<Item = &'static str>> {
     let own = own_table(fam)?;
     let object = OBJECT.iter().filter(move |(n, _)| find(own, n).is_none());
     Some(own.iter().chain(object).map(|(n, _)| *n))
@@ -1999,7 +2156,7 @@ pub(super) fn ns_static_names(ns: BuiltinNs) -> Option<Vec<String>> {
         match d.prototype {
             NsProto::Function | NsProto::Object => return Some(out),
             NsProto::Constructor(parent) => d = ns_statics(parent),
-            NsProto::Unknown(_) => return None,
+            NsProto::Unknown(_) | NsProto::Realm(_) => return None,
         }
     }
 }
@@ -2041,7 +2198,7 @@ fn runtime_member_description() {
             }
             NsProto::Object => out.extend(OBJECT.iter().map(|(key, _)| key.to_string())),
             NsProto::Constructor(parent) => return keys(ns_statics(parent), out),
-            NsProto::Unknown(_) => return false,
+            NsProto::Unknown(_) | NsProto::Realm(_) => return false,
         }
         true
     }
@@ -2280,7 +2437,7 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
     // `Object.prototype.hasOwnProperty` under `Response.prototype`.
     let found = |what: &str, key: &str| match realm_chain_find(realm_born(what).unwrap(), key) {
         RealmFind::Own(p, _) => p.value,
-        RealmFind::Absent => panic!("{what}.{key} absent"),
+        RealmFind::Absent | RealmFind::Unstated => panic!("{what}.{key} absent"),
     };
     assert_eq!(
         found("Response.prototype", "hasOwnProperty"),

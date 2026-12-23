@@ -20,6 +20,18 @@ mod from_space;
 pub(crate) fn young_in_use_bytes() -> usize {
     from_space::copying_from_space_in_use_bytes() + young_large::young_large_in_use_bytes()
 }
+/// Dead strings until the young generation holds one block: what a nursery
+/// minor needs before the whole-arena trigger will schedule one (#9839).
+/// Headed objects, because heap walks read every cell of a young block.
+#[cfg(test)]
+pub(crate) fn fill_one_young_block() {
+    const BYTES: usize = 8 * 1024;
+    while from_space::copying_from_space_in_use_bytes() < BLOCK_SIZE {
+        let p = arena_alloc_gc(BYTES, 8, crate::gc::GC_TYPE_STRING);
+        // SAFETY: a fresh `BYTES`-byte payload; zero is an empty string.
+        unsafe { p.write_bytes(0, BYTES) };
+    }
+}
 mod young_large;
 pub(crate) use from_space::copying_from_space_in_use_bytes_and_leaf_free;
 pub(crate) use young_large::{
@@ -199,6 +211,8 @@ pub(crate) use promote::{
 };
 
 // quarantine.rs (#7154 from-space protection; default-off)
+#[cfg(feature = "gc-test-hooks")]
+pub use quarantine::gc_collect_minor_poisoning_from_space;
 pub(crate) use quarantine::{copying_quarantine_from_spaces_and_flip, protect_fromspace_enabled};
 #[cfg(test)]
 pub(crate) use quarantine::{
@@ -223,11 +237,12 @@ pub(crate) use stats::{old_gen_in_use_bytes_recomputed, old_gen_in_use_bytes_res
 pub(crate) use page_meta::{
     arena_header_is_object_start, arena_object_start_at_or_below, classify_heap_generation,
     classify_heap_space, classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_heap_storage_in_range_by, classify_region_ownership, generation_page_for_addr,
-    materialize_promoted_page_runs_for_object, old_arena_block_range_index,
-    old_arena_movable_block_ranges, old_arena_page_index_remove_object,
-    old_arena_source_blocks_for_pages, old_arena_walk_objects_on_pages, old_object_page_overlaps,
-    old_object_single_page, old_page_account_became_never_move, old_page_account_swept_object,
+    classify_heap_storage_in_range_by, classify_region_ownership, classify_small_block_space_by,
+    generation_page_for_addr, materialize_promoted_page_runs_for_object,
+    old_arena_block_range_index, old_arena_movable_block_ranges,
+    old_arena_page_index_remove_object, old_arena_source_blocks_for_pages,
+    old_arena_walk_objects_on_pages, old_object_page_overlaps, old_object_single_page,
+    old_page_account_became_never_move, old_page_account_swept_object,
     old_page_account_swept_tally, old_page_meta_snapshot, old_page_summary,
     old_pages_begin_gc_cycle, old_pages_begin_minor_in_open_full, old_pages_reset_sweep_accounting,
     record_arena_object_start, uniform_heap_generation, unregister_old_object_pages,

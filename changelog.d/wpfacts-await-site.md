@@ -1,0 +1,5 @@
+- Keep the fulfillment of each plain async `await` separate during whole-program analysis. Serializing one result no longer makes the solver visit getters on unrelated results from the same function.
+- Pass `undefined` when `Promise.resolve()` or `Promise.reject()` is called without an argument, including a direct `.then()` on the resolved promise.
+- Keep the original value or rejection when a promise reaction is not callable.
+- Use the shared `stream/promises` object for `Stream.promises` so its exports and their promise results are visible through the constructor.
+- Track both the worker exit code and the already stopped result of `Worker.terminate()`.

@@ -346,12 +346,19 @@ unsafe fn coerce_to_bigint_handle<'scope>(
     scope.root_bigint_ptr(ptr as *const crate::bigint::BigIntHeader)
 }
 
+/// `op` on two BigInt operands, which need no ToNumeric and no roots: `+`,
+/// `-`, `*`, `/` and `%` read both operands before their result allocation
+/// can collect. `None` when either operand is not a BigInt.
 #[inline]
-unsafe fn dynamic_bigint_binary_op(a: f64, b: f64, op: BigIntBinaryOp) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let a_handle = scope.root_nanbox_f64(a);
-    let b_handle = scope.root_nanbox_f64(b);
-    dynamic_bigint_binary_op_from_handles(&scope, &a_handle, &b_handle, op)
+unsafe fn bigint_pair_op(a: f64, b: f64, op: BigIntBinaryOp) -> Option<f64> {
+    let a = JSValue::from_bits(a.to_bits());
+    let b = JSValue::from_bits(b.to_bits());
+    if !(a.is_bigint() && b.is_bigint()) {
+        return None;
+    }
+    Some(js_nanbox_bigint(
+        op(a.as_bigint_ptr(), b.as_bigint_ptr()) as i64
+    ))
 }
 
 #[inline]
@@ -433,6 +440,9 @@ pub unsafe extern "C" fn js_dynamic_mul(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return a * b;
     }
+    if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_mul) {
+        return result;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let (a_handle, b_handle) = to_numeric_pair(&scope, a, b);
     let a = a_handle.get_nanbox_f64();
@@ -451,9 +461,11 @@ pub unsafe extern "C" fn js_dynamic_mul(a: f64, b: f64) -> f64 {
 /// Dynamic add: BigInt + BigInt if either operand is BigInt, else f64 + f64.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_add(a: f64, b: f64) -> f64 {
-    if both_bigint_or_throw(a, b) {
-        return dynamic_bigint_binary_op(a, b, crate::bigint_hooks::js_bigint_add);
+    if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_add) {
+        return result;
     }
+    // Only a BigInt mixed with a Number is left to throw here.
+    both_bigint_or_throw(a, b);
     a + b
 }
 
@@ -558,6 +570,9 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     if JSValue::from_bits(abits).is_any_string() && JSValue::from_bits(bbits).is_any_string() {
         return crate::string::js_string_concat_box(a, b);
     }
+    if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_add) {
+        return result;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let a_handle = scope.root_nanbox_f64(a);
     let b_handle = scope.root_nanbox_f64(b);
@@ -568,12 +583,6 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     let a_val = JSValue::from_bits(a_prim_handle.get_nanbox_f64().to_bits());
     let b_val = JSValue::from_bits(b_prim_handle.get_nanbox_f64().to_bits());
 
-    if is_symbol_value(a_prim_handle.get_nanbox_f64())
-        || is_symbol_value(b_prim_handle.get_nanbox_f64())
-    {
-        throw_add_type_error(b"Cannot convert a Symbol value to a string");
-    }
-
     // String concat takes priority: either operand being a string forces
     // ToPrimitive on the other side via the spec's "if either is a string,
     // do concat" branch. js_string_concat_value handles the
@@ -581,7 +590,13 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     // non-string side); we use it for both orderings by pre-coercing the
     // other operand to string via js_jsvalue_to_string when it ISN'T a
     // string.
+    // A Symbol fails ToString here and ToNumeric below, with different messages.
+    let has_symbol = is_symbol_value(a_prim_handle.get_nanbox_f64())
+        || is_symbol_value(b_prim_handle.get_nanbox_f64());
     if a_val.is_any_string() || b_val.is_any_string() {
+        if has_symbol {
+            throw_add_type_error(b"Cannot convert a Symbol value to a string");
+        }
         let a_str = if JSValue::from_bits(a_prim_handle.get_nanbox_f64().to_bits()).is_any_string()
         {
             js_get_string_pointer_unified(a_prim_handle.get_nanbox_f64())
@@ -605,6 +620,10 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
             b_str_handle.get_raw_const_ptr(),
         );
         return f64::from_bits(JSValue::string_ptr(result).bits());
+    }
+
+    if has_symbol {
+        throw_add_type_error(b"Cannot convert a Symbol value to a number");
     }
 
     // BigInt: same as js_dynamic_add. Neither operand is a string here
@@ -648,6 +667,9 @@ pub unsafe extern "C" fn js_dynamic_sub(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return a - b;
     }
+    if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_sub) {
+        return result;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let (a_handle, b_handle) = to_numeric_pair(&scope, a, b);
     let a = a_handle.get_nanbox_f64();
@@ -668,6 +690,9 @@ pub unsafe extern "C" fn js_dynamic_sub(a: f64, b: f64) -> f64 {
 pub unsafe extern "C" fn js_dynamic_div(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return a / b;
+    }
+    if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_div) {
+        return result;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let (a_handle, b_handle) = to_numeric_pair(&scope, a, b);
@@ -737,6 +762,9 @@ pub extern "C" fn js_number_mod(a: f64, b: f64) -> f64 {
 pub unsafe extern "C" fn js_dynamic_mod(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return js_number_mod(a, b);
+    }
+    if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_mod) {
+        return result;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let (a_handle, b_handle) = to_numeric_pair(&scope, a, b);

@@ -191,6 +191,11 @@ impl Model {
             if self.inbounds_kept.contains(&t) {
                 self.mark_hole(t);
             }
+            // A builtin's Get below its entry length may be past the end
+            // from now on (`index_get`).
+            if let (Some(&n), false) = (self.index_gets.get(&t), self.no_absent_sabotage) {
+                self.add_prim(n, prim::UNDEF);
+            }
             // An in-bounds read of it may be past its end from now on.
             if let Some(reads) = self.kept_reads.remove(&t) {
                 for (_, dst) in reads {
@@ -537,8 +542,7 @@ impl Model {
             || self.unit_mode
             || !self.typed_array_elements(t)
             || self.is_marker(t)
-            || self.is_escaped(t)
-            || self.hard.contains_key(&t)
+            || (self.is_escaped(t) || self.hard.contains_key(&t)) && !self.seal_setter_sabotage(t)
         {
             return None;
         }
@@ -570,7 +574,7 @@ impl Model {
                     && !self.is_marker(b)
                     && !self.is_escaped(b)
                     && !self.hard.contains_key(&b);
-                if !fresh {
+                if !fresh && !self.seal_setter_sabotage(t) {
                     return None;
                 }
             }

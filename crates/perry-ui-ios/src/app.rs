@@ -265,7 +265,4 @@ pub fn app_run(_app_handle: i64) {
     app::run_application("PerryAppDelegate");
 }
 
-pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
-    crate::gc::ensure_registered();
-    app::app_create(title_ptr, width, height)
-}
+pub use app::app_create;

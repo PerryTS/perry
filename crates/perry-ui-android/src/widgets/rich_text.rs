@@ -17,11 +17,6 @@ use jni::signature::RuntimeMethodSignature;
 use jni::strings::JNIString;
 use jni::JValue;
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
 fn call_bridge_void(name: &str, sig: &str, args: &[JValue]) {
@@ -149,16 +144,7 @@ pub fn get_string(handle: i64) -> f64 {
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());
         }
-        match text {
-            Some(s) => {
-                let bytes = s.as_bytes();
-                unsafe {
-                    let p = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                    js_nanbox_string(p as i64)
-                }
-            }
-            None => f64::from_bits(TAG_UNDEFINED),
-        }
+        perry_ui::js::optional_string(text.as_deref())
     })
 }
 
@@ -228,16 +214,7 @@ pub fn get_html(handle: i64) -> f64 {
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());
         }
-        match html {
-            Some(s) => {
-                let bytes = s.as_bytes();
-                unsafe {
-                    let p = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                    js_nanbox_string(p as i64)
-                }
-            }
-            None => f64::from_bits(TAG_UNDEFINED),
-        }
+        perry_ui::js::optional_string(html.as_deref())
     })
 }
 

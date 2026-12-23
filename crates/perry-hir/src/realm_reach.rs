@@ -579,6 +579,24 @@ impl Scan<'_> {
         }
     }
 
+    /// `Bun.serve` (perry-ext-http `bun_server.rs`) runs a node:http server:
+    /// its listen mints a `net.Server`, every request is born from node:http's
+    /// `IncomingMessage` and `ServerResponse` constructors, and the handler
+    /// sees Fetch `Request` / `Response` values. No `Bun` cell exists, so the
+    /// call reaches what `import "node:http"` reaches plus the Fetch
+    /// constructors (#16579).
+    fn bun_serve(&mut self) {
+        self.native_module("http");
+        for name in ["Request", "Response", "Headers"] {
+            self.add(name);
+        }
+    }
+
+    /// The free `Bun` global (not a program binding of that name).
+    fn bun_global(&self, expr: &ast::Expr) -> bool {
+        matches!(crate::patched_builtins::peel(expr), ast::Expr::Ident(i) if self.free(i) && &*i.sym == "Bun")
+    }
+
     fn loader_or_maker(&self, expr: &ast::Expr) -> bool {
         self.loaders.loader(expr) || self.loaders.maker(expr)
     }
@@ -728,6 +746,21 @@ impl Scan<'_> {
             // escape.
             self.primitive_prototypes();
             self.loader_parts(&member.obj);
+        } else if self.bun_global(&member.obj) {
+            // `Bun.file`, `Bun.hash`, ...: utilities that birth nothing of
+            // node:http. `Bun.serve`, or a key not known here, may serve.
+            let key = match &member.prop {
+                ast::MemberProp::Ident(i) => Some(i.sym.to_string()),
+                ast::MemberProp::Computed(c) => self.static_key(&c.expr),
+                _ => None,
+            };
+            if key.as_deref().is_none_or(|key| key == "serve") {
+                self.bun_serve();
+            }
+            self.primitive_prototypes();
+            if let ast::MemberProp::Computed(c) = &member.prop {
+                c.expr.visit_with(self);
+            }
         } else {
             if !matches!(
                 crate::patched_builtins::peel(&member.obj),
@@ -755,6 +788,11 @@ impl Visit for Scan<'_> {
                     self.out.top.insert(RealmTop::GlobalObjectValue);
                 } else {
                     self.add(&i.sym);
+                }
+                // `Bun` read as a value (not a member receiver): its `serve`
+                // can be called through the alias.
+                if &*i.sym == "Bun" {
+                    self.bun_serve();
                 }
             }
         }
@@ -810,7 +848,27 @@ impl Visit for Scan<'_> {
 
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         if !import.type_only {
-            self.native_module(&import.src.value.to_string_lossy());
+            let source = import.src.value.to_string_lossy();
+            self.native_module(&source);
+            // `import { serve } from "bun"`, or the whole module (default or
+            // namespace), reaches `Bun.serve`.
+            if source == "bun"
+                && import.specifiers.iter().any(|specifier| match specifier {
+                    ast::ImportSpecifier::Named(named) => {
+                        !named.is_type_only
+                            && match &named.imported {
+                                Some(ast::ModuleExportName::Ident(i)) => &*i.sym == "serve",
+                                Some(ast::ModuleExportName::Str(s)) => {
+                                    s.value.to_string_lossy() == "serve"
+                                }
+                                None => &*named.local.sym == "serve",
+                            }
+                    }
+                    ast::ImportSpecifier::Default(_) | ast::ImportSpecifier::Namespace(_) => true,
+                })
+            {
+                self.bun_serve();
+            }
         }
         import.visit_children_with(self);
     }

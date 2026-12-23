@@ -10,18 +10,19 @@ use crate::OutputFormat;
 // public API surface; helpers move to focused modules so unrelated
 // changes don't churn this file.
 pub(crate) mod android_target;
+mod app_intents_build;
 mod app_metadata;
 mod apple_codesign;
 mod apple_info_plist;
 mod asset_manifest;
 mod asset_modules;
 mod audit_manifest;
-mod cache_files;
 mod bootstrap;
 mod build_cache;
 mod bundle_apple;
 mod bundle_ios;
 mod bundle_macos;
+mod cache_files;
 mod compile_env;
 mod defines;
 mod lowered_program;
@@ -35,7 +36,6 @@ mod cjs_link;
 pub(crate) mod cjs_wrap;
 mod class_imports;
 mod class_tdz;
-mod module_tdz;
 mod codegen_steps;
 mod collect_modules;
 mod collect_modules_helpers;
@@ -66,6 +66,8 @@ mod loader_sites;
 mod lock_scan;
 mod lowering_report;
 mod module_schedule;
+mod module_tdz;
+mod native_addon_deps;
 mod native_addon_sidecar;
 mod native_class_ids;
 mod object_cache;
@@ -136,9 +138,9 @@ use init_order::{classify_eager_modules, topo_sort_non_entry_modules};
 pub use library_search::find_library;
 pub(crate) use library_search::host_target_triple;
 use library_search::{
-    find_harmonyos_sdk, find_lld_link, find_llvm_tool, find_msvc_lib_paths, find_msvc_link_exe,
-    find_perry_windows_sdk, find_runtime_library, find_stdlib_library, find_ui_library,
-    find_wasm_host_library, find_windows_archiver, windows_archiver_command,
+    find_harmonyos_sdk, find_lld_link, find_llvm_tool, find_msvc_lib_exe, find_msvc_lib_paths,
+    find_msvc_link_exe, find_perry_windows_sdk, find_runtime_library, find_stdlib_library,
+    find_ui_library, find_wasm_host_library, find_windows_archiver, windows_archiver_command,
     windows_default_output_extension, windows_pe_subsystem_flag, windows_subsystem_needs_ui,
 };
 use link::{build_and_run_link, write_link_cache_manifest};

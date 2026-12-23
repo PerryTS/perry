@@ -124,10 +124,12 @@ impl Walk<'_, '_> {
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             }
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             } => self.element(object, index),
             Expr::IndexSet {
                 object,
@@ -139,11 +141,13 @@ impl Walk<'_, '_> {
                 array: object,
                 index,
                 value,
+                ..
             }
             | Expr::BufferIndexSet {
                 buffer: object,
                 index,
                 value,
+                ..
             } => self.element(object, index) && self.expr(value),
             Expr::Binary {
                 op, left, right, ..
@@ -319,6 +323,7 @@ pub(super) fn lower(
         &object,
         &boxed,
         &crate::expr::u8_buffer_read::U8_BRANDS,
+        crate::expr::byte_cell::Owners::Unshared,
     ) else {
         return Ok(false);
     };
@@ -341,7 +346,7 @@ pub(super) fn lower(
     let length = ctx.block().load(I32, &access.length_slot);
 
     let fast_idx = ctx.new_block("for.byte_view.fast.preheader");
-    let slow_idx = ctx.new_block("for.byte_view.slow.preheader");
+    let slow_idx = ctx.new_cold_block("for.byte_view.slow.preheader");
     let merge_idx = ctx.new_block("for.byte_view.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

@@ -287,3 +287,55 @@ fn absent_key_written_past_buffer_prototype_is_read() {
         false,
     );
 }
+/// The base64/hex methods only `Uint8Array.prototype` holds: they read their
+/// options (each a [[Get]], so a getter runs) and keep no argument. Before,
+/// the call counted as one of an absent key: nothing ran.
+#[test]
+fn codec_methods_read_their_options() {
+    for v in ["a", "Buffer.from(\"abc\")"] {
+        for (call, getter) in [
+            ("toBase64(X)", "alphabet"),
+            ("toBase64(X)", "omitPadding"),
+            ("setFromBase64(\"AQID\", X)", "alphabet"),
+            ("setFromBase64(\"AQID\", X)", "lastChunkHandling"),
+        ] {
+            let by_name = format!("const v: any = {v}; v.{call};");
+            check(&by_name.replace('X', "o"), true);
+            let leak =
+                format!("{{ get {getter}() {{ o.marker = \"s\"; external(o); return \"\"; }} }}");
+            check(&by_name.replace('X', &leak), false);
+            let (m, args) = call.split_once('(').expect("a call");
+            let by_value = format!(
+                "const v: any = {v}; const P: any = Uint8Array.prototype; P.{m}.call(v, {args};"
+            );
+            check(&by_value.replace('X', &leak), false);
+        }
+    }
+}
+/// The static factory reads its options as well, called by name or as a value.
+#[test]
+fn codec_factory_reads_its_options() {
+    for getter in ["alphabet", "lastChunkHandling"] {
+        let leak =
+            format!("{{ get {getter}() {{ o.marker = \"s\"; external(o); return \"\"; }} }}");
+        check(
+            &format!("Uint8Array.fromBase64(\"AQID\", {leak} as any);"),
+            false,
+        );
+        check(
+            &format!("const f: any = Uint8Array.fromBase64; f(\"AQID\", {leak});"),
+            false,
+        );
+    }
+}
+/// A codec method throws a TypeError for a text that is not a String, so the
+/// handler of a `try` around the call runs.
+#[test]
+fn codec_methods_can_throw() {
+    for call in ["v.setFromHex(5)", "v.setFromBase64(5)", "v.toBase64(5)"] {
+        check(
+            &format!("const v: any = a; try {{ {call}; }} catch (e) {{ external(o); }}"),
+            false,
+        );
+    }
+}

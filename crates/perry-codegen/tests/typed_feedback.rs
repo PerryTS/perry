@@ -303,6 +303,7 @@ fn module_with_classes(
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -311,6 +312,7 @@ fn module_with_classes(
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -330,6 +332,8 @@ fn module_with_classes(
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         imported_globals: Vec::new(),
     }
 }
@@ -390,10 +394,10 @@ fn typed_feedback_trace_dump_runs_before_entry_return() {
 /// attribute-free header (which failed the whole test on unrelated attribute
 /// changes, #7490).
 fn entry_fn_body(ir: &str) -> &str {
-    let sig = "define i32 @main()";
+    let sig = "define i32 @main(";
     let sig_start = ir
         .find(sig)
-        .expect("entry module should define `i32 @main()`");
+        .expect("entry module should define `i32 @main`");
     let line_end = sig_start
         + ir[sig_start..]
             .find('\n')

@@ -1,22 +1,11 @@
-//! watchOS toast presenter for `showToast(msg)`.
-//!
-//! Bridges the cross-platform `perry_arkts_show_toast` handler registry
-//! (perry-runtime/src/ui_text_registry.rs) to a SwiftUI overlay. Because
-//! watchOS uses the data-driven tree model rather than direct view
-//! manipulation, toasts are exposed as a global "active toast" slot plus
-//! a monotonic sequence counter the SwiftUI host polls alongside
-//! `perry_watchos_tree_version`.
-//!
-//! The handler may fire on any thread, so the queue is `Mutex`-guarded
-//! and the sequence counter is `AtomicU64`. The Swift side polls every
-//! frame via the existing `PerryBridge` timer.
+//! The SwiftUI host shows the first toast of this queue and dismisses it. It polls the sequence
+//! counter to see a change. The program can show a toast from any thread.
 
+use perry_ui::toast;
 use std::collections::VecDeque;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-
-const DEFAULT_DURATION_MS: u32 = 2500;
 
 struct ToastEntry {
     text: CString,
@@ -24,29 +13,24 @@ struct ToastEntry {
 }
 
 static TOAST_QUEUE: Mutex<VecDeque<ToastEntry>> = Mutex::new(VecDeque::new());
-/// Bumped on every enqueue + every dismiss so SwiftUI re-renders.
+/// Bumped when another toast is the first, so SwiftUI re-renders.
 static TOAST_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Cross-platform handler entry point. Registered with
-/// `js_register_show_toast_handler` at app startup.
-pub extern "C" fn show_toast_handler(msg_ptr: *const u8, msg_len: usize) {
-    if msg_ptr.is_null() {
+pub fn show(message: String) {
+    let Ok(text) = CString::new(message) else {
         return;
-    }
-    let msg = unsafe {
-        let bytes = std::slice::from_raw_parts(msg_ptr, msg_len);
-        String::from_utf8_lossy(bytes).into_owned()
     };
-    enqueue(msg, DEFAULT_DURATION_MS);
-}
-
-fn enqueue(msg: String, duration_ms: u32) {
-    let Ok(text) = CString::new(msg) else { return };
-    let entry = ToastEntry { text, duration_ms };
-    if let Ok(mut q) = TOAST_QUEUE.lock() {
-        q.push_back(entry);
+    let Ok(mut toasts) = TOAST_QUEUE.lock() else {
+        return;
+    };
+    toasts.push_back(ToastEntry {
+        text,
+        duration_ms: toast::DURATION.as_millis() as u32,
+    });
+    // SwiftUI starts the time of the toast it shows again on every change.
+    if toasts.len() == 1 {
+        TOAST_SEQ.fetch_add(1, Ordering::SeqCst);
     }
-    TOAST_SEQ.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Returns the active toast text as a stable pointer, or null if none.

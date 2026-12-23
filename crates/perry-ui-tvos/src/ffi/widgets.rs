@@ -38,8 +38,6 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
 }
 
 // --- WebView (issue #658) — stub on this platform; link-stability shape
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}
 
 perry_ui::export_radio_group!();
 perry_ui::export_wheel_picker_as_picker!(perry_ui_apple::uikit::picker);

@@ -729,6 +729,21 @@ pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
     })
 }
 
+/// `locale` carrying `calendar` as its `ca` keyword, which is how the
+/// formatters here receive a calendar; `None` when `locale` already formats in
+/// `calendar`. A `calendar` option is not part of the resolved locale
+/// (`th-TH` with `calendar: "gregory"` resolves to `th-TH`).
+pub(crate) fn locale_with_calendar(locale: &str, calendar: &str) -> Option<String> {
+    use icu_locale_core::extensions::unicode::{key, Value};
+    if default_calendar(locale)? == calendar {
+        return None;
+    }
+    let mut loc: Locale = locale.parse().ok()?;
+    let value = Value::try_from_str(calendar).ok()?;
+    loc.extensions.unicode.keywords.set(key!("ca"), value);
+    Some(loc.to_string())
+}
+
 /// The `a` day-period name of `hour`:`minute`, to tell a pattern's `a` from
 /// its flexible `B` (zh-TW `凌晨`).
 pub(crate) fn am_pm_name(locale: &str, hour: u8, minute: u8) -> Option<String> {

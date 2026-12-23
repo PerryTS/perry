@@ -21,7 +21,6 @@ fn runtime_dir() -> PathBuf {
     let archives = [
         "libperry_runtime.a",
         "libperry_stdlib.a",
-        "libperry_ext_net.a",
         "libperry_ui_macos.a",
     ];
     if let Some(dir) = std::env::var_os("PERRY_RUNTIME_DIR") {
@@ -43,8 +42,6 @@ fn runtime_dir() -> PathBuf {
             "perry-runtime-static",
             "-p",
             "perry-stdlib-static",
-            "-p",
-            "perry-ext-net",
             "-p",
             "perry-ui-macos",
         ]);
@@ -221,4 +218,65 @@ App({ title: "Bundle test", body: Text("Bundle test") });
     assert!(!root.join("plain-cli.app").exists());
     let output = checked(Command::new(cli));
     assert_eq!(output.stdout, b"plain cli\n");
+}
+
+#[test]
+fn ui_app_with_tools_carries_app_intents_metadata() {
+    let runtime = runtime_dir();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        r#"
+import { App, Text } from "perry/ui";
+import { tool, param } from "perry/tools";
+class Notes {
+  @tool({ title: "Shout", description: "Uppercases a text", phrases: ["Shout in \\(.applicationName)"] })
+  static shout(@param({ title: "Text" }) text: string): string {
+    return text.toUpperCase();
+  }
+  @tool({ apple: { schema: "system.search" } })
+  static find(query: string): void {}
+  @tool({ apple: { schema: "camera.switchDevice" } })
+  static flip(): void {}
+  @tool({ apple: { schema: "camera.stopCapture" } })
+  static stop(): void {}
+  @tool({ apple: { schema: "journal.createAudioEntry" } })
+  static record(): void {}
+}
+App({ title: "Tools", body: Text("Tools") });
+"#,
+    )
+    .unwrap();
+    let app = compile(root, &runtime, "main.ts", "Tools");
+    let actions: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(app.join("Contents/Resources/Metadata.appintents/extract.actionsdata"))
+            .unwrap(),
+    )
+    .unwrap();
+    let intent = &actions["actions"]["NotesShoutIntent"];
+    assert_eq!(
+        intent["fullyQualifiedTypeName"],
+        "PerryAppIntents.NotesShoutIntent"
+    );
+    assert_eq!(intent["parameters"][0]["name"], "text");
+    assert_eq!(
+        actions["autoShortcuts"][0]["actionIdentifier"],
+        "NotesShoutIntent"
+    );
+    for (intent, schema) in [
+        ("NotesFindIntent", "system.search"),
+        ("NotesFlipIntent", "camera.switchDevice"),
+        ("NotesStopIntent", "camera.stopCapture"),
+        ("NotesRecordIntent", "journal.createAudioEntry"),
+    ] {
+        assert_eq!(
+            actions["actions"][intent]["assistantDefinedSchemas"][0]["publicIdentifier"], schema,
+            "{intent}"
+        );
+    }
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--deep", "--strict"]).arg(&app);
+    checked(verify);
 }

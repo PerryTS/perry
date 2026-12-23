@@ -341,24 +341,6 @@ extern "C" fn iterator_proto_symbol_iterator_thunk(
     this.as_f64()
 }
 
-/// Set `obj[Symbol.toStringTag] = tag` with the spec descriptor
-/// `{ writable:false, enumerable:false, configurable:true }`. Mirrors the
-/// generator-tower helper in `global_this.rs`.
-fn set_to_string_tag(obj: *mut ObjectHeader, tag: &str) {
-    let sym = crate::symbol::well_known_symbol("toStringTag");
-    if sym.is_null() {
-        return;
-    }
-    let tag_str = crate::string::js_string_from_bytes(tag.as_ptr(), tag.len() as u32);
-    unsafe {
-        crate::symbol::js_object_set_symbol_property(
-            crate::value::js_nanbox_pointer(obj as i64),
-            f64::from_bits(JSValue::pointer(sym as *const u8).bits()),
-            f64::from_bits(crate::js_nanbox_string(tag_str as i64).to_bits()),
-        );
-    }
-}
-
 /// Link `child`'s `[[Prototype]]` to `parent`.
 ///
 /// Uses the class-DEFAULT variant, not `object_set_static_prototype`. Attaching
@@ -382,7 +364,7 @@ fn build_iterator_prototypes() {
     // intrinsic builders (#7251).
     let _no_move = crate::gc::GcSuppressScope::new();
     // Shared %IteratorPrototype% — carries [Symbol.iterator] returning `this`.
-    let shared = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%IteratorPrototype%", members = { [Symbol.iterator]; constructor = accessor(get = "%IteratorPrototype%.constructor.<get>", set = "%IteratorPrototype%.constructor.<set>"); [Symbol.toStringTag] = "Iterator", attrs = writable | enumerable | configurable; map; filter; take; drop; flatMap; reduce; toArray; forEach; some; every; find; join; includes; [Symbol.dispose]; }; } };
+    let shared = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%IteratorPrototype%", members = { [Symbol.iterator]; constructor = accessor(get = "%IteratorPrototype%.constructor.<get>", set = "%IteratorPrototype%.constructor.<set>"); [Symbol.toStringTag] = accessor(get = "%IteratorPrototype%[\"@@toStringTag\"].<get>", set = "%IteratorPrototype%[\"@@toStringTag\"].<set>"); map; filter; take; drop; flatMap; reduce; toArray; forEach; some; every; find; join; includes; [Symbol.dispose]; }; } };
     // SAFETY: the keyless newborn, unexposed, in this no-move window.
     unsafe { crate::object::shapes::stamp_born_prototype_root(shared) };
     if shared.is_null() {
@@ -420,11 +402,11 @@ fn build_iterator_prototypes() {
         shared,
     );
     let iterator_helper_proto = build_family_proto(
-        crate::fn_info!(iterator_helper_next_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("%IteratorHelperPrototype%.next")] export crate::object::iterator_prototypes::iterator_helper_next_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         "Iterator Helper",
         shared,
     );
-    let wrap_proto = js_object_alloc(0, 0);
+    let wrap_proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%WrapForValidIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; return; }; } };
     // `peek`, not `get`: the towers are built while the realm initializes. Only
     // running JS builds one, and `js_gc_init`, main's first call, has run the
     // installers by then.
@@ -514,7 +496,7 @@ fn build_family_proto(
     tag: &str,
     shared: *mut ObjectHeader,
 ) -> *mut ObjectHeader {
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%ArrayIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Array Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%MapIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Map Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%SetIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Set Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%StringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "String Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%RegExpStringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "RegExp String Iterator", attrs = writable | enumerable | configurable; }, never_move = true; } };
+    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%ArrayIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Array Iterator"; }, never_move = true; "%MapIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Map Iterator"; }, never_move = true; "%SetIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Set Iterator"; }, never_move = true; "%StringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "String Iterator"; }, never_move = true; "%RegExpStringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "RegExp String Iterator"; }, never_move = true; "%IteratorHelperPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Iterator Helper"; return; }, never_move = true; } };
     // SAFETY: the keyless newborn, unexposed, in this no-move window.
     unsafe { crate::object::shapes::stamp_born_prototype_root(proto) };
     if proto.is_null() {
@@ -531,7 +513,7 @@ fn build_family_proto(
         0,
         crate::string::intern_ascii_literal(b"next"),
     );
-    set_to_string_tag(proto, tag);
+    super::global_this::set_intrinsic_to_string_tag(proto, tag);
     chain_to(proto, shared);
     // Populate the existing ConstFn representation after descriptor/symbol
     // installation; no iterator-specific flag or table is introduced.

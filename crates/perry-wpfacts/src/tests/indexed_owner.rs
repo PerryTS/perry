@@ -151,11 +151,101 @@ fn numeric_element_writes_do_not_masquerade_as_metadata_writes() {
             owner(&h, &f, "x").is_some(),
             "numeric indexed writes preserve metadata, units={units}"
         );
-        let (h, f) = run("const x = new Float64Array(8); const key = 'spare'; (x as any)[key] = 1; console.log(x.length);", units);
+        let (h, f) = run("const x = new Float64Array(8); const key = 'length'; (x as any)[key] = 1; console.log(x.length);", units);
         assert!(
             owner(&h, &f, "x").is_none(),
-            "unproven named writes keep the metadata guard, units={units}"
+            "a named write of a chain member keeps the metadata guard, units={units}"
         );
+    }
+}
+
+/// Facts in a whole-program solve (`unit: false`) or a unit's (`unit: true`).
+fn run_unit(src: &str, unit: bool) -> (perry_hir::Module, ProgramFacts) {
+    let ast = perry_parser::parse_typescript(src, "owner.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "owner", "owner.ts").unwrap();
+    let cfg = FactsConfig {
+        max_work: Some(50_000_000),
+        unit,
+        ..Default::default()
+    };
+    let facts = compute(&[("owner.ts".to_string(), &hir)], &cfg);
+    assert!(!facts.stats.aborted);
+    (hir, facts)
+}
+
+/// Rule R-SEAL-NAME: a name no object on the chain declares, written in a
+/// whole-program solve, keeps the owner, marked `named`; a unit's entry is
+/// read by units that see no stores, so there it refuses.
+#[test]
+fn seal_name_keeps_an_owner_written_under_an_undeclared_name() {
+    let src = "const x = new Float64Array(8); const key = 'spare'; (x as any)[key] = 1; console.log(x.length, (x as any).spare);";
+    let (h, f) = run_unit(src, false);
+    let o = owner(&h, &f, "x").expect("an undeclared name keeps the owner");
+    assert_eq!((o.kind, o.min_len, o.exact_len), (7, 8, Some(8)));
+    assert!(o.named, "the entry says a name was written");
+    let (h, f) = run_unit(src, true);
+    assert!(owner(&h, &f, "x").is_none(), "a unit refuses every name");
+    let (h, f) = run_unit(
+        "const x = new Float64Array(8); x[1] = 2; console.log(x[1]);",
+        false,
+    );
+    assert!(!owner(&h, &f, "x").expect("numeric writes").named);
+}
+
+/// A key that is a Number or `undefined` (an element read past a fixed
+/// length, `buf[i]`): its Number half is an element store (rule NUMAPP), its
+/// `undefined` half the name "undefined", which no chain object declares.
+#[test]
+fn seal_name_keeps_an_owner_under_a_number_or_undefined_key() {
+    let src = "const src = new Uint8Array(4); const x = new Uint8Array(8);
+        function put(i: number) { const k = src[i]; x[k as number] = 1; }
+        for (let i = 0; i < 6; i++) put(i);
+        console.log(x[0], (x as any).undefined);";
+    let (h, f) = run_unit(src, false);
+    let o = owner(&h, &f, "x").unwrap_or_else(|| panic!("{}", f.dump_text()));
+    assert!(o.named);
+    let (h, f) = run_unit(src, true);
+    assert!(owner(&h, &f, "x").is_none());
+}
+
+/// Names on the chain refuse: `%TypedArray%.prototype`'s (`length`,
+/// `buffer`, methods), `Object.prototype`'s (`__proto__`), the kind's own
+/// prototype's (`constructor`, `BYTES_PER_ELEMENT`) and every Symbol.
+#[test]
+fn seal_name_refuses_names_the_chain_declares() {
+    for key in [
+        "'length'",
+        "'buffer'",
+        "'byteOffset'",
+        "'subarray'",
+        "'__proto__'",
+        "'toString'",
+        "'constructor'",
+        "'BYTES_PER_ELEMENT'",
+        "Symbol.iterator",
+        "Symbol.toStringTag",
+    ] {
+        let src = format!(
+            "const x = new Uint8Array(8); const key: any = {key}; (x as any)[key] = 1; console.log(x.length);"
+        );
+        let (h, f) = run_unit(&src, false);
+        assert!(owner(&h, &f, "x").is_none(), "{key} keeps the guard");
+    }
+}
+
+/// The store still walks the chain: a setter of the name runs on the
+/// receiver, and its `.buffer` read (HARD) refuses the owner by itself.
+#[test]
+fn seal_name_setter_reading_the_buffer_refuses() {
+    for setter in [
+        "Object.defineProperty(Object.prototype, 'spare', { set(v: any) { (this as any).buffer.transfer(); }, configurable: true });",
+        "Object.defineProperty(Object.prototype, 'spare', { set(v: any) { x.buffer.transfer(); }, configurable: true });",
+    ] {
+        let src = format!(
+            "const x = new Uint8Array(8); {setter} const key = 'spare'; (x as any)[key] = 1; console.log(x.length, x[0]);"
+        );
+        let (h, f) = run_unit(&src, false);
+        assert!(owner(&h, &f, "x").is_none(), "{setter}");
     }
 }
 

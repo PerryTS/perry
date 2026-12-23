@@ -20,18 +20,18 @@
 pub use super::class_handles::{
     fetch_handle_kind_probe, handle_method_dispatch, handle_own_property_names_dispatch,
     handle_property_dispatch, handle_property_set_dispatch, handle_prototype_dispatch,
-    handle_receiver_value, http_agent_handle_probe, http_incoming_body,
+    handle_receiver_value, http_client_handle_kind_probe, http_incoming_body,
     http_server_handle_kind_probe, js_register_fetch_handle_kind_probe,
     js_register_handle_method_dispatch, js_register_handle_own_property_names_dispatch,
     js_register_handle_property_dispatch, js_register_handle_property_set_dispatch,
-    js_register_handle_prototype_dispatch, js_register_http_agent_handle_probe,
+    js_register_handle_prototype_dispatch, js_register_http_client_handle_kind_probe,
     js_register_http_server_handle_kind_probe, js_register_net_socket_handle_probe,
     js_register_stream_expando_set, js_register_stream_handle_kind_probe,
     js_register_stream_handle_probe, js_register_tls_handle_kind_probe, net_socket_handle_probe,
     stream_expando_set, stream_handle_id, stream_handle_kind_probe, stream_handle_probe,
     tls_handle_kind_probe, FetchHandleKindProbeFn, HandleMethodDispatchFn,
     HandleOwnPropertyNamesDispatchFn, HandlePropertyDispatchFn, HandlePropertySetDispatchFn,
-    HandlePrototypeDispatchFn, HttpAgentHandleProbeFn, HttpServerHandleKind,
+    HandlePrototypeDispatchFn, HttpClientHandleKindProbeFn, HttpServerHandleKind,
     HttpServerHandleKindProbeFn, NetSocketHandleProbeFn, StreamHandleKindProbeFn,
     StreamHandleProbeFn, TlsHandleKindProbeFn,
 };
@@ -52,7 +52,8 @@ mod decl_accessors;
 pub(crate) mod declarations;
 pub(crate) use decl_accessors::{
     class_chain_setter_apply, install_decl_prototype_accessor_at, instance_chain_getter_value,
-    instance_chain_setter_apply, instance_chain_setter_apply_bytes, invoke_instance_getter,
+    instance_chain_setter_apply, instance_chain_setter_apply_bytes, instance_proto_accessor_bytes,
+    invoke_instance_getter,
 };
 pub use declarations::{
     js_register_class_declaration, ClassDeclaration, ClassMemberDecl, CLASS_MEMBER_GETTER,
@@ -81,6 +82,8 @@ pub(crate) mod parent_static;
 mod prototype_methods;
 pub(crate) mod prototype_objects;
 mod realm_forget;
+#[cfg(test)]
+pub(crate) use realm_forget::clear_class_identity_word;
 #[cfg(test)]
 #[path = "class_registry/realm_forget_tests.rs"]
 mod realm_forget_tests;
@@ -156,9 +159,8 @@ pub use class_meta::{
 };
 pub(crate) use class_meta::{
     identify_global_builtin_constructor, report_dispatch_miss,
-    text_encoding_stream_new_with_constructor, validate_web_compression_stream_format,
-    CLASS_ID_COMPRESSION_STREAM, CLASS_ID_DECOMPRESSION_STREAM, CLASS_ID_TEXT_DECODER_STREAM,
-    CLASS_ID_TEXT_ENCODER_STREAM,
+    text_encoding_stream_new_with_constructor, CLASS_ID_COMPRESSION_STREAM,
+    CLASS_ID_DECOMPRESSION_STREAM, CLASS_ID_TEXT_DECODER_STREAM, CLASS_ID_TEXT_ENCODER_STREAM,
 };
 // ── prototype_methods.rs ────────────────────────────────────────────────────
 #[cfg(test)]

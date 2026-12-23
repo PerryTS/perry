@@ -21,16 +21,24 @@ pub(super) fn emit(
     native_worker_image: bool,
 ) -> Result<()> {
     {
-        let (runtime_symbols, runtime_never) =
+        let (mut runtime_symbols, runtime_never) =
             crate::commands::stdlib_installs::runtime_installer_callees_by_fact(
                 &optimized_libs.runtime_installs,
                 family_live,
             );
+        if ctx.declares_tools {
+            runtime_symbols.push("js_runtime_install_mcp_server".to_string());
+        }
         let stdlib_symbols = (ctx.needs_stdlib && stdlib_lib_resolved.is_some()).then(|| {
-            crate::commands::stdlib_installs::member_installer_callees(
+            let mut callees = crate::commands::stdlib_installs::member_installer_callees(
                 &optimized_libs.stdlib_installs,
                 ctx.crypto_names_open || objects_reach_crypto_by_name(obj_paths),
-            )
+            );
+            if crate::commands::stdlib_features::reaches_bs3_owner(ctx.native_module_imports.iter())
+            {
+                crate::commands::stdlib_installs::install_bs3_owner(&mut callees);
+            }
+            callees
         });
         if matches!(format, OutputFormat::Text) && verbose > 0 {
             eprintln!("  runtime installs: {}", runtime_symbols.join(", "));

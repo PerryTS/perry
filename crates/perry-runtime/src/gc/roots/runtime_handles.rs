@@ -1,5 +1,6 @@
 use super::*;
 
+mod rooted_args;
 #[cfg(not(any(target_os = "android", target_env = "ohos")))]
 mod stack;
 #[cfg(any(target_os = "android", target_env = "ohos"))]
@@ -7,6 +8,9 @@ mod stack;
 mod stack;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use rooted_args::sabotage::RawArgsSabotage;
+pub(crate) use rooted_args::RootedArgs;
 use stack::{RuntimeHandleStack, StackRef};
 
 struct RuntimeHandleStackHotGuard;
@@ -277,6 +281,14 @@ pub(crate) fn runtime_handle_stack_len() -> usize {
     runtime_handle_stack().len()
 }
 
+/// The value of the NaN-box handle at `index`, if it is one.
+pub(crate) fn runtime_handle_nanbox(index: usize) -> Option<f64> {
+    match runtime_handle_stack().get(index) {
+        Some(RuntimeHandleSlot::Nanbox(bits)) => Some(f64::from_bits(bits)),
+        _ => None,
+    }
+}
+
 /// Landing pad: drop the handles of every frame the throw abandoned (their
 /// scopes' drops never run). `height` is what the catching activation read
 /// when it entered its handler scope; every handle above it was pushed after
@@ -306,6 +318,8 @@ pub(crate) fn runtime_handle_stack_restore_to(height: usize) {
         std::process::abort();
     }
     stack.truncate(height);
+    crate::builtins::retire_inspect_runs(height);
+    crate::builtins::retire_inspect_settings(height);
 }
 
 /// Save the displaced `new.target` value `previous_bits` for the duration of

@@ -8,16 +8,11 @@
     "perry-wasm-host",
     "perry-ext-ads",
     "perry-ext-argon2",
-    "perry-ext-bcrypt",
     "perry-ext-better-sqlite3",
-    "perry-ext-http",
-    "perry-ext-net",
     "perry-ext-parcel-watcher",
     "perry-ext-pdf",
     "perry-ext-sharp",
-    "perry-ext-bun",
-    "perry-ext-ws",
-    "perry-ext-zlib"
+    "perry-ext-bun"
   ],
   "allowed_binding_runtime_dependencies": [],
   "ci": {
@@ -72,6 +67,7 @@
       "perry-http-client",
       "perry-http-server",
       "perry-intl-data",
+      "perry-math",
       "perry-native-registration",
       "perry-parser",
       "perry-perex",
@@ -83,11 +79,13 @@
       "perry-stdlib-static",
       "perry-tls-session",
       "perry-transform",
+      "perry-ui",
       "perry-ui-model",
       "perry-update-manifest",
       "perry-updater",
       "perry-wasm-host",
-      "perry-wpfacts"
+      "perry-wpfacts",
+      "perry-x509"
     ],
     "perry_dependency_closure": [
       "perry",
@@ -107,6 +105,7 @@
       "perry-hex",
       "perry-hir",
       "perry-http-client",
+      "perry-math",
       "perry-parser",
       "perry-perex",
       "perry-realm-table",
@@ -275,6 +274,10 @@
       "category": "compiler-core",
       "decision": "keep"
     },
+    "perry-math": {
+      "category": "runtime-core",
+      "decision": "keep"
+    },
     "perry-http-client": {
       "category": "runtime-core",
       "decision": "keep"
@@ -413,6 +416,10 @@
     },
     "perry-wpfacts": {
       "category": "compiler-core",
+      "decision": "keep"
+    },
+    "perry-x509": {
+      "category": "runtime-core",
       "decision": "keep"
     }
   }

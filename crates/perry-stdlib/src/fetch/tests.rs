@@ -526,7 +526,8 @@ fn headers_iteration_roots_every_heap_pointer_held_across_an_allocation() {
         ("fetch/headers.rs", "js_headers_entries"),
         // Backs `keys` / `values` / `getSetCookie`.
         ("fetch/headers.rs", "string_array"),
-        ("fetch/body_metadata.rs", "js_form_data_for_each"),
+        // Backs `forEach` (with and without `thisArg`).
+        ("fetch/body_metadata.rs", "form_data_for_each_with"),
         ("fetch/body_metadata.rs", "js_form_data_entries"),
         // Backs `js_form_data_keys` / `js_form_data_values`.
         ("fetch/body_metadata.rs", "form_data_string_array"),
@@ -696,45 +697,241 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
     REQUEST_REGISTRY.lock().unwrap().remove(&id);
 }
 
-/// The runtime's `declaration_keys_tests` cannot see `Headers.prototype`'s
-/// members (this crate installs them, 7786ead768): after the install the
-/// prototype owns exactly the realm declaration's string keys.
+/// The runtime's declaration guard compares only the runtime's part of the
+/// prototypes whose operations this crate installs (its hooks are empty
+/// there). With them filled the whole of each is compared here, in the same
+/// way: the own string keys, each key's kind and attributes, and the order.
 #[test]
-fn headers_prototype_holds_the_declared_keys() {
+fn fetch_prototypes_equal_the_realm_declaration() {
     crate::test_runtime::initialize();
+    unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+    let mismatches = perry_runtime::declaration_guard::provider_prototype_mismatches();
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// `new Response(Bun.file(path))` takes the file's bytes and Bun's type for
+/// its extension; a BunFile is a plain object, not a ToString body.
+#[test]
+fn a_bun_file_body_is_the_files_bytes_and_type() {
+    let _band = crate::fetch::handle_band_test_lock();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let proto = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
-    proto.with_mut_ptr(|p| headers::install_headers_prototype(p));
-    let value = proto.with_mut_ptr(|p: *mut perry_runtime::ObjectHeader| {
-        perry_runtime::js_nanbox_pointer(p as i64)
-    });
-    let names = scope.root_nanbox_f64(perry_runtime::object::js_object_get_own_property_names(
-        value,
-    ));
-    let array = perry_runtime::js_nanbox_get_pointer(names.get_nanbox_f64())
-        as *const perry_runtime::ArrayHeader;
-    let mut got: Vec<String> = (0..perry_runtime::js_array_length(array))
-        .map(|i| {
-            let key = f64::from_bits(perry_runtime::js_array_get(array, i).bits());
-            let s = perry_runtime::js_get_string_pointer_unified(key);
-            let s = unsafe { perry_ffi::JsString::from_raw(s as *mut perry_ffi::StringHeader) };
-            String::from_utf8(perry_ffi::read_bytes(s).expect("key").to_vec()).unwrap()
-        })
-        .collect();
-    got.sort();
+    let dir = std::env::temp_dir().join(format!("perry-bun-file-body-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("hello.txt");
+    std::fs::write(&path, b"hello file\n").unwrap();
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let file = scope.root_nanbox_f64(perry_runtime::bun_compat::js_bun_file(path_value));
+
+    let body = js_response_body_init_ptr(file.get_nanbox_f64());
+    assert_eq!(body, 0, "a BunFile body travels out of band");
     assert_eq!(
-        got,
-        [
-            "append",
-            "delete",
-            "entries",
-            "forEach",
-            "get",
-            "getSetCookie",
-            "has",
-            "keys",
-            "set",
-            "values"
-        ]
+        take_pending_fetch_body_bytes().as_deref(),
+        Some(&b"hello file\n"[..])
     );
+    assert_eq!(
+        take_pending_fetch_body_content_type().as_deref(),
+        Some("text/plain;charset=utf-8")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_missing_bun_file_body_raises_enoent_when_it_is_read() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let path =
+        std::env::temp_dir().join(format!("perry-bun-file-missing-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let file = scope.root_nanbox_f64(perry_runtime::bun_compat::js_bun_file(path_value));
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+
+    // Like Bun, construction succeeds: 200 with the file's type.
+    let body = js_response_body_init_ptr(file.get_nanbox_f64());
+    let response = unsafe {
+        js_response_new(
+            body as *const StringHeader,
+            200.0,
+            std::ptr::null(),
+            undefined,
+        )
+    };
+    let response = scope.root_nanbox_f64(response);
+    let id = handle_id(response.get_nanbox_f64());
+    {
+        let guard = FETCH_RESPONSES.lock().unwrap();
+        let record = guard.get(&id).unwrap();
+        assert_eq!(record.status, 200);
+        assert_eq!(
+            record.headers.get("content-type").as_deref(),
+            Some("text/plain;charset=utf-8")
+        );
+        assert!(!record.body_used);
+    }
+
+    // A failed body nobody consumed does not reach the next Response.
+    js_response_body_init_ptr(file.get_nanbox_f64());
+    let body = js_response_body_init_ptr(rooted_str(&scope, "text"));
+    let next = unsafe {
+        js_response_new(
+            body as *const StringHeader,
+            200.0,
+            std::ptr::null(),
+            undefined,
+        )
+    };
+    assert_eq!(
+        js_bun_http_response_body_error(next).to_bits(),
+        TAG_UNDEFINED
+    );
+
+    // Sending it raises the read's error (what Bun.serve passes to `error`)
+    // and consumes the body; a second ask finds nothing.
+    let error = js_bun_http_response_body_error(response.get_nanbox_f64());
+    assert_ne!(error.to_bits(), TAG_UNDEFINED);
+    let error = scope.root_nanbox_f64(error);
+    let key = perry_runtime::string::js_string_from_bytes(b"code".as_ptr(), 4);
+    let object = perry_runtime::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as *const _;
+    let code = perry_runtime::object::js_object_get_field_by_name(object, key);
+    let code = perry_runtime::value::js_jsvalue_to_string(f64::from_bits(code.bits()));
+    let code = unsafe { crate::common::string_from_header(code) };
+    assert_eq!(code.as_deref(), Some("ENOENT"));
+    assert!(FETCH_RESPONSES.lock().unwrap().get(&id).unwrap().body_used);
+    assert_eq!(
+        js_bun_http_response_body_error(response.get_nanbox_f64()).to_bits(),
+        TAG_UNDEFINED
+    );
+}
+
+unsafe fn response_with_body(value: f64) -> f64 {
+    let body = js_response_body_init_ptr(value);
+    js_response_new(
+        body as *const StringHeader,
+        200.0,
+        std::ptr::null(),
+        f64::from_bits(TAG_UNDEFINED),
+    )
+}
+
+/// The `code` of the error `promise` was rejected with.
+fn rejection_code(promise: *mut perry_runtime::Promise) -> Option<String> {
+    assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
+    let error = perry_runtime::promise::js_promise_reason(promise);
+    let key = perry_runtime::string::js_string_from_bytes(b"code".as_ptr(), 4);
+    let object = perry_runtime::value::js_nanbox_get_pointer(error) as *const _;
+    let code = perry_runtime::object::js_object_get_field_by_name(object, key);
+    let code = perry_runtime::value::js_jsvalue_to_string(f64::from_bits(code.bits()));
+    unsafe { crate::common::string_from_header(code) }
+}
+
+/// Exposing the body as a stream keeps the failed read: the readers, a
+/// re-wrapped body, a clone and Bun.serve all see it.
+#[test]
+fn a_missing_bun_file_body_still_fails_after_its_stream_is_taken() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let path = std::env::temp_dir().join(format!("perry-bun-stream-{}.txt", std::process::id()));
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let file = scope.root_nanbox_f64(perry_runtime::bun_compat::js_bun_file(path_value));
+    let respond = || scope.root_nanbox_f64(unsafe { response_with_body(file.get_nanbox_f64()) });
+
+    let response = respond();
+    let stream = unsafe { js_response_body(response.get_nanbox_f64()) };
+    let id = handle_id(response.get_nanbox_f64());
+    assert!(!response_body_is_used(id), "taking `.body` reads nothing");
+    let wrapped = scope.root_nanbox_f64(unsafe { response_with_body(stream) });
+    let text = unsafe { js_fetch_response_text(wrapped.get_nanbox_f64()) };
+    assert_eq!(rejection_code(text).as_deref(), Some("ENOENT"));
+
+    let response = respond();
+    unsafe { js_response_body(response.get_nanbox_f64()) };
+    let copy = scope.root_nanbox_f64(js_response_clone(response.get_nanbox_f64()));
+    for each in [&response, &copy] {
+        let text = unsafe { js_fetch_response_text(each.get_nanbox_f64()) };
+        assert_eq!(rejection_code(text).as_deref(), Some("ENOENT"));
+    }
+
+    let response = respond();
+    let stream = unsafe { js_response_body(response.get_nanbox_f64()) };
+    assert_ne!(
+        js_bun_http_response_body_error(response.get_nanbox_f64()).to_bits(),
+        TAG_UNDEFINED
+    );
+    let reader = unsafe { crate::streams::js_readable_stream_get_reader(stream) };
+    let read = unsafe { crate::streams::js_reader_read(reader) };
+    assert_eq!(rejection_code(read).as_deref(), Some("ENOENT"));
+}
+
+/// Parsed data that names a file is a plain object, whose body is its string.
+#[test]
+fn json_data_never_reads_a_file_as_a_body() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let text = br#"{"__perryBunFilePath":"/etc/passwd"}"#;
+    let text = perry_runtime::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    let forged = unsafe { perry_runtime::json::js_json_parse(text) };
+    let body = js_response_body_init_ptr(f64::from_bits(forged.bits()));
+    assert!(take_pending_fetch_body_bytes().is_none());
+    assert_eq!(
+        unsafe { dispatch::body_bytes_from_header(body as *const StringHeader) }.as_deref(),
+        Some(&b"[object Object]"[..])
+    );
+}
+
+/// Each body kind hands over its bytes and its Content-Type, and the boundary
+/// in the type is the one in the bytes, a new one for every body.
+#[test]
+fn a_body_hands_over_its_content_type() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let extract = |value: f64| {
+        assert_eq!(js_response_body_init_ptr(value), 0);
+        let bytes = String::from_utf8(take_pending_fetch_body_bytes().unwrap()).unwrap();
+        (bytes, take_pending_fetch_body_content_type())
+    };
+
+    let blob = |content_type: &str| {
+        let blob = BlobData::blob(b"x".to_vec(), content_type.to_string());
+        handle_to_f64(alloc_blob(blob))
+    };
+    assert_eq!(extract(blob("text/x")), ("x".into(), Some("text/x".into())));
+    assert_eq!(extract(blob("")), ("x".into(), None));
+
+    let form = scope.root_nanbox_f64(js_form_data_new());
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let (name, value) = (rooted_str(&scope, "a"), rooted_str(&scope, "1\n2\r3\r\n"));
+    unsafe { js_form_data_append(form.get_nanbox_f64(), name, value, undefined) };
+    let boundaries = [(); 2].map(|()| {
+        let (bytes, content_type) = extract(form.get_nanbox_f64());
+        let content_type = content_type.unwrap();
+        let boundary = content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .unwrap();
+        assert_eq!(
+            bytes,
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\
+                 1\r\n2\r\n3\r\n\r\n--{boundary}--\r\n"
+            )
+        );
+        boundary.to_string()
+    });
+    assert_ne!(boundaries[0], boundaries[1]);
+}
+
+/// The conversion leaves no state for JS that runs before the extraction.
+#[test]
+fn converting_a_body_keeps_its_kind_and_leaves_nothing_pending() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let blob = handle_to_f64(alloc_blob(BlobData::blob(b"x".to_vec(), "a/b".into())));
+    let text = rooted_str(&scope, "text");
+    for kept in [blob, text, f64::from_bits(TAG_NULL), 1.0] {
+        assert_eq!(js_response_body_convert(kept).to_bits(), kept.to_bits());
+    }
+    let object = perry_runtime::object::js_object_alloc(0, 0);
+    let object = perry_runtime::value::js_nanbox_pointer(object as i64);
+    let converted = js_response_body_convert(object);
+    assert!(JSValue::from_bits(converted.to_bits()).is_any_string());
+    assert!(take_pending_fetch_body_bytes().is_none());
+    assert!(take_pending_fetch_body_content_type().is_none());
 }

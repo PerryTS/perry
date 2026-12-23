@@ -935,14 +935,14 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
         Expr::RegExp { .. } => Type::Named("RegExp".to_string()),
         Expr::RegExpDynamic { .. } => Type::Named("RegExp".to_string()),
         Expr::DateNew(_) => Type::Named("Date".to_string()),
-        Expr::ErrorNew(_) => Type::Named("Error".to_string()),
+        Expr::ErrorNew(_, _) => Type::Named("Error".to_string()),
         Expr::ErrorNewWithCause { .. } | Expr::ErrorNewWithOptions { .. } => {
             Type::Named("Error".to_string())
         }
-        Expr::TypeErrorNew(_) => Type::Named("TypeError".to_string()),
-        Expr::RangeErrorNew(_) => Type::Named("RangeError".to_string()),
-        Expr::ReferenceErrorNew(_) => Type::Named("ReferenceError".to_string()),
-        Expr::SyntaxErrorNew(_) => Type::Named("SyntaxError".to_string()),
+        Expr::TypeErrorNew(_, _) => Type::Named("TypeError".to_string()),
+        Expr::RangeErrorNew(_, _) => Type::Named("RangeError".to_string()),
+        Expr::ReferenceErrorNew(_, _) => Type::Named("ReferenceError".to_string()),
+        Expr::SyntaxErrorNew(_, _) => Type::Named("SyntaxError".to_string()),
         Expr::AggregateErrorNew { .. } => Type::Named("AggregateError".to_string()),
         Expr::UrlNew { .. } => Type::Named("URL".to_string()),
         Expr::UrlPatternNew { .. } => Type::Named("URLPattern".to_string()),
@@ -1135,7 +1135,6 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
         | Expr::ReflectDeleteMetadata { .. }
         | Expr::UrlSearchParamsHas { .. }
         | Expr::IsNaN(_)
-        | Expr::IsUndefinedOrBareNan(_)
         | Expr::IsFinite(_)
         | Expr::NumberIsNaN(_)
         | Expr::NumberIsFinite(_)
@@ -1409,13 +1408,11 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
 
         Expr::AsyncStepResumeNow { .. } => Type::Any,
         Expr::AsyncStepDeclined(_) => Type::Boolean,
-        Expr::AsyncStepAdmitted { .. } => Type::Any,
+        Expr::AwaitSite { .. } | Expr::AsyncStepAdmitted { .. } => Type::Any,
         Expr::AsyncStepChain { value, .. } | Expr::AsyncStepDone { value, .. } => {
             Type::Promise(Box::new(infer_expr_type(value, env)))
         }
-        Expr::FetchWithOptions { .. }
-        | Expr::FetchGetWithAuth { .. }
-        | Expr::FetchPostWithAuth { .. } => {
+        Expr::FetchGetWithAuth { .. } | Expr::FetchPostWithAuth { .. } => {
             Type::Promise(Box::new(Type::Named("Response".to_string())))
         }
         Expr::DynamicImport { .. } => Type::Promise(Box::new(Type::Object(ObjectType::default()))),

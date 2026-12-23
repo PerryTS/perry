@@ -12,7 +12,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{find_library, find_lld_link, find_llvm_tool, find_stdlib_library};
+use super::{find_library, find_lld_link, find_llvm_tool, find_msvc_lib_exe, find_stdlib_library};
 
 const FORCE_EXCLUDE_SYMBOLS: &[&str] = &["js_stdlib_init_dispatch", "js_stdlib_process_pending"];
 
@@ -431,6 +431,70 @@ pub(super) enum StdlibEvidence<'a> {
     Locate,
 }
 
+/// What lists, extracts and writes the archives of the UI dedup.
+enum Archiver {
+    /// `llvm-ar`, or the system `ar` off Windows.
+    Ar(PathBuf),
+    /// MSVC's librarian, for a Windows install without `llvm-ar`.
+    LibExe(PathBuf),
+}
+
+impl Archiver {
+    fn path(&self) -> &Path {
+        match self {
+            Archiver::Ar(path) | Archiver::LibExe(path) => path,
+        }
+    }
+
+    fn members(&self, archive: &Path) -> Result<Vec<String>> {
+        let Archiver::Ar(ar) = self else {
+            return coff_archive::member_names(archive);
+        };
+        let out = Command::new(ar).arg("t").arg(archive).output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            anyhow::bail!("failed to list members of {}: {stderr}", archive.display());
+        }
+        let names = String::from_utf8_lossy(&out.stdout);
+        Ok(names.lines().map(str::to_string).collect())
+    }
+
+    /// Extract `members` to `<out_dir>/<prefix>_<index>.obj`. A member `ar`
+    /// does not extract is left out of the result.
+    fn extract(
+        &self,
+        archive: &Path,
+        members: &[&str],
+        out_dir: &Path,
+        prefix: &str,
+    ) -> Result<Vec<PathBuf>> {
+        let Archiver::Ar(ar) = self else {
+            return coff_archive::extract(archive, members, out_dir, prefix);
+        };
+        let mut objects = Vec::new();
+        for (index, member) in members.iter().enumerate() {
+            let out = Command::new(ar)
+                .arg("x")
+                .arg(archive)
+                .arg(member)
+                .current_dir(out_dir)
+                .output()?;
+            if !out.status.success() {
+                continue;
+            }
+            // Move every extracted object to a unique flat name before
+            // extracting the next member. Two path-qualified members may
+            // share a basename, and `ar` overwrites the earlier one.
+            if let Some(extracted) = extracted_archive_member(out_dir, member) {
+                let normalized = out_dir.join(format!("{prefix}_{index}.obj"));
+                std::fs::rename(extracted, &normalized)?;
+                objects.push(normalized);
+            }
+        }
+        Ok(objects)
+    }
+}
+
 pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
     lib_path: &PathBuf,
     stdlib_evidence: StdlibEvidence<'_>,
@@ -439,16 +503,22 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
     let is_win_lib = lib_name.ends_with(".lib");
     eprintln!("[strip-dedup] Processing: {}", lib_path.display());
 
-    let llvm_ar = match find_llvm_tool_or_beside_lld("llvm-ar").or_else(|| {
-        if is_win_lib {
-            None
-        } else {
-            find_path_tool("ar")
-        }
-    }) {
-        Some(ar) => {
-            eprintln!("[strip-dedup] ar found: {}", ar.display());
-            ar
+    let archiver = match find_llvm_tool_or_beside_lld("llvm-ar")
+        .or_else(|| {
+            if is_win_lib {
+                None
+            } else {
+                find_path_tool("ar")
+            }
+        })
+        .map(Archiver::Ar)
+        .or_else(|| {
+            let lib_exe = find_msvc_lib_exe().filter(|_| is_win_lib)?;
+            Some(Archiver::LibExe(lib_exe))
+        }) {
+        Some(archiver) => {
+            eprintln!("[strip-dedup] ar found: {}", archiver.path().display());
+            archiver
         }
         None => {
             eprintln!("[strip-dedup] ar not found, skipping dedup for {lib_name}");
@@ -460,20 +530,7 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
     let abs_staticlib = std::fs::canonicalize(lib_path)?;
 
     // List staticlib members
-    let staticlib_out = Command::new(&llvm_ar)
-        .arg("t")
-        .arg(&abs_staticlib)
-        .output()?;
-    if !staticlib_out.status.success() {
-        let stderr = String::from_utf8_lossy(&staticlib_out.stderr);
-        return Err(anyhow::anyhow!(
-            "failed to list members of {lib_name}: {stderr}"
-        ));
-    }
-    let staticlib_members: Vec<String> = String::from_utf8_lossy(&staticlib_out.stdout)
-        .lines()
-        .map(|l| l.to_string())
-        .collect();
+    let staticlib_members = archiver.members(&abs_staticlib)?;
     eprintln!(
         "[strip-dedup] {lib_name}: {} total members",
         staticlib_members.len()
@@ -527,11 +584,9 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
 
     if let Some(ref sp) = stdlib_path {
         let abs_sp = std::fs::canonicalize(sp).unwrap_or(sp.clone());
-        if let Ok(out) = Command::new(&llvm_ar).arg("t").arg(&abs_sp).output() {
+        if let Ok(members) = archiver.members(&abs_sp) {
             let count_before = exclude_members.len();
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                exclude_members.insert(line.to_string());
-            }
+            exclude_members.extend(members);
             eprintln!(
                 "[strip-dedup] {stdlib_name} found: {} — {} members loaded",
                 abs_sp.display(),
@@ -556,11 +611,9 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
 
     if let Some(ref rp) = runtime_path {
         let abs_rp = std::fs::canonicalize(rp).unwrap_or(rp.clone());
-        if let Ok(out) = Command::new(&llvm_ar).arg("t").arg(&abs_rp).output() {
+        if let Ok(members) = archiver.members(&abs_rp) {
             let count_before = exclude_members.len();
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                exclude_members.insert(line.to_string());
-            }
+            exclude_members.extend(members);
             eprintln!(
                 "[strip-dedup] {runtime_name} found: {} — {} members loaded",
                 abs_rp.display(),
@@ -605,12 +658,8 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
 
     let rlib_objects: Vec<String> = if has_rlib {
         let abs_rlib = std::fs::canonicalize(&rlib_path)?;
-        let rlib_out = Command::new(&llvm_ar).arg("t").arg(&abs_rlib).output()?;
-        let objs: Vec<String> = String::from_utf8_lossy(&rlib_out.stdout)
-            .lines()
-            .filter(|l| l.ends_with(".o"))
-            .map(|l| l.to_string())
-            .collect();
+        let mut objs = archiver.members(&abs_rlib)?;
+        objs.retain(|name| name.ends_with(".o"));
         eprintln!("[strip-dedup] rlib has {} .o members", objs.len());
         objs
     } else {
@@ -644,20 +693,18 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
     // plus the rlib name-prefix check when llvm-nm isn't available.
     let llvm_nm = find_nightly_llvm_tool("llvm-nm")
         .or_else(|| find_llvm_tool_or_beside_lld("llvm-nm"))
-        .or_else(|| (!is_win_lib).then(|| find_path_tool("nm")).flatten());
-    let nm_works = llvm_nm.as_ref().is_some_and(|nm| {
-        // Probe with a trivial call; if it can't even run, skip the
-        // symbol-set path entirely.
-        Command::new(nm)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    });
-    if is_win_lib && !nm_works {
-        return Err(anyhow::anyhow!(
-            "llvm-nm is required for evidence-based COFF archive dedup"
-        ));
-    }
+        .or_else(|| (!is_win_lib).then(|| find_path_tool("nm")).flatten())
+        // COFF symbol tables are read in process; `nm` is only the fallback.
+        .or_else(|| is_win_lib.then(|| PathBuf::from("llvm-nm")));
+    let nm_works = is_win_lib
+        || llvm_nm.as_ref().is_some_and(|nm| {
+            // Probe with a trivial call; if it can't even run, skip the
+            // symbol-set path entirely.
+            Command::new(nm)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        });
 
     // Build provided-symbols union when nm is available.
     let provided_symbols: std::collections::HashSet<String> = if nm_works {
@@ -708,7 +755,7 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
     };
     if is_win_lib && staticlib_member_symbols.is_empty() {
         return Err(anyhow::anyhow!(
-            "llvm-nm could not read the COFF archive symbol tables of {lib_name}"
+            "could not read the COFF archive symbol tables of {lib_name}"
         ));
     }
     if is_win_lib && provided_symbols.is_empty() {
@@ -812,70 +859,41 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
     // If we have an rlib, extract UI crate objects from it (skipping alloc shims).
     if has_rlib {
         let abs_rlib = std::fs::canonicalize(&rlib_path)?;
-        let mut rlib_extracted = 0usize;
-        let mut rlib_skipped = 0usize;
-        for (member_index, member) in rlib_objects.iter().enumerate() {
-            if !is_rust_codegen_unit(member) {
-                rlib_skipped += 1;
-                continue;
-            }
-            let out = Command::new(&llvm_ar)
-                .arg("x")
-                .arg(&abs_rlib)
-                .arg(member)
-                .current_dir(&extract_dir)
-                .output()?;
-            if out.status.success() {
-                if let Some(extracted) = extracted_archive_member(&extract_dir, member) {
-                    // Move every extracted object to a unique flat name before
-                    // extracting the next member. Two path-qualified members
-                    // may share a basename, and llvm-ar would otherwise
-                    // overwrite the earlier one.
-                    let normalized = extract_dir.join(format!("rlib_{member_index}.obj"));
-                    std::fs::rename(extracted, &normalized)?;
-                    all_objects.push(normalized);
-                    rlib_extracted += 1;
-                }
-            }
-        }
+        let units: Vec<&str> = rlib_objects
+            .iter()
+            .map(String::as_str)
+            .filter(|member| is_rust_codegen_unit(member))
+            .collect();
+        let extracted = archiver.extract(&abs_rlib, &units, &extract_dir, "rlib")?;
         eprintln!(
-            "[strip-dedup] rlib: extracted {rlib_extracted}, skipped {rlib_skipped} alloc shims"
+            "[strip-dedup] rlib: extracted {}, skipped {} alloc shims",
+            extracted.len(),
+            rlib_objects.len() - units.len()
         );
+        all_objects.extend(extracted);
     }
 
-    // Extract UI-only deps from staticlib. #854: only `extract_fail`
-    // is read (the warning below); the parallel `extract_ok` counter
-    // was incremented but never reported. Dropped.
-    let mut extract_fail = 0usize;
-    for (member_index, member) in ui_only_deps.iter().enumerate() {
-        let out = Command::new(&llvm_ar)
-            .arg("x")
-            .arg(&abs_staticlib)
-            .arg(member.as_str())
-            .current_dir(&extract_dir)
-            .output()?;
-        if out.status.success() {
-            if let Some(extracted) = extracted_archive_member(&extract_dir, member) {
-                let normalized = extract_dir.join(format!("static_{member_index}.obj"));
-                std::fs::rename(extracted, &normalized)?;
-                all_objects.push(normalized);
-            } else {
-                extract_fail += 1;
-            }
-        } else {
-            extract_fail += 1;
-        }
+    let ui_only_deps: Vec<&str> = ui_only_deps.into_iter().map(String::as_str).collect();
+    let extracted = archiver.extract(&abs_staticlib, &ui_only_deps, &extract_dir, "static")?;
+    if extracted.len() < ui_only_deps.len() {
+        eprintln!(
+            "[strip-dedup] WARNING: {} members failed to extract from staticlib",
+            ui_only_deps.len() - extracted.len()
+        );
     }
-    if extract_fail > 0 {
-        eprintln!("[strip-dedup] WARNING: {extract_fail} members failed to extract from staticlib");
-    }
+    all_objects.extend(extracted);
 
     eprintln!(
         "[strip-dedup] Building trimmed {lib_name}: {} objects total",
         all_objects.len()
     );
 
-    rebuild_archive(&llvm_ar, &trimmed_lib, &all_objects, is_win_lib)?;
+    match &archiver {
+        Archiver::Ar(ar) => rebuild_archive(ar, &trimmed_lib, &all_objects, is_win_lib)?,
+        Archiver::LibExe(lib_exe) => {
+            coff_archive::write_with_lib_exe(lib_exe, &trimmed_lib, &extract_dir, &all_objects)?
+        }
+    }
 
     eprintln!(
         "[strip-dedup] OK: {} -> {}",
@@ -1717,6 +1735,7 @@ mod kept_overlap;
 use kept_overlap::localize_kept_shared_exports;
 mod android_jni;
 mod archive_symbols;
+mod coff_archive;
 mod nm_command;
 mod stub_symbols;
 pub(super) use android_jni::localize_bundled_jni_in_stdlib;

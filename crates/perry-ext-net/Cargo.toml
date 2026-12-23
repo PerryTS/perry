@@ -9,7 +9,8 @@ description = "Native bindings for Node `net.Socket` — TCP + optional TLS upgr
 workspace = true
 
 [lib]
-crate-type = ["staticlib", "rlib"]
+# Linked through perry-stdlib-static: no staticlib of its own.
+crate-type = ["rlib"]
 
 [dependencies]
 perry-ffi.workspace = true
@@ -24,7 +25,8 @@ turnloop-tls.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 rustls-pemfile.workspace = true
-# Reuse the workspace's DER parser to distinguish self-signed rejection causes.
+# OpenSSL's rules on a chain, and the DER parser they use.
+perry-x509.workspace = true
 x509-cert = { version = "0.3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]

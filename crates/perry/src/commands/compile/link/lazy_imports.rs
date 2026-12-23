@@ -59,9 +59,15 @@ fn host_libraries() -> &'static HostLibraries {
     HOST.get_or_init(|| {
         let mut libraries = Vec::new();
         for path in loaded_objects() {
-            let Some(name) = link_name(&path) else { continue };
-            let Ok(data) = std::fs::read(&path) else { continue };
-            let Ok(functions) = defined_functions(&data) else { continue };
+            let Some(name) = link_name(&path) else {
+                continue;
+            };
+            let Ok(data) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(functions) = defined_functions(&data) else {
+                continue;
+            };
             libraries.push((name.to_string(), functions));
         }
         let functions = libraries
@@ -154,8 +160,11 @@ fn defined_functions(data: &[u8]) -> anyhow::Result<HashSet<String>> {
 /// linux-gnu x86_64 host (the link itself also checks that it builds an
 /// executable).
 pub(crate) fn applies(target: Option<&str>) -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
-        && matches!(target, None | Some("linux"))
+    cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && matches!(target, None | Some("linux"))
 }
 
 /// Whether a shared library this process has loaded defines `name` as a
@@ -196,38 +205,26 @@ pub(super) fn wrap_args(names: &[String]) -> Vec<String> {
 
 /// The stub object for `names`: an x86_64 ELF relocatable object with, per
 /// name, a section `.text.__wrap_<name>` holding the hidden function
-/// `__wrap_<name>` (`endbr64; jmp __real_<name>@PLT`), and an `.eh_frame` entry
-/// for each stub. Written directly: no assembler runs per compile.
+/// `__wrap_<name>` (`endbr64; jmp __real_<name>@PLT`). The jump leaves the
+/// caller's return address intact. No call returns into a stub, so no FDE.
 pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
     const STUB: [u8; 9] = [0xf3, 0x0f, 0x1e, 0xfa, 0xe9, 0, 0, 0, 0];
-    // CIE: version 1, "zR", code align 1, data align -8, return address r16,
-    // FDE pointers pc-relative sdata4; CFA = rsp + 8, return address at CFA - 8.
-    const CIE: [u8; 24] = [
-        20, 0, 0, 0, 0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b, 0x0c, 7, 8, 0x90, 1,
-        0, 0,
-    ];
-    const FDE_LEN: usize = 24;
-    const R_X86_64_PC32: u32 = 2;
     const R_X86_64_PLT32: u32 = 4;
     let n = names.len();
-    // sections: null, n texts, n relas, .eh_frame, .rela.eh_frame,
-    // .note.GNU-stack, .symtab, .strtab, .shstrtab
-    let section_count = 2 * n + 7;
+    // sections: null, n texts, n relas, .note.GNU-stack, .symtab, .strtab, .shstrtab
+    let section_count = 2 * n + 5;
     anyhow::ensure!(
         section_count < 0xff00,
         "{n} lazy-import stubs need extended section numbering"
     );
     let text = |i: usize| 1 + i;
     let rela = |i: usize| 1 + n + i;
-    let eh_frame = 2 * n + 1;
-    let rela_eh_frame = eh_frame + 1;
-    let note = eh_frame + 2;
-    let symtab = eh_frame + 3;
-    let strtab = eh_frame + 4;
-    let shstrtab = eh_frame + 5;
-    // symbols: null, n section symbols (local), n `__wrap_`, n `__real_`
-    let section_sym = |i: usize| (1 + i) as u64;
-    let real_sym = |i: usize| (1 + 2 * n + i) as u64;
+    let note = 2 * n + 1;
+    let symtab = note + 1;
+    let strtab = note + 2;
+    let shstrtab = note + 3;
+    // symbols: null, n `__wrap_`, n `__real_`
+    let real_sym = |i: usize| (1 + n + i) as u64;
 
     let mut shstr = vec![0u8];
     let add_name = |table: &mut Vec<u8>, s: &str| {
@@ -241,7 +238,6 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
     for name in names {
         rela_names.push(add_name(&mut shstr, &format!(".rela.text.__wrap_{name}")));
     }
-    let eh_frame_name = add_name(&mut shstr, ".rela.eh_frame");
     let note_name = add_name(&mut shstr, ".note.GNU-stack");
     let symtab_name = add_name(&mut shstr, ".symtab");
     let strtab_name = add_name(&mut shstr, ".strtab");
@@ -275,26 +271,7 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
         rela_entry(&mut out, 5, real_sym(i), R_X86_64_PLT32, -4);
     }
     align(&mut out, 8);
-    let eh_start = out.len();
-    out.extend_from_slice(&CIE);
-    for _ in 0..n {
-        let at = out.len() - eh_start;
-        out.extend_from_slice(&20u32.to_le_bytes());
-        out.extend_from_slice(&((at + 4) as u32).to_le_bytes()); // back to the CIE
-        out.extend_from_slice(&0u32.to_le_bytes()); // pc_begin (relocated)
-        out.extend_from_slice(&(STUB.len() as u32).to_le_bytes());
-        out.extend_from_slice(&[0; 8]); // augmentation length 0, DW_CFA_nop
-        debug_assert_eq!(out.len() - eh_start - at, FDE_LEN);
-    }
-    place[eh_frame] = (eh_start as u64, (out.len() - eh_start) as u64);
-    align(&mut out, 8);
-    place[rela_eh_frame] = (out.len() as u64, 24 * n as u64);
-    for i in 0..n {
-        let pc_begin = (CIE.len() + FDE_LEN * i + 8) as u64;
-        rela_entry(&mut out, pc_begin, section_sym(i), R_X86_64_PC32, 0);
-    }
     place[note] = (out.len() as u64, 0);
-    align(&mut out, 8);
     let sym_start = out.len();
     let symbol = |out: &mut Vec<u8>, name: u32, info: u8, other: u8, shndx: u16, size: u64| {
         out.extend_from_slice(&name.to_le_bytes());
@@ -304,17 +281,20 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
         out.extend_from_slice(&0u64.to_le_bytes());
         out.extend_from_slice(&size.to_le_bytes());
     };
-    const STB_LOCAL_SECTION: u8 = 3; // STB_LOCAL << 4 | STT_SECTION
     const STB_GLOBAL_FUNC: u8 = (1 << 4) | 2;
     const STB_GLOBAL_NOTYPE: u8 = 1 << 4;
     const STV_HIDDEN: u8 = 2;
     symbol(&mut out, 0, 0, 0, 0, 0);
     for i in 0..n {
-        symbol(&mut out, 0, STB_LOCAL_SECTION, 0, text(i) as u16, 0);
-    }
-    for i in 0..n {
         let size = STUB.len() as u64;
-        symbol(&mut out, wrap_names[i], STB_GLOBAL_FUNC, STV_HIDDEN, text(i) as u16, size);
+        symbol(
+            &mut out,
+            wrap_names[i],
+            STB_GLOBAL_FUNC,
+            STV_HIDDEN,
+            text(i) as u16,
+            size,
+        );
     }
     for &name in &real_names {
         symbol(&mut out, name, STB_GLOBAL_NOTYPE, 0, 0, 0);
@@ -358,20 +338,77 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
     header(&mut out, 0, 0, 0, (0, 0), 0, 0, 0, 0);
     for i in 0..n {
         let flags = SHF_ALLOC | SHF_EXECINSTR;
-        header(&mut out, rela_names[i] + 5, SHT_PROGBITS, flags, place[text(i)], 0, 0, 16, 0);
+        header(
+            &mut out,
+            rela_names[i] + 5,
+            SHT_PROGBITS,
+            flags,
+            place[text(i)],
+            0,
+            0,
+            16,
+            0,
+        );
     }
     for i in 0..n {
         let (link, info) = (symtab as u32, text(i) as u32);
-        header(&mut out, rela_names[i], SHT_RELA, SHF_INFO_LINK, place[rela(i)], link, info, 8, 24);
+        header(
+            &mut out,
+            rela_names[i],
+            SHT_RELA,
+            SHF_INFO_LINK,
+            place[rela(i)],
+            link,
+            info,
+            8,
+            24,
+        );
     }
-    let (link, info) = (symtab as u32, eh_frame as u32);
-    header(&mut out, eh_frame_name + 5, SHT_PROGBITS, SHF_ALLOC, place[eh_frame], 0, 0, 8, 0);
-    header(&mut out, eh_frame_name, SHT_RELA, SHF_INFO_LINK, place[rela_eh_frame], link, info, 8, 24);
-    header(&mut out, note_name, SHT_PROGBITS, 0, place[note], 0, 0, 1, 0);
-    let first_global = (1 + n) as u32;
-    header(&mut out, symtab_name, SHT_SYMTAB, 0, place[symtab], strtab as u32, first_global, 8, 24);
-    header(&mut out, strtab_name, SHT_STRTAB, 0, place[strtab], 0, 0, 1, 0);
-    header(&mut out, shstrtab_name, SHT_STRTAB, 0, place[shstrtab], 0, 0, 1, 0);
+    header(
+        &mut out,
+        note_name,
+        SHT_PROGBITS,
+        0,
+        place[note],
+        0,
+        0,
+        1,
+        0,
+    );
+    let first_global = 1;
+    header(
+        &mut out,
+        symtab_name,
+        SHT_SYMTAB,
+        0,
+        place[symtab],
+        strtab as u32,
+        first_global,
+        8,
+        24,
+    );
+    header(
+        &mut out,
+        strtab_name,
+        SHT_STRTAB,
+        0,
+        place[strtab],
+        0,
+        0,
+        1,
+        0,
+    );
+    header(
+        &mut out,
+        shstrtab_name,
+        SHT_STRTAB,
+        0,
+        place[shstrtab],
+        0,
+        0,
+        1,
+        0,
+    );
 
     // ELF header: ELF64, little endian, ET_REL, EM_X86_64
     let mut h = Vec::with_capacity(64);
@@ -448,7 +485,9 @@ mod tests {
             assert_eq!(wrap.section_index(), Some(section.index()));
             assert_eq!(wrap.size(), 9);
             match wrap.flags() {
-                object::SymbolFlags::Elf { st_other, .. } => assert_eq!(st_other.0 & 3, 2, "hidden"),
+                object::SymbolFlags::Elf { st_other, .. } => {
+                    assert_eq!(st_other.0 & 3, 2, "hidden")
+                }
                 other => panic!("{other:?}"),
             }
             let relocs: Vec<_> = section.relocations().collect();
@@ -458,7 +497,9 @@ mod tests {
             assert_eq!(reloc.addend(), -4);
             assert_eq!(
                 reloc.flags(),
-                object::RelocationFlags::Elf { r_type: object::elf::R_X86_64_PLT32 }
+                object::RelocationFlags::Elf {
+                    r_type: object::elf::R_X86_64_PLT32
+                }
             );
             let RelocationTarget::Symbol(target) = reloc.target() else {
                 panic!("{reloc:?}")
@@ -467,21 +508,8 @@ mod tests {
             assert_eq!(target.name().unwrap(), format!("__real_{name}"));
             assert!(target.is_undefined());
         }
-        // one CIE + one FDE per stub, each FDE relocated to its stub's section
-        let eh = file.section_by_name(".eh_frame").unwrap();
-        assert_eq!(eh.size(), 24 + 2 * 24);
-        let relocs: Vec<_> = eh.relocations().collect();
-        assert_eq!(relocs.len(), 2);
-        for (i, (offset, reloc)) in relocs.iter().enumerate() {
-            assert_eq!(*offset, (24 + 24 * i + 8) as u64);
-            let RelocationTarget::Symbol(target) = reloc.target() else {
-                panic!("{reloc:?}")
-            };
-            let target = file.symbol_by_index(target).unwrap();
-            assert_eq!(target.kind(), object::SymbolKind::Section);
-            let text = file.section_by_index(target.section_index().unwrap()).unwrap();
-            assert_eq!(text.name().unwrap(), format!(".text.__wrap_{}", ["memcpy", "sin"][i]));
-        }
+        assert!(file.section_by_name(".eh_frame").is_none());
+        assert!(file.section_by_name(".rela.eh_frame").is_none());
         assert!(file.section_by_name(".note.GNU-stack").is_some());
     }
 
@@ -515,12 +543,20 @@ mod tests {
         assert!(is_host_function("malloc") && is_host_function("memcpy"));
         assert!(!is_host_function("stdout") && !is_host_function("environ"));
         // the dynamic linker is never a `-l` library
-        let candidates: BTreeSet<String> =
-            names(&["malloc", "memcpy", "__tls_get_addr", "not_a_libc_function", "stdout"])
-                .into_iter()
-                .collect();
+        let candidates: BTreeSet<String> = names(&[
+            "malloc",
+            "memcpy",
+            "__tls_get_addr",
+            "not_a_libc_function",
+            "stdout",
+        ])
+        .into_iter()
+        .collect();
         let args = ["-o", "x", "-lc"].map(OsStr::new);
-        assert_eq!(wrapped_functions(&candidates, args.into_iter()), ["malloc", "memcpy"]);
+        assert_eq!(
+            wrapped_functions(&candidates, args.into_iter()),
+            ["malloc", "memcpy"]
+        );
         let none = ["-o", "x"].map(OsStr::new);
         assert!(wrapped_functions(&candidates, none.into_iter()).is_empty());
     }
@@ -553,7 +589,15 @@ mod tests {
         .unwrap();
         let obj = dir.join("p.o");
         let compiled = Command::new("cc")
-            .args(["-O1", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-fno-plt", "-fno-builtin", "-ffunction-sections", "-c"])
+            .args([
+                "-O1",
+                "-U_FORTIFY_SOURCE",
+                "-D_FORTIFY_SOURCE=0",
+                "-fno-plt",
+                "-fno-builtin",
+                "-ffunction-sections",
+                "-c",
+            ])
             .arg(&src)
             .arg("-o")
             .arg(&obj)
@@ -579,7 +623,11 @@ mod tests {
             assert!(cmd.status().unwrap().success());
         };
         let relocs = |exe: &std::path::Path, kind: &str| -> BTreeSet<String> {
-            let out = Command::new("readelf").arg("-rW").arg(exe).output().unwrap();
+            let out = Command::new("readelf")
+                .arg("-rW")
+                .arg(exe)
+                .output()
+                .unwrap();
             String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .filter(|l| l.contains(kind))
@@ -587,7 +635,12 @@ mod tests {
                 .collect()
         };
         let imports = |exe: &std::path::Path| -> BTreeSet<String> {
-            let out = Command::new("readelf").arg("--dyn-syms").arg("-W").arg(exe).output().unwrap();
+            let out = Command::new("readelf")
+                .arg("--dyn-syms")
+                .arg("-W")
+                .arg(exe)
+                .output()
+                .unwrap();
             String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .filter(|l| l.contains(" UND "))
@@ -601,9 +654,11 @@ mod tests {
 
         // what the input scan reports: strong references, minus `cbrt`
         // (defined) and `gettid` (weak); `calloc` is referenced by dead code
-        let candidates: BTreeSet<String> = names(&["malloc", "strcpy", "strlen", "printf", "sqrt", "free", "calloc"])
-            .into_iter()
-            .collect();
+        let candidates: BTreeSet<String> = names(&[
+            "malloc", "strcpy", "strlen", "printf", "sqrt", "free", "calloc",
+        ])
+        .into_iter()
+        .collect();
         let wrapped = wrapped_functions(&candidates, ["-lc", "-lm"].map(OsStr::new).into_iter());
         assert_eq!(wrapped.len(), candidates.len(), "{wrapped:?}");
         let stubs = dir.join("lazy-imports.o");
@@ -616,13 +671,23 @@ mod tests {
         assert!(after.status.success());
         assert_eq!(before.stdout, after.stdout);
         assert_eq!(after.stdout, b"1 2.000 2.0 1\n");
-        assert_eq!(imports(&base), imports(&lazy_exe), "the same imports, the same versions");
+        assert_eq!(
+            imports(&base),
+            imports(&lazy_exe),
+            "the same imports, the same versions"
+        );
         assert!(!imports(&lazy_exe).iter().any(|s| s.starts_with("calloc")));
         let eager = relocs(&lazy_exe, "R_X86_64_GLOB_DAT");
         let lazy = relocs(&lazy_exe, "R_X86_64_JUMP_SLOT");
         for name in ["malloc", "strcpy", "strlen", "printf", "sqrt", "free"] {
-            assert!(!eager.iter().any(|r| r.starts_with(&format!("{name}@"))), "{name}: {eager:?}");
-            assert!(lazy.iter().any(|r| r.starts_with(&format!("{name}@"))), "{name}: {lazy:?}");
+            assert!(
+                !eager.iter().any(|r| r.starts_with(&format!("{name}@"))),
+                "{name}: {eager:?}"
+            );
+            assert!(
+                lazy.iter().any(|r| r.starts_with(&format!("{name}@"))),
+                "{name}: {lazy:?}"
+            );
         }
         // the weak reference keeps its GOT slot: its address may be null
         assert!(eager.iter().any(|r| r.starts_with("gettid@")), "{eager:?}");

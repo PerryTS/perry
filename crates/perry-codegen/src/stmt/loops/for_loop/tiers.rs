@@ -42,6 +42,7 @@ pub(crate) fn lower_for(
     if let Some(init_stmt) = init {
         lower_stmt(ctx, init_stmt)?;
     }
+    crate::expr::loop_carried::enter(ctx, condition, update, body);
     // PR-D: the element bases this loop holds (`stmt::field_base`).
     let controls: Vec<&perry_hir::Expr> = condition.into_iter().chain(update).collect();
     let based = super::field_base::begin(ctx, condition, &controls, body)?;
@@ -144,6 +145,11 @@ fn lower_for_tiers(
     // R-TA-KIND: a receiver the facts prove a typed-array owner is never a
     // packed Array: its loop goes to the indexed-owner region below.
     let typed_owner = super::indexed_owner_loop::indexes_proven_owner(ctx, body);
+    let typed_declared =
+        !typed_owner && super::indexed_owner_loop::indexes_declared_typed(ctx, body);
+    if typed_declared && super::indexed_owner_loop::lower(ctx, init, condition, update, body)? {
+        return Ok(());
+    }
     if !typed_owner && lower_packed_f64_versioned_for(ctx, init, condition, update, body)? {
         return Ok(());
     }
@@ -155,7 +161,7 @@ fn lower_for_tiers(
         return Ok(());
     }
 
-    if super::indexed_owner_loop::lower(ctx, init, condition, update, body)? {
+    if !typed_declared && super::indexed_owner_loop::lower(ctx, init, condition, update, body)? {
         return Ok(());
     }
 

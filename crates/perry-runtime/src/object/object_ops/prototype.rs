@@ -287,12 +287,40 @@ fn net_socket_prototype_value() -> f64 {
     native_export_prototype_value("net", "Socket")
 }
 
+/// The prototype of a node:http client handle: a recorded replacement, else
+/// that of its class. `None` for any other handle.
+fn http_client_handle_prototype(handle: u64) -> Option<f64> {
+    let probe = crate::object::class_registry::http_client_handle_kind_probe()?;
+    let (module, export) = match unsafe { probe(handle as i64) } {
+        1 => ("http", "Agent"),
+        2 => ("https", "Agent"),
+        3 => ("http", "ClientRequest"),
+        _ => return None,
+    };
+    if let Some(bits) = crate::object::prototype_chain::object_static_prototype(handle as usize) {
+        return Some(f64::from_bits(bits));
+    }
+    let proto = native_export_prototype_value(module, export);
+    crate::value::JSValue::from_bits(proto.to_bits())
+        .is_pointer()
+        .then_some(proto)
+}
+
 /// `<module>.<export>.prototype`, read the same way as
 /// [`net_socket_prototype_value`] so it is the object user code sees.
 pub(crate) fn native_export_prototype_value(module: &str, export: &str) -> f64 {
     let ctor = crate::object::bound_native_callable_export_value(module, export);
     if !crate::value::JSValue::from_bits(ctor.to_bits()).is_pointer() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    let addr = crate::value::js_nanbox_get_pointer(ctor) as usize;
+    if crate::closure::is_closure_ptr(addr) {
+        // SAFETY: just proven a live closure cell.
+        if let Some(Some(proto)) =
+            unsafe { crate::closure::shape::closure_own_prototype_by_shape(addr as *const _) }
+        {
+            return proto;
+        }
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor = scope.root_nanbox_f64(ctor);
@@ -554,6 +582,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
             {
                 return proto;
             }
+            if let Some(proto) = http_client_handle_prototype(raw_addr) {
+                return proto;
+            }
             if let Some(dispatch) = super::super::class_registry::handle_prototype_dispatch() {
                 let proto = unsafe { dispatch(raw_addr as i64) };
                 if proto.to_bits() != crate::value::TAG_UNDEFINED {
@@ -617,12 +648,11 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     let buffer_backed_prototype = |addr: usize| -> Option<f64> {
         // A native ArrayBuffer/SharedArrayBuffer constructed with a distinct
         // newTarget (subclassing / Reflect.construct) records that custom
-        // [[Prototype]] in the same side table as typed arrays. Honor it before
-        // falling back to the intrinsic buffer prototype.
+        // [[Prototype]] in the same side table as typed arrays, and so does
+        // `Object.setPrototypeOf`, `null` included. Honor it before falling
+        // back to the intrinsic buffer prototype.
         if let Some(proto_bits) = super::super::prototype_chain::object_static_prototype(addr) {
-            if proto_bits != crate::value::TAG_NULL {
-                return Some(f64::from_bits(proto_bits));
-            }
+            return Some(f64::from_bits(proto_bits));
         }
         let name = if crate::buffer::is_array_buffer(addr) {
             "ArrayBuffer"
@@ -669,11 +699,10 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
         // A `Reflect.construct(TA, …, newTarget)` view with a custom
         // `[[Prototype]]` (spec `GetPrototypeFromConstructor`) resolves to the
         // recorded prototype rather than the default per-kind prototype. The
-        // link is stored in the GC-tracked static-prototype side table.
+        // link is stored in the GC-tracked static-prototype side table; an
+        // explicit `null` is a link too.
         if let Some(proto_bits) = super::super::prototype_chain::object_static_prototype(addr) {
-            if proto_bits != crate::value::TAG_NULL {
-                return Some(f64::from_bits(proto_bits));
-            }
+            return Some(f64::from_bits(proto_bits));
         }
         let proto = crate::object::builtin_prototype_value(
             crate::typedarray_hook_slots::name_for_kind(kind),
@@ -1009,7 +1038,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // memory growth, no `✓ Ready`). Return Object.prototype so the
                 // walk reaches a LEAF_PROTOTYPE and stops.
                 if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
-                    return namespace_default_prototype();
+                    return super::super::native_module::native_module_namespace_initial_prototype(
+                        obj,
+                    );
                 }
                 if let Some(proto) = super::host_prototype::native_host_prototype((*obj).class_id) {
                     return proto;
@@ -1167,7 +1198,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // memory growth, no `✓ Ready`). Return Object.prototype so the
                 // walk reaches a LEAF_PROTOTYPE and stops.
                 if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
-                    return namespace_default_prototype();
+                    return super::super::native_module::native_module_namespace_initial_prototype(
+                        obj,
+                    );
                 }
                 if let Some(proto) = super::host_prototype::native_host_prototype((*obj).class_id) {
                     return proto;

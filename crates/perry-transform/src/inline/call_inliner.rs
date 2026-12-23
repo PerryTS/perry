@@ -116,7 +116,7 @@ pub fn convert_returns_in_stmts(stmts: &mut Vec<Stmt>, let_id: LocalId) {
 }
 
 /// A destructuring source is wrapped in the HIR-only
-/// `requireObjectCoercible(value, sourceOffset)` intrinsic. When `value` is a
+/// `requireObjectCoercible(value, sourceOffset, text)` intrinsic. When `value` is a
 /// control-flow function call, that wrapper otherwise hides the call from the
 /// statement-level inliner. It is safe to inline through the wrapper when the
 /// callee has an unconditional trailing anonymous-record return and every
@@ -493,10 +493,7 @@ pub fn inline_calls_in_stmts(
                         && method == "requireObjectCoercible"
                         && matches!(
                             args.as_slice(),
-                            [
-                                Expr::Call { .. } | Expr::RegionCall { .. },
-                                Expr::Number(_) | Expr::Integer(_)
-                            ]
+                            [Expr::Call { .. } | Expr::RegionCall { .. }, ..]
                         ) =>
                     {
                         let call = &args[0];
@@ -791,15 +788,16 @@ pub fn inline_calls_in_stmts(
                         **init_stmt = init_stmts.remove(0);
                     }
                 }
-                if let Some(cond) = condition {
-                    let mut empty_facts = ExactReceiverFacts::new();
-                    let mut condition_candidate = cond.clone();
+                // Neither has a place for setup statements, so a call that
+                // needs them stays.
+                for expr in [condition.as_mut(), update.as_mut()].into_iter().flatten() {
+                    let mut candidate = expr.clone();
                     let hoisted = inline_calls_in_expr(
-                        &mut condition_candidate,
+                        &mut candidate,
                         func_candidates,
                         method_candidates,
                         local_types,
-                        &mut empty_facts,
+                        &mut ExactReceiverFacts::new(),
                         next_local_id,
                         census,
                         enclosing_class,
@@ -807,23 +805,8 @@ pub fn inline_calls_in_stmts(
                         preserve_loop_closures,
                     );
                     if hoisted.is_empty() {
-                        *cond = condition_candidate;
+                        *expr = candidate;
                     }
-                }
-                if let Some(upd) = update {
-                    let mut empty_facts = ExactReceiverFacts::new();
-                    let _hoisted = inline_calls_in_expr(
-                        upd,
-                        func_candidates,
-                        method_candidates,
-                        local_types,
-                        &mut empty_facts,
-                        next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
-                    );
                 }
                 let mut for_extra: Vec<&Expr> = Vec::new();
                 if let Some(c) = condition.as_ref() {
@@ -1302,7 +1285,7 @@ pub fn inline_calls_in_expr(
         }
         // Issue #169: a Call nested inside a Uint8Array index/set/length
         // (e.g. `buf[clamp(i)]`) wouldn't be inlined without these arms.
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let mut earlier = EarlierOperands::default();
             hoisted.extend(ordered!(array, &mut earlier));
             hoisted.extend(ordered!(index, &mut earlier));
@@ -1311,6 +1294,7 @@ pub fn inline_calls_in_expr(
             array,
             index,
             value,
+            ..
         } => {
             let mut earlier = EarlierOperands::default();
             hoisted.extend(ordered!(array, &mut earlier));

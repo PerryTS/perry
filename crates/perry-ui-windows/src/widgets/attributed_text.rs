@@ -191,7 +191,7 @@ pub fn append(
         }
         if a > 0.0 {
             cf.dw_mask |= CFM_COLOR;
-            cf.cr_text_color = pack_colorref(r, g, b);
+            cf.cr_text_color = perry_ui::color::colorref([r, g, b, a]);
         }
 
         if cf.dw_mask != 0 {
@@ -240,9 +240,4 @@ pub fn clear(handle: i64) {
             *v = 0;
         }
     });
-}
-
-fn pack_colorref(r: f64, g: f64, b: f64) -> u32 {
-    let to_u8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    to_u8(r) | (to_u8(g) << 8) | (to_u8(b) << 16)
 }

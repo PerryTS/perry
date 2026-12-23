@@ -322,6 +322,23 @@ impl<'a> Gen<'a> {
         if let Some((imp, export)) = self.unnamed_imports.remove(&(mi, name.to_string())) {
             let p = imp.resolved_path.as_deref();
             let n = self.at_module_scope(|g| match &export {
+                Some(e) if p.is_some_and(|p| g.path_index.contains_key(p)) => {
+                    // With a manifest signature the extern is its own
+                    // function value (R-EXT-CALLEE); without one it stays
+                    // unknown code, as at a direct read (`gen_call.rs`).
+                    let target = g.path_index[p.unwrap()] as u32;
+                    match g
+                        .native_import(imp, target, e)
+                        .filter(|s| s.handed)
+                        .map(|s| s.symbol.clone())
+                    {
+                        Some(symbol) => g.native_fn_value(mi, &symbol),
+                        None => {
+                            g.m.foreign_fn_value = true;
+                            g.m.top_val(&format!("native-library export {e}"))
+                        }
+                    }
+                }
                 Some(_) if g.unresolved_import(imp) => g.unresolved_import_value(name),
                 Some(e) => g.imported_value(mi, p, &imp.source, e, name),
                 None => g.stand_in_ns(

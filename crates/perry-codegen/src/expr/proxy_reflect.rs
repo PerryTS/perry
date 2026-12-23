@@ -175,68 +175,6 @@ fn downgrade_unknown_call_args(ctx: &mut FnCtx<'_>, args: &[Expr]) {
     }
 }
 
-/// `p.call(thisArg, ...rest)` / `p.apply(thisArg, argsArray)` where `p` is a
-/// Proxy (#3656). The HIR lowers the callee to `ProxyGet(p, "call"|"apply")`,
-/// which would otherwise read `.call`/`.apply` off the *target* and invoke the
-/// target directly. Per `Function.prototype.{call,apply}` semantics the `this`
-/// of the invocation is the proxy, so the call must route through the proxy's
-/// `[[Call]]` (the `apply` trap) with `thisArg` bound. Returns `None` when the
-/// callee isn't a proxy `.call`/`.apply` so the normal dispatch proceeds.
-pub(crate) fn try_lower_proxy_fn_call_apply(
-    ctx: &mut FnCtx<'_>,
-    callee: &Expr,
-    args: &[Expr],
-) -> Result<Option<String>> {
-    let Expr::ProxyGet { proxy, key } = callee else {
-        return Ok(None);
-    };
-    let is_apply = match key.as_ref() {
-        Expr::String(s) if s == "apply" => true,
-        Expr::String(s) if s == "call" => false,
-        _ => return Ok(None),
-    };
-    downgrade_unknown_call_expr(ctx, proxy);
-    downgrade_unknown_call_args(ctx, args);
-    // The proxy is live across `thisArg`'s lowering AND across the argument
-    // array's construction, and `thisArg` across the latter; the array is the
-    // #7154 accumulator on top of that. One group holds all three.
-    let rest: Vec<&Expr> = if is_apply {
-        Vec::new()
-    } else {
-        args.iter().skip(1).collect()
-    };
-    let this_expr = args.first();
-    let apply_array_expr = if is_apply { args.get(1) } else { None };
-    let result = with_rooted_group(ctx, 2, |ctx, g| {
-        let p = g.lower(ctx, proxy, true)?;
-        let this_slot = match this_expr {
-            Some(a) => Some(g.lower(ctx, a, true)?),
-            None => None,
-        };
-        let arr_box = match apply_array_expr {
-            // 2nd arg is the already-built argument array (a JSValue), and it
-            // is the LAST lowering in the arm — only the two group re-reads
-            // below it, which are loads.
-            Some(a) => lower_expr(ctx, a)?,
-            None => {
-                let arr = build_args_array(ctx, g, &rest)?;
-                nanbox_pointer_inline(ctx.block(), &arr)
-            }
-        };
-        let p = g.reread(ctx, p)?;
-        let this_arg = match this_slot {
-            Some(i) => g.reread(ctx, i)?,
-            None => undefined_literal(),
-        };
-        Ok(ctx.block().call(
-            DOUBLE,
-            "js_function_apply_proxy",
-            &[(DOUBLE, &p), (DOUBLE, &this_arg), (DOUBLE, &arr_box)],
-        ))
-    })?;
-    Ok(Some(result))
-}
-
 /// Build a NaN-boxed argument array inside `group`'s scope.
 ///
 /// Replaces `expr::helpers::proxy_build_args_array`, which threaded the array's
@@ -290,11 +228,6 @@ pub(crate) fn try_lower_proxy_method_call(
         downgrade_unknown_call_args(ctx, args);
         return crate::lower_call::lower_computed_key_call(ctx, proxy, key, args).map(Some);
     };
-    // `.call`/`.apply` route through the proxy's [[Call]] (apply trap) and are
-    // handled by `try_lower_proxy_fn_call_apply`, which runs first.
-    if method_name == "call" || method_name == "apply" {
-        return Ok(None);
-    }
     downgrade_unknown_call_expr(ctx, proxy);
     downgrade_unknown_call_args(ctx, args);
     // #11910: the `get` trap runs before arguments that can observe it.
@@ -310,8 +243,8 @@ pub(crate) fn try_lower_proxy_method_call(
                 let entry = ctx.strings.entry(method_idx);
                 let bytes_global = format!("@{}", entry.bytes_global);
                 let name_len = entry.byte_len.to_string();
-                ctx.block().call(
-                    DOUBLE,
+                crate::lower_call::call_naming_callee(
+                    ctx,
                     "js_native_call_method",
                     &[
                         (DOUBLE, p.recv.as_str()),
@@ -351,8 +284,8 @@ pub(crate) fn try_lower_proxy_method_call(
         let entry = ctx.strings.entry(method_idx);
         let bytes_global = format!("@{}", entry.bytes_global);
         let name_len = entry.byte_len.to_string();
-        Ok(ctx.block().call(
-            DOUBLE,
+        Ok(crate::lower_call::call_naming_callee(
+            ctx,
             "js_native_call_method",
             &[
                 (DOUBLE, recv_box.as_str()),
@@ -485,13 +418,16 @@ fn guarded_declared_class_property_candidate(ctx: &FnCtx<'_>, target: &Expr) -> 
 /// A same-receiver dynamic-key store `t[k] = v`
 /// (`js_put_value_set_dynamic`): a layout key is stored in its slot, any
 /// other computed key goes to the receiver's overflow (§3.3), and everything
-/// else is the complete strict-aware `[[Set]]`. No site state.
+/// else is the complete strict-aware `[[Set]]`. No site state. `named`: the
+/// key is one of the names the builtin-write scan read for this store
+/// (`builtin_write_flag::named_key`), so the built-in-member guard does not ask.
 pub(crate) fn lower_put_value_dyn_ic_inline(
     ctx: &mut FnCtx<'_>,
     t: &str,
     k: &str,
     v: &str,
     strict_i32: &str,
+    named: bool,
 ) -> Result<String> {
     let _decision = crate::fallback_diag::decision("computed-key store has no fixed key/slot; runtime layout and ordinary Set dispatch required", "runtime key coercion/layout/presence/store admission");
     // The shape directory first, as `perry_probe_get_keyed` takes it.
@@ -502,7 +438,11 @@ pub(crate) fn lower_put_value_dyn_ic_inline(
     );
     Ok(ctx.block().call(
         DOUBLE,
-        "js_put_value_set_dynamic",
+        if named {
+            "js_put_value_set_dynamic_named"
+        } else {
+            "js_put_value_set_dynamic"
+        },
         &[
             (crate::types::PTR, &dir),
             (DOUBLE, t),
@@ -528,12 +468,11 @@ pub(crate) fn static_string_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<Str
 pub(crate) fn static_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<String> {
     static_string_write_key(ctx, key).or_else(|| match key {
         // #6812 (w13): `o[7] = v` — a constant integer key is the canonical
-        // numeric-string property key ("7"; i64 formatting is canonical for
-        // every integer, including negatives). Real arrays never take the IC
+        // numeric-string property key ("7"). Real arrays never take the IC
         // hit path: the miss handler and the emitted guards validate the
         // receiver as a REGULAR heap object, so array receivers fall to the
         // generic write, which performs the element store.
-        Expr::Integer(n) => Some(n.to_string()),
+        Expr::Integer(n) => Some(perry_hir::js_number_to_string(*n as f64)),
         _ => None,
     })
 }
@@ -712,7 +651,9 @@ pub(crate) fn put_value_index_fast_path(
     // Array type. `IndexSet::lower` evaluates that base once. A genuinely
     // distinct receiver (including a call with different arguments) still
     // fails closed to the explicit-receiver runtime path.
-    if !same_put_value_receiver_expr(target, receiver) {
+    if !same_put_value_receiver_expr(target, receiver)
+        || perry_hir::builtin_write_flag::is_named_key(key)
+    {
         return false;
     }
     if is_array_expr(ctx, target) {
@@ -775,9 +716,13 @@ pub(crate) fn put_value_index_fast_path(
     // A field declared as a typed array takes `index_set::lower`'s declared
     // element-kind store (expr/typed_element.rs).
     let recv_declared_element = super::typed_element::declared_kind(ctx, target).is_some();
-    // R-TA-SITE: the facts prove every receiver value an owner of one kind
-    // (expr/typed_element.rs `site_kind`).
-    let recv_site_kind = super::typed_element::site_kind(ctx, element_offset).is_some();
+    // R-TA-SITE / R-TA-SITE-NULLISH / R-TA-VIEW / R-TA-SITE-NULLISH-VIEW: the
+    // facts prove every receiver value an owner of one kind or a view of one,
+    // or also `null` / `undefined` (expr/typed_element.rs `hold_site_kind`).
+    // `index_set::lower` reaches `typed_element::try_lower_store`, whose
+    // receiver test sends a nullish receiver to the shared exit
+    // (`js_dyn_index_set_strict`), which throws the TypeError of `[[Set]]`.
+    let recv_site_kind = super::typed_element::hold_site_kind(ctx, element_offset).is_some();
     (recv_unknown || recv_typed_array || recv_declared_element || recv_site_kind)
         && !key_is_static_string_or_symbol
 }
@@ -818,8 +763,16 @@ fn try_lower_process_env_put_value_set(
         let blk = ctx.block();
         let key_box = blk.load(DOUBLE, &key_handle_global);
         let key_handle = unbox_to_i64(blk, &key_box);
-        blk.call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
-        return Ok(Some(val_double));
+        let (_, kept) = super::helpers::store_keeping_value(
+            ctx,
+            &val_double,
+            !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+            |ctx| {
+                let blk = ctx.block();
+                blk.call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
+            },
+        );
+        return Ok(Some(kept));
     }
     // Computed key. `js_to_property_key` must run ABOVE the value's evaluation
     // — ES2022 moved `ToPropertyKey` before the RHS — so the value that has to
@@ -836,17 +789,27 @@ fn try_lower_process_env_put_value_set(
         // The strip happens BELOW the window, never above it.
         let key_box = g.reread_emitted(ctx, key_slot);
         let key_handle = unbox_str_handle(ctx.block(), &key_box);
-        ctx.block()
-            .call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
-        Ok(Some(val_double))
+        let (_, kept) = super::helpers::store_keeping_value(
+            ctx,
+            &val_double,
+            !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+            |ctx| {
+                ctx.block()
+                    .call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
+            },
+        );
+        Ok(Some(kept))
     })
 }
 
-pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
-    super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr))
+/// `value_discarded`: this expression's own value is discarded (#7590; the
+/// statement's expression, as `dispatch` takes it), which only `PutValueSet`
+/// reads.
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
+    super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr, value_discarded))
 }
 
-fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     crate::verify_facts::dead_site(ctx, expr);
@@ -866,10 +829,15 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             downgrade_unknown_call_expr(ctx, key);
             downgrade_unknown_call_expr(ctx, value);
             with_operands_rooted(ctx, &[proxy, key, value], |ctx, v| {
-                let _ = ctx.block().call(DOUBLE, "js_proxy_set", &boxed_args(v));
-                // The assignment's value is `value` as the trap OBSERVED it, so
-                // it is the re-read register rather than the pre-call one.
-                Ok(v[2].clone())
+                let (_, kept) = super::helpers::store_keeping_value(
+                    ctx,
+                    &v[2],
+                    !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+                    |ctx| {
+                        let _ = ctx.block().call(DOUBLE, "js_proxy_set", &boxed_args(v));
+                    },
+                );
+                Ok(kept)
             })
         }
         Expr::ProxyHas { proxy, key } => {
@@ -968,7 +936,14 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             } else {
                 "js_reflect_set"
             };
-            lower_boxed_operand_call(ctx, entry, &[target, key, value, receiver])
+            with_operands_rooted(ctx, &[target, key, value, receiver], |ctx, v| {
+                super::builtin_write_guard::check(ctx, key, &v[0], &v[1], Some(&v[2]));
+                // The store lands on an explicit receiver.
+                if !matches!(receiver.as_ref(), Expr::Undefined) {
+                    super::builtin_write_guard::check(ctx, key, &v[3], &v[1], Some(&v[2]));
+                }
+                Ok(ctx.block().call(DOUBLE, entry, &boxed_args(v)))
+            })
         }
         Expr::PutValueSet {
             target,
@@ -1104,8 +1079,9 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     },
                     // #7590: a `PutValue` routed through the index-set fast
                     // path returns the assigned value to ITS caller, which may
-                    // well consume it. Never the discarded form.
-                    false,
+                    // well consume it: discarded only when `dispatch` took
+                    // this expression as a statement's own, discarded value.
+                    value_discarded,
                     // Preserve the reference's own strictness. Module init is
                     // a synthetic non-strict function even though module code
                     // carries strict PutValue references.
@@ -1159,6 +1135,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             downgrade_unknown_call_expr(ctx, value);
             downgrade_unknown_call_expr(ctx, receiver);
             let strict_i32 = if *strict { "1" } else { "0" };
+            let named = perry_hir::builtin_write_flag::is_named_key(key);
             // #6812 (w12) inline path: evaluation order k → v → t. The
             // target's late materialization is valid only when key/value
             // evaluation cannot rebind it. Otherwise the outlined rooted
@@ -1191,7 +1168,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // Released by the group below the store: the outlined
                     // helper allocates while reading the key (interning,
                     // keys-array growth, shape transition).
-                    lower_put_value_dyn_ic_inline(ctx, &t, &k, &v, strict_i32)
+                    lower_put_value_dyn_ic_inline(ctx, &t, &k, &v, strict_i32, named)
                 });
             }
             // #7201, outlined arms: `t` is lowered FIRST here, so it is live
@@ -1220,13 +1197,14 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 if same_put_value_receiver_expr(target, receiver) {
                     let k = g.reread(ctx, key_slot)?;
                     let t = g.reread(ctx, recv_slot)?;
-                    lower_put_value_dyn_ic_inline(ctx, &t, &k, &v, strict_i32)
+                    lower_put_value_dyn_ic_inline(ctx, &t, &k, &v, strict_i32, named)
                 } else {
                     // The explicit-receiver form lowers a FOURTH operand, so the
                     // re-reads have to sit below it, not above.
                     let r = lower_expr(ctx, receiver)?;
                     let k = g.reread(ctx, key_slot)?;
                     let t = g.reread(ctx, recv_slot)?;
+                    super::builtin_write_guard::check(ctx, key, &r, &k, Some(&v));
                     Ok(ctx.block().call(
                         DOUBLE,
                         "js_put_value_set",
@@ -1249,7 +1227,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::ReflectDelete { target, key } => {
             downgrade_unknown_call_expr(ctx, target);
             downgrade_unknown_call_expr(ctx, key);
-            lower_boxed_operand_call(ctx, "js_reflect_delete", &[target, key])
+            with_operands_rooted(ctx, &[target, key], |ctx, v| {
+                super::builtin_write_guard::check(ctx, key, &v[0], &v[1], None);
+                Ok(ctx
+                    .block()
+                    .call(DOUBLE, "js_reflect_delete", &boxed_args(v)))
+            })
         }
         Expr::ReflectOwnKeys(target) => {
             // One operand, consumed by the very next emission: no window.
@@ -1311,11 +1294,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             downgrade_unknown_call_expr(ctx, target);
             downgrade_unknown_call_expr(ctx, key);
             downgrade_unknown_call_expr(ctx, descriptor);
-            lower_boxed_operand_call(
-                ctx,
-                "js_reflect_define_property",
-                &[target, key, descriptor],
-            )
+            with_operands_rooted(ctx, &[target, key, descriptor], |ctx, v| {
+                super::builtin_write_guard::check(ctx, key, &v[0], &v[1], None);
+                Ok(ctx
+                    .block()
+                    .call(DOUBLE, "js_reflect_define_property", &boxed_args(v)))
+            })
         }
         Expr::ReflectGetOwnPropertyDescriptor { target, key } => {
             downgrade_unknown_call_expr(ctx, target);

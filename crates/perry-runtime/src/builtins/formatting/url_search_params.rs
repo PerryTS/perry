@@ -13,12 +13,9 @@
 //!   yielded, one per line when the same items inspected as an array would
 //!   break; `URLSearchParams Iterator {  }` when nothing is left.
 
-use super::array_layout::{inspect_string_value, BREAK_LENGTH};
+use super::array_layout::{inspect_string_pieces, inspect_string_value, STRING_PIECE_SEPARATOR};
+use super::inspect_settings;
 use super::value_repr::{array_body, hidden_length_entry, ArrayEntry};
-use super::{
-    inspect_compact_enabled, inspect_custom_inspect_enabled, inspect_depth_limit,
-    inspect_show_hidden,
-};
 use crate::object::ObjectHeader;
 use crate::url::search_params_iter::{
     remaining_pairs, KIND_ENTRIES, KIND_KEYS, URL_SEARCH_PARAMS_ITERATOR_CLASS_ID,
@@ -36,7 +33,7 @@ pub(super) unsafe fn format_url_search_params(
     depth: usize,
 ) -> Option<String> {
     let class_id = (*obj).class_id;
-    let custom = inspect_custom_inspect_enabled();
+    let custom = inspect_settings().custom_inspect;
     if class_id == URL_SEARCH_PARAMS_ITERATOR_CLASS_ID {
         if !custom {
             return Some("Object [URLSearchParams Iterator] {}".to_string());
@@ -73,26 +70,57 @@ pub(super) unsafe fn format_url_search_params(
 }
 
 fn format_params(name: &str, pairs: &[(String, String)]) -> String {
+    custom_inspect_params(
+        || name.to_string(),
+        pairs,
+        inspect_settings().break_length as f64,
+        |quoted| quoted,
+    )
+}
+
+/// The params rendering of Node's `URLSearchParams.prototype[util.inspect.custom]`
+/// after its receiver and depth checks: `stylize` styles each quoted name and
+/// value, and the entries break onto their own lines once their joined,
+/// uncoloured length exceeds `break_length` (NaN: never). `stylize` and `name`
+/// can run user code, so the name is read last, as in Node.
+pub(crate) fn custom_inspect_params(
+    name: impl FnOnce() -> String,
+    pairs: &[(String, String)],
+    break_length: f64,
+    mut stylize: impl FnMut(String) -> String,
+) -> String {
     if pairs.is_empty() {
-        return format!("{name} {{}}");
+        return format!("{} {{}}", name());
     }
+    // An absent `breakLength` is `inspect`'s default for the strings.
+    let string_break = if break_length.is_nan() {
+        128.0
+    } else {
+        break_length
+    };
+    let mut string = |s: &str| {
+        inspect_string_pieces(s, 0, string_break)
+            .into_iter()
+            .map(&mut stylize)
+            .collect::<Vec<_>>()
+            .join(STRING_PIECE_SEPARATOR)
+    };
     let output: Vec<String> = pairs
         .iter()
-        .map(|(k, v)| {
-            format!(
-                "{} => {}",
-                inspect_string_value(k, 0),
-                inspect_string_value(v, 0)
-            )
-        })
+        .map(|(k, v)| format!("{} => {}", string(k), string(v)))
         .collect();
-    // Node sums each entry's `.length` plus a ", " between entries.
+    // Node sums each entry's `removeColors(entry).length` plus a ", " between
+    // entries.
     let length: usize = output
         .iter()
-        .map(|entry| entry.encode_utf16().count() + 2)
+        .map(|entry| {
+            let plain = super::strip_vt::strip_vt_control_sequences(entry.as_bytes());
+            String::from_utf8_lossy(&plain).encode_utf16().count() + 2
+        })
         .sum::<usize>()
         - 2;
-    if length > BREAK_LENGTH {
+    let name = name();
+    if length as f64 > break_length {
         format!("{name} {{\n  {} }}", output.join(",\n  "))
     } else {
         format!("{name} {{ {} }}", output.join(", "))
@@ -107,10 +135,10 @@ fn array_of(items: &[String]) -> String {
         .iter()
         .map(|text| ArrayEntry::new(text.clone(), false))
         .collect();
-    if inspect_show_hidden() {
+    if inspect_settings().show_hidden {
         parts.push(hidden_length_entry(length));
     }
-    array_body(parts, 0, inspect_compact_enabled())
+    array_body(parts, 0, inspect_settings().compact)
 }
 
 fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
@@ -123,7 +151,7 @@ fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
         .iter()
         .map(|&(name, value)| match kind {
             KIND_KEYS => string(name),
-            KIND_ENTRIES if depth + 1 > inspect_depth_limit() => "[Array]".to_string(),
+            KIND_ENTRIES if depth + 1 > inspect_settings().depth => "[Array]".to_string(),
             KIND_ENTRIES => array_of(&[string(name), string(value)]),
             _ => string(value),
         })

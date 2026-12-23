@@ -46,35 +46,32 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
         data: Option<&crate::TlsClientConfigData>,
     ) -> crate::tls::HandshakeFacts {
         let mut facts = crate::tls::HandshakeFacts::from_session(self, servername, verify, data);
-        if self.is_client() {
+        // Node asks the callback only about a chain that verified.
+        if self.is_client() && facts.authorized {
             facts.check_identity = Some(check_peer_identity);
         }
         facts
     }
 }
 
-/// A listening TLS server's configuration, installed on each accepted socket.
-pub(crate) struct ServerTls(pub std::sync::Arc<rustls::ServerConfig>);
-
-impl p::TlsAcceptor for ServerTls {
+impl p::TlsAcceptor for std::sync::Arc<crate::server_tls::ServerTls> {
     fn install(&self, socket: f64) -> Result<(), String> {
-        install_server(socket, self.0.clone())
+        install_server(socket, self)
     }
 }
 
-/// The client socket's `checkServerIdentity`, run once the handshake is done.
-/// An HTTPS request ran it before dialling and left only its refusal.
-fn check_peer_identity(owner: f64) -> Result<f64, f64> {
+/// The client socket's `checkServerIdentity`, run once the handshake is done
+/// and the chain verified. Undefined accepts the peer.
+fn check_peer_identity(owner: f64, resumed: bool) -> Result<f64, f64> {
     unsafe extern "C" {
         fn js_tls_client_check_identity_from_metadata(owner: i64, threw: &mut i32) -> f64;
     }
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let state = scope.root_nanbox(socket::state(owner.get()));
-    let refusal = scope.root_nanbox(p::record_get(state.get(), "identityRefusal"));
-    if !JsValue::from_bits(refusal.get().to_bits()).is_undefined() {
-        p::record_set(state.get(), "identityRefusal", p::undefined());
-        return Ok(refusal.get());
+    let accepted = p::record_get(state.get(), "identityAccepted");
+    if resumed && accepted.to_bits() == JsValue::TRUE.bits() {
+        return Ok(p::undefined());
     }
     let mut threw = 0;
     let result = unsafe {
@@ -88,8 +85,7 @@ fn check_peer_identity(owner: f64) -> Result<f64, f64> {
 }
 
 /// `socket.authorizationError` of a peer `checkServerIdentity` refused: Node's
-/// `verifyError.code || verifyError.message`. A chain that already failed
-/// keeps its own error.
+/// `verifyError.code || verifyError.message`.
 fn record_refusal(owner: f64, refusal: f64) {
     let scope = TransientRootScope::enter();
     let refusal = scope.root_nanbox(refusal);
@@ -106,6 +102,11 @@ fn record_refusal(owner: f64, refusal: f64) {
         "authorized",
         f64::from_bits(JsValue::FALSE.bits()),
     );
+}
+
+fn record_acceptance(owner: f64) {
+    let state = socket::state(owner);
+    p::record_set(state, "authorized", f64::from_bits(JsValue::TRUE.bits()));
 }
 
 /// Write `output`, then a requested shutdown. False when the socket failed.
@@ -173,8 +174,10 @@ pub(crate) fn install_client(
     verify: bool,
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
+    let config = config.with_verifier();
     let client_config = crate::tls::build_client_config(verify, Some(&config))?;
-    let server_name = crate::turnloop_tls::server_name(&servername)?;
+    let name = config.host_without_sni.as_deref().unwrap_or(&servername);
+    let server_name = crate::turnloop_tls::server_name(name)?;
     install_client_config(
         owner,
         client_config,
@@ -183,6 +186,26 @@ pub(crate) fn install_client(
         verify,
         config,
     )
+}
+
+/// Tells a [`crate::Choice`] between which addresses its connection is, once
+/// there is one.
+fn locate_choice(link: OwnerLink, choice: Option<&crate::Choice>) {
+    let Some(choice) = choice else {
+        return;
+    };
+    let ends = || unsafe {
+        let payload = p::socket_ptr(link).ok()?;
+        (*payload).ext.local.zip((*payload).ext.peer)
+    };
+    let known = ends().or_else(|| {
+        // A wrapper of a connected socket has not read them.
+        socket::update_addresses(link);
+        ends()
+    });
+    if let Some((local, peer)) = known {
+        choice.connected(local, peer);
+    }
 }
 
 /// HTTP supplies its cached verifier/configuration, retaining session
@@ -202,6 +225,7 @@ pub(crate) fn install_client_config(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
+    locate_choice(link, config.choice.as_deref());
     let session = crate::turnloop_tls::TlsSession::client(client_config, server_name)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
@@ -235,7 +259,7 @@ pub(crate) fn install_client_config(
 
 pub(crate) fn install_server(
     owner: f64,
-    config: std::sync::Arc<rustls::ServerConfig>,
+    tls: &std::sync::Arc<crate::server_tls::ServerTls>,
 ) -> Result<(), String> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -244,7 +268,7 @@ pub(crate) fn install_server(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
-    let session = crate::turnloop_tls::TlsSession::server(config)?;
+    let session = crate::turnloop_tls::TlsSession::server(tls)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
             .ext
@@ -264,6 +288,14 @@ pub(crate) fn install_server(
             closing: false,
             server: true,
         }));
+    }
+    // What a listener reads of a client that never finishes the handshake.
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    for (key, value) in [
+        ("authorized", JsValue::FALSE),
+        ("authorizationError", JsValue::NULL),
+    ] {
+        p::record_set(state.get(), key, f64::from_bits(value.bits()));
     }
     attach_tls_prototype(owner.get());
     Ok(())
@@ -378,6 +410,13 @@ pub(crate) fn begin_connected(owner: f64) {
             .and_then(|payload| (*payload).ext.direct_tls.take())
     };
     let Some(direct) = initial else {
+        let choice = unsafe {
+            p::socket_ptr(link).ok().and_then(|payload| {
+                let layer = (*payload).ext.tls.as_ref()?;
+                layer.config.choice.clone()
+            })
+        };
+        locate_choice(link, choice.as_deref());
         if let Some(drive) = layer_drive(link) {
             drive(owner.get());
         }
@@ -535,18 +574,23 @@ fn drive(owner: f64) {
             }
             let facts = if progress.handshake_done && !layer.secure_emitted {
                 layer.secure_emitted = true;
-                Some(layer.session.handshake_facts(
+                let facts = layer.session.handshake_facts(
                     &layer.servername,
                     layer.verify,
                     Some(&layer.config),
-                ))
+                );
+                layer.config.drop_verifier();
+                Some(facts)
             } else {
                 None
             };
             layer.verifying |= facts
                 .as_ref()
                 .is_some_and(|facts| facts.check_identity.is_some());
-            layer.held.extend(output);
+            // As in Node, a refused client gets no Finished and no session.
+            if !facts.as_ref().is_some_and(|facts| facts.refused) {
+                layer.held.extend(output);
+            }
             let (output, end) = released(layer);
             layer.closing |= progress.peer_closed;
             Some((
@@ -576,8 +620,18 @@ fn drive(owner: f64) {
     }
     if let Some(facts) = facts {
         publish(owner.get(), &facts);
+        if facts.refused {
+            p::record_set(
+                socket::state(owner.get()),
+                "identityRefused",
+                f64::from_bits(JsValue::TRUE.bits()),
+            );
+            let hang_up = socket::error("ECONNRESET", "socket hang up");
+            socket::destroy(owner.get(), hang_up);
+            return;
+        }
         if let Some(check_identity) = facts.check_identity {
-            let checked = check_identity(owner.get());
+            let checked = check_identity(owner.get(), facts.resumed);
             let threw = checked.is_err();
             let refusal = scope.root_nanbox(checked.unwrap_or_else(|thrown| thrown));
             if threw {
@@ -594,14 +648,19 @@ fn drive(owner: f64) {
             }
             // Node's `if (verifyError)`: any truthy result refuses the peer.
             if unsafe { js_is_truthy(refusal.get()) } != 0 {
-                if facts.authorized {
-                    record_refusal(owner.get(), refusal.get());
-                }
+                record_refusal(owner.get(), refusal.get());
                 if verify {
+                    p::record_set(
+                        socket::state(owner.get()),
+                        "identityRefused",
+                        f64::from_bits(JsValue::TRUE.bits()),
+                    );
                     settle_upgrade(owner.get(), Some("TLS identity callback rejected the peer"));
                     socket::destroy(owner.get(), refusal.get());
                     return;
                 }
+            } else {
+                record_acceptance(owner.get());
             }
             let (output, end) = unsafe {
                 let Some(layer) = p::socket_ptr(link)
@@ -621,11 +680,10 @@ fn drive(owner: f64) {
             return;
         }
         settle_upgrade(owner.get(), None);
-        events::emit(
-            owner.get(),
-            if server { "secure" } else { "secureConnect" },
-            &[],
-        );
+        events::emit(owner.get(), "secure", &[]);
+        if !server && io::matches(link, &snapshot) {
+            events::emit(owner.get(), "secureConnect", &[]);
+        }
     }
     if !io::matches(link, &snapshot) {
         return;
@@ -648,6 +706,8 @@ fn drive(owner: f64) {
     }
 }
 
+/// `authorized` stays false until `checkServerIdentity` accepted the peer, so
+/// the callback itself never sees its peer vouched for.
 fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -665,7 +725,9 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     p::record_set(
         state.get(),
         "authorized",
-        f64::from_bits(JsValue::from_bool(facts.authorized).bits()),
+        f64::from_bits(
+            JsValue::from_bool(facts.authorized && facts.check_identity.is_none()).bits(),
+        ),
     );
     if let Some((name, standard)) = facts.cipher.as_ref() {
         let cipher = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
@@ -675,7 +737,16 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
         p::record_set(state.get(), "cipher", cipher.get());
     }
     p::record_set(state.get(), "protocol", events::string(facts.protocol));
-    p::record_set(state.get(), "servername", events::string(&facts.servername));
+    // Node reports `false` on a server socket whose client sent no SNI.
+    p::record_set(
+        state.get(),
+        "servername",
+        if facts.server && facts.servername.is_empty() {
+            f64::from_bits(JsValue::FALSE.bits())
+        } else {
+            events::string(&facts.servername)
+        },
+    );
     p::record_set(
         state.get(),
         "alpnProtocol",
@@ -688,24 +759,30 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     p::record_set(
         state.get(),
         "authorizationError",
-        if facts.authorized {
-            f64::from_bits(JsValue::NULL.bits())
-        } else {
-            events::string("DEPTH_ZERO_SELF_SIGNED_CERT")
-        },
+        facts
+            .authorization_error
+            .map_or_else(|| f64::from_bits(JsValue::NULL.bits()), events::string),
     );
-    p::record_set(
-        state.get(),
-        "peerCertificateDer",
-        f64::from_bits(JsValue::from_object_ptr(perry_ffi::alloc_buffer(&facts.peer)).bits()),
-    );
-    p::record_set(
-        state.get(),
-        "ownCertificateDer",
-        f64::from_bits(
-            JsValue::from_object_ptr(perry_ffi::alloc_buffer(&facts.own_certificate)).bits(),
-        ),
-    );
+    for (key, der) in [
+        ("peerCertificateDer", &facts.peer),
+        ("sentIssuersDer", &facts.issuers.sent),
+        ("trustedIssuersDer", &facts.issuers.trusted),
+        ("ownCertificateDer", &facts.own_certificate),
+    ] {
+        let buffer = JsValue::from_object_ptr(perry_ffi::alloc_buffer(der));
+        p::record_set(state.get(), key, f64::from_bits(buffer.bits()));
+    }
+    for (key, value) in [
+        ("trustsDefaultRoots", facts.issuers.trusts_default_roots),
+        ("chainAuthorized", facts.authorized),
+        ("sessionReused", facts.resumed),
+    ] {
+        p::record_set(
+            state.get(),
+            key,
+            f64::from_bits(JsValue::from_bool(value).bits()),
+        );
+    }
 }
 
 pub(crate) fn settle_upgrade(owner: f64, failure: Option<&str>) {
@@ -726,6 +803,37 @@ pub(crate) fn settle_upgrade(owner: f64, failure: Option<&str>) {
         Some(message) => promise.reject_string(message),
         None => promise.resolve_undefined(),
     }
+}
+
+pub const ENDED_BEFORE_SECURE: &str =
+    "Client network socket disconnected before secure TLS connection was established";
+
+/// Node's `onConnectEnd`: the error of a client whose peer ended the
+/// connection before the handshake was done.
+pub(crate) fn ended_before_secure(owner: f64) -> Option<f64> {
+    let link = socket::link(owner);
+    let waiting = unsafe {
+        p::socket_ptr(link).ok().is_some_and(|payload| {
+            let layer = (*payload).ext.tls.as_ref();
+            layer.is_some_and(|layer| !layer.server && !layer.secure_emitted)
+        })
+    };
+    if !waiting {
+        return None;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    settle_upgrade(owner.get(), Some(ENDED_BEFORE_SECURE));
+    let error = scope.root_nanbox(socket::error("ECONNRESET", ENDED_BEFORE_SECURE));
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    let target = scope.root_nanbox(p::record_get(state.get(), "connectTarget"));
+    if JsValue::from_bits(target.get().to_bits()).is_pointer() {
+        for key in crate::tls::CONNECT_TARGET {
+            let value = scope.root_nanbox(p::own_get(target.get(), key));
+            p::own_set(error.get(), key, value.get());
+        }
+    }
+    Some(error.get())
 }
 
 fn fail(owner: f64, message: &str, closing: bool) {

@@ -8,12 +8,17 @@
 //! - [`pow`]: glibc's `pow` (ARM optimized-routines), which is what Node's
 //!   `Math.pow` calls on Linux. [`js_pow`] is `Math.pow` on every platform:
 //!   off glibc Linux it is the platform's `pow`, as in Node.
+//! - [`exp2`]: glibc's `exp2` (ARM optimized-routines), for the C name only.
+//! - [`float`]: the single-precision C names, each the double function above
+//!   rounded once to `f32`.
 //!
 //! Nothing here may call a C math function: on glibc Linux those names
 //! resolve to this crate. Only `sqrt` (an instruction) and the `libm` crate's
 //! exact `floor`/`scalbn` are used.
 
+pub mod exp2;
 pub mod fdlibm;
+pub mod float;
 pub mod hypot;
 pub mod pow;
 mod pow_data;
@@ -22,8 +27,8 @@ mod pow_data;
 pub mod c_abi;
 
 pub use fdlibm::{
-    acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, cos, cosh, exp, expm1, log, log10,
-    log1p, log2, sin, sinh, tan, tanh,
+    acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, cos, cosh, exp, expm1, log, log10, log1p,
+    log2, sin, sinh, tan, tanh,
 };
 pub use hypot::{hypot2, hypot3, hypot_n};
 
@@ -163,6 +168,9 @@ mod const_fold_tests {
         let (x, y) = differ.expect("no pair where plain and fused pow differ");
         assert_eq!(js_pow_const(x, y), None, "{x} ** {y}");
         let (x, y) = agree.unwrap();
-        assert_eq!(js_pow_const(x, y).map(f64::to_bits), Some(pow::pow_plain(x, y).to_bits()));
+        assert_eq!(
+            js_pow_const(x, y).map(f64::to_bits),
+            Some(pow::pow_plain(x, y).to_bits())
+        );
     }
 }

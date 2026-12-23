@@ -589,6 +589,32 @@ unsafe extern "C" fn ns_emit_args(
     }
 }
 
+/// Recognize the actual body after ordinary method resolution. A bound
+/// function or any other override keeps the general call path.
+fn emitter_body(value: JSValue) -> Option<*const ClosureHeader> {
+    if !value.is_pointer() {
+        return None;
+    }
+    let closure = value.as_pointer::<ClosureHeader>();
+    let info = crate::closure::closure_info(closure)?;
+    (info.code == ns_emit_args as *const u8).then_some(closure)
+}
+
+pub(crate) fn emitter_target(method: f64, receiver: f64) -> Option<f64> {
+    let closure = emitter_body(JSValue::from_bits(method.to_bits()))?;
+    Some(emitter_this_value(
+        closure,
+        crate::closure::JsThis::from_f64(receiver),
+    ))
+}
+
+/// Whether calling `method`, read as `emit` from `emitter`, is the built-in
+/// emit on it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_is_emitter_emit(method: f64, emitter: f64) -> i32 {
+    emitter_target(method, emitter).is_some_and(|on| on.to_bits() == emitter.to_bits()) as i32
+}
+
 /// Test witness for argument-list emit dispatch: when `recv`'s shapes
 /// resolve the requested name to an ordinary data property holding
 /// the emitter `emit` body (every emitter prototype and stream table installs
@@ -613,19 +639,7 @@ pub(crate) unsafe fn emitter_emit_call(
             crate::object::native_get::try_data_get_bytes(JSValue::from_bits(recv.to_bits()), name)?
         }
     };
-    let bits = value.bits();
-    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
-        return None;
-    }
-    let addr = (bits & crate::value::POINTER_MASK) as usize;
-    if !crate::closure::is_closure_ptr(addr) {
-        return None;
-    }
-    let closure = addr as *const ClosureHeader;
-    let info = (*closure).info.as_ref()?;
-    if info.code != ns_emit_args as *const u8 {
-        return None;
-    }
+    let closure = emitter_body(value)?;
     let args: &[f64] = if args_ptr.is_null() || argc == 0 {
         &[]
     } else {
@@ -830,8 +844,8 @@ fn decode_readable_base64_chunk(stream: f64, raw: usize) -> Option<f64> {
 
 fn flush_readable_decoder(stream: f64) {
     if readable_encoding_tag(stream) == Some(0) {
-        // #9490: an incomplete UTF-8 sequence at end-of-stream flushes as a
-        // single U+FFFD, in its own final chunk.
+        // An incomplete UTF-8 sequence at end-of-stream flushes in its own
+        // final chunk, as one U+FFFD per invalid sequence in it.
         let held = readable_utf8_remainder_bytes(stream);
         set_readable_utf8_remainder_bytes(stream, &[]);
         if !held.is_empty() {
@@ -950,10 +964,17 @@ extern "C" fn ns_push1(
     chunk: f64,
 ) -> f64 {
     let stream = readable_push_receiver(this, closure);
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
+        return push_chunk(stream, chunk);
+    }
+    // A direct _flush can push the digest before the first read or write.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    let stream = constructors::ensure_lazy_stream(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         throw_readable_push_invalid_receiver();
     }
-    push_chunk(stream, chunk)
+    push_chunk(stream, chunk.get_nanbox_f64())
 }
 
 fn readable_push_receiver(this: crate::closure::JsThis, closure: *const ClosureHeader) -> f64 {
@@ -1367,6 +1388,18 @@ fn normalize_write_args(stream: f64, chunk: f64, enc: f64, cb: f64) -> (f64, f64
 }
 
 fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f64, f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let chunk = scope.root_nanbox_f64(chunk);
+    let encoding = scope.root_nanbox_f64(encoding);
+    if !has_truthy_hidden(stream.get_nanbox_f64(), hidden_writable_object_mode_key()) {
+        validate_write_encoding(chunk.get_nanbox_f64(), encoding.get_nanbox_f64());
+    }
+    let (stream, chunk, encoding) = (
+        stream.get_nanbox_f64(),
+        chunk.get_nanbox_f64(),
+        encoding.get_nanbox_f64(),
+    );
     let value = JSValue::from_bits(chunk.to_bits());
     if value.is_any_string() {
         let encoding = normalize_writable_string_encoding(stream, encoding);
@@ -1387,9 +1420,27 @@ fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f6
     (chunk, encoding)
 }
 
+/// A truthy encoding names one node knows; "buffer" goes with bytes only.
+fn validate_write_encoding(chunk: f64, encoding: f64) {
+    let names_bytes = || {
+        !JSValue::from_bits(chunk.to_bits()).is_any_string()
+            && crate::string::with_string_value_bytes(encoding, |name| name == b"buffer")
+                == Some(true)
+    };
+    if crate::value::js_is_truthy(encoding) != 0 && !names_bytes() {
+        constructors::validate_stream_encoding(encoding);
+    }
+}
+
+/// `defaultEncoding` stands for a falsy or non-string encoding. In object mode
+/// "utf8" does, where node passes the argument on as it is.
 fn normalize_writable_string_encoding(stream: f64, encoding: f64) -> f64 {
-    if JSValue::from_bits(encoding.to_bits()).is_any_string() {
+    if JSValue::from_bits(encoding.to_bits()).is_any_string()
+        && crate::value::js_is_truthy(encoding) != 0
+    {
         encoding
+    } else if has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+        literal_string_value(b"utf8")
     } else {
         writable_default_encoding(stream)
     }
@@ -1443,19 +1494,46 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
     // A Duplex with its own sink (`write` option, `fromWeb`) or a pair peer
     // ends its readable side when that side pushes EOF, as node does.
     if pair_peer.is_none() && !has_truthy_hidden(stream, Slot::WritableCustomSink) {
+        if !has_truthy_hidden(stream, hidden_ended_key()) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let rooted = scope.root_nanbox_f64(stream);
+            let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
+            // This EOF is node's `push(null)`, which ends the decoder first.
+            flush_readable_decoder(rooted.get_nanbox_f64());
+            mark_stream_ended(rooted.get_nanbox_f64());
+            refresh_readable_aborted_flag(rooted.get_nanbox_f64());
+            // node set `ending` before `final` ran, so a write from this
+            // 'readable' listener is a write after end.
+            mark_writable_ended(rooted.get_nanbox_f64());
+            emit_transform_eof_readable(rooted.get_nanbox_f64());
+            finish_stream_after_eof(
+                rooted.get_nanbox_f64(),
+                callback.map(|cb| cb.get_nanbox_f64()),
+            );
+            return;
+        }
         mark_stream_ended(stream);
         refresh_readable_aborted_flag(stream);
     }
-    mark_writable_ended(stream);
-    if pair_peer.is_none()
-        && get_hidden_value(stream, hidden_readable_flag_key()).is_none()
-        && !has_truthy_hidden(stream, hidden_end_emitted_key())
+    finish_stream_after_eof(stream, callback);
+}
+
+/// node's `onEofChunk` for the `push(null)` a Transform's `final` makes: its
+/// readable side is never `sync` outside `_read`, so `'readable'` fires
+/// before `end()` returns (`emitReadable_`), ahead of any `'readable'`
+/// already queued for a chunk.
+fn emit_transform_eof_readable(stream: f64) {
+    if is_transform_stream(stream)
+        && !read_more::read_is_sync(stream)
+        && !stream_destroyed(stream)
+        && stream_listener_count_for_event(stream, literal_string_value(b"readable")) > 0
     {
-        set_hidden_value(stream, hidden_end_emitted_key(), f64::from_bits(TAG_TRUE));
-        refresh_readable_aborted_flag(stream);
-        let _ = emit_stream_event(stream, literal_string_value(b"end"), &[]);
-        end_pipe_destinations(stream);
+        let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
     }
+}
+
+fn finish_stream_after_eof(stream: f64, callback: Option<f64>) {
+    mark_writable_ended(stream);
     if writable_length(stream) > 0.0 || has_truthy_hidden(stream, Slot::ConstructPending) {
         set_pending_writable_finish_callback(stream, callback);
         return;

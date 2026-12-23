@@ -14,7 +14,7 @@ pub(crate) fn collect_static_object_pattern_keys(props: &[ast::ObjectPatProp]) -
             ast::ObjectPatProp::KeyValue(kv) => match &kv.key {
                 ast::PropName::Ident(i) => Some(i.sym.to_string()),
                 ast::PropName::Str(s) => Some(s.value.as_str().unwrap_or("").to_string()),
-                ast::PropName::Num(n) => Some(n.value.to_string()),
+                ast::PropName::Num(n) => Some(crate::js_number_to_string(n.value)),
                 _ => None,
             },
             ast::ObjectPatProp::Assign(a) => Some(a.key.sym.to_string()),

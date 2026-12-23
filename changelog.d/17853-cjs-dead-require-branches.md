@@ -1,0 +1,1 @@
+Compiler: a CommonJS `require('...')` that only a dead branch reaches is no longer compiled in. Branches are decided by `--define`, `perry.json` and `perry.define` values and by the target's `process.platform`; a variable no define sets keeps both branches.

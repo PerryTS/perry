@@ -151,7 +151,7 @@ pub(in crate::derive) fn value_free_layout(m: &Model, tm: TmplId, tf: &TemplateF
         && ts
             .iter()
             .all(|t| !m.hard.contains_key(t) || m.hard_unseeded.contains(t))
-        && ts.iter().all(|&t| layout_exit(m, tm, t).is_none())
+        && ts.iter().all(|&t| accessor_exit(m, tm, t).is_none())
 }
 
 /// STORESTAB1 rule STORE-DEL: rule A ([`instance_sets`]) on a token of a

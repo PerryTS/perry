@@ -72,7 +72,7 @@ pub(crate) fn emit_hole_declining_split(
 /// which allocate their text, and objects, whose `toString` is user code)
 /// keeps the call on a cold arm.
 pub(crate) fn emit_template_string_coerce(ctx: &mut FnCtx<'_>, v: &str) -> String {
-    let slow_idx = ctx.new_block("tmpl_coerce.slow");
+    let slow_idx = ctx.new_cold_block("tmpl_coerce.slow");
     let merge_idx = ctx.new_block("tmpl_coerce.merge");
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
@@ -112,7 +112,7 @@ pub(crate) fn emit_template_string_coerce(ctx: &mut FnCtx<'_>, v: &str) -> Strin
 /// takes the call on a cold arm, where it throws `TypeError: <callee> is not a
 /// function`, naming the callee its call site wrote (else `value`).
 pub(crate) fn emit_checked_callee_unbox(ctx: &mut FnCtx<'_>, callee: &str) -> String {
-    let slow_idx = ctx.new_block("callee_unbox.slow");
+    let slow_idx = ctx.new_cold_block("callee_unbox.slow");
     let merge_idx = ctx.new_block("callee_unbox.merge");
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);

@@ -375,6 +375,39 @@ pub unsafe extern "C" fn js_array_member_witness(recv: f64, key: f64) -> i32 {
     i32::from(authoritative_has_own(recv, key) == 0)
 }
 
+/// Check mode: is `recv` a typed array whose `key`, read off its real
+/// prototype chain, is the runtime's built-in method of that name? The kind
+/// alone does not say so: a write, a delete or a relink anywhere on the chain
+/// changes the member. An accessor answers no without running.
+///
+/// # Safety
+/// As [`js_receiver_may_own_named_method`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_typed_array_member_witness(recv: f64, key: f64) -> i32 {
+    if crate::object::js_util_types_is_typed_array(recv).to_bits() != crate::value::TAG_TRUE {
+        return 0;
+    }
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(key, &mut scratch) else {
+        return 0;
+    };
+    let name = std::slice::from_raw_parts(ptr, len as usize).to_vec();
+    if super::method_call::lookup_is_observable(recv, &name) {
+        return 0;
+    }
+    let method = super::method_call::spec_get_value(recv, &name);
+    if !super::builtin_proto::is_builtin_method(method) {
+        return 0;
+    }
+    let closure = (method.to_bits() & crate::value::POINTER_MASK) as usize;
+    let own_name = crate::closure::closure_get_dynamic_prop(closure, "name");
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    i32::from(
+        crate::string::str_bytes_from_jsvalue(own_name, &mut scratch)
+            .is_some_and(|(ptr, len)| std::slice::from_raw_parts(ptr, len as usize) == name),
+    )
+}
+
 /// `Object.hasOwn`'s own predicate — the one reflection uses, which answers
 /// correctly for every cell kind and needs no readable ShapeId.
 ///

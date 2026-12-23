@@ -892,6 +892,11 @@ pub struct ImportedClass {
     /// first hop. Empty (or filled with `Type::Any`) is the legacy fallback
     /// when the source side hasn't been updated to populate it yet.
     pub field_types: Vec<perry_hir::types::Type>,
+    /// The instance fields `field_names` leaves out, in declaration order:
+    /// how many listed names come before the field, and its private name
+    /// (`None`: a computed key). Each takes a slot at its declaration, so a
+    /// field after one, a subclass's included, is not at its named-key index.
+    pub unlisted_fields: Vec<(u32, Option<String>)>,
     /// Class id assigned by the source module. When present, the importing
     /// module reuses this id in its `class_ids` map so that `instanceof`
     /// on an imported class compares against the same id stamped onto
@@ -913,6 +918,45 @@ pub struct ImportedClass {
 }
 
 impl ImportedClass {
+    /// The class's instance fields as a stub declares them: `ty` gives each
+    /// listed field's type, and every unlisted one stands at its place
+    /// (`ClassFieldOrigin::ImportedEntry`).
+    pub(crate) fn stub_fields(
+        &self,
+        ty: impl Fn(usize) -> perry_hir::types::Type,
+    ) -> Vec<perry_hir::ClassField> {
+        let field = |name: &str, ty, origin| perry_hir::ClassField {
+            byte_offset: 0,
+            origin,
+            name: name.to_string(),
+            key_expr: None,
+            ty,
+            init: None,
+            is_private: false,
+            is_readonly: false,
+            decorators: Vec::new(),
+        };
+        let entry = |private: &Option<String>| perry_hir::ClassField {
+            is_private: private.is_some(),
+            key_expr: private.is_none().then_some(perry_hir::Expr::Undefined),
+            ..field(
+                private.as_deref().unwrap_or(""),
+                perry_hir::types::Type::Any,
+                perry_hir::ClassFieldOrigin::ImportedEntry,
+            )
+        };
+        let mut unlisted = self.unlisted_fields.iter().peekable();
+        let mut out = Vec::with_capacity(self.field_names.len() + self.unlisted_fields.len());
+        for (i, name) in self.field_names.iter().enumerate() {
+            while let Some((_, private)) = unlisted.next_if(|(before, _)| *before as usize <= i) {
+                out.push(entry(private));
+            }
+            out.push(field(name, ty(i), perry_hir::ClassFieldOrigin::Definition));
+        }
+        out.extend(unlisted.map(|(_, private)| entry(private)));
+        out
+    }
+
     /// The standalone-constructor ABI this class's defining module compiled,
     /// as recorded on the import route (the constructor-contract resolver
     /// overwrites all three fields for classes in the source graph).
@@ -1097,6 +1141,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// completion/timer queues on the worker thread and alias the main
     /// thread's heap.
     pub async_step_closures: std::collections::HashSet<u32>,
+    /// `scope_env::defaulted_params` of this module.
+    pub defaulted_params: std::collections::HashSet<u32>,
     /// Module-global runtime kinds proven directly from their initializer and
     /// invalidated by any module-wide write. Used by the worker-thread safety
     /// check; declared module types are intentionally excluded (#7846).
@@ -1418,6 +1464,10 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Only statically-known local closure calls may select these clones after
     /// closure identity/arity and numeric argument guards pass.
     pub typed_f64_closures: std::collections::HashSet<u32>,
+    /// R-CLOSURE-SIG: the closures compiled as a typed body `C$sig` behind a
+    /// boxed public entry (`signature_entry::select_closures`), with their
+    /// signature.
+    pub closure_signatures: std::collections::HashMap<u32, crate::codegen::FactsSignature>,
     /// Inline closure bodies that have a generated internal typed-i32 clone.
     /// Only statically-known local closure calls may select these clones after
     /// closure identity/arity and Int32 argument guards pass.
@@ -1454,12 +1504,18 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Bindings whose object no code writes for their whole life
     /// (`collectors::contents_stable_bindings`), module-wide.
     pub contents_stable_bindings: std::collections::HashSet<u32>,
+    /// Bindings no code writes before a call reads them as options
+    /// (`collectors::option_stable_bindings`), module-wide.
+    pub option_stable_bindings: std::collections::HashSet<u32>,
     /// Empty-literal bindings a later loop pushes into
     /// (`collectors::loop_pushed_arrays`), module-wide.
     pub loop_pushed_arrays: crate::collectors::PushedArrays,
     /// Bindings assigned before any reader can run
     /// (`collectors::definite_init`), module-wide.
     pub definite_init: crate::collectors::DefiniteInit,
+    /// `var` bindings whose declarator proves nothing about some later read
+    /// (`collectors::var_proof_scope`), module-wide.
+    pub var_proof_scopes: crate::collectors::var_proof_scope::VarProofScopes,
     /// Debug/benchmark switch that forces Buffer/Uint8Array accesses through
     /// the generic helper path.
     pub disable_buffer_fast_path: bool,

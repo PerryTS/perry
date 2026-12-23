@@ -103,6 +103,8 @@ pub(crate) struct H2Stream {
     pub(crate) head_received: bool,
     pub(crate) headers_sent: bool,
     pub(crate) remote_end: bool,
+    /// The head carried END_STREAM.
+    pub(crate) bodyless: bool,
     pub(crate) local_end: bool,
     /// Dispatched to the JS pump already (server), or `'response'` emitted
     /// (client).
@@ -133,6 +135,7 @@ impl H2Stream {
             head_received: false,
             headers_sent: false,
             remote_end: false,
+            bodyless: false,
             local_end: false,
             dispatched: false,
             no_body: false,
@@ -214,6 +217,7 @@ pub(crate) fn on_headers(
             }
         }
         conn.streams[i].head_received = true;
+        conn.streams[i].bodyless = end_stream;
         if conn.role == Role::Client {
             complete_client_head(conn, i);
         }
@@ -350,6 +354,9 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
     );
     im.http_version = "2.0".to_string();
     im.http2_compat = true;
+    im.arrived = false;
+    im.ended = false;
+    im.bodyless = stream.bodyless;
     im.socket_value = crate::server::http2_server::socket_of_session(session_handle);
     let request_handle = crate::server::request::alloc_incoming_message(im);
     let response_handle = crate::server::response::alloc_server_response_for_turnloop(
@@ -384,11 +391,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request_handle),
         response: crate::server::request::handle_to_pointer_f64(response_handle),
-        // A `'stream'` listener answers the request itself, exactly as it
-        // does on the hyper path; synthesizing a default response here as
-        // well would put two responses on one stream.
         route: None,
-        skip_default_response: has_stream_listener,
         h2_stream_handle: stream_handle,
         h2_stream_headers: headers_vec,
         is_check_continue: false,
@@ -447,10 +450,11 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
         crate::server::http2_server::queue_turnloop_goaway(session, code, last_stream, opaque);
     }
     // Node lets streams at or below `lastStreamID` finish and fails the rest.
+    // The id is of a stream this side opened, which a server does not do.
     let doomed: Vec<u32> = conn
         .streams
         .iter()
-        .filter(|s| s.h2_id > last_stream)
+        .filter(|s| conn.role == Role::Client && s.h2_id > last_stream)
         .map(|s| s.h2_id)
         .collect();
     for h2_id in doomed {
@@ -497,6 +501,20 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, error: Option<&str>) {
     }
     retire(conn, h2_id);
     release_withheld(conn);
+}
+
+/// Whether `h2_id` is still open here.
+pub(crate) fn has_stream(target: Target, h2_id: u32) -> bool {
+    super::conn::peek(target, |conn| index_of(conn, h2_id).is_some()).unwrap_or(false)
+}
+
+/// A later reset or transport failure of `h2_id` aborts no request.
+pub(crate) fn forget_request(target: Target, h2_id: u32) {
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            conn.streams[i].request_handle = 0;
+        }
+    });
 }
 
 /// Drop the record and hand its window back.
@@ -582,7 +600,7 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
             flush(conn);
             return;
         }
-        if forbidden {
+        if forbidden || end_now {
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
             // The HEADERS frame is the whole response. Without this the frame

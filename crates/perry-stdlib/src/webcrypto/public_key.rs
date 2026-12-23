@@ -157,15 +157,16 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
     if args_len < 2 {
         return reject_missing_args("getPublicKey", 2, args_len);
     }
-    let key_bits = nth_arg(args_ptr, args_len, 0).to_bits();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let key = scope.root_nanbox_f64(nth_arg(args_ptr, args_len, 0));
     let usages_bits = nth_arg(args_ptr, args_len, 1).to_bits();
-    let key_addr = strip_ptr(key_bits);
-    let Some(mat) = lookup_crypto_key(key_addr) else {
+    let Some(mat) = lookup_crypto_key(strip_ptr(key.get_nanbox_u64())) else {
         return reject_type_error_with_code(
             "Failed to execute 'getPublicKey' on 'SubtleCrypto': 1st argument is not of type CryptoKey.",
             "ERR_INVALID_ARG_TYPE",
         );
     };
+    // The usages' iterator can run program code.
     let requested = match key_usage_sequence(usages_bits) {
         Ok(usages) => usages,
         Err(rejection) => return rejection,
@@ -188,7 +189,8 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
             &format!("Unsupported key usage for {name} key"),
         );
     }
-    let Some(public) = public_key_material(mat.algo, &buffer_payload_copy(key_addr)) else {
+    let private = buffer_payload_copy(strip_ptr(key.get_nanbox_u64()));
+    let Some(public) = public_key_material(mat.algo, &private) else {
         return reject_with_dom_exception("OperationError", "The operation failed");
     };
     let buf = alloc_crypto_key_from_slice(&public);

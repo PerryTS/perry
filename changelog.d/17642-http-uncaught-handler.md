@@ -1,0 +1,1 @@
+A throw out of a `node:http` or `node:https` server listener now reaches `uncaughtException` listeners and stops only that connection, instead of ending the process. At `maxRequestsPerSocket` the connection stays open: the last allowed response says `Connection: close`, and further requests emit `dropRequest` and are answered with 503, as in Node.

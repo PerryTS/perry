@@ -15,7 +15,7 @@ pub(super) fn compile_module_init(
     enums: &HashMap<(String, String), perry_hir::EnumValue>,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool, bool)>,
+    func_signatures: &HashMap<u32, (usize, bool, bool)>,
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     module_prefix: &str,
     is_entry: bool,
@@ -401,7 +401,7 @@ pub(super) fn compile_module_init(
         performance_now_is_clock: cross_module.performance_now_is_clock,
         process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
-        func: init_fn,
+        func: init_fn.owning_js_frame(),
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
         source_function: "module_init".to_string(),
         source_function_slug: crate::expr::native_region_slug("module_init"),
@@ -414,12 +414,24 @@ pub(super) fn compile_module_init(
         typed_locals: std::collections::HashMap::new(),
         code_unit_locals: std::collections::HashSet::new(),
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
         module_global_transfers: &cross_module.module_global_transfers,
-        reassigned_locals: crate::collectors::reassigned_locals(&hir.init),
-        index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(&hir.init, &[]),
+        reassigned_locals: crate::collectors::reassigned_locals_and_globals(
+            &hir.init,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
+        ),
+        index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
+            &hir.init,
+            &[],
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
+        ),
         const_string_locals: HashMap::new(),
         const_number_locals: HashMap::new(),
         current_block: 0,
@@ -502,6 +514,7 @@ pub(super) fn compile_module_init(
         scope_map: &cross_module.scope_map,
         string_accumulator_locals: &cross_module.string_accumulator_locals,
         contents_stable_bindings: &cross_module.contents_stable_bindings,
+        option_stable_bindings: &cross_module.option_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
@@ -518,6 +531,7 @@ pub(super) fn compile_module_init(
         resume_locals: None,
         versioned_loop_deopt_context: None,
         trusted_box_capture_ptrs: HashMap::new(),
+        scope_capture_bases: HashMap::new(),
         ready_cell_roots: Default::default(),
         local_func_ref_ids: HashMap::new(),
         option_object_locals: HashMap::new(),
@@ -563,6 +577,7 @@ pub(super) fn compile_module_init(
         not_bigint_locals: init_native_facts.not_bigint_locals(),
         number_by_construction_locals: init_native_facts.number_by_construction_locals(),
         facts_number_locals: crate::codegen::facts_number_locals::none(),
+        facts_number_cells: crate::codegen::facts_number_locals::none(),
         facts_int32_locals: crate::codegen::facts_int32_locals::none(),
         unsigned_i32_locals: init_native_facts.unsigned_i32_locals(),
         shadow_slots_bound: init_shadow_slot_map.values().copied().collect(),
@@ -594,12 +609,25 @@ pub(super) fn compile_module_init(
         poll_stride_counter_slot: None,
         poll_reenter: None,
         nopoll_clone_depth: 0,
+        leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
+        branch_test: None,
+        nopoll_stride: None,
+        nopoll_private: None,
+        nopoll_resumed_init: None,
+        ta_held: Default::default(),
+        ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
         call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
+        i64_local_slots: std::collections::HashMap::new(),
+        u8_lane_locals: std::collections::HashMap::new(),
+        iom: Default::default(),
+        u8_lane_let: None,
+        u8_miss_arm: None,
+        exact_lane_locals: std::collections::HashMap::new(),
         local_slot_reps: HashMap::new(),
         // #7109: this entry body selects canonical i32/u32/Str on the same
         // per-value rules as a function body. Phase 1 (#6903) excluded it
@@ -626,6 +654,7 @@ pub(super) fn compile_module_init(
         spec_i32_params: std::collections::HashSet::new(),
         spec_bool_params: std::collections::HashSet::new(),
         sig_return: None,
+        sig_return_zero_tol: false,
         sig_record_return: None,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
@@ -703,6 +732,7 @@ pub(super) fn compile_module_init(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
         typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -726,9 +756,14 @@ pub(super) fn compile_module_init(
         int_range_aliases: HashMap::new(),
         int32_shadow_plan: std::collections::HashSet::new(),
         int32_shadows: std::collections::HashMap::new(),
+        number_shadow_plan: std::collections::HashSet::new(),
+        number_shadows: std::collections::HashMap::new(),
+        int_twins: Default::default(),
+        var_heads: Default::default(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
+        nonnegative_integer_starts: HashSet::new(),
         elided_arguments: HashMap::new(),
         native_rep_records: Vec::new(),
         known_noalias_buffer_locals: init_native_facts.known_noalias_buffer_locals(),
@@ -736,13 +771,6 @@ pub(super) fn compile_module_init(
         late_exposed_buffer_locals: init_native_facts.late_exposed_buffer_locals(),
         buffer_alias_scopes,
     };
-    // Register every module-level global's ADDRESS as a GC root —
-    // same reason as the entry-module branch above (issue #36). For
-    // non-entry modules the registration runs inside their __init
-    // function, which the entry main calls in topological order
-    // right after js_gc_init, so by the time any user code executes
-    // every module's globals are already GC-rooted.
-    register_module_globals_as_gc_roots(&mut ctx, module_globals);
     // Issue #894: split into early/late around top-level lowering so a
     // computed-Symbol-key static field whose key/init reference
     // top-level module lets (e.g. effect's `make()` factory:
@@ -846,6 +874,10 @@ pub(super) fn compile_module_init(
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     stmt::lower_top_level_stmts(&mut ctx, &hir.init)
         .with_context(|| format!("lowering init statements of module '{}'", hir.name))?;
+    debug_assert_eq!(
+        ctx.leaf_checked_copy_depth, 0,
+        "a checked loop copy was left open"
+    );
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     if hir.async_init_function.is_none() {
         init_static_fields_late(&mut ctx, hir)?;
@@ -928,8 +960,8 @@ pub(super) fn compile_module_init(
 /// shared by the guarded evaluate record and the browser V2 eval entry.
 fn emit_module_eval_prologue(blk: &mut crate::block::LlBlock, module_prefix: &str) {
     // Cyclic dependencies may call our hoisted functions before
-    // our body. Prepare literal infrastructure without evaluating
-    // declared classes or any user statement ahead of dependencies.
+    // our body. Prepare the module's literals, class records and roots
+    // without evaluating any user statement ahead of dependencies.
     let prepare_addr = format!(
         "ptrtoint (ptr @__perry_prepare_literals_{} to i64)",
         module_prefix

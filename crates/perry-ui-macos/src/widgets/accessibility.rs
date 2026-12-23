@@ -2,12 +2,13 @@
 
 use super::*;
 use objc2_foundation::NSString;
+use perry_ui_apple::widgets::accessibility as shared;
 
 /// The view VoiceOver reaches for `handle`. A Toggle and a TextArea are containers, which
 /// VoiceOver skips, so the properties go on the control inside.
 pub(super) fn target(handle: i64) -> Option<Retained<NSView>> {
     let view = toggle::switch(handle).or_else(|| get_widget(handle))?;
-    Some(textarea::text_view(&view).unwrap_or(view))
+    Some(perry_ui_apple::widgets::text_input::editor(view))
 }
 
 /// Roles a program may name; anything else is ignored.
@@ -40,18 +41,14 @@ pub fn set_role(handle: i64, role: &str) {
 }
 
 pub fn set_value(handle: i64, text: &str) {
-    let Some(view) = target(handle) else { return };
-    let text = NSString::from_str(text);
-    unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityValue: &*text];
+    if let Some(view) = target(handle) {
+        shared::set_value(&view, text);
     }
 }
 
 pub fn set_hint(handle: i64, text: &str) {
-    let Some(view) = target(handle) else { return };
-    let text = NSString::from_str(text);
-    unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityHelp: &*text];
+    if let Some(view) = target(handle) {
+        shared::set_hint(&view, text);
     }
 }
 
@@ -64,10 +61,8 @@ pub fn set_hidden(handle: i64, hidden: bool) {
 }
 
 pub fn set_identifier(handle: i64, id: &str) {
-    let Some(view) = target(handle) else { return };
-    let id = NSString::from_str(id);
-    unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityIdentifier: &*id];
+    if let Some(view) = target(handle) {
+        shared::set_identifier(&view, id);
     }
 }
 

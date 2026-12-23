@@ -52,6 +52,31 @@ describe("fetch", () => {
     });
 });
 
+describe("loading the module", () => {
+    const dir = compile(workspace(), program("page-load.ts"));
+    const countStreaming = () => {
+        const compileStreaming = WebAssembly.compileStreaming;
+        globalThis.streamed = 0;
+        WebAssembly.compileStreaming = source => (globalThis.streamed++, compileStreaming(source));
+    };
+
+    eachEngine(({ open }) => {
+        test("streams only an exact application/wasm, and compiles the bytes under any other Content-Type", async t => {
+            for (const [type, streamed] of [["application/wasm", 1], ["application/octet-stream", 0], ["application/wasm; charset=utf-8", 0]]) {
+                const { page } = await open(t, dir, { init: countStreaming, routes: {
+                    "**/*.wasm": async route => {
+                        const response = await route.fetch();
+                        return route.fulfill({ response, headers: { ...response.headers(), "content-type": type } });
+                    },
+                } });
+                await until(page.printed, "loaded\n");
+                assert.equal(await exited(page), "0", type);
+                assert.equal(await page.evaluate(() => globalThis.streamed), streamed, type);
+            }
+        });
+    });
+});
+
 describe("time zone and locale", () => {
     const dir = compile(workspace(), program("page-zone.ts"));
 

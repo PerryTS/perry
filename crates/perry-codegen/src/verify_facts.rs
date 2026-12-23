@@ -9,6 +9,8 @@
 //! legacy witness ABI.
 use std::cell::{Cell, RefCell};
 use std::sync::{Mutex, OnceLock};
+mod absent;
+pub(crate) use absent::absent_key;
 mod coverage;
 pub(crate) mod life;
 pub(crate) mod life_measure;
@@ -134,6 +136,38 @@ pub(crate) fn dead_site(ctx: &mut FnCtx<'_>, e: &Expr) {
     );
 }
 
+/// The value of a located read or call is one the facts describe
+/// (`ElisionFacts::value_kinds`): the witness of every fact drawn from the
+/// node the value flows into. A site whose node holds nothing says that it
+/// never completes normally, so it reports when reached, whatever the value.
+/// A discarded value (`used` false) may be lowered to a placeholder: only
+/// that last claim is tested.
+pub(crate) fn value_kinds(ctx: &mut FnCtx<'_>, e: &Expr, value: &str, used: bool) {
+    if !enabled() || ctx.wpfacts.value_kinds.is_empty() {
+        return;
+    }
+    let Some(at) = e.value_site() else {
+        return;
+    };
+    let Some(&kinds) = ctx.wpfacts.value_kinds.get(&at) else {
+        return;
+    };
+    if kinds != 0 && !used {
+        return;
+    }
+    let expectation = format!("the value is one of the kinds {kinds:#x}");
+    let site = raw_site(ctx, "ValueKinds", Some(&at.1), &[], &expectation);
+    ctx.block().call_void(
+        "perry_verify_facts_value",
+        &[
+            (DOUBLE, value),
+            (I64, &kinds.to_string()),
+            (I64, &site.pointer),
+            (I64, site.len.as_deref().unwrap()),
+        ],
+    );
+}
+
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
@@ -255,6 +289,7 @@ pub(crate) fn witnesses() -> bool {
 
 #[derive(Clone)]
 struct Module {
+    native: std::sync::Arc<std::collections::BTreeMap<u32, perry_api_manifest::NativeSignature>>,
     name: String,
     line_starts: Vec<usize>,
     prefix_lines: u32,
@@ -299,6 +334,7 @@ pub(crate) fn begin_module(name: &str, source: Option<&str>, prefix_lines: u32) 
         .unwrap_or_default();
     MODULE.with(|m| {
         *m.borrow_mut() = Some(Module {
+            native: Default::default(),
             name: name.to_owned(),
             line_starts,
             prefix_lines,
@@ -607,6 +643,9 @@ pub(crate) fn check(
     ctx.block().call(result, name, &operands)
 }
 
+mod native;
+pub(crate) use native::native_return;
+
 pub(crate) fn finish(llmod: &mut LlModule) {
     if !enabled() {
         return;
@@ -625,6 +664,7 @@ pub(crate) fn bodies(view: &crate::codegen::ProgramFactsView) {
         MODULE.with(|m| {
             let mut m = m.borrow_mut();
             let m = m.as_mut().expect("verification module initialized");
+            m.native = view.verification_native.clone();
             if let Some(path) = &view.verification_module {
                 m.name = path.clone();
             }
@@ -683,6 +723,7 @@ mod callable_state_tests {
     fn worker_names_sites_like_the_module_thread() {
         MODULE.with(|m| {
             *m.borrow_mut() = Some(Module {
+                native: Default::default(),
                 name: "m.ts".to_owned(),
                 line_starts: vec![0, 10, 25],
                 prefix_lines: 0,
@@ -823,6 +864,14 @@ pub(crate) fn int32_checked(id: u32) {
     coverage::int32(id);
 }
 
+pub(crate) fn integral_checked(id: u32) {
+    coverage::integral(id);
+}
+
+pub(crate) fn lane_local_checked(id: u32) {
+    coverage::lane_local(id);
+}
+
 pub(crate) fn const_length_checked(id: u32) {
     coverage::const_length(id);
 }
@@ -854,8 +903,19 @@ pub fn write_manifest(path: &std::path::Path) -> std::io::Result<()> {
     if !enabled() {
         return Ok(());
     }
+    zero_sign::write_report(path)?;
     let path = std::path::PathBuf::from(format!("{}.facts.jsonl", path.display()));
     std::fs::write(path, take_manifest().join("\n") + "\n")
+}
+
+/// The module the check-mode records name (`begin_module`, `bodies`).
+pub(crate) fn module_name() -> String {
+    MODULE.with(|m| {
+        m.borrow()
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_default()
+    })
 }
 
 pub(crate) fn tick(ctx: &mut FnCtx<'_>) {

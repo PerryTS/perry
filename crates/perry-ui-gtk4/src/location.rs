@@ -6,21 +6,13 @@
 use gtk4::{gio, glib};
 use perry_ui::callback::Callback;
 
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
-
 /// Request the user's location. Calls callback(lat, lon) on success,
 /// or callback(NaN, NaN) on failure.
 pub fn request_location(callback: f64) {
     let callback = Callback::new(callback);
     glib::spawn_future_local(async move {
         let found = gio::spawn_blocking(try_ip_geolocation).await.ok().flatten();
-        unsafe {
-            js_run_stdlib_pump();
-            js_promise_run_microtasks();
-        }
+        perry_ui::js::pump();
         let (latitude, longitude) = found.unwrap_or((f64::NAN, f64::NAN));
         callback.call_with(|| [latitude, longitude]);
     });

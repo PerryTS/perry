@@ -76,7 +76,10 @@ fn field_module(kind: &str) -> Module {
             param(1, "h", Type::Named("Holder".to_string())),
             param(2, "j", Type::Number),
         ],
-        vec![Stmt::Return(Some(update(get(1, "f"), BinaryOp::Add, false)), 0)],
+        vec![Stmt::Return(
+            Some(update(get(1, "f"), BinaryOp::Add, false)),
+            0,
+        )],
     )];
     m.classes = vec![holder(vec![field("f", Type::Named(kind.to_string()))])];
     m.init_kind = ModuleInitKind::Eager;
@@ -97,14 +100,23 @@ fn assert_kind_arm(f: &str, (load, store): (&str, &str), what: &str) {
     let element = &arm_end[arm_end.rfind("inttoptr").unwrap_or(0)..];
     let loads = element.matches(&format!("load {load}, ")).count();
     let stores = element.matches(&format!("store {store} ")).count();
-    assert_eq!((loads, stores), (1, 1), "{what}: arm is not one load + one store:\n{arm_end}");
+    assert_eq!(
+        (loads, stores),
+        (1, 1),
+        "{what}: arm is not one load + one store:\n{arm_end}"
+    );
     assert!(f.contains("ta_update.kind.merge"), "{what}: no kind merge");
     assert!(
         f.contains("call double @js_dyn_index_get(")
             && f.contains("call double @js_dyn_index_set_strict("),
         "{what}: the arm lost its generic exit"
     );
-    for generic in ["@js_put_value_set_dynamic(", "@js_put_value_set(", "ta_update.number", "tav.width"] {
+    for generic in [
+        "@js_put_value_set_dynamic(",
+        "@js_put_value_set(",
+        "ta_update.number",
+        "tav.width",
+    ] {
         assert!(!f.contains(generic), "{what}: `{generic}` remains:\n{f}");
     }
 }
@@ -138,12 +150,18 @@ fn a_declared_binding_or_field_update_takes_the_kind_arm_with_its_owner_test() {
         let without = ir(&m, None);
         let f = body(&without, "up");
         assert_kind_arm(f, (load, store), &format!("declared {name}"));
-        assert!(f.contains("tael.header"), "declared {name}: no owner brand test");
+        assert!(
+            f.contains("tael.header"),
+            "declared {name}: no owner brand test"
+        );
 
         let field = ir(&field_module(name), None);
         let f = body(&field, "up");
         assert_kind_arm(f, (load, store), &format!("field {name}"));
-        assert!(f.contains("tael.header"), "field {name}: no owner brand test");
+        assert!(
+            f.contains("tael.header"),
+            "field {name}: no owner brand test"
+        );
     }
 }
 
@@ -169,6 +187,9 @@ fn bigint_and_float16_updates_take_no_kind_arm() {
     for name in ["BigInt64Array", "BigUint64Array", "Float16Array"] {
         let m = binding_module(Type::Named(name.to_string()), BinaryOp::Add, false);
         let out = ir(&m, None);
-        assert!(!body(&out, "up").contains("tael.upd.store"), "{name}: kind arm emitted");
+        assert!(
+            !body(&out, "up").contains("tael.upd.store"),
+            "{name}: kind arm emitted"
+        );
     }
 }

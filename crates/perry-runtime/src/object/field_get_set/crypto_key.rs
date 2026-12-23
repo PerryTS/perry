@@ -222,10 +222,10 @@ unsafe fn string_value(value: &str) -> JSValue {
 /// string flagged by `mark_as_asymmetric_key`. `None` leaves the read to the
 /// string's own properties and `String.prototype`.
 pub(crate) unsafe fn asymmetric_key_string_property(
-    obj: *const ObjectHeader,
+    value: f64,
     key_bytes: &[u8],
 ) -> Option<JSValue> {
-    let (kind, asym_type) = crate::buffer::asymmetric_key_meta(obj as usize)?;
+    let (kind, asym_type) = crate::string::asymmetric_key_meta(value)?;
     if key_bytes == b"type" {
         let label = if kind == 1 {
             b"public".as_slice()
@@ -238,7 +238,7 @@ pub(crate) unsafe fn asymmetric_key_string_property(
     if key_bytes == b"asymmetricKeyType" {
         let label = match asym_type {
             1 => b"rsa".as_slice(),
-            2 | 5 | 6 => b"ec".as_slice(),
+            2 | 5 | 6 | 13 => b"ec".as_slice(),
             3 => b"ed25519".as_slice(),
             4 => b"x25519".as_slice(),
             7 => b"ml-kem-512".as_slice(),
@@ -255,11 +255,12 @@ pub(crate) unsafe fn asymmetric_key_string_property(
         }
     }
     if key_bytes == b"asymmetricKeyDetails" {
-        // 2/5/6: EC over P-256/P-384/P-521 (perry-stdlib's ec_sign).
+        // The EC type ids of perry-stdlib's ec_sign.
         let curve: &[u8] = match asym_type {
             2 => b"prime256v1",
             5 => b"secp384r1",
             6 => b"secp521r1",
+            13 => b"secp256k1",
             _ => b"",
         };
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -291,8 +292,7 @@ pub(crate) unsafe fn asymmetric_key_string_property(
         _ => None,
     };
     if let Some(name) = static_name {
-        let this_f64 = f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-        let result = js_class_method_bind(this_f64, name.as_ptr(), name.len());
+        let result = js_class_method_bind(value, name.as_ptr(), name.len());
         return Some(JSValue::from_bits(result.to_bits()));
     }
     None

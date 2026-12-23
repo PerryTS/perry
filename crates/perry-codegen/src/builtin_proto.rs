@@ -239,6 +239,17 @@ pub(crate) fn native_member_proven(ctx: &crate::expr::FnCtx<'_>, callee: &perry_
     !ctx.wpfacts_off && native_member_site_proven(&ctx.wpfacts.native_member_calls, callee)
 }
 
+/// Do the facts prove that the `call` / `apply` method call with callee
+/// `callee` reads `Function.prototype`'s own member
+/// (`ElisionFacts::function_member_calls`)? [`native_member_proven`] alone
+/// leaves open which builtin's member it is.
+pub(crate) fn function_member_proven(
+    ctx: &crate::expr::FnCtx<'_>,
+    callee: &perry_hir::Expr,
+) -> bool {
+    !ctx.wpfacts_off && native_member_site_proven(&ctx.wpfacts.function_member_calls, callee)
+}
+
 /// [`native_member_proven`] over a module's proven set, for the module
 /// collectors that run before any function context exists. An empty set
 /// proves nothing.
@@ -299,7 +310,7 @@ pub(crate) fn lower_namespace_guard(
         }
     }
     let patched = emit_namespace_patched(ctx, ns);
-    let generic_idx = ctx.new_block("ns_guard.generic");
+    let generic_idx = ctx.new_cold_block("ns_guard.generic");
     let fast_idx = ctx.new_block("ns_guard.intrinsic");
     let merge_idx = ctx.new_block("ns_guard.merge");
     let generic_label = ctx.block_label(generic_idx);
@@ -508,23 +519,16 @@ pub(crate) fn array_entry(method: &str, argc: usize) -> Option<String> {
 /// The builtin methods a method site on an unproven receiver calls directly
 /// (runtime `object/builtin_method.rs`): `(name, argc, families)`, where
 /// `families` is the set of builtin kinds whose intrinsic prototype holds
-/// `name` as that builtin (1 String, 2 Array, 4 Map, 8 Set, 16 Function,
-/// 32 a Buffer or `Uint8Array` byte cell).
+/// `name` as that builtin (1 String, 2 Array, 4 Map, 8 Set, 32 a Buffer or
+/// `Uint8Array` byte cell; 16 is unused: a `call`/`apply` site reads its
+/// member value and calls it, `js_call_value*`).
 /// `js_bm_<name><argc>(site, recv, key, method_id, args…, callee_text)` proves
 /// the receiver's kind and `Pristine` of its family and calls the body; any
 /// other receiver takes the universal dispatcher with the same operands.
 pub(crate) const BUILTIN_METHODS: &[(&str, usize, u8)] = &[
     ("add", 1, 8),
-    ("apply", 0, 16),
-    ("apply", 1, 16),
-    ("apply", 2, 16),
     ("at", 0, 1),
     ("at", 1, 3),
-    ("call", 0, 16),
-    ("call", 1, 16),
-    ("call", 2, 16),
-    ("call", 3, 16),
-    ("call", 4, 16),
     ("charAt", 0, 1),
     ("charAt", 1, 1),
     ("charCodeAt", 0, 1),
@@ -732,7 +736,7 @@ pub(crate) fn emit_guarded_direct(
 ) -> anyhow::Result<String> {
     use crate::types::DOUBLE;
     let direct_idx = ctx.new_block("pristine.direct");
-    let generic_idx = ctx.new_block("pristine.generic");
+    let generic_idx = ctx.new_cold_block("pristine.generic");
     let merge_idx = ctx.new_block("pristine.merge");
     let direct_label = ctx.block_label(direct_idx);
     let generic_label = ctx.block_label(generic_idx);

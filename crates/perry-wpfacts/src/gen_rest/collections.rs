@@ -105,34 +105,33 @@ impl<'a> Gen<'a> {
                 }
                 r
             }
-            Expr::ArrayLikeMethod { receiver, args, .. } => {
+            // R-ARRAYLIKE-CALL: the node is a method call (ECMA-262 13.3.6.1):
+            // the receiver, then the arguments are evaluated, then the method
+            // runs with `this` = the receiver. The array method's own rule
+            // hands `thisArg` to the callback; a receiver that holds its own
+            // method under the name runs that one (codegen guards the node:
+            // `expr/logical_collections.rs`).
+            Expr::ArrayLikeMethod {
+                method,
+                receiver,
+                args,
+                source,
+            } => {
                 let r = self.expr(fx, receiver);
-                let why = self.m.reason("Array.prototype method on an array-like");
-                let ext = self.sync_region();
-                self.m.cons(
-                    r,
-                    Cons::Implicit {
-                        reason: why,
-                        proto: Protocol::Any,
-                        region: ext,
-                    },
-                );
-                let el = self.load(r, Key::any());
-                let num = self.prim_node(prim::NUM);
-                let mut outs = vec![el];
-                for a in args {
-                    let an = self.expr(fx, a);
-                    let ret = self.callback(an, vec![el, num, r]);
-                    outs.push(ret);
-                    // Array-likes may also receive the arguments as elements.
-                    self.elem_store(fx, r, an, "array-like method");
+                let args = self.evaluate_all(fx, args);
+                let key = Key::Named(self.m.atom(method));
+                match source {
+                    perry_hir::ArrayLikeSource::Receiver => self.mcall(r, key, args, vec![]),
+                    // `Array.prototype.m.call(x, ..)`, and a binding that
+                    // captured the method: the value under the key of
+                    // `%Array.prototype%`, called with `this` = `x`.
+                    perry_hir::ArrayLikeSource::Prototype | perry_hir::ArrayLikeSource::Binding => {
+                        let p = crate::builtins::native_proto(&mut self.m, "Array");
+                        let proto = self.tok_node(p);
+                        let callee = self.load(proto, key);
+                        self.call_value(callee, ThisArg::Node(r), args, vec![])
+                    }
                 }
-                let arr = self.new_arr_from(mi, "arraylike", &outs);
-                let out = self.tmp("arraylike-out");
-                self.m.edge(arr, out);
-                self.m.edge(r, out);
-                self.m.add_prim(out, prim::ALL);
-                out
             }
 
             // ---------------------------------------------- maps and sets
@@ -159,6 +158,9 @@ impl<'a> Gen<'a> {
                 let val = self.load(it, one);
                 let mv = self.m.map_vals(t);
                 self.m.edge(val, mv);
+                // R-MAP-GET-KEY: under every key (`map_common`).
+                let mc = self.m.map_common(t);
+                self.m.edge(val, mc);
                 let zero = Key::Named(self.m.atom("0"));
                 let key = self.load(it, zero);
                 let mk = self.m.map_keys(t);
@@ -360,17 +362,16 @@ impl<'a> Gen<'a> {
                 if matches!(e, Expr::GetIterator(_)) {
                     self.m.get_iterator_src.insert(tm, v);
                 }
-                self.m.edge(v, out);
-                // A record's payload holds `v` in the returned iterator's place
-                // (`Cons::IterNext` steps it), guarded by RP2 or not (a literal
-                // record has no RP2 source); any other reader (a `yield*`
-                // delegation) reads `next` off the iterator itself.
-                let payload = matches!(x.as_ref(), Expr::LocalGet(s)
-                    if matches!(e, Expr::GetIterator(_))
-                        && self.record_sources.contains(&(mi, *s)));
-                if !payload {
-                    self.m.edge(returned, out);
-                }
+                // R-ITER-SELF (`Cons::IterSelf`): the iterator is what `v`'s
+                // `@@iterator` returned (`iterate_with` calls it), and `v`
+                // itself only where that read may find no function (the
+                // runtime then steps `v`, `js_get_iterator`). A record's
+                // payload (`arrayRecordPayload`) is that iterator too: its
+                // steps read `next` off it (`Cons::IterNext`).
+                let own = self.tmp("get-iterator-self");
+                self.m.cons(v, crate::model::Cons::IterSelf { dst: own });
+                self.m.edge(own, out);
+                self.m.edge(returned, out);
                 out
             }
             // `Object(value)` (ECMA-262 20.1.1.1; perry-runtime

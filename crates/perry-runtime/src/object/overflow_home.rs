@@ -613,6 +613,11 @@ pub(crate) unsafe fn delete_present_key_bits_in<const META: bool>(
     };
     tombstone(t, slot);
     Home::<META>::note_keys_changed(home.with_mut_ptr::<u8, _>(|home| home as usize));
+    if !META {
+        crate::object::layout_desc::debug_assert_fixed_slots(
+            home.with_mut_ptr::<u8, _>(|home| home as usize) as *const crate::object::ObjectHeader,
+        );
+    }
     Some(true)
 }
 

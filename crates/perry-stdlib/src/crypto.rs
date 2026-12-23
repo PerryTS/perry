@@ -10,13 +10,22 @@
 //! re-exported only inside this module for sibling shards.
 mod certificate;
 mod cipher;
+mod cipher_modes;
+mod dh;
+mod dh_groups;
+mod dh_math;
+mod dh_params;
+mod dh_stateless;
 pub(crate) mod ec_sign;
 mod ecdh;
+mod ecdh_curve;
 mod handles;
 mod hash;
 mod hash_chain;
 mod hash_handles;
 mod kdf;
+pub(crate) mod key_encoding;
+mod key_material;
 mod keys;
 mod mac;
 mod pkcs12;
@@ -30,16 +39,21 @@ mod wide_digest;
 mod x509;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
-use self::{cipher::*, ec_sign::*, kdf::*, keys::*, random::*, rsa_keygen::*, util::*, x509::*};
+use self::{
+    cipher::*, cipher_modes::*, ec_sign::*, ecdh_curve::*, kdf::*, key_encoding::*,
+    key_material::*, keys::*, random::*, rsa_keygen::*, util::*, x509::*,
+};
 
 // Public re-exports preserve the parent module surface for FFI entry points.
 pub use self::{
-    certificate::*, cipher::*, ecdh::*, handles::*, hash::*, hash_chain::*, hash_handles::*,
-    kdf::*, keys::*, prime::*, random::*, sign::*, x509::*,
+    certificate::*, cipher::*, dh::*, dh_stateless::*, ecdh::*, handles::*, hash::*, hash_chain::*,
+    hash_handles::*, kdf::*, keys::*, prime::*, random::*, sign::*, x509::*,
 };
 
 #[cfg(test)]
 mod bytes_contract_tests;
+#[cfg(test)]
+mod zeroize_tests;
 
 /// A crypto value whose methods or properties the runtime dispatches through
 /// perry-stdlib's crypto install (a Sign/Verify/ECDH/DiffieHellman/X509

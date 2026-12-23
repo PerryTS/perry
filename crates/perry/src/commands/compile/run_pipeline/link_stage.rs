@@ -152,6 +152,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         opt_report_format,
         statepoint_report_format,
         &typed_feedback,
+        &ctx,
     )?;
 
     // A WASI link returns below: it reads no atom census, links no stdlib.
@@ -771,8 +772,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if let Some(report) = &reach_report {
         report.finish(&exe_path)?;
     }
-    if let Some(report) = &source_need {
-        report.finish(&exe_path)?;
+    if let Some(report) = source_need {
+        if let Err(e) = report.finish(&exe_path) {
+            eprintln!("[source-need] warning: {e:#}");
+        }
     }
 
     // Finish editing the executable before copying/sealing an app bundle.

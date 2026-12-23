@@ -1123,3 +1123,83 @@ fn a_selected_promotion_with_no_access_site_names_its_mechanism() {
             .collect::<Vec<_>>()
     );
 }
+
+/// `--emit-types` (#7685): a promoted local carries the TypeScript type its
+/// proof names: the class, the record literal's object type, or nothing for
+/// a `{}` builder seed.
+#[test]
+fn a_promoted_local_names_its_typescript_type() {
+    let c = class_with_fields("C", &["x"]);
+    let mut record = class_with_fields("__AnonShape_1f2e", &["x", "label-2"]);
+    record.fields[1].ty = Type::String;
+    let seed = class_with_fields("__AnonShape_0000", &[]);
+    let mut classes = HashMap::new();
+    classes.insert("C".to_string(), &c);
+    classes.insert(record.name.clone(), &record);
+    classes.insert(seed.name.clone(), &seed);
+    let let_new = |id: u32, name: &str, class_name: &str, args: Vec<Expr>| Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Any,
+        mutable: false,
+        init: Some(Expr::New {
+            byte_end: 0,
+            class_name: class_name.to_string(),
+            args,
+            type_args: Vec::new(),
+            byte_offset: 0,
+            cap_args_appended: 0,
+        }),
+    };
+    let read = |id: u32| {
+        Stmt::Expr(Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(id)),
+            property: "x".to_string(),
+            byte_offset: 0,
+        })
+    };
+    let stmts = vec![
+        let_c(1, "point"),
+        store_x(1),
+        let_new(
+            2,
+            "row",
+            "__AnonShape_1f2e",
+            vec![Expr::Number(1.0), Expr::String("a".into())],
+        ),
+        read(2),
+        let_new(3, "bag", "__AnonShape_0000", Vec::new()),
+    ];
+    let session = Session::start();
+    let facts = run(&stmts, &classes);
+    let entries = session.entries();
+    let ts = |name: &str| {
+        entries
+            .iter()
+            .find(|e| e.name == name && e.outcome == Outcome::Selected)
+            .map(|e| e.ts.clone())
+    };
+    assert!(facts.contains_key(&1) && facts.contains_key(&2));
+    assert_eq!(ts("point"), Some(Some("C".to_string())));
+    let row = ts("row")
+        .expect("the record local must be promoted")
+        .unwrap();
+    assert!(
+        row == "{ x: number; \"label-2\": any; }" || row == "{ x: any; \"label-2\": any; }",
+        "{row}"
+    );
+    assert_eq!(ts("bag").flatten(), None);
+}
+
+/// Keys TypeScript cannot spell bare (`x²`) are quoted in the record type.
+#[test]
+fn a_record_key_outside_ascii_identifiers_is_quoted() {
+    let record = class_with_fields("__AnonShape_2b3c", &["x²", "y"]);
+    assert_eq!(
+        crate::opt_report::shape_ts_type(&record, &HashSet::new(), false).as_deref(),
+        Some("{ \"x²\": any; y: any; }")
+    );
+}

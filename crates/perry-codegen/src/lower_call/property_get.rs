@@ -24,10 +24,10 @@ use crate::types::{DOUBLE, I1, I64};
 mod builtin_kind_guard;
 pub(crate) mod completed_object;
 mod dynamic_dispatch;
-pub(crate) use dynamic_dispatch::try_lower_proven_method_call;
 pub(crate) use dynamic_dispatch::{
     lower_function_spread_call, method_target_is_cased, try_lower_instance_method_spread_call,
 };
+pub(crate) use dynamic_dispatch::{try_lower_proven_method_call, witness_proven_method};
 mod fetch_chain;
 mod helpers;
 mod imported_object;
@@ -48,6 +48,35 @@ pub(crate) use helpers::{
     typed_array_lacks_array_method,
 };
 
+/// Do the facts prove the call of `callee` a `String.prototype` built-in on
+/// a primitive string? `(a receiver may be null or undefined, the site's
+/// offset)`.
+fn proven_string_member(ctx: &FnCtx<'_>, callee: &Expr) -> Option<(bool, u32)> {
+    use perry_hir::folded_call::{
+        named_callee, Site, SITE_STRING_MEMBER, SITE_STRING_MEMBER_OR_NULLISH,
+    };
+    let Expr::PropertyGet {
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return None;
+    };
+    if ctx.wpfacts_off || !named_callee(callee) {
+        return None;
+    }
+    let flags = ctx
+        .wpfacts
+        .method_sites
+        .get(&(Site::Callee(*byte_offset), property.clone()))?;
+    if flags & SITE_STRING_MEMBER != 0 {
+        Some((false, *byte_offset))
+    } else {
+        (flags & SITE_STRING_MEMBER_OR_NULLISH != 0).then_some((true, *byte_offset))
+    }
+}
+
 /// Preserve the old String-method fast path for an unproven receiver without
 /// using a method name as its type proof (#7673).
 ///
@@ -56,6 +85,7 @@ pub(crate) use helpers::{
 /// classes skip this guard and retain the class-dispatch tower below.
 fn try_lower_tag_guarded_string_method(
     ctx: &mut FnCtx<'_>,
+    callee: &Expr,
     object: &Expr,
     property: &str,
     args: &[Expr],
@@ -68,6 +98,24 @@ fn try_lower_tag_guarded_string_method(
         || matches!(object, Expr::GlobalGet(_) | Expr::NativeModuleRef(_))
     {
         return Ok(None);
+    }
+
+    // R7: the facts prove every receiver a primitive string (or nullish) and
+    // the member the realm's `String.prototype` built-in: the string call,
+    // with no tag test and no other arm.
+    if let Some((nullish, offset)) = proven_string_member(ctx, callee) {
+        let recv_box =
+            crate::lower_string_method::lower_string_receiver(ctx, object, property, args)?;
+        if nullish {
+            crate::expr::method_site::emit_nullish_member_throw(ctx, &recv_box, property, offset);
+        }
+        let proof = if crate::builtin_proto::string_entry(property, args.len()).is_some() {
+            crate::lower_string_method::StringProof::CertifiedEntry
+        } else {
+            crate::lower_string_method::StringProof::Proven
+        };
+        return lower_string_method_from_proven_box(ctx, object, property, args, recv_box, proof)
+            .map(Some);
     }
 
     let recv_box = crate::lower_string_method::lower_string_receiver(ctx, object, property, args)?;
@@ -86,7 +134,7 @@ fn try_lower_tag_guarded_string_method(
     }
 
     let string_idx = ctx.new_block("anystr.string");
-    let generic_idx = ctx.new_block("anystr.generic");
+    let generic_idx = ctx.new_cold_block("anystr.generic");
     let merge_idx = ctx.new_block("anystr.merge");
     let tag_idx = ctx.new_block("anystr.tag");
     let string_label = ctx.block_label(string_idx);
@@ -278,7 +326,7 @@ pub(crate) fn emit_tag_guarded_string_call(
     patched_before: Option<&str>,
 ) -> Result<String> {
     let string_idx = ctx.new_block("anystr.string");
-    let generic_idx = ctx.new_block("anystr.generic");
+    let generic_idx = ctx.new_cold_block("anystr.generic");
     let merge_idx = ctx.new_block("anystr.merge");
     let string_label = ctx.block_label(string_idx);
     let generic_label = ctx.block_label(generic_idx);
@@ -429,7 +477,7 @@ fn lower_method_call_chain(
     }
 
     // Number `.toFixed`/`.toPrecision`/`.toExponential`, Buffer/Number
-    // `.toString(encoding|radix)`, and the universal `.toString()` arms.
+    // `.toString(encoding|radix)`, and numeric `.toString()`.
     if let Some(value) =
         number_string::try_lower_number_string_methods(ctx, object, property, args)?
     {
@@ -483,7 +531,7 @@ fn lower_method_call_chain(
     }
 
     if let Some(value) =
-        try_lower_tag_guarded_string_method(ctx, object, property, args, call_byte_offset)?
+        try_lower_tag_guarded_string_method(ctx, callee, object, property, args, call_byte_offset)?
     {
         return Ok(Some(value));
     }

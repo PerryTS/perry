@@ -141,6 +141,53 @@ pub(crate) fn set_native_roots_for_target(triple: &str) {
 }
 
 thread_local! {
+    static ERROR_FRAMES_TARGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// CALLLOC1: record, per module, whether the runtime's `Error` capture walks
+/// native return addresses on this target (`error_stack_frames.rs`: the
+/// frame-pointer walk on Apple and the unwind walk on Linux, arm64/x86-64
+/// only). There a `--debug-symbols` build reads an error's source line from
+/// its innermost frame's return address through the DWARF line table, so
+/// codegen stores nothing per call; elsewhere (Windows, Android, 32-bit) the
+/// capture records no frames and the call site is still stored before the
+/// dispatch (`js_set_call_location`).
+pub(crate) fn set_error_frames_for_target(triple: &str) {
+    let arch_ok = (triple.starts_with("aarch64")
+        || triple.starts_with("arm64")
+        || triple.starts_with("x86_64"))
+        && !triple.starts_with("arm64_32");
+    let os_ok = matches!(
+        target_os_of(triple),
+        Some("macos" | "ios" | "tvos" | "watchos" | "visionos" | "linux")
+    );
+    ERROR_FRAMES_TARGET.with(|c| c.set(arch_ok && os_ok));
+}
+
+/// See [`set_error_frames_for_target`].
+pub(crate) fn error_frames_walked() -> bool {
+    ERROR_FRAMES_TARGET.with(|c| c.get())
+}
+
+thread_local! {
+    static DEBUG_FRAMES_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// CALLLOC1: record, per module, whether every generated function keeps its
+/// frame until its callees return (`"disable-tail-calls"`): a `--debug-symbols`
+/// build on a target whose `Error` capture walks native frames
+/// ([`set_error_frames_for_target`]), where the innermost JS frame's return
+/// address is how `.stack` finds the throwing call's line.
+pub(crate) fn set_debug_frames_kept(on: bool) {
+    DEBUG_FRAMES_KEPT.with(|c| c.set(on));
+}
+
+/// See [`set_debug_frames_kept`].
+pub(crate) fn debug_frames_kept() -> bool {
+    DEBUG_FRAMES_KEPT.with(|c| c.get())
+}
+
+thread_local! {
     static ILP32_TARGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -698,28 +745,26 @@ pub(crate) fn unknown_func_wrapper_name(module_prefix: &str) -> String {
     format!("__perry_wrap_{}", unknown_func_name(module_prefix))
 }
 
+/// The node:stream base `class` inherits, walked by parent name. A parent
+/// resolved to a program class (`Class::extends`) is that class, whatever its
+/// name.
 pub(super) fn node_stream_parent_kind(
     classes: &HashMap<String, &perry_hir::Class>,
     class: &perry_hir::Class,
 ) -> Option<&'static str> {
-    let mut cur = class.extends_name.as_deref();
-    let mut depth = 0usize;
-    while let Some(name) = cur {
-        match name {
-            "Readable" => return Some("readable"),
-            "Duplex" => return Some("duplex"),
-            "Transform" => return Some("transform"),
-            "PassThrough" => return Some("passthrough"),
-            _ => {}
+    let mut cur = class;
+    for _ in 0..=32 {
+        let name = cur.extends_name.as_deref()?;
+        if cur.extends.is_none() {
+            match name {
+                "Readable" => return Some("readable"),
+                "Duplex" => return Some("duplex"),
+                "Transform" => return Some("transform"),
+                "PassThrough" => return Some("passthrough"),
+                _ => {}
+            }
         }
-        cur = classes
-            .get(name)
-            .copied()
-            .and_then(|parent| parent.extends_name.as_deref());
-        depth += 1;
-        if depth > 32 {
-            break;
-        }
+        cur = classes.get(name).copied()?;
     }
     None
 }
@@ -1244,41 +1289,6 @@ pub(crate) fn emit_buffer_alias_metadata(llmod: &mut LlModule) {
     }
 }
 
-pub(super) fn register_module_globals_as_gc_roots(
-    ctx: &mut crate::expr::FnCtx<'_>,
-    module_globals: &HashMap<u32, String>,
-) {
-    // Sort by id for deterministic emit order (helps with diff-testing
-    // the generated IR and matches the existing `class_keys` pattern).
-    let mut entries: Vec<(&u32, &String)> = module_globals.iter().collect();
-    entries.sort_by_key(|(id, _)| **id);
-    // A global of another module (`Module::imported_globals`) is rooted there.
-    let own = format!("perry_global_{}__", ctx.strings.module_prefix());
-    entries.retain(|(_, name)| name.starts_with(&own));
-    for (_, global_name) in entries {
-        let addr = ctx.block().ptrtoint(&format!("@{}", global_name), I64);
-        ctx.block()
-            .call_void("js_gc_register_global_root", &[(I64, &addr)]);
-    }
-
-    // Static class-field globals (`@perry_static_<mod>__<Class>__<field>`)
-    // hold NaN-boxed any-values just like module globals, so they are registered as roots:
-    // when the write-site class-id lookup misses, the global is the ONLY reference. The map
-    // can hold one global under several keys (class name + import alias) — dedupe.
-    // Cross-module duplicates (defining module + importers both register the
-    // same linked address) are harmless: GLOBAL_ROOTS tolerates duplicate
-    // entries (double mark/rewrite is idempotent).
-    let static_names: std::collections::BTreeSet<&String> =
-        ctx.static_field_globals.values().collect();
-    for global_name in static_names {
-        let addr = ctx.block().ptrtoint(&format!("@{}", global_name), I64);
-        ctx.block()
-            .call_void("js_gc_register_global_root", &[(I64, &addr)]);
-    }
-    // Guarded class environments: hand the runtime their state and slots.
-    crate::expr::class_env::register_class_envs(ctx);
-}
-
 /// Issue #100: emit the IR that populates this module's
 /// `@__perry_ns_<module_prefix>` global from the resolved namespace
 /// entry list. Called at the end of `__perry_init_<prefix>` (or `main`
@@ -1335,13 +1345,13 @@ pub(super) fn emit_namespace_populator(
     let buf_len = n.max(1);
     // The namespace's compiler-owned layout, when it has one: the object is
     // born in its final shape and only the values are passed.
-    let layout = crate::layout_desc::namespace_layout(
+    let layout_keys = crate::layout_desc::namespace_layout(
         entries,
         permanent_image,
         ctx.target_triple,
         adopt_cjs_exports,
-    )
-    .is_some();
+    );
+    let layout = layout_keys.is_some();
 
     // Alloca the four parallel buffers — in the entry block, like every
     // alloca (#10463).
@@ -1488,7 +1498,7 @@ pub(super) fn emit_namespace_populator(
     // Call `js_create_namespace(n, keys, key_lens, values, live_flags)` and store
     // the result into the namespace global. The result is a NaN-boxed
     // POINTER_TAG ObjectHeader; the global is already GC-rooted by
-    // `register_module_globals_as_gc_roots` is NOT — namespace globals
+    // `ModuleRoots` is NOT — namespace globals
     // aren't in `module_globals`. Register the address as a root here
     // so the object survives subsequent GC cycles.
     let n_str = format!("{}", n);
@@ -1514,7 +1524,9 @@ pub(super) fn emit_namespace_populator(
         blk.store(DOUBLE, &tag_value, &tag_slot);
         let desc = format!(
             "@{}",
-            crate::layout_desc::namespace_desc_symbol(module_prefix)
+            crate::layout_desc::namespace_desc_symbol(
+                layout_keys.as_deref().expect("a namespace layout has keys")
+            )
         );
         blk.call(
             DOUBLE,
@@ -1863,6 +1875,8 @@ pub(crate) struct CallableTargetState {
     ilp32: bool,
     outline: bool,
     jscvt: bool,
+    error_frames: bool,
+    debug_frames_kept: bool,
     #[cfg(any(test, feature = "testing"))]
     pinned: Option<bool>,
 }
@@ -1872,6 +1886,8 @@ pub(crate) fn callable_target_state() -> CallableTargetState {
         ilp32: ILP32_TARGET.with(|s| s.get()),
         outline: FULL_OUTLINE_IC.with(|s| s.get()),
         jscvt: JSCVT.with(|s| s.get()),
+        error_frames: ERROR_FRAMES_TARGET.with(|s| s.get()),
+        debug_frames_kept: DEBUG_FRAMES_KEPT.with(|s| s.get()),
         #[cfg(any(test, feature = "testing"))]
         pinned: NATIVE_ROOTS_OVERRIDE.with(|s| s.get()),
     }
@@ -1882,6 +1898,8 @@ impl CallableTargetState {
         ILP32_TARGET.with(|s| s.set(self.ilp32));
         FULL_OUTLINE_IC.with(|s| s.set(self.outline));
         JSCVT.with(|s| s.set(self.jscvt));
+        ERROR_FRAMES_TARGET.with(|s| s.set(self.error_frames));
+        DEBUG_FRAMES_KEPT.with(|s| s.set(self.debug_frames_kept));
         #[cfg(any(test, feature = "testing"))]
         NATIVE_ROOTS_OVERRIDE.with(|s| s.set(self.pinned));
     }

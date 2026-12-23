@@ -46,6 +46,14 @@ fn publish(memory: *mut ObjectHeader, data: *mut u8, len: usize) {
         crate::buffer::store::Init::Foreign(data),
     );
     assert!(!buffer.is_null(), "a foreign ArrayBuffer cell");
+    unsafe {
+        crate::buffer::store::bag_set(
+            buffer as usize,
+            crate::buffer::store::WASM_MEMORY_KEY,
+            1.0,
+            true,
+        );
+    }
     let value = crate::value::js_nanbox_pointer(buffer as i64);
     let memory = set_memory_buffer(memory, value);
     unsafe {

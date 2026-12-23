@@ -88,6 +88,9 @@ pub const MK_SUPER_DERIVED: u8 = 15;
 /// `NewPromiseCapability(C)` when a Promise static runs with a non-`%Promise%`
 /// constructor as `this` (`builtins::namespace_calls::statics`).
 pub const MK_PROMISE_CAP: u8 = 16;
+/// The adder call of a collection constructor run with another new target
+/// (`builtins::new_target_collection_adder`).
+pub const MK_NEW_TARGET_ADDER: u8 = 17;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
@@ -136,6 +139,10 @@ pub enum NativeRecv {
     Prim(u16),
 }
 
+/// Slot, tokens, primitive mask, own-test refutation, and the string
+/// component for a synthetic slot without an observation node.
+pub type Seed = (u32, Vec<Tok>, u16, bool, StrSet);
+
 #[derive(Default, Clone, Debug)]
 pub struct Summary {
     pub nslots: u32,
@@ -155,7 +162,7 @@ pub struct Summary {
     /// BindingRestElement, 8.6.3: ArrayCreate on every [[Call]]).
     pub rest: NodeId,
     /// Value seeds and the independent own-test refutation marker.
-    pub seeds: Vec<(u32, Vec<Tok>, u16, bool)>,
+    pub seeds: Vec<Seed>,
     pub edges: Vec<(NodeId, NodeId)>,
     pub cons: Vec<(NodeId, Cons)>,
     /// (template call, the call with terms in place of nodes).
@@ -227,6 +234,18 @@ pub struct Summary {
     pub cons_pos: Vec<(u32, u32)>,
 }
 
+impl Summary {
+    /// The shared node of each slot an instance makes afresh: every slot
+    /// but the outer ones, in slot order.
+    pub(crate) fn fresh_slots(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let outer: crate::pts::FxHashSet<u32> = self.outer.iter().copied().collect();
+        (0..)
+            .zip(&self.orig)
+            .filter(move |(i, _)| !outer.contains(i))
+            .map(|(_, &o)| o)
+    }
+}
+
 /// Every run reaches it (a reach mask).
 pub const REACH_ALL: u64 = u64::MAX;
 
@@ -293,9 +312,8 @@ pub struct SumState {
     /// expands a static call into a summary), 1 every other binding (for a
     /// function with a `this` term the receiver: an object as its maker
     /// key, else its layout, `recv_lay`; without one `LAY_NONE`), 2 unknown-code
-    /// entry, 3 setter group, 4 getter group, 5 a birth run (the
-    /// constructor chain or field initializer of the object token being
-    /// born), 6 a for-in body's run for one key (the key's atom, FVA 4.3b),
+    /// entry, 5 a birth run (the constructor chain or field initializer of
+    /// the object token being born), 6 a for-in body's run for one key (the key's atom, FVA 4.3b),
     /// 7 a closure maker's run for one call site (rule C, `closure_maker`:
     /// the call's template, so one run per site of the program text).
     /// 8 a Proxy trap's run for one key shape (rule PXGET: `trap_ctx`).
@@ -376,7 +394,7 @@ pub struct SumState {
     /// nested inside the rule application that asked for them.
     pub pending: Vec<(u32, Vec<NodeId>)>,
     /// Summarized function -> the node of its `this` values no call is
-    /// behind (literal methods, accessor groups): each value binds its
+    /// behind (literal methods, contract getters): each value binds its
     /// layout's instance.
     pub this_any: FxHashMap<Tok, NodeId>,
     /// Summarized closure -> its outer terms (nodes of enclosing slices).
@@ -401,7 +419,8 @@ pub struct SumState {
     /// receiver a method made stands for the object its chain of method
     /// calls started from (`maker_key`), so results of results never form
     /// a chain. A site already on the maker chain folds onto the object
-    /// born there.
+    /// born there, and a maker below an object of its own template stands
+    /// for that object (`recursive_maker`).
     /// A per-site run's births are per (birth site, site) the same way
     /// (`Maker::Site`): each run of a closure maker has its own `new Map()`.
     /// The value chain (`Inst::vc`) is the third component: a run keyed
@@ -463,7 +482,7 @@ pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
         outer[o as usize] = true;
     }
     let mut konst = vec![false; n];
-    for (sl, toks, _, _) in &s.seeds {
+    for (sl, toks, ..) in &s.seeds {
         if toks.is_empty() {
             konst[*sl as usize] = true;
         }
@@ -631,12 +650,14 @@ impl Model {
                 | Cons::NotNullish { dst }
                 | Cons::FieldTruthy { dst, .. }
                 | Cons::Fulfil { dst }
+                | Cons::IterSelf { dst }
                 | Cons::Falsy { dst }
                 | Cons::NotBuffer { dst, .. }
                 | Cons::CallableValues { dst }
                 | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
                 | Cons::NotInstance { dst, .. }
+                | Cons::MemberOf { dst, .. }
                 | Cons::NotRegExp { dst }
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
@@ -648,6 +669,9 @@ impl Model {
                 | Cons::TypeIs { dst, .. }
                 | Cons::Objects { dst }
                 | Cons::TypeofObject { dst, .. }
+                | Cons::PrimEqual { dst, .. }
+                | Cons::PrimNoneOf { dst, .. }
+                | Cons::TypeofValue { dst }
                 | Cons::Brand { dst, .. }
                 | Cons::NotUndefined { dst }
                 // The gate of an own-only read runs where the read does.
@@ -828,7 +852,9 @@ impl Model {
                         None => {
                             if !contract_only {
                                 let bound = crate::family_reach::param_bound(self, reason);
+                                let sv = self.seed_fn_enter(f);
                                 self.add_top_bounded(d, bound, why);
+                                self.seed_fn_leave(sv);
                                 self.add_prim(d, prim::ALL);
                             }
                         }
@@ -867,55 +893,6 @@ impl Model {
             // unknown code calls it and retains its result.
             if self.unknown_caller(f, reason) {
                 self.sink_node(r, reason);
-            }
-        }
-    }
-
-    /// Accessor group binding of summarized `f`: the group's setter value
-    /// into the first parameter, or the getter result into the group's.
-    /// The group's receivers (`this`) are the instance's `this`: what the
-    /// accessor reads or writes on its receiver flows through this
-    /// instance, as its result and its parameter do.
-    pub(crate) fn group_summarized(
-        &mut self,
-        ft: Tok,
-        this: Option<NodeId>,
-        sp: NodeId,
-        ar: NodeId,
-        setter: bool,
-    ) {
-        let f = self.tok_fn(ft);
-        let inst = self.instance(if setter { (3, sp, ft) } else { (4, ar, ft) });
-        let it = self.sum.insts[inst as usize].this;
-        if let Some(this) = this {
-            if it != NO_NODE {
-                self.edge(this, it);
-            }
-        }
-        for i in usize::from(setter)..self.funcs[f as usize].params.len() {
-            let t = self.sum.insts[inst as usize].params[i];
-            if t != NO_NODE {
-                self.add_prim(t, prim::UNDEF);
-            }
-            let p = self.funcs[f as usize].params[i];
-            if self.nodes[p as usize].obs {
-                self.add_prim(p, prim::UNDEF);
-            }
-        }
-        if setter {
-            if let Some(&p0) = self.funcs[f as usize].params.first() {
-                let t = self.sum.insts[inst as usize].params[0];
-                if t != NO_NODE {
-                    self.edge(sp, t);
-                }
-                if self.nodes[p0 as usize].obs {
-                    self.edge(sp, p0);
-                }
-            }
-        } else {
-            let r = self.sum.insts[inst as usize].ret;
-            if r != NO_NODE {
-                self.edge(r, ar);
             }
         }
     }

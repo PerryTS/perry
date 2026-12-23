@@ -1,0 +1,1 @@
+- **codegen**: a variable that another function changes, and every copy of it, keeps the new value and type; `let t = 0; function f() { t = 1.5; } f(); const n = t;` gave 1, and a closure that read a variable before assigning it saw a Number.

@@ -20,39 +20,41 @@ fn create_html(
     attr: &str,
     value: *const StringHeader,
 ) -> *mut StringHeader {
-    let body = if is_valid_string_ptr(s) {
-        string_as_str(s)
+    // Bytes, not `&str`: a lone surrogate in either string is WTF-8 and is
+    // copied through unchanged.
+    let body: &[u8] = if is_valid_string_ptr(s) {
+        string_as_bytes(s)
     } else {
-        ""
+        b""
     };
-    let mut out = String::with_capacity(body.len() + tag.len() * 2 + attr.len() + 8);
-    out.push('<');
-    out.push_str(tag);
+    let mut out = Vec::with_capacity(body.len() + tag.len() * 2 + attr.len() + 8);
+    out.push(b'<');
+    out.extend_from_slice(tag.as_bytes());
     if !attr.is_empty() {
-        let v = if is_valid_string_ptr(value) {
-            string_as_str(value)
+        let v: &[u8] = if is_valid_string_ptr(value) {
+            string_as_bytes(value)
         } else {
-            ""
+            b""
         };
-        out.push(' ');
-        out.push_str(attr);
-        out.push_str("=\"");
+        out.push(b' ');
+        out.extend_from_slice(attr.as_bytes());
+        out.extend_from_slice(b"=\"");
         // Only `"` is escaped (to `&quot;`); `<`, `>`, `&` pass through, per spec.
-        for ch in v.chars() {
-            if ch == '"' {
-                out.push_str("&quot;");
+        for &byte in v {
+            if byte == b'"' {
+                out.extend_from_slice(b"&quot;");
             } else {
-                out.push(ch);
+                out.push(byte);
             }
         }
-        out.push('"');
+        out.push(b'"');
     }
-    out.push('>');
-    out.push_str(body);
-    out.push_str("</");
-    out.push_str(tag);
-    out.push('>');
-    js_string_from_str(&out)
+    out.push(b'>');
+    out.extend_from_slice(body);
+    out.extend_from_slice(b"</");
+    out.extend_from_slice(tag.as_bytes());
+    out.push(b'>');
+    js_string_from_bytes(out.as_ptr(), out.len() as u32)
 }
 
 macro_rules! html_noarg {

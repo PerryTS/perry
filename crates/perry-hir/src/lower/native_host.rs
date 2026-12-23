@@ -69,7 +69,6 @@ pub(crate) fn global_reference(ctx: &LoweringContext, name: &str) -> bool {
         && ctx.resolve_class_self_binding(name).is_none()
         && ctx.resolve_class_inner_binding(name).is_none()
         && ctx.current_class_inner_name.as_deref() != Some(name)
-        && !ctx.forward_lexical_names.contains(name)
         && !ctx.forward_class_names.contains(name)
         // A class the module declares at any depth binds the name when the
         // reference runs, even where the textual CJS hoister moved the
@@ -363,6 +362,7 @@ pub(super) fn lower_new(
             byte_offset: new_byte_offset,
             byte_end: new_expr.span.hi.0,
             callee_text: None,
+            cjs_class_ref: None,
         }));
     }
     Ok(None)

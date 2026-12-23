@@ -7,13 +7,14 @@
 //! `EndTail`, which parks every snapshot the sequence consumes in the
 //! runtime's transient-root stack before any of it crosses a JS call.
 
-use perry_ffi::{ArrayHeader, JsClosure, JsThis, JsValue, RawClosureHeader};
+use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader};
 
 use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
-use crate::server::request::emit_no_arg_to_listeners;
+use crate::server::http2_server::emit;
+use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{
-    finalize_buffered_end, response_event_listeners, socket_write_str, take_write_callbacks,
-    EndOutcome,
+    checked_chunk, finalize_buffered_end, response_event_listeners, socket_write_str,
+    take_write_callbacks, EndOf, EndOutcome, ServerResponse,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
 use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
@@ -39,6 +40,10 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
         } else {
             (chunk, pick_trailing_callback(arg2, arg3))
         };
+        let callback = response_scope.root_addr(callback);
+        let encoding = f64::from_bits(arg2 as u64);
+        let real_chunk = checked_chunk(response_root.get(), real_chunk, encoding, true);
+        let callback = callback.get();
 
         if super::response_lean::end(response_root.get(), real_chunk, callback) {
             return;
@@ -57,6 +62,7 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
             match finalize_buffered_end(response_root.get(), real_chunk, callback) {
                 Some(EndOutcome::Deferred) => return,
                 Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+                None if end_again(response_root.get(), callback) => return,
                 None => (false, Vec::new(), Vec::new()),
             };
         let write_cbs = super::response::take_write_callbacks(response_root.get());
@@ -73,12 +79,10 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
         // node's `onFinish`: queued write callbacks, the end callbacks
         // (`flushEndCallbacks`), then `'finish'`, then `'close'`.
         if finished {
-            tail.mark_finished();
+            tail.run();
+        } else {
+            tail.run_queued();
         }
-        tail.run_write_callbacks();
-        tail.run_end_callback();
-        tail.emit_finish();
-        tail.emit_close();
     }
 }
 
@@ -110,9 +114,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
             &finish_listeners,
             &close_listeners,
         );
-        tail.mark_finished();
-        tail.emit_finish();
-        tail.emit_close();
+        tail.run();
     }
 }
 
@@ -144,6 +146,7 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
             match finalize_buffered_end(response_root.get(), chunk, callback_root.get()) {
                 Some(EndOutcome::Deferred) => return,
                 Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+                None if end_again(response_root.get(), callback_root.get()) => return,
                 None => (false, Vec::new(), Vec::new()),
             };
         let write_cbs = super::response::take_write_callbacks(response_root.get());
@@ -158,12 +161,10 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
             &close_listeners,
         );
         if finished {
-            tail.mark_finished();
+            tail.run();
+        } else {
+            tail.run_queued();
         }
-        tail.run_write_callbacks();
-        tail.run_end_callback();
-        tail.emit_finish();
-        tail.emit_close();
     }
 }
 
@@ -335,11 +336,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
             socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
             socket_write_str(socket.get(), "");
         }
-        tail.mark_finished();
-        tail.run_write_callbacks();
-        tail.run_end_callback();
-        tail.emit_finish();
-        tail.emit_close();
+        tail.run();
     }
 }
 
@@ -353,7 +350,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
 /// scanner (`scan_http_server_roots`) no longer sees any of them. Each of the
 /// four steps runs JS and can therefore trigger a moving collection, so a plain
 /// `Vec<i64>` snapshot used AFTER an earlier step is a pre-move address.
-/// Rooting inside `emit_no_arg_to_listeners` alone is not enough — it roots
+/// Rooting inside `emit` alone is not enough — it roots
 /// what it is *handed*, which could already be a stale snapshot.
 ///
 /// Every address lives in the runtime's transient-root stack (marked AND
@@ -367,9 +364,12 @@ struct EndTail<'a> {
     /// `this.emit('finish')`); a legacy one fires the snapshot lists.
     owner: perry_ffi::TransientRootedAddr,
     write_cbs: Vec<perry_ffi::TransientRootedAddr>,
-    callback: perry_ffi::TransientRootedAddr,
+    /// Of each `end()`.
+    end_cbs: Vec<perry_ffi::TransientRootedAddr>,
     finish: Vec<perry_ffi::TransientRootedAddr>,
     close: Vec<perry_ffi::TransientRootedAddr>,
+    /// The listeners were not taken: they are read when the event comes.
+    held: bool,
 }
 
 impl<'a> EndTail<'a> {
@@ -387,10 +387,68 @@ impl<'a> EndTail<'a> {
             _scope: scope,
             owner: scope.root_addr(owner),
             write_cbs: scope.root_addrs(write_cbs),
-            callback: scope.root_addr(callback),
+            end_cbs: vec![scope.root_addr(callback)],
             finish: scope.root_addrs(finish),
             close: scope.root_addrs(close),
+            held: false,
         }
+    }
+
+    /// The tail of an HTTP/2 response that was held back.
+    fn held(scope: &'a perry_ffi::TransientRootScope, owner: i64, end_cbs: &[i64]) -> Self {
+        Self {
+            held: true,
+            end_cbs: scope.root_addrs(end_cbs),
+            ..Self::root(scope, owner, &take_write_callbacks(owner), 0, &[], &[])
+        }
+    }
+
+    /// node's `onFinish` and what follows it, for every response: the queued
+    /// write callbacks, the end callbacks (`flushEndCallbacks`), `'finish'`
+    /// and `'close'`.
+    fn run(&self) {
+        if self.run_callbacks() || self.is_h2() {
+            self.run_close();
+        }
+    }
+
+    /// Whether the tail goes on: in Node a throw ends an HTTP/1 one there, with
+    /// no `'finish'` and no `'close'`.
+    fn run_callbacks(&self) -> bool {
+        self.mark_finished();
+        self.run_queued()
+    }
+
+    /// The queued write callbacks, then the end callbacks; whether the tail
+    /// goes on. A throw skips the rest, except that Node runs each write
+    /// callback of HTTP/2 on its own.
+    fn run_queued(&self) -> bool {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        for cb in &self.write_cbs {
+            if !call_program(undefined, cb.get(), || []) && !self.is_h2() {
+                return false;
+            }
+        }
+        self.end_cbs
+            .iter()
+            .all(|cb| call_program(undefined, cb.get(), || []))
+    }
+
+    /// An HTTP/2 response is the one that is still a handle.
+    fn is_h2(&self) -> bool {
+        let owner = self.owner.get();
+        owner != 0 && !super::response_payload::is_response(owner)
+    }
+
+    /// The compat layer of HTTP/2 closes the request first, from the stream's
+    /// `'close'`.
+    fn run_close(&self) {
+        if self.is_h2() {
+            let request = super::response::req_handle_of(self.owner.get());
+            crate::server::request::close_incoming_message(request);
+        }
+        self.emit_finish();
+        self.emit_close();
     }
 
     /// node's `onFinish` sets `kWritableFinished` before its callbacks run.
@@ -405,24 +463,11 @@ impl<'a> EndTail<'a> {
         }
     }
 
-    fn run_write_callbacks(&self) {
-        for cb in &self.write_cbs {
-            call_closure0(cb.get());
-        }
-    }
-
-    fn run_end_callback(&self) {
-        call_closure0(self.callback.get());
-    }
-
-    fn run_end_callback_with(&self, error: f64) {
-        let callback = self.callback.get();
-        if callback == 0 {
-            return;
-        }
-        let func =
-            f64::from_bits(JsValue::from_object_ptr(callback as *mut RawClosureHeader).bits());
-        unsafe { perry_ffi::call_value(func, perry_ffi::JsThis::UNDEFINED, &[error]) };
+    fn run_end_callback_with(&self, error: f64) -> bool {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        self.end_cbs
+            .iter()
+            .all(|cb| call_program(undefined, cb.get(), || [error]))
     }
 
     fn emit_finish(&self) {
@@ -450,8 +495,16 @@ impl<'a> EndTail<'a> {
             } else {
                 super::response_payload::emit(owner, event);
             }
+            return;
+        }
+        let this = match owner {
+            0 => f64::from_bits(TAG_UNDEFINED),
+            owner => handle_to_pointer_f64(owner),
+        };
+        if self.held {
+            emit(this, &response_event_listeners(owner, event), || []);
         } else {
-            emit_no_arg_to_listeners(&Self::current(listeners));
+            emit(this, &Self::current(listeners), || []);
         }
     }
 
@@ -459,6 +512,170 @@ impl<'a> EndTail<'a> {
     fn current(rooted: &[perry_ffi::TransientRootedAddr]) -> Vec<i64> {
         rooted.iter().map(|cb| cb.get()).collect()
     }
+}
+
+/// `end(callback)` of an HTTP/2 response that already ended; whether `handle`
+/// is one. Node runs `callback` on the next tick, which comes after the first
+/// `end()`'s own only when that had nothing to send.
+fn end_again(handle: i64, callback: i64) -> bool {
+    let response = perry_ffi::get_handle_mut::<ServerResponse>(handle);
+    let Some(sr) = response.filter(|sr| sr.http2_compat) else {
+        return false;
+    };
+    match &mut sr.held_end {
+        _ if callback == 0 => {}
+        Some(end_cbs) if !sr.held_data => end_cbs.push((EndOf::Again, callback)),
+        _ => unsafe { js_queue_next_tick(callback) },
+    }
+    true
+}
+
+/// Until [`run_held_tail`], ending `handle` leaves its tail for that call.
+pub(crate) fn hold_tail(handle: i64) {
+    if let Some(sr) = perry_ffi::get_handle_mut::<ServerResponse>(handle) {
+        sr.hold_tail = true;
+    }
+}
+
+pub(crate) fn tail_is_held(handle: i64) -> bool {
+    perry_ffi::get_handle::<ServerResponse>(handle).is_some_and(|sr| sr.hold_tail)
+}
+
+/// Run the tail of a response that ended since [`hold_tail`]. An
+/// `Http2Stream` runs its own.
+pub(crate) fn run_held_tail(handle: i64) {
+    let Some(sr) = perry_ffi::get_handle_mut::<ServerResponse>(handle) else {
+        return;
+    };
+    sr.hold_tail = false;
+    if sr.h2_stream == 0 && sr.held_end.is_some() {
+        run_held_callbacks(handle);
+        run_held_close(handle);
+    }
+}
+
+/// The first half of a held tail: the write callbacks and the end callbacks.
+/// Whether those of `end()` returned.
+pub(crate) fn run_held_callbacks(handle: i64) -> bool {
+    let Some(sr) = perry_ffi::get_handle_mut::<ServerResponse>(handle) else {
+        return true;
+    };
+    let end_cbs = sr.held_end.replace(Vec::new()).unwrap_or_default();
+    let stream = sr.h2_stream;
+    let scope = perry_ffi::TransientRootScope::enter();
+    if stream == 0 {
+        let end_cbs: Vec<i64> = end_cbs.iter().map(|(_, callback)| *callback).collect();
+        return EndTail::held(&scope, handle, &end_cbs).run_queued();
+    }
+    let end_cbs = EndCallbacks::root(&scope, &end_cbs);
+    EndTail::held(&scope, handle, &[]).run_queued();
+    end_cbs.run(stream)
+}
+
+/// The callbacks that `end()` of an `Http2Stream` and of its response left.
+struct EndCallbacks {
+    callbacks: Vec<(EndOf, perry_ffi::TransientRootedAddr)>,
+    /// Node calls those of the stream as the elements of this array.
+    of_stream: perry_ffi::TransientRootedNanbox,
+}
+
+impl EndCallbacks {
+    fn root(scope: &perry_ffi::TransientRootScope, held: &[(EndOf, i64)]) -> Self {
+        let of_stream = held.iter().filter(|(of, _)| *of == EndOf::Stream);
+        let of_stream: Vec<i64> = of_stream.map(|(_, callback)| *callback).collect();
+        let of_stream = scope.root_addrs(&of_stream);
+        let root = |&(of, callback): &(EndOf, i64)| (of, scope.root_addr(callback));
+        let callbacks = held.iter().map(root).collect();
+        let of_stream = closure_array(scope, &of_stream);
+        Self {
+            callbacks,
+            of_stream,
+        }
+    }
+
+    /// Whether all returned: a throw skips the rest.
+    fn run(&self, stream: i64) -> bool {
+        let null = f64::from_bits(JsValue::NULL.bits());
+        self.callbacks.iter().all(|(of, callback)| match of {
+            EndOf::Stream => call_program(self.of_stream.get(), callback.get(), || [null]),
+            EndOf::Response => call_program(handle_to_pointer_f64(stream), callback.get(), || []),
+            EndOf::Again => call_program(f64::from_bits(TAG_UNDEFINED), callback.get(), || []),
+        })
+    }
+
+    /// The stream was destroyed first. The callback of its response waits for
+    /// `'finish'` in Node, which does not come.
+    fn fail(&self, error: impl Fn() -> f64) {
+        for (of, callback) in &self.callbacks {
+            match of {
+                EndOf::Stream => {
+                    call_program(self.of_stream.get(), callback.get(), || [error()]);
+                }
+                EndOf::Response => {}
+                EndOf::Again => {
+                    call_program(f64::from_bits(TAG_UNDEFINED), callback.get(), || []);
+                }
+            }
+        }
+    }
+}
+
+/// The second half: the pair closes.
+pub(crate) fn run_held_close(handle: i64) {
+    let sr = perry_ffi::get_handle_mut::<ServerResponse>(handle);
+    if sr.is_some_and(|sr| sr.held_end.take().is_some()) {
+        close_pair(handle);
+    }
+}
+
+pub(crate) fn close_pair(handle: i64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    EndTail::held(&scope, handle, &[]).run_close();
+}
+
+/// An `Http2Stream` closed before its response ended: nothing more is sent.
+pub(crate) fn abandon(handle: i64) {
+    let sr = perry_ffi::get_handle_mut::<ServerResponse>(handle);
+    if let Some(sr) = sr.filter(|sr| !sr.writable_ended) {
+        sr.destroyed = true;
+        sr.held_end = Some(Vec::new());
+    }
+}
+
+/// An `Http2Stream` was destroyed before the transport had its data: the
+/// callbacks still queued get `error`. Node's first one is of the write under
+/// way, which has no error of its own.
+pub(crate) fn fail(handle: i64, error: Option<f64>) {
+    abandon(handle);
+    let Some(sr) = perry_ffi::get_handle_mut::<ServerResponse>(handle) else {
+        return;
+    };
+    sr.writable_finished = false;
+    let end_cbs = sr.held_end.replace(Vec::new()).unwrap_or_default();
+    let scope = perry_ffi::TransientRootScope::enter();
+    let given = error.is_some();
+    let error = error.map(|error| scope.root_nanbox(error));
+    let end_cbs = EndCallbacks::root(&scope, &end_cbs);
+    let write_cbs = scope.root_addrs(&take_write_callbacks(handle));
+    let error = |method: &str| match &error {
+        Some(error) => error.get(),
+        None => {
+            let message = format!("Cannot call {method} after a stream was destroyed");
+            let kind = perry_ffi::ErrorKind::Error;
+            let error = perry_ffi::error_value_with_code(&message, "ERR_STREAM_DESTROYED", kind);
+            f64::from_bits(error.bits())
+        }
+    };
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    for (index, callback) in write_cbs.iter().enumerate() {
+        call_program(undefined, callback.get(), || {
+            [match index {
+                0 if !given => f64::from_bits(JsValue::NULL.bits()),
+                _ => error("write"),
+            }]
+        });
+    }
+    end_cbs.fail(|| error("end"));
 }
 
 /// The callback an HTTP/1.1 `res.end()` registers on its final socket write:
@@ -532,11 +749,10 @@ extern "C" fn lean_tail(closure: *const RawClosureHeader, _this: JsThis, error: 
     let handle = (owner.get().to_bits() & PTR_MASK) as i64;
     let tail = EndTail::root(&scope, handle, &[], callback, &[], &[]);
     if JsValue::from_bits(error.to_bits()).is_pointer() {
-        tail.run_end_callback_with(error);
-        tail.emit_close();
-    } else {
-        tail.mark_finished();
-        tail.run_end_callback();
+        if tail.run_end_callback_with(error) {
+            tail.emit_close();
+        }
+    } else if tail.run_callbacks() {
         tail.emit_finish();
         queue_close_tick(f64::from_bits(TAG_UNDEFINED), owner.get());
     }
@@ -626,20 +842,17 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
     if failed {
         // node's `onFinish(outmsg, err)`: the end callbacks get the error and
         // the message never finishes.
-        tail.run_end_callback_with(error);
-    } else {
+        if tail.run_end_callback_with(error) {
+            tail.emit_close();
+        }
+    } else if tail.run_callbacks() {
         // node's `onFinish`: `flushEndCallbacks`, then `emit('finish')`.
-        tail.mark_finished();
-        tail.run_write_callbacks();
-        tail.run_end_callback();
         tail.emit_finish();
         // node's `resOnFinish` (the first `'finish'` listener) then queues
         // `process.nextTick(emitCloseNT, res)`: `'close'` comes a tick later,
         // after the request's `resume_` tick its `_dump()` queued.
         queue_close_tick(close.get(), capture(4).get());
-        return f64::from_bits(TAG_UNDEFINED);
     }
-    tail.emit_close();
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -698,15 +911,19 @@ pub(crate) fn render_head(handle: i64) -> Option<Vec<u8>> {
     })
 }
 
-/// Call a closure pointer with no args, ignoring the result.
-pub(crate) fn call_closure0(callback: i64) {
+/// Call a callback of the program, and return whether it returned: a throw out
+/// of it is an uncaught exception, reported here.
+pub(crate) fn call_program<const N: usize>(
+    this: f64,
+    callback: i64,
+    args: impl FnOnce() -> [f64; N],
+) -> bool {
     if callback == 0 {
-        return;
+        return true;
     }
-    unsafe {
-        let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-        }
+    let thrown = crate::server::http2_server::emit_catching(this, &[callback], args);
+    if let Some(error) = thrown {
+        perry_ext_net::native_transport::uncaught(error);
     }
+    thrown.is_none()
 }

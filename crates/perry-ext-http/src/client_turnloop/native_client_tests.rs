@@ -88,32 +88,40 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         ended: true,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
         close_emitted: false,
         agent_handle: 0,
         agent_key: format!("127.0.0.1:{port}:"),
-        request_create_connection: 0,
+        connection: crate::agent::Connection::Native,
+        pool_agent_bits: 0,
         agent_active: false,
-        agent_queued: false,
+        socket_due: false,
+        answered: false,
+        close_due: false,
         reused_socket: false,
         socket_handle: raw(owner),
         socket_snapshot: None,
         abort_signal_bits: 0,
         abort_listener_bits: 0,
         connect_options_bits: 0,
+        queued_options_bits: 0,
+        queued_options_merged: false,
         tls: crate::tls_client::TlsOptions::default(),
-        refused_identity_bits: 0,
-        refused_identity_threw: false,
+        program_error_bits: 0,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
     crate::ensure_gc_scanner_registered();
     let options = crate::tls_client::TlsOptions {
-        ca_pems: vec![CERT.to_vec()],
+        ca_pems: Some(vec![CERT.to_vec()]),
         ..Default::default()
     };
     Outbound {
@@ -131,7 +139,8 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         body: Vec::new(),
         timeout_ms: None,
         mode,
-        reuse: None,
+        reuse: false,
+        program: false,
         key: PoolKey {
             agent: 0,
             https: secure,
@@ -142,6 +151,7 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         },
         tls: secure.then(|| super::super::tls::plan(&options, "127.0.0.1").unwrap()),
         proxy: None,
+        tunnel: None,
         extra: Vec::new(),
         _request_lease: None,
     }
@@ -177,6 +187,7 @@ fn public_http_request_creates_and_drives_the_actual_socket() {
 }
 fn fragmented_response(public_factory: bool) {
     std::thread::spawn(move || {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         RESPONSE.with(|seen| seen.set(false));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -238,7 +249,7 @@ fn fragmented_response(public_factory: bool) {
                 );
             }
             let out = request(socket.get(), Mode::Trailers, port, false, callback.get());
-            start_on_socket(socket.get(), out, None, false).unwrap();
+            start_on_socket(socket.get(), out).unwrap();
             socket
         };
         let cell = net::socket_link(socket.get()).unwrap();
@@ -290,6 +301,10 @@ fn write_owed(owner: f64) -> bool {
 }
 unsafe extern "C" fn closed(_: *const RawClosureHeader, _: JsThis, _: f64) -> f64 {
     CLOSED.with(|seen| seen.set(true));
+    undefined()
+}
+unsafe extern "C" fn expired(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    net::destroy(this.as_f64());
     undefined()
 }
 unsafe extern "C" fn data(closure: *const RawClosureHeader, this: JsThis, value: f64) -> f64 {
@@ -388,6 +403,7 @@ unsafe extern "C" fn upgrade(
 #[test]
 fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent(); UPGRADE.with(|seen| seen.set(false)); CLOSED.with(|seen| seen.set(false)); TAIL.with(|tail| tail.borrow_mut().clear());
         let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(CERT)).collect::<Result<Vec<_>, _>>().unwrap(); let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(KEY)).unwrap().unwrap();
         let config = std::sync::Arc::new(rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap());
@@ -401,7 +417,7 @@ fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
         let scope = TransientRootScope::enter(); let socket = scope.root_nanbox(net::new_socket(SUBSYSTEM, undefined())); let holder = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         let callback = scope.root_addr(perry_ffi::alloc_closure(perry_ffi::js_function_info!(upgrade, 3; with_flags(perry_ffi::FN_BUILTIN)), 2) as i64);
         unsafe { perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, socket.get()); perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 1, holder.get()); }
-        let out = request(socket.get(), Mode::Upgrade, port, true, callback.get()); let handshakes = super::super::tls_handshakes_total(); start_on_socket(socket.get(), out, None, false).unwrap();
+        let out = request(socket.get(), Mode::Upgrade, port, true, callback.get()); let handshakes = super::super::tls_handshakes_total(); start_on_socket(socket.get(), out).unwrap();
         drive_until(|| super::super::tls_handshakes_total() == handshakes + 1 && net::queued_bytes(socket.get()) == 0 && !write_owed(socket.get()));
         let (cell, read, handle, route, refs) = diagnostics(socket.get()); assert_eq!(route, SUBSYSTEM); assert_ne!(read, "None"); net::own_set(holder.get(), "cell", cell as f64); net::own_set(holder.get(), "refs", refs as f64);
         for (key, text) in [("read", read), ("handle", handle)] { let text = scope.root_nanbox(f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(&text).as_raw()).bits())); net::own_set(holder.get(), key, text.get()); }
@@ -412,6 +428,7 @@ fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
 #[test]
 fn a_parked_socket_expires_on_its_unreferenced_deadline() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -440,16 +457,20 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
         ) as i64);
         net::once(owner.get(), "close", boxed(close.get()));
         let mut out = request(owner.get(), Mode::Normal, port, false, 0);
-        out.reuse = Some(super::super::Reuse {
-            max_free: 1,
-            idle_ms: 25,
-        });
-        start_on_socket(owner.get(), out, None, false).unwrap();
-        let deadline = Instant::now() + Duration::from_millis(500);
+        out.reuse = true;
+        // The time an Agent gives its idle sockets, and what its listener does.
+        let expired = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(expired, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        ) as i64);
+        net::once(owner.get(), "timeout", boxed(expired.get()));
+        unsafe { crate::agent::connect::call_method(owner.get(), "setTimeout", &[100.0]) };
+        start_on_socket(owner.get(), out).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(5000);
         while !JsValue::from_bits(net::get(owner.get(), "destroyed").to_bits()).to_bool() {
             assert!(
                 Instant::now() < deadline,
-                "the HTTP idle deadline must expire, not be parked"
+                "the deadline of a parked socket must expire"
             );
             perry_runtime::event_pump::js_loop_turn_bounded(2);
             unsafe {
@@ -472,6 +493,7 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
 #[test]
 fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let worker = perry_runtime::agent::enter_worker_agent();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -489,20 +511,10 @@ fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
         let agent = unsafe { crate::agent::js_http_agent_new(undefined()) };
         let out = request(owner.get(), Mode::Normal, port, false, 0);
         let request = out.request_handle;
-        // Use the request's actual existing Agent key and ownership edges.
-        let key = perry_ffi::get_handle_mut::<ClientRequestHandle>(request)
-            .map(|req| {
-                req.agent_handle = agent;
-                req.agent_active = true;
-                req.socket_snapshot = Some(old);
-                req.agent_key.clone()
-            })
-            .unwrap();
-        let agent_record = perry_ffi::get_handle_mut::<crate::agent::AgentHandle>(agent).unwrap();
-        agent_record.sockets.insert(key.clone(), 1);
-        agent_record
-            .active_socket_handles
-            .insert(key.clone(), vec![raw(owner.get())]);
+        let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(request).unwrap();
+        req.agent_handle = agent;
+        req.agent_active = true;
+        req.socket_snapshot = Some(old);
         net::destroy(owner.get());
         let host = scope.root_nanbox(f64::from_bits(
             JsValue::from_string_ptr(perry_ffi::alloc_string("127.0.0.1").as_raw()).bits(),
@@ -534,13 +546,64 @@ fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
             "delayed HTTP cleanup must preserve the reopened driver capability"
         );
         assert!(!JsValue::from_bits(net::get(owner.get(), "destroyed").to_bits()).to_bool());
-        assert!(perry_ffi::get_handle::<crate::agent::AgentHandle>(agent)
-            .unwrap()
-            .active_socket_handles
-            .get(&key)
-            .is_none_or(Vec::is_empty));
         net::destroy(owner.get());
         drop(accepted);
+        perry_runtime::agent::retire_agent(worker);
+    })
+    .join()
+    .unwrap();
+}
+
+/// Which idle socket a request of a program's Agent may take: its `getName`
+/// may join peers and TLS policies that the key keeps apart.
+#[test]
+fn an_idle_socket_serves_only_the_identity_it_was_opened_for() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let worker = perry_runtime::agent::enter_worker_agent();
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(net::new_socket(net::ROUTE, undefined()));
+        let out = request(owner.get(), Mode::Normal, 9, true, 0);
+        let opener = out.request_handle;
+        let own_check = |on: bool| {
+            let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();
+            req.tls.check_server_identity_callback = i64::from(on);
+        };
+        // The connection of a request with its own `checkServerIdentity`.
+        own_check(true);
+        let req = perry_ffi::get_handle::<ClientRequestHandle>(opener).unwrap();
+        let mut out = out;
+        out.key = super::super::pool_key(&out.url, 0, &req.tls, None).unwrap();
+        let conn = Conn::idle_for_test(out);
+        let parser = scope.root_nanbox(unsafe {
+            np::alloc_in(&PARSER, "", conn, std::mem::size_of::<Conn>(), &[])
+        });
+        unsafe { net::set_codec(owner.get(), PARSER_EDGE, parser.get(), close_parser) };
+        let set_tls = |change: fn(&mut crate::tls_client::TlsOptions)| {
+            let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();
+            req.tls = Default::default();
+            change(&mut req.tls);
+        };
+        set_tls(|_| {});
+        assert!(
+            !usable(opener, owner.get(), undefined()),
+            "the default check never ran"
+        );
+        set_tls(|tls| tls.reject_unauthorized = Some(false));
+        assert!(!usable(opener, owner.get(), undefined()));
+        // The same policy, declared by the Agent, is not a per-request check.
+        with_conn(&RootedSocket::new(owner.get()), |conn| {
+            let req = perry_ffi::get_handle::<ClientRequestHandle>(opener).unwrap();
+            let url = url::Url::parse(&req.url).unwrap();
+            conn.set_key_for_test(super::super::pool_key(&url, 0, &req.tls, None).unwrap());
+        });
+        assert!(
+            usable(opener, owner.get(), undefined()),
+            "the policy it was opened under"
+        );
+        let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();
+        req.url = "https://127.0.0.2:9/client".into();
+        assert!(!usable(opener, owner.get(), undefined()), "another host");
         perry_runtime::agent::retire_agent(worker);
     })
     .join()

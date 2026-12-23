@@ -1,5 +1,12 @@
 //! Feature gates that read the `Debug` text of a module's lowered HIR.
 
+/// `Bun.serve(...)`, or `serve(...)` imported from "bun" (#16579). The static
+/// call lowers to `NativeMethodCall { module: "bun", class_name: None,
+/// object: None, method: "serve", .. }`, verbatim from `--print-hir`.
+pub(super) fn debug_hir_uses_bun_serve(hir_debug: &str) -> bool {
+    hir_debug.contains(r#"module: "bun", class_name: None, object: None, method: "serve""#)
+}
+
 pub(super) fn debug_hir_uses_regex(hir_debug: &str) -> bool {
     hir_debug.contains("RegExp") // RegExp / RegExpDynamic / RegExpEscape / RegExpExec{Index,Groups}
         || hir_debug.contains("StringMatch") // dedicated .match / .matchAll variants

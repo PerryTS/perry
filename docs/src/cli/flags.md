@@ -51,6 +51,12 @@ The nearest `perry.json` above the entry can hold the same expressions:
 }
 ```
 
+A CommonJS `require('./x')` that only a dead branch reaches is not compiled in:
+`--define process.env.FLAG=undefined` drops the files behind
+`if (process.env.FLAG)`. Only defines and the target's `process.platform`
+decide; a variable no define sets keeps both branches. A module that uses
+`require` other than as `require('<literal>')` keeps every file.
+
 Strings in `perry.json` are JavaScript expressions, as in Bun's `define` map.
 Existing `package.json` `perry.define` strings keep their literal-string
 meaning. Precedence is package literals, then `perry.json`, then CLI flags;
@@ -278,13 +284,15 @@ The program's static shape seed image (the precomputed key lists and records of 
 | Flag | Description |
 |---|---|
 | `-o, --output <PATH>` | Output executable, bundle, shared library, archive, or object path. |
-| `--platform node\|bun` | Select the JavaScript host global surface. `node` is the default; `bun` installs a real, stable `Bun === globalThis.Bun` namespace. |
+| `--platform node\|bun` | Select the JavaScript host global surface. `node` is the default; `bun` installs a real, stable `Bun === globalThis.Bun` namespace and, as JavaScriptCore does, makes a JS call in tail position (`return f(x)`) to another function with the same calling convention reuse its caller's frame on x86-64 and ARM64 macOS, iOS, tvOS, watchOS, visionOS and Linux, on x86-64 Windows, and on WebAssembly (`--target wasip1`, `wasip2` and `web`, through `return_call`, which the host must support), so deep tail recursion does not overflow the stack; such frames are then absent from `Error.stack` (Android, OpenHarmony, ARM64 Windows and arm64_32 watchOS keep every frame), and unbounded tail recursion loops (still stoppable by `worker.terminate()`) instead of throwing `RangeError`. A caller that passes the address of its own stack slots to a helper that may keep it (any but an audited few, such as `push` and object literals) keeps its frame, and `--debug-symbols` keeps every frame. |
 | `--libc glibc\|musl` | Select Linux libc/linkage; `musl` upgrades the corresponding Linux target to a fully static headless build. |
 | `--app-bundle-id <ID>` | Bundle identifier required by home-screen widget targets. |
 | `--bundle-extensions <DIR>` | Discover and statically bundle native extension packages from a directory. |
-| `--type-check` | Run the native TypeScript checker (`@typescript/native-preview`) before codegen. |
+| `--type-check` | Run the native TypeScript checker (`typescript` 7.1.2) before codegen. |
 | `--min-windows-version 7\|8\|10` | Set the Windows PE compatibility floor; ignored for non-Windows targets. |
 | `--windows-subsystem auto\|console\|windows` | Select the Windows PE subsystem instead of relying on import-based auto detection. |
+| `--emit-intents <PATH>` | Write the manifest of the program's [`@tool` methods](../tools/overview.md) to `PATH`. |
+| `--intents-format json\|markdown\|mcp\|swift` | Format of the `--emit-intents` manifest: Perry's JSON manifest (default), Markdown documentation, an MCP `tools/list` result, or a Swift App Intents source. `swift` needs a perry built with the `backend-swiftui` feature, as the default build is. |
 | `--skip-swift-build` | For Apple widget targets, emit SwiftUI source and metadata without invoking `swiftc`. |
 | `--p12-keystore <PATH>` / `--p12-password <VALUE>` | Select HarmonyOS HAP signing material. Prefer the corresponding environment/config sources for secrets. |
 | `--harmonyos-cert <PATH>` | HarmonyOS application certificate chain. |
@@ -484,6 +492,7 @@ the generating asset module where applicable.
 | `--disable-buffer-fast-path` | Disable native Buffer/Uint8Array load/store lowering for A/B diagnosis. |
 | `--explain-lowering` | Emit a type-lowering evidence report; implies native-region verification. |
 | `--opt-report[=json]` | Report which values Perry could **not** statically type, why, and whether you can fix it. Text by default; `--opt-report=json` emits a stable schema for tooling. Also settable via `PERRY_OPT_REPORT=1` |
+| `--emit-types <DIR>` | Experimental: write each module's source into `DIR` with the types Perry proved inserted as TypeScript annotations. See below. |
 | `--statepoint-report[=json]` | Report native-stack GC root pressure: calls with live roots, audited non-collecting calls omitted, relocations, plain-map fallbacks, and live-root widths. Research-only; reports the mandatory native statepoint backend (the plain stack-map and explicit-bridge modes it also named are gone) |
 
 The `--trace`/`--focus` pair localizes "compiled to the wrong thing" bugs:
@@ -554,6 +563,63 @@ yet. `--opt-report=json` carries the same data under `schema_version: 1`;
 diffing two builds' JSON is a cheap CI check against a representation
 silently regressing to zero.
 
+### `--emit-types` — write the proven types back out (experimental)
+
+`--emit-types <DIR>` is the positive half of the same analysis. Each module
+with at least one proven binding is written to `DIR` at its project-relative
+path, with an annotation inserted on the declaration of every local Perry
+proved: `number` for canonical integer slots, `string` for canonical string
+slots whose initializer and every later write are runtime strings (not
+`o.toString()` on a receiver that may define its own `toString`), and `number[]` for `Ptr<NumArray>` locals. A function whose
+whole-program signature Perry proves (its typed `$sig` body is its only body)
+also gets `number` (or `number[]` for an Array whose elements are all Numbers)
+on each proven parameter written as a plain name, and on its return type after
+the `)` of its parameter list, whatever the parameters look like, when the body
+follows it. Only function declarations carry such a signature: a function
+expression (`const f = function () {}`) or an arrow is a closure and gets no
+parameter or return annotation. A parameter list holding a template literal, a
+`/`, or a generic `<T>` gets no return annotation. `.js`/`.mjs`/`.cjs`/`.jsx`
+modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
+
+```console
+$ perry compile label.js -o label --emit-types typed
+--emit-types: 4 annotation(s) in 1 file(s) under typed
+$ cat typed/label.ts
+function label(k: number): number {
+  const s = "item";
+  let parts: string = "";
+  for (let j: number = 0; j < k; j++) parts += s;
+  return parts.length;
+}
+console.log(label(3));
+```
+
+A binding is annotated only when the proof covers it unconditionally: a
+binding without a proof, one two analyses disagree on, one whose integer
+proof rests on a typed-array read coerced with ToInt32 (it may hold
+`undefined`), a local of a function
+that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
+head, a later declarator of a list, an already-annotated binding, and a `const`
+whose initializer starts with a literal (TypeScript gives it the literal type,
+which a computed key such as `obj[K]` needs) are left as written. A `Ptr<Shape>` local gets its class name when the class is
+declared once, at the start of a line, in the same module, has no type
+parameters, and its name appears nowhere else in the module but after `new` or
+`instanceof` (so no type parameter, alias or local can shadow it), or the object type of its record literal (`{ x: number; s: any; }`,
+`number` only for fields whose every store is proven numeric) when the source
+literal spells out every key itself; a `{}` filled in by later stores keeps no
+annotation. CommonJS
+modules Perry wraps are skipped. The build behind `--emit-types` inlines no call,
+since an inlined call no longer reaches its callee: a signature proven
+without that call would contradict the source, such as `x: number[]` on a
+function also called with a string. The inliner's other passes still run. The compile fails, writing nothing, when a
+destination would replace any input source or resolves outside `DIR` through a
+symlink. The annotations are bounded by the proof rate
+`--opt-report` measures, so most bindings in dynamic code stay unannotated.
+`scripts/emit_types_accuracy.py` measures the annotations against real code:
+it erases the types of `.ts` files with Node, compiles the result, and compares
+each emitted annotation with the one the author wrote; with `--tsc`, it also
+counts the type errors an annotation adds to the file.
+
 ## Output Optimization
 
 | Flag | Description |
@@ -565,6 +631,10 @@ silently regressing to zero.
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |
 | `--no-auto-optimize` | Use the prebuilt full runtime/stdlib instead of rebuilding the smallest reachable feature set. |
 | `--fast-math` | Permit floating-point reassociation; see [Fast-math](fast-math.md). |
+| `--facts production\|off\|dev` | Choose the normal analysis (default), skip analysis or stop at the first unknown value. See [Whole-program analysis](whole-program-analysis.md). |
+| `--facts-budget <UNITS\|unlimited>` | Set a work budget (default: unlimited). Zero also means unlimited. |
+| `--facts-stop-at <N>` | In dev mode, stop at unknown number N (default 1). |
+| `--facts-list-unknown` | In dev mode, list all unknown values and continue. |
 | `--fp-contract off\|on\|fast` | Control fused multiply-add contraction separately from reassociation. |
 | `--record-function-order` | Build a binary that appends each compiled function's name to `$PERRY_FUNCTION_ORDER_OUT` the first time it runs; see [Function Order](function-order.md). |
 | `--function-order <FILE>` | Place the functions a recording listed first and together, in list order, so startup code shares pages; unknown names are ignored. See [Function Order](function-order.md). |
@@ -602,15 +672,16 @@ shrink less, proportionally.
 |------|-------------|
 | `--enable-js-runtime` | Enable V8 JavaScript runtime for unsupported npm packages |
 | `--enable-wasm-runtime` | Force-link the wasmi WebAssembly host runtime (auto-detected when `WebAssembly.*` is referenced; needed only when loading via dlopen / FFI without a static reference) |
-| `--type-check` | Enable type checking via tsgo IPC |
+| `--type-check` | Enable type checking via TypeScript |
 | `--strict-eval` | Legacy compatibility option; current dynamic-code lowering does not enforce a general rejection gate. See [dynamic code limits](../language/limitations.md#dynamic-code-and-module-loading). |
+| `--allow-computed-builtin-writes` | Let a store under a run-time key (`obj[key] = f`) replace a built-in that the program calls directly, such as `Buffer.from` or `setTimeout`, instead of throwing a `TypeError`. Also `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`. See [replacing built-in functions](../language/limitations.md#replacing-built-in-functions). |
 | `--strict-dynamic-import` | Reject unresolved asynchronous import specifiers during module collection. Supported resolvable forms and synchronous `require()` are unaffected. `PERRY_ALLOW_EVAL=1` disables this check. |
 | `--strict-unimplemented` | Fail at compile time when a recognized but unimplemented Node/stdlib API is referenced instead of emitting a deferred runtime error. |
 | `--emit-attest` | Emit `<binary>.attest.json`; see [Binary attestation](emit-attest.md). |
 | `--emit-sandbox` | Emit the platform sandbox sidecar; see [Sandbox profiles](emit-sandbox.md). |
 | `--lockdown` | Refuse reachable arbitrary-code-execution surfaces; see [Lockdown](lockdown.md). |
 
-`--type-check` requires a project `tsconfig.json` and the verified preview build: install with `npm install --save-dev @typescript/native-preview@7.0.0-dev.20260612.1`. It reports configuration, syntax, and type errors and stops compilation on errors. If tsgo is missing or has an unsupported version, Perry warns and continues without checking. The preview API has no version handshake, so other builds are explicitly refused before IPC.
+`--type-check` requires a project `tsconfig.json` and the verified TypeScript release: install with `npm install --save-dev typescript@7.1.2`. It reports configuration errors (including options TypeScript has removed, such as `baseUrl`), syntax errors, and type errors, and stops compilation on errors. If TypeScript is missing or has an unsupported version, Perry warns and continues without checking. Perry uses the nearest `node_modules/typescript`, or the `tsc` in `PATH` when the project has none. The compiler's IPC protocol has no version handshake, so other versions are explicitly refused before IPC.
 
 ## Environment Variables
 
@@ -625,6 +696,9 @@ shrink less, proportionally.
 | `PERRY_UPDATE_SERVER` | Custom update server URL |
 | `CI=true` | Auto-skip update checks (set by most CI systems) |
 | `RUST_LOG` | Debug logging level (`debug`, `info`, `trace`) |
+| `PERRY_FACTS_MODE` | Same modes as `--facts`. The flag takes precedence. |
+| `PERRY_FACTS_MAX_WORK` | The whole-program analysis's work budget, same as `--facts-budget` (0 = unlimited; the flag wins) |
+| `PERRY_PROGRAM_FACTS=0` | No whole-program analysis, same as `--facts off` |
 | `PERRY_OPT_REPORT` | `1`/`text` or `json` — same as `--opt-report[=json]`, for driving the report from an environment where adding a flag is awkward |
 
 The native-stack GC root-pressure report has **no** environment spelling: use

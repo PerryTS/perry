@@ -18,138 +18,152 @@
 use super::*;
 use perry_runtime::{js_get_string_pointer_unified, js_jsvalue_to_string};
 
-/// Clear metadata left by an earlier Response whose init evaluation threw
-/// before `js_response_new` could consume it.
+/// WebIDL's conversion of a `BodyInit`: an object of no body kind becomes its
+/// string. Any other value is returned as it is, because its bytes are copied
+/// (`js_response_body_init_ptr`) after the init's getters, which may write to it.
+///
+/// It leaves no per-thread state, so the caller may run any JS between the two.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_response_body_init_reset() -> f64 {
-    reset_pending_fetch_body_init();
-    f64::from_bits(TAG_UNDEFINED)
+pub extern "C" fn js_response_body_convert(value: f64) -> f64 {
+    let _fetch_roots = lifecycle::pin_handles(&[value]);
+    if !JSValue::from_bits(value.to_bits()).is_pointer() {
+        return value;
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(value);
+    let is_bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
+        perry_runtime::buffer::bytes::bytes(value, scope).is_ok()
+    });
+    // The BunFile and iterator probes read properties, which can collect.
+    let kept = is_bytes
+        || data_body_id(value).is_some()
+        || is_url_search_params(value)
+        || crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value))
+        || perry_runtime::bun_compat::is_bun_file(value)
+        || unsafe { crate::streams::has_async_iterator(rooted.get_nanbox_f64()) };
+    if kept {
+        return rooted.get_nanbox_f64();
+    }
+    let string = js_jsvalue_to_string(rooted.get_nanbox_f64());
+    perry_runtime::value::js_nanbox_string(string as i64)
 }
 
-/// Coerce a `Response` body-init value to a `*const StringHeader` (returned as
-/// i64, mirroring `js_get_string_pointer_unified`).
+/// The registry id of a Blob, File or FormData, or of the one that backs an
+/// instance of a subclass.
+fn data_body_id(value: f64) -> Option<usize> {
+    let native = perry_runtime::object::js_fetch_unwrap_handle(value);
+    let native = JSValue::from_bits(native.to_bits());
+    let id = native.is_handle().then(|| native.as_handle())?;
+    matches!(js_fetch_handle_kind(id), 4..=6).then_some(id)
+}
+
+fn is_url_search_params(value: f64) -> bool {
+    let object = JSValue::from_bits(value.to_bits());
+    object.is_pointer()
+        && (perry_runtime::url_hooks::shape_is_url_search_params(object.as_pointer())
+            || perry_runtime::url_hooks::url_search_params_backing_of(value).is_some())
+}
+
+/// Node's `extractBody`: the bytes of a `BodyInit` and the Content-Type they
+/// give. The type goes to `PENDING_FETCH_BODY_CONTENT_TYPE`.
 ///
-/// A `ReadableStream` handle — e.g. another Response's `.body` — is a plain
-/// numeric f64 id with no NaN-box tag, so the generic string coercion would
-/// stringify the handle to its number and discard the real bytes. Hono re-wraps
-/// responses to mutate headers via `new Response(res.body, res)`, so the body
-/// must be DRAINED from the stream's buffered chunks instead. Any non-stream
-/// value falls back to the normal coercion, so plain string bodies
-/// (`c.json`/`c.text`) are unaffected.
-///
-/// A binary body (Buffer / typed array / ArrayBuffer / Blob / IncomingMessage)
-/// returns null and leaves its bytes in `PENDING_FETCH_BODY_BYTES` for the
-/// constructor, so a body over the maximum string length is still accepted.
+/// A string body is returned as a `*const StringHeader` (as i64). Every other
+/// kind returns null and leaves its bytes or its stream in the pending cells
+/// for the constructor, so a body over the maximum string length is accepted.
 ///
 /// The realm declarations of `fetch`, `Request` and `Response` state what
-/// this runs on a body: `coerce(body, ToPrimitive)` (the ToString arm) and
-/// `coerce(body, AsyncIterate)` (the async-iterable arm); a byte view, Blob,
-/// IncomingMessage or ReadableStream runs no protocol (a stream's source
-/// callbacks are declared on its constructor). Change them together.
+/// this and `js_response_body_convert` run on a body: `coerce(body,
+/// ToPrimitive)` (the ToString arm) and `coerce(body, AsyncIterate)` (the
+/// async-iterable arm); a byte view, Blob, IncomingMessage or ReadableStream
+/// runs no protocol (a stream's source callbacks are declared on its
+/// constructor). Change them together.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     let _fetch_roots = lifecycle::pin_handles(&[value]);
-    set_pending_fetch_body_bytes(None);
-    set_pending_fetch_body_content_type(
-        JSValue::from_bits(value.to_bits())
-            .is_any_string()
-            .then_some(BODY_CONTENT_TYPE_TEXT_PLAIN),
-    );
-    // A binary body — Buffer / Uint8Array / typed array / ArrayBuffer — must
-    // copy its RAW bytes. Such a value is a BufferHeader/TypedArrayHeader
-    // pointer, NOT a StringHeader; passing it straight to `string_from_header`
-    // read the byte length but data at the wrong offset (zero-fill), so the
-    // payload came back all zeroes (#5435). The copied bytes go to the
-    // constructor out of band (null pointer here), never as a StringHeader: a
-    // binary body may exceed the maximum string length.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(value);
+    reset_pending_fetch_body_init();
+    let jsval = JSValue::from_bits(value.to_bits());
+    if jsval.is_undefined() || jsval.is_null() {
+        return 0;
+    }
+    if jsval.is_any_string() {
+        set_pending_fetch_body_content_type(Some(BODY_CONTENT_TYPE_TEXT_PLAIN.into()));
+        return js_get_string_pointer_unified(value);
+    }
+    // A byte view is not a StringHeader: its data sits at another offset (#5435).
     if let Some(bytes) = unsafe { body_value_buffer_bytes(value) } {
         set_pending_fetch_body_bytes(Some(bytes));
         return 0;
     }
-    // A Blob / File body contributes its raw bytes. Blob handles are handle-band
-    // ids (>= FETCH_HANDLE_BAND_START, 0x40000), NOT real pointers, so they must
-    // be recognized here: otherwise the object-body fallback below runs
-    // `js_jsvalue_to_string` on the id and dereferences it → SIGSEGV. This is the
-    // Response-constructor twin of the nested-Blob crash (#6231).
-    {
-        let jsval = JSValue::from_bits(value.to_bits());
-        if jsval.is_handle() {
-            let addr = jsval.as_handle();
-            {
-                if let Some(bytes) = crate::fetch::blob_bytes_clone(addr) {
-                    set_pending_fetch_body_bytes(Some(bytes));
-                    return 0;
-                }
-            }
-        }
+    if let Some(id) = data_body_id(value) {
+        let (bytes, content_type) = match body_metadata::serialize_form_data(id) {
+            Some((bytes, content_type)) => (bytes, content_type),
+            None => match BLOB_REGISTRY.lock().unwrap().get(&id) {
+                Some(blob) => (blob.body.clone(), blob.content_type.clone()),
+                None => Default::default(),
+            },
+        };
+        set_pending_fetch_body_bytes(Some(bytes));
+        set_pending_fetch_body_content_type(
+            (!content_type.is_empty()).then(|| content_type.into()),
+        );
+        return 0;
     }
-    // Only a stream-band handle can be a stream; skip the registry probe for
-    // everything else.
-    {
-        // A live ReadableStream object. Stash it (its value, traced by the
-        // fetch scanner) for the constructor that requested the body-init
-        // conversion: Request drains it to bytes, while Response preserves it
-        // lazily because transformed SSR streams often produce data only when
-        // the downstream consumer pulls.
-        if crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value)) {
-            PENDING_FETCH_BODY_STREAM.with(|pending| pending.set(value.to_bits()));
-            return 0;
-        }
+    // Request drains the stream to bytes, while Response keeps it lazy:
+    // transformed SSR streams often produce data only when the downstream
+    // consumer pulls.
+    if crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value)) {
+        PENDING_FETCH_BODY_STREAM.with(|pending| pending.set(value.to_bits()));
+        return 0;
     }
     // #5437: a Node `IncomingMessage` body — the request-body bridge Next.js's
     // `NextRequestAdapter.fromNodeNextRequest` relies on (it sets the web
     // `Request`/`Response` body to the underlying `IncomingMessage`).
-    {
-        let jsval = JSValue::from_bits(value.to_bits());
-        if jsval.is_handle() {
-            if let Some(bytes) = unsafe { incoming_message_raw_body_bytes(jsval.as_handle()) } {
-                set_pending_fetch_body_bytes(Some(bytes));
-                return 0;
-            }
+    if jsval.is_handle() {
+        if let Some(bytes) = unsafe { incoming_message_raw_body_bytes(jsval.as_handle()) } {
+            set_pending_fetch_body_bytes(Some(bytes));
+            return 0;
         }
+    }
+    if jsval.is_pointer() {
         // A heap `IncomingMessage` (every server request): its body is still
         // buffered in perry-ext-http, and reading it as an async iterable here
         // would need the event loop the constructor cannot run.
-        if jsval.is_pointer() {
-            if let Some(bytes) = perry_runtime::object::http_incoming_body(value)
-                .and_then(|body| unsafe { body_value_buffer_bytes(body) })
-            {
-                set_pending_fetch_body_bytes(Some(bytes));
-                return 0;
+        if let Some(bytes) = perry_runtime::object::http_incoming_body(value)
+            .and_then(|body| unsafe { body_value_buffer_bytes(body) })
+        {
+            set_pending_fetch_body_bytes(Some(bytes));
+            return 0;
+        }
+        // `new Response(Bun.file(path))`: the file's bytes, typed by its
+        // extension as Bun types them. A BunFile is a plain object.
+        if let Some(file) = perry_runtime::bun_compat::bun_file_body(rooted.get_nanbox_f64()) {
+            set_pending_fetch_body_content_type(Some(file.mime.into()));
+            match file.bytes {
+                Ok(bytes) => set_pending_fetch_body_bytes(Some(bytes)),
+                // Bun reads the file when the body is sent, so the read error
+                // surfaces there (`js_bun_http_response_body_error`).
+                Err(errno) => set_pending_fetch_body_file_error((file.path, errno)),
             }
+            return 0;
+        }
+        // An async iterable (e.g. an async generator) is a streamed body. The
+        // consumer converts it; see `PENDING_FETCH_BODY_ITERABLE`.
+        if unsafe { crate::streams::has_async_iterator(rooted.get_nanbox_f64()) } {
+            set_pending_fetch_body_iterable(rooted.get_nanbox_f64());
+            return 0;
         }
     }
-    // A heap-object body — a boxed `String` (hono's `raw()` / JSX `c.html()`
-    // returns `new String(value)` with an `isEscaped` expando), an array, or a
-    // plain object — is a `POINTER_TAG` value. `js_get_string_pointer_unified`
-    // would hand back that object's raw address verbatim, so `js_response_new`
-    // then read a bogus `byte_len` off the `ObjectHeader` (offset 4) and
-    // `memmove`'d ~4 GB of it → SIGSEGV on the first server-rendered admin page
-    // (#5453). The old `string_from_header` path survived only by luck: its
-    // `str::from_utf8` bailed on the first non-UTF-8 byte and returned an empty
-    // body; #5435's lossless raw-byte read removed that accidental guard.
-    //
-    // Per the Fetch spec a non-stream/non-buffer body is coerced with ToString,
-    // so route object bodies through the runtime's ToString (`valueOf`/
-    // `toString`/`[Symbol.toPrimitive]`) — for a boxed `String` that yields its
-    // underlying primitive, the result is always a real `StringHeader`.
-    if JSValue::from_bits(value.to_bits()).is_pointer() {
-        let addr = JSValue::from_bits(value.to_bits()).as_pointer::<u8>() as usize;
-        // A handle-band id that wasn't a Blob (a Headers/Request/… handle used
-        // as a body) has no byte payload and is not a real heap object — don't
-        // deref it via ToString (that was the crash path); fall through instead.
-        if !perry_runtime::value::addr_class::is_handle_band(addr) {
-            // An async iterable (e.g. an async generator) is a streamed body,
-            // not a ToString one. The consumer converts it; see
-            // `PENDING_FETCH_BODY_ITERABLE`.
-            if unsafe { crate::streams::has_async_iterator(value) } {
-                set_pending_fetch_body_iterable(value);
-                return 0;
-            }
-            return js_jsvalue_to_string(value) as i64;
-        }
-    }
-    js_get_string_pointer_unified(value)
+    let content_type = if is_url_search_params(rooted.get_nanbox_f64()) {
+        "application/x-www-form-urlencoded;charset=UTF-8"
+    } else {
+        BODY_CONTENT_TYPE_TEXT_PLAIN
+    };
+    let string = js_jsvalue_to_string(rooted.get_nanbox_f64());
+    // Below the ToString, whose JS may construct a Response of its own.
+    set_pending_fetch_body_content_type(Some(content_type.into()));
+    string as i64
 }
 
 /// A Node `IncomingMessage` used as a fetch body: Next.js's
@@ -653,12 +667,10 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
         return None;
     }
     let form_f64 = handle_to_f64(form_id);
-    let str_arg = |i: usize| -> *const StringHeader {
-        if i < args.len() {
-            js_get_string_pointer_unified(args[i]) as *const StringHeader
-        } else {
-            std::ptr::null()
-        }
+    let arg = |i: usize| -> f64 {
+        args.get(i)
+            .copied()
+            .unwrap_or(f64::from_bits(TAG_UNDEFINED))
     };
     unsafe {
         match method {
@@ -686,11 +698,13 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
                     .copied()
                     .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             )),
-            "delete" => Some(js_form_data_delete(form_f64, str_arg(0))),
-            "get" => Some(js_form_data_get(form_f64, str_arg(0))),
-            "getAll" => Some(js_form_data_get_all(form_f64, str_arg(0))),
-            "has" => Some(js_form_data_has(form_f64, str_arg(0))),
-            "entries" | "Symbol.iterator" | "@@iterator" => Some(js_form_data_entries(form_f64)),
+            "delete" => Some(js_form_data_delete(form_f64, arg(0))),
+            "get" => Some(js_form_data_get(form_f64, arg(0))),
+            "getAll" => Some(js_form_data_get_all(form_f64, arg(0))),
+            "has" => Some(js_form_data_has(form_f64, arg(0))),
+            "entries" | "Symbol.iterator" | "@@iterator" => Some(
+                perry_runtime::array::array_values_iter(js_form_data_entries(form_f64)),
+            ),
             "keys" => Some(js_form_data_keys(form_f64)),
             "values" => Some(js_form_data_values(form_f64)),
             "forEach" => {
@@ -698,76 +712,48 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
                     .first()
                     .copied()
                     .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-                Some(js_form_data_for_each(form_f64, cb))
+                let this_arg = args
+                    .get(1)
+                    .copied()
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+                Some(form_data_for_each_with(form_f64, form_f64, cb, this_arg))
             }
             _ => None,
         }
     }
 }
 
-/// Try to dispatch a method call on a Blob handle. Returns `None` for unknown
-/// ids or methods.
-#[doc(hidden)]
+impl BlobData {
+    fn interface(&self) -> &'static str {
+        if self.file_name.is_some() {
+            "File"
+        } else {
+            "Blob"
+        }
+    }
+}
+
 pub fn dispatch_blob_method(blob_id: usize, method: &str, args: &[f64]) -> Option<f64> {
-    let _fetch_roots = lifecycle::pin_handles(&[handle_to_f64(blob_id)]);
-    {
-        let guard = BLOB_REGISTRY.lock().unwrap();
-        guard.get(&blob_id)?;
-    }
-    let blob_f64 = handle_to_f64(blob_id);
-    unsafe {
-        match method {
-            "text" => {
-                let promise = js_blob_text(blob_f64);
-                Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
-            }
-            "arrayBuffer" => {
-                let promise = js_blob_array_buffer(blob_f64);
-                Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
-            }
-            "bytes" => {
-                let promise = js_blob_bytes(blob_f64);
-                Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
-            }
-            "slice" => {
-                let start = args.first().copied().unwrap_or(f64::NAN);
-                let end = args.get(1).copied().unwrap_or(f64::NAN);
-                Some(js_blob_slice(blob_f64, start, end, std::ptr::null()))
-            }
-            _ => None,
-        }
-    }
+    let interface = BLOB_REGISTRY.lock().unwrap().get(&blob_id)?.interface();
+    let handle = handle_to_f64(blob_id);
+    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64_slice(args);
+    let callee =
+        perry_runtime::object::fetch_handle_property(blob_id, interface, method.as_bytes());
+    let args = perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    Some(unsafe {
+        perry_runtime::closure::js_native_call_value(
+            f64::from_bits(callee.bits()),
+            perry_runtime::JsThis::from_f64(handle),
+            args.as_ptr(),
+            args.len(),
+        )
+    })
 }
 
-/// Try to read a property off a Blob handle by registry id.
-/// Returns `None` if the id isn't a known Blob or the property is unknown.
-#[doc(hidden)]
 pub fn dispatch_blob_property(blob_id: usize, prop: &str) -> Option<f64> {
     let _fetch_roots = lifecycle::pin_handles(&[handle_to_f64(blob_id)]);
-    // Membership only; every allocating arm below runs with the guard dropped
-    // (a collection triggered by the allocation locks this registry).
-    if !BLOB_REGISTRY.lock().unwrap().contains_key(&blob_id) {
-        return None;
-    }
-    if matches!(prop, "text" | "arrayBuffer" | "bytes" | "slice") {
-        unsafe extern "C" {
-            fn js_class_method_bind(
-                instance: f64,
-                method_name_ptr: *const u8,
-                method_name_len: usize,
-            ) -> f64;
-        }
-        let name: &'static [u8] = match prop {
-            "text" => b"text",
-            "arrayBuffer" => b"arrayBuffer",
-            "bytes" => b"bytes",
-            "slice" => b"slice",
-            _ => unreachable!(),
-        };
-        return Some(unsafe {
-            js_class_method_bind(handle_to_f64(blob_id), name.as_ptr(), name.len())
-        });
-    }
     let text = {
         let guard = BLOB_REGISTRY.lock().unwrap();
         let blob = guard.get(&blob_id)?;
@@ -776,7 +762,16 @@ pub fn dispatch_blob_property(blob_id: usize, prop: &str) -> Option<f64> {
             "type" => blob.content_type.clone(),
             "name" => blob.file_name.clone()?,
             "lastModified" => return blob.last_modified_ms,
-            _ => return None,
+            _ => {
+                let interface = blob.interface();
+                drop(guard);
+                let value = perry_runtime::object::fetch_handle_property(
+                    blob_id,
+                    interface,
+                    prop.as_bytes(),
+                );
+                return Some(f64::from_bits(value.bits()));
+            }
         }
     };
     let p = js_string_from_bytes(text.as_ptr(), text.len() as u32);

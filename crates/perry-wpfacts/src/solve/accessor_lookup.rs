@@ -93,13 +93,14 @@ impl Model {
     pub(super) fn accessor_functions(&mut self, holder: Tok, key: Key, dst: NodeId, setter: bool) {
         self.symbol_access(holder, holder, key, ChainAct::Lookup { dst, setter });
         let star = self.atom(crate::STAR_KEY);
+        let num = self.atom(NUM_KEY);
         let keys = match key {
-            Key::Named(a) if a != star => vec![a, star],
+            Key::Named(a) if a != star => vec![a, star, num],
             Key::Named(a) => vec![a],
             Key::Any(_) => self.accessor_keys.get(&holder).cloned().unwrap_or_default(),
         };
         for a in keys {
-            if a != star && !self.key_may_name(key, a) {
+            if a != star && !self.acc_key_admits(key, a) {
                 continue;
             }
             if let Some((getters, setters)) = self.accessors.get(&(holder, a)) {

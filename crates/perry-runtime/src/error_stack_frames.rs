@@ -49,6 +49,47 @@
 use super::*;
 use std::sync::OnceLock;
 
+#[cfg(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[path = "error_debug_lines.rs"]
+mod debug_lines;
+
+/// CALLLOC1: `    at <file>:<line>` of the innermost compiled-JS frame on the
+/// current stack, read from the DWARF line table of a `--debug-symbols`
+/// build; `None` in any other build (no reader installed, nothing walked) or
+/// when the table has no line there.
+///
+/// That frame's return address minus one is the call instruction that left
+/// it: the dispatch (or allocation) whose call site #5247 used to store in a
+/// thread-local before every call. The walk is unfiltered: it must see frames
+/// the JS-only capture leaves out (closures, getters and async bodies carry no
+/// registered name and, on x86-64 Linux, sit outside the JS text section).
+/// Runtime frames lie in no Perry line sequence and are passed over.
+#[cfg(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[inline(never)]
+fn innermost_js_frame_line() -> Option<String> {
+    if !debug_lines::installed() {
+        return None;
+    }
+    let mut pcs = [0usize; MAX_REPORTED_FRAMES];
+    let n = walk::capture(&mut pcs);
+    debug_lines::innermost_js_line(&pcs[..n])
+}
+
+/// Targets whose capture walks no frames have no frame to look up.
+#[cfg(not(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+)))]
+fn innermost_js_frame_line() -> Option<String> {
+    None
+}
+
 #[cfg(all(test, unix))]
 static STATIC_SYMBOL_SPAWN_ATTEMPTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -65,6 +106,10 @@ per_test_global! {
 /// walks); the frame-pointer targets keep every native frame, which covers
 /// node's default of 10 JS frames plus the runtime frames between them.
 pub(crate) const MAX_CAPTURED_FRAMES: usize = 16;
+
+/// Frames a diagnostic report names ([`native_stack`]).
+#[cfg(unix)]
+pub(crate) const MAX_REPORTED_FRAMES: usize = 64;
 
 /// V8's default `Error.stackTraceLimit`: the limit when no `Error`
 /// constructor exists yet, and for a payload that carries none.
@@ -173,7 +218,7 @@ fn decode_pcs(blob: &[u8]) -> Vec<usize> {
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
 mod walk {
-    use super::MAX_CAPTURED_FRAMES;
+    use super::{MAX_CAPTURED_FRAMES, MAX_REPORTED_FRAMES};
 
     /// A frame record is two words and must be word-aligned; anything else is
     /// a corrupt chain and abandons the walk, exactly as the collector's
@@ -303,9 +348,10 @@ mod walk {
     /// `out.len()` of them. A frame is JS when its function (the covering
     /// FDE's start) lies in the JS text section: exactly the bodies
     /// `render_frames` can name, decided by where the code lives (two
-    /// compares, no lookup), so the walk stops once it holds
-    /// `Error.stackTraceLimit` of them and stores no runtime frame. A frame
-    /// no table covers is kept for the resolver to judge.
+    /// compares), so the walk stops once it holds `Error.stackTraceLimit` of
+    /// them and stores no runtime frame. A body without a name lies outside
+    /// it; its frame counts where a function with a name is inlined at the
+    /// call. A frame no table covers is kept for the resolver to judge.
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     pub(super) fn capture_js(
         origin: Origin,
@@ -318,8 +364,11 @@ mod walk {
             return 0;
         }
         let (lo, hi) = js_text_bounds();
-        crate::eh_walker::capture_js_return_addresses(origin, out, top, |_pc, start| {
-            start == 0 || (lo..hi).contains(&(start as usize))
+        crate::eh_walker::capture_js_return_addresses(origin, out, top, |pc, start| {
+            let (pc, start) = (pc as usize, start as usize);
+            start == 0
+                || (lo..hi).contains(&start)
+                || super::inline_frames::holds_a_named_frame(pc, start, lo..hi)
         })
     }
 
@@ -342,13 +391,14 @@ mod walk {
     /// where the frame-pointer walk below starts.
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     #[inline(never)]
-    pub(super) fn capture(out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
+    pub(super) fn capture(out: &mut [usize]) -> usize {
         let top = stack_top();
         if top == 0 {
             return 0;
         }
-        let mut pcs = [0usize; MAX_CAPTURED_FRAMES + 1];
-        let n = crate::eh_walker::capture_return_addresses(&mut pcs, top);
+        let mut pcs = [0usize; MAX_REPORTED_FRAMES + 1];
+        let want = out.len().min(MAX_REPORTED_FRAMES);
+        let n = crate::eh_walker::capture_return_addresses(&mut pcs[..want + 1], top);
         if n <= 1 {
             return 0;
         }
@@ -360,7 +410,7 @@ mod walk {
     /// AArch64 Linux defaults; generated code always), so the chain is the
     /// walk: two loads per frame.
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-    pub(super) fn capture(out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
+    pub(super) fn capture(out: &mut [usize]) -> usize {
         let top = stack_top();
         if top == 0 {
             return 0;
@@ -381,7 +431,7 @@ mod walk {
         if fp < low {
             return 0;
         }
-        while n < MAX_CAPTURED_FRAMES && fp != 0 {
+        while n < out.len() && fp != 0 {
             if fp & FRAME_RECORD_ALIGN_MASK != 0 {
                 break;
             }
@@ -416,7 +466,7 @@ mod walk {
 
     /// Windows and the non-frame-pointer targets capture a single `<anonymous>` frame, rather
     /// than guess at a chain shape the ABI does not guarantee.
-    pub(super) fn capture(_out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
+    pub(super) fn capture(_out: &mut [usize]) -> usize {
         0
     }
 
@@ -573,7 +623,7 @@ fn dladdr_info(ip: usize) -> Option<libc::Dl_info> {
 /// switch once so every default-path miss pays only a cached boolean load.
 ///
 /// #11541: served by the `gc-instruments` feature. The `nm` table (process
-/// spawn, output parse, Rust demangler: ~67 KB) was linked into every binary
+/// spawn, output parse) was linked into every binary
 /// because `PERRY_GC_DIAG`'s charge report can reach it; without the feature
 /// this is a constant `false` and the table drops out of the link, and a
 /// binary built without it aborts at startup when the knob is set (see
@@ -627,22 +677,6 @@ fn relocated_address(address: usize, preferred_base: usize, image_base: usize) -
     }
 }
 
-#[cfg(unix)]
-fn demangle_nm_symbol(name: &str) -> String {
-    // Mach-O's assembler-level symbol spelling adds one leading underscore
-    // before Rust's `_R...` / `_ZN...` mangling. `nm -C` implementations that
-    // know Rust already return a readable name; `try_demangle` rejects that
-    // and we preserve it unchanged.
-    let candidate = if cfg!(target_vendor = "apple") {
-        name.strip_prefix('_').unwrap_or(name)
-    } else {
-        name
-    };
-    rustc_demangle::try_demangle(candidate)
-        .map(|symbol| symbol.to_string())
-        .unwrap_or_else(|_| name.to_string())
-}
-
 /// Read the executable's retained `t`/`T` symbols exactly once. `nm -nC`
 /// gives us the same address order and demangling a developer would use by
 /// hand, without making an object-file parser part of every shipped runtime.
@@ -682,7 +716,7 @@ fn load_static_symbol_index() -> Option<StaticSymbolIndex> {
         if !matches!(kind, "t" | "T") || name.is_empty() {
             continue;
         }
-        raw_entries.push((address, demangle_nm_symbol(&name)));
+        raw_entries.push((address, name));
     }
     if raw_entries.is_empty() {
         return None;
@@ -738,6 +772,23 @@ fn static_symbol_for_ip(ip: usize, image_base: usize) -> Option<(&'static str, u
     let at = index.entries.partition_point(|(address, _)| *address <= ip);
     let (start, name) = &index.entries[at.checked_sub(1)?];
     Some((name.as_str(), ip - *start))
+}
+
+/// The native stack for a diagnostic report: one numbered line per frame,
+/// innermost first, each named by [`describe_ip`]. It reads no symbol table, so
+/// a stripped image prints the same lines as an unstripped one.
+#[cfg(unix)]
+#[cold]
+#[inline(never)]
+pub(crate) fn native_stack() -> String {
+    let mut pcs = [0usize; MAX_REPORTED_FRAMES];
+    let n = walk::capture(&mut pcs);
+    let lines: Vec<String> = pcs[..n]
+        .iter()
+        .enumerate()
+        .map(|(i, &pc)| format!("{i:4}: {}", describe_ip(pc)))
+        .collect();
+    lines.join("\n")
 }
 
 /// `describe_ip` for a chain, innermost first, skipping frames inside `skip`
@@ -799,6 +850,9 @@ fn symbol_for_ip(
     Some((start, name))
 }
 
+#[path = "error_inline_frames.rs"]
+mod inline_frames;
+
 fn name_for_ip(
     names: &crate::builtins::BundleFunctionNames<'_>,
     ip: usize,
@@ -838,7 +892,50 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
         }
         let mut out = String::new();
         let mut rendered = 0usize;
+        // The frame just below this one, when it resolved: a boxed entry
+        // whose body never returns cannot tail-call it, and its frame would
+        // name the function a second time. Only a body-only record below a
+        // callable one is that pair; two same-named callables are two frames.
+        let mut inner: Option<(usize, &[u8])> = None;
         for pc in &pcs {
+            if rendered >= limit {
+                break;
+            }
+            // R-INLINE-FRAMES: the frames of the functions inlined at this
+            // call come first, each named as its own physical frame would be
+            // (an address at its entry; a function the registry does not name
+            // is dropped, as its frame would have been).
+            inline_frames::inlined_at(*pc, |entry| {
+                if rendered >= limit {
+                    return;
+                }
+                // An exact function entry: the registry names it exactly when
+                // it has a record at that address (no containment question,
+                // so no unwind-table check: a body without calls of its own
+                // may have no unwind entry at all).
+                let Some((start, name)) = names.predecessor(entry) else {
+                    return;
+                };
+                let Ok(name) = std::str::from_utf8(name) else {
+                    return;
+                };
+                if start != entry || name.is_empty() {
+                    return;
+                }
+                inner = Some((start, name.as_bytes()));
+                if rendered > 0 {
+                    out.push('\n');
+                }
+                out.push_str("    at ");
+                out.push_str(&crate::install_root::resolve_frame_label(
+                    name,
+                    entry as *const u8,
+                ));
+                if !name.starts_with("Object.<anonymous> (") && !name.starts_with("file://") {
+                    out.push_str(" (<anonymous>)");
+                }
+                rendered += 1;
+            });
             if rendered >= limit {
                 break;
             }
@@ -846,6 +943,7 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
             // position that byte can belong to the next function, so resolve
             // the call site itself.
             let lookup_ip = pc.saturating_sub(1);
+            let below = inner.take();
             let Some((start, name)) = symbol_for_ip(names, lookup_ip) else {
                 continue;
             };
@@ -853,6 +951,15 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
                 continue;
             };
             if name.is_empty() {
+                continue;
+            }
+            inner = Some((start, name.as_bytes()));
+            if below.is_some_and(|(s, n)| {
+                s != start
+                    && n == name.as_bytes()
+                    && names.is_callable_record(start)
+                    && !names.is_callable_record(s)
+            }) {
                 continue;
             }
             if rendered > 0 {
@@ -957,7 +1064,9 @@ fn capture_frames_payload_from(origin: walk::Origin) -> Vec<u8> {
         return vec![ALPHABET[0]];
     }
     let (blob, len) = capture_encoded(origin, limit);
-    let recorded = recorded_stack_frame();
+    // CALLLOC1: where frames are walked nothing is stored per call; the
+    // innermost frame's line takes the stored call site's place.
+    let recorded = recorded_stack_frame().or_else(innermost_js_frame_line);
     if len == 0 && recorded.is_none() {
         return Vec::new();
     }
@@ -1413,6 +1522,20 @@ mod tests {
             description.ends_with("+0x0"),
             "the exact function start should have offset zero: {description}"
         );
+    }
+
+    /// The report stack names every frame (std's printed `<unknown>` for each)
+    /// and starts at the function that asked for it.
+    #[cfg(unix)]
+    #[test]
+    fn native_stack_names_the_frames_of_its_caller() {
+        let report = native_stack();
+        let lines: Vec<&str> = report.lines().collect();
+        assert!(lines.len() > 1, "{report}");
+        for (i, line) in lines.iter().enumerate() {
+            let name = line.strip_prefix(&format!("{i:4}: ")).expect(line);
+            assert!(!name.is_empty() && name != "<unknown>", "{report}");
+        }
     }
 
     /// A capture in which no address resolves must not produce an empty frame

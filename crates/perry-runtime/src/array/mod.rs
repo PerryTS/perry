@@ -2,6 +2,7 @@
 mod alloc;
 mod append;
 pub use append::js_array_append_set;
+pub(crate) use append::try_append;
 #[cfg(test)]
 mod append_tests;
 mod buffer_receiver;
@@ -22,7 +23,7 @@ pub(crate) use element_kind::{
 };
 mod element_shape;
 mod exotic_snapshot;
-pub(crate) use exotic_snapshot::array_for_each_own_element;
+pub(crate) use exotic_snapshot::{array_for_each_own_element, array_for_each_own_element_at};
 mod fill_birth;
 pub use fill_birth::js_array_fill_birth;
 mod fill_extend;
@@ -56,6 +57,8 @@ mod literal_descriptor;
 mod strict_dense_test_helpers;
 #[cfg(test)]
 pub(crate) use indexing::test_element_accessor_calls;
+#[cfg(test)]
+pub(crate) use indexing::test_strict_dense_number_store;
 /// Arrays born on a native host heap take the default chain once the realm is published.
 #[cfg(all(test, feature = "native-host-objects"))]
 mod host_born_tests;
@@ -92,7 +95,7 @@ mod shift_queue_tests;
 #[cfg(test)]
 mod small_capacity_tests;
 mod sort;
-pub(crate) use sort::ScratchWorkspace;
+pub(crate) use sort::{sort_lanes, sort_numbers, ComparatorCall, ScratchWorkspace};
 mod sort_numeric;
 pub use sort_numeric::{js_array_sort_key_order, js_array_sort_numeric_order};
 #[cfg(test)]
@@ -248,7 +251,8 @@ pub(crate) use self::indexing::cteval_read_runs_no_code;
 pub(crate) use self::indexing::{
     array_custom_prototype, array_has_own_index, array_holes_are_absent, array_iteration_is_exotic,
     array_iteration_is_exotic_cleaned, array_iteration_is_exotic_resolved, array_spec_get,
-    array_spec_has_index, array_spec_set, array_value_length, try_strict_dense_index_set,
+    array_spec_has_index, array_spec_set, array_step_get, array_value_length,
+    try_strict_dense_index_set,
 };
 pub use self::indexing::{
     js_array_get_element, js_array_get_element_f64, js_array_get_f64, js_array_get_f64_unchecked,
@@ -273,13 +277,15 @@ pub(crate) use self::indexing_support::{
     ITERATION_NEXT_REACHABLE, PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED,
 };
 pub use self::is_array::js_array_is_array;
+pub(crate) use self::iter_methods::{
+    array_like_to_locale_string, throw_reduce_of_empty, throw_value_not_a_function,
+};
 pub use self::iter_methods::{
     js_array_at, js_array_callback_element, js_array_every, js_array_filter, js_array_find,
     js_array_findIndex, js_array_find_last, js_array_find_last_index, js_array_flatMap,
     js_array_forEach, js_array_map, js_array_map_discard, js_array_reduce, js_array_some,
     js_array_to_locale_string, js_validate_array_callback, js_validate_array_map_callback,
 };
-pub(crate) use self::iter_methods::{throw_reduce_of_empty, throw_value_not_a_function};
 pub(crate) use self::iter_object::dispatch_array_iterator_method_builtin;
 pub(crate) use self::iter_object::typed_view_iter;
 pub use self::iter_object::{
@@ -317,10 +323,10 @@ pub(crate) use self::prototype_addr::{
     note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
     note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
     object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
-    primitive_wrapper_prototype_addr, realm_array_to_string_addr, realm_array_values_addr,
-    realm_array_values_addr_inline, realm_array_values_unbuilt, realm_function_value,
-    realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
-    RealmBirthScope, RealmIntrinsics,
+    primitive_wrapper_prototype_addr, primitive_wrapper_prototype_addr_if_resolved,
+    realm_array_to_string_addr, realm_array_values_addr, realm_array_values_addr_inline,
+    realm_array_values_unbuilt, realm_function_value, realm_instance_layout, realm_namespace_value,
+    realm_restricted_callee_pair_addr, RealmBirthScope, RealmIntrinsics,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use self::prototype_addr::{
@@ -373,9 +379,9 @@ pub(crate) use self::push_pop::GrowInPlaceTestGuard;
 pub use self::push_pop::{
     js_array_delete, js_array_grow, js_array_grow_for_push, js_array_numeric_push_f64_unboxed,
     js_array_pop_f64, js_array_push_f64, js_array_push_f64_spec, js_array_push_hole,
-    js_array_push_spread_f64, js_array_push_u31_with_length, js_array_set_length,
-    js_array_set_length_strict, js_array_shift_f64, js_array_unshift_f64, js_array_unshift_jsvalue,
-    js_array_unshift_variadic,
+    js_array_push_list, js_array_push_spread_f64, js_array_push_u31_with_length,
+    js_array_push_variadic, js_array_set_length, js_array_set_length_strict, js_array_shift_f64,
+    js_array_unshift_f64, js_array_unshift_jsvalue, js_array_unshift_variadic,
 };
 pub(crate) use self::push_pop::{push_spec_declined, push_spec_if_plain};
 pub use self::reduce_right::js_array_reduce_right;
@@ -393,6 +399,7 @@ pub(crate) use self::splice_slice::{
 };
 pub use self::splice_slice::{
     js_array_slice, js_array_slice_values, js_array_splice, js_array_splice_delete_count,
+    js_array_splice_values,
 };
 
 pub(crate) use self::alloc::array_length_from_property_value_or_throw;
@@ -414,13 +421,14 @@ pub(crate) use self::header::{
     array_ptr_as_proxy, array_receiver_addr, array_receiver_gc_tag,
     buffer_receiver_as_uint8_typed_array, canonicalize_array_numeric_store_value_from_flags,
     clean_arr_ptr, clean_arr_ptr_mut, clean_headed_arr_ptr, clear_array_numeric_layout,
-    clear_array_numeric_layout_ptr, finish_array_dense_move_layout, gc_element_slot_range,
-    mark_array_layout_unknown, mark_array_raw_f64_holes_fresh, normalize_array_receiver,
-    note_array_slot, note_array_slot_layout_only, note_array_slot_resolved_flags,
-    rebuild_array_layout, rebuild_array_layout_exact, reclassify_array_numeric_layout_from_slots,
-    refresh_array_numeric_layout, replay_array_growth_write_barriers, set_array_numeric_layout,
-    store_array_slot, store_array_slot_resolved, typed_array_receiver, value_bits_to_number,
-    NumericArrayLayout, MIN_ARRAY_CAPACITY,
+    clear_array_numeric_layout_ptr, fill_resolved_array_slot, finish_array_dense_move_layout,
+    gc_element_slot_range, mark_array_layout_unknown, mark_array_raw_f64_holes_fresh,
+    normalize_array_receiver, note_array_slot, note_array_slot_layout_only,
+    note_array_slot_resolved_flags, rebuild_array_layout, rebuild_array_layout_exact,
+    reclassify_array_numeric_layout_from_slots, refresh_array_numeric_layout,
+    replay_array_growth_write_barriers, set_array_numeric_layout, store_array_slot,
+    store_array_slot_resolved, typed_array_receiver, value_bits_to_number, NumericArrayLayout,
+    MIN_ARRAY_CAPACITY,
 };
 pub(crate) use self::named_props::{
     array_has_named_properties_resolved, array_has_sparse_index_properties_resolved,

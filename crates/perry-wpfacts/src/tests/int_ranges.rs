@@ -6,10 +6,26 @@ use std::collections::HashMap;
 
 /// `name -> int_range` for every `let`/parameter of `t.ts` (the first binding
 /// of a name wins; test programs use distinct names).
-fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+pub(super) fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_with(src, &Default::default())
+}
+
+/// [`ranges`] under `cfg`.
+fn ranges_with(src: &str, cfg: &crate::FactsConfig) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_prepared(src, cfg, |_| {})
+}
+
+/// [`ranges_with`] of the module after `prep` (a HIR pass).
+fn ranges_prepared(
+    src: &str,
+    cfg: &crate::FactsConfig,
+    prep: impl FnOnce(&mut perry_hir::Module),
+) -> HashMap<String, Option<(i64, i64)>> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
-    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &Default::default());
+    let mut hir =
+        super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+    prep(&mut hir);
+    let pf = crate::compute(&[("t.ts".to_string(), &hir)], cfg);
     let mb = pf.bindings_for("t.ts").expect("module bindings");
     let text = format!("{hir:?}");
     let mut names: HashMap<u32, String> = HashMap::new();
@@ -596,4 +612,715 @@ fn an_offset_comparison_past_2_53_does_not_clip() {
          console.log(f(4294967295), f(1));",
     );
     assert!(covers(&r, "d", 0, 9_007_199_252_643_840), "d: {:?}", r["d"]);
+}
+
+/// R-TRIP-BOUND: a counter reset to a literal and stepped only inside a
+/// constant-trip nest is capped by the steps the nest can run; refusals
+/// (no reset beside the nest, a closure step, a retry around the nest, a
+/// reset in a branch) stay unbounded or cover what they reach.
+#[test]
+fn a_counter_stepped_in_a_constant_trip_nest_is_capped() {
+    let r = ranges(
+        "function copy(src: Uint8Array, out: Uint8Array, n: number): number {\n\
+           let last = 0;\n\
+           for (let b = 0; b < n; b++) {\n\
+             let offset = 0;\n\
+             for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) out[j * 8 + i] = src[offset++];\n\
+             last = offset;\n\
+           }\n\
+           return last;\n\
+         }\n\
+         function two(src: Uint8Array): number { let o2 = 0, s = 0; for (let i = 0; i < 32; i++) { s += src[o2]; o2 += 2; } return s + o2; }\n\
+         function noReset(src: Uint8Array, n: number): number {\n\
+           let o3 = 0, s = 0;\n\
+           for (let b = 0; b < n; b++) for (let i = 0; i < 8; i++) s += src[o3++] ?? 1;\n\
+           return o3 + s;\n\
+         }\n\
+         function closureStep(): number {\n\
+           let o4 = 0; const bump = () => { o4 += 100; };\n\
+           for (let j = 0; j < 8; j++) { for (let i = 0; i < 8; i++) o4++; bump(); }\n\
+           return o4;\n\
+         }\n\
+         function retry(): number {\n\
+           let o5 = 0, tries = 0;\n\
+           while (tries < 3) { try { for (let i = 0; i < 64; i++) { o5++; if (i === 50 && tries < 2) throw 0; } break; } catch (e) { tries++; } }\n\
+           return o5;\n\
+         }\n\
+         function inBranch(c: boolean): number {\n\
+           let o6 = 0;\n\
+           for (let t = 0; t < 3; t++) { if (c && t === 0) o6 = 0; for (let i = 0; i < 40; i++) o6++; }\n\
+           return o6;\n\
+         }\n\
+         const u = new Uint8Array(64);\n\
+         console.log(copy(u, new Uint8Array(64), 3), two(u), noReset(u, 3), closureStep(), retry(), inBranch(true));",
+    );
+    // The local's node joins the reset and the capped writes ([0,64]) and
+    // widens to the next rung, 127: still an int32 slot.
+    assert!(
+        within(&r, "offset", 0, 127) && covers(&r, "offset", 0, 64),
+        "{:?}",
+        r["offset"]
+    );
+    assert!(
+        within(&r, "o2", 0, 127) && covers(&r, "o2", 0, 64),
+        "{:?}",
+        r["o2"]
+    );
+    assert!(
+        covers(&r, "o3", 0, 24) && unbounded(&r, "o3"),
+        "o3: {:?}",
+        r["o3"]
+    );
+    assert!(
+        covers(&r, "o4", 0, 864) && unbounded(&r, "o4"),
+        "o4: {:?}",
+        r["o4"]
+    );
+    assert!(
+        covers(&r, "o5", 0, 166) && unbounded(&r, "o5"),
+        "o5: {:?}",
+        r["o5"]
+    );
+    assert!(covers(&r, "o6", 0, 120), "o6: {:?}", r["o6"]);
+}
+
+/// R-TRIP-BOUND's read-point clip: `o++` reads the old value, at most the
+/// cap less the step: an 8x16 nest caps `o` at 128, so `kp` holds at most
+/// 127 (its rung), while the prefix `++o2` reaches 128 (rung 255).
+#[test]
+fn a_postfix_step_in_a_capped_nest_reads_below_the_cap() {
+    let r = ranges(
+        "function post(u: Uint8Array): number { let s = 0; let o = 0; for (let a = 0; a < 8; a++) for (let b = 0; b < 16; b++) { const kp = o++; s += u[kp] ?? 1; } return s; }\n\
+         function pre(u: Uint8Array): number { let s = 0; let o2 = 0; for (let c = 0; c < 8; c++) for (let d = 0; d < 16; d++) { const kq = ++o2; s += u[kq] ?? 1; } return s; }\n\
+         const u = new Uint8Array(128);\n\
+         console.log(post(u), pre(u));",
+    );
+    assert!(
+        within(&r, "kp", 0, 127) && covers(&r, "kp", 0, 127),
+        "kp: {:?}",
+        r["kp"]
+    );
+    assert!(
+        covers(&r, "kq", 1, 128) && within(&r, "kq", 0, 255),
+        "kq: {:?}",
+        r["kq"]
+    );
+}
+
+#[test]
+fn a_position_plus_a_step_stops_at_a_wide_rung() {
+    // Rule R-WIDE-RUNGS, the match finder's shape: `pos` below a uint32
+    // length plus a step in `[0, 2^31 - 1]` passes u32::MAX. The widening
+    // stops at 2^33 - 1 (before, 2^53, and the callee's counter BIG), so
+    // every position is an interval of exact integers.
+    let r = ranges(
+        "function walk(data: Uint8Array, fromPos: number, toPos: number): number {\n\
+           let pos = fromPos;\n\
+           let sum = 0;\n\
+           while (pos < toPos) { sum += data[pos & 7]; pos++; }\n\
+           const knownLength = toPos - pos;\n\
+           return sum + knownLength;\n\
+         }\n\
+         function collect(data: Uint8Array, start: number, end: number): number {\n\
+           let pos = start;\n\
+           let acc = 0;\n\
+           while (pos < end) {\n\
+             const best = (acc ^ pos) >>> 1;\n\
+             const next = best > 2 ? pos + best : pos + 1;\n\
+             acc = (acc + walk(data, pos + 1, next)) | 0;\n\
+             pos = next;\n\
+           }\n\
+           return acc;\n\
+         }\n\
+         const data = new Uint8Array(8 + (Date.now() % 9));\n\
+         console.log(collect(data, data.length >>> 1, data.length));",
+    );
+    const RUNG: i64 = (1 << 33) - 1;
+    // `next` and `collect`'s `pos`: [0, 2^33 - 1]; `walk`'s `toPos` is a
+    // parameter (its interval is its arguments'), its `pos` one rung up at
+    // most; every one covers the run's values.
+    assert!(within(&r, "next", 0, RUNG), "next: {:?}", r["next"]);
+    assert!(covers(&r, "next", 5, 8), "next: {:?}", r["next"]);
+    assert!(
+        within(&r, "knownLength", -RUNG, RUNG),
+        "knownLength: {:?}",
+        r["knownLength"]
+    );
+    for x in ["pos", "knownLength"] {
+        assert!(!unbounded(&r, x), "{x}: {:?}", r[x]);
+    }
+}
+
+/// The loops of R-END-RELAY's tests over an Array of unknown length (`mk`:
+/// its `length` is `[0, 2^32 - 1]`, rule R-LEN).
+const END_RELAY_SRC: &str = "\
+function mk(n: number): number[] { const a = new Array(n); for (let q = 0; q < n; q += 1) a[q] = q; return a; }\n\
+function inc(a: number[]): number { let s = 0; for (let ix = 0; ix < a.length; ix++) s += a[ix]; return s; }\n\
+function add(a: number[]): number { let s = 0; for (let iy = 0; iy < a.length; iy += 1) s += a[iy]; return s; }\n\
+function typed(u: Uint8Array): number { let s = 0; for (let it = 0; it < u.length; it++) s += u[it]; return s; }\n\
+function grow(a: number[]): number { let s = 0; for (let ip = 0; ip < a.length; ip++) { if (ip < 5) a.push(ip); else if (ip === 8) a.pop(); s += 1; } return s; }\n\
+function int32(n: number): number { let s = 0; for (let ib = 0; ib < n; ib++) s = (s + ib) | 0; return s; }\n\
+function skip(a: number[]): number { let s = 0; for (let iw = 0; iw < a.length; iw++) { for (let j = 0; j < 2; j++) iw++; s += 1; } return s; }\n\
+function upto(a: number[]): number { let s = 0; let il = 0; for (il = 0; il <= a.length; il++) s += 1; return s + il; }\n\
+function back(a: number[]): number { let s = 0; for (let ir = 0; ir < a.length; ir++) { if (a[ir] === 7 && s < 9) ir = 0; s += 1; } return s; }\n\
+const k = 9 + (Date.now() % 3);\n\
+console.log(inc(mk(k)), add(mk(k)), typed(new Uint8Array(k)), grow(mk(k)), int32(Date.now() | 0), skip(mk(k)), upto(mk(k)), back(mk(k)));";
+
+#[test]
+fn a_counter_below_a_length_stops_at_the_uint32_maximum() {
+    // Rule R-END-RELAY: `i < a.length` leaves `[0, 2^32 - 2]`, the update
+    // `[0, 2^32 - 1]`. Each counter reaches its length (9..11) at the exit.
+    let r = ranges(END_RELAY_SRC);
+    for x in ["ix", "iy", "it", "ip"] {
+        assert!(within(&r, x, 0, U32_MAX), "{x}: {:?}", r[x]);
+        assert!(covers(&r, x, 0, 16), "{x}: {:?}", r[x]);
+    }
+    // Below an int32 bound the counter is an int32.
+    assert!(within(&r, "ib", 0, i32::MAX as i64), "ib: {:?}", r["ib"]);
+    // Off: the end node widens to the rung at its bound and the update
+    // steps past it.
+    let off = ranges_with(
+        END_RELAY_SRC,
+        &crate::FactsConfig {
+            no_end_relay: true,
+            ..Default::default()
+        },
+    );
+    for x in ["ix", "iy", "it", "ip", "ib"] {
+        let (lo, hi) = r[x].unwrap();
+        assert!(covers(&off, x, lo, hi), "{x}: {:?}", off[x]);
+    }
+    assert!(!within(&off, "ix", 0, U32_MAX), "ix: {:?}", off["ix"]);
+    assert!(
+        !within(&off, "ib", 0, i32::MAX as i64),
+        "ib: {:?}",
+        off["ib"]
+    );
+}
+
+#[test]
+fn a_write_in_the_body_ends_the_end_relay() {
+    // `iw++` in a loop of the body (its reads and the update see the end
+    // node): from index 2^32 - 2 the body gives 2^32 and the update
+    // 2^32 + 1. `il <= a.length` leaves at 2^32. `ir = 0` joins the end;
+    // the counter still leaves at the length.
+    let r = ranges(END_RELAY_SRC);
+    assert!(covers(&r, "iw", 0, U32_MAX + 2), "iw: {:?}", r["iw"]);
+    assert!(covers(&r, "il", 0, U32_MAX + 1), "il: {:?}", r["il"]);
+    assert!(covers(&r, "ir", 0, U32_MAX), "ir: {:?}", r["ir"]);
+    // The negative control keeps the body write out of the end: the update
+    // steps from the clipped start alone and misses 2^32 + 1.
+    let bad = ranges_with(
+        END_RELAY_SRC,
+        &crate::FactsConfig {
+            sabotage: Some("endrelay".to_string()),
+            ..Default::default()
+        },
+    );
+    assert!(!covers(&bad, "iw", 0, U32_MAX + 2), "iw: {:?}", bad["iw"]);
+}
+
+/// `name` has an interval that reaches `range::BIG`: an integer of any
+/// magnitude (what R-KEY-INTEGRAL consumes).
+fn integral(r: &HashMap<String, Option<(i64, i64)>>, name: &str) -> bool {
+    use crate::model::range::BIG;
+    match r.get(name) {
+        Some(Some((lo, hi))) => *lo <= -BIG || *hi >= BIG,
+        Some(None) => false,
+        None => panic!("no binding {name} in {r:?}"),
+    }
+}
+
+/// R-KEY-INTEGRAL rests on this: an interval with a `BIG` bound still says
+/// integer and finite. A binding that can reach an infinity (a doubling
+/// product or sum), a fraction or NaN has no interval at all.
+#[test]
+fn a_big_bound_is_finite_and_integral() {
+    let r = ranges(
+        "function c(): boolean { return Math.random() < 2; }\n\
+         class Cur { len = 0; }\n\
+         function f(cur: Cur, t: number): number {\n\
+           let cursor = cur.len; for (let i = 0; i < t; i++) cursor++; cur.len = cursor;\n\
+           let pm = 1; while (c()) pm *= 2;\n\
+           let pa = 1; while (c()) pa += pa;\n\
+           let pf = 1; for (let i = 0; i < 2000; i++) pf += pf;\n\
+           let ps = 1; for (let i = 0; i < 2000; i++) ps = ps * ps + 1;\n\
+           let pc = cur.len; pc = pc + pc;\n\
+           let pd = cur.len; pd = pd * 3;\n\
+           let pe = cur.len; pe = pe - (0 - pe);\n\
+           let half = cur.len; half = half / 2;\n\
+           let frac = cur.len; if (c()) frac = 1.5;\n\
+           let nan = cur.len; if (c()) nan = NaN;\n\
+           let inf = cur.len; if (c()) inf = Infinity;\n\
+           let ninf = cur.len; if (c()) ninf = -Infinity;\n\
+           let big = cur.len; if (c()) big = 1e300;\n\
+           console.log(pm, pa, pf, ps, pc, pd, pe, half, frac, nan, inf, ninf, big);\n\
+           return cursor;\n\
+         }\n\
+         console.log(f(new Cur(), 3), f(new Cur(), 4));",
+    );
+    assert!(integral(&r, "cursor"), "cursor: {:?}", r["cursor"]);
+    for name in [
+        "pm", "pa", "pf", "ps", "pc", "pd", "pe", "half", "frac", "nan", "inf", "ninf", "big",
+    ] {
+        assert_eq!(r[name], None, "{name} can leave the finite integers");
+    }
+}
+
+/// A `-0` some use can observe never has an interval, also beside a `BIG`
+/// bound. (An unobserved one may keep it, `zero_sign`: an index key reads
+/// `-0` as index 0.)
+#[test]
+fn an_observed_negative_zero_has_no_interval() {
+    let r = ranges(
+        "function c(): boolean { return Math.random() < 2; }\n\
+         class Cur { len = 0; }\n\
+         function f(cur: Cur, t: number): void {\n\
+           const neg = c() ? -3 : -5;\n\
+           let za = cur.len; if (c()) za = neg * 0;\n\
+           let zb = cur.len; if (c()) zb = Math.round(-0.4);\n\
+           let zc = cur.len; if (c()) zc = -0;\n\
+           let zd = cur.len; if (c()) zd = 0 * -1;\n\
+           let ze = cur.len; if (c()) ze = -(t & 0);\n\
+           const zf = neg * 0; const zg = Math.round(-0.4); const zh = -0; const zi = 0 * -1;\n\
+           console.log(za, zb, zc, zd, ze, zf, zg, zh, zi, Object.is(za, -0), 1 / zf);\n\
+         }\n\
+         f(new Cur(), 3); f(new Cur(), 4);",
+    );
+    for name in ["za", "zb", "zc", "zd", "ze", "zf", "zg", "zh", "zi"] {
+        assert_eq!(r[name], None, "{name} can be an observed -0");
+    }
+}
+
+/// The programs of rule R-DIFF-CLIP's tests: `f` the direct form, `g` the
+/// difference named by a `let` before the guard.
+const DIFF_DIRECT: &str = "function f(n: number, p: number): number {\n\
+       const N = n & 65535;\n\
+       const P = (p >>> 0) * 4;\n\
+       const Q = p | 0;\n\
+       let s = 0;\n\
+       if (N - P >= 4) { const a = P; s += a; }\n\
+       if (N - P < 4) { s += 1; } else { const b = P; s += b; }\n\
+       if (4 <= N - P) { const c = P; s += c; }\n\
+       if (100 - Q > 10) { const d = Q; s += d; }\n\
+       if (N - Q < 4) { const e = Q; s += e; }\n\
+       if (N - P !== 4) { const h = P; s += h; }\n\
+       return s;\n\
+     }\n\
+     console.log(f(70000, 3), f(9, 1), f(5, 4294967295), f(8, -7));";
+
+const DIFF_NAMED: &str = "function g(n: number, p: number): number {\n\
+       const N = n & 65535;\n\
+       const P = (p >>> 0) * 4;\n\
+       const r = N - P;\n\
+       const w = P;\n\
+       if (N > 60000) return 1;\n\
+       if (r < 4) return 0;\n\
+       const a = P;\n\
+       const b = w;\n\
+       return a + b;\n\
+     }\n\
+     console.log(g(70000, 3), g(9, 1), g(5, 4294967295), g(50000, 12000));";
+
+#[test]
+fn a_difference_test_clips_the_subtrahend() {
+    // Rule R-DIFF-CLIP: `d - x OP y` is `x OP' d - y`; `x` may be past
+    // 2^32 (it is `BIG`-free here, [0, 2^34 - 4]).
+    let r = ranges(DIFF_DIRECT);
+    for name in ["a", "b", "c"] {
+        assert!(within(&r, name, 0, 65531), "{name}: {:?}", r[name]);
+    }
+    assert_eq!(r["d"].map(|(_, hi)| hi), Some(89), "d: {:?}", r["d"]);
+    assert_eq!(r["e"].map(|(lo, _)| lo), Some(-3), "e: {:?}", r["e"]);
+    // `!==` is no ordered comparison: no clip.
+    assert!(covers(&r, "h", 0, 17_179_869_180), "h: {:?}", r["h"]);
+    let r = ranges(DIFF_NAMED);
+    // `N <= 60000` behind the first guard, and `N` is a scope local.
+    assert!(within(&r, "a", 0, 59996), "a: {:?}", r["a"]);
+    assert!(covers(&r, "a", 4, 48000), "a: {:?}", r["a"]);
+    assert!(covers(&r, "b", 0, 17_179_869_180), "b: {:?}", r["b"]);
+}
+
+#[test]
+fn a_difference_alias_ends_at_a_write() {
+    // Condition 3 (the run): a write of `x`, of `v`, a second declarator
+    // of either. Condition 1: a closure that writes `v`. Condition 2: a
+    // closure that writes `d`, with `d` narrowed after it (the control of
+    // `Bound::Diff::whole_d`: `q` must cover what the old `D` allowed).
+    let src = "function f(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           let P = (p >>> 0) * 4;\n\
+           const r = N - P;\n\
+           P += 10;\n\
+           if (r < 4) return 0;\n\
+           const i = P;\n\
+           return i;\n\
+         }\n\
+         function g(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           const P = (p >>> 0) * 4;\n\
+           let r = N - P;\n\
+           r = 100;\n\
+           if (r < 4) return 0;\n\
+           const j = P;\n\
+           return j;\n\
+         }\n\
+         function h(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           const P = (p >>> 0) * 4;\n\
+           const set = () => { r = 100; return false; };\n\
+           let r = N - P;\n\
+           if (set()) return 0;\n\
+           if (r < 4) return 0;\n\
+           const k = P;\n\
+           return k;\n\
+         }\n\
+         function m(n: number, p: number): number {\n\
+           let D = n & 65535;\n\
+           const P = (p >>> 0) * 4;\n\
+           const bump = () => { D = 3; return false; };\n\
+           const r = D - P;\n\
+           if (bump()) return 0;\n\
+           if (D > 5) return 0;\n\
+           if (r < 4) return 0;\n\
+           const q = P;\n\
+           return q;\n\
+         }\n\
+         function v(n: number, p: number): number {\n\
+           const N = n & 65535;\n\
+           var P = (p >>> 0) * 4;\n\
+           var W = (p >>> 0) * 8;\n\
+           var r = N - P;\n\
+           var P = W;\n\
+           if (r < 4) return 0;\n\
+           const t = P;\n\
+           return t;\n\
+         }\n\
+         console.log(f(70000, 3), f(9, 4294967295), g(70000, 3), g(9, 4294967295), h(70000, 3),\n\
+           h(9, 4294967295), m(70000, 12000), m(9, 4294967295), v(70000, 3), v(9, 4294967295));";
+    let r = ranges(src);
+    assert!(covers(&r, "i", 10, 65541), "i: {:?}", r["i"]);
+    assert!(covers(&r, "j", 0, 17_179_869_180), "j: {:?}", r["j"]);
+    assert!(covers(&r, "k", 0, 17_179_869_180), "k: {:?}", r["k"]);
+    assert!(covers(&r, "q", 0, 65531), "q: {:?}", r["q"]);
+    assert!(covers(&r, "t", 0, 34_359_738_360), "t: {:?}", r["t"]);
+    // Each negative control states the fact its condition refuses.
+    let sab = |kind: &str| {
+        ranges_with(
+            src,
+            &crate::FactsConfig {
+                sabotage: Some(kind.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let r = sab("diffclip-run");
+    // (`i` reads another def-use web of `P` than the let did: the write
+    // between is its own version, with or without the run condition.)
+    assert!(covers(&r, "i", 10, 65541), "sabotage run: i {:?}", r["i"]);
+    assert!(
+        !covers(&r, "j", 0, 17_179_869_180),
+        "sabotage run: j {:?}",
+        r["j"]
+    );
+    let r = sab("diffclip-v");
+    assert!(
+        !covers(&r, "k", 0, 17_179_869_180),
+        "sabotage v: k {:?}",
+        r["k"]
+    );
+}
+
+#[test]
+fn a_difference_test_is_gated_and_mirrored() {
+    // `2097153 - X` rounds to 2^53 for X = 2^21 - 2^53 (the exact
+    // difference is 2^53 + 1): `<= 2^53` holds there, which
+    // `X >= 2097153 - 2^53` would exclude. With `y` = 2^53 - 1 the test
+    // fails there and the clip is exact. A host that may hold a fraction
+    // is never clipped.
+    let src = "function f(p: number): number {\n\
+           const X = 0 - (p >>> 0) * 2097152;\n\
+           const Y = 9007199254740992;\n\
+           const Z = 9007199254740991;\n\
+           const Q = p | 0;\n\
+           let s = 0;\n\
+           if (2097153 - X <= Y) { const u = X; s += u; }\n\
+           if (2097153 - X <= Z) { const w = X; s += w; }\n\
+           if (100 - Q > 10) { const d = Q; s += d; }\n\
+           return s;\n\
+         }\n\
+         function t(x: any, n: number): number {\n\
+           const N = n & 255;\n\
+           if (N - x < 4) return 0;\n\
+           const z = x;\n\
+           return z;\n\
+         }\n\
+         console.log(f(4294967295), f(1), f(5), t(3.5, 200), t(7, 200));";
+    let r = ranges(src);
+    assert!(
+        covers(&r, "u", -9_007_199_252_643_840, 0),
+        "u: {:?}",
+        r["u"]
+    );
+    assert_eq!(r["w"], Some((-9_007_199_252_643_838, 0)), "w: {:?}", r["w"]);
+    assert!(covers(&r, "d", 5, 5), "d: {:?}", r["d"]);
+    assert_eq!(r["z"], None, "z: {:?}", r["z"]);
+    let sab = |kind: &str| {
+        ranges_with(
+            src,
+            &crate::FactsConfig {
+                sabotage: Some(kind.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let r = sab("diffclip-gate");
+    assert!(
+        !covers(&r, "u", -9_007_199_252_643_840, 0),
+        "sabotage gate: u {:?}",
+        r["u"]
+    );
+    let r = sab("diffclip-mirror");
+    assert!(!covers(&r, "d", 5, 5), "sabotage mirror: d {:?}", r["d"]);
+}
+
+#[test]
+fn a_guarded_parameter_binding_takes_the_clipped_range() {
+    // Rules R-GUARD-BIND and R-DIFF-CLIP together: the parameter keeps
+    // every value a caller passes (past 2^53 here), the binding behind the
+    // guard holds `[0, n - 4]`, through the named difference and directly.
+    let src = "const view = new DataView(new ArrayBuffer(64));\n\
+         function fm(n: number, pos: number): number {\n\
+           const remaining = n - pos;\n\
+           if (remaining < 4) return 0;\n\
+           return view.getUint32(pos) + pos;\n\
+         }\n\
+         function fd(n: number, at: number): number {\n\
+           if (n - at < 4) return 0;\n\
+           return view.getUint32(at) + at;\n\
+         }\n\
+         let t = 0;\n\
+         for (let i = 0; i < 200; i++) t += fm(64, i * 1125899906842624) + fd(64, i * 1125899906842624);\n\
+         console.log(t);";
+    let r = ranges_prepared(
+        src,
+        &Default::default(),
+        perry_transform::post_inline_cleanups,
+    );
+    assert!(unbounded(&r, "pos") && unbounded(&r, "at"), "{r:?}");
+    for of in ["pos", "at"] {
+        let prefix = format!("__perry_guard_{of}_");
+        let bound: Vec<_> = r.iter().filter(|(k, _)| k.starts_with(&prefix)).collect();
+        assert_eq!(bound.len(), 1, "one binding of {of}: {r:?}");
+        assert_eq!(*bound[0].1, Some((0, 60)), "{of}: {bound:?}");
+    }
+}
+
+/// The programs of `a_bound_is_read_in_its_own_web`: `D` is narrowed by a
+/// guard, then written again (inside a call's argument, where the write is no
+/// version of its own, `narrow_assigned`); the later test reads the new value.
+const BOUND_WEBS: &str = "function use(n: number): number { return n & 1; }\n\
+     function pl(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (P >= D) return 0;\n\
+       const a = P;\n\
+       return a + s;\n\
+     }\n\
+     function lp(c: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       let s = use(D);\n\
+       use(D = 1000);\n\
+       for (let i = 0; i < D; i++) { const g = i; s += g; }\n\
+       return s;\n\
+     }\n\
+     function ln(q: string, p: number): number {\n\
+       const P = p & 65535;\n\
+       let S = q;\n\
+       if (S.length > 3) return 1;\n\
+       const s = use(S.length);\n\
+       use((S = 'abcdefghijklmnopqrstuvwxyz').length);\n\
+       if (P >= S.length) return 0;\n\
+       const h = P;\n\
+       return h + s;\n\
+     }\n\
+     function da(c: number, p: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (p > 3) { D = 5; }\n\
+       const j = D;\n\
+       return j + s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 70000; i++) t += pl(i, i) + lp(i) + ln(String(i), i) + da(i, i);\n\
+     console.log(t);";
+
+/// The names of `want` whose proven interval misses a value they take.
+fn uncovered(
+    r: &HashMap<String, Option<(i64, i64)>>,
+    want: &[(&'static str, i64, i64)],
+) -> Vec<&'static str> {
+    want.iter()
+        .filter(|&&(n, lo, hi)| !covers(r, n, lo, hi))
+        .map(|&(n, ..)| n)
+        .collect()
+}
+
+/// [`ranges`] under the negative control of `Gen::web_read`: a read takes
+/// the innermost narrowing of any web.
+fn ranges_any_web(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_with(
+        src,
+        &crate::FactsConfig {
+            sabotage: Some("boundweb".into()),
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn a_bound_is_read_in_its_own_web() {
+    // Rule WEB: a guard of an earlier value of a split local says nothing of
+    // the value a later write stored. The bound a test reads (of a plain
+    // comparison, a loop, a length) and the value the other arm of an `if`
+    // keeps (rule DA-G) are of the web of that read.
+    let want = [("a", 0, 999), ("g", 0, 999), ("h", 0, 25), ("j", 5, 1000)];
+    let r = ranges(BOUND_WEBS);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    let r = ranges_any_web(BOUND_WEBS);
+    assert_eq!(uncovered(&r, &want), ["a", "g", "j"], "{r:?}");
+}
+
+/// Reads that see the local's node, not a web's, and a test that reads two
+/// values of one local. `D` of `pw` has a default, so the web of its entry
+/// value (and of the write in the test, which reaches the loop's first read)
+/// has no node.
+const NO_ONE_WEB: &str = "function use(n: number): number { return n & 1; }\n\
+     function obj(o: any): number { return o.zz === 1 ? 1 : 0; }\n\
+     function tw(c: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       if (use(D) + use(D = 1000) >= 0 && D > 5) { const a = D; return a + s; }\n\
+       return s;\n\
+     }\n\
+     function pw(c: number, D: number = 700): number {\n\
+       let s = 0;\n\
+       for (let r = 0; r < 3; r++) {\n\
+         s += use(D);\n\
+         D = c & 255;\n\
+         if (D > 20) return s;\n\
+         s += use(D);\n\
+         if (use(D) + use(D = 1000) >= 0 && D > 5) { const b = D; s += b; }\n\
+       }\n\
+       return s;\n\
+     }\n\
+     function nw(c: number): number {\n\
+       let D = c & 255;\n\
+       if (use(D) + use(D = c & 127) >= 0 && D > 5) {\n\
+         const s = use(D);\n\
+         use(D = 3000);\n\
+         const g = D;\n\
+         return g + s;\n\
+       }\n\
+       return 0;\n\
+     }\n\
+     function ky(q: any): number {\n\
+       const T: any = { a: 1, b: 500 };\n\
+       let o: any = { a: 7 };\n\
+       if (o === q) return 0;\n\
+       let s = obj(o);\n\
+       obj(o = { b: 8 });\n\
+       for (const k of Object.keys(o)) { const h = T[k]; s += h; }\n\
+       return s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 300; i++) t += tw(i) + pw(i) + nw(i) + ky(null);\n\
+     console.log(t);";
+
+#[test]
+fn a_read_of_no_one_web_takes_no_other_webs_guard() {
+    let want = [
+        ("a", 1000, 1000),
+        ("b", 1000, 1000),
+        ("g", 3000, 3000),
+        ("h", 500, 500),
+    ];
+    let r = ranges(NO_ONE_WEB);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    // The keys walk reads `o` in the web of `Object.keys(o)`: one key.
+    assert_eq!(r["h"], Some((500, 500)), "{r:?}");
+    // `a`, `b` and `g` hold under the control too: a write of no one web
+    // reaches every narrowing, and one of any web a narrowing of none.
+    let r = ranges_any_web(NO_ONE_WEB);
+    assert_eq!(uncovered(&r, &want), ["h"], "{r:?}");
+}
+
+/// The programs of `a_minuend_is_read_in_its_own_web`: the minuend is a split
+/// local, narrowed or not before it is written again.
+const MINUEND_WEBS: &str = "function use(n: number): number { return n & 1; }\n\
+     function dd(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (D - P < 4) return 0;\n\
+       const b = P;\n\
+       return b + s;\n\
+     }\n\
+     function dn(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       const r = D - P;\n\
+       if (r < 4) return 0;\n\
+       const e = P;\n\
+       return e + s;\n\
+     }\n\
+     function up(p: number): number {\n\
+       const P = p & 65535;\n\
+       var D = 10;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       const r = D - P;\n\
+       if (r < 4) return 0;\n\
+       const k = P;\n\
+       return k + s;\n\
+     }\n\
+     function dw(p: number): number {\n\
+       const P = p & 65535;\n\
+       var D = 1000;\n\
+       const s = use(D);\n\
+       use(D = 10);\n\
+       const r = D - P;\n\
+       if (r < 4) return 0;\n\
+       const l = P;\n\
+       return l + s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 70000; i++) t += dd(i, i) + dn(i, i) + up(i) + dw(i);\n\
+     console.log(t);";
+
+#[test]
+fn a_minuend_is_read_in_its_own_web() {
+    // Rule R-DIFF-CLIP: `d` is read in the web of its read in the `let` (the
+    // named form) or in the test (the direct one), never off a guard of a
+    // value it held before.
+    let want = [("b", 0, 996), ("e", 0, 996), ("k", 0, 996), ("l", 0, 6)];
+    let r = ranges(MINUEND_WEBS);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    // The clip is of the later value alone, not of the join of both (which
+    // reaches 1000).
+    assert!(within(&r, "l", 0, 6), "l: {:?}", r["l"]);
+    let r = ranges_any_web(MINUEND_WEBS);
+    assert_eq!(uncovered(&r, &want), ["e", "k"], "{r:?}");
 }

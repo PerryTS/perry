@@ -441,6 +441,7 @@ fn key_stable_for_nested_type_hashmap_order() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["row".into()],
+        unlisted_fields: vec![],
         field_types: vec![field_type],
         static_field_names: vec![],
         source_class_id: Some(7),
@@ -514,6 +515,7 @@ fn key_changes_with_imported_class_signature() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["x".into()],
+        unlisted_fields: vec![],
         field_types: vec![],
         static_field_names: vec![],
         source_class_id: Some(42),
@@ -549,6 +551,7 @@ fn key_changes_with_imported_class_signature() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["x".into()],
+        unlisted_fields: vec![],
         field_types: vec![],
         static_field_names: vec![],
         source_class_id: Some(42),
@@ -592,6 +595,7 @@ fn key_changes_with_imported_class_codegen_surface() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["x".into()],
+        unlisted_fields: vec![],
         field_types: vec![perry_hir::types::Type::Number],
         static_field_names: vec![],
         source_class_id: Some(42),
@@ -692,6 +696,15 @@ fn key_changes_with_imported_class_codegen_surface() {
     let mut changed = base.clone();
     changed.static_field_names = vec!["VERSION".into()];
     assert_ne!(base_key, key_for(changed));
+
+    // A computed or private field the parent gains moves the fields after it.
+    let unlisted = [(0, None), (1, None), (0, Some("#p".to_string()))].map(|field| {
+        let mut changed = base.clone();
+        changed.unlisted_fields = vec![field];
+        key_for(changed)
+    });
+    assert!(!unlisted.contains(&base_key));
+    assert!(unlisted[0] != unlisted[1] && unlisted[0] != unlisted[2]);
 
     let mut changed = base.clone();
     changed.getter_names = vec!["other".into()];
@@ -1008,7 +1021,7 @@ fn constfn_body_sidecar_survives_a_warm_cache_hit_without_publishing_it() {
     cache.store(key, b"object bytes");
     let (_, _, warm_seeds) = cache.lookup_path_with_ffi(key).expect("warm hit");
     assert_eq!(warm_seeds, seeds);
-    assert_eq!(perry_codegen::STATIC_SEED_FORMAT, "4");
+    assert_eq!(perry_codegen::STATIC_SEED_FORMAT, "6");
 }
 
 /// #6439 regression: an object written by a pre-manifest perry has no
@@ -1539,5 +1552,30 @@ fn key_changes_with_module_stack_source_path() {
     assert_ne!(
         compute_object_cache_key(&a, 1, "0.5.156"),
         compute_object_cache_key(&b, 1, "0.5.156")
+    );
+}
+
+#[test]
+fn a_library_module_reuses_its_object_across_entries() {
+    let key = |bundle_id: &str, hir: &perry_hir::Module| {
+        let mut opts = empty_opts();
+        opts.app_metadata.bundle_id = bundle_id.to_string();
+        drop_unread_app_identity(&mut opts, hir);
+        compute_object_cache_key(&opts, 0xf7a2_d546_0f0f_6e48, "test")
+    };
+    let library = perry_hir::Module::new("wasm.ts");
+    assert_eq!(key("com.perry.e", &library), key("com.perry.g", &library));
+
+    let mut reads_bundle_id = perry_hir::Module::new("wasm.ts");
+    reads_bundle_id
+        .init
+        .push(perry_hir::Stmt::Expr(perry_hir::Expr::ExternFuncRef {
+            name: "getBundleId".to_string(),
+            param_types: Vec::new(),
+            return_type: perry_hir::types::Type::String,
+        }));
+    assert_ne!(
+        key("com.perry.e", &reads_bundle_id),
+        key("com.perry.g", &reads_bundle_id)
     );
 }

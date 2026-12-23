@@ -107,8 +107,7 @@ pub fn append(
             push(pango::AttrSize::new((font_size * pango::SCALE as f64) as i32).upcast());
         }
         if a > 0.0 {
-            let to16 = |v: f64| (v.clamp(0.0, 1.0) * 65535.0) as u16;
-            push(pango::AttrColor::new_foreground(to16(r), to16(g), to16(b)).upcast());
+            push(super::text::foreground([r, g, b, a]).upcast());
         }
 
         label.set_text(&buf.text);

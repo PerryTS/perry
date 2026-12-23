@@ -19,30 +19,30 @@ host_os=$(uname -s)
 host_arch=$(uname -m)
 forbidden_diagnostics='generated handler bypassed|\[perry-gc\].*SKIPPED|unsettled.await|unimplemented|compatibility.fallback'
 
-find_llvm22_clang() {
+find_llvm23_clang() {
     local candidate
     local -a candidates=()
     if [[ -n ${PERRY_LLVM_CLANG:-} ]]; then
         candidates+=("$PERRY_LLVM_CLANG")
     fi
-    if [[ -n ${LLVM_SYS_221_PREFIX:-} ]]; then
-        candidates+=("$LLVM_SYS_221_PREFIX/bin/clang")
+    if [[ -n ${LLVM_SYS_231_PREFIX:-} ]]; then
+        candidates+=("$LLVM_SYS_231_PREFIX/bin/clang")
     fi
     if [[ "$host_os" == Darwin ]]; then
         candidates+=(
-            /opt/homebrew/opt/llvm@22/bin/clang
+            /opt/homebrew/opt/llvm@23/bin/clang
             /opt/homebrew/opt/llvm/bin/clang
-            /usr/local/opt/llvm@22/bin/clang
+            /usr/local/opt/llvm@23/bin/clang
             /usr/local/opt/llvm/bin/clang
         )
     fi
-    candidates+=(clang-22 clang)
+    candidates+=(clang-23 clang)
 
     for candidate in "${candidates[@]}"; do
         if [[ "$candidate" != */* ]]; then
             candidate=$(command -v "$candidate" 2>/dev/null || true)
         fi
-        if [[ -x "$candidate" ]] && "$candidate" --version 2>/dev/null | head -n 1 | grep -Eq 'version 22\.'; then
+        if [[ -x "$candidate" ]] && "$candidate" --version 2>/dev/null | head -n 1 | grep -Eq 'version 23\.'; then
             printf '%s\n' "$candidate"
             return 0
         fi
@@ -50,22 +50,22 @@ find_llvm22_clang() {
     return 1
 }
 
-find_llvm22_opt() {
+find_llvm23_opt() {
     local candidate
     local -a candidates=()
     if [[ -n ${PERRY_LLVM_OPT:-} ]]; then
         candidates+=("$PERRY_LLVM_OPT")
     fi
-    if [[ -n ${LLVM_SYS_221_PREFIX:-} ]]; then
-        candidates+=("$LLVM_SYS_221_PREFIX/bin/opt")
+    if [[ -n ${LLVM_SYS_231_PREFIX:-} ]]; then
+        candidates+=("$LLVM_SYS_231_PREFIX/bin/opt")
     fi
-    candidates+=("$(dirname "$llvm_clang")/opt" opt-22 opt)
+    candidates+=("$(dirname "$llvm_clang")/opt" opt-23 opt)
 
     for candidate in "${candidates[@]}"; do
         if [[ "$candidate" != */* ]]; then
             candidate=$(command -v "$candidate" 2>/dev/null || true)
         fi
-        if [[ -x "$candidate" ]] && "$candidate" --version 2>/dev/null | head -n 1 | grep -Eq 'LLVM version 22\.'; then
+        if [[ -x "$candidate" ]] && "$candidate" --version 2>/dev/null | head -n 1 | grep -Eq 'LLVM version 23\.'; then
             printf '%s\n' "$candidate"
             return 0
         fi
@@ -111,13 +111,13 @@ if [[ ! -x "$perry" ]]; then
     echo "Build it with: cargo build --profile $profile -p perry" >&2
     exit 1
 fi
-if ! llvm_clang=$(find_llvm22_clang); then
-    echo "LLVM 22 clang is required for Perry's LLVM 22 textual IR" >&2
+if ! llvm_clang=$(find_llvm23_clang); then
+    echo "LLVM 23 clang is required for Perry's LLVM 23 textual IR" >&2
     echo "Set PERRY_LLVM_CLANG to the matching clang binary" >&2
     exit 1
 fi
-if ! llvm_opt=$(find_llvm22_opt); then
-    echo "LLVM 22 opt is required alongside Perry's LLVM 22 clang" >&2
+if ! llvm_opt=$(find_llvm23_opt); then
+    echo "LLVM 23 opt is required alongside Perry's LLVM 23 clang" >&2
     echo "Set PERRY_LLVM_OPT to the matching opt binary" >&2
     exit 1
 fi

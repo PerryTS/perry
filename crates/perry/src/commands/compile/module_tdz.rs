@@ -52,7 +52,9 @@ fn relax(modules: &mut BTreeMap<PathBuf, Module>, edges: &HashMap<PathBuf, Optio
     for path in &paths {
         let cyclic = reaches_unknown.get(path).copied().unwrap_or(true)
             || component.get(path).is_some_and(|c| sizes[c] > 1)
-            || known.get(path).is_some_and(|targets| targets.contains(path));
+            || known
+                .get(path)
+                .is_some_and(|targets| targets.contains(path));
         if cyclic {
             continue;
         }

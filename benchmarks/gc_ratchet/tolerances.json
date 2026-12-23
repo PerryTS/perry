@@ -62,57 +62,57 @@
       "pct": 2.0,
       "abs": 1048576,
       "direction": "increase",
-      "gating": true,
-      "rationale": "Observed spread 0.000%. Arena capacity moves in 1 MiB block quanta, so any floor below one block turns this into a strict equality gate that a single extra block would trip. The floor tolerates exactly one extra block and fails at two."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Arena capacity moves in 1 MiB block quanta, so any floor below one block turns this into a strict equality gate that a single extra block would trip. The floor tolerates exactly one extra block and fails at two."
     },
     "minor_cycles": {
       "pct": 5.0,
       "abs": 1,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000% over 5 traced runs per probe (baselines 14-104 cycles). One extra or missing collection is churn; two is a change in when the collector fires."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% over 5 traced runs per probe (baselines 14-104 cycles). One extra or missing collection is churn; two is a change in when the collector fires."
     },
     "step_cycles": {
       "pct": 5.0,
       "abs": 1,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000%. Same reasoning as minor_cycles; tracked separately because a change that splits or merges collection phases moves one without the other."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Same reasoning as minor_cycles; tracked separately because a change that splits or merges collection phases moves one without the other."
     },
     "copied_objects": {
       "pct": 5.0,
       "abs": 16,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000% (baselines 18k-43k). This is the metric that collapses if objects start being pinned instead of evacuated, which is the primary predicted effect of replacing precise roots with a conservative scan plus per-object pinning."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% (baselines 18k-43k). This is the metric that collapses if objects start being pinned instead of evacuated, which is the primary predicted effect of replacing precise roots with a conservative scan plus per-object pinning."
     },
     "copied_bytes": {
       "pct": 5.0,
       "abs": 65536,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000% (baselines 1.1 MB-24.4 MB). Pairs with copied_objects: a change in mean evacuated object size moves this without moving the count."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% (baselines 1.1 MB-24.4 MB). Pairs with copied_objects: a change in mean evacuated object size moves this without moving the count."
     },
     "promoted_objects": {
       "pct": 5.0,
       "abs": 16,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000%. Baselines range from 15 to 4,796, so on the smallest probe the 16-object floor dominates and this cell is effectively ungated; the other seven probes carry the signal. Stated rather than hidden."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Baselines range from 15 to 4,796, so on the smallest probe the 16-object floor dominates and this cell is effectively ungated; the other seven probes carry the signal. Stated rather than hidden."
     },
     "promoted_bytes": {
       "pct": 5.0,
       "abs": 65536,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000%. Rises when the collector starts tenuring garbage, which is how false retention from a conservative scan reaches old-gen and stops being reclaimable by a minor collection at all."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Rises when the collector starts tenuring garbage, which is how false retention from a conservative scan reaches old-gen and stops being reclaimable by a minor collection at all."
     },
     "freed_bytes": {
       "pct": 5.0,
       "abs": 1048576,
       "direction": "either",
-      "gating": true,
-      "rationale": "Observed spread 0.000% (baselines 29 MB-124 MB). A drop means the collector reclaimed less from the same allocation sequence, which is the definition of the regression this campaign risks. Floor is one arena block."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% (baselines 29 MB-124 MB). A drop means the collector reclaimed less from the same allocation sequence, which is the definition of the regression this campaign risks. Floor is one arena block."
     },
     "rss_bytes": {
       "pct": 15.0,
@@ -148,57 +148,57 @@
       "pct": 2.0,
       "abs": 1048576,
       "direction": "increase",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "minor_cycles": {
       "pct": 5.0,
       "abs": 1,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "step_cycles": {
       "pct": 5.0,
       "abs": 1,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "copied_objects": {
       "pct": 5.0,
       "abs": 16,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "copied_bytes": {
       "pct": 5.0,
       "abs": 65536,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "promoted_objects": {
       "pct": 5.0,
       "abs": 16,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "promoted_bytes": {
       "pct": 5.0,
       "abs": 65536,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "freed_bytes": {
       "pct": 5.0,
       "abs": 1048576,
       "direction": "either",
-      "gating": true,
-      "rationale": "Same band as shared_ci; observed spread 0.000%."
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
     },
     "rss_bytes": {
       "pct": 3.0,

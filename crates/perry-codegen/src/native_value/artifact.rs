@@ -170,13 +170,17 @@ impl NativeAbiTypeRecord {
                 abi_slot_index,
                 abi_slot_count: descriptor.abi_slot_count(),
             });
+        let slots = match direction {
+            NativeAbiDirection::Param => descriptor.abi_slot_count(),
+            NativeAbiDirection::Return => descriptor.return_slot_count(),
+        };
         Self {
             canonical_kind: descriptor.canonical_kind().to_string(),
             display: descriptor.to_string(),
             direction,
             js_argument_index,
             abi_slot_index,
-            abi_slot_count: descriptor.abi_slot_count(),
+            abi_slot_count: slots,
             runtime_guard: None,
             handle_type: descriptor.handle_type().map(str::to_string),
             native_handle,

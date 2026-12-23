@@ -3,11 +3,6 @@ use gtk4::prelude::*;
 
 use std::cell::RefCell;
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
 thread_local! {
     /// Cached clipboard text from the last read (since GDK4 clipboard is async).
     /// We use a synchronous workaround: store the last known clipboard text.
@@ -37,15 +32,7 @@ pub fn read() -> f64 {
         }
     });
 
-    let text = result.into_inner();
-    if let Some(text) = text {
-        let bytes = text.as_bytes();
-        let str_ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) };
-        unsafe { js_nanbox_string(str_ptr as i64) }
-    } else {
-        // Return TAG_UNDEFINED
-        f64::from_bits(0x7FFC_0000_0000_0001)
-    }
+    perry_ui::js::optional_string(result.into_inner().as_deref())
 }
 
 /// Write text to the system clipboard.

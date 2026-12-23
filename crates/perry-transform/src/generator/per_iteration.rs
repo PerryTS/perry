@@ -82,6 +82,99 @@ use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{BinaryOp, Expr, Stmt, UpdateOp, WithSetFallback};
 use std::collections::{HashMap, HashSet};
 
+/// Give each entry into a catch clause its own parameter binding.
+///
+/// The linearizer splits a `try` that suspends anywhere into states and stores
+/// the caught value into the parameter's activation-wide box, so every closure
+/// that captured the parameter in a loop saw the last entry's value. The passes
+/// of this module decide the lifetime of `Stmt::Let` bindings only, and a catch
+/// parameter has none. So such a clause is rewritten to what it means,
+///
+/// ```ignore
+/// catch (e) { body }   =>   catch (caught) { let e = caught; body }
+/// ```
+///
+/// and `e` is then a `let` like any other: kept per entry, snapshotted, or
+/// backed by a cell. `caught` is read once, in the state that stored it.
+///
+/// Only a parameter some closure captures inside a loop can tell the
+/// difference; every other clause is left alone, and so is a `try` without a
+/// suspend point, which stays a `Stmt::Try` whose parameter codegen binds per
+/// entry.
+pub(crate) fn bind_catch_params_per_entry(body: &mut [Stmt], next_local_id: &mut LocalId) {
+    bind_catch_params(body, false, next_local_id);
+}
+
+fn bind_catch_params(stmts: &mut [Stmt], in_loop: bool, next_local_id: &mut LocalId) {
+    for stmt in stmts {
+        if in_loop && stmt_contains_suspend(stmt) {
+            bind_catch_param(stmt, next_local_id);
+        }
+        let in_loop = in_loop || is_loop(stmt);
+        each_child_stmt_list_mut(stmt, &mut |list| {
+            bind_catch_params(list, in_loop, next_local_id)
+        });
+    }
+}
+
+fn bind_catch_param(stmt: &mut Stmt, next_local_id: &mut LocalId) {
+    let (byte_offset, clause) = match stmt {
+        Stmt::Labeled { body, .. } => return bind_catch_param(body, next_local_id),
+        Stmt::Try {
+            byte_offset,
+            catch: Some(clause),
+            ..
+        } => (*byte_offset, clause),
+        _ => return,
+    };
+    let Some((id, name)) = clause.param.clone() else {
+        return;
+    };
+    if !captured_by_closure(id, &clause.body) {
+        return;
+    }
+    let caught = super::alloc_local(next_local_id);
+    clause.param = Some((caught, format!("__caught_{caught}")));
+    clause.body.insert(
+        0,
+        Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id,
+            name,
+            ty: Type::Any,
+            mutable: true,
+            init: Some(Expr::LocalGet(caught)),
+        },
+    );
+}
+
+/// Does a closure created in `stmts` capture `id`? Captures are transitive, so
+/// the outermost closure of a nest answers for all of it.
+fn captured_by_closure(id: LocalId, stmts: &[Stmt]) -> bool {
+    fn in_expr(id: LocalId, e: &Expr) -> bool {
+        if let Expr::Closure {
+            captures,
+            mutable_captures,
+            ..
+        } = e
+        {
+            return captures.contains(&id) || mutable_captures.contains(&id);
+        }
+        let mut found = false;
+        walk_expr_children(e, &mut |child| found = found || in_expr(id, child));
+        found
+    }
+    stmts.iter().any(|stmt| {
+        let mut found = false;
+        each_expr(stmt, &mut |e| found = found || in_expr(id, e));
+        each_child_stmt_list(stmt, &mut |list| {
+            found = found || captured_by_closure(id, list)
+        });
+        found
+    })
+}
+
 /// Ids whose `Stmt::Let` the state-machine transform must leave in place so
 /// each loop iteration gets a fresh binding. See the module docs.
 pub(crate) fn collect_per_iteration_ids(body: &[Stmt]) -> HashSet<LocalId> {
@@ -812,7 +905,8 @@ fn count_decl_sites(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
         // does not surface (it owns no statement LIST). Count it explicitly, or
         // every for-init binding would look like it has zero declaration sites
         // and be rejected by the `decl_sites == 1` block-scoped test.
-        if let Stmt::For { init: Some(i), .. } = s {
+        // `as_loop`: a labelled loop's init is surfaced no more than a bare one's.
+        if let Some(Stmt::For { init: Some(i), .. }) = as_loop(s) {
             if let Stmt::Let { id, .. } = i.as_ref() {
                 *out.entry(*id).or_insert(0) += 1;
             }
@@ -927,7 +1021,10 @@ fn collect_cell_unsafe_ids_expr(e: &Expr, out: &mut HashSet<LocalId>) {
             out.insert(*set_id);
         }
         Expr::WithSet { fallback, .. } => {
-            if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+            if let WithSetFallback::Local(id)
+            | WithSetFallback::SloppyImplicit(id)
+            | WithSetFallback::ThrowConstAssignment(id) = fallback
+            {
                 out.insert(*id);
             }
         }
@@ -1336,6 +1433,26 @@ fn rewrite_capture_operand(e: &mut Expr, cells: &HashSet<LocalId>, hoisted: &Hoi
 }
 
 fn rewrite_cells_in_expr(e: &mut Expr, cells: &HashSet<LocalId>, hoisted: &HoistedCells) {
+    // A dead-zone check tests the slot of the binding it names, which holds
+    // the cell now. Around `check_then(id, v)` stands a store into the binding,
+    // or into the array it holds when a class captures it too; that access
+    // tests the cell's own flag, so the check is its value. `check(id)` stands
+    // alone and becomes the test.
+    if let Some(id) = perry_hir::tdz_check::checked_binding(e).filter(|id| cells.contains(id)) {
+        let (Expr::Call { args, .. } | Expr::RegionCall { args, .. }) = e else {
+            unreachable!("a check is a call");
+        };
+        let stored = args.drain(..).nth(2);
+        *e = match (stored, hoisted.checked.get(&id)) {
+            (Some(mut value), _) => {
+                rewrite_cells_in_expr(&mut value, cells, hoisted);
+                value
+            }
+            (None, Some(name)) => cell_checked(id, name, Expr::Undefined, None),
+            (None, None) => Expr::Undefined,
+        };
+        return;
+    }
     match e {
         Expr::LocalGet(id) if cells.contains(id) => {
             let id = *id;
@@ -1558,6 +1675,123 @@ mod tests {
         }];
 
         assert!(!collect_per_iteration_ids(&body).contains(&id));
+    }
+
+    #[test]
+    fn a_labelled_loop_head_keeps_one_binding_per_iteration() {
+        let id = 1;
+        let body = vec![Stmt::Labeled {
+            label: "outer".into(),
+            body: Box::new(Stmt::For {
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
+                    byte_offset: 0,
+                    id,
+                    name: "i".into(),
+                    ty: Type::Any,
+                    mutable: true,
+                    init: Some(Expr::Integer(0)),
+                })),
+                condition: Some(Expr::LocalGet(id)),
+                update: None,
+                body: Vec::new(),
+            }),
+        }];
+
+        assert!(collect_per_iteration_ids(&body).contains(&id));
+    }
+
+    /// `catch (e) { <closure reading e>; <between> }` with `body` as the try
+    /// body, inside a loop when `in_loop`; the clause after the rewrite.
+    fn rewritten_catch(in_loop: bool, body: Vec<Stmt>, labeled: bool) -> perry_hir::CatchClause {
+        let closure = Expr::Closure {
+            type_params: Vec::new(),
+            byte_offset: 0,
+            func_id: 900,
+            params: Vec::new(),
+            return_type: Type::Any,
+            body: vec![Stmt::Return(Some(Expr::LocalGet(1)), 0)],
+            captures: vec![1],
+            mutable_captures: Vec::new(),
+            captures_this: false,
+            captures_new_target: false,
+            construct_only: false,
+            enclosing_class: None,
+            is_arrow: true,
+            is_strict: false,
+            is_async: false,
+            is_generator: false,
+        };
+        let mut stmt = Stmt::Try {
+            byte_offset: 0,
+            body,
+            catch: Some(perry_hir::CatchClause {
+                param: Some((1, "e".into())),
+                body: vec![Stmt::Expr(closure)],
+            }),
+            finally: None,
+            forof_completion: None,
+        };
+        if labeled {
+            stmt = Stmt::Labeled {
+                label: "l".into(),
+                body: Box::new(stmt),
+            };
+        }
+        let mut stmts = if in_loop {
+            vec![Stmt::While {
+                condition: Expr::Bool(true),
+                body: vec![stmt],
+            }]
+        } else {
+            vec![stmt]
+        };
+        let mut next = 10;
+        bind_catch_params_per_entry(&mut stmts, &mut next);
+        let mut stmt = stmts.remove(0);
+        if let Stmt::While { mut body, .. } = stmt {
+            stmt = body.remove(0);
+        }
+        if let Stmt::Labeled { body, .. } = stmt {
+            stmt = *body;
+        }
+        let Stmt::Try {
+            catch: Some(clause),
+            ..
+        } = stmt
+        else {
+            unreachable!("the try stays a try");
+        };
+        clause
+    }
+
+    #[test]
+    fn captured_catch_param_of_a_split_try_is_a_let_per_entry() {
+        let suspend = || vec![Stmt::Expr(Expr::Await(Box::new(Expr::Integer(0)), 0))];
+        for labeled in [false, true] {
+            let clause = rewritten_catch(true, suspend(), labeled);
+            assert_eq!(clause.param.as_ref().map(|(id, _)| *id), Some(10));
+            assert!(
+                matches!(
+                    clause.body.first(),
+                    Some(Stmt::Let {
+                        id: 1,
+                        init: Some(Expr::LocalGet(10)),
+                        ..
+                    })
+                ),
+                "{:?}",
+                clause.body
+            );
+        }
+        // One entry per activation, or no state split: nothing to do.
+        for clause in [
+            rewritten_catch(false, suspend(), false),
+            rewritten_catch(true, Vec::new(), false),
+        ] {
+            assert_eq!(clause.param.as_ref().map(|(id, _)| *id), Some(1));
+            assert_eq!(clause.body.len(), 1);
+        }
     }
 
     const X: LocalId = 2;
@@ -1910,6 +2144,60 @@ mod tests {
         assert!(format!("{throwing:?}").contains(perry_hir::tdz_check::TDZ_THROW));
         // the declaration alone raises the flag
         assert_eq!(count_slot_stores(&stmts, 1), 1, "{stmts:?}");
+    }
+
+    // A class that captures `x` too makes it an array ahead of this pass, so
+    // the checked store is `x[0] = check_then(x, 9)`. No check may keep an
+    // operand that is no binding.
+    #[test]
+    fn a_checked_store_into_a_class_captured_binding_loses_the_check() {
+        let check = perry_hir::tdz_check::check_then(X, "x", Expr::Integer(9), 0);
+        let store = Expr::IndexSet {
+            object: Box::new(Expr::LocalGet(X)),
+            index: Box::new(Expr::Integer(0)),
+            value: Box::new(check),
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        };
+        for prealloc in [
+            Stmt::PreallocateTdzBoxes(vec![X]),
+            Stmt::PreallocateBoxes(vec![X]),
+        ] {
+            let tdz = matches!(prealloc, Stmt::PreallocateTdzBoxes(_));
+            let stmts = forward_cell_loop(prealloc, writes_closure(store.clone()), vec![]);
+            let [Stmt::Expr(Expr::IndexSet { object, value, .. })] = closure_body(&stmts) else {
+                panic!("{:?}", closure_body(&stmts));
+            };
+            assert!(matches!(value.as_ref(), Expr::Integer(9)), "{value:?}");
+            // The array is read through the cell's flag.
+            match object.as_ref() {
+                Expr::Conditional { then_expr, .. } if tdz => {
+                    assert!(is_cell_value_read(then_expr), "{then_expr:?}")
+                }
+                object => assert!(!tdz && is_cell_value_read(object), "{object:?}"),
+            }
+        }
+    }
+
+    // A check that stands alone tests the cell's flag.
+    #[test]
+    fn a_lone_check_of_a_dead_zone_cell_tests_its_flag() {
+        let stmts = forward_cell_loop(
+            Stmt::PreallocateTdzBoxes(vec![X]),
+            writes_closure(perry_hir::tdz_check::check(X, "x", 0)),
+            vec![],
+        );
+        let [Stmt::Expr(Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        })] = closure_body(&stmts)
+        else {
+            panic!("{:?}", closure_body(&stmts));
+        };
+        assert!(matches!(then_expr.as_ref(), Expr::Undefined));
+        assert!(format!("{else_expr:?}").contains(perry_hir::tdz_check::TDZ_THROW));
     }
 
     // `x++` reads `x` first, so it throws in the dead zone before it changes

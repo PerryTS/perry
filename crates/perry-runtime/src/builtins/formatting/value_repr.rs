@@ -72,6 +72,12 @@ fn empty_items_label(count: usize) -> String {
     }
 }
 
+/// Node's label for the `count` items past `maxArrayLength`.
+pub(super) fn more_items_label(count: usize) -> Option<String> {
+    let items = if count == 1 { "item" } else { "items" };
+    (count != 0).then(|| format!("... {count} more {items}"))
+}
+
 /// One entry of a rendered array — what Node prints between the commas. A run
 /// of holes is ONE entry (`<N empty items>`), which is why the entry count and
 /// the array's `length` are different numbers and why the layout decisions
@@ -97,29 +103,43 @@ impl ArrayEntry {
 struct EntryRuns {
     parts: Vec<ArrayEntry>,
     next: usize,
+    /// How many entries fit; the slots past them are only counted.
+    limit: usize,
 }
 
 impl EntryRuns {
-    fn new() -> Self {
+    fn new(limit: usize) -> Self {
         EntryRuns {
             parts: Vec::new(),
             next: 0,
+            limit,
         }
     }
 
-    fn present(&mut self, index: usize, entry: ArrayEntry) {
-        if index > self.next {
+    /// Reports whether another element can follow this one.
+    fn present(&mut self, index: usize, entry: impl FnOnce() -> ArrayEntry) -> bool {
+        if index > self.next && self.parts.len() < self.limit {
             self.parts
                 .push(ArrayEntry::new(empty_items_label(index - self.next), false));
+            self.next = index;
         }
-        self.parts.push(entry);
-        self.next = index + 1;
+        if self.parts.len() < self.limit {
+            self.parts.push(entry());
+            self.next = index + 1;
+        }
+        self.parts.len() < self.limit
     }
 
     fn finish(mut self, len: usize) -> Vec<ArrayEntry> {
         if len > self.next {
+            let rest = len - self.next;
+            let label = if self.parts.len() < self.limit {
+                Some(empty_items_label(rest))
+            } else {
+                more_items_label(rest)
+            };
             self.parts
-                .push(ArrayEntry::new(empty_items_label(len - self.next), false));
+                .extend(label.map(|text| ArrayEntry::new(text, false)));
         }
         self.parts
     }
@@ -134,23 +154,31 @@ impl EntryRuns {
 ///
 /// # Safety
 ///
-/// `arr` is a live, forwarding-resolved plain Array.
+/// `arr` roots a live, forwarding-resolved plain Array.
 pub(crate) unsafe fn array_entries<F>(
-    arr: *const crate::array::ArrayHeader,
+    arr: &crate::gc::RuntimeHandle<'_>,
     mut render: F,
 ) -> Vec<ArrayEntry>
 where
     F: FnMut(f64) -> ArrayEntry,
 {
-    let len = (*arr).length as usize;
-    let mut runs = EntryRuns::new();
-    crate::array::array_for_each_own_element(arr, |index, elem| {
-        runs.present(index as usize, render(elem));
-        true
+    let current = || rooted_array(arr);
+    let len = (*current()).length as usize;
+    let limit = super::inspect_settings().max_array_length;
+    let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
+    crate::array::array_for_each_own_element_at(current, |index, elem| {
+        runs.present(index as usize, || render(elem))
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
-    runs.finish(len.min((*arr).length as usize))
+    runs.finish(len.min((*current()).length as usize))
+}
+
+/// The Array `arr` roots, at its address now: a collection moves it, and an
+/// append in an inspect hook can leave a forwarding stub in its place.
+pub(crate) fn rooted_array(arr: &crate::gc::RuntimeHandle<'_>) -> *const crate::array::ArrayHeader {
+    let arr = crate::value::js_nanbox_get_pointer(arr.get_nanbox_f64());
+    crate::array::clean_arr_ptr(arr as *const crate::array::ArrayHeader)
 }
 
 /// [`array_entries`] over a slice of raw slots (`TAG_HOLE` = absent).
@@ -159,10 +187,10 @@ fn array_entries_with_holes<F>(slots: &[f64], mut render: F) -> Vec<ArrayEntry>
 where
     F: FnMut(f64) -> ArrayEntry,
 {
-    let mut runs = EntryRuns::new();
+    let mut runs = EntryRuns::new(usize::MAX);
     for (index, &elem) in slots.iter().enumerate() {
         if !is_array_hole(elem) {
-            runs.present(index, render(elem));
+            runs.present(index, || render(elem));
         }
     }
     runs.finish(slots.len())

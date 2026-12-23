@@ -421,7 +421,7 @@ pub(super) fn emit_negative_exit(ctx: &mut FnCtx<'_>, idx_i32: &str, negative_ex
         || serde_json::json!({ "bound": "unsigned" }),
     );
     if !super::field_base::sabotaged("unsignedbound") {
-        let cold = ctx.new_block("ubound.cold");
+        let cold = ctx.new_cold_block("ubound.cold");
         let cold_l = ctx.block_label(cold);
         let negative = ctx.block().icmp_slt(I32, idx_i32, "0");
         ctx.block().cond_br(&negative, exit, &cold_l);
@@ -434,7 +434,7 @@ pub(super) fn emit_negative_exit(ctx: &mut FnCtx<'_>, idx_i32: &str, negative_ex
         crate::verify_facts::Fact::UnsignedBound,
         || serde_json::json!({ "bound": "unsigned" }),
     );
-    let miss = ctx.new_block("ubound.verify_miss");
+    let miss = ctx.new_cold_block("ubound.verify_miss");
     let next = ctx.new_block("ubound.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -535,13 +535,13 @@ fn lower_guarded_array_index_get_with_index(
     // Shape is the authority. Own non-hole elements need no prototype test.
     // Forwarding, descriptors, sparse indices and holes use the same cold ABI.
     let fast_idx = ctx.new_block(&format!("{}.fast", block_prefix));
-    let fallback_idx = ctx.new_block(&format!("{}.fallback", block_prefix));
+    let fallback_idx = ctx.new_cold_block(&format!("{}.fallback", block_prefix));
     let merge_idx = ctx.new_block(&format!("{}.merge", block_prefix));
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
     let merge_label = ctx.block_label(merge_idx);
-    let exotic_idx = ctx.new_block(&format!("{}.cold.exact_args", block_prefix));
-    let absence_idx = ctx.new_block(&format!("{}.cold.absent_args", block_prefix));
+    let exotic_idx = ctx.new_cold_block(&format!("{}.cold.exact_args", block_prefix));
+    let absence_idx = ctx.new_cold_block(&format!("{}.cold.absent_args", block_prefix));
     let exotic_label = ctx.block_label(exotic_idx);
     let absence_label = ctx.block_label(absence_idx);
     let deref_idx = ctx.new_block(&format!("{}.guard.deref", block_prefix));
@@ -558,22 +558,7 @@ fn lower_guarded_array_index_get_with_index(
     ctx.block().cond_br(&heap, &deref_label, &exotic_label);
 
     ctx.current_block = deref_idx;
-    let handle = if ctx.target_triple.starts_with("x86_64") {
-        let blk = ctx.block();
-        // The band proves the pointer tag. Keep the resulting native handle
-        // opaque to constant folding: otherwise LLVM rematerializes separate
-        // 64-bit boxed-address biases for the header and every storage load.
-        // This existing tied-register identity emits no machine instruction;
-        // it cannot allocate or collect. Other targets retain their mask.
-        let raw = blk.sub(I64, &bits, crate::nanbox::POINTER_TAG_I64);
-        let handle = blk.fresh_reg();
-        blk.emit_raw(format!(
-            "  {handle} = call i64 asm \"\", \"=r,0\"(i64 {raw}) \"gc-leaf-function\""
-        ));
-        handle
-    } else {
-        ctx.block().and(I64, &bits, POINTER_MASK_I64)
-    };
+    let handle = emit_band_handle(ctx, &bits);
     let word = emit_array_guard_word(ctx.block(), &handle);
     // The confined guard replaces the descriptor query; a program without a
     // descriptor writer emits no query, so the plain guard is already minimal.
@@ -603,9 +588,7 @@ fn lower_guarded_array_index_get_with_index(
         let typed = emit_array_guard_word_typed(ctx.block(), &word);
         ctx.block().cond_br(&typed, &prefix_label, &exotic_label);
         ctx.current_block = prefix_idx;
-        let prefix = ctx.block().array_ek_prefix(&handle);
-        let in_prefix = ctx.block().icmp_ult(I32, idx_i32, &prefix);
-        ctx.block().cond_br(&in_prefix, &hit_label, &rest_label);
+        emit_in_prefix_test(ctx.block(), &handle, idx_i32, &hit_label, &rest_label);
         ctx.current_block = rest_idx;
         let live = if confined {
             emit_confined_chain_pristine(ctx.block())
@@ -687,7 +670,7 @@ fn lower_guarded_array_index_get_with_index(
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_FALLBACK);
     let idx_box = unsigned_index
         .map(str::to_owned)
-        .unwrap_or_else(|| ctx.block().sitofp(I32, idx_i32, DOUBLE));
+        .unwrap_or_else(|| ctx.block().index_key_double(idx_i32));
     let fallback_boxed = emit_read_cold(
         ctx,
         arr_box,
@@ -817,12 +800,7 @@ fn lower_guarded_array_index_get_with_index(
         ctx.current_block = hit_idx;
         crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_PREFIX);
         let blk = ctx.block();
-        let ptr = blk.inttoptr(I64, &handle);
-        let cap_ptr = blk.gep(I8, &ptr, &[(I64, "4")]);
-        let capacity = blk.load(I32, &cap_ptr);
-        let addr = blk.array_element_addr_with_capacity(&handle, &capacity, idx_i32);
-        let ptr = blk.inttoptr(I64, &addr);
-        let bits = blk.load(I64, &ptr);
+        let bits = emit_prefix_element_bits(blk, &handle, idx_i32);
         let hit_val = blk.bitcast_i64_to_double(&bits);
         let hit_end = blk.label.clone();
         if require_numeric_layout {
@@ -842,6 +820,90 @@ fn lower_guarded_array_index_get_with_index(
         .map(|(v, l)| (v.as_str(), l.as_str()))
         .collect();
     Ok(ctx.block().phi(DOUBLE, &incoming))
+}
+
+/// The array handle of a receiver whose bits passed the heap band
+/// (`bits - RECEIVER_BIAS <u RECEIVER_SPAN`).
+fn emit_band_handle(ctx: &mut FnCtx<'_>, bits: &str) -> String {
+    if ctx.target_triple.starts_with("x86_64") {
+        let blk = ctx.block();
+        // The band proves the pointer tag. Keep the resulting native handle
+        // opaque to constant folding: otherwise LLVM rematerializes separate
+        // 64-bit boxed-address biases for the header and every storage load.
+        // This existing tied-register identity emits no machine instruction;
+        // it cannot allocate or collect. Other targets retain their mask.
+        let raw = blk.sub(I64, bits, crate::nanbox::POINTER_TAG_I64);
+        let handle = blk.fresh_reg();
+        blk.emit_raw(format!(
+            "  {handle} = call i64 asm \"\", \"=r,0\"(i64 {raw}) \"gc-leaf-function\""
+        ));
+        handle
+    } else {
+        ctx.block().and(I64, bits, POINTER_MASK_I64)
+    }
+}
+
+/// `idx <u P`, the dense prefix of the live, unforwarded array at `handle`
+/// (EK design §4): branches to `hit` or `miss`.
+fn emit_in_prefix_test(
+    blk: &mut crate::block::LlBlock,
+    handle: &str,
+    idx_i32: &str,
+    hit: &str,
+    miss: &str,
+) {
+    let prefix = blk.array_ek_prefix(handle);
+    let in_prefix = blk.icmp_ult(I32, idx_i32, &prefix);
+    blk.cond_br(&in_prefix, hit, miss);
+}
+
+/// The element word (`i64`) at `idx`, below the dense prefix of the array
+/// at `handle`: an own non-hole data element, no descriptor.
+fn emit_prefix_element_bits(
+    blk: &mut crate::block::LlBlock,
+    handle: &str,
+    idx_i32: &str,
+) -> String {
+    let ptr = blk.inttoptr(I64, handle);
+    let cap_ptr = blk.gep(I8, &ptr, &[(I64, "4")]);
+    let capacity = blk.load(I32, &cap_ptr);
+    let addr = blk.array_element_addr_with_capacity(handle, &capacity, idx_i32);
+    let ptr = blk.inttoptr(I64, &addr);
+    blk.load(I64, &ptr)
+}
+
+/// The guarded read's dense-prefix hit as an arm of its own: `arr_bits` an
+/// ordinary, unforwarded Array (heap band, guard word) and `idx_i32 <u P`.
+/// Returns the element's word (`i64`, never a hole) in the current block;
+/// every other receiver or key branches to `miss`. The element is an own
+/// data property, so reading it runs no code and the arm's [[Get]] is exact.
+pub(in crate::expr) fn emit_dense_prefix_element(
+    ctx: &mut FnCtx<'_>,
+    arr_bits: &str,
+    idx_i32: &str,
+    miss: &str,
+) -> String {
+    let deref_idx = ctx.new_block("aprefix.deref");
+    let prefix_idx = ctx.new_block("aprefix.prefix");
+    let hit_idx = ctx.new_block("aprefix.hit");
+    let (deref_l, prefix_l, hit_l) = (
+        ctx.block_label(deref_idx),
+        ctx.block_label(prefix_idx),
+        ctx.block_label(hit_idx),
+    );
+    let blk = ctx.block();
+    let offset = blk.sub(I64, arr_bits, HEAP_POINTER_BAND_BASE_I64);
+    let heap = blk.icmp_ult(I64, &offset, HEAP_POINTER_BAND_SPAN_I64);
+    blk.cond_br(&heap, &deref_l, miss);
+    ctx.current_block = deref_idx;
+    let handle = emit_band_handle(ctx, arr_bits);
+    let word = emit_array_guard_word(ctx.block(), &handle);
+    let typed = emit_array_guard_word_typed(ctx.block(), &word);
+    ctx.block().cond_br(&typed, &prefix_l, miss);
+    ctx.current_block = prefix_idx;
+    emit_in_prefix_test(ctx.block(), &handle, idx_i32, &hit_l, miss);
+    ctx.current_block = hit_idx;
+    emit_prefix_element_bits(ctx.block(), &handle, idx_i32)
 }
 
 /// One runtime cold body for the operation. The mode carries only this
@@ -1032,7 +1094,7 @@ pub(crate) fn lower_record_index(
     let load = ctx.new_block("record.read.load");
     let hole_check = ctx.new_block("record.read.hole");
     let absent = ctx.new_block("record.read.absent");
-    let cold = ctx.new_block("record.read.cold");
+    let cold = ctx.new_cold_block("record.read.cold");
     let merge = ctx.new_block("record.read.merge");
     let pl = ctx.block_label(prefix);
     let hl = ctx.block_label(hit);
@@ -1133,7 +1195,7 @@ pub(crate) fn lower_record_next(
     let unloadable = ctx.new_block("record.next.unloadable");
     let load = ctx.new_block("record.next.load");
     let exhausted = ctx.new_block("record.next.exhausted");
-    let cold = ctx.new_block("record.next.cold");
+    let cold = ctx.new_cold_block("record.next.cold");
     let merge = ctx.new_block("record.next.merge");
     let gl = ctx.block_label(guard);
     let bl = ctx.block_label(bounds);

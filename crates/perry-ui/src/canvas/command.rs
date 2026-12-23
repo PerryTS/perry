@@ -1,9 +1,7 @@
 //! What a canvas can be told to draw.
 
 use super::font::CanvasFont;
-
-/// Red, green, blue and alpha in sRGB, from 0 to 1.
-pub type Color = [f64; 4];
+use super::Color;
 
 /// Coordinates grow right and down from the top left corner.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,14 +42,22 @@ pub enum DrawCommand {
     ClearRect(Area),
     FillText {
         text: String,
+        /// Where the text starts, or its middle when it is centered.
         x: f64,
+        /// The baseline.
         y: f64,
+        centered: bool,
     },
     DrawImage {
         image: i64,
         source: Area,
         target: Area,
     },
+}
+
+/// Where a centered text of this width starts. One that is wider than its view keeps its start.
+pub fn centered_start(middle: f64, width: f64) -> f64 {
+    (middle - width / 2.0).max(0.0)
 }
 
 impl DrawCommand {

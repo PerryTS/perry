@@ -368,11 +368,11 @@ pub(crate) fn get_pat_name(pat: &ast::Pat) -> Result<String> {
         // The actual destructuring will be handled at the call site or as a separate pass
         ast::Pat::Array(_) => {
             let id = next_destruct_id();
-            Ok(format!("__arr_destruct_{}", id))
+            Ok(format!("{ARRAY_PATTERN_PARAM_PREFIX}{id}"))
         }
         ast::Pat::Object(_) => {
             let id = next_destruct_id();
-            Ok(format!("__obj_destruct_{}", id))
+            Ok(format!("{OBJECT_PATTERN_PARAM_PREFIX}{id}"))
         }
         _ => Err(anyhow!("Unsupported pattern")),
     }
@@ -420,6 +420,13 @@ pub(crate) fn generate_param_destructuring_stmts(
     pat: &ast::Pat,
     param_id: LocalId,
 ) -> Result<Vec<Stmt>> {
+    let (pat, source_name) = match pat {
+        ast::Pat::Assign(assign) => (
+            assign.left.as_ref(),
+            crate::destructuring::PatternSource::argument_or_default(),
+        ),
+        _ => (pat, crate::destructuring::PatternSource::argument()),
+    };
     match pat {
         ast::Pat::Array(_) | ast::Pat::Object(_) => {
             // Function parameters are mutable bindings (like `let`), so the
@@ -431,6 +438,7 @@ pub(crate) fn generate_param_destructuring_stmts(
                 ctx,
                 pat,
                 Expr::LocalGet(param_id),
+                &source_name,
                 true,
                 // Function params are lexical bindings, not `var` declarations.
                 false,
@@ -441,6 +449,7 @@ pub(crate) fn generate_param_destructuring_stmts(
                 ctx,
                 &rest.arg,
                 Expr::LocalGet(param_id),
+                &source_name,
                 true,
                 false,
             )
@@ -464,10 +473,27 @@ fn push_unique_name(names: &mut Vec<String>, name: String) {
     }
 }
 
+/// A name in `pre_registered_module_var_decls` is the module's pending `var`
+/// only where the name resolves to it: an inner function's or block's binding
+/// of the same name is another one, and must not be declared a second time.
 fn should_predeclare_implicit_assignment_name(ctx: &LoweringContext, name: &str) -> bool {
     ctx.lookup_class(name).is_none()
         && ctx.lookup_func(name).is_none()
-        && (ctx.lookup_local(name).is_none() || ctx.pre_registered_module_var_decls.contains(name))
+        && ctx.lookup_local(name).is_none_or(|id| {
+            ctx.pre_registered_module_var_decls.contains(name) && ctx.module_level_ids.contains(&id)
+        })
+}
+
+/// A destructuring leaf follows the bare-identifier rule below: only a
+/// pre-registered hoisted `var` is predeclared. The leaf is stored through
+/// `lower_ident_assignment` (#16805), so a genuinely-new sloppy global becomes a
+/// globalThis property, as `foo = 1` does; a backing local would hide it.
+fn push_implicit_pattern_leaf(ctx: &LoweringContext, name: String, names: &mut Vec<String>) {
+    if ctx.pre_registered_module_var_decls.contains(&name)
+        && should_predeclare_implicit_assignment_name(ctx, &name)
+    {
+        push_unique_name(names, name);
+    }
 }
 
 fn collect_implicit_assignment_pat_names(
@@ -477,10 +503,7 @@ fn collect_implicit_assignment_pat_names(
 ) {
     match pat {
         ast::Pat::Ident(ident) => {
-            let name = ident.id.sym.to_string();
-            if should_predeclare_implicit_assignment_name(ctx, &name) {
-                push_unique_name(names, name);
-            }
+            push_implicit_pattern_leaf(ctx, ident.id.sym.to_string(), names);
         }
         ast::Pat::Array(arr) => {
             for elem in arr.elems.iter().flatten() {
@@ -491,10 +514,7 @@ fn collect_implicit_assignment_pat_names(
             for prop in &obj.props {
                 match prop {
                     ast::ObjectPatProp::Assign(assign) => {
-                        let name = assign.key.sym.to_string();
-                        if should_predeclare_implicit_assignment_name(ctx, &name) {
-                            push_unique_name(names, name);
-                        }
+                        push_implicit_pattern_leaf(ctx, assign.key.sym.to_string(), names);
                     }
                     ast::ObjectPatProp::KeyValue(kv) => {
                         collect_implicit_assignment_pat_names(ctx, &kv.value, names);
@@ -530,8 +550,8 @@ fn collect_implicit_assignment_target_names(
             // (`foo = 1` with no `var` anywhere) is deliberately NOT predeclared:
             // it lowers to a globalThis property set (#3575), and a backing local
             // would make `lower_expr_assignment` emit `LocalSet`, hiding the write
-            // from globalThis. Destructuring targets below always predeclare
-            // because their lowering only emits `LocalSet`.
+            // from globalThis. Destructuring leaves follow the same rule
+            // (`push_implicit_pattern_leaf`).
             if ctx.pre_registered_module_var_decls.contains(&name)
                 && should_predeclare_implicit_assignment_name(ctx, &name)
             {
@@ -548,10 +568,7 @@ fn collect_implicit_assignment_target_names(
                 for prop in &obj.props {
                     match prop {
                         ast::ObjectPatProp::Assign(assign) => {
-                            let name = assign.key.sym.to_string();
-                            if should_predeclare_implicit_assignment_name(ctx, &name) {
-                                push_unique_name(names, name);
-                            }
+                            push_implicit_pattern_leaf(ctx, assign.key.sym.to_string(), names);
                         }
                         ast::ObjectPatProp::KeyValue(kv) => {
                             collect_implicit_assignment_pat_names(ctx, &kv.value, names);

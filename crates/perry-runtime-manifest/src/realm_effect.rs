@@ -74,7 +74,15 @@ impl<'de> Deserialize<'de> for RealmName {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealmSlotStep {
+    /// The elements present: what a Get finds at an index HasProperty held
+    /// for, or the elements as a store destination.
     Elems,
+    /// What Get(O, k) finds at an index below the length the native read at
+    /// its entry, with no HasProperty test before it (`got(s)`: ECMA-262
+    /// 23.1.3.12.1 FindViaPredicate step 4.b): the elements, and
+    /// `undefined` where the index is absent. A value only: no store goes
+    /// there.
+    Got,
     /// The values iterating the slot yields (`iterated(s)`): GetIterator,
     /// then each IteratorStepValue (ECMA-262 7.4.3, 7.4.10), as a WebIDL
     /// `sequence<T>` conversion reads them; the iteration protocol calls
@@ -135,6 +143,10 @@ pub enum RealmProtocol {
     /// `[util.inspect.custom]` hook and the few labels printed before the
     /// depth check; no own value is read.
     ShallowInspect,
+    /// Node's `util.inspect(v)` at its default depth (the received value in
+    /// an `ERR_OUT_OF_RANGE` message that is no Number or BigInt): the
+    /// `[util.inspect.custom]` hook of the value and of each value shown.
+    Inspect,
     /// HTML 2.7.3 StructuredSerialize, the poster's side of a message
     /// (`postMessage(v)`, `structuredClone(v)`): a [[Get]] of every own
     /// enumerable String key, deep, so own getters run at the posting
@@ -573,6 +585,24 @@ pub enum RealmEffect {
     /// element read of a typed array gives its element type whatever its
     /// bytes are (ECMA-262 10.4.5.15 TypedArrayGetElement).
     StoresBytes(RealmSlot),
+    /// `detaches(slot)`: the body transfers the buffer of each byte view in
+    /// the slot (a TypedArray, a DataView: its [[ViewedArrayBuffer]];
+    /// WHATWG Streams TransferArrayBuffer, ECMA-262 25.1.3.5
+    /// DetachArrayBuffer): from then on every view of that buffer, the
+    /// slot's own and any other, has length 0, reads `undefined` at every
+    /// index and drops every store. No program value is kept, nothing runs.
+    Detaches(RealmSlot),
+    /// `transfer_list(slot)`: the slot holds a transfer list (HTML
+    /// StructuredSerializeWithTransfer): an iterable, or an options object
+    /// whose `transfer` is the iterable. The body transfers each value the
+    /// list yields when iterated (`iterated(slot) | iterated(field(slot,
+    /// transfer))`): an ArrayBuffer is detached (every view of it then has
+    /// length 0, reads `undefined` and drops every store), a MessagePort
+    /// moves to the receiver. The values are marked as
+    /// `Worker.prototype.postMessage` marks its own transfer list (wpfacts
+    /// `worker_post_message`). No program value is kept; the iteration's
+    /// calls are the ones `iterated` makes.
+    TransferList(RealmSlot),
     /// What the call returns; several `returns` are a union.
     Returns(RealmOperand),
     /// A synchronous abrupt completion carrying this operand into the caller.
@@ -989,6 +1019,8 @@ fn host_forms(
         RealmEffect::Escapes(s)
         | RealmEffect::AsyncResource(s)
         | RealmEffect::StoresBytes(s)
+        | RealmEffect::Detaches(s)
+        | RealmEffect::TransferList(s)
         | RealmEffect::Identity(s) => slot(s),
         RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => Ok(()),
@@ -1076,6 +1108,8 @@ pub fn validate_realm_wide<'a>(
                 | RealmEffect::Escapes(slot)
                 | RealmEffect::AsyncResource(slot)
                 | RealmEffect::StoresBytes(slot)
+                | RealmEffect::Detaches(slot)
+                | RealmEffect::TransferList(slot)
                 | RealmEffect::Identity(slot) => slots.push(slot),
                 RealmEffect::Calls {
                     callee, this, args, ..
@@ -1187,7 +1221,9 @@ pub fn held_uses<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>
                 held_keys_on(s, out)
             }
             RealmOperand::Clone(RealmCloneOf::Slot(s)) => held_keys_on(s, out),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 held_keys_on(of, out);
                 elems.iter().for_each(|e| held_keys_on(e, out));
                 args.iter().for_each(|a| operand(a, out));
@@ -1256,6 +1292,8 @@ pub fn held_uses<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>
             | RealmEffect::Escapes(slot)
             | RealmEffect::AsyncResource(slot)
             | RealmEffect::StoresBytes(slot)
+            | RealmEffect::Detaches(slot)
+            | RealmEffect::TransferList(slot)
             | RealmEffect::Identity(slot) => held_keys_on(slot, out),
             RealmEffect::Reads(ss) => ss.iter().for_each(|s| held_keys_on(s, out)),
             RealmEffect::Calls {
@@ -1684,6 +1722,11 @@ fn effect_block(
                         "{at}: `proto(..)` is a value, not a store destination"
                     ));
                 }
+                if dst.steps.contains(&RealmSlotStep::Got) {
+                    return Err(format!(
+                        "{at}: `got(..)` is a value, not a store destination"
+                    ));
+                }
             }
             // Both are inputs of the call: values, never its result.
             RealmEffect::SetsProto { obj, proto } => {
@@ -1704,7 +1747,9 @@ fn effect_block(
             }
             RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value, literals)?,
             RealmEffect::Escapes(slot) => not_result(slot)?,
-            RealmEffect::StoresBytes(slot) => not_result(slot)?,
+            RealmEffect::StoresBytes(slot)
+            | RealmEffect::Detaches(slot)
+            | RealmEffect::TransferList(slot) => not_result(slot)?,
             // A constructor can compare a field of the object it is building.
             // The field's value is the identity operand, even for native super.
             RealmEffect::Identity(slot)
@@ -1760,6 +1805,7 @@ pub mod emit {
         };
         let steps = list(&s.steps, |step| match step {
             RealmSlotStep::Elems => format!("{p}RealmSlotStep::Elems"),
+            RealmSlotStep::Got => format!("{p}RealmSlotStep::Got"),
             RealmSlotStep::Iterated => format!("{p}RealmSlotStep::Iterated"),
             RealmSlotStep::OwnValues => format!("{p}RealmSlotStep::OwnValues"),
             RealmSlotStep::StrKey => format!("{p}RealmSlotStep::StrKey"),
@@ -1945,6 +1991,10 @@ pub mod emit {
                     RealmEffect::StoresBytes(s) => {
                         format!("{p}RealmEffect::StoresBytes({})", slot(p, s))
                     }
+                    RealmEffect::Detaches(s) => format!("{p}RealmEffect::Detaches({})", slot(p, s)),
+                    RealmEffect::TransferList(s) => {
+                        format!("{p}RealmEffect::TransferList({})", slot(p, s))
+                    }
                     RealmEffect::Identity(s) => format!("{p}RealmEffect::Identity({})", slot(p, s)),
 
                     RealmEffect::Open => format!("{p}RealmEffect::Open"),
@@ -1990,6 +2040,31 @@ mod operand_tests {
             items: vec![array].into(),
         };
         assert!(validate_effects("f", &[RealmEffect::Returns(nested)], &|_| true).is_err());
+    }
+
+    /// `got(s)` is what a Get found: `elems(s)` is the store destination.
+    #[test]
+    fn got_is_a_value_and_no_store_destination() {
+        let store = |step| {
+            [RealmEffect::Stores {
+                src: RealmOperand::Slot(RealmSlot {
+                    root: RealmSlotRoot::Arg(0),
+                    steps: Cow::Borrowed(&[]),
+                }),
+                dst: RealmSlot {
+                    root: RealmSlotRoot::This,
+                    steps: vec![step].into(),
+                },
+                interface: None,
+            }]
+        };
+        let names = |_: &str| true;
+        assert_eq!(
+            validate_effects("t", &store(RealmSlotStep::Elems), &names),
+            Ok(())
+        );
+        let refused = validate_effects("t", &store(RealmSlotStep::Got), &names).unwrap_err();
+        assert!(refused.contains("not a store destination"), "{refused}");
     }
 
     #[test]

@@ -39,7 +39,10 @@ static ATOM_SYMBOL_MATCH: StaticAtom = StaticAtom {
 wasm_atom!(ATOM_SYMBOL_MATCH);
 const WELL_KNOWN_SYMBOL_MATCH: u32 = 7;
 const _: () = assert!(
-    same_spelling(crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_MATCH as usize], "match"),
+    same_spelling(
+        crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_MATCH as usize],
+        "match"
+    ),
     "`match` is well-known symbol 7"
 );
 
@@ -63,7 +66,10 @@ static ATOM_SYMBOL_MATCH_ALL: StaticAtom = StaticAtom {
 wasm_atom!(ATOM_SYMBOL_MATCH_ALL);
 const WELL_KNOWN_SYMBOL_MATCH_ALL: u32 = 8;
 const _: () = assert!(
-    same_spelling(crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_MATCH_ALL as usize], "matchAll"),
+    same_spelling(
+        crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_MATCH_ALL as usize],
+        "matchAll"
+    ),
     "`matchAll` is well-known symbol 8"
 );
 
@@ -87,7 +93,10 @@ static ATOM_SYMBOL_REPLACE: StaticAtom = StaticAtom {
 wasm_atom!(ATOM_SYMBOL_REPLACE);
 const WELL_KNOWN_SYMBOL_REPLACE: u32 = 9;
 const _: () = assert!(
-    same_spelling(crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_REPLACE as usize], "replace"),
+    same_spelling(
+        crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_REPLACE as usize],
+        "replace"
+    ),
     "`replace` is well-known symbol 9"
 );
 
@@ -111,7 +120,10 @@ static ATOM_SYMBOL_SEARCH: StaticAtom = StaticAtom {
 wasm_atom!(ATOM_SYMBOL_SEARCH);
 const WELL_KNOWN_SYMBOL_SEARCH: u32 = 10;
 const _: () = assert!(
-    same_spelling(crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_SEARCH as usize], "search"),
+    same_spelling(
+        crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_SEARCH as usize],
+        "search"
+    ),
     "`search` is well-known symbol 10"
 );
 
@@ -135,7 +147,10 @@ static ATOM_SYMBOL_SPLIT: StaticAtom = StaticAtom {
 wasm_atom!(ATOM_SYMBOL_SPLIT);
 const WELL_KNOWN_SYMBOL_SPLIT: u32 = 11;
 const _: () = assert!(
-    same_spelling(crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_SPLIT as usize], "split"),
+    same_spelling(
+        crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_SPLIT as usize],
+        "split"
+    ),
     "`split` is well-known symbol 11"
 );
 
@@ -150,7 +165,11 @@ mod regexp_prototype_atoms {
     runtime_atom!(RX_ATOM_DOT_ALL, "dotAll", "646f74416c6c");
     runtime_atom!(RX_ATOM_STICKY, "sticky", "737469636b79");
     runtime_atom!(reuse RX_ATOM_UNICODE, "unicode", "756e69636f6465");
-    runtime_atom!(RX_ATOM_UNICODE_SETS, "unicodeSets", "756e69636f646553657473");
+    runtime_atom!(
+        RX_ATOM_UNICODE_SETS,
+        "unicodeSets",
+        "756e69636f646553657473"
+    );
     runtime_atom!(RX_ATOM_HAS_INDICES, "hasIndices", "686173496e6469636573");
     runtime_atom!(RX_ATOM_EXEC, "exec", "65786563");
     runtime_atom!(RX_ATOM_TEST, "test", "74657374");
@@ -178,10 +197,10 @@ runtime_layout!(REGEXP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0
     RX_ATOM_COMPILE => BUILTIN_METHOD,
     BP_ATOM_TO_STRING => BUILTIN_METHOD,
     ATOM_SYMBOL_MATCH => BUILTIN_METHOD,
-    ATOM_SYMBOL_SEARCH => BUILTIN_METHOD,
     ATOM_SYMBOL_MATCH_ALL => BUILTIN_METHOD,
-    ATOM_SYMBOL_SPLIT => BUILTIN_METHOD,
     ATOM_SYMBOL_REPLACE => BUILTIN_METHOD,
+    ATOM_SYMBOL_SEARCH => BUILTIN_METHOD,
+    ATOM_SYMBOL_SPLIT => BUILTIN_METHOD,
 ], realm = ["RegExp.prototype"], chain_image = REGEXP_PROTOTYPE);
 
 /// R-DECL-FILL: the key positions of [`REGEXP_PROTOTYPE`]. The ten flag
@@ -202,7 +221,8 @@ const _: () = assert!(regexp_proto_pos::CONSTRUCTOR == DECL_FILL_CONSTRUCTOR);
 const WEB_METHOD: u8 = 0;
 /// A WebIDL read-only attribute: a getter-only accessor, enumerable,
 /// configurable.
-const WEB_GETTER: u8 = crate::object::key_attrs::ENTRY_ACCESSOR | crate::object::key_attrs::ENTRY_HAS_GET;
+const WEB_GETTER: u8 =
+    crate::object::key_attrs::ENTRY_ACCESSOR | crate::object::key_attrs::ENTRY_HAS_GET;
 /// A builtin data property: writable, not enumerable, configurable.
 const BUILTIN_DATA: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE;
 
@@ -214,9 +234,21 @@ mod web_prototype_atoms {
     runtime_atom!(reuse TD_ATOM_ENCODING, "encoding", "656e636f64696e67");
     runtime_atom!(TD_ATOM_FATAL, "fatal", "666174616c");
     runtime_atom!(TD_ATOM_IGNORE_BOM, "ignoreBOM", "69676e6f7265424f4d");
-    runtime_atom!(ET_ATOM_ADD_EVENT_LISTENER, "addEventListener", "6164644576656e744c697374656e6572");
-    runtime_atom!(ET_ATOM_REMOVE_EVENT_LISTENER, "removeEventListener", "72656d6f76654576656e744c697374656e6572");
-    runtime_atom!(ET_ATOM_DISPATCH_EVENT, "dispatchEvent", "64697370617463684576656e74");
+    runtime_atom!(
+        ET_ATOM_ADD_EVENT_LISTENER,
+        "addEventListener",
+        "6164644576656e744c697374656e6572"
+    );
+    runtime_atom!(
+        ET_ATOM_REMOVE_EVENT_LISTENER,
+        "removeEventListener",
+        "72656d6f76654576656e744c697374656e6572"
+    );
+    runtime_atom!(
+        ET_ATOM_DISPATCH_EVENT,
+        "dispatchEvent",
+        "64697370617463684576656e74"
+    );
     runtime_atom!(reuse ER_ATOM_MESSAGE, "message", "6d657373616765");
 }
 use web_prototype_atoms::*;
@@ -258,7 +290,6 @@ pub(crate) mod event_target_proto_pos {
     pub(crate) const TO_STRING_TAG: u32 = 4;
 }
 
-
 // `%Error.prototype%` (ECMA-262 §20.5.3), in the realm's own-key order.
 runtime_layout!(ERROR_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0018, 0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
@@ -297,51 +328,67 @@ mod family_fill_positions {
     fn family_fill_positions_name_their_layout_keys() {
         crate::object::layout_desc::register_static_layouts();
         use regexp_proto_pos as rp;
-        check("RegExp.prototype", REGEXP_PROTOTYPE::desc(), &[
-            (rp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
-            (rp::FLAGS, &RX_ATOM_FLAGS),
-            (rp::FLAGS + 1, &RX_ATOM_SOURCE),
-            (rp::FLAGS + 2, &RX_ATOM_GLOBAL),
-            (rp::FLAGS + 3, &RX_ATOM_IGNORE_CASE),
-            (rp::FLAGS + 4, &RX_ATOM_MULTILINE),
-            (rp::FLAGS + 5, &RX_ATOM_DOT_ALL),
-            (rp::FLAGS + 6, &RX_ATOM_STICKY),
-            (rp::FLAGS + 7, &RX_ATOM_UNICODE),
-            (rp::FLAGS + 8, &RX_ATOM_UNICODE_SETS),
-            (rp::FLAGS + 9, &RX_ATOM_HAS_INDICES),
-            (rp::EXEC, &RX_ATOM_EXEC),
-            (rp::TEST, &RX_ATOM_TEST),
-            (rp::COMPILE, &RX_ATOM_COMPILE),
-            (rp::TO_STRING, &BP_ATOM_TO_STRING),
-            (rp::MATCH, &ATOM_SYMBOL_MATCH),
-            (rp::MATCH + 1, &ATOM_SYMBOL_SEARCH),
-            (rp::MATCH + 2, &ATOM_SYMBOL_MATCH_ALL),
-            (rp::MATCH + 3, &ATOM_SYMBOL_SPLIT),
-            (rp::MATCH + 4, &ATOM_SYMBOL_REPLACE),
-        ]);
+        check(
+            "RegExp.prototype",
+            REGEXP_PROTOTYPE::desc(),
+            &[
+                (rp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+                (rp::FLAGS, &RX_ATOM_FLAGS),
+                (rp::FLAGS + 1, &RX_ATOM_SOURCE),
+                (rp::FLAGS + 2, &RX_ATOM_GLOBAL),
+                (rp::FLAGS + 3, &RX_ATOM_IGNORE_CASE),
+                (rp::FLAGS + 4, &RX_ATOM_MULTILINE),
+                (rp::FLAGS + 5, &RX_ATOM_DOT_ALL),
+                (rp::FLAGS + 6, &RX_ATOM_STICKY),
+                (rp::FLAGS + 7, &RX_ATOM_UNICODE),
+                (rp::FLAGS + 8, &RX_ATOM_UNICODE_SETS),
+                (rp::FLAGS + 9, &RX_ATOM_HAS_INDICES),
+                (rp::EXEC, &RX_ATOM_EXEC),
+                (rp::TEST, &RX_ATOM_TEST),
+                (rp::COMPILE, &RX_ATOM_COMPILE),
+                (rp::TO_STRING, &BP_ATOM_TO_STRING),
+                (rp::MATCH, &ATOM_SYMBOL_MATCH),
+                (rp::MATCH + 1, &ATOM_SYMBOL_MATCH_ALL),
+                (rp::MATCH + 2, &ATOM_SYMBOL_REPLACE),
+                (rp::MATCH + 3, &ATOM_SYMBOL_SEARCH),
+                (rp::MATCH + 4, &ATOM_SYMBOL_SPLIT),
+            ],
+        );
         use text_decoder_proto_pos as tp;
-        check("TextDecoder.prototype", TEXT_DECODER_PROTOTYPE::desc(), &[
-            (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
-            (tp::DECODE, &TD_ATOM_DECODE),
-            (tp::ENCODING, &TD_ATOM_ENCODING),
-            (tp::FATAL, &TD_ATOM_FATAL),
-            (tp::IGNORE_BOM, &TD_ATOM_IGNORE_BOM),
-            (tp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
-        ]);
+        check(
+            "TextDecoder.prototype",
+            TEXT_DECODER_PROTOTYPE::desc(),
+            &[
+                (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+                (tp::DECODE, &TD_ATOM_DECODE),
+                (tp::ENCODING, &TD_ATOM_ENCODING),
+                (tp::FATAL, &TD_ATOM_FATAL),
+                (tp::IGNORE_BOM, &TD_ATOM_IGNORE_BOM),
+                (tp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+            ],
+        );
         use event_target_proto_pos as ep;
-        check("EventTarget.prototype", EVENT_TARGET_PROTOTYPE::desc(), &[
-            (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
-            (ep::ADD_EVENT_LISTENER, &ET_ATOM_ADD_EVENT_LISTENER),
-            (ep::ADD_EVENT_LISTENER + 1, &ET_ATOM_REMOVE_EVENT_LISTENER),
-            (ep::ADD_EVENT_LISTENER + 2, &ET_ATOM_DISPATCH_EVENT),
-            (ep::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
-        ]);
+        check(
+            "EventTarget.prototype",
+            EVENT_TARGET_PROTOTYPE::desc(),
+            &[
+                (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+                (ep::ADD_EVENT_LISTENER, &ET_ATOM_ADD_EVENT_LISTENER),
+                (ep::ADD_EVENT_LISTENER + 1, &ET_ATOM_REMOVE_EVENT_LISTENER),
+                (ep::ADD_EVENT_LISTENER + 2, &ET_ATOM_DISPATCH_EVENT),
+                (ep::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+            ],
+        );
         use error_proto_pos as xp;
-        check("Error.prototype", ERROR_PROTOTYPE::desc(), &[
-            (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
-            (xp::TO_STRING, &BP_ATOM_TO_STRING),
-            (xp::NAME, &BP_ATOM_NAME),
-            (xp::MESSAGE, &ER_ATOM_MESSAGE),
-        ]);
+        check(
+            "Error.prototype",
+            ERROR_PROTOTYPE::desc(),
+            &[
+                (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+                (xp::TO_STRING, &BP_ATOM_TO_STRING),
+                (xp::NAME, &BP_ATOM_NAME),
+                (xp::MESSAGE, &ER_ATOM_MESSAGE),
+            ],
+        );
     }
 }

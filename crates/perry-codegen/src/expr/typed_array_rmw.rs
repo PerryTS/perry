@@ -312,8 +312,7 @@ pub(super) fn try_lower_kind(
         Expr::RegionOut { object, index } => (object.as_ref(), index.as_ref(), 0),
         _ => return Ok(None),
     };
-    if !same_reference_operand(object, read_object) || !same_reference_operand(index, read_index)
-    {
+    if !same_reference_operand(object, read_object) || !same_reference_operand(index, read_index) {
         return Ok(None);
     }
     if !matches!(object, Expr::LocalGet(_)) {
@@ -336,6 +335,7 @@ pub(super) fn try_lower_kind(
     let rhs_pure = rhs_is_pure_number(ctx, rhs_expr);
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let strict_i32 = if assignment_strict { "1" } else { "0" };
+    let held = super::typed_element::rmw_held(ctx, object, kind, proven);
 
     rooting::with_rooted_group(ctx, 2, |ctx, group| {
         let obj = group.lower(ctx, object, true)?;
@@ -354,10 +354,11 @@ pub(super) fn try_lower_kind(
         let elem = super::typed_element::emit_rmw_load(
             ctx,
             &obj_box,
-            &idx_box,
+            &super::typed_element::Lane::Num(idx_box),
             kind,
             integer_index,
             proven,
+            held.as_ref(),
             &full_l,
             "tael.rmw.load",
         );
@@ -375,10 +376,11 @@ pub(super) fn try_lower_kind(
             super::typed_element::emit_rmw_address(
                 ctx,
                 &obj_box,
-                &idx_box,
+                &super::typed_element::Lane::Num(idx_box),
                 kind,
                 integer_index,
                 proven,
+                held.as_ref(),
                 &set_l,
                 "tael.rmw.revalidated",
             )
@@ -481,10 +483,8 @@ fn rhs_is_pure_number(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::Integer(_) | Expr::Number(_) => true,
         Expr::LocalGet(_) => rhs_is_number(ctx, e),
         Expr::Unary { op, operand } => {
-            matches!(
-                op,
-                UnaryOp::Neg | UnaryOp::Pos | UnaryOp::BitNot
-            ) && rhs_is_pure_number(ctx, operand)
+            matches!(op, UnaryOp::Neg | UnaryOp::Pos | UnaryOp::BitNot)
+                && rhs_is_pure_number(ctx, operand)
         }
         Expr::Binary {
             op, left, right, ..
@@ -546,11 +546,11 @@ pub(super) fn try_lower_guarded_uint32_add(
     let convert_idx = ctx.new_block("ta.rmw.index.convert");
     let load_idx = ctx.new_block("ta.rmw.load");
     let load_data_idx = ctx.new_block("ta.rmw.read.data");
-    let full_fallback_idx = ctx.new_block("ta.rmw.full_fallback");
+    let full_fallback_idx = ctx.new_cold_block("ta.rmw.full_fallback");
     let post_guard_idx = ctx.new_block("ta.rmw.post_rhs_guard");
     let store_idx = ctx.new_block("ta.rmw.store");
     let store_data_idx = ctx.new_block("ta.rmw.write.data");
-    let set_fallback_idx = ctx.new_block("ta.rmw.set_fallback");
+    let set_fallback_idx = ctx.new_cold_block("ta.rmw.set_fallback");
     let merge_idx = ctx.new_block("ta.rmw.merge");
     let convert_label = ctx.block_label(convert_idx);
     let load_label = ctx.block_label(load_idx);

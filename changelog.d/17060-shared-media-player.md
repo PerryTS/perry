@@ -1,0 +1,1 @@
+`perry/media` follows the same playback rules on every native backend: a player leaves `ended` after `seek` or a new `play`, `play` after the end starts again, `setRate` does not start a paused player, and on Android the calls made right after `createPlayer` are no longer lost.

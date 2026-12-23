@@ -1,0 +1,1 @@
+The `perry-ext-net` and `perry-ext-http` unit tests run the installs a linked `net`/`http` program runs before main (the compiled runtime hooks, `events`, `net` and `http`), so payload prototypes resolve from the module exports and events reach their receiver's `emit`; without them 27 of 43 net tests and 27 of 254 http tests failed, most with `TypeError: Illegal receiver`.

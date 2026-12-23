@@ -113,6 +113,8 @@ pub enum MetaOp {
 /// read (FORIN-SAMEKEY-ENUM: always, unless switched off).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SameKey {
+    /// For a path subject, the node carrying it once F-A loses stability.
+    pub path_gate: Option<NodeId>,
     pub shape: KeyShapeId,
     pub enumerable: bool,
 }
@@ -125,6 +127,34 @@ pub struct SameCopy {
     pub idx: NodeId,
     pub key: SameKey,
     pub origin: Option<Tok>,
+}
+
+/// The literal of `Cons::PrimEqual`: `undefined`, `null`, `true`, `false`,
+/// a String literal (its constant atom) or a well-known Symbol (its
+/// identity atom `@@__perry_wk_<name>`, the atom `Node::syms` holds for
+/// that Symbol: ECMA-262 6.1.5.1, one value shared by all realms).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrimLit {
+    Undef,
+    Null,
+    True,
+    False,
+    Str(Atom),
+    Sym(Atom),
+}
+
+/// The spelling in the solver's line and packet dumps.
+impl std::fmt::Display for PrimLit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            PrimLit::Undef => f.write_str("0"),
+            PrimLit::Null => f.write_str("1"),
+            PrimLit::True => f.write_str("2"),
+            PrimLit::False => f.write_str("3"),
+            PrimLit::Str(a) => write!(f, "{}", 4 + u64::from(a)),
+            PrimLit::Sym(a) => write!(f, "sym{a}"),
+        }
+    }
 }
 
 /// Complex constraints, attached to the node whose new tokens trigger them.
@@ -146,6 +176,32 @@ pub enum Cons {
     },
     /// Strict equality to a declared integer literal.
     IntegerEqual { value: i32, dst: NodeId },
+    /// Rule R-PRIM-EQ: `x === lit` (`x !== lit` when `ne`) with `lit` a
+    /// String, Boolean, `null` or `undefined` literal, or a well-known
+    /// Symbol (R-PRIM-EQ-SYM) (`PrimLit`): IsStrictlyEqual (ECMA-262
+    /// 7.2.15) decided per value of `x`. `dst` holds only the Booleans the
+    /// values give, so an arm the compare guards opens when a value that
+    /// may equal `lit` arrives, not before.
+    PrimEqual { lit: PrimLit, ne: bool, dst: NodeId },
+    /// Rule R-SWITCH-TOTAL: the node is the discriminant of a `switch`
+    /// without a `default` clause whose case tests are the literals
+    /// `kinds` (the `prim` bits of its `undefined`, `null`, `true` and
+    /// `false` tests) and `strs` (the set of its String tests), and which
+    /// a body leaves only by `return` or `throw` once a clause is entered.
+    /// No clause is entered exactly when the value is strictly equal to no
+    /// case value (ECMA-262 14.12.2 CaseBlockEvaluation, 14.12.3
+    /// CaseClauseIsSelected, 7.2.15 IsStrictlyEqual); only then the body
+    /// completes normally and returns `undefined` (10.2.1.4). `dst`, the
+    /// body's result, gains `undefined` when a value of the node may be
+    /// such a value, per value, not before.
+    PrimNoneOf {
+        kinds: u16,
+        strs: StrSet,
+        dst: NodeId,
+    },
+    /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3) is the String set of
+    /// the type names of `x`'s values, not any String.
+    TypeofValue { dst: NodeId },
     /// Relational result; operand coercions are installed separately.
     GreaterThan {
         left: NodeId,
@@ -201,6 +257,15 @@ pub enum Cons {
         /// the read runs completes the access; ACCREGION).
         region: NodeId,
     },
+    /// `Load`, of a read R-EXPORTS-KEY ties to one `require_x()` whose
+    /// callback surely stored `key` (`gen/exports_key.rs`): on the exports
+    /// literal of a wrapper helper (`Model::exports_tmpls`) the key is
+    /// present while `Model::exports_sure` holds.
+    ExportsLoad {
+        key: Key,
+        dst: NodeId,
+        region: NodeId,
+    },
     /// Values of own properties only (enumerability over-approximated).
     OwnValues {
         dst: NodeId,
@@ -214,6 +279,13 @@ pub enum Cons {
     /// keys (`Model::map_keys`, `value` false) or its values
     /// (`Model::map_vals`), of any other value what an element read reads.
     MapEntryAt { value: bool, dst: NodeId },
+    /// Rule R-MAP-GET-KEY (`solve/map_vals.rs`): the node is the key of a
+    /// `set` (`get` false, `node` the value) or a `get` (`node` the result)
+    /// of closed Map `t`. The key's String constants, finitely many, store
+    /// under or read each constant's value node; any String stores into the
+    /// common node, any other `get` key reads the whole value node
+    /// (`Model::map_keyed`).
+    MapKeyed { t: Tok, node: NodeId, get: bool },
     /// Rule EK: the String keys of own properties (ECMA-262 20.1.2.5
     /// Object.entries, 7.3.23 EnumerableOwnProperties): of a literal whose
     /// enumerable keys are known (`Model::enum_keys`), those keys, each a
@@ -236,6 +308,16 @@ pub enum Cons {
     OwnDescriptor {
         key: Option<Key>,
         fields: [NodeId; 3],
+    },
+    /// `Object.getOwnPropertyDescriptors` of this operand (rule
+    /// R-DESCS-KEYED, `solve/own_descs.rs`): `dst` gains, per object whose
+    /// own names are known, a map holding each key's own descriptor; any
+    /// other value joins `rest`, the operand of the merged descriptor, and
+    /// `dst` the map in `map`, which holds that one under every key.
+    OwnDescs {
+        map: NodeId,
+        rest: NodeId,
+        dst: NodeId,
     },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
@@ -432,6 +514,19 @@ pub enum Cons {
     /// (`builtins::adopt`: its [[PromiseResult]], its `then` called with
     /// resolve functions). One predicate for every resolution.
     Fulfil { dst: NodeId },
+    /// R-ITER-SELF: the value GetIterator leaves as its own iterator. The
+    /// runtime's `js_get_iterator` returns a value itself (the for-of then
+    /// steps `v.next()` on it) only where its `@@iterator` read finds
+    /// `undefined` (perry-runtime symbol/iterator.rs `iterator_from_method`;
+    /// any other non-callable value throws, and a method whose closure
+    /// pointer is null, a non-pointer callable such as a class ref, also
+    /// leaves the value). Its primitives, ⊤, markers and array-likes (the
+    /// array arm's, or a for-of record's payload) flow into `dst`; an
+    /// object token flows once its `@@iterator` read (own field, chain,
+    /// accessor; `Model::load_from`) may hold a value that is no program,
+    /// native or bound function (`guard::ITER_SELF`), re-checked as the
+    /// read grows (monotone). A Proxy always flows (its get trap decides).
+    IterSelf { dst: NodeId },
     /// The left operand of `l && r`: its falsy part flows into `dst` (the
     /// result is `l` only when it is falsy, and every object is truthy):
     /// its primitive kinds that have a falsy value, ⊤ as those kinds only,
@@ -529,6 +624,23 @@ pub enum Cons {
         ns: BuiltinNs,
         hook: NodeId,
         dst: NodeId,
+    },
+    /// Rule R-IDX-MEMBER (ECMA-262 23.1.3.17 Array.prototype.indexOf steps
+    /// 9-10: an index is returned only when IsStrictlyEqual(searchElement,
+    /// Get(O, Pk)); 23.1.3.16 includes: SameValueZero): `dst` holds the
+    /// values of `src` that a read of an index of `arr` (`elems`) may give.
+    /// On `src`, `arr`, `callee` and `elems`: it re-runs from each. Every
+    /// value of `src` passes when `callee` (the `indexOf` / `includes` the
+    /// receiver finds) may be anything but the intrinsic Array method, when
+    /// `arr` may be a primitive (a String searches for a substring), and
+    /// when an element may be any value.
+    MemberOf {
+        src: NodeId,
+        arr: NodeId,
+        callee: NodeId,
+        elems: NodeId,
+        dst: NodeId,
+        includes: bool,
     },
     /// The pattern operand of the RegExp constructor as ECMA-262 22.2.4.1
     /// steps 4-6 convert it: an object with a [[RegExpMatcher]] slot gives
@@ -700,8 +812,14 @@ pub enum Cons {
     /// The node is a copy source's unnamed-key field (`field_any`): once it
     /// holds a value the source has an own key the model does not name, a
     /// [[Set]] of some key on `target` (Object.assign, `spread_into`) at
-    /// the copy's store site `site`.
-    UnnamedSet { target: Tok, site: SiteId },
+    /// the copy's store site `site`. `index`: every key the node's values
+    /// sit under is a canonical numeric name (the elements of an Array or
+    /// a typed array, `Model::elems_apart`).
+    UnnamedSet {
+        target: Tok,
+        site: SiteId,
+        index: bool,
+    },
     /// The node is the prototype closure of `origin`: an unknown (⊤)
     /// prototype may hold a setter, so the stored value and `origin` escape.
     StoreTopProto { origin: Tok, src: NodeId },
@@ -1258,6 +1376,12 @@ pub enum Cons {
     /// made `tok` (`Model::regexp_pattern`).
     RegExpPattern { tok: Tok },
     Plus {
+        /// Direct sum operands in source order, independent of which side woke.
+        nested: [bool; 2],
+        /// Rule R-KEY-CONCAT: the sum is a computed member key (its value
+        /// meets ToPropertyKey only, `Gen::key_sum`), or a direct operand
+        /// of such a sum.
+        key: bool,
         str: NodeId,
         num: NodeId,
         other: NodeId,
@@ -1409,6 +1533,7 @@ impl Cons {
     pub fn read_region(&self) -> Option<NodeId> {
         match *self {
             Cons::Load { region, .. }
+            | Cons::ExportsLoad { region, .. }
             | Cons::OwnValues { region, .. }
             | Cons::FwdLoad { region, .. }
             | Cons::ReflectRecv { region, .. }
@@ -1438,6 +1563,7 @@ impl Cons {
                 | Cons::StoreKeyed { .. }
                 | Cons::DefineKeyed { .. }
                 | Cons::DeleteKeyed { .. }
+                | Cons::MapKeyed { .. }
                 | Cons::AccessorKeyed { .. }
                 | Cons::DefineAnyKey { .. }
                 | Cons::IdxKeyCall { .. }
@@ -1460,11 +1586,13 @@ impl Cons {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1476,6 +1604,8 @@ impl Cons {
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
         )
     }
 
@@ -1493,6 +1623,8 @@ impl Cons {
                 | Cons::DeclaredArm { .. }
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
         )
     }
@@ -1520,6 +1652,9 @@ impl Cons {
                 | Cons::Plus { .. }
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
                 | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
@@ -1533,11 +1668,13 @@ impl Cons {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1558,12 +1695,15 @@ impl Cons {
             Cons::Identity { .. } => "identity",
             Cons::Detached => "detached",
             Cons::Load { .. } => "load",
+            Cons::ExportsLoad { .. } => "exports-load",
             Cons::ProtoKey { .. } => "protokey",
             Cons::OwnValues { .. } => "ownvalues",
             Cons::MapEntryAt { .. } => "mapentryat",
+            Cons::MapKeyed { .. } => "mapkeyed",
             Cons::OwnKeys { .. } => "ownkeys",
             Cons::OwnNames { .. } => "ownnames",
             Cons::OwnDescriptor { .. } => "owndescriptor",
+            Cons::OwnDescs { .. } => "owndescs",
             Cons::IndexHole => "indexhole",
             Cons::IndexHoleIn { .. } => "indexholein",
             Cons::IndexKept => "indexkept",
@@ -1597,6 +1737,9 @@ impl Cons {
             Cons::TopIfTop { .. } => "topiftop",
             Cons::SameObject { .. } => "sameobject",
             Cons::IntegerEqual { .. } => "integerequal",
+            Cons::PrimEqual { .. } => "primequal",
+            Cons::PrimNoneOf { .. } => "primnoneof",
+            Cons::TypeofValue { .. } => "typeofvalue",
             Cons::GreaterThan { .. } => "greaterthan",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
             Cons::DeclaredArm { .. } => "declaredarm",
@@ -1605,6 +1748,7 @@ impl Cons {
             Cons::NotNullish { .. } => "notnullish",
             Cons::FieldTruthy { .. } => "fieldtruthy",
             Cons::Fulfil { .. } => "fulfil",
+            Cons::IterSelf { .. } => "iterself",
             Cons::Falsy { .. } => "falsy",
             Cons::NotUndefined { .. } => "notundefined",
             Cons::NotNull { .. } => "notnull",
@@ -1620,6 +1764,7 @@ impl Cons {
             Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotInstance { .. } => "notinstance",
+            Cons::MemberOf { .. } => "memberof",
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
@@ -1751,6 +1896,9 @@ impl Cons {
             // value arms: tests of the value, value relays, String folds).
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
+            | Cons::PrimEqual { .. }
+            | Cons::PrimNoneOf { .. }
+            | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
@@ -1792,6 +1940,7 @@ impl Cons {
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
+            | Cons::MemberOf { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }
@@ -1824,6 +1973,7 @@ impl Cons {
             // any-key value watch, PXENUMV).
             Cons::InterpRuns { .. }
             | Cons::Identity { .. }
+            | Cons::MapKeyed { .. }
             | Cons::Detached
             | Cons::WalkLive
             | Cons::Raise { .. }
@@ -1890,10 +2040,12 @@ impl Cons {
             // (get/set/has/ownKeys/defineProperty/deleteProperty/getPrototypeOf/apply/
             // construct traps and their forwards, ToPrimitive through the get trap).
             Cons::Load { .. }
+            | Cons::ExportsLoad { .. }
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::OwnDescriptor { .. }
+            | Cons::OwnDescs { .. }
             | Cons::Store { .. }
             | Cons::Call { .. }
             | Cons::CallThis { .. }
@@ -1958,6 +2110,7 @@ impl Cons {
             // Proxy `this` (AnnexBDefine: the defineProperty trap; AnnexBLookup: the
             // getOwnPropertyDescriptor and getPrototypeOf traps).
             Cons::Fulfil { .. }
+            | Cons::IterSelf { .. }
             | Cons::ProtoKey { .. }
             | Cons::DefineDesc { .. }
             | Cons::EnumLoad { .. }

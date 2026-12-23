@@ -154,9 +154,12 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     c2.as_ref(),
                     Expr::PropertyGet { property: p2, object: obj2, .. } if p2 == "update" && matches!(
                         obj2.as_ref(),
-                        Expr::Call { callee: c3, .. } | Expr::RegionCall { callee: c3, .. } if matches!(
+                        // The chain evaluates every argument before it creates
+                        // the object, which an HMAC's options can observe.
+                        Expr::Call { callee: c3, args: create_args, .. }
+                        | Expr::RegionCall { callee: c3, args: create_args, .. } if matches!(
                             c3.as_ref(),
-                            Expr::PropertyGet { property: p3, object: obj3, .. } if (p3 == "createHash" || p3 == "Hash" || p3 == "createHmac" || p3 == "Hmac") && matches!(
+                            Expr::PropertyGet { property: p3, object: obj3, .. } if (p3 == "createHash" || p3 == "Hash" || ((p3 == "createHmac" || p3 == "Hmac") && create_args.len() < 3)) && matches!(
                                 obj3.as_ref(),
                                 Expr::NativeModuleRef(n) if n == "crypto"
                             )
@@ -205,9 +208,7 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             arm_crypto_create_sign_verify_legacy(ctx, callee.as_ref(), args)
         }
 
-        // `crypto.createECDH(curve)` — Node-compatible ECDH handle. The
-        // runtime currently covers the high-value P-256 aliases used by
-        // Node/Bun/Deno parity tests: prime256v1, secp256r1, P-256.
+        // `crypto.createECDH(curve)` — Node-compatible ECDH handle.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),
@@ -281,8 +282,7 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             arm_crypto_generate_key_pair_sync_alg(ctx, callee.as_ref(), args)
         }
 
-        // `crypto.diffieHellman({ privateKey, publicKey })` — currently
-        // covers the high-value X25519 stateless DH path from Node/Bun.
+        // `crypto.diffieHellman({ privateKey, publicKey }[, callback])`.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),
@@ -889,6 +889,14 @@ fn lower_plain_call(
         Some((start, end)) => crate::verify_facts::life::watch_call(ctx, start, end, args),
         None => Vec::new(),
     };
+    // HIR omits the text for ExternFuncRef, but an imported variable's
+    // getter can return a non-callable value. Its name is the local alias.
+    let callee_text = callee_text.or_else(|| match callee {
+        Expr::ExternFuncRef { name, .. } if ctx.imported_vars.contains(name) => {
+            Some(name.as_str().into())
+        }
+        _ => None,
+    });
     let enclosing_text = ctx.strings.replace_pending_callee_text(callee_text);
     let value = crate::codegen::signature_entry::with_direct_call(site.map(|(o, _)| o), || {
         lower_call(ctx, callee, args)

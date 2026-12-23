@@ -17,7 +17,7 @@ perry_ui::export_unsupported_scheduled_notifications!();
 
 #[cfg(not(target_os = "visionos"))]
 perry_ui::export_unsupported_camera!();
-#[cfg(not(target_os = "visionos"))]
+#[cfg(target_os = "watchos")]
 perry_ui::export_unsupported_chart!();
 #[cfg(not(target_os = "visionos"))]
 perry_ui::export_unsupported_dates!();

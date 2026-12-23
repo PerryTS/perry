@@ -434,7 +434,52 @@ fn is_absolute_request(specifier: &str) -> bool {
     specifier.starts_with('/') || std::path::Path::new(specifier).is_absolute()
 }
 
+crate::perry_thread_local! {
+    /// The file each request resolved to, by the directory of the module that
+    /// asked. Node keeps the same answers (lib/internal/modules/cjs/loader.js,
+    /// `Module._pathCache`): only a request that found a file, for the life of
+    /// the thread, whatever happens to the file or to `require.cache`.
+    static RESOLVED_REQUESTS: std::cell::RefCell<ResolvedRequests> =
+        std::cell::RefCell::new(ResolvedRequests::new());
+}
+type ResolvedRequests = std::collections::HashMap<
+    std::path::PathBuf,
+    std::collections::HashMap<String, std::path::PathBuf>,
+>;
+
+/// The file `specifier` names for a module in `base`. It is looked up on disk
+/// at the first request only.
 fn resolve_request(
+    base: &std::path::Path,
+    specifier: &str,
+) -> Result<std::path::PathBuf, ResolveError> {
+    // An absolute path names the same file for every module.
+    let dir = if is_absolute_request(specifier) {
+        std::path::Path::new("")
+    } else {
+        base
+    };
+    let known = RESOLVED_REQUESTS.with(|known| {
+        known
+            .borrow()
+            .get(dir)
+            .and_then(|by| by.get(specifier).cloned())
+    });
+    if let Some(path) = known {
+        return Ok(path);
+    }
+    let path = find_request(base, specifier)?;
+    RESOLVED_REQUESTS.with(|known| {
+        known
+            .borrow_mut()
+            .entry(dir.to_path_buf())
+            .or_default()
+            .insert(specifier.to_owned(), path.clone());
+    });
+    Ok(path)
+}
+
+fn find_request(
     base: &std::path::Path,
     specifier: &str,
 ) -> Result<std::path::PathBuf, ResolveError> {
@@ -720,7 +765,7 @@ fn require_path(path: &std::path::Path, parent_filename: &str) -> f64 {
     }) {
         if let Some(factory) = path_module_factory(&filename) {
             let factory_handle = scope.root_nanbox_f64(factory);
-            let exports = crate::closure::js_closure_call0(
+            crate::closure::js_closure_call0(
                 crate::value::js_nanbox_get_pointer(factory_handle.get_nanbox_f64())
                     as *const ClosureHeader,
                 crate::closure::plain_call_receiver(),
@@ -731,34 +776,11 @@ fn require_path(path: &std::path::Path, parent_filename: &str) -> f64 {
                 run_custom_extension(path, record, &filename);
                 return cached;
             }
-            let exports_handle = scope.root_nanbox_f64(exports);
-            let (record, value) =
-                if let Some(value) = cjs_record_exports(exports_handle.get_nanbox_f64()) {
-                    let key = js_string_from_bytes(filename.as_ptr(), filename.len() as u32);
-                    js_object_set_field_by_name(
-                        object_ptr(cache_handle.get_nanbox_f64()),
-                        key,
-                        exports_handle.get_nanbox_f64(),
-                    );
-                    (exports_handle.get_nanbox_f64(), value)
-                } else {
-                    (
-                        cache_exports(
-                            cache_handle.get_nanbox_f64(),
-                            &filename,
-                            exports_handle.get_nanbox_f64(),
-                        ),
-                        exports_handle.get_nanbox_f64(),
-                    )
-                };
-            let record_handle = scope.root_nanbox_f64(record);
-            link_parent(
-                cache_handle.get_nanbox_f64(),
-                record_handle.get_nanbox_f64(),
-                parent_filename,
-            );
-            run_custom_extension(path, record_handle.get_nanbox_f64(), &filename);
-            return value;
+            // A CommonJS module that removed its own entry while it ran, or
+            // a JSON module (it stores none). Every factory publishes the
+            // record it makes, so the registry answers the new one: never a
+            // record of the runtime's making under the name of a compiled
+            // module (wpfacts rule CJS-FRESH-KEY).
         }
         registered = registered_path_module_value(&filename).unwrap_or(registered);
     }
@@ -936,7 +958,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
         base_handle.get_nanbox_f64(),
     );
     let (_, resolve_value) = named_closure(
-        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%", provider = closure, effects = { stores(fresh); returns(prim(str)) } })] export crate::module_require::resolve_thunk, 2; with_declared(2), with_length(2)),
+        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%", provider = closure, members = { paths, attrs = writable | enumerable | configurable; }, effects = { stores(fresh); returns(prim(str)) } })] export crate::module_require::resolve_thunk, 2; with_declared(2), with_length(2)),
         2,
         "resolve",
     );

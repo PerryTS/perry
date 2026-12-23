@@ -19,15 +19,14 @@ pub fn create_file(path_ptr: *const u8) -> i64 {
     crate::app::ensure_gtk_init();
     let raw = unsafe { str_from_header(path_ptr) };
     let path = raw.split('\0').next().unwrap_or(&raw);
-    // Resolve path relative to executable directory (handles bundled assets)
-    let resolved = crate::ffi::layout::resolve_asset_path(path);
+    let resolved = perry_ui::assets::resolve(path);
     let picture = gtk4::Picture::for_filename(&resolved);
     picture.set_can_shrink(true);
     let handle = super::register_widget(picture.clone().upcast());
     IMAGE_WIDGETS.with(|w| {
         w.borrow_mut().insert(
             handle,
-            ImageKind::File(picture, Some(resolved.to_string_lossy().to_string())),
+            ImageKind::File(picture, Some(resolved.to_string_lossy().into_owned())),
         )
     });
     handle
@@ -73,14 +72,9 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
 }
 
 /// Set the tint color of an image (applies CSS color filter).
-pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
+pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(widget) = super::get_widget(handle) {
-        let css = format!(
-            "image {{ color: rgb({},{},{}); }}",
-            (r * 255.0) as u8,
-            (g * 255.0) as u8,
-            (b * 255.0) as u8
-        );
+        let css = format!("image {{ color: {}; }}", perry_ui::color::css([r, g, b, a]));
         crate::widgets::apply_css(&widget, &css);
     }
 }

@@ -244,6 +244,11 @@ unsafe fn layout(hwnd: HWND, widget: i64, child: HWND) {
 
 /// Set the body (root widget) of a window.
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
+    crate::toolbar::set_body(Some(window_handle), widget_handle);
+}
+
+/// Show a widget as the whole content of a window.
+pub(crate) fn show_body(window_handle: i64, widget_handle: i64) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     WINDOW_ROOTS.with(|m| m.borrow_mut().insert(window_handle, widget_handle));
     let (Some(hwnd), Some(child)) = (
@@ -257,6 +262,15 @@ pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
         let style = GetWindowLongW(child, GWL_STYLE) as u32;
         SetWindowLongW(child, GWL_STYLE, (style | WS_CHILD.0) as i32);
         layout(hwnd, widget_handle, child);
+    }
+}
+
+/// Lay out the content of a window again, after it changed.
+pub(crate) fn relayout(window_handle: i64) {
+    let root = WINDOW_ROOTS.with_borrow(|roots| roots.get(&window_handle).copied());
+    let child = root.and_then(crate::widgets::get_hwnd);
+    if let (Some(hwnd), Some(root), Some(child)) = (hwnd_of(window_handle), root, child) {
+        unsafe { layout(hwnd, root, child) };
     }
 }
 
@@ -274,12 +288,7 @@ pub extern "C" fn show(window_handle: i64) {
             return;
         }
         // `set_body` may have run while the window was hidden.
-        let root = WINDOW_ROOTS.with_borrow(|roots| roots.get(&window_handle).copied());
-        if let Some(root) = root {
-            if let Some(child) = crate::widgets::get_hwnd(root) {
-                layout(hwnd, root, child);
-            }
-        }
+        relayout(window_handle);
         let _ = UpdateWindow(hwnd);
     }
 }

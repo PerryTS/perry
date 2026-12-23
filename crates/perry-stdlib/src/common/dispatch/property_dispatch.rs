@@ -136,6 +136,9 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
             property_name,
             "createConnection"
                 | "createSocket"
+                | "addRequest"
+                | "removeSocket"
+                | "options"
                 | "keepSocketAlive"
                 | "reuseSocket"
                 | "getName"
@@ -144,6 +147,7 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
                 | "maxFreeSockets"
                 | "maxTotalSockets"
                 | "totalSocketCount"
+                | "scheduling"
                 | "keepAliveMsecs"
                 | "agentKeepAliveTimeoutBuffer"
                 | "keepAlive"
@@ -154,6 +158,22 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
                 | "freeSockets"
                 | "requests"
                 | "_sessionCache"
+                | "maxCachedSessions"
+                | "on"
+                | "once"
+                | "addListener"
+                | "prependListener"
+                | "prependOnceListener"
+                | "emit"
+                | "removeListener"
+                | "off"
+                | "removeAllListeners"
+                | "setMaxListeners"
+                | "getMaxListeners"
+                | "listeners"
+                | "rawListeners"
+                | "listenerCount"
+                | "eventNames"
         ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
         {
             return Some(unsafe {
@@ -460,19 +480,10 @@ unsafe fn prop_crypto(handle: i64, property_name: &str) -> Option<f64> {
         return Some(crate::crypto::dispatch_ecdh_property(handle, property_name));
     }
 
-    if matches!(
-        property_name,
-        "generateKeys"
-            | "computeSecret"
-            | "getPrime"
-            | "getGenerator"
-            | "getPublicKey"
-            | "getPrivateKey"
-            | "setPublicKey"
-            | "setPrivateKey"
-            | "verifyError"
-    ) && with_handle::<crate::crypto::DiffieHellmanHandle, bool, _>(handle, |_| true)
-        .unwrap_or(false)
+    if crate::crypto::diffie_hellman_method(handle, property_name) == Some(true)
+        || property_name == "verifyError"
+            && with_handle::<crate::crypto::DiffieHellmanHandle, bool, _>(handle, |_| true)
+                .unwrap_or(false)
     {
         return Some(crate::crypto::dispatch_diffie_hellman_property(
             handle,

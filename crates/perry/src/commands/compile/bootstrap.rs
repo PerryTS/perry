@@ -59,13 +59,13 @@ pub(super) fn maybe_init_type_checker(
             // Try to load the project's tsconfig.json
             if let Some(tsconfig) = crate::commands::typecheck::find_tsconfig(project_root) {
                 match format {
-                    OutputFormat::Text => println!("  Type checking enabled (tsgo)"),
+                    OutputFormat::Text => println!("  Type checking enabled (TypeScript)"),
                     OutputFormat::Json => {}
                 }
                 if let Err(e) = client.load_project(&tsconfig) {
                     match format {
                         OutputFormat::Text => eprintln!(
-                            "  Warning: tsgo project load failed: {}. Continuing without type checking.",
+                            "  Warning: TypeScript project load failed: {}. Continuing without type checking.",
                             e
                         ),
                         OutputFormat::Json => {}
@@ -89,7 +89,7 @@ pub(super) fn maybe_init_type_checker(
                         }
                         Err(e) => {
                             if matches!(format, OutputFormat::Text) {
-                                eprintln!("  Warning: tsgo diagnostics failed: {e}. Continuing without type checking.");
+                                eprintln!("  Warning: TypeScript diagnostics failed: {e}. Continuing without type checking.");
                             }
                         }
                     }
@@ -323,18 +323,29 @@ pub(super) fn rerun_collect_with_class_field_types(
             demand_roots.push(entry_path.canonicalize().unwrap_or(entry_path));
         }
     }
+    // Module linking sees every import of the walked graph, before export
+    // demand drops the specifiers no kept code reads.
+    named_exports::enforce_link(ctx)?;
     let export_prunes = super::export_demand::make_plan(ctx, &demand_roots)?;
     // A named import of an opaque CommonJS module is exported by the module's
     // wrap, which the first walk prepared before every importer was known.
     let demand = named_exports::opaque_cjs_demand(ctx);
     let demand_rerun = demand != ctx.cjs_demanded_exports;
     ctx.cjs_demanded_exports = demand;
+    // R-CJS-FLAT: the first walk wrapped each CommonJS module before the
+    // graph was known. When the graph is closed, the second walk wraps every
+    // eligible one flat (`cjs_wrap::wrap`), so a closed program with a
+    // wrapped module takes the second walk even without a class.
+    ctx.cjs_wrap_closed = perry_hir::program_is_cjs_closed(ctx.native_modules.values());
+    let flat_rerun =
+        ctx.cjs_wrap_closed && ctx.native_modules.values().any(|m| m.is_commonjs_wrap());
     if field_map.is_empty()
         && !export_prunes
         && accessor_map.is_empty()
         && !ctx.solid_client_recollect
         && !patched_builtins_rerun
         && !demand_rerun
+        && !flat_rerun
     {
         return Ok(());
     }
@@ -1142,6 +1153,32 @@ pub(super) fn run_post_collect_preflight(
     // doesn't fail the build, since the SBOM is observational
     // metadata, not a correctness gate.
     write_audit_manifest_logging_failures(ctx, format);
+    if let Some(path) = &args.emit_intents {
+        use super::IntentsFormat;
+        use perry_hir::ir::{tools_manifest, tools_markdown, tools_mcp_schema};
+        let tools = ctx.native_modules.values().flat_map(|m| &m.tools);
+        let text = match args.intents_format {
+            IntentsFormat::Json => serde_json::to_string_pretty(&tools_manifest(tools))? + "\n",
+            IntentsFormat::Mcp => {
+                let schema = tools_mcp_schema(tools)
+                    .map_err(|e| anyhow::anyhow!("--intents-format mcp: {e}"))?;
+                serde_json::to_string_pretty(&schema)? + "\n"
+            }
+            IntentsFormat::Markdown => tools_markdown(tools),
+            #[cfg(feature = "backend-swiftui")]
+            IntentsFormat::Swift => perry_codegen_swiftui::emit_app_intents(tools)
+                .map_err(|e| anyhow::anyhow!("--intents-format swift: {e}"))?,
+            #[cfg(not(feature = "backend-swiftui"))]
+            IntentsFormat::Swift => anyhow::bail!(
+                "--intents-format swift: this perry is built without the `backend-swiftui` feature"
+            ),
+        };
+        std::fs::write(path, text)
+            .map_err(|e| anyhow::anyhow!("--emit-intents: cannot write {}: {e}", path.display()))?;
+    }
+
+    ctx.app_intents_swift =
+        super::app_intents_build::source_for_app(ctx, args.target.as_deref(), &args.output_type);
 
     apply_geisterhand_args(args, ctx);
     validate_min_windows_version(args, ctx)?;

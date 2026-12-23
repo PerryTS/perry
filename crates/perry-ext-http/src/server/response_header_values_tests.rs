@@ -13,7 +13,7 @@ fn handle(response: &gc::RuntimeHandle<'_>) -> i64 {
 }
 #[test]
 fn original_header_array_is_an_owner_edge_after_release() {
-    perry_ffi::initialize_runtime_fixture();
+    crate::test_runtime::initialize();
     for close_first in [false, true] {
         let scope = gc::RuntimeHandleScope::new();
         let response = response(&scope);
@@ -57,7 +57,7 @@ fn original_header_array_is_an_owner_edge_after_release() {
 }
 #[test]
 fn response_header_cycles_are_collected_open_and_closed() {
-    perry_ffi::initialize_runtime_fixture();
+    crate::test_runtime::initialize();
     let scope = gc::RuntimeHandleScope::new();
     let mut weak = Vec::new();
     for closed in [false, true] {
@@ -90,7 +90,7 @@ fn response_header_cycles_are_collected_open_and_closed() {
 }
 #[test]
 fn registry_header_record_is_rewritten_by_the_http_scanner() {
-    perry_ffi::initialize_runtime_fixture();
+    crate::test_runtime::initialize();
     unsafe { super::super::native_dispatch::js_ext_http_nm_install() };
     let h = register_handle(ServerResponse::new());
     let a = unsafe { perry_ffi::js_array_alloc(0) };

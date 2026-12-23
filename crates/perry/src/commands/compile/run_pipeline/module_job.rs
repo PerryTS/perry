@@ -70,7 +70,8 @@ pub(super) fn compile_module_job(
         collected: Some(total_codegen_modules),
         ..Default::default()
     });
-    let opts = opts?;
+    let mut opts = opts?;
+    super::super::object_cache::drop_unread_app_identity(&mut opts, hir_module);
     // V2.2 + #686 object cache lookup. The key hashes every
     // codegen-affecting field of `opts` together with this
     // module's post-transform HIR fingerprint and the perry

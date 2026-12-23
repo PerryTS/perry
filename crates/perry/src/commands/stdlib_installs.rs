@@ -46,8 +46,13 @@ const INSTALLS: &[(&str, &[&str])] = &[
             "full",
             "http-client",
             "streams-brotli",
+            "streams-compression",
             "web-fetch",
         ],
+    ),
+    (
+        "js_stdlib_install_streams_compression",
+        &["default", "full", "streams-brotli", "streams-compression"],
     ),
     (
         "js_stdlib_install_events",
@@ -169,6 +174,10 @@ pub fn installer_callees(installs: &FeatureInstalls) -> Vec<String> {
         FeatureInstalls::Compiled => vec![INSTALL_COMPILED_SYMBOL.to_string()],
         FeatureInstalls::Selected(features) => install_symbols(features),
     }
+}
+
+pub(crate) fn install_bs3_owner(callees: &mut Vec<String>) {
+    callees.push("js_stdlib_install_bs3_owner".into());
 }
 
 /// The crypto install: the name routers of `node:crypto` and WebCrypto and

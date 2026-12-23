@@ -52,7 +52,10 @@ mod resizable;
 mod resizable_tests;
 pub(crate) mod store;
 mod transcode;
+mod transfer_view;
 mod u8_codec;
+#[cfg(test)]
+mod u8_codec_tests;
 pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
@@ -79,12 +82,11 @@ pub(crate) use access::{
 };
 // #10694: the brand is the cell's GC type byte; see `header`'s module note.
 pub use header::{
-    asymmetric_key_meta, buffer_alloc, buffer_backing_array_buffer, buffer_byte_offset,
-    buffer_data, buffer_data_mut, crypto_key_meta, ensure_buffer_ab_alias,
-    external_registries_hold_for_test, is_any_array_buffer, is_array_buffer, is_data_view,
-    is_registered_buffer, is_secret_key, is_shared_array_buffer, is_uint8array_buffer,
-    js_set_crypto_key_death_hook, mark_as_asymmetric_key, register_buffer, set_crypto_key_meta,
-    CryptoKeyDeathHookFn,
+    buffer_alloc, buffer_backing_array_buffer, buffer_byte_offset, buffer_data, buffer_data_mut,
+    crypto_key_meta, ensure_buffer_ab_alias, external_registries_hold_for_test,
+    is_any_array_buffer, is_array_buffer, is_data_view, is_key_cell, is_registered_buffer,
+    is_secret_key, is_shared_array_buffer, is_uint8array_buffer, js_set_crypto_key_death_hook,
+    register_buffer, set_crypto_key_meta, CryptoKeyDeathHookFn,
 };
 pub(crate) use header::{buffer_family_type_owned, header_is_owned};
 pub(crate) use header::{
@@ -96,11 +98,16 @@ pub(crate) use header::{
 // crate-internal; only the side-effect-free `is_detached_buffer` probe is
 // part of the public surface.
 pub use detach::is_detached_buffer;
-pub(crate) use detach::{array_buffer_transfer, detach_array_buffer};
+pub(crate) use detach::{array_buffer_transfer, detach_array_buffer, is_untransferable_buffer};
 pub use own_props::{
     buffer_define_own_data_prop, buffer_delete_own_prop, buffer_get_own_prop, buffer_has_own_prop,
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
     buffer_set_own_prop,
+};
+// The validated detach entry point outside this crate (WHATWG byte streams).
+pub use transfer_view::{
+    is_shared_view, transfer_view, view_extent, view_prefix, view_range, TransferAs,
+    TransferRefusal, UNTRANSFERABLE_MESSAGE,
 };
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
@@ -129,7 +136,7 @@ pub use exotic_view::{
 };
 
 // ---- Re-exports: Buffer.from / alloc / concat (FFI) ----
-pub(crate) use from::buffer_string_bytes_for_encoding;
+pub use from::string_bytes_in_encoding;
 pub use from::{
     js_array_buffer_new, js_array_buffer_new_value, js_buffer_alloc, js_buffer_alloc_fill_value,
     js_buffer_alloc_unsafe, js_buffer_alloc_unsafe_slow, js_buffer_concat,
@@ -148,14 +155,13 @@ pub use query::{
 };
 
 // ---- Re-exports: toString / print / length / to-array ----
-pub use encode::utf8_string_or_too_long_error;
-pub(crate) use encode::{
-    buf_bytes_to_utf8_string, decode_bytes_to_string, try_utf8_string, StringTooLong,
-};
+pub(crate) use encode::{buf_bytes_to_utf8_string, try_utf8_string};
 pub use encode::{
     buffer_to_array, js_buffer_length, js_buffer_print, js_buffer_to_string,
     js_buffer_to_string_range, js_value_to_string_with_encoding,
+    js_value_to_string_with_encoding_or_radix,
 };
+pub use encode::{decode_bytes_to_string, utf8_string_or_too_long_error, StringTooLong};
 
 // ---- Re-exports: TC39 Uint8Array base64/hex codecs (#2901) ----
 pub use u8_codec::{
@@ -164,7 +170,7 @@ pub use u8_codec::{
 };
 
 // ---- Re-exports: indexed access / slice / Uint8Array.set ----
-pub(crate) use access::buffer_slice_copy;
+pub(crate) use access::{buffer_at, buffer_slice_copy, copy_byte_range};
 pub use access::{
     js_buffer_get, js_buffer_index_get_value, js_buffer_set, js_buffer_set_from,
     js_buffer_set_from_value, js_buffer_slice,

@@ -15,6 +15,7 @@ impl Model {
     /// Copy edge a → b (pts(a) ⊆ pts(b)).
     #[track_caller]
     pub fn edge(&mut self, a: NodeId, b: NodeId) {
+        self.gen_units.set(self.gen_units.get() + 1);
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Edge(a, b)) {
             return;
@@ -151,13 +152,9 @@ impl Model {
                 self.note_nopos(std::panic::Location::caller(), "edge");
                 let s = self.stop_top.as_mut().unwrap();
                 let at = (std::panic::Location::caller(), s.rule, s.phase);
-                s.edge_at.insert((a as u64) << 32 | b as u64, at);
+                s.edge_at.insert((a, b), at);
             } else {
-                self.stop_top
-                    .as_mut()
-                    .unwrap()
-                    .edge_pos
-                    .insert((a as u64) << 32 | b as u64, p);
+                self.stop_top.as_mut().unwrap().edge_pos.insert((a, b), p);
             }
         }
         if let Some(tp) = self.term_preds.as_mut() {
@@ -209,6 +206,7 @@ impl Model {
         }
         let covered = self.copy_coverage(a, b, Tokens::Slice(&toks)).0;
         self.bufs.push(toks);
+        let covered = covered || self.subset_known(a, b);
         // Registration is a value-copy delivery: `a`'s Numbers arrive with
         // `a`'s interval.
         let saved_range = self.cur_range.replace(self.rg(a));
@@ -231,7 +229,14 @@ impl Model {
         self.cur_why = u32::MAX;
         let pm = self.prov_mode;
         self.prov_mode = crate::provenance::PM_COPY;
+        // The whole set goes: `b` holding all of it afterwards is a subset
+        // pair (rule SUBSET-MEMO).
+        let whole = self.nodes[a as usize].pts.set_id();
+        self.left_out = false;
         self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, None, syms);
+        if let Some(id) = whole {
+            self.subset_learn(id, a, b);
+        }
         self.prov_mode = pm;
         (self.cur_src, self.cur_why) = saved;
         self.cur_range = saved_range;
@@ -284,6 +289,41 @@ impl Model {
                 || !toks.iter().any(|&t| self.crosses(dst, t)));
         (covered, 1)
     }
+    /// Rule SUBSET-MEMO (cost only; the solver's own identity: a union with
+    /// a subset changes nothing). `dst`'s set is known to hold every member
+    /// of `src`'s: the two interned sets are a learnt pair
+    /// (`SetTable::subset_learn`; an id names one content, so the pair holds
+    /// for every two nodes with these sets). Delivering members of `src`
+    /// then adds no token to `dst`: the caller skips them as it does for
+    /// equal storage, for one probe of work. Not while a parameter marker is
+    /// live (a held token may still cross into `dst` as its marker, MRK),
+    /// and not into a set with ⊤ while a member can read as that ⊤
+    /// (`add_tokens` then marks the node as having left a value out).
+    pub(super) fn subset_known(&mut self, src: NodeId, dst: NodeId) -> bool {
+        if !self.param_marker.is_empty() && !self.submemo_marker_sabotage {
+            return false;
+        }
+        let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
+        if !(self.marker_top.is_empty() && self.escaped.is_empty()) && b.contains_tok(TOP) {
+            return false;
+        }
+        let Some(hit) = self.sets.subset_known(a, b) else {
+            return false;
+        };
+        self.charge_step(1);
+        hit
+    }
+
+    /// After a delivery of every member of `src`'s set (id `whole` before
+    /// it) into `dst`: a subset pair, when no token was left out and the
+    /// source still is that set.
+    pub(super) fn subset_learn(&mut self, whole: u64, src: NodeId, dst: NodeId) {
+        if self.left_out || self.nodes[src as usize].pts.set_id() != Some(whole) {
+            return;
+        }
+        self.sets.subset_learn(whole, &self.nodes[dst as usize].pts);
+    }
+
     /// Every member not addressed by this pending delivery reached the
     /// destination at registration or in an older delivery. Cardinality
     /// proves that these are all its old members, so only handles need move.
@@ -337,7 +377,7 @@ impl Model {
         sdelta: Option<&[Atom]>,
         syms: StrSet,
     ) {
-        let top = (self.explain || self.diagnostic.is_some())
+        let top = (self.explain || self.diagnostic.is_some() || self.stop_top.is_some())
             && self.nodes[src as usize].pts.contains_tok(TOP)
             && !self.nodes[dst as usize].pts.contains_tok(TOP);
         if self.relations.is_some() {
@@ -362,6 +402,9 @@ impl Model {
         let boundary = self.nodes[dst as usize].succ.len() as u32;
         let old = std::mem::replace(&mut self.nodes[dst as usize].pts, pts);
         self.sets.release(old);
+        if self.nodes[dst as usize].this_callee() {
+            self.this_callable_join(dst, batch.each_token());
+        }
         // The set is the source's, so it holds ⊤ when the source's does.
         if self.is_top_holder(src) {
             self.set_top_holder(dst);

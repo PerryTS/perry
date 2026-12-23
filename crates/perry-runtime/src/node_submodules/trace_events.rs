@@ -560,11 +560,14 @@ fn seed_legacy_categories(output: &mut TraceOutput) {
 /// `trace_options_from_args` reacts to starts with this ASCII prefix, and lossy
 /// UTF-8 decoding keeps an ASCII prefix (and never makes one), so a command
 /// line without it parses to the default output. Reads the bytes without
-/// decoding or collecting them.
+/// decoding them.
 fn args_may_request_trace_events() -> bool {
     match crate::agent_state::argv() {
         Some(args) => args.iter().any(|arg| arg_may_be_trace_flag(arg.as_bytes())),
-        None => std::env::args_os().any(|arg| arg_may_be_trace_flag(arg.as_encoded_bytes())),
+        // The generated `main`'s argv: `std::env::args_os` is empty on musl.
+        None => crate::process::host_args_os()
+            .iter()
+            .any(|arg| arg_may_be_trace_flag(arg.as_encoded_bytes())),
     }
 }
 

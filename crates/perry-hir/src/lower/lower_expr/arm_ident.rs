@@ -21,7 +21,7 @@ pub(crate) fn class_binding_read(
     // prevents the GC root pass from treating a runtime-call result containing
     // an INT32-tagged ClassRef as a heap pointer. Only a class declaration
     // actually reassigned from a closure needs the mutable side-table bridge.
-    if !ctx.reassigned_top_level_identifiers.contains(source_name) {
+    if !ctx.assigned_bindings.module.contains(&class_name) {
         return Expr::ClassRef(class_name);
     }
     Expr::Call {
@@ -98,6 +98,14 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     }
     let with_envs = ctx.active_with_envs_for_ident(&name);
     if !with_envs.is_empty() {
+        // Node reports a dead zone reached through a `with` scope this way.
+        if ctx.dead_binding_named(&name).is_some() {
+            let throws = crate::lower::expr_assign::throw_reference_error_unresolvable_assignment(
+                &name,
+                ident.span.lo.0,
+            );
+            return Ok(wrap_with_gets(&name, throws, with_envs));
+        }
         let saved_with_envs = std::mem::take(&mut ctx.with_env_stack);
         let fallback = lower_expr(ctx, expr);
         ctx.with_env_stack = saved_with_envs;

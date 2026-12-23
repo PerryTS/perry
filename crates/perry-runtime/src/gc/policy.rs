@@ -87,7 +87,8 @@ pub(in crate::gc) use major_pacing::{
 };
 #[cfg(test)]
 pub(in crate::gc) use major_pacing::{
-    major_pacing_backoff_shift, major_pacing_config, major_pacing_escalation_threshold_for,
+    arena_growth_full_escalation_due_inner, major_pacing_backoff_shift, major_pacing_config,
+    major_pacing_escalation_threshold_for,
 };
 #[cfg(any(perry_diagnostics, test))]
 pub(in crate::gc) use major_pacing::{

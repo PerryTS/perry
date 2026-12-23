@@ -4,8 +4,9 @@ mod buffer_constructor;
 mod buffer_species;
 pub(crate) use buffer_constructor::{
     buffer_constructor_value, buffer_intrinsic_prototype_parent, buffer_intrinsic_prototype_value,
-    buffer_original_prototype_value, cached_buffer_intrinsic_prototype_value,
-    install_buffer_prototype_members, installed_buffer_constructor, is_buffer_constructor_value,
+    buffer_original_prototype_value, buffer_prototype_method_value,
+    cached_buffer_intrinsic_prototype_value, install_buffer_prototype_members,
+    installed_buffer_constructor, is_buffer_constructor_value,
 };
 mod builtin_closure_metadata;
 mod module_cjs;
@@ -114,7 +115,7 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     // binary). The one runtime-internal path that reaches a `module` export
     // without an import, `MODULE_CJS` instance `.constructor`, is armed by the
     // instance constructor (`process::node_module::js_module_module_new`).
-    let key = format!("{callable_module_name}\0{property_name}");
+    let key = [callable_module_name, property_name].join("\0");
     if let Some(bits) = NATIVE_CALLABLE_EXPORTS.with(|c| c.borrow().get(&key).copied()) {
         return f64::from_bits(bits);
     }
@@ -497,11 +498,9 @@ pub(crate) extern "C" fn buffer_prototype_to_string(
     {
         crate::collection_iter::throw_type_error("argument must be a buffer");
     }
-    let args = if args.is_null() || argc == 0 {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(args, argc) }
-    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let args = unsafe { scope.root_args_raw(args, argc) };
     unsafe {
         crate::object::buffer_dispatch::buffer_to_string_call(
             addr as *mut crate::buffer::BufferHeader,
@@ -538,18 +537,18 @@ extern "C" fn buffer_prototype_method_thunk(
             "The \"this\" argument must be an instance of Buffer or Uint8Array.",
         );
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let args = unsafe { scope.root_args_raw(args, argc) };
     // The search methods keep `Buffer.prototype`'s arguments on a plain
     // `Uint8Array` receiver too.
     if matches!(*method, "indexOf" | "lastIndexOf" | "includes") {
-        let args = if args.is_null() || argc == 0 {
-            &[][..]
-        } else {
-            unsafe { std::slice::from_raw_parts(args, argc) }
-        };
         return unsafe { crate::object::buffer_dispatch::node_buffer_search(addr, method, args) };
     }
+    // The [[Get]] that produced this closure already passed the receiver's
+    // own members, so the body runs without consulting them again.
     unsafe {
-        crate::object::buffer_dispatch::dispatch_builtin_buffer_method(addr, method, args, argc)
+        crate::object::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
     }
 }
 
@@ -773,29 +772,38 @@ const BUFFER_PROTOTYPE_METHODS: &[(&str, u32)] = &[
     ("utf8Write", 3),
 ];
 
+/// Index of `name` in `BUFFER_PROTOTYPE_METHODS`, if it is an own builtin
+/// member of `Buffer.prototype`.
+pub(super) fn buffer_prototype_method_index(name: &str) -> Option<usize> {
+    BUFFER_PROTOTYPE_METHODS
+        .iter()
+        .position(|&(member, _)| member == name)
+}
+
 /// Is `name` an own builtin member of `Buffer.prototype`
 /// (`BUFFER_PROTOTYPE_METHODS`)?
 pub(crate) fn is_buffer_prototype_member(name: &str) -> bool {
-    BUFFER_PROTOTYPE_METHODS
-        .iter()
-        .any(|&(member, _)| member == name)
+    buffer_prototype_method_index(name).is_some()
 }
 
-/// Is `value` a builtin method member of `Buffer.prototype` that shares
-/// [`buffer_prototype_method_thunk`]? That thunk has no behaviour of its own:
-/// the member's body is the receiver's name dispatch
-/// (`buffer_dispatch::dispatch_buffer_method`). Decided by the closure's body.
-pub(crate) fn is_buffer_prototype_method_thunk(value: crate::value::JSValue) -> bool {
+/// The builtin `Buffer.prototype` method `value` is, when it is a closure of
+/// the shared [`buffer_prototype_method_thunk`]: the member its capture 0
+/// names, whatever property it is now stored under.
+pub(crate) fn buffer_prototype_thunk_method(value: crate::value::JSValue) -> Option<&'static str> {
     if !value.is_pointer() {
-        return false;
+        return None;
     }
     let addr = value.as_pointer::<u8>() as usize;
-    let Some(header) = (unsafe { crate::value::addr_class::try_read_gc_header(addr) }) else {
-        return false;
-    };
-    header.obj_type == crate::gc::GC_TYPE_CLOSURE
-        && crate::closure::js_closure_get_func(addr as *const crate::closure::ClosureHeader)
-            == buffer_prototype_method_thunk as *const u8
+    let header = unsafe { crate::value::addr_class::try_read_gc_header(addr) }?;
+    let closure = addr as *const crate::closure::ClosureHeader;
+    if header.obj_type != crate::gc::GC_TYPE_CLOSURE
+        || crate::closure::js_closure_get_func(closure)
+            != buffer_prototype_method_thunk as *const u8
+    {
+        return None;
+    }
+    let index = crate::closure::js_closure_get_capture_f64(closure, 0) as usize;
+    BUFFER_PROTOTYPE_METHODS.get(index).map(|&(name, _)| name)
 }
 
 const ASSERT_PROTOTYPE_METHODS: &[&str] = &[
@@ -831,6 +839,13 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let callable = scope.root_nanbox_f64(bound_native_callable_export_value(module_name, "ok"));
+    // The `ok` cell is shared, so its members are installed once: a later read
+    // must not overwrite what the program assigned. `default` is set last.
+    let ok = crate::value::JSValue::from_bits(callable.get_nanbox_f64().to_bits())
+        .as_pointer::<crate::closure::ClosureHeader>() as usize;
+    if crate::closure::closure_has_own_dynamic_prop(ok, "default") {
+        return callable.get_nanbox_f64();
+    }
 
     for method in ASSERT_PROTOTYPE_METHODS {
         let method_value = bound_native_callable_export_value(module_name, method);
@@ -847,7 +862,6 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
     let closure = crate::value::JSValue::from_bits(callable.get_nanbox_f64().to_bits())
         .as_pointer::<crate::closure::ClosureHeader>() as usize;
     crate::closure::closure_set_dynamic_prop(closure, "strict", strict);
-    crate::closure::closure_set_dynamic_prop(closure, "default", callable.get_nanbox_f64());
     // The constructors are the `assert` module's own, shared by `assert/strict`.
     let constructors: [(&str, extern "C" fn(i32) -> f64); 2] = [
         ("AssertionError", super::assert_assertion_error_export),
@@ -859,6 +873,7 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
             .as_pointer::<crate::closure::ClosureHeader>() as usize;
         crate::closure::closure_set_dynamic_prop(closure, constructor, value);
     }
+    crate::closure::closure_set_dynamic_prop(ok, "default", callable.get_nanbox_f64());
     callable.get_nanbox_f64()
 }
 
@@ -1137,7 +1152,7 @@ pub(crate) fn util_inspect_default_options_value() -> f64 {
     })
 }
 
-fn util_inspect_styles() -> f64 {
+pub(crate) fn util_inspect_styles() -> f64 {
     UTIL_INSPECT_STYLES.with(|slot| {
         let bits = slot.get();
         if bits != 0 {
@@ -1158,19 +1173,68 @@ fn util_inspect_styles() -> f64 {
         "module" => string("underline"); }
 
         let value = native_object_value(obj);
+        // Node's style and color tables are `Object.create(null)`-shaped.
+        crate::object::js_object_set_prototype_of(value, f64::from_bits(crate::value::TAG_NULL));
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let styles = scope.root_nanbox_f64(value);
+        let regexp = scope.root_nanbox_f64(util_inspect_highlight_regexp_value());
+        let key = crate::string::js_string_from_bytes(b"regexp".as_ptr(), 6);
+        js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(styles.get_nanbox_f64()) as *mut ObjectHeader,
+            key,
+            regexp.get_nanbox_f64(),
+        );
+        let value = styles.get_nanbox_f64();
         slot.set(value.to_bits());
         value
     })
 }
 
-fn util_inspect_colors() -> f64 {
+/// Node's `styles.regexp`: `highlightRegExp`, whose `colors` lists the
+/// palette it cycles through for nested groups.
+fn util_inspect_highlight_regexp_value() -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(async_hooks_static_method_value(
+        crate::fn_info!(util_inspect_highlight_regexp, 1; with_declared(1)),
+        "highlightRegExp",
+        1,
+    ));
+    let colors = ["green", "red", "yellow", "cyan", "magenta"];
+    let arr = scope.root_raw_mut_ptr(crate::array::js_array_alloc(colors.len() as u32));
+    for color in colors {
+        let string = native_string_value(color);
+        arr.set_raw_mut_ptr(arr.with_mut_ptr(|a| crate::array::js_array_push_f64(a, string)));
+    }
+    let colors = arr.with_mut_ptr(|a: *mut crate::array::ArrayHeader| {
+        crate::value::js_nanbox_pointer(a as i64)
+    });
+    let function = function.get_nanbox_f64();
+    crate::closure::closure_set_dynamic_prop(
+        crate::value::js_nanbox_get_pointer(function) as usize,
+        "colors",
+        colors,
+    );
+    function
+}
+
+/// shortcut: returns the source unstyled, as every Perry inspect is uncolored;
+/// colorize the groups if `colors: true` output lands.
+extern "C" fn util_inspect_highlight_regexp(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    source: f64,
+) -> f64 {
+    source
+}
+
+pub(crate) fn util_inspect_colors() -> f64 {
     UTIL_INSPECT_COLORS.with(|slot| {
         let bits = slot.get();
         if bits != 0 {
             return f64::from_bits(bits);
         }
         crate::realm_decl! { "node:sys.inspect.colors", provider = ansi_colors; }
-        let obj = js_object_alloc(0, 0);
+        let obj = crate::object::js_object_alloc_null_proto_ordinary(0);
         for style in crate::util_style_text::INSPECT_COLOR_STYLES {
             native_set_field(obj, style.name, native_color_tuple(style.open, style.close));
         }
@@ -1719,14 +1783,15 @@ pub(crate) unsafe fn nm_attach_process(property_name: &str, value: f64, _addr: u
 /// (`hrtime.bigint = hrtimeBigInt`: writable, enumerable, configurable), so a
 /// `process.hrtime` read as a value (`const p = process; p.hrtime.bigint()`)
 /// holds what the direct `process.hrtime.bigint()` lowering calls. Decorated
-/// where the one `hrtime` callable is minted ([`nm_attach_process`]).
+/// where the one `hrtime` callable is minted ([`nm_attach_process`]). A program
+/// reaches that without the `process` dispatch bucket, so `bigint` is a static
+/// export, which needs none.
 fn attach_process_hrtime_bigint(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let hrtime = scope.root_nanbox_f64(value);
-    let bigint = scope.root_nanbox_f64(bound_native_callable_export_value(
-        "process",
-        "hrtime.bigint",
-    ));
+    let bigint = scope.root_nanbox_f64(
+        super::static_exports::js_native_export_70726f63657373_687274696d652e626967696e74(0),
+    );
     crate::closure::closure_define_data_with_attrs(
         crate::value::js_nanbox_get_pointer(hrtime.get_nanbox_f64()) as usize,
         "bigint",
@@ -1860,15 +1925,56 @@ pub(crate) unsafe fn nm_attach_crypto(
         attach_crypto_x509_certificate_shape(closure_addr, value);
     }
     if property_name == "Certificate" {
-        for method in ["verifySpkac", "exportPublicKey", "exportChallenge"] {
-            let method_value = bound_native_callable_export_value("crypto.Certificate", method);
-            crate::closure::closure_set_dynamic_prop(closure_addr, method, method_value);
-            super::set_builtin_property_attrs(
-                closure_addr,
-                method.to_string(),
-                super::PropertyAttrs::new(true, false, true),
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let ctor = scope.root_nanbox_f64(value);
+        let proto =
+            scope.root_nanbox_f64(crate::object::js_function_prototype_value_for_read(value));
+        // Static and prototype members share the same callable, including
+        // when no dynamic crypto dispatch bucket has been installed.
+        let verify = scope.root_nanbox_f64(super::static_exports::js_native_export_63727970746f2e4365727469666963617465_76657269667953706b6163(0));
+        let public = scope.root_nanbox_f64(super::static_exports::js_native_export_63727970746f2e4365727469666963617465_6578706f72745075626c69634b6579(0));
+        let challenge = scope.root_nanbox_f64(super::static_exports::js_native_export_63727970746f2e4365727469666963617465_6578706f72744368616c6c656e6765(0));
+        let on_prototype = |name: &str, method: f64, length: u32| {
+            let method = scope.root_nanbox_f64(method);
+            set_builtin_closure_length(
+                crate::value::js_nanbox_get_pointer(method.get_nanbox_f64()) as usize,
+                length,
             );
-        }
+            let name_key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            crate::object::js_object_set_field_by_name(
+                crate::value::js_nanbox_get_pointer(proto.get_nanbox_f64())
+                    as *mut crate::ObjectHeader,
+                name_key,
+                method.get_nanbox_f64(),
+            );
+        };
+        on_prototype(
+            "verifySpkac",
+            verify.get_nanbox_f64(),
+            realm_native_crypto_Certificate_verifySpkac_metadata!(length),
+        );
+        on_prototype(
+            "exportPublicKey",
+            public.get_nanbox_f64(),
+            realm_native_crypto_Certificate_exportPublicKey_metadata!(length),
+        );
+        on_prototype(
+            "exportChallenge",
+            challenge.get_nanbox_f64(),
+            realm_native_crypto_Certificate_exportChallenge_metadata!(length),
+        );
+        let on_constructor = |name: &str, method: f64| {
+            crate::closure::closure_define_data_with_attrs(
+                crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
+                name,
+                method,
+                super::PropertyAttrs::new(true, true, true),
+            );
+        };
+        on_constructor("exportChallenge", challenge.get_nanbox_f64());
+        on_constructor("exportPublicKey", public.get_nanbox_f64());
+        on_constructor("verifySpkac", verify.get_nanbox_f64());
+        return ctor.get_nanbox_f64();
     }
     value
 }

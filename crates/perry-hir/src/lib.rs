@@ -15,7 +15,7 @@ pub(crate) mod destructuring;
 pub mod dynamic_import;
 pub mod egress;
 pub mod emitted_closures;
-pub use emitted_closures::emitted_closures;
+pub use emitted_closures::{emitted_closures, shared_capture_bindings};
 pub(crate) mod enums;
 pub mod error;
 pub mod eval_classifier;
@@ -45,11 +45,13 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
         Some("ts" | "tsx" | "mts" | "cts")
     )
 }
+pub mod builtin_write_flag;
 pub mod namespace_pairs;
 pub mod patched_builtins;
 pub mod private_names;
 pub mod proto_key;
 pub mod solid_jsx;
+pub mod source_positions;
 pub mod source_remap;
 pub mod stable_hash;
 pub mod tdz_check;
@@ -126,3 +128,14 @@ pub mod realm_manifest;
 /// Browser compilation reads realm globals through the native host.
 pub const NATIVE_FRONTEND_HOST: bool = cfg!(feature = "native-frontend-host");
 pub use lower::native_frontend_host_constructor_name;
+
+/// A compiler process lowers modules on multiple threads. Freeze the provider
+/// before routing so every consumer, including cache keys, sees one decision.
+pub fn bs3_owner() -> bool {
+    static OWNER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| std::env::var("PERRY_BS3_OWNER").as_deref() == Ok("1"))
+}
+
+pub fn is_bs3_owner(module: &str) -> bool {
+    module == "better-sqlite3" && bs3_owner()
+}

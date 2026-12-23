@@ -6,7 +6,20 @@ pub fn lower_async_module_body(module: &mut Module) {
         return;
     }
     let id = crate::generator::compute_max_func_id(module) + 1;
+    // A function binding initialized at link time stays a declaration: the
+    // body never assigns it (16.2.1.7.3.1 InitializeEnvironment).
+    let linked = module.link_time_function_bindings();
     let mut body = std::mem::take(&mut module.init);
+    body.retain(|stmt| {
+        let seed = matches!(
+            stmt,
+            Stmt::Let { id, init: Some(Expr::FuncRef(func)), .. } if linked.contains(&(*id, *func))
+        );
+        if seed {
+            module.init.push(stmt.clone());
+        }
+        !seed
+    });
     lift_bindings(&mut body, &mut module.init);
     module.functions.push(Function {
         byte_offset: module.byte_offset,
@@ -31,8 +44,8 @@ pub fn lower_async_module_body(module: &mut Module) {
 
 // Destructuring introduces Try/IteratorClose scaffolding around module
 // declarations. Loop/block locals retain their generator activation scope.
-fn lift_bindings(body: &mut [Stmt], declarations: &mut Vec<Stmt>) {
-    for stmt in body {
+fn lift_bindings(body: &mut Vec<Stmt>, declarations: &mut Vec<Stmt>) {
+    body.retain_mut(|stmt| {
         if let Stmt::Try {
             body,
             catch,
@@ -47,7 +60,7 @@ fn lift_bindings(body: &mut [Stmt], declarations: &mut Vec<Stmt>) {
             if let Some(finally) = finally {
                 lift_bindings(finally, declarations);
             }
-            continue;
+            return true;
         }
         if let Stmt::Let {
             id,
@@ -67,10 +80,65 @@ fn lift_bindings(body: &mut [Stmt], declarations: &mut Vec<Stmt>) {
                 mutable: *mutable,
                 init: None,
             });
-            *stmt = Stmt::Expr(Expr::LocalSet(
-                *id,
-                Box::new(init.take().unwrap_or(Expr::Undefined)),
-            ));
+            // Without an initializer the declaration stores nothing when it is
+            // evaluated: `var y;` returns empty (14.3.2.1), so the binding keeps
+            // its value. A `let y;` does store `undefined` (14.3.1.2), and
+            // lowering gives it that initializer.
+            let Some(value) = init.take() else {
+                return false;
+            };
+            *stmt = Stmt::Expr(Expr::LocalSet(*id, Box::new(value)));
         }
+        true
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn declare(id: u32, init: Option<Expr>) -> Stmt {
+        Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id,
+            name: format!("b{id}"),
+            ty: Type::Any,
+            mutable: true,
+            init,
+        }
+    }
+
+    /// `var y;` stores nothing when it is evaluated (ECMA-262 14.3.2.1);
+    /// `let y;` stores `undefined` (14.3.1.2), which lowering spells out.
+    #[test]
+    fn only_a_declaration_with_an_initializer_stores() {
+        let mut body = vec![
+            declare(1, Some(Expr::Integer(7))),
+            Stmt::Try {
+                byte_offset: 0,
+                forof_completion: None,
+                body: vec![declare(1, None)],
+                catch: None,
+                finally: Some(vec![declare(2, Some(Expr::Undefined))]),
+            },
+            declare(1, None),
+        ];
+        let mut declarations = Vec::new();
+        lift_bindings(&mut body, &mut declarations);
+        assert_eq!(declarations.len(), 4);
+        assert!(declarations
+            .iter()
+            .all(|d| matches!(d, Stmt::Let { init: None, .. })));
+        let [Stmt::Expr(Expr::LocalSet(1, seven)), Stmt::Try { body, finally, .. }] = &body[..]
+        else {
+            panic!("{body:?}");
+        };
+        assert!(matches!(**seven, Expr::Integer(7)));
+        assert!(body.is_empty(), "{body:?}");
+        let Some([Stmt::Expr(Expr::LocalSet(2, value))]) = finally.as_deref() else {
+            panic!("{finally:?}");
+        };
+        assert!(matches!(**value, Expr::Undefined));
     }
 }

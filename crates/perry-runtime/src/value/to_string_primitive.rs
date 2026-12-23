@@ -198,6 +198,11 @@ unsafe fn value_is_null_proto_object(value: f64) -> bool {
     if (obj as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
         return false;
     }
+    // A namespace keeps its `[[Prototype]]` outside its shape (`os.constants`'s is null).
+    if (*obj).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID {
+        return crate::object::js_object_get_prototype_of(value).to_bits()
+            == crate::value::TAG_NULL;
+    }
     crate::object::shapes::cell_prototype_is_null(obj as usize)
 }
 
@@ -401,7 +406,7 @@ pub(crate) unsafe fn function_chain_reaches_function_prototype(value: f64) -> bo
     let mut cur = value;
     loop {
         let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
-        if !JSValue::from_bits(proto.to_bits()).is_pointer() {
+        if !JSValue::from_bits(proto.to_bits()).is_reference() {
             return false;
         }
         if crate::proxy_hooks::proxy_is_proxy(proto) != 0
@@ -429,11 +434,24 @@ pub(crate) unsafe fn function_to_string_method_result(value: f64) -> Option<f64>
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
-    let result = match call_function_method(&scope, &value_handle, b"toString") {
+    match call_function_method(&scope, &value_handle, b"toString") {
         FunctionMethodOutcome::Value(result) => Some(result),
-        FunctionMethodOutcome::NonCallable | FunctionMethodOutcome::Absent => None,
-    };
-    result
+        // Only an inherited Function.prototype.toString can supply the
+        // default source text. A detached constructor has no such method.
+        FunctionMethodOutcome::Absent
+            if function_chain_reaches_function_prototype(value_handle.get_nanbox_f64()) =>
+        {
+            None
+        }
+        FunctionMethodOutcome::Absent | FunctionMethodOutcome::NonCallable => {
+            crate::error::js_throw_type_error_not_a_function(
+                std::ptr::null(),
+                0,
+                b"toString".as_ptr(),
+                8,
+            )
+        }
+    }
 }
 
 enum FunctionMethodOutcome {

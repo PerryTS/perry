@@ -77,7 +77,7 @@ pub(in crate::stmt::loops) fn lower_object_array_write_versioned_for(
     // un-peeled rounds.
     let init = peeled_init_stmt.as_ref().or(init);
 
-    let slow_pre_idx = ctx.new_block("object_array_write.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("object_array_write.loop.slow.preheader");
     let merge_idx = ctx.new_block("object_array_write.loop.merge");
     let slow_pre_label = ctx.block_label(slow_pre_idx);
     let merge_label = ctx.block_label(merge_idx);
@@ -577,11 +577,12 @@ pub(in crate::stmt::loops) fn lower_object_array_write_versioned_for(
     ] {
         if let Some(slot) = ctx.locals.get(&id).cloned() {
             let value = ctx.block().sitofp(I32, &final_i32, DOUBLE);
-            ctx.block().store(DOUBLE, &value, &slot);
+            crate::expr::int_or_miss::store_number(ctx, id, &value, &slot);
         }
         if let Some(slot) = ctx.i32_counter_slots.get(&id).cloned() {
             ctx.block().store(I32, &final_i32, &slot);
         }
+        crate::expr::int64_local::store_int(ctx, id, I32, &final_i32);
     }
     ctx.block().br(&merge_label);
 

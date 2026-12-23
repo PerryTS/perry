@@ -180,7 +180,7 @@ fn declared_typed_array_unproven_index_access_is_inline() {
     );
     let hot = super::class_field_barrier_tests::block_body(&get, "ta.read.load.").unwrap();
     assert!(
-        hot.contains("load i64") && !hot.contains("call double"),
+        hot.contains("load atomic i64") && !hot.contains("call double"),
         "in-bounds reads must load the lane without dispatch: {hot}"
     );
     let set = probe_ir(&module(
@@ -448,4 +448,48 @@ fn class_field_read_is_the_shape_site_read() {
             && !ir.contains("perry_class_guard_shape_"),
         "neither the per-access latch nor a poisonable expectation may come back:\n{ir}"
     );
+}
+
+/// `const u: K = ["12"]` with the literal's elements in locals: `u`'s own slot
+/// is never written, so no declaration-selected read may test it as an array.
+#[test]
+fn an_annotated_array_literal_is_read_from_its_element_slots() {
+    for class in ["Int32Array", "Uint8Array", "Float64Array"] {
+        for op in [perry_hir::BinaryOp::BitXor, perry_hir::BinaryOp::Sub] {
+            let ir = probe_ir(&module(
+                "ta_literal",
+                vec![param(1, Type::Any)],
+                vec![
+                    Stmt::Let {
+                        lexical: true,
+                        byte_offset: 0,
+                        id: 2,
+                        name: "u".into(),
+                        ty: named(class),
+                        mutable: false,
+                        init: Some(Expr::Array(vec![Expr::String("12".into())], None)),
+                    },
+                    Stmt::Return(
+                        Some(Expr::Binary {
+                            byte_offset: 0,
+                            op,
+                            left: Box::new(Expr::LocalGet(1)),
+                            right: Box::new(Expr::IndexGet {
+                                object: Box::new(Expr::LocalGet(2)),
+                                index: Box::new(Expr::Integer(0)),
+                                element_offset: 0,
+                                byte_offset: 0,
+                                byte_end: 0,
+                            }),
+                        }),
+                        0,
+                    ),
+                ],
+            ));
+            assert!(
+                !ir.contains("cta.get") && !ir.contains("bytes.header"),
+                "{class} {op:?} reads an array through the unwritten slot:\n{ir}"
+            );
+        }
+    }
 }

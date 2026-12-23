@@ -82,58 +82,14 @@ pub(crate) fn lower_class_from_ast(
     let (extends, extends_name, native_extends, extends_expr) = if let Some(ref super_class) =
         class.super_class
     {
-        if explicit_inner_name
-            .as_deref()
-            .is_some_and(|inner| is_class_self_heritage(super_class, inner))
-        {
-            (
-                None,
-                None,
-                None,
-                Some(Box::new(crate::lower::throw_reference_error_expr(
-                    "js_throw_reference_error_this_before_super",
-                ))),
-            )
+        if let Some(throws) = dead_zone_heritage(ctx, super_class, explicit_inner_name.as_deref()) {
+            (None, None, None, Some(throws))
         } else if let ast::Expr::Ident(ident) = super_class.as_ref() {
             let parent_name = ident.sym.to_string();
             let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)
                 .unwrap_or(&parent_name)
                 .to_string();
-            let native_parent = match canonical_parent_name.as_str() {
-                "EventEmitter" => Some(("events".to_string(), "EventEmitter".to_string())),
-                "EventEmitterAsyncResource" => Some((
-                    "events".to_string(),
-                    "EventEmitterAsyncResource".to_string(),
-                )),
-                export @ ("AsyncLocalStorage" | "AsyncResource")
-                    if binds_async_hooks_export(ctx, &parent_name, export) =>
-                {
-                    Some(("async_hooks".to_string(), export.to_string()))
-                }
-                // Issue #562: keep in lockstep with the parallel arm in
-                // `lower_class_decl` above.
-                "ReadableStream" => {
-                    Some(("readable_stream".to_string(), "ReadableStream".to_string()))
-                }
-                "WritableStream" => {
-                    Some(("writable_stream".to_string(), "WritableStream".to_string()))
-                }
-                "TransformStream" => Some((
-                    "transform_stream".to_string(),
-                    "TransformStream".to_string(),
-                )),
-                // #1545: classic node:stream base classes — keep in lockstep
-                // with the parallel arm in `lower_class_decl` above. Gated on
-                // `is_genuine_node_stream_parent` so a userland stream-shim
-                // binding (readable-stream's `Transform`) falls through to the
-                // dynamic `extends_expr` parent path.
-                "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                    if is_genuine_node_stream_parent(ctx, &parent_name) =>
-                {
-                    Some(("node_stream".to_string(), canonical_parent_name.clone()))
-                }
-                _ => None,
-            };
+            let native_parent = native_class_parent(ctx, &parent_name, &canonical_parent_name);
             // A lexical local binding shadowing the parent name must win over the
             // native/static parent — the in-scope local IS the real parent value.
             // Check it BEFORE `native_parent` so e.g. `const EventEmitter = …;
@@ -148,8 +104,13 @@ pub(crate) fn lower_class_from_ast(
                 .require_destructured_native_locals
                 .get(&parent_name)
                 .is_some_and(|key| *key == canonical_parent_name);
-            let locally_shadowed =
-                ctx.heritage_ident_is_lexical_local(&parent_name) && !require_native_reexport;
+            let locally_shadowed = ctx.heritage_ident_is_lexical_local(&parent_name)
+                && !require_native_reexport
+                || native_parent_is_displaced(
+                    ctx,
+                    native_parent.is_some() || require_native_reexport,
+                    &canonical_parent_name,
+                );
             if native_parent.is_some() && !locally_shadowed {
                 (None, Some(canonical_parent_name), native_parent, None)
             } else if locally_shadowed {
@@ -206,7 +167,11 @@ pub(crate) fn lower_class_from_ast(
                     // function-with-prototype value can be resolved at
                     // runtime via `function_class_id`.
                     match lower_class_heritage_expr(ctx, super_class) {
-                        Ok(expr) => (None, Some(parent_name), None, Some(Box::new(expr))),
+                        Ok(expr) => {
+                            let name =
+                                (!hides_native_parent(ctx, &parent_name)).then_some(parent_name);
+                            (None, name, None, Some(Box::new(expr)))
+                        }
                         Err(_) => (None, Some(parent_name), None, None),
                     }
                 } else if ctx.scope_depth > 0 && ctx.locals.lookup(ident.sym.as_ref()).is_some() {
@@ -232,14 +197,10 @@ pub(crate) fn lower_class_from_ast(
             // inherited methods don't reach instances.
             let parent_name = extract_member_class_name(member);
             // Mirror declaration heritage: preserve the evaluated member
-            // without a static self-link, except the unsupported HTTP Agent.
+            // without a static self-link.
             if parent_name == name {
-                if member_heritage_is_http_agent(ctx, member, &parent_name) {
-                    (None, None, None, None)
-                } else {
-                    let parent = lower_class_heritage_expr(ctx, super_class)?;
-                    (None, None, None, Some(Box::new(parent)))
-                }
+                let parent = lower_class_heritage_expr(ctx, super_class)?;
+                (None, None, None, Some(Box::new(parent)))
             } else if parent_name == "default" {
                 // `class X extends _mod.default` — the interop ESM
                 // default-export-class pattern. Keep in lockstep with the
@@ -733,7 +694,7 @@ pub(crate) fn lower_class_from_ast(
         !computed_members.is_empty(),
         &mut methods,
     );
-    Ok(Class {
+    let mut result = Class {
         id: class_id,
         name: name.to_string(),
         type_params,
@@ -761,5 +722,7 @@ pub(crate) fn lower_class_from_ast(
         decl_stmt: None,
         alloc_width_hint: 0,
         specialized_from: None,
-    })
+    };
+    install_stream_constructor(ctx, &mut result, class.span.lo.0);
+    Ok(result)
 }

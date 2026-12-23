@@ -173,11 +173,24 @@ pub(in crate::derive) fn native_own_free(
                 && !m.super_relink.contains(&t)
                 && !m.is_escaped(t)
                 && !m.hard.contains_key(&t)
-                && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
+                && m.accessor_keys
+                    .get(&t)
+                    .is_none_or(|k| !m.accessor_key_in(k, a))
         }
         NativeFamily::Str | NativeFamily::Num | NativeFamily::Bool | NativeFamily::BigInt => true,
         // `__proto__` (or a computed key that may be it) stored into it.
         NativeFamily::Array if m.super_relink.contains(&t) => false,
+        // An own accessor (`Object.defineProperty`, `__defineGetter__`) puts
+        // no value into the key's field: the key alone shadows the member.
+        // `STAR_KEY`: an accessor under a computed key, which may be it.
+        NativeFamily::Array
+            if m.accessor_keys.get(&t).is_some_and(|keys| {
+                m.accessor_key_in(keys, a)
+                    || keys.iter().any(|&k| m.atoms[k as usize] == crate::STAR_KEY)
+            }) =>
+        {
+            false
+        }
         NativeFamily::Array => match m.fields.get(&(t, a)) {
             Some(n) => empty(Some(n)),
             None => empty(m.named_any.get(&t)) && empty(m.cell_arrs.get(&t)),

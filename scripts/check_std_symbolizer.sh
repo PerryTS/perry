@@ -28,7 +28,7 @@ if [ "$#" -lt 1 ]; then
   exit 2
 fi
 # llvm-nm, looked up as the other archive gates do: rustup's llvm-tools nm
-# (rustc's own LLVM), then $LLVM_SYS_221_PREFIX (the CI LLVM; a Windows path
+# (rustc's own LLVM), then $LLVM_SYS_231_PREFIX (the CI LLVM; a Windows path
 # under MSYS/Git Bash, converted with cygpath), then PATH. A candidate counts
 # only if it is LLVM 22 or newer: an older nm cannot read the archive members
 # and would make every listing empty. No such nm: fail closed.
@@ -43,14 +43,14 @@ if command -v rustc >/dev/null 2>&1; then
     cands+=("$sysroot/lib/rustlib/$host/bin/llvm-nm")
   fi
 fi
-if [ -n "${LLVM_SYS_221_PREFIX:-}" ]; then
-  prefix=$LLVM_SYS_221_PREFIX
+if [ -n "${LLVM_SYS_231_PREFIX:-}" ]; then
+  prefix=$LLVM_SYS_231_PREFIX
   case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) prefix=$(cygpath -u "$prefix") ;;
   esac
   cands+=("$prefix/bin/llvm-nm")
 fi
-cands+=(llvm-nm-22 llvm-nm)
+cands+=(llvm-nm-23 llvm-nm)
 NM=""
 for cand in "${cands[@]}"; do
   command -v "$cand" >/dev/null 2>&1 || continue
@@ -58,7 +58,7 @@ for cand in "${cands[@]}"; do
   if [ -n "$major" ] && [ "$major" -ge 22 ]; then NM=$cand; break; fi
 done
 if [ -z "$NM" ]; then
-  echo "::error::check_std_symbolizer: no llvm-nm of LLVM 22 or newer (tried: ${cands[*]}); install rustup llvm-tools or set LLVM_SYS_221_PREFIX" >&2
+  echo "::error::check_std_symbolizer: no llvm-nm of LLVM 22 or newer (tried: ${cands[*]}); install rustup llvm-tools or set LLVM_SYS_231_PREFIX" >&2
   exit 2
 fi
 PATTERN='std::backtrace_rs::symbolize::gimli'
