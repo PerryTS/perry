@@ -1,0 +1,4 @@
+- `node:crypto`: `Cipheriv` and `Decipheriv` keep one string decoder for their output. A multi-byte character that crosses a block is no longer decrypted to U+FFFD, and base64 chunks have no padding in the middle. Changing the output encoding between calls throws `ERR_INVALID_ARG_VALUE`, as in Node.
+- `StringDecoder` and `setEncoding("utf8")` streams no longer lose the bytes that follow a character cut short.
+- `StringDecoder`: `utf16le` returns a high surrogate in the same call as Node when its first byte was held back, `lastNeed` and `lastTotal` count held `utf16le` and `base64` bytes, and text over the string limit throws `ERR_STRING_TOO_LONG`.
+- `node:crypto`: an output encoding of a `Cipheriv` or `Decipheriv` that is not a string throws `ERR_UNKNOWN_ENCODING`.

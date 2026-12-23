@@ -1,4 +1,5 @@
 use super::*;
+use crate::string_decoder::{canonical_encoding_name, DecodingMode, StringDecoderHandle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CipherKind {
@@ -760,6 +761,9 @@ pub struct CipherState {
     /// Key wrap: an `update()` wrapped or unwrapped its input. OpenSSL wraps
     /// each `update()` as one message, so later ones are rejected.
     wrapped: bool,
+    /// Set by the first `update()` or `final()` that asks for a string: it
+    /// carries the characters a chunk leaves incomplete into the next one.
+    decoder: Option<StringDecoderHandle>,
 }
 
 #[inline]
@@ -903,6 +907,7 @@ pub(super) unsafe fn create_cipher_handle(
         stream_out: Vec::new(),
         aead_mac: None,
         wrapped: false,
+        decoder: None,
     };
     let bytes = cipher_external_bytes(&state);
     let family = if encrypt {
@@ -917,8 +922,8 @@ pub(super) unsafe fn create_cipher_handle(
     js_nm_install_crypto();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options_bits);
-    // node's own enumerable properties of a fresh Cipheriv / Decipheriv:
-    // `_decoder` (null until an output encoding is used) and `_options`.
+    // node's own enumerable properties of a fresh Cipheriv / Decipheriv.
+    // `_decoder` stays null here: the decoder lives in the payload.
     let object = scope.root_nanbox_f64(perry_runtime::native_payload::alloc_stream(
         family,
         state,
@@ -1723,9 +1728,97 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
     Ok(output)
 }
 
-unsafe fn output_encoding(value: Option<f64>) -> Option<EncodingTag> {
-    super::ecdh::ecdh_output_encoding(value.unwrap_or_else(nanbox_undefined))
-        .unwrap_or_else(|error| error.throw())
+fn decoding_mode(tag: EncodingTag) -> DecodingMode {
+    match tag {
+        EncodingTag::Utf8 => DecodingMode::Utf8,
+        EncodingTag::Hex => DecodingMode::Hex,
+        EncodingTag::Base64 => DecodingMode::Base64,
+        EncodingTag::Base64Url => DecodingMode::Base64Url,
+        EncodingTag::Latin1 => DecodingMode::Latin1,
+        EncodingTag::Ascii => DecodingMode::Ascii,
+        EncodingTag::Utf16Le => DecodingMode::Utf16Le,
+    }
+}
+
+/// The output encoding; `None` stands for a Buffer. Node converts ECDH's to a
+/// string, but here it refuses any truthy value that is not a string or a
+/// String object.
+unsafe fn output_encoding(value: f64) -> Result<Option<DecodingMode>, super::ecdh::EcdhError> {
+    if perry_runtime::value::js_is_truthy(value) != 0
+        && !JSValue::from_bits(value.to_bits()).is_any_string()
+        && !js_truthy(perry_runtime::object::js_util_types_is_string_object(value))
+    {
+        return Err(super::ecdh::EcdhError::Encoding(value));
+    }
+    Ok(super::ecdh::ecdh_output_encoding(value)?.map(decoding_mode))
+}
+
+/// Re-state the payload's native bytes before a throw, which skips the
+/// accounting in `dispatch_cipher`.
+unsafe fn restate_external_bytes(
+    state: &CipherState,
+    this_root: &perry_runtime::gc::RuntimeHandle<'_>,
+) {
+    let family = if state.encrypt {
+        &CIPHERIV_FAMILY
+    } else {
+        &DECIPHERIV_FAMILY
+    };
+    let bytes = cipher_external_bytes(state);
+    perry_runtime::native_payload::set_external_bytes(this_root.get_nanbox_f64(), family, bytes);
+}
+
+/// What `update()` (`last` false) or `final()` returns for `output`: a Buffer,
+/// or the text the object's decoder makes of it. As in Node, the encoding is
+/// checked after the cipher has consumed the input, and the first one stays.
+///
+/// `state` is a raw pointer because reading a String object can run its own
+/// `toString`, which may call back into this object.
+unsafe fn output_value(
+    state: *mut CipherState,
+    this_root: &perry_runtime::gc::RuntimeHandle<'_>,
+    output: Vec<u8>,
+    encoding: &perry_runtime::gc::RuntimeHandle<'_>,
+    last: bool,
+) -> f64 {
+    let mode = match output_encoding(encoding.get_nanbox_f64()) {
+        Ok(Some(mode)) => mode,
+        Ok(None) => return nanbox_pointer_f64(alloc_buffer_from_slice(&output) as usize),
+        Err(error) => {
+            // A throw skips Rust drops.
+            drop(output);
+            restate_external_bytes(&*state, this_root);
+            error.throw()
+        }
+    };
+    let decoder = (*state)
+        .decoder
+        .get_or_insert_with(|| StringDecoderHandle::with_mode(mode));
+    let current = decoder.mode();
+    if current != mode {
+        drop(output);
+        restate_external_bytes(&*state, this_root);
+        throw_encoding_change(current, encoding.get_nanbox_f64())
+    }
+    let text = if last {
+        decoder.end(&output)
+    } else {
+        decoder.write(&output)
+    };
+    drop(output);
+    nanbox_str(text.unwrap_or_else(|error| {
+        restate_external_bytes(&*state, this_root);
+        error.throw()
+    }))
+}
+
+unsafe fn throw_encoding_change(current: DecodingMode, encoding: f64) -> ! {
+    let message = format!(
+        "The argument 'outputEncoding' cannot be changed from '{}'. Received {}",
+        canonical_encoding_name(current),
+        super::mac::inspected(encoding)
+    );
+    perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE")
 }
 
 unsafe fn cipher_step(
@@ -1781,71 +1874,36 @@ unsafe fn cipher_step(
     }
     let state = &mut *state_ptr;
     match method {
-        // `.update(buf)` — accumulate plaintext / ciphertext. Node returns
-        // an incremental chunk here; for CBC/GCM we can safely return an
-        // empty Buffer and emit everything at `.final()` because
-        // `Buffer.concat([cipher.update(x), cipher.final()])` is what the
-        // overwhelming majority of callers do. This matches `Buffer.concat`
-        // length-wise (empty + total == total) and avoids the partial-block
-        // bookkeeping that streaming CBC would need.
+        // `update(data, inputEncoding, outputEncoding)`. An update after
+        // `final()` is rejected in the guard above.
         "update" => {
-            // Finalized-state rejection handled in the pre-lock guard above.
-            // #3381 — Node's string overload: `update(data, inputEncoding,
-            // outputEncoding)`. `inputEncoding` (args[1]) decodes a string
-            // `data`; `outputEncoding` (args[2]) makes `update`/`final` return
-            // an encoded string instead of a Buffer. Perry buffers all data and
-            // emits it at `.final()`, so `update` returns an empty value of the
-            // matching shape (empty string when an output encoding is given,
-            // else an empty Buffer) — `update(x) + final()` stays correct.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let encoding =
+                scope.root_nanbox_f64(args.get(2).copied().unwrap_or_else(nanbox_undefined));
             let bytes = super::hash_handles::update_bytes(args);
-            let out_tag = output_encoding(args.get(2).copied());
             state.updated = true;
-            let Some(output) = update_output(state, &bytes) else {
-                drop(bytes);
+            let output = update_output(state, &bytes);
+            drop(bytes);
+            let Some(output) = output else {
                 throw_plain_error(UPDATE_REJECTED_MESSAGE)
             };
-            match out_tag {
-                Some(tag) => encode_bytes_with_tag(&output, tag),
-                None => {
-                    let buf = alloc_buffer_from_slice(&output);
-                    nanbox_pointer_f64(buf as usize)
-                }
-            }
+            output_value(state_ptr, this_root, output, &encoding, false)
         }
-        // `.final()` — runs the actual encrypt/decrypt and returns the
-        // full output. For GCM-encrypt this also stashes the 16-byte auth
-        // tag in `auth_tag` for a subsequent `.getAuthTag()` call.
+        // `final(outputEncoding)`. For AEAD encryption `final_output` also
+        // stores the tag `getAuthTag()` returns. A repeated `final()` is
+        // rejected in the guard above.
         "final" => {
-            // Repeated-final rejection handled in the pre-lock guard above.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let encoding =
+                scope.root_nanbox_f64(args.first().copied().unwrap_or_else(nanbox_undefined));
             let output = match final_output(state) {
                 Ok(v) => v,
                 Err(failure) => {
-                    // The throw skips `dispatch_cipher`'s accounting of the
-                    // buffer `final_output` released.
-                    let family = if state.encrypt {
-                        &CIPHERIV_FAMILY
-                    } else {
-                        &DECIPHERIV_FAMILY
-                    };
-                    let bytes = cipher_external_bytes(state);
-                    perry_runtime::native_payload::set_external_bytes(
-                        this_root.get_nanbox_f64(),
-                        family,
-                        bytes,
-                    );
+                    restate_external_bytes(state, this_root);
                     perry_runtime::exception::throw_core(cipher_failure_error(failure.code()))
                 }
             };
-            // #3381 — `final(outputEncoding)`: when an output encoding string
-            // is passed, return an encoded JS string (e.g. hex/utf8) instead of
-            // a Buffer. With no arg the Buffer-returning shape is preserved.
-            match output_encoding(args.first().copied()) {
-                Some(tag) => encode_bytes_with_tag(&output, tag),
-                None => {
-                    let buf = alloc_buffer_from_slice(&output);
-                    nanbox_pointer_f64(buf as usize)
-                }
-            }
+            output_value(state_ptr, this_root, output, &encoding, true)
         }
         // `.getAuthTag()` — GCM-encrypt only. Returns the 16-byte tag
         // that `.final()` stashed. Calling this before `.final()` (or on
@@ -2015,6 +2073,7 @@ mod stream_step_tests {
             stream_out: Vec::new(),
             aead_mac: None,
             wrapped: false,
+            decoder: None,
         }
     }
 

@@ -35,7 +35,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
     let bytes = if JSValue::from_bits(key.to_bits()).is_any_string() {
         // Resolved before the key is copied: an unknown name throws.
         let named = name_bytes(encoding).is_some_and(|name| !name.is_empty());
-        let tag = encoding_tag_from_arg(named.then_some(encoding)).unwrap_or(EncodingTag(0));
+        let tag = encoding_tag_from_arg(named.then_some(encoding)).unwrap_or(EncodingTag::Utf8);
         decode_string_bytes_with_tag(&Zeroizing::new(argument_bytes(key)), tag)
     } else {
         argument_bytes(key)
