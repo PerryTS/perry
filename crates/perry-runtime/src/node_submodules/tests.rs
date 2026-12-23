@@ -301,6 +301,9 @@ fn a_required_stream_promises_is_the_streams_own_object() {
     };
     let required = crate::process::builtin_module_value("stream/promises");
     assert_eq!(required.to_bits(), of_stream.to_bits());
+    let default = js_string_from_bytes(b"default".as_ptr(), 7);
+    let object = JSValue::from_bits(required.to_bits()).as_pointer::<ObjectHeader>();
+    assert!(crate::object::js_object_get_field_by_name(object, default).is_undefined());
 }
 
 #[test]

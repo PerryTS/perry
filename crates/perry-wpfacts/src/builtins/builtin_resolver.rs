@@ -10,19 +10,17 @@ pub(crate) fn builtin_resolver_result(m: &mut Model, specifier: &str, dst: NodeI
     if let Some(key) = perry_realm_table::builtin_submodule_key(name) {
         let ns = node_module_ns(name).expect("registry module declaration");
         // commonjs_value first requests the installed spec's original default
-        // object. The singleton of stream_promises is the object its own
-        // `default` names. Among the remaining routed specs trace_events has
-        // no default export and reaches ensure_namespace_singleton.
-        let installed =
-            if perry_realm_table::submodule_has_default_object(key) || key == "stream_promises" {
-                let identity = m
-                    .namespace_property(ns, "default")
-                    .and_then(|property| property.object)
-                    .expect("registry default object");
-                node_module(identity).expect("registry default object declaration")
-            } else {
-                ns
-            };
+        // object. Among the remaining routed specs trace_events has no
+        // default export and reaches ensure_namespace_singleton.
+        let installed = if perry_realm_table::submodule_has_default_object(key) {
+            let identity = m
+                .namespace_property(ns, "default")
+                .and_then(|property| property.object)
+                .expect("registry default object");
+            node_module(identity).expect("registry default object declaration")
+        } else {
+            ns
+        };
         let installed = m.tok(TokKind::Builtin(installed));
         m.add_tok(dst, installed);
         let stub = super::unresolved_namespace(m);
