@@ -557,7 +557,8 @@ pub(crate) extern "C" fn function_prototype_has_instance_thunk(
 /// `OrdinaryHasInstance(C, O)` without the throwing semantics of the operator:
 /// a non-callable `C` (or one whose constructor identity Perry cannot resolve)
 /// yields `false` rather than a `TypeError`. Delegates to the operator's full
-/// constructor-resolution path (`js_instanceof_dynamic`) with the unresolved-RHS
+/// constructor-resolution path (`instanceof_dynamic`), which asks no
+/// `@@hasInstance` of `C` in this form, with the unresolved-RHS
 /// throw suppressed for the duration of the call, so every constructor shape the
 /// operator understands (class objects, bound natives like `Array`/`Map`,
 /// INT32 class-refs, synthetic function class ids, …) resolves identically.
@@ -568,7 +569,7 @@ fn ordinary_has_instance(constructor: f64, value: f64) -> bool {
         return proxy_rhs::ordinary_proxy_has_instance(constructor, value);
     }
     let prev = SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.replace(true));
-    let result = js_instanceof_dynamic(value, constructor);
+    let result = dynamic_dispatch::instanceof_dynamic::<false>(value, constructor);
     SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.set(prev));
     result.to_bits() == crate::value::TAG_TRUE
 }

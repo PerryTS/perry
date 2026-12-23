@@ -1,0 +1,1 @@
+fix(runtime): `Function.prototype[Symbol.hasInstance]` no longer asks the constructor's own `@@hasInstance`. A hook that calls the original, as readable-stream 3 and so winston's transports do, recursed until the stack overflowed.
