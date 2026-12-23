@@ -75,6 +75,13 @@ pub fn collect_non_escaping_news(
             else if class_chain_has_private_instance_elements(class, classes) {
                 escaped.insert(*id);
             }
+            // Lowering the body that declares this binding would lower that
+            // body again: `constructor(v) { const t = new D(..); }` in `D`,
+            // or in a class `D` extends. A closure of that body captures the
+            // parameters that the inlined copy would bind again.
+            if constructor_chain_declares(class, classes, *id) {
+                escaped.insert(*id);
+            }
             // Scalar replacement binds the inlined constructor's parameters
             // to the `new`-site arguments one by one. A rest or `arguments`
             // parameter takes the argument list packed into an array, which
@@ -110,6 +117,49 @@ pub fn collect_non_escaping_news(
     candidates.retain(|id, _| !escaped.contains(id));
     candidates
 }
+
+/// Does a constructor that inlining `new class` lowers, its own or one that a
+/// `super()` reaches, declare the binding `id`, itself or in a closure it
+/// makes? Cycle- and depth-guarded.
+fn constructor_chain_declares(
+    class: &perry_hir::Class,
+    classes: &std::collections::HashMap<String, &perry_hir::Class>,
+    id: u32,
+) -> bool {
+    let mut current = Some(class);
+    let mut depth = 0usize;
+    while let Some(c) = current {
+        if let Some(ctor) = &c.constructor {
+            if declares(&ctor.body, id) {
+                return true;
+            }
+        }
+        depth += 1;
+        if depth > 64 {
+            return true;
+        }
+        current = c
+            .extends_name
+            .as_deref()
+            .and_then(|name| classes.get(name).copied());
+    }
+    false
+}
+
+/// Do `body` or the closures in it declare the binding `id`?
+fn declares(body: &[perry_hir::Stmt], id: u32) -> bool {
+    let mut declared = HashSet::new();
+    super::collect_let_ids(body, &mut declared);
+    let mut found = declared.contains(&id);
+    crate::scope_env::for_each_closure_in_stmts(body, &mut |_, inner| {
+        found = found || declares(inner, id);
+    });
+    found
+}
+
+#[cfg(test)]
+#[path = "escape_news_recursion_tests.rs"]
+mod recursion_tests;
 
 /// Does constructing `class` define a private element on the instance, from
 /// `class` or any class it extends? Cycle- and depth-guarded; a parent this
