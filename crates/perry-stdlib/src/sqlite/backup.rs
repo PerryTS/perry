@@ -66,7 +66,7 @@ pub(crate) fn sqlite_error_from_code(code: i32) -> NodeSqliteBackupError {
 pub(crate) fn sqlite_error_from_rusqlite(err: rusqlite::Error) -> NodeSqliteBackupError {
     match err {
         rusqlite::Error::SqliteFailure(error, message) => {
-            let code = error.extended_code;
+            let code = error.extended_code.get();
             let errstr = sqlite_errstr(code);
             NodeSqliteBackupError {
                 message: message.unwrap_or_else(|| errstr.clone()),

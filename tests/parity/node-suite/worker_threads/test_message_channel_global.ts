@@ -19,3 +19,5 @@ console.log("globalThis-form", typeof g.port1, typeof g.port2);
 // BroadcastChannel rides the same lowering.
 const bc = new BroadcastChannel("chan");
 console.log("broadcast", typeof bc, bc.name);
+// An open BroadcastChannel keeps the process alive.
+bc.close();

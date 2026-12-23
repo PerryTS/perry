@@ -201,6 +201,18 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         None,
     ),
     property("inspector/promises", "default"),
+    // Every export but `Session` is the one of `node:inspector`.
+    method("inspector/promises", "open", false, None).stub_note(
+        "accepts port/host but binds no real WebSocket inspector endpoint; sessions are in-process fakes (#4916)",
+    ),
+    method("inspector/promises", "close", false, None),
+    method("inspector/promises", "url", false, None)
+        .stub_note("always undefined: Perry never exposes a real inspector endpoint (#4916)"),
+    method("inspector/promises", "waitForDebugger", false, None).stub_note(
+        "returns immediately after open(); there is no debugger to wait for (#4916)",
+    ),
+    property("inspector/promises", "console"),
+    property("inspector/promises", "Network"),
     class("inspector/promises", "Session"),
     method("inspector/promises", "Session", false, None),
     // Synthetic dispatch row for `Session(...)` invoked without `new`
