@@ -991,8 +991,10 @@ fn wrap_form(
                 // #11249: an eager import binding outlives require.cache
                 // deletion and replacement. Read the live record, and use
                 // the same cold re-evaluation path as a deferred require.
+                // A closed program deletes no entry and has no loader; a JSON
+                // file has no entry there, and its binding is the value.
                 format!(
-                    "const __perry_cached = __perry_cjs_c[{path:?}]; if (__perry_cached !== undefined) {{ __perry_cjs_link(module, __perry_cached); return __perry_cached.exports; }} if (!__perry_has_path_module({path:?})) return {local}; return __perry_cjs_reloader()({path:?});",
+                    "const __perry_cached = __perry_cjs_c[{path:?}]; if (__perry_cached !== undefined) {{ __perry_cjs_link(module, __perry_cached); return __perry_cached.exports; }} if (__perry_cjs_open()) {{ if (__perry_has_path_module({path:?})) return __perry_cjs_reloader()({path:?}); }} return {local};",
                     path = perry_hir::source_remap::baked_path_of(target),
                 )
             } else {
