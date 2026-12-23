@@ -132,12 +132,13 @@ pub(crate) extern "C" fn thunk_fs_promises_readFile(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     path: f64,
-    encoding: f64,
+    options: f64,
 ) -> f64 {
     // #10452: the Buffer form used to resolve `undefined` for a missing file.
     promise_from_result_value(|| unsafe {
-        let text_encoding = crate::fs::read_file_encoding(encoding);
-        crate::fs::read_file_value_result(path, encoding, text_encoding.as_deref())
+        let options = crate::fs::validate::validate_string_or_object_options("options", options);
+        let text_encoding = crate::fs::read_file_encoding(options);
+        crate::fs::read_file_value_result(path, options, text_encoding.as_deref())
             .map_err(|error| error.value())
     })
 }
@@ -295,7 +296,10 @@ pub(crate) extern "C" fn thunk_fs_promises_stat(
     path: f64,
     options: f64,
 ) -> f64 {
-    promise_from_sync_value(|| crate::fs::js_fs_stat_sync_options(path, options))
+    promise_from_sync_value(|| {
+        crate::fs::validate::validate_object_options("options", options);
+        crate::fs::js_fs_stat_sync_options(path, options)
+    })
 }
 
 pub(crate) extern "C" fn thunk_fs_promises_statfs(
@@ -313,7 +317,10 @@ pub(crate) extern "C" fn thunk_fs_promises_lstat(
     path: f64,
     options: f64,
 ) -> f64 {
-    promise_from_sync_value(|| crate::fs::js_fs_lstat_sync_options(path, options))
+    promise_from_sync_value(|| {
+        crate::fs::validate::validate_object_options("options", options);
+        crate::fs::js_fs_lstat_sync_options(path, options)
+    })
 }
 
 pub(crate) extern "C" fn thunk_fs_promises_rm(

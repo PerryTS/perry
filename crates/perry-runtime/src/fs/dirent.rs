@@ -134,67 +134,36 @@ pub(crate) unsafe fn build_dirent_object(
     f64::from_bits(POINTER_TAG | (obj as u64 & 0x0000_FFFF_FFFF_FFFF))
 }
 
-/// Decode a NaN-boxed options value into a plain-object pointer.
-///
-/// Factored out because this file performs the decode in THREE places and
-/// every one of them has to be re-done *after* any allocation (#7274): the
-/// result is a bare address, so it says nothing once a collection has moved
-/// the object. Keeping one copy is what stops the three from drifting.
-///
-/// # Not a root
-///
-/// This returns the address, it does not keep it alive. The caller owns the
-/// `RuntimeHandleScope`; this must be called on a value read back OUT of a
-/// live handle, never on a pre-allocation copy.
-///
-/// #7259: a POINTER_TAG payload can be a registry handle id rather than a heap
-/// address, and `< 0x1000` sits an order of magnitude below `HANDLE_BAND_MAX`: a
-/// fetch/zlib/proxy id would pass it and be dereferenced as an ObjectHeader (the
-/// Linux-only fault class of #1843/#4004/#6271). `is_handle_band` also subsumes the null
-/// check.
-unsafe fn options_object_ptr(options_value: f64) -> Option<*const crate::object::ObjectHeader> {
-    let bits = options_value.to_bits();
-    let value = crate::value::JSValue::from_bits(bits);
-    let raw_ptr = if value.is_pointer() {
-        value.as_pointer::<crate::object::ObjectHeader>() as usize
-    } else if bits >> 48 == 0x0000 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        return None;
-    };
-    if crate::value::addr_class::is_handle_band(raw_ptr) {
+/// The options cell when it is an ordinary object, whose own data properties
+/// are slots of its key list.
+unsafe fn ordinary_options(options_value: f64) -> Option<*const crate::object::ObjectHeader> {
+    let value = crate::value::JSValue::from_bits(options_value.to_bits());
+    if !value.is_pointer() {
         return None;
     }
-    Some(raw_ptr as *const crate::object::ObjectHeader)
+    let obj = value.as_pointer::<crate::object::ObjectHeader>();
+    crate::object::object_is_regular(obj).then_some(obj)
 }
 
-/// Decode a NaN-boxed object's `withFileTypes` field as a boolean.
-/// Returns false when the options arg is undefined / not an object /
-/// the field is absent or falsy.
-///
-/// ★ #7274: `js_string_from_bytes` is a collection point, and under the C4b
-/// evacuation policy that collection MOVES. The object pointer therefore cannot
-/// be computed before it: a pre-collection address would read swept from-space or an
-/// unrelated live object at the recycled address.
-/// `{ withFileTypes: true }` is a fresh object literal at the call site, i.e.
-/// exactly the young object a minor triggered by the very next allocation is
-/// most likely to relocate.
-///
-/// The allocation is hoisted above the decode and `options_value` is rooted, so
-/// the address is only ever produced from a slot the collector rewrote. This is
-/// the shape `options_field_value` (below) uses.
+/// [[Get]] of `field` from options of any kind: a function, a class, a proxy,
+/// an array, or an ordinary object whose own data properties do not have it.
+unsafe fn options_get(options: &crate::gc::RuntimeHandle<'_>, field: &[u8]) -> f64 {
+    let (key, options_value) = options
+        .across_nanbox(|| crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32));
+    let value = crate::value::JSValue::from_bits(options_value.to_bits());
+    if let Some(obj) = ordinary_options(options_value) {
+        return f64::from_bits(crate::object::js_object_get_field_by_name(obj, key).bits());
+    }
+    let is_object = value.is_pointer() && crate::symbol::js_is_symbol(options_value) == 0;
+    if !is_object && crate::object::class_ref_id(options_value).is_none() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    let key = crate::value::js_nanbox_string(key as i64);
+    crate::proxy::js_reflect_get(options_value, key, options_value)
+}
+
 pub(crate) unsafe fn options_with_file_types(options_value: f64) -> bool {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let options_handle = scope.root_nanbox_f64(options_value);
-    // Allocate FIRST, decode after. `across_nanbox` binds the two together so
-    // there is no pre-collection address in scope to reach for by accident.
-    let (key, refreshed) = options_handle
-        .across_nanbox(|| crate::string::js_string_from_bytes(b"withFileTypes".as_ptr(), 13));
-    let Some(obj_ptr) = options_object_ptr(refreshed) else {
-        return false;
-    };
-    let val = crate::object::js_object_get_field_by_name(obj_ptr, key);
-    crate::value::js_is_truthy(f64::from_bits(val.bits())) != 0
+    options_bool_field(options_value, b"withFileTypes")
 }
 
 pub(crate) unsafe fn options_bool_field(options_value: f64, field: &[u8]) -> bool {
@@ -225,10 +194,11 @@ pub(crate) unsafe fn options_field_value(
 ) -> Option<crate::value::JSValue> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options_handle = scope.root_nanbox_f64(options_value);
-    let obj_ptr = options_object_ptr(options_handle.get_nanbox_f64())?;
-    let keys_view = crate::object::object_keys(obj_ptr);
-    let keys = keys_view.arr();
-    if !keys.is_null() {
+    let keys_view = ordinary_options(options_handle.get_nanbox_f64())
+        .map(|obj| crate::object::object_keys(obj))
+        .filter(|keys| !keys.arr().is_null());
+    if let Some(keys_view) = keys_view {
+        let keys = keys_view.arr();
         let key_count = keys_view.count() as usize;
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         for i in 0..key_count {
@@ -238,7 +208,7 @@ pub(crate) unsafe fn options_field_value(
                     // Only a data descriptor permits a raw slot read. An
                     // accessor must use ordinary [[Get]] below, including its
                     // receiver, effects and throws. object_keys may collect.
-                    let refreshed = options_object_ptr(options_handle.get_nanbox_f64())?;
+                    let refreshed = ordinary_options(options_handle.get_nanbox_f64())?;
                     if !crate::object::key_attrs::object_key_is_accessor(refreshed, field) {
                         return Some(crate::object::field_get_set::js_object_get_key_field(
                             refreshed, i as u32,
@@ -249,18 +219,8 @@ pub(crate) unsafe fn options_field_value(
             }
         }
     }
-    // The key allocation is a collection point; `obj_ptr` above is stale after
-    // it. `across_nanbox` re-reads the rooted options value and hands back the
-    // post-collection address (#7274 factored this decode into one helper).
-    let (key, refreshed) = options_handle
-        .across_nanbox(|| crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32));
-    let refreshed_obj_ptr = options_object_ptr(refreshed)?;
-    let val = crate::object::js_object_get_field_by_name(refreshed_obj_ptr, key);
-    if val.bits() == crate::value::TAG_UNDEFINED {
-        None
-    } else {
-        Some(val)
-    }
+    let val = crate::value::JSValue::from_bits(options_get(&options_handle, field).to_bits());
+    (!val.is_undefined()).then_some(val)
 }
 
 pub(crate) unsafe fn options_string_field(options_value: f64, field: &[u8]) -> Option<String> {
@@ -280,17 +240,7 @@ pub(crate) unsafe fn options_string_field(options_value: f64, field: &[u8]) -> O
             String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len as usize)).into_owned(),
         );
     }
-    let ptr = if (val_bits >> 48) == 0 && val_bits > 4096 {
-        (val_bits & POINTER_MASK) as *const StringHeader
-    } else {
-        extract_string_ptr(f64::from_bits(val_bits))
-    };
-    if ptr.is_null() {
-        return None;
-    }
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned())
+    None
 }
 
 pub(crate) fn buffer_value_from_bytes(bytes: &[u8]) -> f64 {
@@ -421,7 +371,8 @@ crate::realm_decl! { "node:fs.readdirSync", effects = { path(arg(0)); reads(fiel
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64 {
     crate::fs::validate::validate_path("path", path_value);
-    crate::fs::validate::validate_string_or_object_options("options", options_value);
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     use crate::array::{js_array_alloc, js_array_push_f64};
 
     unsafe {
