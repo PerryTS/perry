@@ -1469,10 +1469,21 @@ pub fn transform_generator_function_with_extra_captures(
             next_local_id,
             ordinary_throw_fallback,
         );
-        let mut throw_resume_body = vec![Stmt::Expr(Expr::LocalSet(
+        let mut throw_resume_body = Vec::new();
+        if is_async_generator {
+            // A generator that `return()` finished keeps the state it was
+            // suspended in. No handler of that state is open any more: the
+            // request rejects (ECMA-262 27.6.1.4, state "completed").
+            throw_resume_body.push(Stmt::If {
+                condition: Expr::LocalGet(done_id),
+                then_branch: vec![Stmt::Throw(Expr::LocalGet(throw_val_id))],
+                else_branch: None,
+            });
+        }
+        throw_resume_body.push(Stmt::Expr(Expr::LocalSet(
             executing_id,
             Box::new(Expr::Bool(true)),
-        ))];
+        )));
         // Exactly one delegation route or the ordinary catch/throw fallback
         // runs, then every non-throwing path resumes through this shared loop.
         throw_resume_body.extend(yield_star_throw_routes);
