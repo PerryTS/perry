@@ -13,9 +13,9 @@
 //! in the same order, into the same queue, drained by the same
 //! `js_tls_process_pending`, against the same registries. The handshake
 //! outcomes keep the texts the tokio path produced (`"tls handshake: …"`,
-//! rustls's own failure message, `"tls handshake eof"`, and rustls's
-//! unexpected-EOF message for TCP EOF without `close_notify`), because they
-//! reach JS as `'tlsClientError'` / `'error'` messages.
+//! rustls's own failure message, and rustls's unexpected-EOF message for TCP EOF
+//! without `close_notify`), because they reach JS as `'tlsClientError'` /
+//! `'error'` messages. A client that leaves or is too slow has Node's texts.
 //!
 //! # Threads
 //!
@@ -60,7 +60,8 @@ pub(super) const SUBSYSTEM: u8 = 14;
 /// Base of the turnloop id band for listeners and connections: `ID_BAND +
 /// handle`. Above the SMTP client's `[1 << 45, 1 << 50)`.
 const ID_BAND: i64 = 1 << 50;
-/// Base of the band for the per-socket `'close'` deadlines.
+/// Base of the band for the per-socket deadlines: that of the handshake, then
+/// the one before `'close'`.
 const TIMER_BAND: i64 = ID_BAND + (1 << 48);
 /// End of both bands; `turnloop_net` tokens carry 56 bits of id.
 const BAND_END: i64 = ID_BAND + (1 << 49);
@@ -279,10 +280,11 @@ fn on_accept(server_id: i64, socket_id: i64) {
             (
                 acceptor.tls.accept_between(local_addr, peer_addr),
                 acceptor.allow_half_open,
+                acceptor.tls.handshake_timeout(),
             )
         })
     });
-    let Some(((config, accepted), allow_half_open)) = acceptor else {
+    let Some(((config, accepted), allow_half_open, handshake_timeout)) = acceptor else {
         // The listener closed between the accept and its completion.
         let _ = tl::close(conn_id);
         tls_server_connection_finished(server_id);
@@ -323,10 +325,18 @@ fn on_accept(server_id: i64, socket_id: i64) {
         with_conn(socket_id, |conn| {
             fail(socket_id, conn, os_error_text(&error));
         });
+    } else if let Some(timeout) = handshake_timeout {
+        let ms = timeout.as_millis() as u64;
+        let _ = tl::timer_arm(timer_id(socket_id), SUBSYSTEM, ms);
     }
 }
 
 // ── Connection ──────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+pub(super) fn connections() -> usize {
+    CONNS.with(|conns| conns.borrow().len())
+}
 
 fn with_conn<R>(socket_id: i64, f: impl FnOnce(&mut Conn) -> R) -> Option<R> {
     CONNS.with(|conns| conns.borrow_mut().get_mut(&socket_id).map(f))
@@ -372,6 +382,15 @@ struct Failure {
 }
 
 impl Failure {
+    /// Node's `onSocketClose`: the connection ended before it became secure.
+    fn hang_up(authorization_error: Option<&'static str>) -> Self {
+        Self {
+            message: "socket hang up".to_string(),
+            code: Some("ECONNRESET"),
+            authorization_error,
+        }
+    }
+
     fn handshake(message: String) -> Self {
         Self {
             message: format!("tls handshake: {message}"),
@@ -381,8 +400,9 @@ impl Failure {
     }
 }
 
-/// The record a failed handshake leaves behind for `'tlsClientError'`'s
-/// socket argument — the tokio path's `Err(e)` arm, verbatim.
+/// Reports a failed handshake, and records its socket for the listeners until
+/// `'close'`. As in Node, the socket of a client that hung up is closed before
+/// `'tlsClientError'`, so its `'close'` is not heard.
 fn handshake_failed_record(
     server_id: i64,
     socket_id: i64,
@@ -413,6 +433,7 @@ fn handshake_failed_record(
             choice: None,
         },
     );
+    let hung_up = failure.message == "socket hang up";
     push_tls_event(PendingTlsEvent::ServerTlsClientError(
         server_id,
         socket_id,
@@ -420,6 +441,12 @@ fn handshake_failed_record(
         failure.code.map(str::to_string),
     ));
     tls_server_connection_finished(server_id);
+    if hung_up {
+        let _ = tl::timer_cancel(timer_id(socket_id));
+        push_tls_event(PendingTlsEvent::SocketGone(socket_id));
+    } else {
+        close_soon(socket_id);
+    }
 }
 
 /// Shut the write side down (after anything queued, such as an alert or a
@@ -438,11 +465,16 @@ fn close_gracefully(socket_id: i64, conn: &mut Conn) {
 fn finish(socket_id: i64, conn: &mut Conn) {
     conn.phase = Phase::Ended;
     tls_server_connection_finished(conn.server_id);
+    close_soon(socket_id);
+}
+
+fn close_soon(socket_id: i64) {
     if tl::timer_arm(timer_id(socket_id), SUBSYSTEM, 1).is_err() {
         push_tls_event(PendingTlsEvent::SocketClose(socket_id));
     }
 }
 
+/// Drops a client that never became secure. The caller closes the handle.
 fn refuse(socket_id: i64, conn: &mut Conn, failure: Failure) {
     conn.phase = Phase::Ended;
     handshake_failed_record(
@@ -453,7 +485,6 @@ fn refuse(socket_id: i64, conn: &mut Conn, failure: Failure) {
         conn.allow_half_open,
         failure,
     );
-    close_gracefully(socket_id, conn);
 }
 
 /// A transport or TLS error: during the handshake it is `'tlsClientError'`,
@@ -464,6 +495,7 @@ fn fail(socket_id: i64, conn: &mut Conn, message: String) {
             let mut failure = Failure::handshake(message);
             failure.code = conn.session.failure().map(|failure| failure.code);
             refuse(socket_id, conn, failure);
+            close_gracefully(socket_id, conn);
         }
         Phase::Open => {
             push_tls_event(PendingTlsEvent::SocketError(socket_id, message));
@@ -500,12 +532,8 @@ fn established(socket_id: i64, conn: &mut Conn) {
         .collect();
     let client = conn.accepted.client(&chain);
     if client.refused {
-        let failure = Failure {
-            message: "socket hang up".to_string(),
-            code: Some("ECONNRESET"),
-            authorization_error: client.error,
-        };
-        return refuse(socket_id, conn, failure);
+        refuse(socket_id, conn, Failure::hang_up(client.error));
+        return close_gracefully(socket_id, conn);
     }
     let protocol = match session.protocol_version() {
         Some(rustls::ProtocolVersion::TLSv1_2) => Some("TLSv1.2".to_string()),
@@ -551,6 +579,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
         socket_id,
     ));
     conn.phase = Phase::Open;
+    let _ = tl::timer_cancel(timer_id(socket_id));
     pump_and_flush(socket_id, conn);
 }
 
@@ -583,7 +612,10 @@ fn advance(socket_id: i64, conn: &mut Conn) {
 
 fn on_eof(socket_id: i64, conn: &mut Conn) {
     match conn.phase {
-        Phase::Handshaking => fail(socket_id, conn, "tls handshake eof".to_string()),
+        Phase::Handshaking => {
+            refuse(socket_id, conn, Failure::hang_up(None));
+            let _ = tl::close(tl_id(socket_id));
+        }
         Phase::Open if conn.session.peer_closed() => clean_eof(socket_id, conn),
         Phase::Open => fail(socket_id, conn, UNEXPECTED_EOF_MESSAGE.to_string()),
         Phase::Ended => {}
@@ -648,7 +680,23 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
     let c = unsafe { &*completion };
     if c.kind == tl::NET_TIMER {
         if let Some(socket_id) = timer_handle_of(c.id) {
-            push_tls_event(PendingTlsEvent::SocketClose(socket_id));
+            let before_close = with_conn(socket_id, |conn| {
+                if conn.phase == Phase::Handshaking {
+                    let failure = Failure {
+                        message: "TLS handshake timeout".to_string(),
+                        code: Some("ERR_TLS_HANDSHAKE_TIMEOUT"),
+                        authorization_error: None,
+                    };
+                    refuse(socket_id, conn, failure);
+                    let _ = tl::close(tl_id(socket_id));
+                    return true;
+                }
+                // A handshake can end while its deadline is being delivered.
+                conn.phase == Phase::Open
+            });
+            if !before_close.unwrap_or(false) {
+                push_tls_event(PendingTlsEvent::SocketClose(socket_id));
+            }
         }
         return;
     }
@@ -690,6 +738,18 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                 unsafe { c.code_str() }.unwrap_or("ECONNRESET").to_string()
             };
             let is_conn = with_conn(handle, |conn| {
+                if conn.phase == Phase::Handshaking {
+                    // SAFETY: `code` points at static string data in the runtime.
+                    let code = unsafe { c.code_str() }.unwrap_or("ECONNRESET");
+                    let failure = Failure {
+                        message: format!("read {code}"),
+                        code: Some(code),
+                        authorization_error: None,
+                    };
+                    refuse(handle, conn, failure);
+                    let _ = tl::close(c.id);
+                    return;
+                }
                 fail(handle, conn, message.clone());
                 // A terminal error ends the handle's operations; close it so
                 // the entry is released.

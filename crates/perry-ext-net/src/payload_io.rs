@@ -331,7 +331,9 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
             }
         }
         tl::NET_TIMER => {
-            events::emit(owner.get(), "timeout", &[]);
+            if !super::payload_tls::timed_out(owner.get()) {
+                events::emit(owner.get(), "timeout", &[]);
+            }
         }
         // SAFETY: The runtime keeps the completion and its spans valid until this sink returns.
         tl::NET_LOOKUP => super::payload_lookup::resolved(owner.get(), unsafe { event.bytes() }),
@@ -485,6 +487,9 @@ pub(crate) fn eof(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
+    if super::payload_tls::handshaking(link) {
+        return super::payload_tls::hang_up(owner.get());
+    }
     // SAFETY: Receipt only marks the callback-free transport state. Deliver
     // end on the existing generation-bound nextTick, like endReadableNT,
     // so promise continuations cannot overtake the deferred writable end.

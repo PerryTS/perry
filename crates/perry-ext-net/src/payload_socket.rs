@@ -2021,12 +2021,8 @@ pub(crate) fn set_timeout(owner: f64, ms: f64, callback: f64) -> f64 {
     unsafe {
         if let Ok(payload) = p::socket_ptr(socket) {
             (*payload).ext.timeout_ms = ms.max(0.0) as u64;
-            let core = std::ptr::addr_of_mut!((*payload).core);
-            if ms > 0.0 {
-                let _ = tl::link_deadline_arm(&mut *core, socket, ms as u64);
-            } else {
-                let _ = tl::link_deadline_cancel(&mut *core, socket);
-            }
+            let idle = (ms > 0.0).then_some(ms as u64);
+            arm_deadline(&mut *payload, socket, idle);
         }
     }
     owner.get()
@@ -2047,8 +2043,24 @@ pub(crate) fn refresh_timeout(socket: OwnerLink) {
 pub(crate) fn refresh_timeout_proven(payload: &mut p::SocketPayload, socket: OwnerLink) {
     let timeout = payload.ext.timeout_ms;
     if timeout != 0 {
-        let _ = tl::link_deadline_arm(&mut payload.core, socket, timeout);
+        arm_deadline(payload, socket, Some(timeout));
     }
+}
+
+/// Wakes the socket after `idle` milliseconds, or before that if a client's
+/// time for the TLS handshake ends first: the two share the one timer.
+pub(crate) fn arm_deadline(payload: &mut p::SocketPayload, socket: OwnerLink, idle: Option<u64>) {
+    let handshake = payload.ext.tls.as_ref().and_then(|layer| {
+        let left = layer
+            .handshake_deadline?
+            .saturating_duration_since(std::time::Instant::now());
+        // A millisecond more, so that it never wakes before the end.
+        Some(left.as_millis() as u64 + 1)
+    });
+    let _ = match idle.into_iter().chain(handshake).min() {
+        Some(ms) => tl::link_deadline_arm(&mut payload.core, socket, ms),
+        None => tl::link_deadline_cancel(&mut payload.core, socket),
+    };
 }
 
 pub(crate) fn set_tos(owner: f64, value: f64) -> f64 {

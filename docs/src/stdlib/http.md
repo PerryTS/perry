@@ -231,12 +231,18 @@ in the server's first context.
 allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
 starts such a server, which refuses every modern client.
 
+A client that leaves before the TLS handshake is finished is reported with
+`'tlsClientError'` (`ECONNRESET`), and one that does not finish it in
+`handshakeTimeout` milliseconds (120 seconds by default) is dropped with
+`ERR_TLS_HANDSHAKE_TIMEOUT`. The same holds for `tls.createServer`, where Node
+only reports the slow client and leaves its socket open.
+
 Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
 a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
 that Node refuses. These options are ignored, so a server that uses them to
-restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
-`secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
-`handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
+restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`
+and `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`).
+`honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
 `ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
 `key` with a `passphrase` throws.
 

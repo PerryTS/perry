@@ -367,6 +367,9 @@ impl TlsSession {
         for _ in 0..4096 {
             let action = match &mut self.session {
                 Session::Client(c) => step(c.as_mut(), &mut self.buffers),
+                Session::Server(s) if perry_tls_session::needs_header(s, &self.buffers.input) => {
+                    break;
+                }
                 Session::Server(s) => step(s.as_mut(), &mut self.buffers),
             };
             if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
@@ -400,7 +403,10 @@ fn step<E: Endpoint>(tls: &mut E, b: &mut Buffers) -> Action {
     let mut discard = discard;
     let action = match state {
         Err(error) => {
-            b.failed = Some(node_message(&error));
+            b.failed = Some(match perry_tls_session::not_tls_code(&error, &b.input) {
+                Some(code) => format!("{code}: {error}"),
+                None => node_message(&error),
+            });
             Action::Blocked
         }
         Ok(ConnectionState::EncodeTlsData(mut encode)) => {
