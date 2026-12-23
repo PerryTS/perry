@@ -250,6 +250,7 @@ mod indexed_callees;
 mod indexed_owner;
 mod indirect_eval_call;
 mod inherits1;
+mod inlined_class_factory;
 mod inspdepth;
 mod inspect1;
 mod instance_nodes;
