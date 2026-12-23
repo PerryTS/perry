@@ -84,6 +84,10 @@ fn call_args(args: &mut [CallArg]) -> impl Iterator<Item = Operand<'_>> {
     })
 }
 
+/// The parts of a callee, a receiver and an assignment target.
+mod references;
+pub(crate) use references::scan_module;
+
 /// The operands whose values an expression consumes, in evaluation order.
 /// Assignment targets are references, not values.
 fn operands(expr: &mut Expr) -> Vec<Operand<'_>> {
@@ -184,6 +188,13 @@ pub(crate) fn spill_before_suspension(
     suspends: fn(&Expr) -> bool,
     hoist: fn(&mut Expr, &mut LocalId, &mut Vec<Stmt>),
 ) {
+    references::Hoist {
+        next_id,
+        hoisted,
+        suspends,
+        full: hoist,
+    }
+    .settle(expr);
     let mut operands = operands(expr);
     let Some(last) = operands.iter().rposition(|operand| suspends(operand.expr)) else {
         return;

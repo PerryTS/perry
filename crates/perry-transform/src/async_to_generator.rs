@@ -100,6 +100,7 @@ fn cps_mark_async_fn(func: &mut Function, next_local_id: &mut LocalId) {
 /// Run the pre-pass on every async function in the module.
 pub fn transform_async_to_generator(module: &mut Module) {
     let provenance = crate::native_function_provenance::Session::start();
+    crate::suspension_order::scan_module(module);
     // No module-wide bail to block-wait when a class has `__perry_cap_*` fields: the async-step
     // driver's fresh LocalIds cannot collide with class-method capture rebind ids, because
     // `generator::id_scan` (#5293) scans class member bodies, so `next_local_id` is always
