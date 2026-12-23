@@ -645,6 +645,7 @@ jobs:
     # Same as `build`: build scripts see the token, so it carries no write scope.
     permissions:
       contents: read
+      actions: read # setup-llvm23 downloads the Intel macOS LLVM artifact
     runs-on: macos-15-intel
     timeout-minutes: 360
     continue-on-error: true
@@ -743,6 +744,7 @@ jobs:
     # GITHUB_TOKEN, the persisted checkout credentials), so it carries no write scope.
     permissions:
       contents: read
+      actions: read # setup-llvm23 downloads the Intel macOS LLVM artifact
     strategy:
       # Don't let one platform's build failure cancel the others (mirrors
       # build-cross). A broken cross-host target should not strand the
@@ -3517,6 +3519,7 @@ jobs:
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
+          pattern: '!llvm23-kegs-*'
           path: release-artifacts/
 
       - name: Materialize npm packages
@@ -3711,6 +3714,7 @@ jobs:
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
+          pattern: '!llvm23-kegs-*'
           path: release-artifacts/
 
       - name: Materialize npm packages
