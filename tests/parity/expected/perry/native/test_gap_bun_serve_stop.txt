@@ -16,3 +16,7 @@ large keep-alive cut stopped,idle closed
 cancelled
 stream keep-alive cut stopped,idle closed
   false stopped,idle closed
+held false
+released stream true
+stop, pending aborted,aborted,stop returned,cancelled,cancelled
+stop in cancel aborted,cancelled,aborted,cancelled,stop returned

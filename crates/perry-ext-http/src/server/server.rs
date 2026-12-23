@@ -176,7 +176,7 @@ pub struct HttpServer {
     /// `Bun.serve` fetch/error promises still settling, with their exchange.
     pub(crate) bun_promises: Vec<crate::server::bun_server::PendingPromise>,
     /// `Bun.serve` responses whose stream body is still being sent.
-    pub(crate) bun_streams: Vec<crate::server::bun_server::BodyStream>,
+    pub(crate) bun_streams: std::collections::VecDeque<crate::server::bun_server::BodyStream>,
     /// `createServer({ ServerResponse })`, or `undefined`.
     pub(crate) response_class: f64,
     /// node's `server.rejectNonStandardBodyWrites` (the option, default
@@ -243,7 +243,7 @@ impl HttpServer {
             body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
-            bun_streams: Vec::new(),
+            bun_streams: std::collections::VecDeque::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
             reject_non_standard_body_writes: false,
             request_class: f64::from_bits(TAG_UNDEFINED),

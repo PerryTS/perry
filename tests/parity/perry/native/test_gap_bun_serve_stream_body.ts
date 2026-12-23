@@ -86,6 +86,51 @@ const server: any = Bun.serve({
   },
 });
 
+// Here every answer comes after its client left.
+const late = (name: string) =>
+  new Response(
+    new ReadableStream({
+      start(c) {
+        c.enqueue("late");
+      },
+      cancel() {
+        console.log("  cancelled", name);
+      },
+    }),
+  );
+const slow: any = Bun.serve({
+  port: 0,
+  async fetch(request: Request) {
+    const path = new URL(request.url).pathname;
+    const { signal } = request;
+    signal.addEventListener("abort", () =>
+      console.log("  aborted", signal.reason.name, signal.reason.message),
+    );
+    if (path === "/failed") throw new Error(path);
+    if (path === "/mid") return late(path);
+    await sleep(60);
+    if (path === "/throws") throw new Error(path);
+    return late(path);
+  },
+  async error(error: Error) {
+    console.log("  error", error.message);
+    await sleep(60);
+    return late("the error's");
+  },
+} as any);
+async function leave(path: string, end: boolean) {
+  console.log("leave", path, end ? "half closed" : "closed");
+  const socket = net.connect(slow.port, "127.0.0.1", () =>
+    socket.write(`GET ${path} HTTP/1.1\r\nHost: a\r\n\r\n`),
+  );
+  socket.on("error", () => {});
+  await sleep(30);
+  if (end) socket.end();
+  else socket.destroy();
+  await sleep(100);
+  socket.destroy();
+}
+
 /** Send `requests` and return what arrives until `until` or the close. */
 function exchange(requests: string, until: string): Promise<string> {
   return new Promise((resolve) => {
@@ -124,6 +169,10 @@ console.log(
 // The client leaves: `cancel` runs and nothing is pulled any more.
 await exchange(line("GET", "/endless"), "x\r\n");
 await sleep(50);
+
+for (const path of ["/answers", "/throws", "/failed", "/mid"]) await leave(path, false);
+await leave("/answers", true);
+await slow.stop(true);
 
 // A slow client: the server does not read the stream ahead of it.
 await new Promise<void>((resolve) => {

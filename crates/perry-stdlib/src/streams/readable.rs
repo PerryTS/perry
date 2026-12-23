@@ -321,8 +321,11 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
     reason: f64,
     allow_locked: bool,
 ) -> *mut Promise {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream_root = scope.root_nanbox_f64(stream_handle);
+    let reason_root = scope.root_nanbox_f64(reason);
     let promise = js_promise_new();
-    let id = stream_id(stream_handle);
+    let id = stream_id(stream_root.get_nanbox_f64());
     let mut locked_reject = false;
     let mut stored_error = None;
     let cb = {
@@ -361,15 +364,13 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
     let tee_cancellation = tee::tee_cancel_branch(id, promise);
     // The writable abort and the source's cancel() run JS: what this frame
     // uses after them is rooted and read back.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, id);
     let promise_root = scope.root_raw_mut_ptr(promise);
-    let reason_root = scope.root_nanbox_f64(reason);
     let mut abort_action = None;
     if let Some(writable_id) = transform_writable_for_readable(id) {
         abort_action = Some(scope.root_raw_mut_ptr(js_writable_stream_abort_inner(
             stream_value(writable_id),
-            reason,
+            reason_root.get_nanbox_f64(),
             true,
         )));
     }

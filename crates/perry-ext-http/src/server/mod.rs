@@ -876,12 +876,13 @@ mod tests {
     fn gc_mutable_scanner_rewrites_a_streamed_body() {
         let _guard = GcTestGuard::new();
         perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-http", scan_http_server_roots);
-        let [response, reader, read] = [young_gc_value(), young_gc_value(), young_gc_value()];
+        let [response, reader, controller, read] = std::array::from_fn(|_| young_gc_value());
         let address = |value: f64| (value.to_bits() & crate::server::types::PTR_MASK) as i64;
         let mut http = HttpServer::with_handler(0);
-        http.bun_streams.push(bun_server::BodyStream {
+        http.bun_streams.push_back(bun_server::BodyStream {
             response,
             reader,
+            controller,
             read: address(read),
         });
         let handle = register_handle(http);
@@ -893,6 +894,7 @@ mod tests {
             let stream = &http.bun_streams[0];
             assert_nanbox_rewritten(response, stream.response);
             assert_nanbox_rewritten(reader, stream.reader);
+            assert_nanbox_rewritten(controller, stream.controller);
             assert_ne!(stream.read, address(read), "the read's address moved");
         }
         drop_handle(handle);

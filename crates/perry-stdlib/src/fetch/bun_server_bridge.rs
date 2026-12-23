@@ -6,6 +6,7 @@
 //! as JSON while keeping registry access here.
 
 use super::*;
+use perry_ffi::bun_body::{CHUNK, DONE, FAILED, PENDING};
 
 #[derive(serde::Deserialize)]
 struct BunHttpRequestSnapshot {
@@ -28,6 +29,7 @@ struct BunHttpResponseSnapshot {
 /// Construct a Fetch `Request` from a server-side HTTP request snapshot.
 ///
 /// The `body_len` bytes at `body` are copied; an empty body is no body.
+/// `signal` is the `AbortSignal` the request reports.
 /// Returns `undefined` when `snapshot_ptr` is null or malformed.
 ///
 /// # Safety
@@ -38,6 +40,7 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(
     snapshot_ptr: *const StringHeader,
     body: *const u8,
     body_len: usize,
+    signal: f64,
 ) -> f64 {
     let body = (body_len != 0).then(|| std::slice::from_raw_parts(body, body_len).to_vec());
     let Some(snapshot_json) = string_from_header(snapshot_ptr) else {
@@ -52,9 +55,6 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(
         headers.append(&name, &value);
     }
 
-    // Allocating the default AbortSignal can collect, so do it before taking
-    // the request-registry lock (see fetch::gc's locking contract).
-    let signal = body_metadata::signal_or_default(f64::from_bits(TAG_UNDEFINED));
     let id = alloc_fetch_handle_id();
     let record = RequestRecord {
         props: 0,
@@ -178,16 +178,7 @@ pub unsafe extern "C" fn js_bun_http_body_read(reader: f64) -> *mut perry_runtim
     read
 }
 
-/// `js_bun_http_body_take`: the read has not settled.
-const BODY_PENDING: i32 = 0;
-/// A chunk was passed to the sink.
-const BODY_CHUNK: i32 = 1;
-/// The stream ended.
-const BODY_DONE: i32 = 2;
-/// The stream failed, or produced a chunk that is not bytes.
-const BODY_FAILED: i32 = 3;
-
-/// The outcome of a read. A chunk's bytes go to `sink`; a failure is printed,
+/// The outcome of a read, as [`perry_ffi::bun_body`] numbers it. A chunk's bytes go to `sink`; a failure is printed,
 /// as Bun does: the head is out, so no `error` handler can answer it.
 ///
 /// # Safety
@@ -199,12 +190,12 @@ pub unsafe extern "C" fn js_bun_http_body_take(
     ctx: *mut std::ffi::c_void,
 ) -> i32 {
     match perry_runtime::promise::js_promise_state(read) {
-        0 => return BODY_PENDING,
+        0 => return PENDING,
         1 => {}
         _ => {
             let reason = perry_runtime::promise::js_promise_reason(read);
             perry_runtime::builtins::js_console_error_dynamic(reason);
-            return BODY_FAILED;
+            return FAILED;
         }
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -215,19 +206,19 @@ pub unsafe extern "C" fn js_bun_http_body_take(
         perry_runtime::object::js_object_get_field_by_name(object as *const _, key)
     };
     if perry_runtime::value::js_is_truthy(f64::from_bits(field(b"done").bits())) != 0 {
-        return BODY_DONE;
+        return DONE;
     }
     match crate::streams::body_chunk_bytes(field(b"value").bits()) {
         Some(bytes) => {
             sink(ctx, bytes.as_ptr(), bytes.len());
-            BODY_CHUNK
+            CHUNK
         }
         None => {
             let error = fetch_type_error_bits(
                 "A Response stream chunk must be a string, ArrayBufferView or ArrayBuffer",
             );
             perry_runtime::builtins::js_console_error_dynamic(f64::from_bits(error));
-            BODY_FAILED
+            FAILED
         }
     }
 }

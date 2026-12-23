@@ -62,6 +62,7 @@ unsafe extern "C" fn js_bun_http_request_from_json(
     _snapshot: *const perry_ffi::StringHeader,
     _body: *const u8,
     _body_len: usize,
+    _signal: f64,
 ) -> f64 {
     // TAG_UNDEFINED; see the NaN-boxing table in CLAUDE.md.
     f64::from_bits(0x7FFC_0000_0000_0001)
@@ -78,6 +79,28 @@ unsafe extern "C" fn js_bun_http_response_snapshot_json(
 unsafe extern "C" fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn js_bun_http_response_reader(_response: f64) -> f64 {
+    f64::from_bits(0x7FFC_0000_0000_0001)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn js_bun_http_body_read(_reader: f64) -> *mut std::ffi::c_void {
+    std::ptr::null_mut()
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn js_bun_http_body_take(
+    _read: *mut std::ffi::c_void,
+    _sink: unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize),
+    _ctx: *mut std::ffi::c_void,
+) -> i32 {
+    perry_ffi::bun_body::FAILED
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn js_bun_http_body_cancel(_reader: f64) {}
 
 // All requests and Agents below use their actual public app records.
 unsafe extern "C" {

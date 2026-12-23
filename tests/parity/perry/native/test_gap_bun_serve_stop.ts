@@ -57,3 +57,76 @@ for (const force of [false, true]) {
     await run("stream", stream, connection, force);
   }
 }
+
+// The last chunk waits for the test, so `stop()` can only settle after it.
+{
+  let release = () => {};
+  const server: any = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue("st");
+            release = () => {
+              c.enqueue("ream");
+              c.close();
+            };
+          },
+        }),
+      ),
+  });
+  const text = fetch(`http://127.0.0.1:${server.port}/`).then((r) => r.text());
+  await sleep(50);
+  let settled = false;
+  const stopped = server.stop().then(() => (settled = true));
+  await sleep(50);
+  console.log("held", settled);
+  release();
+  console.log("released", await text, await stopped);
+}
+
+// `stop(true)` with handlers that have not answered: each request's signal
+// aborts, and a stream answered later is cancelled. The first `cancel` of the
+// second server stops it, and the other body is cancelled before that returns.
+for (const pending of [true, false]) {
+  const events: string[] = [];
+  const server: any = Bun.serve({
+    port: 0,
+    async fetch(request: Request) {
+      const path = new URL(request.url).pathname;
+      request.signal.addEventListener("abort", () => events.push("aborted"));
+      if (pending) await sleep(80);
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue("x");
+          },
+          cancel() {
+            events.push("cancelled");
+            if (!pending && path === "/a") {
+              server.stop(true);
+              events.push("stop returned");
+            }
+          },
+        }),
+      );
+    },
+  });
+  const clients = ["/a", "/b"].map((path) => {
+    const client = net.connect(server.port, "127.0.0.1", () =>
+      client.write(`GET ${path} HTTP/1.1\r\nHost: a\r\n\r\n`),
+    );
+    client.on("error", () => {});
+    return client;
+  });
+  await sleep(50);
+  if (pending) {
+    const stopped = server.stop(true);
+    events.push("stop returned");
+    await stopped;
+  } else clients[0].destroy();
+  await sleep(100);
+  console.log(pending ? "stop, pending" : "stop in cancel", events.join());
+  clients[1].destroy();
+}
