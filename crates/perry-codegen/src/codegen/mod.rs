@@ -495,6 +495,7 @@ fn lower_module(
     // (`perry_null_guard_zero_<prefix>`) — split units export it strong on
     // ELF/COFF, exactly like the string constants above.
     llmod.add_internal_global(&llmod.null_guard_global(), crate::types::I32, "0");
+    crate::expr::ta_hold::define_empty_cell(&mut llmod, &module_prefix);
 
     // Imports are no longer a hard error — Phase F.1 supports multi-
     // module compilation. Cross-module function CALLS via ExternFuncRef
