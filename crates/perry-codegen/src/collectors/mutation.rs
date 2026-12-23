@@ -442,28 +442,6 @@ mod tests {
     use super::*;
     use perry_hir::{BinaryOp, Expr};
 
-    fn index(object: Expr, index: i64) -> Expr {
-        Expr::IndexGet {
-            element_offset: 0,
-            byte_offset: 0,
-            byte_end: 0,
-            object: Box::new(object),
-            index: Box::new(Expr::Integer(index)),
-        }
-    }
-
-    fn row_alias(id: u32, array_id: u32) -> perry_hir::Stmt {
-        perry_hir::Stmt::Let {
-            lexical: false,
-            byte_offset: 0,
-            id,
-            name: "row".to_string(),
-            ty: perry_hir::types::Type::Any,
-            mutable: false,
-            init: Some(index(Expr::LocalGet(array_id), 0)),
-        }
-    }
-
     #[test]
     fn direct_property_writes_mutate_the_root_binding_value() {
         let set = Expr::PropertySet {

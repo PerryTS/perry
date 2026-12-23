@@ -30,7 +30,24 @@
 //! not the by-construction one: same slot, same reads, same witness at the
 //! entry and at each store.
 //!
-//! `PERRY_FACTS_NUMBER_LOCALS=0` turns the proof off for A/B comparison.
+//! A module binding (R-NUM-GLOBAL, `global_is_number`): the module's own
+//! `let`, `const` or `var` whose node holds only Numbers. Its node takes every
+//! write of the program as a local's does: the declarator, each assignment
+//! and step in any function of the module, and nothing else, because no other
+//! module can write it (ECMA-262 16.2.1.6.2: an import binding is immutable).
+//! A read without a TDZ check in the HIR runs after the declarator
+//! (`perry_hir::tdz_check`); a read with one throws before its value is used
+//! while the slot still holds the sentinel. The binding keeps its storage,
+//! the registered global slot, and its read path; it is no member of the
+//! `let` set, whose members own a frame slot and no root. It only answers
+//! `local_is_number`, so an operator takes its read as the raw double it is.
+//! A verification build checks each store (`accept_let_value`).
+//! A program with perry/thread agents is left out: they share the canonical
+//! slot, and without the guard's cold call nothing makes a later read look at
+//! it again.
+//!
+//! `PERRY_FACTS_NUMBER_LOCALS=0` turns the proof off for A/B comparison;
+//! `PERRY_FACTS_NUMBER_GLOBALS=0` the module-binding part alone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -162,6 +179,39 @@ pub(crate) fn facts_number_lets(
     lets
 }
 
+/// R-NUM-GLOBAL: `PERRY_FACTS_NUMBER_GLOBALS=0` turns the module-binding
+/// proof off for A/B comparison (it is also off with
+/// `PERRY_FACTS_NUMBER_LOCALS=0`).
+pub(crate) fn globals_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    enabled()
+        && *ON.get_or_init(|| {
+            !matches!(
+                std::env::var("PERRY_FACTS_NUMBER_GLOBALS").as_deref(),
+                Ok("0") | Ok("off") | Ok("false")
+            )
+        })
+}
+
+/// R-NUM-GLOBAL (module docs): `id` is a binding this module declares, kept
+/// in its own global slot, whose node holds only Numbers. A binding another
+/// module declares (`Module::imported_globals`) is not asked: its node
+/// belongs to the declaring module's facts.
+pub(crate) fn global_is_number(ctx: &crate::expr::FnCtx<'_>, id: u32) -> bool {
+    if !ctx.wpfacts.number_inputs.contains(&id)
+        || !globals_enabled()
+        || ctx.program_has_thread_agents
+    {
+        return false;
+    }
+    ctx.module_globals.get(&id).is_some_and(|name| {
+        name.strip_prefix("perry_global_")
+            .and_then(|rest| rest.strip_prefix(ctx.strings.module_prefix()))
+            .and_then(|rest| rest.strip_prefix("__"))
+            .is_some_and(|rest| rest.parse::<u32>() == Ok(id))
+    })
+}
+
 /// R-NUM-UNDEF-LOCAL: `PERRY_FACTS_NUM_UNDEF_LOCALS=0` turns the
 /// Number-or-`undefined` local proof off for A/B comparison (it is also off
 /// with `PERRY_FACTS_NUMBER_LOCALS=0`).
@@ -252,7 +302,8 @@ pub(crate) fn accept_let_value(
     source: &perry_hir::Expr,
     value: String,
 ) -> String {
-    if !ctx.facts_number_locals.contains(&id)
+    let number = ctx.facts_number_locals.contains(&id) || global_is_number(ctx, id);
+    if !number
         && !ctx.facts_int32_locals.contains(&id)
         && !super::facts_int32_locals::checked(ctx, id)
     {
@@ -271,7 +322,7 @@ pub(crate) fn accept_let_value(
         return value;
     }
     super::facts_int32_locals::witness(ctx, &value, id);
-    if !ctx.facts_number_locals.contains(&id) {
+    if !number {
         return value;
     }
     note_consumed(id);

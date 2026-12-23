@@ -984,7 +984,7 @@ fn chain_fold_is_sound(ctx: &FnCtx<'_>, parts: &[&Expr]) -> bool {
 /// The addend must still be checked at this site: the collector's bound covers
 /// the writes it saw, and an `acc + <something else>` node inside the same
 /// function is a different expression that its bound does not license.
-fn reduction_add_is_reassociable(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> bool {
+pub(super) fn reduction_add_is_reassociable(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> bool {
     let admitted = |e: &Expr| matches!(e, Expr::LocalGet(id) if ctx.native_facts.reassociable_f64_accumulators().contains(id));
     let byte_read =
         |e: &Expr| matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. });
@@ -1933,7 +1933,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let l = if l_needs_coerce {
                 if let Some(
                     k @ (super::facts_number::Operand::Prim
-                    | super::facts_number::Operand::NumOrUndef),
+                    | super::facts_number::Operand::NumOrUndef
+                    | super::facts_number::Operand::Pair),
                 ) = super::facts_number::operand(ctx, left)
                 {
                     super::facts_number::arith_to_number(ctx, left, k, &l_raw)?
@@ -1946,7 +1947,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let r = if r_needs_coerce {
                 if let Some(
                     k @ (super::facts_number::Operand::Prim
-                    | super::facts_number::Operand::NumOrUndef),
+                    | super::facts_number::Operand::NumOrUndef
+                    | super::facts_number::Operand::Pair),
                 ) = super::facts_number::operand(ctx, right)
                 {
                     super::facts_number::arith_to_number(ctx, right, k, &r_raw)?

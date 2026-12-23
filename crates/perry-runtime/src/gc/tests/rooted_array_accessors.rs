@@ -52,18 +52,20 @@ unsafe fn leave_rebind_space(clones: usize) -> usize {
     )
 }
 
+fn nursery_block_remaining() -> usize {
+    crate::arena::sync_inline_arena_state();
+    let arena = unsafe { &*crate::arena::hot_arena() };
+    let block = &arena.blocks[arena.current];
+    block.size - block.offset
+}
+
 /// Fill the current nursery block with initialized, dead GC arrays, leaving
 /// exactly `free` bytes, and return the next allocation's address. Naked arena
 /// bytes are not padding: every walker must see a valid object header and payload.
 /// Trigger arming happens AFTER padding, and no padding allocation collects.
 unsafe fn leave_nursery_bytes(free: usize) -> usize {
     let cycles = copying_minor_cycles();
-    crate::arena::sync_inline_arena_state();
-    let remaining = {
-        let arena = &*crate::arena::hot_arena();
-        let block = &arena.blocks[arena.current];
-        block.size - block.offset
-    };
+    let remaining = nursery_block_remaining();
     assert!(remaining >= free);
     let mut padding = remaining - free;
     let minimum = GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>();
@@ -641,4 +643,88 @@ fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
         }
     }
     assert!(collecting_windows > 1, "no window collected");
+}
+
+/// `Object.getOwnPropertyNames` of an array, a buffer, a typed array, a
+/// function, a class and a string keeps its list, and the array it reads,
+/// across a copying minor at each key string it allocates.
+#[test]
+fn own_property_names_survive_a_copying_minor_at_each_allocation() {
+    const CLASS_ID: u32 = 0x0075_6200;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _poison =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    register_handle_scanner();
+    gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    super::super::dead_owner_side_tables::register_array_side_table_scanners();
+    unsafe { crate::object::js_register_class_id(CLASS_ID) };
+
+    fn list(value: f64) -> Vec<String> {
+        let names = addr_of(crate::object::js_object_get_own_property_names(value))
+            as *const crate::array::ArrayHeader;
+        (0..crate::array::js_array_length(names))
+            .map(|i| {
+                let name = crate::array::js_array_get_f64(names, i);
+                crate::string::with_string_value_bytes(name, |bytes| {
+                    String::from_utf8_lossy(bytes).into_owned()
+                })
+                .expect("a name is a string")
+            })
+            .collect()
+    }
+    let array = || {
+        let mut array = crate::array::js_array_alloc(12);
+        for i in 0..12 {
+            array = crate::array::js_array_push_f64(array, f64::from(i));
+        }
+        crate::value::js_nanbox_pointer(array as i64)
+    };
+    let buffer =
+        || crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &[0u8; 12]);
+    let uint8 =
+        || crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Uint8Array, &[0u8; 12]);
+    let function = || {
+        let info = crate::fn_info!(array_capture_getter, 0; with_declared(0));
+        crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(info, 0) as i64)
+    };
+    let class = || crate::object::class_value::class_value(CLASS_ID);
+    let string = || string_value("abcdefghijkl");
+    let receivers: [(&str, &dyn Fn() -> f64); 6] = [
+        ("array", &array),
+        ("buffer", &buffer),
+        ("uint8", &uint8),
+        ("function", &function),
+        ("class", &class),
+        ("string", &string),
+    ];
+    for (kind, make) in receivers {
+        let expected = list(make());
+        assert!(expected.iter().any(|name| name == "length" || name == "0"));
+        let mut collecting_windows = 0;
+        // The list and its names take less than this.
+        for free in (0..=64 + 48 * expected.len()).step_by(16) {
+            let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let scope = RuntimeHandleScope::new();
+            // A full block first, so that arming the trigger below allocates
+            // nothing; then a block with room for the receiver and the window.
+            crate::arena::fill_one_young_block();
+            while nursery_block_remaining() < 4096 {
+                crate::array::js_array_alloc(32);
+            }
+            let receiver = scope.root_nanbox_f64(make());
+            unsafe { leave_nursery_bytes(free) };
+            let cycles = copying_minor_cycles();
+            trigger.make_arena_trigger_due();
+            let names = list(receiver.get_nanbox_f64());
+            collecting_windows += usize::from(copying_minor_cycles() > cycles);
+            assert_eq!(names, expected, "{kind}, {free} free bytes");
+        }
+        assert!(collecting_windows > 1, "{kind}: no window collected");
+    }
 }

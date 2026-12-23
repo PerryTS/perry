@@ -2999,6 +2999,9 @@ pub struct Model {
     pub declined_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
     pub chan_sabotage: bool,
+    /// Tests only (`sabotage: protorecv`): `builtins::methods::object_proto_holds`
+    /// takes every declared key as `Object.prototype`'s, the prototype's own too.
+    pub proto_recv_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved

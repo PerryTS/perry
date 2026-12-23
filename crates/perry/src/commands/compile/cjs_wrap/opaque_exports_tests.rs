@@ -41,6 +41,7 @@ fn demanded_names_are_exported_as_module_exports_snapshots() {
         None,
         Some(&demanded),
         false,
+        Default::default(),
         &mut Vec::new(),
         None,
     );

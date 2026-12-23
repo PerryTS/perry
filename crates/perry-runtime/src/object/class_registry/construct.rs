@@ -1198,7 +1198,16 @@ unsafe fn new_function_construct_with_new_target_impl(
                     .map(|bits| scope.root_nanbox_u64(bits))
             };
             let values: Vec<_> = args.iter().map(|h| h.get_nanbox_f64()).collect();
-            if let Some(result) = builtin::construct(identity, func.get_nanbox_f64(), &values) {
+            let result = match proto {
+                Some(proto) if identity == BuiltinConstructorIdentity::URLSearchParams => {
+                    let proto = proto.get_nanbox_f64();
+                    Some(super::builtin_alias_construct::construct_search_params(
+                        &values, proto,
+                    ))
+                }
+                _ => builtin::construct(identity, func.get_nanbox_f64(), &values),
+            };
+            if let Some(result) = result {
                 let result = scope.root_nanbox_f64(result);
                 let proto = if deferred {
                     new_target_custom_object_prototype(nt.get_nanbox_f64())

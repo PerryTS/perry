@@ -1,0 +1,1 @@
+A second `v8.Serializer.prototype.releaseBuffer()` no longer returns the bytes the first one returned: the call hands the buffer over and later writes start a fresh one, still referring back to objects written before, as in Node. The state behind a `v8.Serializer` or `v8.Deserializer` is freed when the instance is collected; it used to stay for the life of the thread (#17552).

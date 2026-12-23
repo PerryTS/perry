@@ -1,7 +1,6 @@
 //! Target-dependent CommonJS platform and native-watcher resolution.
 
-use super::extract_require_specifiers;
-fn target_node_platform(target: Option<&str>) -> Option<&'static str> {
+pub(super) fn target_node_platform(target: Option<&str>) -> Option<&'static str> {
     if crate::commands::compile::is_windows_target(target) {
         return Some("win32");
     }
@@ -117,40 +116,4 @@ pub(super) fn fold_parcel_watcher_template_require(
             .replace_all(source, format!("\"{specifier}\"").as_str())
             .into_owned(),
     )
-}
-
-pub(super) fn inactive_platform_guarded_requires(
-    source: &str,
-    target: Option<&str>,
-) -> std::collections::HashSet<String> {
-    let Some(platform) = target_node_platform(target) else {
-        return std::collections::HashSet::new();
-    };
-    let re = perry_perex::tooling::Regex::new(
-        r#"(?s)if\s*\(\s*process\.platform\s*(===|!==)\s*['"]([^'"]+)['"]\s*\)\s*\{(?P<then>.*?)\}\s*else\s*\{(?P<else>.*?)\}"#,
-    )
-    .unwrap();
-    let mut inactive = std::collections::HashSet::new();
-    for cap in re.captures_iter(source) {
-        let Some(op) = cap.get(1).map(|m| m.as_str()) else {
-            continue;
-        };
-        let Some(expected) = cap.get(2).map(|m| m.as_str()) else {
-            continue;
-        };
-        let condition_true = match op {
-            "===" => platform == expected,
-            "!==" => platform != expected,
-            _ => continue,
-        };
-        let dead_body = if condition_true {
-            cap.name("else")
-        } else {
-            cap.name("then")
-        };
-        if let Some(body) = dead_body {
-            inactive.extend(extract_require_specifiers(body.as_str()));
-        }
-    }
-    inactive
 }

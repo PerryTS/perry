@@ -683,6 +683,8 @@ accessor	node:domain.default._stack	__proto__	Object.prototype.__proto__.<get>	O
 accessor	node:events.EventEmitterAsyncResource.prototype	asyncId	node:events.EventEmitterAsyncResource.prototype.asyncId.<get>
 accessor	node:events.EventEmitterAsyncResource.prototype	asyncResource	node:events.EventEmitterAsyncResource.prototype.asyncResource.<get>
 accessor	node:events.EventEmitterAsyncResource.prototype	triggerAsyncId	node:events.EventEmitterAsyncResource.prototype.triggerAsyncId.<get>
+accessor	node:ffi	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:ffi.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:fs.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:fs.default	FileReadStream	node:fs.default.FileReadStream.<get>	node:fs.default.FileReadStream.<set>
 accessor	node:fs.default	FileWriteStream	node:fs.default.FileWriteStream.<get>	node:fs.default.FileWriteStream.<set>
@@ -769,11 +771,13 @@ accessor	node:process.features	__proto__	Object.prototype.__proto__.<get>	Object
 accessor	node:process.moduleLoadList	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.release	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.versions	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:punycode.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:querystring.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:readline.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:readline.promises	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:repl.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:sea.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:sqlite.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:stream.Duplex.prototype	destroyed	node:stream.Duplex.prototype.destroyed.<get>	node:stream.Duplex.prototype.destroyed.<set>
 accessor	node:stream.Duplex.prototype	writable	node:stream.Duplex.prototype.writable.<get>	node:stream.Duplex.prototype.writable.<set>
 accessor	node:stream.Duplex.prototype	writableBuffer	node:stream.Duplex.prototype.writableBuffer.<get>
@@ -5042,6 +5046,26 @@ native	node:events.EventEmitter.prototype	setMaxListeners	node:events.EventEmitt
 native	node:events.EventEmitterAsyncResource.prototype	constructor	node:events.EventEmitterAsyncResource
 native	node:events.EventEmitterAsyncResource.prototype	emit	node:events.EventEmitterAsyncResource.prototype.emit
 native	node:events.EventEmitterAsyncResource.prototype	emitDestroy	node:events.EventEmitterAsyncResource.prototype.emitDestroy
+native	node:ffi	__defineGetter__	Object.prototype.__defineGetter__
+native	node:ffi	__defineSetter__	Object.prototype.__defineSetter__
+native	node:ffi	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:ffi	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:ffi	constructor	Object
+native	node:ffi	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:ffi	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:ffi	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:ffi	toLocaleString	Object.prototype.toLocaleString
+native	node:ffi	valueOf	Object.prototype.valueOf
+native	node:ffi.default	__defineGetter__	Object.prototype.__defineGetter__
+native	node:ffi.default	__defineSetter__	Object.prototype.__defineSetter__
+native	node:ffi.default	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:ffi.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:ffi.default	constructor	Object
+native	node:ffi.default	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:ffi.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:ffi.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:ffi.default	toLocaleString	Object.prototype.toLocaleString
+native	node:ffi.default	valueOf	Object.prototype.valueOf
 native	node:fs	Dir	node:fs.Dir
 native	node:fs	Dirent	node:fs.Dirent
 native	node:fs	FileReadStream	node:fs.FileReadStream
@@ -6786,6 +6810,17 @@ native	node:process.versions	propertyIsEnumerable	Object.prototype.propertyIsEnu
 native	node:process.versions	toLocaleString	Object.prototype.toLocaleString
 native	node:process.versions	toString	Object.prototype.toString
 native	node:process.versions	valueOf	Object.prototype.valueOf
+native	node:punycode.default	__defineGetter__	Object.prototype.__defineGetter__
+native	node:punycode.default	__defineSetter__	Object.prototype.__defineSetter__
+native	node:punycode.default	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:punycode.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:punycode.default	constructor	Object
+native	node:punycode.default	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:punycode.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:punycode.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:punycode.default	toLocaleString	Object.prototype.toLocaleString
+native	node:punycode.default	toString	Object.prototype.toString
+native	node:punycode.default	valueOf	Object.prototype.valueOf
 native	node:querystring	decode	node:querystring.decode
 native	node:querystring	encode	node:querystring.encode
 native	node:querystring	escape	node:querystring.escape
@@ -6886,6 +6921,17 @@ native	node:sea.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerab
 native	node:sea.default	toLocaleString	Object.prototype.toLocaleString
 native	node:sea.default	toString	Object.prototype.toString
 native	node:sea.default	valueOf	Object.prototype.valueOf
+native	node:sqlite.default	__defineGetter__	Object.prototype.__defineGetter__
+native	node:sqlite.default	__defineSetter__	Object.prototype.__defineSetter__
+native	node:sqlite.default	__lookupGetter__	Object.prototype.__lookupGetter__
+native	node:sqlite.default	__lookupSetter__	Object.prototype.__lookupSetter__
+native	node:sqlite.default	constructor	Object
+native	node:sqlite.default	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:sqlite.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:sqlite.default	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:sqlite.default	toLocaleString	Object.prototype.toLocaleString
+native	node:sqlite.default	toString	Object.prototype.toString
+native	node:sqlite.default	valueOf	Object.prototype.valueOf
 native	node:stream	Duplex	node:stream.Duplex
 native	node:stream	PassThrough	node:stream.PassThrough
 native	node:stream	Readable	node:stream.Readable
@@ -13540,6 +13586,7 @@ object	node:domain	default	node:domain.default
 object	node:domain._stack	@@unscopables	Array.prototype["@@unscopables"]
 object	node:domain.default	_stack	node:domain.default._stack
 object	node:domain.default._stack	@@unscopables	Array.prototype["@@unscopables"]
+object	node:ffi	default	node:ffi.default
 object	node:fs	constants	node:fs.constants
 object	node:fs	default	node:fs.default
 object	node:fs	promises	node:fs.promises
@@ -13639,6 +13686,7 @@ object	node:process.config.target_defaults.defines	@@unscopables	Array.prototype
 object	node:process.config.target_defaults.include_dirs	@@unscopables	Array.prototype["@@unscopables"]
 object	node:process.config.target_defaults.libraries	@@unscopables	Array.prototype["@@unscopables"]
 object	node:process.moduleLoadList	@@unscopables	Array.prototype["@@unscopables"]
+object	node:punycode	default	node:punycode.default
 object	node:querystring	default	node:querystring.default
 object	node:readline	default	node:readline.default
 object	node:readline	promises	node:readline.promises
@@ -13647,6 +13695,7 @@ object	node:repl	builtinModules	node:module.builtinModules
 object	node:repl	default	node:repl.default
 object	node:repl.default	builtinModules	node:module.builtinModules
 object	node:sea	default	node:sea.default
+object	node:sqlite	default	node:sqlite.default
 object	node:stream	promises	node:stream.promises
 object	node:stream/consumers	default	node:stream/consumers.default
 object	node:stream/promises	default	node:stream.promises

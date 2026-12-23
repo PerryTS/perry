@@ -71,7 +71,7 @@ pub(crate) fn try_lower_static_dispatch(
         )? {
             return Ok(Some(v));
         }
-        // (fn_name, is_static, declared_param_count, has_rest, is_synthetic_arguments)
+        // (fn_name, is_static, declared_param_count, has_user_rest, is_synthetic_arguments)
         let mut resolved: Option<(String, bool, usize, bool, bool)> = None;
         // The class whose ClassBody declares the resolved body.
         let mut owner_class: Option<String> = None;
@@ -89,13 +89,16 @@ pub(crate) fn try_lower_static_dispatch(
                     );
                     if let Some(fname) = ctx.methods.get(&key).cloned() {
                         let declared = sm.params.len();
-                        let has_rest = sm.params.last().map(|p| p.is_rest).unwrap_or(false);
+                        let has_user_rest = sm
+                            .params
+                            .iter()
+                            .any(|p| p.is_rest && p.arguments_object.is_none());
                         let is_synth_args = sm
                             .params
                             .last()
                             .map(|p| p.arguments_object.is_some())
                             .unwrap_or(false);
-                        resolved = Some((fname, true, declared, has_rest, is_synth_args));
+                        resolved = Some((fname, true, declared, has_user_rest, is_synth_args));
                         owner_class = Some(c.clone());
                         break;
                     }
@@ -106,7 +109,8 @@ pub(crate) fn try_lower_static_dispatch(
                 .get(&c.clone())
                 .and_then(|cc| cc.extends_name.clone());
         }
-        if let Some((fn_name, _is_static, declared, has_rest, is_synth_args)) = resolved {
+        if let Some((fn_name, _is_static, declared, has_user_rest, is_synth_args)) = resolved {
+            let has_rest = has_user_rest || is_synth_args;
             // #7664: `recv_box` (below) is frequently a module global —
             // `(Lexer as any).lex(...)` reads the `Lexer` class value straight
             // out of `@perry_global_*` once any closure in the module also
@@ -271,40 +275,34 @@ pub(crate) fn try_lower_static_dispatch(
                 // the arguments after it.
                 let mut lowered: Vec<String> = Vec::with_capacity(args.len());
                 let args_group: crate::rooting::RootedGroup<'_>;
-                if has_rest && is_synth_args {
-                    // The leading real params BEFORE the synth `arguments`
-                    // slot (`static method(x, _ = 0) { … arguments … }` →
-                    // params `[x, _, <arguments>]`) receive their positional
-                    // values, padded with `undefined` when under-supplied
-                    // (#5703), and the synthesized `arguments` object holds ALL
-                    // passed args. Each argument is lowered exactly ONCE.
-                    let fixed_count = declared.saturating_sub(1);
-                    let (values, guard) = crate::lower_call::lower_rest_call_args_rooted(
-                        ctx,
-                        args,
-                        fixed_count,
-                        &[crate::lower_call::RestBundle {
-                            from: 0,
-                            mark_arguments_object: true,
-                        }],
-                    )?;
-                    args_group = guard;
-                    lowered.extend(values);
-                } else if has_rest {
-                    // #5703 (mirrors #235 in the StaticMethodCall path): when the
-                    // caller under-supplies the fixed leading params, the missing
-                    // slots are padded with `undefined` BEFORE the rest array, so
-                    // the callee's default-param prologue / destructuring fires
-                    // instead of reading an uninitialized (0.0) parameter register.
-                    let fixed_count = declared.saturating_sub(1);
-                    let (values, guard) = crate::lower_call::lower_rest_call_args_rooted(
-                        ctx,
-                        args,
-                        fixed_count,
-                        &[crate::lower_call::RestBundle {
+                if has_rest {
+                    // The trailing arrays in callee order: a user rest
+                    // parameter takes the arguments past the fixed ones, and
+                    // the synthesized `arguments` slot takes all of them. A
+                    // body that uses both declares both (#8162). The leading
+                    // parameters get their positional values, padded with
+                    // `undefined` when under-supplied (#5703). Each argument
+                    // is lowered exactly ONCE.
+                    let fixed_count = declared
+                        .saturating_sub(usize::from(has_user_rest) + usize::from(is_synth_args));
+                    let mut bundles = Vec::with_capacity(2);
+                    if has_user_rest {
+                        bundles.push(crate::lower_call::RestBundle {
                             from: fixed_count,
                             mark_arguments_object: false,
-                        }],
+                        });
+                    }
+                    if is_synth_args {
+                        bundles.push(crate::lower_call::RestBundle {
+                            from: 0,
+                            mark_arguments_object: true,
+                        });
+                    }
+                    let (values, guard) = crate::lower_call::lower_rest_call_args_rooted(
+                        ctx,
+                        args,
+                        fixed_count,
+                        &bundles,
                     )?;
                     args_group = guard;
                     lowered.extend(values);

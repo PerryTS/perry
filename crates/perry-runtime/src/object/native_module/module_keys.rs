@@ -1445,6 +1445,16 @@ pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&
             b"constants",
             b"default",
         ]),
+        // The CommonJS exports object has no `default` of its own.
+        "sqlite.default" => Some(&[
+            b"Database",
+            b"DatabaseSync",
+            b"Session",
+            b"Statement",
+            b"StatementSync",
+            b"backup",
+            b"constants",
+        ]),
         "sqlite.constants" => Some(SQLITE_CONSTANTS_KEYS),
         // #9599: the opt-in globalThis.Bun object and `import * as bun from
         // "bun"` share this one enumerable native-module surface.
@@ -1504,7 +1514,16 @@ pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&
             b"viewSource",
             b"read",
         ]),
-        "ffi" | "ffi.default" => Some(&[
+        "ffi" => Some(&[
+            b"dlopen",
+            b"getRawPointer",
+            b"toArrayBuffer",
+            b"toBuffer",
+            b"toString",
+            b"suffix",
+            b"default",
+        ]),
+        "ffi.default" => Some(&[
             b"dlopen",
             b"getRawPointer",
             b"toArrayBuffer",

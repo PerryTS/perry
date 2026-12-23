@@ -44,14 +44,14 @@ pub(super) fn fold_env_branches(
     }
 }
 
-struct Env<'a> {
-    define: &'a HashMap<String, DefineValue>,
-    is_node_modules: bool,
+pub(super) struct Env<'a> {
+    pub(super) define: &'a HashMap<String, DefineValue>,
+    pub(super) is_node_modules: bool,
 }
 
 impl Env<'_> {
     /// Resolve `process.env.<key>` to a build-time constant, if known.
-    fn lookup(&self, key: &str) -> Option<Const> {
+    pub(super) fn lookup(&self, key: &str) -> Option<Const> {
         if let Some(dv) = self.define.get(&format!("process.env.{key}")) {
             return Some(match dv {
                 DefineValue::Str(s) => Const::Str(s.clone()),
@@ -69,7 +69,7 @@ impl Env<'_> {
 }
 
 #[derive(Clone)]
-enum Const {
+pub(super) enum Const {
     Str(String),
     Bool(bool),
     Num(f64),
@@ -78,7 +78,7 @@ enum Const {
 }
 
 impl Const {
-    fn truthy(&self) -> bool {
+    pub(super) fn truthy(&self) -> bool {
         match self {
             Const::Str(s) => !s.is_empty(),
             Const::Bool(b) => *b,
@@ -174,29 +174,7 @@ fn try_const(e: &Expr, env: &Env) -> Option<Const> {
         } => try_const(operand, env).map(|c| Const::Bool(!c.truthy())),
         Expr::Logical {
             op, left, right, ..
-        } => {
-            let l = try_const(left, env)?;
-            match op {
-                LogicalOp::And => {
-                    if !l.truthy() {
-                        Some(l)
-                    } else {
-                        try_const(right, env)
-                    }
-                }
-                LogicalOp::Or => {
-                    if l.truthy() {
-                        Some(l)
-                    } else {
-                        try_const(right, env)
-                    }
-                }
-                LogicalOp::Coalesce => match l {
-                    Const::Null | Const::Undef => try_const(right, env),
-                    other => Some(other),
-                },
-            }
-        }
+        } => eval_logical(*op, try_const(left, env)?, || try_const(right, env)),
         Expr::Compare {
             op, left, right, ..
         } => {
@@ -208,10 +186,28 @@ fn try_const(e: &Expr, env: &Env) -> Option<Const> {
     }
 }
 
+/// `left op right`, with `right` evaluated only when `left` does not decide.
+pub(super) fn eval_logical(
+    op: LogicalOp,
+    left: Const,
+    right: impl FnOnce() -> Option<Const>,
+) -> Option<Const> {
+    let decided = match op {
+        LogicalOp::And => !left.truthy(),
+        LogicalOp::Or => left.truthy(),
+        LogicalOp::Coalesce => !matches!(left, Const::Null | Const::Undef),
+    };
+    if decided {
+        Some(left)
+    } else {
+        right()
+    }
+}
+
 /// Evaluate a comparison of two constants. Strict eq/ne are total (cross-type
 /// ⇒ unequal); loose eq/ne and ordering only fold within matching types to
 /// avoid replicating full JS coercion semantics. `None` ⇒ don't fold.
-fn eval_compare(op: CompareOp, l: &Const, r: &Const) -> Option<Const> {
+pub(super) fn eval_compare(op: CompareOp, l: &Const, r: &Const) -> Option<Const> {
     let strict_equal = match (l, r) {
         (Const::Str(a), Const::Str(b)) => Some(a == b),
         (Const::Bool(a), Const::Bool(b)) => Some(a == b),

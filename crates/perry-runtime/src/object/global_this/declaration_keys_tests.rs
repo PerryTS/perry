@@ -29,8 +29,10 @@ use crate::declaration_guard::*;
 /// (enumerable, configurable, and writable of a data property). The global
 /// object's own string keys are compared the same way in
 /// `live_namespaces_and_constructors_equal_the_realm_declaration`.
-/// NOT covered: symbol-keyed properties (no kind, identity or attribute
-/// comparison), and holders that are not prototypes other than the global
+/// The well-known symbols among the own keys are compared as a set, as the
+/// string keys are.
+/// NOT covered: other symbols, the kind, identity and attributes of a
+/// symbol-keyed property, and holders that are not prototypes other than the global
 /// object (a constructor's or namespace's own properties: their key sets
 /// are compared there, their accessor identities and attribute bits are
 /// not). The identity of a getter or setter a provider crate defines is not
@@ -466,6 +468,177 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
         checked.len(),
         mismatches.join("\n")
     );
+}
+
+/// The comparison above sees a well-known symbol the declaration of
+/// `Worker.prototype` omits, and one it adds.
+#[test]
+fn a_symbol_key_on_one_side_only_is_a_mismatch() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm = realm();
+    let infos = declared_infos(&realm);
+    let name = "node:worker_threads.Worker.prototype";
+    let decl = realm["declarations"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .find(|d| d["name"] == name)
+        .expect("declared");
+    let mismatches = |decl: &serde_json::Value| {
+        let mut found = Vec::new();
+        let mut compared = Compared::default();
+        assert!(compare_prototype(
+            name,
+            decl,
+            &infos,
+            false,
+            &mut compared,
+            &mut found
+        ));
+        found
+    };
+    assert_eq!(mismatches(decl), Vec::<String>::new());
+    let mut fewer = decl.clone();
+    fewer["properties"]
+        .as_array_mut()
+        .expect("properties")
+        .retain(|p| p["key"] != "@@asyncDispose");
+    assert_eq!(
+        mismatches(&fewer),
+        [format!(
+            "{name}: symbol keys: runtime-only [\"@@asyncDispose\"], declared-only []"
+        )]
+    );
+    let mut more = decl.clone();
+    more["properties"]
+        .as_array_mut()
+        .expect("properties")
+        .push(serde_json::json!({ "key": "@@iterator", "symbol": true }));
+    assert_eq!(
+        mismatches(&more),
+        [format!(
+            "{name}: symbol keys: runtime-only [], declared-only [\"@@iterator\"]"
+        )]
+    );
+}
+
+/// The keys only one side has: (live, not declared), (declared, not live).
+fn key_difference(
+    live: &std::collections::BTreeSet<String>,
+    declared: &std::collections::BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    (
+        live.difference(declared).cloned().collect(),
+        declared.difference(live).cloned().collect(),
+    )
+}
+
+/// `node:ffi`, `node:punycode` and `node:sqlite` declare exports whose values
+/// no declaration describes (`runtime(sqlite.backup, any)`). Their keys are
+/// still exact, for the namespace and for the object `require` returns: a
+/// missing key would read `undefined` in the compiler, an extra one would hide
+/// an absence. A declared `any` is no "maybe present" here, as it is in
+/// `live_namespaces_and_constructors_equal_the_realm_declaration`.
+#[test]
+fn modules_with_undescribed_exports_declare_exactly_their_live_keys() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm: serde_json::Value =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
+            .expect("realm-v1.json");
+    let object_prototype = field(
+        field(crate::object::js_get_global_this(), "Object"),
+        "prototype",
+    );
+    for module in ["ffi", "punycode", "sqlite"] {
+        let exports = crate::process::builtin_module_value(module);
+        assert_eq!(
+            exports.to_bits(),
+            crate::process::builtin_module_value(module).to_bits(),
+            "{module}: require returns one object"
+        );
+        let namespace =
+            crate::object::js_create_native_module_namespace(module.as_ptr(), module.len());
+        for (name, obj) in [
+            (format!("node:{module}"), namespace),
+            (format!("node:{module}.default"), exports),
+        ] {
+            let decl = realm["declarations"]
+                .as_array()
+                .expect("declarations")
+                .iter()
+                .find(|d| d["name"].as_str() == Some(&name))
+                .unwrap_or_else(|| panic!("{name} is not declared"));
+            let props = decl["properties"].as_array().expect("properties");
+            let declared: std::collections::BTreeSet<String> = props
+                .iter()
+                .filter(|p| p["symbol"].as_bool() != Some(true))
+                .map(|p| p["key"].as_str().expect("key").to_string())
+                .collect();
+            let order: std::collections::BTreeSet<String> = decl["own_key_order"]
+                .as_array()
+                .expect("own_key_order")
+                .iter()
+                .map(|k| k.as_str().expect("key").to_string())
+                .collect();
+            assert_eq!(declared, order, "{name}");
+            let live = own_string_keys(obj);
+            let (missing, extra) = key_difference(&live, &declared);
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "{name}: live but not declared {missing:?}, declared but not live {extra:?}"
+            );
+            assert!(own_symbol_keys(obj).is_empty(), "{name}: symbol keys");
+            // The compiled ESM namespace has a null prototype and its own
+            // attributes (ECMA-262 10.4.6); the object here is its backing one.
+            let esm = decl["source"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("namespace_create.rs"));
+            if !esm {
+                assert_eq!(
+                    decl["prototype"].as_str(),
+                    Some("Object.prototype"),
+                    "{name}"
+                );
+                assert_eq!(
+                    crate::object::js_object_get_prototype_of(obj).to_bits(),
+                    object_prototype.to_bits(),
+                    "{name}: prototype"
+                );
+            }
+            for p in props {
+                if p["symbol"].as_bool() == Some(true) {
+                    continue;
+                }
+                let key = p["key"].as_str().expect("key");
+                assert_ne!(
+                    field(obj, key).to_bits(),
+                    crate::value::TAG_UNDEFINED,
+                    "{name}.{key} holds no value"
+                );
+                let desc = crate::object::js_object_get_own_property_descriptor(obj, js_key(key));
+                assert_ne!(desc.to_bits(), crate::value::TAG_UNDEFINED, "{name}.{key}");
+                if !esm {
+                    for (bit, attr) in [(1, "writable"), (2, "enumerable"), (4, "configurable")] {
+                        assert_eq!(
+                            field(desc, attr).to_bits() == crate::value::TAG_TRUE,
+                            p["attributes"].as_u64().expect("attributes") & bit != 0,
+                            "{name}.{key}: {attr}"
+                        );
+                    }
+                }
+            }
+            // The comparison sees one key too few and one too many.
+            let mut fewer = declared.clone();
+            let dropped = fewer.pop_first().expect("a key");
+            assert_eq!(key_difference(&live, &fewer), (vec![dropped], vec![]));
+            let mut more = declared.clone();
+            more.insert("notAnExport".to_string());
+            assert_eq!(
+                key_difference(&live, &more),
+                (vec![], vec!["notAnExport".to_string()])
+            );
+        }
+    }
 }
 
 #[test]

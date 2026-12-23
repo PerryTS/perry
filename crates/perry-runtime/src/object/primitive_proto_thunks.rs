@@ -80,13 +80,13 @@ pub(super) fn install_primitive_proto_methods(
             ipm(
                 proto_obj,
                 "toString",
-                crate::fn_info!(#[realm(Symbol.prototype.toString)] export crate::object::primitive_proto_thunks::symbol_proto_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(Symbol.prototype.toString, effects = { throws(fresh(TypeError.prototype)); returns(prim(str)) })] export crate::object::primitive_proto_thunks::symbol_proto_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
             ipm(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(#[realm(Symbol.prototype.valueOf)] export crate::object::primitive_proto_thunks::symbol_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(Symbol.prototype.valueOf, effects = { throws(fresh(TypeError.prototype)); returns(prim(symbol)) })] export crate::object::primitive_proto_thunks::symbol_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
             let getter = crate::closure::js_closure_alloc(
@@ -121,7 +121,7 @@ pub(super) fn install_primitive_proto_methods(
             let to_string = ipm(
                 proto_obj,
                 "toString",
-                crate::fn_info!(#[realm(BigInt.prototype.toString, spec = {length = 0}, emit = metadata(realm_bigint_to_string_public))] export crate::object::primitive_proto_thunks::bigint_proto_to_string_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(BigInt.prototype.toString, spec = {length = 0}, effects = { coerce(arg(0), ToPrimitive); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)); returns(prim(str)) }, emit = metadata(realm_bigint_to_string_public))] export crate::object::primitive_proto_thunks::bigint_proto_to_string_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
             // The optional radix does not contribute to the observable
@@ -134,7 +134,7 @@ pub(super) fn install_primitive_proto_methods(
             ipm(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(#[realm(BigInt.prototype.valueOf)] export crate::object::primitive_proto_thunks::bigint_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(BigInt.prototype.valueOf, effects = { throws(fresh(TypeError.prototype)); returns(prim(bigint)) })] export crate::object::primitive_proto_thunks::bigint_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
             // `.length` is 0 despite the optional `(locales?, options?)`

@@ -66,7 +66,6 @@ use std::sync::{OnceLock, RwLock, RwLockReadGuard};
 /// None and `stack_maps()` panics), so an older binary cannot run on this
 /// runtime half-understood.
 const GC_MAP_VERSION: u8 = 9;
-const MAX_SAFEPOINT_RETURN_DELTA: usize = 16;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct StackMapLocation {
     dwarf_reg: u16,
@@ -363,7 +362,7 @@ pub(in crate::gc) fn verify_native_slots_post_walk(
         }
         let context = super::super::pin::native_root_slot_context();
         // Break the §40 contradiction: dump EVERY record `match_records`
-        // returns for this ip (the ±16 window can match several) and every
+        // returns for this ip (entries sharing an address can each have one) and every
         // slot value of each, resolving SP-relative addresses from the known
         // victim slot (base = slot_addr - offset). A double-matched frame or
         // a mis-attributed neighbor slot is visible here in one abort.
@@ -1615,7 +1614,7 @@ mod unwind {
 /// **directly** — so unlike the Itanium path above there is no CFA derivation:
 /// an SP-relative root's base is the real `Rsp` the unwinder just restored.
 /// (`Rip` after a step is the return address, same as `_Unwind_GetIP`, which
-/// is what `match_records`' ±16 window plus containment check expects.)
+/// is what `match_records` compares with the record addresses.)
 ///
 /// Fail-closed contract, stricter than the Itanium module because a wrong base
 /// here has no verifying backstop: any anomaly — a base register the virtual

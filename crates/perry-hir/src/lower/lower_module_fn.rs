@@ -1155,6 +1155,7 @@ pub fn lower_module_full_with_browser_context(
     // `var_hoisted_ids` so the nested `Stmt::Let` reuses them (see the
     // `is_var_decl` reuse path in destructuring/var_decl.rs) and block-scope
     // pops preserve them.
+    let mut nested_vars = Vec::new();
     for item in &ast_module.body {
         let stmt = match item {
             ast::ModuleItem::Stmt(stmt) => stmt,
@@ -1174,6 +1175,7 @@ pub fn lower_module_full_with_browser_context(
             if ctx.lookup_local(&name).is_none() {
                 let id = ctx.define_local(name.clone(), Type::Any);
                 ctx.var_hoisted_ids.insert(id);
+                nested_vars.push(id);
                 // Emit an explicit undefined-initialised slot at the top of
                 // module init. Codegen creates local storage at the first
                 // `Stmt::Let` it sees for an id; without this, a read
@@ -1746,7 +1748,7 @@ pub fn lower_module_full_with_browser_context(
     // those captures to a one-element array box first — the array is captured by
     // pointer, so all sides share the same `[0]` cell. Runs before the boxing
     // pass so the rewritten capture is seen as a by-reference array.
-    shared_mutable_capture::desugar_shared_mutable_captures(&mut module);
+    let class_cells = shared_mutable_capture::desugar_shared_mutable_captures(&mut module);
 
     // Post-pass: widen `mutable_captures` across sibling closures. When two
     // closures in the same scope share a capture and one of them assigns to
@@ -1775,6 +1777,12 @@ pub fn lower_module_full_with_browser_context(
             widen_mutable_captures_stmts(&mut ctor.body);
         }
     }
+
+    // A classic `for` head binding that is written after a closure captured it:
+    // one binding per iteration. Reads the prelude ids, so take them now, and
+    // runs after the widening above, which would list the cells as written.
+    module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
+    loop_head_cells::share_written_head_bindings(&mut module, &class_cells);
 
     // Post-pass: widen declared types lied about by later assignments
     // (`var x = 2; … set foo(v){ x = this; }` must not leave `x: Number`,
@@ -1873,6 +1881,7 @@ pub fn lower_module_full_with_browser_context(
             lexical_ids: &ctx.module_lexical_ids,
             class_positions: &ctx.class_def_positions,
             exports_may_run_early,
+            nested_vars: &nested_vars,
         },
     );
 
@@ -1886,7 +1895,6 @@ pub fn lower_module_full_with_browser_context(
     }
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
-    module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
     module.module_lexical_ids = ctx.module_lexical_ids.clone();
 
     Ok((module, ctx.next_class_id))

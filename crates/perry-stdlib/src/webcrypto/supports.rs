@@ -97,10 +97,12 @@ pub unsafe extern "C" fn js_webcrypto_supports(
     algorithm_bits: f64,
     _length_bits: f64,
 ) -> f64 {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algorithm_bits = arguments.root_nanbox_f64(algorithm_bits);
     let Some(operation) = string_from_jsvalue(operation_bits.to_bits()) else {
         return js_bool(false);
     };
-    let Some(algorithm) = algorithm_name(algorithm_bits.to_bits()) else {
+    let Some(algorithm) = algorithm_name(algorithm_bits.get_nanbox_u64()) else {
         return js_bool(false);
     };
     let operation = normalize_name(&operation);
@@ -125,15 +127,15 @@ pub unsafe extern "C" fn js_webcrypto_supports(
         "ENCRYPT" | "DECRYPT" => {
             algorithm == "RSA-OAEP"
                 || (algorithm == "CHACHA20-POLY1305"
-                    && object_field_bytes(algorithm_bits.to_bits(), b"iv")
+                    && object_field_bytes(algorithm_bits.get_nanbox_u64(), b"iv")
                         .map(|iv| iv.len() == 12)
                         .unwrap_or(false)
-                    && object_field_number(algorithm_bits.to_bits(), b"tagLength")
+                    && object_field_number(algorithm_bits.get_nanbox_u64(), b"tagLength")
                         .map(|tag_length| tag_length == 128)
                         .unwrap_or(true))
         }
-        "GENERATEKEY" => supports_generate_key(algorithm_bits.to_bits(), &algorithm),
-        "IMPORTKEY" => supports_import_key(algorithm_bits.to_bits(), &algorithm),
+        "GENERATEKEY" => supports_generate_key(algorithm_bits.get_nanbox_u64(), &algorithm),
+        "IMPORTKEY" => supports_import_key(algorithm_bits.get_nanbox_u64(), &algorithm),
         "EXPORTKEY" => supports_export_key(&algorithm),
         "ENCAPSULATEBITS" | "DECAPSULATEBITS" | "ENCAPSULATEKEY" | "DECAPSULATEKEY" => {
             matches!(
