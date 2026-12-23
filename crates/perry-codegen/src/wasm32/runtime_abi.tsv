@@ -463,6 +463,10 @@ js_bcrypt_gen_salt	ptr	f64
 js_bcrypt_gen_salt_sync	ptr	f64
 js_bcrypt_hash	ptr	ptr,i64
 js_bcrypt_hash_sync	ptr	ptr,i64
+js_better_sqlite3_close	i64	i64
+js_better_sqlite3_exec	i64	i64,f64
+js_better_sqlite3_open	i64	f64,f64
+js_better_sqlite3_pragma	f64	i64,f64,f64
 js_bigint_add	ptr	ptr,ptr
 js_bigint_and	ptr	ptr,ptr
 js_bigint_as_int_n	ptr	i32u,ptr
@@ -4041,7 +4045,6 @@ js_sqlite_in_transaction	i32s	i64
 js_sqlite_is_db_handle	i32s	i64
 js_sqlite_is_stmt_handle	i32s	i64
 js_sqlite_open	i64	ptr
-js_sqlite_pragma	ptr	i64,ptr,ptr
 js_sqlite_prepare	i64	i64,ptr
 js_sqlite_rollback	i32s	i64
 js_sqlite_stmt_all	ptr	i64,ptr

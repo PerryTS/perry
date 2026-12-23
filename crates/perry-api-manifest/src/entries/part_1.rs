@@ -18,7 +18,18 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "default",
         false,
         None,
-        &[p_str("p0")],
+        &[
+            ParamSpec::Named {
+                name: "filename",
+                ty: TypeSpec::String,
+                optional: true,
+            },
+            ParamSpec::Named {
+                name: "options",
+                ty: TypeSpec::Any,
+                optional: true,
+            },
+        ],
         TypeSpec::Any,
     ),
     method("better-sqlite3", "prepare", true, None),
