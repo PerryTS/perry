@@ -1009,7 +1009,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // Check if this is an enum member access (e.g., Color.Red)
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
         let obj_name = obj_ident.sym.to_string();
-        if let Some((_, members)) = ctx.lookup_enum(&obj_name) {
+        if let Some((_, members)) = ctx.enum_in_scope(&obj_name) {
             // This is an enum access. Any other name is a property of the
             // enum object, such as one a merged namespace stores.
             if let ast::MemberProp::Ident(prop_ident) = &member.prop {
@@ -1063,7 +1063,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
             (unwrap_enum_receiver(member.obj.as_ref()), &member.prop)
         {
             let members: Option<Vec<(String, crate::ir::EnumValue)>> = ctx
-                .lookup_enum(obj_ident.sym.as_ref())
+                .enum_in_scope(obj_ident.sym.as_ref())
                 .map(|(_, m)| m.to_vec());
             if let Some(members) = members {
                 let index = lower_expr(ctx, &computed.expr)?;

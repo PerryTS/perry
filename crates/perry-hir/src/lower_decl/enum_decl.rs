@@ -105,6 +105,7 @@ pub(crate) fn enum_value_binding(
     } else {
         ctx.define_local(name.to_string(), Type::Any)
     };
+    ctx.enum_locals.insert(id);
 
     // Constant enums keep their literal birth. Computed members evaluate once,
     // in declaration order, then use the assignment result for their reverse key.

@@ -97,7 +97,8 @@ fn type_is_class_instance(
     // fast-path doesn't swallow `coll.find(filter)` etc.
     let is_imported_class_name = |n: &str| -> bool {
         if let Some(c) = n.chars().next() {
-            if c.is_uppercase() && ctx.lookup_imported_func(n).is_some() {
+            // `n` is a type name, which no value binding shadows.
+            if c.is_uppercase() && ctx.imported_functions_index.contains_key(n) {
                 return true;
             }
         }

@@ -612,7 +612,9 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 // loses that evaluation and constructs the first prototype.
                 // Run-once block declarations retain their template-keyed
                 // local, which must keep shadowing an outer source-name local.
-                let binding_name = if ctx.per_evaluation_class_decls.contains(&class_name) {
+                let binding_name = if ctx.per_evaluation_class_decls.contains(&class_name)
+                    || ctx.renamed_class_has_forward_cell(source_class_name)
+                {
                     source_class_name
                 } else {
                     &class_name
