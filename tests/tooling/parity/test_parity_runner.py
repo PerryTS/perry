@@ -290,6 +290,8 @@ class Headers(unittest.TestCase):
         self.assertFalse(h["rlimit"])
         self.assertTrue(parity.parse_headers("// parity-rlimit-as-mb: 64\n")["rlimit"])
         self.assertIsNone(parity.parse_headers("x\n")["skip"])
+        self.assertEqual(parity.parse_headers("// perry-test: run-timeout=60\n")["timeout"], 60)
+        self.assertEqual(h["timeout"], parity.RUN_TIMEOUT)
 
 
 class Expected(unittest.TestCase):
@@ -404,6 +406,16 @@ class Verdicts(Repo):
         write(self.root / "tests/parity/snapshots/linux-fast/test-files.json",
               json.dumps({"tests": {"test_a": {"status": "crash"}}}))
         self.assertEqual(self.run_cli()[0], 2)
+
+
+class RunTimeout(Repo):
+    def test_a_case_that_asks_for_more_time_gets_it(self):
+        programs = self.root / "tests/fixtures/programs"
+        write(programs / "test_long.ts", "// perry-test: run-timeout=60\n// perry-sleep: 2\n")
+        write(programs / "test_plain.ts", "// perry-sleep: 2\n")
+        with mock.patch.object(parity, "RUN_TIMEOUT", 1):
+            _, data = self.run_cli()
+        self.assertEqual(self.statuses(data), {"test_long": "pass", "test_plain": "crash"})
 
 
 class WebMode(Repo):
@@ -795,6 +807,25 @@ class SerialLane(Repo):
         self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
         self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
         self.assertEqual(len(compiles), 6 + 2)  # One worker holds a batch of four.
+
+    def test_held_builds_and_new_ones_share_one_batch(self):
+        names = [f"test_{n}" for n in range(6)]
+        for name in names:
+            self.case(name, "node-out: hi", "perry-out: hi")
+        scratch, most, real = self.tmp / "scratch", 0, parity.wait
+        scratch.mkdir()
+
+        def counted(futures):
+            nonlocal most
+            real(futures)
+            most = max(most, len(list(scratch.glob("*/*/case*"))))
+
+        # The first cases to finish are held; the others would share a chunk with new builds.
+        with mock.patch.object(parity, "wait", counted), \
+                mock.patch.object(parity, "as_completed", lambda f: sorted(f, key=f.get, reverse=True)), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _, _, _ = self.logged_run("--jobs", "1", disturbed=names)
+        self.assertEqual((code, most), (0, 4))
 
     def test_a_failed_compile_is_repeated(self):
         self.case("test_a", "perry-compile-fail")

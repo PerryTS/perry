@@ -63,8 +63,8 @@ MODES = ("fast", "auto", "web", "web-legacy")
 MODE_ALIASES = {"web-runtime": "web"}
 STATUSES = ("pass", "parity_fail", "compile_fail", "crash", "node_fail", "skipped")
 TRIAGE_FIELDS = ("issue", "added", "category", "reason")
-# One 30s run budget for every case: cases share the machine with parallel
-# compiles, and a slow-but-correct case must not read as a crash.
+# The run budget of a case without a `perry-test: run-timeout=<seconds>` header: cases share
+# the machine with parallel compiles, and a slow-but-correct case must not read as a crash.
 RUN_TIMEOUT = 30
 COMPILE_TIMEOUT = 300
 TOOLCHAIN_TIMEOUT = 900
@@ -209,6 +209,7 @@ def parse_headers(text: str) -> dict:
         match = re.search(r"^[ \t]*//[ \t]*parity-%s:[ \t]*(.*)$" % key, text, re.M)
         return match.group(1).strip() if match else None
 
+    timeout = re.search(r"^[ \t]*//[ \t]*perry-test:.*\brun-timeout=(\d+)", text, re.M)
     env = dict(token.split("=", 1) for token in (first("env") or "").split())
     return {
         "argv": (first("argv") or "").split(),
@@ -216,6 +217,7 @@ def parse_headers(text: str) -> dict:
         "env": env,
         "skip": first("skip"),
         "rlimit": first("rlimit-as-mb") is not None,
+        "timeout": int(timeout.group(1)) if timeout else RUN_TIMEOUT,
     }
 
 
@@ -410,14 +412,14 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         node_env = {**base, "FORCE_COLOR": "0", "NO_COLOR": "1", "NODE_DISABLE_COLORS": "1"}
         source, compile_cmd = path, ["compile"] if path.suffix == ".cjs" else []
         node_cmd = [ctx["node"], "--experimental-strip-types", *hdr["node_argv"]]
-        node_exit = run([*node_cmd, str(source), *hdr["argv"]], RUN_TIMEOUT, root, node_env, work / "node")
+        node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env, work / "node")
         # A failed import-free globals script retries as CommonJS: the repo's
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
         if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
             source, compile_cmd = work / f"{name}.cts", ["compile"]
             shutil.copy(path, source)
-            node_exit = run([*node_cmd, str(source), *hdr["argv"]], RUN_TIMEOUT, root, node_env,
+            node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env,
                             work / "node")
         if abnormal(node_exit):
             return "node_fail", f"Node exit {node_exit}"
@@ -436,7 +438,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
             # Without a grant the host keeps files in memory; cases read the tree.
             run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
-        perry_exit = run([*prefix, *program, *hdr["argv"]], RUN_TIMEOUT, root, run_env,
+        perry_exit = run([*prefix, *program, *hdr["argv"]], hdr["timeout"], root, run_env,
                          work / "perry")
         perry_out = read_capped(work / "perry")
         if perry_exit == 125 and FORK_CAP_FAILED in perry_out:
@@ -712,7 +714,8 @@ def cmd_run(args, root: Path) -> int:
                     held[cid] = built
                 elif built:
                     shutil.rmtree(built[0], ignore_errors=True)
-            serial = [c for c in serial if c[0] not in results]
+            # Held builds go first, so they and a batch's new ones stay within one batch.
+            serial = sorted((c for c in serial if c[0] not in results), key=lambda c: c[0] not in held)
             # A whole batch compiles before any of its cases runs, so a serial
             # run never shares the machine with a compile.
             for start in range(0, len(serial), batch):
