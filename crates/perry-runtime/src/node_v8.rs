@@ -446,7 +446,15 @@ unsafe fn build_v8_instance(module: &str, id: usize) -> f64 {
             prototype.get_nanbox_u64(),
         )
     });
-    obj.with_const_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64))
+    obj.with_const_ptr::<ObjectHeader, _>(|obj| {
+        // Nothing allocates after this: the state's weak owner starts current.
+        crate::child_process::v8_class_instance_own(
+            module.ends_with("Serializer"),
+            id,
+            obj as usize,
+        );
+        crate::value::js_nanbox_pointer(obj as i64)
+    })
 }
 
 /// Read the registry id out of a v8 instance object's field[1].
@@ -566,10 +574,14 @@ pub(crate) fn v8_serializer_transfer_array_buffer(recv: f64, id: f64, buffer: f6
             "ERR_INVALID_ARG_TYPE",
         );
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
+    let buffer = scope.root_nanbox_f64(buffer);
+    let id = as_u32(crate::builtins::js_number_coerce(id));
     crate::child_process::v8_class_serializer_transfer_array_buffer(
-        v8_instance_id_from_value(recv),
-        as_u32(crate::builtins::js_number_coerce(id)),
-        buffer,
+        v8_instance_id_from_value(recv.get_nanbox_f64()),
+        id,
+        buffer.get_nanbox_f64(),
     );
     undefined()
 }
@@ -595,10 +607,14 @@ pub(crate) fn v8_deserializer_transfer_array_buffer(recv: f64, id: f64, buffer: 
             "ERR_INVALID_ARG_TYPE",
         );
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
+    let buffer = scope.root_nanbox_f64(buffer);
+    let id = as_u32(crate::builtins::js_number_coerce(id));
     crate::child_process::v8_class_deserializer_transfer_array_buffer(
-        v8_instance_id_from_value(recv),
-        as_u32(crate::builtins::js_number_coerce(id)),
-        buffer,
+        v8_instance_id_from_value(recv.get_nanbox_f64()),
+        id,
+        buffer.get_nanbox_f64(),
     );
     undefined()
 }
@@ -638,8 +654,12 @@ pub(crate) fn v8_deserializer_read_double(recv: f64) -> f64 {
 }
 
 fn read_raw<T>(recv: f64, len: f64, read: fn(usize, usize) -> Option<T>) -> T {
-    let id = v8_instance_id_from_value(recv);
+    // The length's `valueOf` can drop the last reference to the instance and
+    // collect: its state lives as long as this root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
     let len = crate::builtins::js_to_integer_or_infinity(len);
+    let id = v8_instance_id_from_value(recv.get_nanbox_f64());
     (len >= 0.0)
         .then(|| read(id, len as usize))
         .flatten()
