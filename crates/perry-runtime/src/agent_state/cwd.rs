@@ -13,7 +13,7 @@ static CWD: RwLock<Option<PathBuf>> = RwLock::new(None);
 /// How often the program changed the process's directory.
 static PROCESS_DIR_CHANGES: AtomicU64 = AtomicU64::new(0);
 
-thread_local! {
+crate::perry_thread_local! {
     /// The process's directory as this thread last read it, and the
     /// [`PROCESS_DIR_CHANGES`] of that read.
     static PROCESS_DIR: RefCell<Option<(u64, PathBuf)>> = const { RefCell::new(None) };
