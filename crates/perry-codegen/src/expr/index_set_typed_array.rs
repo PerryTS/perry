@@ -109,7 +109,7 @@ pub(super) fn lower_inline_dyn_typed_array_set(
         super::index_set_guarded::AppendGrow::forwarded(),
         |ctx| {
             ctx.block().br(&slow_label);
-            Ok(())
+            Ok(val_double.to_owned())
         },
     )?;
     let array_end = ctx.block().label.clone();

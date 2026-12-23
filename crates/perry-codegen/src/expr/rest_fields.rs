@@ -962,19 +962,23 @@ fn set(
                 ctx.block().store(I64, &word, &ptr);
                 let merge = ctx.new_block("rest_field.guard_stored");
                 let merge_l = ctx.block_label(merge);
+                let fast_end = ctx.current_block_label();
                 ctx.block().br(&merge_l);
                 ctx.current_block = miss;
-                complete_set(ctx, recv, &property, val, strict);
+                let kept = complete_set(ctx, recv, &property, val, strict);
+                let slow_end = ctx.current_block_label();
                 ctx.block().br(&merge_l);
                 ctx.current_block = merge;
-                return Ok(Some(val.clone()));
+                return Ok(Some(
+                    ctx.block()
+                        .phi(DOUBLE, &[(val, &fast_end), (&kept, &slow_end)]),
+                ));
             }
             super::note_site(&format!(
                 "rest-field-complete-set .{} {}",
                 &property, ctx.func.name
             ));
-            complete_set(ctx, recv, &property, val, strict);
-            return Ok(Some(val.clone()));
+            return Ok(Some(complete_set(ctx, recv, &property, val, strict)));
         };
         super::note_site(&format!("rest-field-set .{} {}", &property, ctx.func.name));
         let Some((_, miss)) = receiver_test(ctx, p, recv) else {
@@ -984,12 +988,17 @@ fn set(
         store(ctx, p, recv, &property, val);
         let merge = ctx.new_block("rest_field.stored");
         let merge_l = ctx.block_label(merge);
+        let fast_end = ctx.current_block_label();
         ctx.block().br(&merge_l);
         ctx.current_block = miss;
-        complete_set(ctx, recv, &property, val, strict);
+        let kept = complete_set(ctx, recv, &property, val, strict);
+        let slow_end = ctx.current_block_label();
         ctx.block().br(&merge_l);
         ctx.current_block = merge;
-        Ok(Some(val.clone()))
+        Ok(Some(
+            ctx.block()
+                .phi(DOUBLE, &[(val, &fast_end), (&kept, &slow_end)]),
+        ))
     })
 }
 

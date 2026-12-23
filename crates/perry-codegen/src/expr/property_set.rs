@@ -194,12 +194,19 @@ pub(crate) fn try_lower_proven_setter(
                 ctx, &recv_box, property, &fn_name, true,
             );
         }
-        let _ = ctx.block().call(
-            DOUBLE,
-            &fn_name,
-            &[(DOUBLE, &recv_box), (DOUBLE, &val_double)],
+        let (_, kept) = super::helpers::store_keeping_value(
+            ctx,
+            &val_double,
+            !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+            |ctx| {
+                let _ = ctx.block().call(
+                    DOUBLE,
+                    &fn_name,
+                    &[(DOUBLE, &recv_box), (DOUBLE, &val_double)],
+                );
+            },
         );
-        Ok(val_double)
+        Ok(kept)
     })
     .map(Some)
 }
@@ -272,11 +279,19 @@ pub(crate) fn lower_runtime_property_set_by_name(
         let blk = ctx.block();
         let obj_bits = blk.bitcast_double_to_i64(recv_box);
         let property_id = crate::strings::emit_static_dispatch_id(blk, &dispatch_global);
-        blk.call_void(
-            "js_object_set_field_by_property_id",
-            &[(I64, &obj_bits), (I64, &property_id), (DOUBLE, val_double)],
+        let (_, kept) = super::helpers::store_keeping_value(
+            ctx,
+            val_double,
+            !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+            |ctx| {
+                let blk = ctx.block();
+                blk.call_void(
+                    "js_object_set_field_by_property_id",
+                    &[(I64, &obj_bits), (I64, &property_id), (DOUBLE, val_double)],
+                );
+            },
         );
-        Ok(val_double.clone())
+        Ok(kept)
     })
 }
 
@@ -747,16 +762,29 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                     // `arr.length = v` is a strict `Set(O,"length",v,true)`: a
                     // frozen array's `length` is non-writable, so route to the
                     // throwing variant instead of the silent internal helper.
-                    blk.call_void(
-                        "js_array_set_length_strict",
-                        &[(I64, &arr_handle), (DOUBLE, val_double)],
+                    let (_, kept) = super::helpers::store_keeping_value(
+                        ctx,
+                        val_double,
+                        !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+                        |ctx| {
+                            let blk = ctx.block();
+                            blk.call_void(
+                                "js_array_set_length_strict",
+                                &[(I64, &arr_handle), (DOUBLE, val_double)],
+                            );
+                        },
                     );
-                    if let Some(done_idx) = done {
+                    if let Some((done_idx, generic_value, generic_end)) = done {
                         let done_label = ctx.block_label(done_idx);
+                        let array_end = ctx.current_block_label();
                         ctx.block().br(&done_label);
                         ctx.current_block = done_idx;
+                        return Ok(ctx.block().phi(
+                            DOUBLE,
+                            &[(&kept, &array_end), (&generic_value, &generic_end)],
+                        ));
                     }
-                    Ok(val_double.clone())
+                    Ok(kept)
                 });
             }
             // #1344: `process.env.X = v` must persist to the real OS
@@ -778,8 +806,16 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                 let blk = ctx.block();
                 let key_box = blk.load(DOUBLE, &key_handle_global);
                 let key_handle = unbox_to_i64(blk, &key_box);
-                blk.call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
-                return Ok(val_double);
+                let (_, kept) = super::helpers::store_keeping_value(
+                    ctx,
+                    &val_double,
+                    !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+                    |ctx| {
+                        let blk = ctx.block();
+                        blk.call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
+                    },
+                );
+                return Ok(kept);
             }
             // Scalar replacement fast path: store to the field's alloca.
             if let Expr::LocalGet(id) = object.as_ref() {
@@ -1062,12 +1098,21 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                             value,
                             |ctx, recv_box, val_double| {
                                 super::store_census::bump(ctx, super::store_census::CFIELD_SETTER);
-                                let _ = ctx.block().call(
-                                    DOUBLE,
-                                    &fn_name,
-                                    &[(DOUBLE, &recv_box), (DOUBLE, &val_double)],
+                                let (_, kept) = super::helpers::store_keeping_value(
+                                    ctx,
+                                    &val_double,
+                                    !super::expr_produces_non_pointer_bits_by_construction(
+                                        ctx, value,
+                                    ),
+                                    |ctx| {
+                                        let _ = ctx.block().call(
+                                            DOUBLE,
+                                            &fn_name,
+                                            &[(DOUBLE, &recv_box), (DOUBLE, &val_double)],
+                                        );
+                                    },
                                 );
-                                Ok(val_double)
+                                Ok(kept)
                             },
                         );
                     }
@@ -1276,6 +1321,7 @@ fn emit_proven_class_field_store(
             let val_bits = blk.bitcast_double_to_i64(&val_double);
             (obj_bits, obj_handle, field_ptr, val_bits)
         };
+        let mut stored_value = val_double.clone();
         if requires_raw_f64 {
             // A bounded canonical numeric producer cannot downgrade
             // an F64 lane. Bitwise results with a Number operand
@@ -1327,23 +1373,40 @@ fn emit_proven_class_field_store(
                 blk.br(&merge_label);
             }
             ctx.current_block = cold_idx;
+            let fallback;
+            let cold_end;
             {
                 let blk = ctx.block();
                 let key_box = blk.load(DOUBLE, &key_handle_global);
                 let key_bits = blk.bitcast_double_to_i64(&key_box);
                 let key_raw = blk.and(I64, &key_bits, POINTER_MASK_I64);
-                blk.call_void(
-                    "js_class_field_set_fallback",
-                    &[
-                        (I64, &site_id),
-                        (I64, &obj_bits),
-                        (I64, &key_raw),
-                        (DOUBLE, &val_double),
-                    ],
+                let (_, kept) = super::helpers::store_keeping_value(
+                    ctx,
+                    &val_double,
+                    !value_non_pointer,
+                    |ctx| {
+                        let blk = ctx.block();
+                        blk.call_void(
+                            "js_class_field_set_fallback",
+                            &[
+                                (I64, &site_id),
+                                (I64, &obj_bits),
+                                (I64, &key_raw),
+                                (DOUBLE, &val_double),
+                            ],
+                        );
+                    },
                 );
+                fallback = kept;
+                cold_end = ctx.current_block_label();
+                let blk = ctx.block();
                 blk.br(&merge_label);
             }
             ctx.current_block = merge_idx;
+            stored_value = ctx.block().phi(
+                DOUBLE,
+                &[(&val_double, &store_label), (&fallback, &cold_end)],
+            );
         } else {
             // Repsel Phase 4b.1: retire the two bookkeeping
             // calls that are provably dead here.
@@ -1400,7 +1463,7 @@ fn emit_proven_class_field_store(
             semantic,
             rep,
             llvm_ty: DOUBLE,
-            value: val_double.clone(),
+            value: stored_value.clone(),
         };
         ctx.record_lowered_value_with_access_mode_and_facts(
             "ClassFieldSet",
@@ -1447,14 +1510,14 @@ fn emit_proven_class_field_store(
             super::wpfacts_access::emit_witness(
                 ctx,
                 &recv_box,
-                &val_double,
+                &stored_value,
                 property,
                 &w.proof,
                 super::wpfacts_access::WPF_STORE,
                 w.site,
             );
         }
-        Ok(val_double)
+        Ok(stored_value)
     })
 }
 
@@ -1467,7 +1530,11 @@ mod collecting_root_tests;
 /// (the runtime entry's precondition), else perform the complete strict
 /// `Set(arr, "length", v, true)` and join at the returned block, which the
 /// caller branches to after its own call.
-fn emit_length_set_admission(ctx: &mut FnCtx<'_>, arr_box: &str, val_double: &str) -> usize {
+fn emit_length_set_admission(
+    ctx: &mut FnCtx<'_>,
+    arr_box: &str,
+    val_double: &str,
+) -> (usize, String, String) {
     let hdr_idx = ctx.new_block("alenset.hdr");
     let array_idx = ctx.new_block("alenset.array");
     let generic_idx = ctx.new_cold_block("alenset.generic");
@@ -1505,12 +1572,13 @@ fn emit_length_set_admission(ctx: &mut FnCtx<'_>, arr_box: &str, val_double: &st
         blk.cond_br(&array, &array_label, &generic_label);
     }
     ctx.current_block = generic_idx;
+    let generic_value;
     {
         let key_idx = ctx.strings.intern("length");
         let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
         let blk = ctx.block();
         let key_box = blk.load(DOUBLE, &key_handle_global);
-        let _ = blk.call(
+        generic_value = blk.call(
             DOUBLE,
             "js_put_value_set",
             &[
@@ -1524,5 +1592,5 @@ fn emit_length_set_admission(ctx: &mut FnCtx<'_>, arr_box: &str, val_double: &st
         blk.br(&done_label);
     }
     ctx.current_block = array_idx;
-    done_idx
+    (done_idx, generic_value, generic_label)
 }

@@ -230,7 +230,7 @@ fn number_arm(
     val_double: &str,
     block_prefix: &str,
     merge_label: &str,
-) {
+) -> String {
     // A value widened from a native i32 is a plain double, never NaN.
     let int_value = ctx
         .func
@@ -273,8 +273,11 @@ fn number_arm(
         blk.bitcast_double_to_i64(&stored)
     };
     ctx.note_ek_frontier(arr_handle, idx_i32, &value_bits);
+    // The frontier update can split the number arm before the join.
+    let number_end = ctx.current_block_label();
     ctx.block().br(merge_label);
     ctx.current_block = general_idx;
+    number_end
 }
 
 /// Emit the guarded diamond. `fallback` emits the original slow arm (the
@@ -294,8 +297,8 @@ pub(super) fn emit_guarded_inbounds_array_store(
     write_barrier_needed: bool,
     value_is_numeric: bool,
     append_grow: AppendGrow,
-    fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
-) -> Result<()> {
+    fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<String>,
+) -> Result<String> {
     emit_guarded_inbounds_array_store_keyed(
         ctx,
         arr_box,
@@ -382,14 +385,14 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // before the store for every value (`emit_array_store_kind_value`).
     value_is_numeric: bool,
     append_grow: AppendGrow,
-    fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
-) -> Result<()> {
+    fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<String>,
+) -> Result<String> {
     // An operand may have emitted a throw + unreachable. LlBlock drops
     // instructions after a terminator; opening the store diamond would then
     // reference those dropped values from fresh blocks (#11450). Match the
     // local-array fast path and leave the terminated path untouched.
     if ctx.block().is_terminated() {
-        return Ok(());
+        return Ok(val_double.to_owned());
     }
 
     let deref_idx = ctx.new_block(&format!("{}.deref", block_prefix));
@@ -615,8 +618,8 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     };
 
     ctx.current_block = fast_idx;
-    if value_is_numeric && number_arm_enabled() {
-        number_arm(
+    let number_end = if value_is_numeric && number_arm_enabled() {
+        Some(number_arm(
             ctx,
             &live_handle,
             &element_addr,
@@ -625,8 +628,10 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             val_double,
             block_prefix,
             &merge_label,
-        );
-    }
+        ))
+    } else {
+        None
+    };
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     // #7715 B3: the barrier is emitted separately, behind an inline live test
     // of the stored VALUE and then of the parent array's generation, so the
@@ -643,7 +648,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // Number as its canonical double, and anything else clears the F64 bits
     // first (`emit_array_store_kind_value`).
     let stored_value = emit_array_store_kind_value(ctx, &live_handle, val_double, block_prefix);
-    let val_double = stored_value.as_str();
+    let stored = stored_value.as_str();
     // GCCONC slice 3: the barrier runs BEFORE the store so the SATB log reads
     // the word the store drops. `live_handle` is the live head `deref.live`
     // just proved through its own `obj_type == GC_TYPE_ARRAY` /
@@ -652,7 +657,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // value with non-pointer bits by construction still drops the old word:
     // the numeric-only arm.
     {
-        let bits = ctx.block().bitcast_double_to_i64(val_double);
+        let bits = ctx.block().bitcast_double_to_i64(stored);
         if write_barrier_needed {
             emit_write_barrier_slot_value_and_generation_tested(
                 ctx,
@@ -679,7 +684,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     let (element_ptr, value_bits, old_bits) = {
         let blk = ctx.block();
         let element_ptr = blk.inttoptr(I64, &element_addr);
-        let value_bits = blk.bitcast_double_to_i64(val_double);
+        let value_bits = blk.bitcast_double_to_i64(stored);
         let old_bits = if layout_note_needed {
             blk.load(I64, &element_ptr)
         } else {
@@ -778,7 +783,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             emit_jsvalue_slot_store_on_block(
                 blk,
                 &element_ptr,
-                val_double,
+                stored,
                 &arr_handle,
                 idx_i32,
                 false,
@@ -813,16 +818,27 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // length (an own value, a hole fill proved below length, or an append
     // that published its length): the frontier row of EK §3.1.
     ctx.note_ek_frontier(&arr_handle, idx_i32, &value_bits);
+    let fast_end = ctx.current_block_label();
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_GUARD_MISS);
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_FALLBACK);
-    fallback(ctx)?;
-    ctx.block().br(&merge_label);
-
+    let kept = fallback(ctx)?;
+    let slow_end = ctx.current_block_label();
+    let returns = !ctx.block().is_terminated();
+    if returns {
+        ctx.block().br(&merge_label);
+    }
     ctx.current_block = merge_idx;
-    Ok(())
+    if !returns || kept == val_double {
+        return Ok(val_double.to_owned());
+    }
+    let mut incoming = vec![(val_double, fast_end.as_str()), (&kept, slow_end.as_str())];
+    if let Some(label) = &number_end {
+        incoming.push((val_double, label));
+    }
+    Ok(ctx.block().phi(DOUBLE, &incoming))
 }
 
 #[cfg(test)]

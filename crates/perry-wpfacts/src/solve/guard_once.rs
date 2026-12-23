@@ -86,7 +86,7 @@ impl Model {
                 t != c
             } else if test == guard::NOT_CALLABLE {
                 !crate::builtins::surely_callable(self, t)
-            } else if test == guard::ITER_SELF {
+            } else if matches!(test, guard::ITER_SELF | guard::PX_FORWARD) {
                 !matches!(
                     self.toks[t as usize],
                     TokKind::Func(..) | TokKind::BuiltinFn(_) | TokKind::Bound(_)

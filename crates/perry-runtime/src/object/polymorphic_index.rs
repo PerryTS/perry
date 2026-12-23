@@ -539,7 +539,9 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
     }
 
     if let Some(index) = numeric_key_u32_index(idx) {
-        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) }.is_some() {
+        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value, 0) }
+            .is_some()
+        {
             return;
         }
     }
