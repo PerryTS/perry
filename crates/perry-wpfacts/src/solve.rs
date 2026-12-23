@@ -359,6 +359,7 @@ impl Model {
                         }
                     }
                     self.nodes[n as usize].set_dropped(true);
+                    self.left_out = true;
                     Some(v)
                 }
                 false => None,
@@ -416,6 +417,7 @@ impl Model {
         if !later.is_empty() {
             if top_new || node.pts.contains_tok(TOP) {
                 node.set_dropped(true);
+                self.left_out = true;
                 if self.ledger.is_some() || self.k3_held.is_some() {
                     ledger_gone = std::mem::take(&mut later);
                 }

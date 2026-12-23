@@ -29,9 +29,11 @@ impl Default for Pts {
 #[derive(Debug)]
 pub struct SetData {
     hash: u64,
-    /// Held by the solve's `SetTable` (the only interned set with this
-    /// content).
-    interned: Cell<bool>,
+    /// Not 0: held by the solve's `SetTable` (the only interned set with
+    /// this content), under this serial id. The table gives a new id on
+    /// every entry, so one id names one content for ever: storage that
+    /// grows in place leaves the table and enters it again.
+    id: Cell<u64>,
     items: Items,
 }
 
@@ -46,7 +48,7 @@ impl Clone for SetData {
     fn clone(&self) -> Self {
         SetData {
             hash: self.hash,
-            interned: Cell::new(false),
+            id: Cell::new(0),
             items: self.items.clone(),
         }
     }
@@ -71,7 +73,7 @@ impl SetData {
         };
         SetData {
             hash,
-            interned: Cell::new(false),
+            id: Cell::new(0),
             items,
         }
     }
@@ -135,6 +137,14 @@ impl Pts {
             (Pts::Small(a), _) => matches!(*a, Some(t) if other.contains_tok(t)),
             (Pts::Set(a), Pts::Set(b)) => Rc::ptr_eq(a, b),
             _ => false,
+        }
+    }
+
+    /// The serial id of an interned set (`SetTable`): one id, one content.
+    pub(crate) fn set_id(&self) -> Option<u64> {
+        match self {
+            Pts::Set(s) if s.id.get() != 0 => Some(s.id.get()),
+            _ => None,
         }
     }
 
@@ -297,7 +307,29 @@ pub struct SetTable {
     more: FxHashMap<u64, Vec<Rc<SetData>>>,
     /// Members copied to make a set that no other node held yet.
     pub copies: u64,
+    /// The last serial id given (`SetData::id`). It only grows, also across
+    /// `clear`, so an id is never given twice.
+    last_id: u64,
+    /// Rule SUBSET-MEMO: pairs (a, b) of set ids where set a ⊆ set b. An id
+    /// names one content, so a pair holds for ever; it is a memo of results
+    /// and may be dropped at any time (`SUBSETS_MAX`, `clear`).
+    subsets: FxHashSet<(u64, u64)>,
+    /// Statistics of the memo: [pairs learnt, hits, times emptied at the
+    /// bound, most pairs held].
+    pub subset_stats: [u64; 4],
+    /// Negative control (`FactsConfig::sabotage` = `submemo-stale`): storage
+    /// that grows in place keeps its id, so a learnt pair outlives the
+    /// content it was learnt for.
+    pub stale_id_sabotage: bool,
+    /// The solve without the memo: the same sets for more work (tests
+    /// compare the two).
+    pub subset_off: bool,
 }
+
+/// The memo of subset pairs is emptied when it holds this many (16 bytes a
+/// pair: at most ~36 MB with the table's slack). A miss only costs the
+/// delivery it would have saved.
+const SUBSETS_MAX: usize = 1 << 20;
 
 impl SetTable {
     fn find(&self, hash: u64, len: usize, eq: impl Fn(&SetData) -> bool) -> Option<Rc<SetData>> {
@@ -309,7 +341,8 @@ impl SetTable {
     }
 
     fn insert(&mut self, s: &Rc<SetData>) {
-        s.interned.set(true);
+        self.last_id += 1;
+        s.id.set(self.last_id);
         match self.first.entry(s.hash) {
             std::collections::hash_map::Entry::Vacant(e) => {
                 e.insert(s.clone());
@@ -321,7 +354,7 @@ impl SetTable {
     }
 
     fn remove(&mut self, s: &Rc<SetData>) {
-        s.interned.set(false);
+        s.id.set(0);
         let h = s.hash;
         if self.first.get(&h).is_some_and(|f| Rc::ptr_eq(f, s)) {
             match self.more.get_mut(&h).and_then(|v| v.pop()) {
@@ -344,7 +377,7 @@ impl SetTable {
     /// `p` itself, interned.
     pub(crate) fn intern(&mut self, p: Pts) -> Pts {
         let Pts::Set(s) = p else { return p };
-        if s.interned.get() {
+        if s.id.get() != 0 {
             return Pts::Set(s);
         }
         if let Some(found) = self.find(s.hash, s.len(), |o| s.all_in(o)) {
@@ -358,7 +391,7 @@ impl SetTable {
     /// it (and its storage is freed).
     pub(crate) fn release(&mut self, p: Pts) {
         if let Pts::Set(s) = &p {
-            if s.interned.get() && Rc::strong_count(s) == 2 {
+            if s.id.get() != 0 && Rc::strong_count(s) == 2 {
                 self.remove(s);
             }
         }
@@ -392,15 +425,26 @@ impl SetTable {
                 Pts::Set(s)
             }
             Pts::Set(mut s) => {
-                if Rc::strong_count(&s) == 1 + s.interned.get() as usize {
-                    if s.interned.get() {
+                let held = s.id.get();
+                if Rc::strong_count(&s) == 1 + (held != 0) as usize {
+                    if held != 0 {
                         self.remove(&s);
                     }
                     let data = Rc::get_mut(&mut s).expect("storage held by this node alone");
                     for &t in new {
                         data.insert(t);
                     }
-                    return self.intern(Pts::Set(s));
+                    // The grown content enters the table under a new id.
+                    let grown = Rc::as_ptr(&s);
+                    let p = self.intern(Pts::Set(s));
+                    if self.stale_id_sabotage && held != 0 {
+                        if let Pts::Set(r) = &p {
+                            if Rc::as_ptr(r) == grown {
+                                r.id.set(held);
+                            }
+                        }
+                    }
+                    return p;
                 }
                 let hash = s.hash.wrapping_add(hash);
                 let eq = |o: &SetData| new.iter().all(|&t| o.contains(t)) && s.all_in(o);
@@ -447,13 +491,45 @@ impl SetTable {
         Pts::Set(s)
     }
 
-    /// The solve ended: the sets stay with their nodes, the index goes.
+    /// The solve ended: the sets stay with their nodes, the index goes (and
+    /// the memo of subset pairs with it).
     pub(crate) fn clear(&mut self) {
         for s in self.first.values().chain(self.more.values().flatten()) {
-            s.interned.set(false);
+            s.id.set(0);
         }
         self.first = Default::default();
         self.more = Default::default();
+        self.subsets = Default::default();
+    }
+
+    /// Rule SUBSET-MEMO: is "set `a` ⊆ set `b`" a learnt pair? `None` when
+    /// one of them is no interned set of two or more (no probe was made).
+    pub(crate) fn subset_known(&mut self, a: &Pts, b: &Pts) -> Option<bool> {
+        if self.subset_off {
+            return None;
+        }
+        let (a, b) = (a.set_id()?, b.set_id()?);
+        let hit = self.subsets.contains(&(a, b));
+        self.subset_stats[1] += hit as u64;
+        Some(hit)
+    }
+
+    /// Rule SUBSET-MEMO: the set that had id `a` is a subset of `b` (the
+    /// caller just delivered every member of it into `b` and none was left
+    /// out).
+    pub(crate) fn subset_learn(&mut self, a: u64, b: &Pts) {
+        let Some(b) = b.set_id() else { return };
+        if a == b {
+            return;
+        }
+        if self.subsets.len() >= SUBSETS_MAX {
+            self.subsets.clear();
+            self.subset_stats[2] += 1;
+        }
+        if self.subsets.insert((a, b)) {
+            self.subset_stats[0] += 1;
+            self.subset_stats[3] = self.subset_stats[3].max(self.subsets.len() as u64);
+        }
     }
 }
 
