@@ -1042,6 +1042,33 @@ pub extern "C" fn js_object_rest(
             });
             return rest_ptr;
         }
+        // A native module's namespace holds only its `__module__` marker; its
+        // members come from the module's tables, as for `{...ns}`.
+        if (*src).class_id == super::native_module::NATIVE_MODULE_CLASS_ID {
+            let rest_handle = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
+            let excluded = |name: &str| {
+                !exclude_keys.is_null()
+                    && exclude_handle.with_const_ptr::<ArrayHeader, _>(|ex| {
+                        (0..crate::array::js_array_length(ex)).any(|j| {
+                            let key = crate::array::js_array_get(ex, j);
+                            crate::string::js_string_key_matches_bytes(key, name.as_bytes())
+                        })
+                    })
+            };
+            let copied = src_handle.with_const_ptr::<ObjectHeader, _>(|src| {
+                super::native_module::copy_native_module_exports(src, excluded, |key, value| {
+                    rest_handle.with_mut_ptr::<ObjectHeader, _>(|rest| {
+                        super::assign::object_define_string_key(rest, key, value)
+                    })
+                })
+            });
+            if copied {
+                let (_, rest_ptr) = rest_handle.across_mut::<ObjectHeader, _>(|| {
+                    copy_rest_symbol_properties(&src_handle, &exclude_handle, &rest_handle)
+                });
+                return rest_ptr;
+            }
+        }
         // `ObjectKeys` is a VIEW holding a raw `*mut ArrayHeader` (object_keys.rs:21),
         // so it must not be LIVE across an allocating call any more than a bare
         // pointer may be. Read it through the rooted receiver, take the array and

@@ -942,11 +942,15 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     {
         let scope = crate::gc::RuntimeHandleScope::new();
         let tgt_h = scope.root_raw_mut_ptr(target);
-        if super::native_module::copy_native_module_exports(src, |key_ptr, value| {
-            tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| {
-                object_assign_set_string_key(define, t, target_is_array, key_ptr, value)
-            });
-        }) {
+        if super::native_module::copy_native_module_exports(
+            src,
+            |_| false,
+            |key_ptr, value| {
+                tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| {
+                    object_assign_set_string_key(define, t, target_is_array, key_ptr, value)
+                });
+            },
+        ) {
             // `copy_native_module_exports` allocates (fresh export closures +
             // key strings); a minor GC there can evacuate `target`. Return the
             // handle-reloaded pointer so the caller threads the post-GC
