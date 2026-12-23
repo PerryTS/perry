@@ -227,6 +227,9 @@ static INHERITED_FDS_CLAIMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
+#[path = "buffer_argument_tests.rs"]
+mod buffer_argument_tests;
+#[cfg(test)]
 mod embedded_fd_tests;
 #[cfg(all(test, unix))]
 #[path = "fd_adopt_tests.rs"]
@@ -2184,22 +2187,19 @@ fn flag_string(value: f64) -> String {
     unsafe { decode_flags_string(value).unwrap_or_else(|| "r".to_string()) }
 }
 
+/// The Buffer or view a value holds, or null for a value of any other kind.
 fn buffer_ptr_from_value(value: f64) -> *mut crate::buffer::BufferHeader {
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw < 0x1000 {
-        std::ptr::null_mut()
-    } else {
-        raw as *mut crate::buffer::BufferHeader
+    if crate::buffer::bytes::span(value, false).is_err() {
+        return std::ptr::null_mut();
     }
+    crate::value::JSValue::from_bits(value.to_bits())
+        .as_pointer::<crate::buffer::BufferHeader>()
+        .cast_mut()
 }
 
+/// Its length in bytes, 0 for a value of any other kind.
 fn buffer_len_from_value(value: f64) -> usize {
-    let buf = buffer_ptr_from_value(value);
-    if buf.is_null() {
-        0
-    } else {
-        unsafe { crate::buffer::store::raw_length(buf as usize) as usize }
-    }
+    crate::buffer::bytes::span(value, false).map_or(0, |span| span.len)
 }
 
 /// Stats predicate shortcuts — not currently called from codegen, but
