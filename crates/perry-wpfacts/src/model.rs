@@ -1384,12 +1384,15 @@ pub enum Protocol {
     /// lib/internal/util/inspect.js `formatValue` / `formatRaw`): the
     /// `[util.inspect.custom]` hook (what it returns is formatted the same
     /// way), `@@toStringTag`, and for the types it prints before the depth
-    /// check an Error's `stack` / `message` / `name` / `errors`, an
-    /// ArrayBuffer's `byteLength`, a URL's `href`. Each value read is
+    /// check an Error's `stack` / `message` / `name` / `errors` / `cause`,
+    /// a typed array's `length`, an ArrayBuffer's `byteLength`, a URL's
+    /// `href`. Each value read is
     /// formatted the same way and ToString'd. No other key is read: own
     /// values are not shown at depth -1. To name the value it runs
     /// `v instanceof C` for the `constructor` data values on its chain
-    /// (`getConstructorName`; `instance_of_reads`).
+    /// (`getConstructorName`; `instance_of_reads`) and prints their `name`
+    /// (`determineSpecificType`: `'name' in value.constructor`, then its
+    /// [[Get]] and ToString).
     ShallowInspect,
     /// StructuredSerialize (HTML 2.7.3), what `structuredClone` runs: a
     /// [[Get]] of every own value (own getters run), each serialized in
@@ -1537,6 +1540,8 @@ impl Protocol {
                 "message",
                 "name",
                 "errors",
+                "cause",
+                "length",
                 "byteLength",
                 "href",
             ],

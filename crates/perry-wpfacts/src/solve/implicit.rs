@@ -636,6 +636,39 @@ impl Model {
                 },
             );
             self.cons(dst, Cons::HasInstance { reason, arg: lhs });
+            // The text names the value by that constructor's `name`: a
+            // [[HasProperty]] (a Proxy's `has` trap runs), a [[Get]] (its
+            // getter runs), then ToString of what it gives
+            // (node lib/internal/errors.js `determineSpecificType`,
+            // lib/internal/util/inspect.js `getConstructorName`).
+            let name = self.node_l("implicit-ctor-name");
+            self.nodes[name as usize].frame = home;
+            self.nodes[name as usize].sink = true;
+            let key = Key::Named(self.atom("name"));
+            self.cons(
+                dst,
+                Cons::HasProp {
+                    key,
+                    idx: NO_NODE,
+                    dst: NO_NODE,
+                },
+            );
+            self.cons(
+                dst,
+                Cons::Load {
+                    key,
+                    dst: name,
+                    region: self.read_region(),
+                },
+            );
+            self.cons(
+                name,
+                Cons::Implicit {
+                    reason,
+                    proto: Protocol::ToPrimitive,
+                    region: throw,
+                },
+            );
             self.add_tok(lhs, t);
             self.add_tok(recv, t);
         }

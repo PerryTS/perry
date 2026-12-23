@@ -2173,6 +2173,7 @@ mod raybox2;
 mod rb8;
 mod realm_ctor_value_new;
 mod realmval;
+mod received_text;
 mod refold1;
 mod regexp_statics;
 mod require_resolve_decl;
