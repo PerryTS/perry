@@ -1,0 +1,1 @@
+A subclass without a constructor whose parent takes `...rest` or reads `arguments` gets its arguments one by one when it is made in one of its own methods (`class D extends C { again() { return new D(3, "x"); } }`). Without whole-program facts the parent saw the whole list as one argument.

@@ -1305,7 +1305,8 @@ pub(super) fn compile_method(
                 .filter(|p| !perry_hir::cap_fields::is_cap_field_name(&p.name))
                 .map(|p| perry_hir::Expr::LocalGet(p.id))
                 .collect();
-            crate::expr::checked_super::default_call(&mut ctx, class, &forwarded)?;
+            let list = crate::expr::super_constructor::forwarded_list(&ctx, class, &method.params);
+            crate::expr::checked_super::default_call(&mut ctx, class, &forwarded, list)?;
         }
         if class.constructor.is_none()
             && !live_super
