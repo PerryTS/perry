@@ -184,7 +184,6 @@ pub struct Gen<'a> {
     pub(crate) mods: Vec<ModInfo>,
     pub path_index: FxHashMap<String, u32>,
     pub exports: FxHashMap<(u32, Atom), NodeId>,
-    pub export_resolving: crate::pts::FxHashSet<(u32, Atom)>,
     /// U8: the key value each `js_object_literal_to_property_key` result
     /// converts (7.1.19 ToPropertyKey: a String key is itself), for the
     /// literal's computed own key (`Cons::OwnComputedKey`).
@@ -507,7 +506,6 @@ pub struct Gen<'a> {
     /// to that ancestor defines `m`): that ancestor's constructor leaks
     /// `this` for them (`Gen::settle_rule_m`).
     pub m_override_leaks: crate::pts::FxHashSet<TmplId>,
-    pub fn_inst_of: FxHashMap<FnIdx, TmplId>,
     pub field_init_fn: FxHashMap<TmplId, FnIdx>,
     pub static_init_fn: FxHashMap<TmplId, FnIdx>,
     pub prim_const: [NodeId; 9],
@@ -939,6 +937,7 @@ impl<'a> Gen<'a> {
         }
     }
 
+    #[cfg(test)]
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
         Self::new_observed(modules, relations, explain, false, false)
     }
@@ -1074,7 +1073,6 @@ impl<'a> Gen<'a> {
             mods: Vec::new(),
             path_index,
             exports: FxHashMap::default(),
-            export_resolving: Default::default(),
             prop_key_of: FxHashMap::default(),
             thrown,
             step: StepSplits::default(),
@@ -1196,7 +1194,6 @@ impl<'a> Gen<'a> {
             stand_ins: FxHashMap::default(),
             ctor_phase: FxHashMap::default(),
             m_override_leaks: crate::pts::FxHashSet::default(),
-            fn_inst_of: FxHashMap::default(),
             field_init_fn: FxHashMap::default(),
             static_init_fn: FxHashMap::default(),
             prim_const,

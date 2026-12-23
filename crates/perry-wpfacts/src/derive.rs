@@ -50,9 +50,7 @@ pub(crate) use site::{exact_array, why_indexed};
 pub use site::{Access, DispatchObligation, SiteFacts, Verdict};
 use store::judge_store;
 pub(crate) use template::late_candidates;
-use template::{
-    accessor_exit, layout_exit, only_proto_first_writers, private_own_slot, template_facts,
-};
+use template::{accessor_exit, only_proto_first_writers, private_own_slot, template_facts};
 pub use template::{FieldFacts, KindFact, TemplateFacts};
 
 use crate::model::*;

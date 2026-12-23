@@ -24,7 +24,9 @@
 // intrinsics `llvm.addressofreturnaddress` / `llvm.sponentry`; there is no
 // stable spelling, and inline asm cannot name the CFA on every target.
 #![feature(link_llvm_intrinsics)]
-#![feature(cfg_sanitize, sanitize)]
+#![feature(cfg_sanitize)]
+// `sanitize(address = "off")` is only spelled in an AddressSanitizer build.
+#![cfg_attr(sanitize = "address", feature(sanitize))]
 #![allow(internal_features)]
 #![allow(incomplete_features)]
 // WASI (#11377): `std::os::wasi::fs::symlink_path` for `fs.symlink`.
