@@ -279,6 +279,21 @@ pub(crate) fn finreg_cell_token_bits(registry: f64, index: u32) -> u64 {
     unsafe { super::object_field_bits(record, super::FINREG_RECORD_TOKEN_FIELD) }
 }
 
+/// The target the `index`th record of `registry`'s array still holds.
+pub(crate) fn finreg_cell_target_bits(registry: f64, index: u32) -> u64 {
+    let reg = super::js_nanbox_get_pointer(registry) as *mut super::ObjectHeader;
+    let entries = super::finreg_entries_array(reg);
+    let record = super::js_array_get_f64(entries, index);
+    let record = (record.to_bits() & super::POINTER_MASK) as *mut super::ObjectHeader;
+    unsafe { super::object_field_bits(record, super::FINREG_RECORD_TARGET_FIELD) }
+}
+
+/// Point the WeakRef `holder` at `target`: the state of a tenured WeakRef
+/// whose array grew, so that its slot names an array younger than itself.
+pub(crate) fn set_weakref_target(holder: *mut super::ObjectHeader, target: u64) {
+    unsafe { super::write_object_field_bits_raw(holder, super::WEAKREF_TARGET_FIELD, target) }
+}
+
 /// Entries of `map`'s weak table whose key is still set.
 pub(crate) fn weak_occupied_entries(map: f64) -> u32 {
     unsafe {
