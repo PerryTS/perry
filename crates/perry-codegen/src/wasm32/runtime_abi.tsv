@@ -1167,8 +1167,8 @@ js_crypto_get_curves	ptr
 js_crypto_get_diffie_hellman	f64	f64
 js_crypto_get_hashes	ptr	
 js_crypto_get_macs	ptr	
-js_crypto_hkdf_async_alg	f64	i64,i64,i64,i64,f64,f64
-js_crypto_hkdf_bytes_alg	ptr	i64,i64,i64,i64,f64
+js_crypto_hkdf_async_alg	f64	f64,f64,f64,f64,f64,f64
+js_crypto_hkdf_bytes_alg	ptr	f64,f64,f64,f64,f64
 js_crypto_hkdf_sha256	ptr	ptr,ptr,ptr,f64
 js_crypto_hkdf_sync	ptr	i64,i64,i64,i64,f64
 js_crypto_hmac_sha256	ptr	ptr,ptr
@@ -1177,8 +1177,8 @@ js_crypto_md5	ptr	ptr
 js_crypto_native_dispatch	f64	ptr,usize,ptr,usize
 js_crypto_parse_pkcs12	f64	f64,f64
 js_crypto_pbkdf2	ptr	ptr,ptr,f64,f64
-js_crypto_pbkdf2_async_alg	f64	i64,i64,f64,f64,i64,f64
-js_crypto_pbkdf2_bytes	ptr	i64,i64,f64,f64,i64
+js_crypto_pbkdf2_async_alg	f64	f64,f64,f64,f64,f64,f64
+js_crypto_pbkdf2_bytes	ptr	f64,f64,f64,f64,f64
 js_crypto_private_decrypt	ptr	f64,f64
 js_crypto_private_encrypt	ptr	f64,f64
 js_crypto_public_decrypt	ptr	f64,f64
@@ -4475,6 +4475,7 @@ js_tls_get_certificate_compression_algorithms	f64
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_new	f64	f64

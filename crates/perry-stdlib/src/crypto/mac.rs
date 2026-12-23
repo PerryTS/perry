@@ -153,13 +153,11 @@ unsafe fn validated_arguments(
     }
     perry_runtime::validators::validate_object(options, "options");
     for option in &MAC_OPTIONS {
-        let Some(bits) = object_field_bits(options.to_bits(), option.node.as_bytes()) else {
-            continue;
-        };
-        let field = f64::from_bits(bits);
-        if JSValue::from_bits(bits).is_undefined() {
+        let field = object_field_value(options.to_bits(), option.node.as_bytes());
+        if field.is_undefined() {
             continue;
         }
+        let field = f64::from_bits(field.bits());
         let property = format!("options.{}", option.node);
         let value = match option.kind {
             OptionKind::Utf8 => {

@@ -1403,13 +1403,12 @@ impl LoweringContext {
     /// typed native instance sends its calls to table rows that do not exist.
     pub(crate) fn crypto_handle_constructor(&self, name: &str) -> Option<&str> {
         match self.lookup_native_module(name) {
-            Some((
-                "crypto" | "node:crypto",
-                Some(
-                    export @ ("Cipheriv" | "Decipheriv" | "DiffieHellman" | "DiffieHellmanGroup"
-                    | "ECDH" | "Hash" | "Hmac" | "KeyObject" | "Sign" | "Verify"),
-                ),
-            )) => Some(export),
+            Some(("crypto" | "node:crypto", Some(export)))
+                if perry_dispatch::native_callable_exports::CRYPTO_HANDLE_CONSTRUCTORS
+                    .contains(&export) =>
+            {
+                Some(export)
+            }
             _ => None,
         }
     }

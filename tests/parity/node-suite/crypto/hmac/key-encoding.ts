@@ -31,6 +31,7 @@ const options: any[] = [
   undefined, null, 1, "hex", {}, { encoding: undefined }, { encoding: null }, { encoding: "" },
   { encoding: "utf8" }, { encoding: "buffer" }, { encoding: "base64" }, { encoding: "latin1" },
   { encoding: "bogus" }, { encoding: 5 },
+  { encoding: true }, { encoding: false },
 ];
 for (const o of options) {
   show(`value ${JSON.stringify(o)}`, () => finish(byValue("sha256", "6162", o)));

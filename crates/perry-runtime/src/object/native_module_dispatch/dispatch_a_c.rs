@@ -784,10 +784,14 @@ pub(crate) unsafe fn nm_ctor_crypto(
     }
     match method {
         "Certificate" => Some(certificate_instance()),
-        "Cipheriv" | "Decipheriv" | "DiffieHellman" | "DiffieHellmanGroup" | "ECDH" | "Hash"
-        | "Hmac" | "KeyObject" | "Sign" | "Verify" | "X509Certificate" => Some(
-            super::native_module_crypto_random::stdlib_crypto_call(method, args, len),
-        ),
+        _ if method == "X509Certificate"
+            || perry_dispatch::native_callable_exports::CRYPTO_HANDLE_CONSTRUCTORS
+                .contains(&method) =>
+        {
+            Some(super::native_module_crypto_random::stdlib_crypto_call(
+                method, args, len,
+            ))
+        }
         _ => None,
     }
 }

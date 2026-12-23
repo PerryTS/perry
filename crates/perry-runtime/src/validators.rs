@@ -312,6 +312,11 @@ fn key_type(value: f64) -> Option<&'static str> {
     })
 }
 
+/// Whether `value` is a KeyObject or CryptoKey.
+pub fn is_key(value: f64) -> bool {
+    key_type(value).is_some()
+}
+
 /// Validate a value that may be a string OR a `Buffer`/`TypedArray`/
 /// `DataView` (the acceptance set of `hash.update`, `hmac.update`,
 /// `cipher.update`, …). `expected` is the already-formatted clause node uses

@@ -19,12 +19,11 @@ unsafe fn validated_arguments(bundle: f64, options: f64) -> (Vec<u8>, Zeroizing<
         return (der, Zeroizing::default());
     }
     perry_runtime::validators::validate_object(options, "options");
-    let passphrase = match object_field_bits(options.to_bits(), b"passphrase") {
-        None => Zeroizing::default(),
-        Some(bits) if JSValue::from_bits(bits).is_undefined() => Zeroizing::default(),
-        Some(bits) => {
-            let value = f64::from_bits(bits);
-            let bytes = Zeroizing::new(match string_from_jsvalue(bits) {
+    let passphrase = match object_field_value(options.to_bits(), b"passphrase") {
+        value if value.is_undefined() => Zeroizing::default(),
+        value => {
+            let value = f64::from_bits(value.bits());
+            let bytes = Zeroizing::new(match string_from_jsvalue(value.to_bits()) {
                 Some(text) => text.into_bytes(),
                 None => buffer_source_bytes(value).unwrap_or_else(|| {
                     perry_runtime::validators::throw_invalid_arg_type(

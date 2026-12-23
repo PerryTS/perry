@@ -108,13 +108,23 @@ unsafe fn x509_options_bool(opts: f64, name: &[u8], default: bool) -> bool {
     }
 }
 
+unsafe fn x509_subject_option(options: f64) -> Option<String> {
+    let subject = object_field_value(options.to_bits(), b"subject");
+    if subject.is_undefined() {
+        return None;
+    }
+    let subject = f64::from_bits(subject.bits());
+    perry_runtime::validators::validate_string(subject, "options.subject");
+    string_from_jsvalue(subject.to_bits())
+}
+
 unsafe fn x509_check_host_options(args: &[f64]) -> X509CheckHostOptions {
     let mut options = X509CheckHostOptions::default();
     // Reading an option can run a getter, which can collect.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(ecdh_arg(args, 1));
 
-    if let Some(subject) = object_field_string(opts.get_nanbox_f64().to_bits(), b"subject") {
+    if let Some(subject) = x509_subject_option(opts.get_nanbox_f64()) {
         options.subject = match subject.as_str() {
             "always" => X509HostSubject::Always,
             "never" => X509HostSubject::Never,
@@ -192,7 +202,7 @@ unsafe fn x509_check_subject_option(args: &[f64]) -> X509CheckSubject {
     let Some(options) = args.get(1) else {
         return X509CheckSubject::Default;
     };
-    let Some(subject) = object_field_string(options.to_bits(), b"subject") else {
+    let Some(subject) = x509_subject_option(*options) else {
         return X509CheckSubject::Default;
     };
     match subject.as_str() {

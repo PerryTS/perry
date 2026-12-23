@@ -204,9 +204,8 @@ pub(super) unsafe fn new_hash_state_or_throw(
         }
         _ => throw_plain_error("Digest method not supported"),
     };
-    let output_len = object_field_bits(options_bits.to_bits(), b"outputLength")
-        .and_then(|bits| nanboxed_to_usize(f64::from_bits(bits)));
-    (state, output_len)
+    let output_len = uint32_option(options_bits, b"outputLength", "options.outputLength");
+    (state, output_len.map(|length| length as usize))
 }
 
 /// Throw a plain `Error` with no `code`, as node's native crypto binding does
@@ -580,9 +579,7 @@ pub unsafe extern "C" fn js_crypto_create_hmac_options(alg: f64, key: f64, optio
     let key = scope.root_nanbox_f64(key);
     perry_runtime::validators::validate_string(alg.get_nanbox_f64(), "hmac");
     let encoding = scope.root_nanbox_f64(
-        object_field_bits(options.to_bits(), b"encoding")
-            .filter(|bits| !JSValue::from_bits(*bits).is_null())
-            .map_or(UNDEFINED, f64::from_bits),
+        object_field_bits(options.to_bits(), b"encoding").map_or(UNDEFINED, f64::from_bits),
     );
     if encoding.get_nanbox_u64() != UNDEFINED.to_bits() {
         perry_runtime::validators::validate_string(encoding.get_nanbox_f64(), "options.encoding");
