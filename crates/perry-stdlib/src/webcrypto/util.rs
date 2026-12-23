@@ -611,14 +611,17 @@ pub(super) unsafe fn key_usages_from_jsvalue(bits: u64) -> Option<u32> {
     if !is_array.is_bool() || !is_array.as_bool() {
         return Some(0);
     }
-    let arr = strip_ptr(bits) as *const perry_runtime::ArrayHeader;
-    if (arr as usize) < 0x1000 {
+    if strip_ptr(bits) < 0x1000 {
         return Some(0);
     }
-    let len = perry_runtime::array::js_array_length(arr);
+    // An element can be an accessor, and its getter can move the array.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let array = scope.root_nanbox_u64(bits);
+    let array = || strip_ptr(array.get_nanbox_u64()) as *const perry_runtime::ArrayHeader;
+    let len = perry_runtime::array::js_array_length(array());
     let mut usages = 0u32;
     for i in 0..len {
-        let item = perry_runtime::array::js_array_get(arr, i);
+        let item = perry_runtime::array::js_array_get(array(), i);
         let name = string_from_jsvalue(item.bits())?;
         let bit = usage_bit(&name)?;
         usages |= bit;

@@ -12,23 +12,20 @@ extern "C" fn webcrypto_digest_settle(
     closure: *const perry_runtime::ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let promise_bits = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as u64;
-    let value_bits = perry_runtime::closure::js_closure_get_capture_ptr(closure, 1) as u64;
     // Slot 2 holds the remaining macrotask hops (raw i64). Node's threadpool
     // WebCrypto digest observably yields TWO setImmediate iterations (submit +
     // completion), so re-arm one more time before resolving.
     let remaining = perry_runtime::closure::js_closure_get_capture_ptr(closure, 2);
     if remaining > 1 {
-        let cl = perry_runtime::closure::js_closure_alloc(
-            perry_runtime::fn_info!(webcrypto_digest_settle, 0),
-            3,
-        );
-        perry_runtime::closure::js_closure_set_capture_ptr(cl, 0, promise_bits as i64);
-        perry_runtime::closure::js_closure_set_capture_ptr(cl, 1, value_bits as i64);
-        perry_runtime::closure::closure_set_capture_word(cl, 2, remaining - 1);
-        perry_runtime::timer::schedule_native_immediate(cl as i64, &[], "Immediate");
+        // The same closure waits again, so its captures are never held raw
+        // across an allocation.
+        let closure = closure.cast_mut();
+        perry_runtime::closure::closure_set_capture_word(closure, 2, remaining - 1);
+        perry_runtime::timer::schedule_native_immediate(closure as i64, &[], "Immediate");
         return f64::from_bits(JSValue::undefined().bits());
     }
+    let promise_bits = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as u64;
+    let value_bits = perry_runtime::closure::js_closure_get_capture_ptr(closure, 1) as u64;
     let promise = perry_runtime::value::js_nanbox_get_pointer(f64::from_bits(promise_bits))
         as *mut perry_runtime::promise::Promise;
     if !promise.is_null() {

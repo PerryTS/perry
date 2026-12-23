@@ -391,3 +391,46 @@ fn encryption_reads_every_parameter_after_a_move() {
         assert_eq!(sealed, expected);
     });
 }
+
+/// A getter that moves the heap and returns a new string.
+extern "C" fn sign_getter(
+    _closure: *const perry_runtime::ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+) -> f64 {
+    f64::from_bits(JSValue::string_ptr(new_string(b"sign")).bits())
+}
+
+#[test]
+fn a_usages_array_survives_the_getters_of_its_elements() {
+    with_moving_collections(|| {
+        let scope = Scope::new();
+        let usages = strings(&scope, &["sign", "sign", "sign"]);
+        for index in ["0", "1", "2"] {
+            let key = string(&scope, index);
+            let getter = perry_runtime::closure::js_closure_alloc(
+                perry_runtime::fn_info!(sign_getter, 0),
+                0,
+            );
+            perry_runtime::object::js_object_define_getter(
+                usages.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                f64::from_bits(JSValue::pointer(getter as *const u8).bits()),
+            );
+        }
+        let before = usages.get_nanbox_u64();
+        let read = armed(|| unsafe { key_usages_from_jsvalue(before) });
+        assert_ne!(usages.get_nanbox_u64(), before, "a getter moved the array");
+        assert_eq!(read, Some(USAGE_SIGN));
+
+        let jwk = object(&scope, &[("key_ops", usages)]);
+        let matches = armed(|| unsafe {
+            jwk_key_ops_match(
+                jwk.get_nanbox_u64(),
+                KeyAlgo::MlDsa44,
+                KeyKind::Private,
+                USAGE_SIGN,
+            )
+        });
+        assert!(matches, "key_ops");
+    });
+}
