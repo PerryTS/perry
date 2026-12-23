@@ -2,6 +2,7 @@
 //! accessors and methods it looks up, and ToPrimitive.
 
 use crate::builtins::*;
+use crate::model::NO_NODE;
 
 /// Position value `n` of `c` where the position may also be absent: with
 /// a spread argument (`Model::builtin_args_view`) the argument list may end before
@@ -74,6 +75,89 @@ pub(in crate::builtins) fn cb_call_spread_in(
     region: NodeId,
     first_literal: Option<Atom>,
 ) -> NodeId {
+    let ret = m.node_l("cb-ret");
+    m.set_native_frame(ret, m.call_run(by));
+    cb_call_into(
+        m,
+        by,
+        cb,
+        this,
+        args,
+        arg_list,
+        spread,
+        region,
+        first_literal,
+        ret,
+    );
+    ret
+}
+
+/// `cb_call` whose result the builtin reads only when `read`: `NO_NODE`
+/// otherwise (`forEach` drops what its callback returns, `some` only tests
+/// it: ToBoolean runs no program code).
+#[track_caller]
+pub(in crate::builtins) fn cb_call_read(
+    m: &mut Model,
+    by: CallId,
+    cb: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+    read: bool,
+) -> NodeId {
+    let region = m.calls[by as usize].region;
+    let ret = match read {
+        true => {
+            let ret = m.node_l("cb-ret");
+            m.set_native_frame(ret, m.call_run(by));
+            ret
+        }
+        false => NO_NODE,
+    };
+    cb_call_into(m, by, cb, this, args, arg_list, vec![], region, None, ret);
+    ret
+}
+
+/// `cb_call_in` whose result nothing reads.
+#[track_caller]
+pub(in crate::builtins) fn cb_run_in(
+    m: &mut Model,
+    by: CallId,
+    cb: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+    region: NodeId,
+) {
+    cb_call_into(
+        m,
+        by,
+        cb,
+        this,
+        args,
+        arg_list,
+        vec![],
+        region,
+        None,
+        NO_NODE,
+    );
+}
+
+/// The call of `cb_call_spread_in` with its result in `ret` (`NO_NODE`: the
+/// builtin does not read it).
+#[track_caller]
+fn cb_call_into(
+    m: &mut Model,
+    by: CallId,
+    cb: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+    spread: Vec<NodeId>,
+    region: NodeId,
+    first_literal: Option<Atom>,
+    ret: NodeId,
+) {
     // THROW-EXTENT: a callback the native `by` calls whenever it runs (a
     // declared effect's, a job's) has `by`'s call as its synchronous extent.
     let region = match region == m.thrown {
@@ -83,8 +167,6 @@ pub(in crate::builtins) fn cb_call_spread_in(
         }
         false => region,
     };
-    let ret = m.node_l("cb-ret");
-    m.set_native_frame(ret, m.call_run(by));
     let site = m.calls.len() as CallId;
     m.why_mint_by(site, by);
     m.chain_call(
@@ -113,7 +195,6 @@ pub(in crate::builtins) fn cb_call_spread_in(
             m.cons(tg, Cons::Call { call: c })
         },
     );
-    ret
 }
 
 /// `new C(...args)` of each constructor value in `ctor`, made by builtin
@@ -165,26 +246,18 @@ pub(in crate::builtins) fn cb_construct_in(
 /// boxes a new receiver. `target` is the node the member's callee
 /// constraint reads (the receiver); `callee` adds that constraint, once,
 /// on the shared call's own target node. Its argument nodes and result are
-/// the shared call's: every run's caller uses them.
+/// the shared call's: every run's caller uses them, so no run makes any
+/// (`Model::chain_call`, UNREAD-OPERAND).
 #[track_caller]
 pub(super) fn recv_call(
     m: &mut Model,
     by: CallId,
-    t: Tok,
     key: Atom,
     this: ThisArg,
     nargs: usize,
     target: NodeId,
     callee: impl FnOnce(&mut Model, NodeId, CallId),
 ) -> CallId {
-    let home = m.fam_home(t);
-    let mk = |m: &mut Model, l: &'static str| {
-        let n = m.node_l(l);
-        m.set_native_frame(n, home);
-        n
-    };
-    let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
-    let ret = mk(m, "recv-call-ret");
     let site = m.calls.len() as CallId;
     m.chain_call(
         by,
@@ -196,9 +269,9 @@ pub(super) fn recv_call(
             first_arg_fixed: false,
             spread_pos: None,
             this,
-            args,
+            args: vec![NO_NODE; nargs],
             spread: vec![],
-            ret,
+            ret: NO_NODE,
             site,
             region: m.calls[by as usize].region,
             fwd_of: None,

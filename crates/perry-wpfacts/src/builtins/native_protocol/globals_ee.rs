@@ -1091,7 +1091,11 @@ pub(crate) fn event_emitter_method(
                 ));
             }
             let fl = event_listeners(m, origin, call, false);
-            let ret = m.node_l("emit-ret");
+            // Only the rejection capture reads what the listeners return.
+            let ret = match results {
+                Some(_) => m.node_l("emit-ret"),
+                None => crate::model::NO_NODE,
+            };
             let call2 = m.calls.len() as CallId;
             let _call2 = m.chain_call(
                 call,

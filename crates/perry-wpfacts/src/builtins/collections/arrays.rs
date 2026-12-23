@@ -1,6 +1,8 @@
 //! Array.prototype methods, on arrays and on array-likes.
 
-use super::calls::{cb_call, maybe_absent, recv_call, shared_result_to_prim, to_prim};
+use super::calls::{
+    cb_call, cb_call_read, maybe_absent, recv_call, shared_result_to_prim, to_prim,
+};
 use super::iteration::{entry_pairs, iter_over, WK_ITERATOR, WK_PREFIX};
 use super::species::species_from;
 use crate::builtins::effects;
@@ -86,28 +88,19 @@ fn non_array_this(m: &mut Model, t: Tok, name: &str, call: CallId) {
     };
     if name == "toString" {
         let ja = m.atom("join");
-        let jc = recv_call(
-            m,
-            call,
-            t,
-            ja,
-            ThisArg::Tok(t),
-            0,
-            recv,
-            move |m, tg, jc| {
-                let f = m.node_l("array-like-join");
-                m.cons(
-                    tg,
-                    Cons::Load {
-                        key: Key::Named(ja),
-                        dst: f,
-                        region: m.thrown,
-                    },
-                );
-                m.tostring_join_calls.insert(jc);
-                m.cons(f, Cons::Call { call: jc });
-            },
-        );
+        let jc = recv_call(m, call, ja, ThisArg::Tok(t), 0, recv, move |m, tg, jc| {
+            let f = m.node_l("array-like-join");
+            m.cons(
+                tg,
+                Cons::Load {
+                    key: Key::Named(ja),
+                    dst: f,
+                    region: m.thrown,
+                },
+            );
+            m.tostring_join_calls.insert(jc);
+            m.cons(f, Cons::Call { call: jc });
+        });
         let r = m.calls[jc as usize].ret;
         let ret = m.calls[call as usize].ret;
         m.edge(r, ret);
@@ -728,7 +721,11 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 return;
             };
             let this = this_arg(m, 1);
-            let r = cb_call(m, call, cb, this, vec![elems, num, recv], ArgList::Complete);
+            // Only `flatMap` keeps what the callback returns; `forEach` drops
+            // it.
+            let read = name == Some("flatMap");
+            let args = vec![elems, num, recv];
+            let r = cb_call_read(m, call, cb, this, args, ArgList::Complete, read);
             match name {
                 Some("flatMap") => {
                     let out = site_tmpl(m, call, "Array");
@@ -785,7 +782,6 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             let nested = recv_call(
                 m,
                 call,
-                t,
                 a,
                 ThisArg::Node(elems),
                 2,
