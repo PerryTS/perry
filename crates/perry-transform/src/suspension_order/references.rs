@@ -136,6 +136,8 @@ impl Hoist<'_> {
     /// a getter, and call the value it gave with `object` as `this`: nothing is
     /// read off the function, which may be a Proxy or have a `call` of its own.
     /// A value that is no function is called as it is, for the TypeError.
+    /// A member of a global or a module (`console.log`) stays a call by name:
+    /// codegen knows it by its spelling, and it may have no value to read.
     fn call_getter(&mut self, call: &mut Expr) {
         let Expr::Call { callee, args, .. } = call else {
             return;
@@ -147,7 +149,9 @@ impl Hoist<'_> {
         });
         let object = match callee.as_ref() {
             Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }
-                if has_getter && !matches!(object.as_ref(), Expr::PrivateGuard { .. }) =>
+                if has_getter
+                    && !matches!(object.as_ref(), Expr::PrivateGuard { .. })
+                    && (super::is_fixed(object) || !is_static_path(object)) =>
             {
                 object.as_ref().clone()
             }
@@ -441,5 +445,10 @@ mod tests {
 
         let mut other = call(member(Expr::LocalGet(8), "walk"), vec![awaited()]);
         assert!(settle(&mut other).is_empty());
+
+        // `console.run(await x)`: a member of a global keeps its name.
+        let mut global = call(member(Expr::GlobalGet(0), "run"), vec![awaited()]);
+        assert!(settle(&mut global).is_empty());
+        assert!(matches!(global, Expr::Call { .. }), "{global:?}");
     }
 }

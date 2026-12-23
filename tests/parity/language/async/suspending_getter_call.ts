@@ -8,7 +8,15 @@ const client: any = (path: string[]): any => new Proxy(function () {}, {
   get: (_t, key) => { log.push("trap " + String(key)); return client([...path, String(key)]); },
   apply: (_t, _self, args) => path.join(".") + "(" + args.join() + ")",
 });
+import * as path from "node:path";
+import { basename } from "node:path";
+class Names { get log() { return () => "own log"; } get max() { return () => "own max"; } get join() { return () => "own join"; } get now() { return () => 0; } get basename() { return () => "own"; } get resolve() { return () => "own"; } get stringify() { return () => "own"; } }
 (async () => {
+  console.log("console", await w(1)); log.length = 0;
+  globalThis.console.log("globalThis", await w(1)); log.length = 0;
+  show("globals", Math.max(1, await w(5)), JSON.stringify(await w({ a: 1 })), await Promise.resolve(await w(2)), typeof Date.now.call(await w(null)));
+  show("modules", path.join("a", await w("b")), path.posix.join("a", await w("b")), basename(await w("x/y")));
+  const names: any = new Names(); show("own names", names.log(await w(1)), names.max(await w(1)), names.join(await w(1)));
   const c = client(["c"]);
   show("proxy client", await c.user.query(await w(1)));
   show("proxy apply", await c.query(await w(1), await w(2)));
