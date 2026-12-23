@@ -147,6 +147,7 @@ mod define_through_unknown;
 mod defkey_proto;
 pub(crate) mod delivery_boundaries;
 mod delseed1;
+mod desc_obj;
 mod desckeyed;
 pub(crate) mod described_holder_computed_read;
 mod descriptor_reads;

@@ -2713,6 +2713,10 @@ pub struct Model {
     /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
     /// lacks the accessor names of its object.
     pub desckey_wrong: bool,
+    /// Negative control of rule R-DESC-OBJ (`PERRY_FACTS_SABOTAGE=descobj`):
+    /// a declared own value that is a record has no representation, so the
+    /// descriptor read of its holder is unknown.
+    pub desc_obj_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
