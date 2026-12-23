@@ -1,6 +1,7 @@
-// pipeline() reports success only when the sink received everything: chunks
-// that wait for 'drain' come before the end, and a sink that the program ended
-// before its source is an error.
+// A pipeline of streams reports success only when the sink received what its
+// source had: chunks that wait for 'drain' come before the end, and a sink that
+// the program ended before its source is an error. Pipelines with a function or
+// a composed stage are not part of this case.
 import { Duplex, PassThrough, Readable, Transform, Writable, pipeline } from "node:stream";
 import { pipeline as pipelinePromise } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
