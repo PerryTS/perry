@@ -1912,6 +1912,14 @@ pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> b
         })
 }
 
+/// Does declaration `e` state none of its object's own members? Its only
+/// own property is then `__module__`, the field that names the runtime's
+/// member table (`fs.constants`, `os.constants`: perry-runtime
+/// native_module/constants.rs), which answers a member by name.
+pub(crate) fn members_unstated(e: &RealmEntry) -> bool {
+    matches!(e.own, [p] if p.key == "__module__")
+}
+
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
 pub(crate) fn ns_declares(ns: BuiltinNs, name: &str) -> bool {
     matches!(ns_member(ns, name), Some(Some(_)))

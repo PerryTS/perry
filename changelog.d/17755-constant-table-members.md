@@ -1,0 +1,1 @@
+A program that keeps a member of `os.constants`, `fs.constants` or `crypto.constants` in a variable no longer sees it as `undefined`: `const e = os.constants.errno; if (e)` took the else branch, and a class instance stored on `os.constants.errno` ran its computed-key methods with wrong values.

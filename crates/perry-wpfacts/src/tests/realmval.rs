@@ -142,7 +142,12 @@ fn realmval_every_host_member_has_a_value() {
                 }
             }
         }
-        reads.push(format!("(M{i} as any)[k]"));
+        // The union of the declared members is no answer where the declaration
+        // states none (`node:streams`): that read is unknown.
+        let entry = crate::builtins::members::realm_entry(md).expect("declared");
+        if !crate::builtins::members::members_unstated(entry) {
+            reads.push(format!("(M{i} as any)[k]"));
+        }
     }
     assert!(crate::builtins::declared_any("process", "permission"));
     assert!(crate::builtins::declared_any("node:process", "permission"));

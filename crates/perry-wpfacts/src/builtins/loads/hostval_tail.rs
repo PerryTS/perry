@@ -174,6 +174,8 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
 /// stored (`opaque_written`). A computed key reads each declared key it may
 /// spell by name, plus any written key (`STAR_KEY`), plus `undefined`. A key
 /// the declaration has but no arm models stays today's ⊤ (returns false).
+/// A declaration that states no member (`members::members_unstated`) says
+/// nothing of the keys it lacks: they are unknown (R-UNSTATED).
 pub(super) fn pn151_ruleb_load(
     m: &mut Model,
     t: Tok,
@@ -181,13 +183,21 @@ pub(super) fn pn151_ruleb_load(
     name: Option<&str>,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode || m.native_shape(t).is_none() {
+    let Some(owner) = m.native_shape(t).map(|s| s.name) else {
+        return false;
+    };
+    if m.unit_mode {
         return false;
     }
+    let unstated = members::realm_entry(owner).is_some_and(members::members_unstated);
     match key {
         Key::Named(a) => {
-            if m.native_property(t, name.expect("named")).is_some() {
+            let name = name.expect("named");
+            if m.native_property(t, name).is_some() {
                 return false;
+            }
+            if unstated {
+                crate::unstated_value(m, dst, &format!("{owner}.{name}"));
             }
             if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                 opaque_member(m, dst);
@@ -211,6 +221,9 @@ pub(super) fn pn151_ruleb_load(
             for n in names {
                 let a = m.atom(&n);
                 tok_load(m, t, Key::Named(a), dst);
+            }
+            if unstated {
+                crate::unstated_value(m, dst, &format!("{owner}[computed]"));
             }
             let star = m.atom(crate::STAR_KEY);
             if opaque_written(m, t, star, NativeMiss::Load(dst)) {
