@@ -17,7 +17,7 @@ use super::package_patches::{
     rewrite_safe_buffer_slow_buffer_fallback, rewrite_safer_buffer_private_binding,
 };
 
-fn relative_import_specifier(from: &Path, to: &Path) -> Option<String> {
+pub(super) fn relative_import_specifier(from: &Path, to: &Path) -> Option<String> {
     let from: Vec<Component<'_>> = from.components().collect();
     let to: Vec<Component<'_>> = to.components().collect();
     if from.first() != to.first() {
@@ -152,14 +152,15 @@ fn is_es_module_target(target: &Path) -> bool {
     }
 }
 
-/// Does a relative or absolute `require(specifier)` name an ES module file?
-fn requires_es_module_file(specifier: &str, source_path: &Path) -> bool {
+/// The ES module file a relative or absolute `require(specifier)` names.
+fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
     let absolute = Path::new(specifier);
-    if absolute.is_absolute() {
-        return is_es_module_target(absolute);
-    }
-    super::super::resolve::resolve_relative_import_path(specifier, source_path)
-        .is_some_and(|target| is_es_module_target(&target))
+    let target = if absolute.is_absolute() {
+        absolute.to_path_buf()
+    } else {
+        super::super::resolve::resolve_relative_import_path(specifier, source_path)?
+    };
+    is_es_module_target(&target).then_some(target)
 }
 
 /// Is `name` declared at the module body's top level (brace depth 0) as a
@@ -636,7 +637,7 @@ fn wrap_form(
     lazy_specs.extend(
         require_specs
             .iter()
-            .filter(|spec| requires_es_module_file(spec, source_path))
+            .filter(|spec| required_es_module_file(spec, source_path).is_some())
             .cloned(),
     );
 
@@ -821,15 +822,13 @@ fn wrap_form(
             // function. A deferred spec too: the path registry runs an ES
             // module but holds no exports for it, so the shim returns this
             // binding (`__perry_cjs_require_deferred`'s `fallback`).
-            let namespace_binding = edge.is_none()
-                && (resolved_require_path
-                    .as_deref()
-                    .is_some_and(is_es_module_target)
-                    || requires_es_module_file(spec, source_path));
-            let binding = if namespace_binding {
-                format!("* as {local}")
+            let es_module = if edge.is_some() {
+                None
             } else {
-                local.clone()
+                resolved_require_path
+                    .clone()
+                    .filter(|target| is_es_module_target(target))
+                    .or_else(|| required_es_module_file(spec, source_path))
             };
             // Keep the resolved target relative to the importing module.
             // Absolute node_modules imports are classified as ordinary
@@ -841,23 +840,22 @@ fn wrap_form(
                     .parent()
                     .and_then(|module_dir| relative_import_specifier(module_dir, path))
             });
-            let (binding, source_literal) = if let Some(resolved) = resolved_require_spec {
-                (
-                    binding,
-                    serde_json::to_string(&resolved)
-                        .expect("CJS import specifier is JSON encodable"),
-                )
+            let source_literal = if let Some(resolved) = resolved_require_spec {
+                serde_json::to_string(&resolved).expect("CJS import specifier is JSON encodable")
             } else {
-                (binding, format!("'{import_spec}'"))
+                format!("'{import_spec}'")
             };
+            if let Some(target) = es_module {
+                return super::required_esm::import_statement(&target, local, &source_literal);
+            }
             // A static edge reads the target's record binding; the default
             // binding stays for class identity and named re-exports.
             match edge {
                 Some(i) => format!(
-                    "import {binding} from {source_literal};\nimport {{ {record} as __perry_cjs_rec_{i} }} from {source_literal};",
+                    "import {local} from {source_literal};\nimport {{ {record} as __perry_cjs_rec_{i} }} from {source_literal};",
                     record = perry_hir::CJS_RECORD_EXPORT,
                 ),
-                None => format!("import {binding} from {source_literal};"),
+                None => format!("import {local} from {source_literal};"),
             }
         })
         .collect::<Vec<_>>()

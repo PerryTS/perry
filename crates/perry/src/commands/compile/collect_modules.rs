@@ -1437,6 +1437,15 @@ fn collect_module_one(
             import.module_kind = ModuleKind::NativeCompiled;
             continue;
         }
+        if let Some(target) = super::cjs_wrap::required_esm::facade_target(&import.source) {
+            let path = super::cjs_wrap::required_esm::write_facade(&ctx.cache_dir, target)?;
+            // Compiled natively wherever the cache dir is, as `perry:cjs`.
+            ctx.aot_discovered_modules.insert(path.clone());
+            import.resolved_path = Some(path.to_string_lossy().into_owned());
+            import.module_kind = ModuleKind::NativeCompiled;
+            pending.push(path);
+            continue;
+        }
         // A native dynamic import owns the same ordinary ESM namespace as
         // a static namespace import. Keep default/named native imports native:
         // their binding values and method lowering already have the right ABI.
