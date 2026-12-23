@@ -32,14 +32,10 @@ pub(crate) use var_names::{
 };
 
 pub fn lower_block_stmt(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Result<Vec<Stmt>> {
-    lower_block_contents(ctx, block.span, &block.stmts)
+    lower_block_contents(ctx, &block.stmts)
 }
 
-fn lower_block_contents(
-    ctx: &mut LoweringContext,
-    span: swc_common::Span,
-    stmts: &[ast::Stmt],
-) -> Result<Vec<Stmt>> {
+fn lower_block_contents(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Result<Vec<Stmt>> {
     let interfaces = enter_interface_scope(ctx, stmts)?;
     let tdz_boxes = rebind_nested_forward_scope_lets(ctx, stmts);
     // #9466: `class` is block-scoped, so a `class X` here is a DISTINCT class
@@ -49,7 +45,7 @@ fn lower_block_contents(
     // `rebind_nested_forward_scope_lets` documents. Bracketed so the alias dies
     // with the block.
     //
-    // Keyed on the block's span: a FUNCTION body arrives here after
+    // Keyed on each class's own offset: a FUNCTION body arrives here after
     // `lower_fn_body_block_stmt`'s Phase-1.5 scan already aliased this same
     // block, and the matching key makes this call a no-op rather than a second
     // alias — which would strand that function's end-of-body capture
@@ -801,7 +797,7 @@ fn lower_fn_body_block_stmt_inner(
 
     // Phase 2: lower the body. The inner FnDecl arm in `lower_body_stmt`
     // calls `lookup_local(name)` and reuses our pre-defined id.
-    let mut body = match lower_block_contents(ctx, span, stmts) {
+    let mut body = match lower_block_contents(ctx, stmts) {
         Ok(body) => body,
         Err(err) => {
             ctx.body_class_expr_captures
