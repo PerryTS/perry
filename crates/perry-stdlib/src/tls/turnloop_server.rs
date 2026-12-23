@@ -47,8 +47,8 @@ use perry_runtime::turnloop_net as tl;
 use perry_tls_session::TlsSession;
 
 use super::{
-    liveness, next_tls_handle_id, push_tls_event, servers, socket_api, sockets,
-    tls_server_connection_finished, tls_server_connection_started, PendingTlsEvent, TlsSocketState,
+    liveness, next_tls_handle_id, push_tls_event, servers, sockets, tls_server_connection_finished,
+    tls_server_connection_started, PendingTlsEvent, TlsSocketState,
 };
 
 /// This module's completion-sink slot. perry-ext-net owns 0, perry-ext-http
@@ -112,7 +112,6 @@ struct Conn {
     server_id: i64,
     session: TlsSession,
     phase: Phase,
-    original_servername: Option<String>,
     accepted: Arc<Accepted>,
     allow_half_open: bool,
     local_addr: Option<SocketAddr>,
@@ -273,11 +272,15 @@ fn on_accept(server_id: i64, socket_id: i64) {
         let _ = tl::close(conn_id);
         return;
     }
+    let local_addr = tl::local_addr(conn_id);
+    let peer_addr = tl::peer_addr(conn_id);
     let acceptor = ACCEPTORS.with(|acceptors| {
-        acceptors
-            .borrow()
-            .get(&server_id)
-            .map(|acceptor| (acceptor.tls.accept(), acceptor.allow_half_open))
+        acceptors.borrow().get(&server_id).map(|acceptor| {
+            (
+                acceptor.tls.accept_between(local_addr, peer_addr),
+                acceptor.allow_half_open,
+            )
+        })
     });
     let Some(((config, accepted), allow_half_open)) = acceptor else {
         // The listener closed between the accept and its completion.
@@ -285,9 +288,6 @@ fn on_accept(server_id: i64, socket_id: i64) {
         tls_server_connection_finished(server_id);
         return;
     };
-    let local_addr = tl::local_addr(conn_id);
-    let peer_addr = tl::peer_addr(conn_id);
-    let original_servername = socket_api::take_original_servername(server_id);
     let session = match TlsSession::server(config) {
         Ok(session) => session,
         Err(error) => {
@@ -310,7 +310,6 @@ fn on_accept(server_id: i64, socket_id: i64) {
                 server_id,
                 session,
                 phase: Phase::Handshaking,
-                original_servername,
                 accepted,
                 allow_half_open,
                 local_addr,
@@ -411,6 +410,7 @@ fn handshake_failed_record(
             peer_issuers: PeerIssuers::default(),
             own_certificate: Vec::new(),
             server_handle: Some(server_id),
+            choice: None,
         },
     );
     push_tls_event(PendingTlsEvent::ServerTlsClientError(
@@ -515,10 +515,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
     let alpn_protocol = session
         .alpn_protocol()
         .map(|value| String::from_utf8_lossy(value).into_owned());
-    let servername = conn
-        .original_servername
-        .take()
-        .or_else(|| session.server_name().map(str::to_string));
+    let servername = conn.accepted.servername().map(str::to_string);
     let own_certificate = conn.accepted.certificate();
     let peer_issuers = conn.accepted.issuers(&chain);
     let peer_certificate = chain.into_iter().next().unwrap_or_default();
@@ -545,6 +542,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
                 peer_issuers,
                 own_certificate,
                 server_handle: Some(conn.server_id),
+                choice: None,
             },
         );
     }

@@ -185,8 +185,15 @@ restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
 `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
 `handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
 `ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
-`key` with a `passphrase` throws. Without `requestCert`, `SNICallback` is ignored for
-clients of other processes.
+`key` with a `passphrase` throws.
+
+Without `requestCert`, the `SNICallback` and `ALPNCallback` of a `tls` server run
+only for clients of the same process that connect directly. They run when the
+client starts, and what they choose, `socket.setKeyCert()` included, is for that
+client only. Node holds the handshake until `SNICallback` answers. Perry ignores an
+answer or an error that comes after the client's first message arrived: the
+client gets the certificate of the last matching `addContext()` name, or else the
+server's. So do not rely on `SNICallback` to refuse clients.
 
 ### `http2.createSecureServer({ key, cert }, handler)`
 

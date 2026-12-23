@@ -7,6 +7,7 @@
 //! resumed session, which sends no certificate: it is judged again, never
 //! remembered.
 
+use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use rustls::pki_types::{CertificateDer, UnixTime};
@@ -19,7 +20,10 @@ use rustls::{
 
 use crate::tls::{self, permissive, NodeVerifier, PeerIssuers};
 
-/// An option that cannot be used: Node's `err.code` and a text.
+mod choice;
+pub use choice::Choice;
+
+/// An option that cannot be used: Node's `err.code`, empty for none, and a text.
 pub type OptionError = (&'static str, String);
 
 /// The options that decide a handshake.
@@ -235,29 +239,6 @@ impl ServerTls {
             .unwrap_or_else(|error| throw_option_error(error));
     }
 
-    /// Serves another certificate to the clients that ask for `name`, or to
-    /// those without a context of their own. Whom to trust does not change: this
-    /// outlives the connection, for which alone Node replaces that too.
-    pub fn set_key(&self, name: Option<String>, options: ServerOptions) -> Result<(), OptionError> {
-        let (keys, current) = options.certified_keys()?;
-        let old = self.context_for(name.as_deref());
-        let context = Context {
-            keys,
-            current,
-            tls13: old.tls13,
-            clients: old.clients.clone(),
-            config: old.config.clone(),
-        };
-        let Some(context) = context.selected_by_name().map(Arc::new) else {
-            return Ok(());
-        };
-        match name {
-            Some(name) => self.named.write().unwrap().push((name, Some(context))),
-            None => *self.default.write().unwrap() = context,
-        }
-        Ok(())
-    }
-
     fn named_context(&self, name: &str) -> Option<Arc<Context>> {
         let named = self.named.read().unwrap();
         let found = named
@@ -265,11 +246,6 @@ impl ServerTls {
             .rev()
             .find(|(it, _)| name_matches(it.as_bytes(), name.as_bytes()));
         found.and_then(|(_, context)| context.clone())
-    }
-
-    fn context_for(&self, name: Option<&str>) -> Arc<Context> {
-        name.and_then(|name| self.named_context(name))
-            .unwrap_or_else(|| self.default.read().unwrap().clone())
     }
 
     /// Whom to ask for a certificate belongs to the server, not to a context.
@@ -291,6 +267,15 @@ impl ServerTls {
     /// What one connection handshakes with. Ask [`Accepted::client`] before
     /// anything is read from it.
     pub fn accept(self: &Arc<Self>) -> (Arc<ServerConfig>, Arc<Accepted>) {
+        self.accept_between(None, None)
+    }
+
+    /// [`ServerTls::accept`] for a server whose callbacks make a [`Choice`].
+    pub fn accept_between(
+        self: &Arc<Self>,
+        local: Option<SocketAddr>,
+        peer: Option<SocketAddr>,
+    ) -> (Arc<ServerConfig>, Arc<Accepted>) {
         let default = self.default.read().unwrap().clone();
         let mut config = (*default.config).clone();
         let accepted = Arc::new(Accepted {
@@ -299,6 +284,10 @@ impl ServerTls {
             selected: OnceLock::new(),
             served: OnceLock::new(),
             requested_name: OnceLock::new(),
+            ends: local
+                .zip(peer)
+                .map(|(local, peer)| choice::ends(local, peer)),
+            choice: OnceLock::new(),
         });
         config.cert_resolver = accepted.clone();
         (Arc::new(config), accepted)
@@ -306,6 +295,20 @@ impl ServerTls {
 }
 
 impl ServerOptions {
+    /// The DER certificate that `socket.setKeyCert(context)` changes to; `None`
+    /// for a client, where it does nothing. Fails as in Node.
+    pub fn key_cert(&self, server_side: bool) -> Result<Option<Vec<u8>>, OptionError> {
+        match self.certified_keys()?.1 {
+            _ if !server_side => Ok(None),
+            Current::Pair(key) => Ok(Some(leaf(&key))),
+            Current::OnlyCertificate => Err((
+                "ERR_SSL_PASSED_A_NULL_PARAMETER",
+                "error:0A0C0102:SSL routines::passed a null parameter".into(),
+            )),
+            Current::Nothing => Err(("", "SetKeyCert".into())),
+        }
+    }
+
     /// As OpenSSL keeps them: a certificate of each type, and the keys that fit.
     /// A key without a certificate of its type is ignored. The second result is
     /// what the last key, or without keys the last certificate, points to.
@@ -450,6 +453,8 @@ pub struct Accepted {
     selected: OnceLock<Arc<Context>>,
     served: OnceLock<Arc<CertifiedKey>>,
     requested_name: OnceLock<String>,
+    ends: Option<choice::Ends>,
+    choice: OnceLock<Arc<Choice>>,
 }
 
 /// `socket.authorized` and `socket.authorizationError`.
@@ -504,6 +509,13 @@ impl Accepted {
     pub fn requested_name(&self) -> Option<&str> {
         self.requested_name.get().map(String::as_str)
     }
+
+    /// The name that a client of this process gave, which can be one that TLS
+    /// does not send, or else the one it sent.
+    pub fn servername(&self) -> Option<&str> {
+        let chosen = self.choice.get().map(|choice| choice.servername());
+        chosen.or_else(|| self.requested_name())
+    }
 }
 
 /// rustls resolves on every ClientHello, a resuming one included.
@@ -513,7 +525,15 @@ impl ResolvesServerCert for Accepted {
             let _ = self.requested_name.set(name.to_owned());
             self.server.named_context(name)
         });
-        let context = named.unwrap_or_else(|| self.default.clone());
+        let ends = self.ends.as_ref();
+        if let Some(choice) = ends.and_then(|ends| Choice::claim(&self.server, ends)) {
+            let _ = self.choice.set(choice);
+        }
+        let chosen = match self.choice.get() {
+            Some(choice) => choice.context().ok()?,
+            None => None,
+        };
+        let context = chosen.or(named).unwrap_or_else(|| self.default.clone());
         // The versions are those of the default context. rustls does not say
         // which one it chose, but OpenSSL lists TLS 1.3 ciphers only with 1.3.
         let offered = |it: &CipherSuite| u16::from(*it) >> 8 == 0x13;
@@ -525,19 +545,31 @@ impl ResolvesServerCert for Accepted {
 }
 
 /// Whether an `addContext` name covers `name`: a `*` anywhere stands for any
-/// characters but a dot, or for none.
+/// characters but a dot, or for none. The name is the client's, so the time is
+/// bounded by the product of the lengths.
 fn name_matches(pattern: &[u8], name: &[u8]) -> bool {
-    match (pattern, name) {
-        ([], _) => name.is_empty(),
-        ([b'*', rest @ ..], _) => {
-            name_matches(rest, name)
-                || matches!(name, [first, name @ ..] if *first != b'.' && name_matches(pattern, name))
+    let (mut at, mut read) = (0, 0);
+    // Behind the last `*`: where the pattern goes on, and the end of what it took.
+    let mut star = None;
+    while read < name.len() {
+        match (pattern.get(at), star) {
+            (Some(b'*'), _) => {
+                at += 1;
+                star = Some((at, read));
+            }
+            (Some(expected), _) if expected.eq_ignore_ascii_case(&name[read]) => {
+                at += 1;
+                read += 1;
+            }
+            (_, Some((rest, taken))) if name[taken] != b'.' => {
+                at = rest;
+                read = taken + 1;
+                star = Some((rest, read));
+            }
+            _ => return false,
         }
-        ([expected, pattern @ ..], [first, name @ ..]) => {
-            expected.eq_ignore_ascii_case(first) && name_matches(pattern, name)
-        }
-        _ => false,
     }
+    pattern[at..].iter().all(|it| *it == b'*')
 }
 
 fn leaf(key: &CertifiedKey) -> Vec<u8> {

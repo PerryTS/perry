@@ -4,3 +4,5 @@
   the client's server name selects. It now uses the check of `https` and
   `http2`. With `requestCert`, `crl`, `SNICallback` and `ALPNCallback` throw,
   because ignoring them would let in clients that Node refuses.
+  `socket.setKeyCert()` and the answer of `SNICallback` count for one connection,
+  and `setKeyCert()` throws without a certificate and its key.

@@ -3,29 +3,6 @@
 use super::*;
 use perry_runtime::tls::certificate::{certificate_chain_object, certificate_object, Trusted};
 
-fn original_servernames() -> &'static Mutex<HashMap<i64, std::collections::VecDeque<String>>> {
-    static NAMES: OnceLock<Mutex<HashMap<i64, std::collections::VecDeque<String>>>> =
-        OnceLock::new();
-    NAMES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub(super) fn record_original_servername(server: i64, name: String) {
-    original_servernames()
-        .lock()
-        .unwrap()
-        .entry(server)
-        .or_default()
-        .push_back(name);
-}
-
-pub(super) fn take_original_servername(server: i64) -> Option<String> {
-    original_servernames()
-        .lock()
-        .unwrap()
-        .get_mut(&server)
-        .and_then(|names| names.pop_front())
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
     if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
@@ -282,43 +259,27 @@ pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> 
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
-    if JSValue::from_bits(value.to_bits()).is_null() {
-        return undefined();
-    }
-    if !perry_runtime::tls::is_secure_context_instance(value) {
-        if pointer_addr(value).is_none() || is_array_value(value) {
-            throw_type_error(
-                "The \"context\" argument must be a SecureContext or options object",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
-    }
     let options = ServerOptions::read_context(value);
-    let Ok(context) = ServerTls::new(options.clone()) else {
+    let (server_side, choice) = sockets()
+        .lock()
+        .unwrap()
+        .get(&handle)
+        .map(|socket| (socket.server_side, socket.choice.clone()))
+        .unwrap_or_default();
+    let certificate = options
+        .key_cert(server_side)
+        .unwrap_or_else(|error| throw_option_error(error));
+    let Some(certificate) = certificate else {
         return undefined();
     };
-    let selected = sockets().lock().unwrap().get_mut(&handle).map(|socket| {
-        socket.own_certificate = context.certificate();
-        (
-            socket.server_handle,
-            socket.servername.clone(),
-            !socket.live_transport,
-        )
-    });
-    let Some((Some(server), servername, pending_handshake)) = selected else {
-        return undefined();
-    };
-    if let Some(tls) = server_tls(server) {
-        // ALPNCallback runs before rustls receives ClientHello. Its setKeyCert
-        // selection is for this connection even when an IP endpoint omits SNI,
-        // so it becomes the server's certificate. Every callback-bearing
-        // connection repeats the preflight and can replace it again.
-        let selected = match servername {
-            _ if pending_handshake => tls.set_key(None, options),
-            Some(servername) => tls.set_key(Some(servername), options),
-            None => Ok(()),
-        };
-        selected.unwrap_or_else(|error| throw_option_error(error));
+    // Without a choice the handshake is over: the client keeps what it got.
+    if let Some(choice) = choice {
+        choice
+            .set_context(options)
+            .unwrap_or_else(|error| throw_option_error(error));
+    }
+    if let Some(socket) = sockets().lock().unwrap().get_mut(&handle) {
+        socket.own_certificate = certificate;
     }
     undefined()
 }

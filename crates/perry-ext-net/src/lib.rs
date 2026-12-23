@@ -15,7 +15,8 @@ mod native_dispatch;
 mod server_tls;
 mod tls;
 pub use server_tls::{
-    own_options, throw_option_error, Accepted, Client, OptionError, ServerOptions, ServerTls,
+    own_options, throw_option_error, Accepted, Choice, Client, OptionError, ServerOptions,
+    ServerTls,
 };
 pub use tls::{
     certificate_common_name, js_ext_tls_connect, js_tls_connect, parse_alpn, AcceptAnyChain,

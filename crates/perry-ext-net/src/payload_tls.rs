@@ -188,6 +188,26 @@ pub(crate) fn install_client(
     )
 }
 
+/// Tells a [`crate::Choice`] between which addresses its connection is, once
+/// there is one.
+fn locate_choice(link: OwnerLink, choice: Option<&crate::Choice>) {
+    let Some(choice) = choice else {
+        return;
+    };
+    let ends = || unsafe {
+        let payload = p::socket_ptr(link).ok()?;
+        (*payload).ext.local.zip((*payload).ext.peer)
+    };
+    let known = ends().or_else(|| {
+        // A wrapper of a connected socket has not read them.
+        socket::update_addresses(link);
+        ends()
+    });
+    if let Some((local, peer)) = known {
+        choice.connected(local, peer);
+    }
+}
+
 /// HTTP supplies its cached verifier/configuration, retaining session
 /// resumption while the Socket owns the records through a later upgrade.
 pub(crate) fn install_client_config(
@@ -205,6 +225,7 @@ pub(crate) fn install_client_config(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
+    locate_choice(link, config.choice.as_deref());
     let session = crate::turnloop_tls::TlsSession::client(client_config, server_name)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
@@ -389,6 +410,13 @@ pub(crate) fn begin_connected(owner: f64) {
             .and_then(|payload| (*payload).ext.direct_tls.take())
     };
     let Some(direct) = initial else {
+        let choice = unsafe {
+            p::socket_ptr(link).ok().and_then(|payload| {
+                let layer = (*payload).ext.tls.as_ref()?;
+                layer.config.choice.clone()
+            })
+        };
+        locate_choice(link, choice.as_deref());
         if let Some(drive) = layer_drive(link) {
             drive(owner.get());
         }

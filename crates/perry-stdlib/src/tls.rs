@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
-use perry_ext_net::{throw_option_error, PeerIssuers, ServerOptions, ServerTls};
+use perry_ext_net::{throw_option_error, Choice, PeerIssuers, ServerOptions, ServerTls};
 use perry_runtime::{
     js_array_alloc, js_array_is_array, js_array_push, js_closure_call2,
     js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc, js_object_get_field_by_name,
@@ -91,7 +91,6 @@ struct TlsServerState {
     sni_callback: i64,
     alpn_callback: i64,
     alpn_protocols: Vec<Vec<u8>>,
-    sni_errors: HashMap<String, String>,
 }
 
 struct TlsSocketState {
@@ -118,6 +117,8 @@ struct TlsSocketState {
     peer_issuers: PeerIssuers,
     own_certificate: Vec<u8>,
     server_handle: Option<i64>,
+    /// Set while `ALPNCallback` runs: what `setKeyCert` can still change.
+    choice: Option<Arc<Choice>>,
 }
 
 enum PendingTlsEvent {
@@ -356,7 +357,6 @@ pub(crate) mod thread_exit_probe {
                 sni_callback,
                 alpn_callback: 0,
                 alpn_protocols: Vec::new(),
-                sni_errors: HashMap::new(),
             },
         );
         register_listener(id, "secureConnection".into(), listener, true, false);
@@ -658,6 +658,7 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
                 .map(|server| server.tls.certificate())
                 .unwrap_or_default(),
             server_handle: Some(server_handle),
+            choice: None,
         },
     );
     socket_id
@@ -670,29 +671,21 @@ extern "C" fn tls_sni_completion(
     context: f64,
 ) -> f64 {
     unsafe {
-        let server_handle = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as i64;
-        let hostname = value_to_string(perry_runtime::closure::js_closure_get_capture_f64(
-            closure, 1,
-        ))
-        .unwrap_or_default();
+        let id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as u64;
+        let Some(choice) = Choice::find(id) else {
+            return undefined();
+        };
         if !js_is_undefined_or_null(error) {
             let message = pointer_addr(error)
                 .map(|_| object_field(error, "message"))
                 .and_then(|value| value_to_string(value))
                 .or_else(|| value_to_string(error))
                 .unwrap_or_else(|| "TLS SNI callback failed".to_string());
-            if let Some(server) = servers().lock().unwrap().get_mut(&server_handle) {
-                server.sni_errors.insert(hostname, message);
-            }
-            return undefined();
-        }
-        if js_is_undefined_or_null(context) {
-            return undefined();
-        }
-        let context = ServerOptions::read_context(context);
-        if let Some(server) = servers().lock().unwrap().get_mut(&server_handle) {
-            if let Err((_, message)) = server.tls.add_context(hostname.clone(), context) {
-                server.sni_errors.insert(hostname, message);
+            choice.fail(message);
+        } else if !js_is_undefined_or_null(context) {
+            let context = ServerOptions::read_context(context);
+            if let Err((_, message)) = choice.set_context(context) {
+                choice.fail(message);
             }
         }
         undefined()
@@ -724,38 +717,33 @@ pub unsafe extern "C" fn js_tls_client_preflight(
     let Some(server_handle) = server_handle else {
         return 0;
     };
-    let (sni_callback, alpn_callback, server_protocols) = servers()
-        .lock()
-        .unwrap()
-        .get(&server_handle)
-        .map(|server| {
+    let Some((tls, sni_callback, alpn_callback, server_protocols)) =
+        servers().lock().unwrap().get(&server_handle).map(|server| {
             (
+                server.tls.clone(),
                 server.sni_callback,
                 server.alpn_callback,
                 server.alpn_protocols.clone(),
             )
         })
-        .unwrap_or_default();
+    else {
+        return 0;
+    };
+    let choice = Choice::new(tls, servername.clone());
 
     if sni_callback != 0 && !servername.is_empty() {
         let completion = perry_runtime::closure::js_closure_alloc(
             perry_runtime::fn_info!(tls_sni_completion, 2; with_declared(2)),
-            2,
+            1,
         );
-        perry_runtime::closure::closure_set_capture_word(completion, 0, server_handle);
-        perry_runtime::closure::js_closure_set_capture_f64(completion, 1, nanbox_str(&servername));
+        perry_runtime::closure::closure_set_capture_word(completion, 0, choice.id() as i64);
         js_closure_call2(
             sni_callback as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
             nanbox_str(&servername),
             js_nanbox_pointer(completion as i64),
         );
-        let error = servers()
-            .lock()
-            .unwrap()
-            .get_mut(&server_handle)
-            .and_then(|server| server.sni_errors.remove(&servername));
-        if let Some(message) = error {
+        if let Some(message) = choice.failure() {
             let socket_id = failed_server_socket(server_handle, Some(servername));
             push_tls_event(PendingTlsEvent::ServerTlsClientError(
                 server_handle,
@@ -771,6 +759,9 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         validate_alpn_protocols(object_field(options, "ALPNProtocols")).unwrap_or_default();
     if alpn_callback != 0 {
         let socket_id = failed_server_socket(server_handle, Some(servername.clone()));
+        if let Some(socket) = sockets().lock().unwrap().get_mut(&socket_id) {
+            socket.choice = Some(choice.clone());
+        }
         let protocols: Vec<String> = client_protocols
             .iter()
             .map(|protocol| String::from_utf8_lossy(protocol).into_owned())
@@ -831,7 +822,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         ));
         return 2;
     }
-    socket_api::record_original_servername(server_handle, servername);
+    choice.hand_over();
     0
 }
 
@@ -905,7 +896,6 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             sni_callback: sni_callback.get(),
             alpn_callback: alpn_callback.get(),
             alpn_protocols: configured_protocols,
-            sni_errors: HashMap::new(),
         },
     );
     let listener_value = listener_value.get();
@@ -950,6 +940,7 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
             peer_issuers: PeerIssuers::default(),
             own_certificate: Vec::new(),
             server_handle: None,
+            choice: None,
         },
     );
     handle
