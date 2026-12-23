@@ -63,6 +63,8 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
         // (`expr/index_key.rs`): it reads no heap, writes none, never
         // collects and runs no JavaScript.
         || callee == crate::expr::index_key::NORMALIZE
+        // A file-level variable guard returns having done nothing, or throws.
+        || callee.starts_with(crate::codegen::thread_guard::PREFIX)
         // The view hold refresh helper itself (a GC leaf that only reads;
         // its caller stores the pair it returns: `expr::ta_hold::emit_refresh`).
         || callee.starts_with(crate::expr::ta_hold::VIEW_REFRESH_PREFIX)
@@ -219,9 +221,57 @@ impl LlBlock {
                 *cold = self.cold_call_sites();
             }
             crate::inst::LlInst::CallIndirect { cold, .. } => *cold = self.cold_call_sites(),
+            crate::inst::LlInst::Store { ptr, .. } => {
+                if let Some(guard) = self.counter.thread_guard(ptr) {
+                    let (callee, args) = guard.before_store();
+                    self.emit_thread_guard(callee, args);
+                }
+            }
+            crate::inst::LlInst::Load { dst, ty, ptr, .. } => {
+                if let Some(guard) = self.counter.thread_guard(ptr) {
+                    let (dst, ty) = (dst.clone(), *ty);
+                    self.instructions.push(inst);
+                    let value = if ty == crate::types::I64 {
+                        self.bitcast_i64_to_double(&dst)
+                    } else {
+                        debug_assert_eq!(ty, crate::types::DOUBLE, "a file-level slot is a word");
+                        dst
+                    };
+                    if let Some((callee, args)) = guard.after_load(&value) {
+                        self.emit_thread_guard(callee, args);
+                    }
+                    return;
+                }
+            }
             _ => {}
         }
         self.instructions.push(inst);
+    }
+
+    /// Call a file-level variable guard (`codegen::thread_guard`). It returns
+    /// having done nothing or throws, and never collects: no revalidation, no
+    /// root refresh, only the unwind edge of an open handler scope.
+    fn emit_thread_guard(&mut self, callee: &str, args: Vec<(LlvmType, String)>) {
+        if let Some(lpad) = self.counter.current_eh_unwind_label() {
+            let cont = format!("eh.cont{}", self.counter.next());
+            let args: Vec<String> = args.iter().map(|(t, v)| format!("{t} {v}")).collect();
+            self.emit(format!(
+                "invoke void @{callee}({}) \"gc-leaf-function\" to label %{cont} unwind label %{lpad}",
+                args.join(", ")
+            ));
+            self.emit_inline_label(&cont);
+        } else {
+            self.instructions.push(crate::inst::LlInst::Call {
+                dst: None,
+                ret: "void",
+                callee: callee.to_string(),
+                args,
+                cconv: None,
+                gc_leaf: true,
+                no_inline: false,
+                cold: false,
+            });
+        }
     }
 
     fn emit(&mut self, line: impl Into<String>) {
@@ -746,6 +796,22 @@ impl LlBlock {
             ptr: ptr.to_string(),
             flavor: crate::inst::LoadFlavor::Plain,
         });
+        r
+    }
+
+    /// Load the word of a file-level slot only to compare it with a value the
+    /// code already holds. Nothing is read through it, so it takes no thread
+    /// guard (`codegen::thread_guard`): on a worker it equals no local object.
+    pub(crate) fn load_slot_identity(&mut self, ty: LlvmType, ptr: &str) -> String {
+        let r = self.reg();
+        if !self.terminated {
+            self.instructions.push(crate::inst::LlInst::Load {
+                dst: r.clone(),
+                ty,
+                ptr: ptr.to_string(),
+                flavor: crate::inst::LoadFlavor::Plain,
+            });
+        }
         r
     }
 

@@ -49,14 +49,34 @@ pub(super) fn owners(ctx: &CompilationContext, path: &Path) -> Vec<(String, Stri
         .collect()
 }
 
+/// Every module's import bindings, resolved over the program.
+pub(super) struct ProgramScopes(BTreeMap<PathBuf, Scope>);
+
+impl ProgramScopes {
+    pub(super) fn of(ctx: &CompilationContext) -> Self {
+        Self(
+            ctx.native_modules
+                .iter()
+                .map(|(path, module)| (path.clone(), Scope::of(ctx, path, module)))
+                .collect(),
+        )
+    }
+
+    /// The module and the local name there that import binding `local` of
+    /// `path` names, when ResolveExport finds exactly one.
+    pub(super) fn import(&self, path: &Path, local: &str) -> Option<(&Path, &str)> {
+        let (source, imported) = self.0.get(path)?.imports.get(local)?;
+        match resolve_export(&self.0, source.as_ref()?, imported, &mut HashSet::new()) {
+            Resolution::Binding(owner, name) => Some((owner, name)),
+            Resolution::Missing | Resolution::Unclear => None,
+        }
+    }
+}
+
 /// `entry` offers no literal: its evaluation state is not one an importer's
 /// start can ask for, and whoever imports it is on a cycle with it.
 pub(super) fn fold(ctx: &mut CompilationContext, entry: &Path) -> Folded {
-    let scopes: BTreeMap<PathBuf, Scope> = ctx
-        .native_modules
-        .iter()
-        .map(|(path, module)| (path.clone(), Scope::of(ctx, path, module)))
-        .collect();
+    let ProgramScopes(scopes) = ProgramScopes::of(ctx);
 
     // Importer -> (local name, exporting module, the binding's name there).
     let mut reads: BTreeMap<&Path, Vec<(&str, &Path, &str)>> = BTreeMap::new();

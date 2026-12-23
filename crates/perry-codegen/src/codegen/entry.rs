@@ -654,6 +654,8 @@ pub(super) fn compile_module_entry(
         };
         let hands_argv = main.params.len() == 2;
         main.startup = true;
+        // The entry module's own body runs on the main thread only.
+        main.set_thread_guards(None);
         main.add_pre_return_void_call("js_typed_feedback_maybe_dump_trace");
         let _ = main.create_block("entry");
         if has_native_staticlib_anchor {

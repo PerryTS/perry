@@ -1175,6 +1175,14 @@ impl LlFunction {
         self.reg_counter.set_null_guard_global(global);
     }
 
+    /// See `RegCounter::set_thread_guards`.
+    pub(crate) fn set_thread_guards(
+        &self,
+        guards: Option<crate::codegen::thread_guard::ThreadGuards>,
+    ) {
+        self.reg_counter.set_thread_guards(guards);
+    }
+
     /// Whether this function's define header (and every declare of it) must
     /// carry the `preserve_nonecc` calling convention (#8175). Render-time
     /// lookup against the module registry, so define order never matters.

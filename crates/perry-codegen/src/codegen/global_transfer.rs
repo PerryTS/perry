@@ -163,9 +163,11 @@ fn emit_accessor(llmod: &mut LlModule, t: &GlobalTransfer) {
     let _ = f.create_block("gread.check");
     let _ = f.create_block("gread.canonical");
     let _ = f.create_block("gread.cold");
+    let _ = f.create_block("gread.leaf");
     let label =
         |f: &mut crate::function::LlFunction, i: usize| f.block_mut(i).unwrap().label.clone();
     let (ready, check, canonical, cold) = (label(f, 1), label(f, 2), label(f, 3), label(f, 4));
+    let leaf = label(f, 5);
     let entry = cache_entry(f, 0, t);
     let blk = f.block_mut(0).unwrap();
     let state_ptr = blk.gep_inbounds(
@@ -192,7 +194,11 @@ fn emit_accessor(llmod: &mut LlModule, t: &GlobalTransfer) {
         MATERIALIZE,
         &[(I64, &args[0]), (I64, &args[1]), (I64, &args[2])],
     );
-    blk.ret(DOUBLE, &v);
+    // The call may have found a value that is no leaf: read the slot.
+    let state = blk.load(I64, &state_ptr);
+    let is_nonleaf = blk.icmp_eq(I64, &state, STATE_CANONICAL_NONLEAF);
+    blk.cond_br(&is_nonleaf, &canonical, &leaf);
+    f.block_mut(5).unwrap().ret(DOUBLE, &v);
 }
 
 fn cold_args(blk: &mut crate::block::LlBlock, t: &GlobalTransfer, entry: &str) -> [String; 3] {
@@ -251,8 +257,12 @@ pub(crate) fn emit_read(ctx: &mut FnCtx<'_>, t: &GlobalTransfer) -> String {
         MATERIALIZE,
         &[(I64, &args[0]), (I64, &args[1]), (I64, &args[2])],
     );
-    let cold_end = ctx.block().label.clone();
-    ctx.block().br(&merge_label);
+    // The call may have found a value that is no leaf: read the slot.
+    let blk = ctx.block();
+    let state = blk.load(I64, &state_ptr);
+    let is_nonleaf = blk.icmp_eq(I64, &state, STATE_CANONICAL_NONLEAF);
+    let cold_end = blk.label.clone();
+    blk.cond_br(&is_nonleaf, &canonical_label, &merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(
