@@ -215,12 +215,19 @@ impl LlBlock {
             // An intrinsic is no call, and neither is a root-lowering
             // directive (`js_shadow_*`): the native-roots lowering reads it
             // as written and erases it (`function/precise_roots.rs`).
-            crate::inst::LlInst::Call { callee, cold, .. }
-                if !crate::gc_call_effects::site_never_cold(callee) =>
-            {
+            crate::inst::LlInst::Call {
+                callee,
+                cold,
+                frame,
+                ..
+            } if !crate::gc_call_effects::site_never_cold(callee) => {
                 *cold = self.cold_call_sites();
+                *frame = self.counter.copied_frame();
             }
-            crate::inst::LlInst::CallIndirect { cold, .. } => *cold = self.cold_call_sites(),
+            crate::inst::LlInst::CallIndirect { cold, frame, .. } => {
+                *cold = self.cold_call_sites();
+                *frame = self.counter.copied_frame();
+            }
             crate::inst::LlInst::Store { ptr, .. } => {
                 if let Some(guard) = self.counter.thread_guard(ptr) {
                     let (callee, args) = guard.before_store();
@@ -270,6 +277,7 @@ impl LlBlock {
                 gc_leaf: true,
                 no_inline: false,
                 cold: false,
+                frame: self.counter.copied_frame(),
             });
         }
     }
@@ -1151,6 +1159,7 @@ impl LlBlock {
                 gc_leaf: false,
                 no_inline: false,
                 cold: false,
+                frame: None,
             });
             return r;
         }
@@ -1684,7 +1693,7 @@ impl LlBlock {
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
             let inline_attr = if no_inline { " noinline" } else { "" };
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
-            let cold_attr = self.cold_site_attr();
+            let cold_attr = self.site_attrs();
             // `nothrow_callee` keeps intrinsics and directives out of this
             // path, so `cold` here never lands on one of them.
             debug_assert!(
@@ -1705,6 +1714,7 @@ impl LlBlock {
                 gc_leaf,
                 no_inline,
                 cold: false,
+                frame: None,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1735,7 +1745,7 @@ impl LlBlock {
         if let Some((cont, lpad)) = self.eh_invoke_suffix(func_name) {
             let arg_str = format_args(args);
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
-            let cold_attr = self.cold_site_attr();
+            let cold_attr = self.site_attrs();
             debug_assert!(
                 cold_attr.is_empty() || !crate::gc_call_effects::site_never_cold(func_name)
             );
@@ -1754,6 +1764,7 @@ impl LlBlock {
                 gc_leaf: false,
                 no_inline: false,
                 cold: false,
+                frame: None,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1811,7 +1822,7 @@ impl LlBlock {
             let arg_str = format_args(args);
             let cont = format!("eh.cont{}", self.counter.next());
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
-            let cold_attr = self.cold_site_attr();
+            let cold_attr = self.site_attrs();
             self.emit(format!(
                 "{} = invoke {} {}({}){}{} to label %{} unwind label %{}",
                 r, ret_ty, fn_ptr, arg_str, cold_attr, leaf_attr, cont, lpad
@@ -1825,6 +1836,7 @@ impl LlBlock {
                 args: args.iter().map(|(t, v)| (*t, v.to_string())).collect(),
                 gc_leaf,
                 cold: false,
+                frame: None,
             });
         }
         self.keep_byte_owners_after_call(None);
@@ -1902,12 +1914,12 @@ impl LlBlock {
         self.counter.is_cold_arm(&self.label) && crate::module::cold_paths_enabled()
     }
 
-    fn cold_site_attr(&self) -> &'static str {
-        if self.cold_call_sites() {
-            " cold"
-        } else {
-            ""
-        }
+    /// What [`Self::push_inst`] states at a call, for an `invoke` line.
+    fn site_attrs(&self) -> String {
+        let cold = if self.cold_call_sites() { " cold" } else { "" };
+        let frame = self.counter.copied_frame();
+        let frame = frame.map(|f| crate::inst::copied_frame_attr(&f));
+        format!("{cold}{}", frame.unwrap_or_default())
     }
 
     pub fn cond_br(&mut self, cond: &str, true_label: &str, false_label: &str) {

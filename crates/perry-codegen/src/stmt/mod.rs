@@ -495,6 +495,22 @@ fn lower_return_expr(ctx: &mut FnCtx<'_>, expr: &perry_hir::Expr) -> Result<Stri
 }
 
 pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
+    if let Some(border) = perry_hir::CopiedFrame::of(stmt) {
+        match border {
+            perry_hir::CopiedFrame::Start(func) => {
+                let symbol = ctx.func_names.get(&func).cloned().ok_or_else(|| {
+                    anyhow::anyhow!("statements copied from function {func}, which has no symbol")
+                })?;
+                ctx.func.enter_copied_frame(&symbol);
+            }
+            perry_hir::CopiedFrame::End => ctx.func.leave_copied_frame(),
+            perry_hir::CopiedFrame::Emptied => {
+                ctx.block().call_void("llvm.trap", &[]);
+                ctx.block().unreachable();
+            }
+        }
+        return Ok(());
+    }
     // A receiver run is straight-line code; it never enters or
     // leaves a branch, a loop or a handler.
     let straight = matches!(stmt, Stmt::Expr(_) | Stmt::Let { .. } | Stmt::Return(_, _));

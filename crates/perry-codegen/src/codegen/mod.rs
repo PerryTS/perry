@@ -227,6 +227,7 @@ pub(crate) use typed_entry::{
 #[cfg(test)]
 mod unknown_func_tests;
 
+pub use closed_targets::copied_frames_named;
 pub(crate) use closure::emit_typed_capture_guard;
 pub(crate) use function::arena_threaded_function_body_name;
 pub(crate) use helpers::{

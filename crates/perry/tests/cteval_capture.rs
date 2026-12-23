@@ -619,3 +619,44 @@ fn perry_cteval_zero_turns_it_off() {
         "imaged with PERRY_CTEVAL=0\n{stderr}\n{verify}"
     );
 }
+
+/// Helpers that loop over a typed array are copied into the functions of a
+/// module that runs at build time: the image holds what the copies computed,
+/// and the program goes on with it at run time.
+#[test]
+fn a_module_with_copied_loop_helpers_is_imaged() {
+    let table = r#"// Runs at build time: its helpers are copied into `build` and `mix`.
+function fill(a: Uint8Array, n: number, v: number): void { for (let i = 0; i < n; i++) a[i] = (i ^ (v << 1)) & 255; }
+function sum(a: Uint8Array, n: number): number { let s = 0; for (let i = 0; i < n; i++) s = s ^ (a[i] << (i & 7)); return s; }
+function both(a: Uint8Array, n: number): number { let s = 0; for (let i = 0; i < n; i++) s = (s << 1) ^ a[i]; return s; }
+function build(v: number): Uint8Array {
+  const a = new Uint8Array(6000);
+  for (let r = 1; r < 4; r++) { fill(a, 1500 * r, v ^ r); a[r] = sum(a, 40 * r) & 255; a[r + 9] = both(a, 9) & 255; }
+  return a;
+}
+export const table = build(5);
+export const small = build(11);
+export function mix(n: number): number { let r = 0; for (let j = 0; j < 3; j++) { r = r ^ both(table, n + j); fill(small, n, j + 1); r = r ^ sum(small, n); } return r; }
+"#;
+    let main = r#"import { table, small, mix } from "./tables.ts";
+console.log(table[1], table[2], table[3], table[10], table[21], table[5999], small[4], small[11]);
+for (let n = 0; n < 6100; n += 700) console.log(n, mix(n), table[n], small[n]);
+"#;
+    let expected = "13 14 222 6 25 0 20 27\n0 25 12 16\n700 1403961436 176 172\n1400 -1254440910 116 104\n2100 1420580798 56 36\n2800 -984956232 252 224\n3500 1403729748 160 188\n4200 356161482 100 120\n4900 498 0 0\n5600 0 0 0\n";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_tsv, _txt, stdout) = compile(dir.path(), &[("main.ts", main), ("tables.ts", table)]);
+    assert_eq!(image_status(dir.path(), "tables_ts"), "imaged");
+    assert_eq!(stdout, expected);
+    let out = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .current_dir(dir.path())
+        .env("PERRY_CTEVAL", "1")
+        .env("PERRY_INLINE_LOOP_HELPER", "diag")
+        .args(["compile", "main.ts", "-o", "again", "--no-cache"])
+        .output()
+        .expect("run perry compile");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    for name in ["fill", "sum", "both"] {
+        let line = format!("# loop helper {name} copied");
+        assert!(stderr.contains(&line), "no copy of {name}\n{stderr}");
+    }
+}

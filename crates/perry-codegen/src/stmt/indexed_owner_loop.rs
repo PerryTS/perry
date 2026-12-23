@@ -71,6 +71,8 @@ struct Plan {
     int_writes: BTreeMap<u32, Lane>,
     nested: BTreeMap<u32, i64>,
     carried: BTreeSet<u32>,
+    /// The initializers of the locals the body declares.
+    inits: BTreeMap<u32, Expr>,
     depth: u32,
     /// Receiver, index, and the bytes or elements the access reaches past it.
     indices: Vec<(u32, Expr, u32)>,
@@ -475,6 +477,7 @@ impl Plan {
                         if !*mutable || self.fixed.contains(id) {
                             self.defs.insert(*id, init.clone());
                         }
+                        self.inits.insert(*id, init.clone());
                     }
                     self.locals.insert(*id);
                 }
@@ -2181,13 +2184,21 @@ pub(super) fn lower(
     }
     for id in &p.carried {
         if !slots.contains_key(id) {
-            let lane = Lane::of_sum(&p, *id);
+            let lane = match Lane::of_sum(&p, *id) {
+                Lane::F64 => Lane::of_let(&p, *id, &slots),
+                sum => sum,
+            };
             slots.insert(*id, (ctx.func.alloca_entry(lane.ty()), lane));
         }
     }
     // Integer slots require that the INITIAL value is in the lane too:
     // ToInt32 on entry alone would change an addition/read before first write.
     for (id, (_, lane)) in &slots {
+        // A local the body declares has no value here (`Lane::of_let`). Any
+        // other one does, also one some iteration may leave unwritten.
+        if !values.contains_key(id) {
+            continue;
+        }
         if !lane.holds(ctx, *id) {
             let f = values[id].f64(ctx);
             let i = values[id].i32(ctx);

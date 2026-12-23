@@ -1826,6 +1826,7 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                 gc_leaf,
                 no_inline,
                 cold,
+                frame,
             } => {
                 let mut argv: Vec<BasicMetadataValueEnum> = Vec::with_capacity(args.len());
                 let mut argtys: Vec<inkwell::types::BasicMetadataTypeEnum> =
@@ -1878,6 +1879,13 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                         self.ctx.create_enum_attribute(id, 0),
                     );
                 }
+                if let Some(symbol) = frame {
+                    site.add_attribute(
+                        inkwell::attributes::AttributeLoc::Function,
+                        self.ctx
+                            .create_string_attribute(crate::function::COPIED_FRAME_ATTR, symbol),
+                    );
+                }
                 if *gc_leaf {
                     site.add_attribute(
                         inkwell::attributes::AttributeLoc::Function,
@@ -1899,6 +1907,7 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                 args,
                 gc_leaf,
                 cold,
+                frame,
             } => {
                 let mut argv: Vec<BasicMetadataValueEnum> = Vec::with_capacity(args.len());
                 let mut argtys: Vec<inkwell::types::BasicMetadataTypeEnum> =
@@ -1921,6 +1930,13 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                     site.add_attribute(
                         inkwell::attributes::AttributeLoc::Function,
                         self.ctx.create_enum_attribute(id, 0),
+                    );
+                }
+                if let Some(symbol) = frame {
+                    site.add_attribute(
+                        inkwell::attributes::AttributeLoc::Function,
+                        self.ctx
+                            .create_string_attribute(crate::function::COPIED_FRAME_ATTR, symbol),
                     );
                 }
                 if *gc_leaf {
