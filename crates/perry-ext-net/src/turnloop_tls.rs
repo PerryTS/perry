@@ -31,6 +31,8 @@
 
 use std::sync::Arc;
 
+use crate::server_tls::{Accepted, ServerTls};
+
 use turnloop_tls::rustls::{
     self,
     unbuffered::{ConnectionState, EncodeError, UnbufferedStatus},
@@ -127,30 +129,6 @@ impl Endpoint for rustls::server::UnbufferedServerConnection {
     }
 }
 
-/// Reports the name each ClientHello asks for. rustls exposes a server's SNI
-/// only on its buffered connection; certificate selection sees it on both.
-#[derive(Debug)]
-struct SniObserver {
-    inner: Arc<dyn rustls::server::ResolvesServerCert>,
-    requested: Arc<std::sync::OnceLock<String>>,
-}
-
-impl rustls::server::ResolvesServerCert for SniObserver {
-    fn resolve(
-        &self,
-        hello: rustls::server::ClientHello<'_>,
-    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
-        if let Some(name) = hello.server_name() {
-            let _ = self.requested.set(name.to_owned());
-        }
-        self.inner.resolve(hello)
-    }
-
-    fn only_raw_public_keys(&self) -> bool {
-        self.inner.only_raw_public_keys()
-    }
-}
-
 enum Session {
     Client(Box<rustls::client::UnbufferedClientConnection>),
     Server(Box<rustls::server::UnbufferedServerConnection>),
@@ -161,8 +139,8 @@ pub struct TlsSession {
     session: Session,
     /// The name a client verifies its peer against; a server has none.
     server_name: Option<rustls::pki_types::ServerName<'static>>,
-    /// The SNI a server's client sent; never set on a client session.
-    requested_name: Arc<std::sync::OnceLock<String>>,
+    /// The server's side of the connection; a client session has none.
+    accepted: Option<Arc<Accepted>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -200,25 +178,25 @@ impl TlsSession {
     }
 
     /// A server session for an accepted `https` / `tls` connection.
-    pub fn server(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
-        let requested = Arc::new(std::sync::OnceLock::new());
-        let mut config = (*config).clone();
-        config.cert_resolver = Arc::new(SniObserver {
-            inner: config.cert_resolver.clone(),
-            requested: requested.clone(),
-        });
-        let conn = rustls::server::UnbufferedServerConnection::new(Arc::new(config))
-            .map_err(|e| node_message(&e))?;
-        let mut session = Self::with(Session::Server(Box::new(conn)), None);
-        session.requested_name = requested;
+    pub fn server(tls: &Arc<ServerTls>) -> Result<Self, String> {
+        let (config, accepted) = tls.accept();
+        let mut session = Self::server_over(config)?;
+        session.accepted = Some(accepted);
         Ok(session)
+    }
+
+    /// A server session that vouches for no client.
+    pub(crate) fn server_over(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
+        let conn = rustls::server::UnbufferedServerConnection::new(config)
+            .map_err(|e| node_message(&e))?;
+        Ok(Self::with(Session::Server(Box::new(conn)), None))
     }
 
     fn with(session: Session, server_name: Option<rustls::pki_types::ServerName<'static>>) -> Self {
         Self {
             session,
             server_name,
-            requested_name: Arc::default(),
+            accepted: None,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -261,9 +239,8 @@ impl TlsSession {
         self.server_name.as_ref()
     }
 
-    /// The SNI host name a server session's client asked for.
-    pub fn requested_server_name(&self) -> Option<&str> {
-        self.requested_name.get().map(String::as_str)
+    pub(crate) fn accepted(&self) -> Option<&Accepted> {
+        self.accepted.as_deref()
     }
 
     pub fn is_client(&self) -> bool {
@@ -390,6 +367,9 @@ impl TlsSession {
         for _ in 0..4096 {
             let action = match &mut self.session {
                 Session::Client(c) => step(c.as_mut(), &mut self.buffers),
+                Session::Server(s) if perry_tls_session::needs_header(s, &self.buffers.input) => {
+                    break;
+                }
                 Session::Server(s) => step(s.as_mut(), &mut self.buffers),
             };
             if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
@@ -423,7 +403,10 @@ fn step<E: Endpoint>(tls: &mut E, b: &mut Buffers) -> Action {
     let mut discard = discard;
     let action = match state {
         Err(error) => {
-            b.failed = Some(node_message(&error));
+            b.failed = Some(match perry_tls_session::not_tls_code(&error, &b.input) {
+                Some(code) => format!("{code}: {error}"),
+                None => node_message(&error),
+            });
             Action::Blocked
         }
         Ok(ConnectionState::EncodeTlsData(mut encode)) => {
@@ -662,6 +645,14 @@ pub fn node_failure(failure: &str) -> (&str, String) {
 
 /// Node's cause code alone, for `err.code`.
 pub fn node_code(error: &rustls::Error) -> &'static str {
+    use rustls::{Error, PeerIncompatible::*};
+    match error {
+        Error::NoCertificatesPresented => return "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
+        Error::PeerIncompatible(
+            Tls12NotOffered | Tls12NotOfferedOrEnabled | SupportedVersionsExtensionRequired,
+        ) => return "ERR_SSL_UNSUPPORTED_PROTOCOL",
+        _ => {}
+    }
     crate::tls::node_cause(error)
         .map(|(code, _)| code)
         .unwrap_or_else(|| turnloop_tls::node_error_code(error))

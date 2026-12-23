@@ -630,6 +630,7 @@ pub fn lower_module_full_with_browser_context(
     browser_code_type: Option<crate::BrowserCodeType>,
 ) -> Result<(Module, ClassId)> {
     let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
+    crate::patched_builtins::begin_direct_calls(source_file_path);
     #[cfg(feature = "native-frontend-host")]
     let native_facts = super::native_compiled_module::parse(ast_module, source_file_path);
     if browser_code_type.is_some() && !crate::NATIVE_FRONTEND_HOST {
@@ -732,6 +733,8 @@ pub fn lower_module_full_with_browser_context(
         Some(goal) => goal == crate::BrowserCodeType::Module,
         None => module_has_module_goal(ast_module, source_file_path) || ctx.native_syntactic_module,
     };
+    ctx.commonjs_locals = browser_code_type.is_none()
+        && (!ctx.module_goal_is_module || super::module_strict::is_commonjs_wrap(ast_module));
     ctx.current_strict = ctx.module_strict;
     if let Some(seed) = imported_class_fields {
         ctx.seed_imported_class_fields(seed);
@@ -1756,27 +1759,9 @@ pub fn lower_module_full_with_browser_context(
     // also go through the box so they observe each other's writes. Without
     // this pass, a `get: () => value` sibling of `inc: () => value++` captures
     // the raw initial value instead of the shared boxed binding.
-    widen_mutable_captures_stmts(&mut module.init);
-    for func in &mut module.functions {
-        widen_mutable_captures_stmts(&mut func.body);
-    }
-    for class in &mut module.classes {
-        for method in &mut class.methods {
-            widen_mutable_captures_stmts(&mut method.body);
-        }
-        for (_, getter) in &mut class.getters {
-            widen_mutable_captures_stmts(&mut getter.body);
-        }
-        for (_, setter) in &mut class.setters {
-            widen_mutable_captures_stmts(&mut setter.body);
-        }
-        for static_method in &mut class.static_methods {
-            widen_mutable_captures_stmts(&mut static_method.body);
-        }
-        if let Some(ref mut ctor) = class.constructor {
-            widen_mutable_captures_stmts(&mut ctor.body);
-        }
-    }
+    crate::walker::module_for_each_code_root_mut(&mut module, &mut |root| {
+        widen_mutable_captures_stmts(root.stmts)
+    });
 
     // A classic `for` head binding that is written after a closure captured it:
     // one binding per iteration. Reads the prelude ids, so take them now, and
@@ -1791,62 +1776,17 @@ pub fn lower_module_full_with_browser_context(
     // the `Stmt::Let` can live in different bodies), then rewrite.
     {
         let mut widening = crate::lower::type_widening::TypeWidening::from_module(&module);
-        widening.collect(&module.init);
-        for func in &module.functions {
-            widening.collect(&func.body);
-        }
-        for class in &module.classes {
-            for method in &class.methods {
-                widening.collect_in_class(&class.name, &method.body);
+        crate::walker::module_for_each_code_root_mut(&mut module, &mut |root| {
+            // Static members bind `this` to the constructor, not an instance:
+            // only instance members get instance-style `this`/`super` facts.
+            match root.instance_class {
+                Some(class) => widening.collect_in_class(class, root.stmts),
+                None => widening.collect(root.stmts),
             }
-            // `getters`/`setters` hold both instance and static accessors
-            // (static ones flagged in `static_accessor_fn_ids`). Static
-            // accessors bind `this` to the constructor, not an instance, so
-            // only instance accessors get instance-style `this`/`super` facts.
-            for (_, getter) in &class.getters {
-                if class.static_accessor_fn_ids.contains(&getter.id) {
-                    widening.collect(&getter.body);
-                } else {
-                    widening.collect_in_class(&class.name, &getter.body);
-                }
-            }
-            for (_, setter) in &class.setters {
-                if class.static_accessor_fn_ids.contains(&setter.id) {
-                    widening.collect(&setter.body);
-                } else {
-                    widening.collect_in_class(&class.name, &setter.body);
-                }
-            }
-            // Static methods bind `this` to the constructor, not an instance,
-            // so instance-member resolution would be wrong — keep it bare.
-            for static_method in &class.static_methods {
-                widening.collect(&static_method.body);
-            }
-            if let Some(ref ctor) = class.constructor {
-                widening.collect_in_class(&class.name, &ctor.body);
-            }
-        }
-        widening.apply(&mut module.init);
-        for func in &mut module.functions {
-            widening.apply(&mut func.body);
-        }
-        for class in &mut module.classes {
-            for method in &mut class.methods {
-                widening.apply(&mut method.body);
-            }
-            for (_, getter) in &mut class.getters {
-                widening.apply(&mut getter.body);
-            }
-            for (_, setter) in &mut class.setters {
-                widening.apply(&mut setter.body);
-            }
-            for static_method in &mut class.static_methods {
-                widening.apply(&mut static_method.body);
-            }
-            if let Some(ref mut ctor) = class.constructor {
-                widening.apply(&mut ctor.body);
-            }
-        }
+        });
+        crate::walker::module_for_each_code_root_mut(&mut module, &mut |root| {
+            widening.apply(root.stmts)
+        });
     }
 
     // Post-pass: infer `extends_name` from `extends_expr` for the bare-factory

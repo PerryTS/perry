@@ -224,14 +224,13 @@ pub(super) fn lower_sqlite_database_ctor<'a>(
     args: &'a [Expr],
     group: &mut RootedGroup<'a>,
 ) -> Result<String> {
-    let path = if args.is_empty() {
-        "0".to_string()
-    } else {
-        let filename = adopt_leading_arg_discard_rest(ctx, args, group)?;
-        super::raw_string_ptr_of(ctx, &filename)
-    };
+    let (filename, options) = adopt_two_leading_args_discard_rest(ctx, args, group)?;
     let blk = ctx.block();
-    let handle = blk.call(I64, "js_sqlite_open", &[(I64, &path)]);
+    let handle = blk.call(
+        I64,
+        "js_better_sqlite3_open",
+        &[(DOUBLE, &filename), (DOUBLE, &options)],
+    );
     Ok(crate::expr::nanbox_inline::nanbox_handle_inline(
         blk, &handle,
     ))
@@ -1010,9 +1009,10 @@ pub(super) fn lower_builtin_new<'a>(
         }
         "Response" => {
             // new Response(body?, init?) — init = { status?, statusText?, headers? }
-            // The body's conversion leaves part of it (bytes, stream, content
-            // type) in per-thread state for js_response_new, so it runs after
-            // the init: a Response or Request built there would consume it.
+            // As in node, the body's `toString` runs before the init is read.
+            // The extraction runs last: it leaves part of the body (bytes,
+            // stream, content type) in per-thread state for js_response_new,
+            // which a Response or Request built by the init would consume.
             let has_init = args.len() >= 2;
             let body_root = match args.first() {
                 Some(body) => Some(group.lower(ctx, body, has_init)?),
@@ -1020,27 +1020,34 @@ pub(super) fn lower_builtin_new<'a>(
             };
 
             // Default init: status=200, statusText=null, headers=0
-            let (status_val, status_text_ptr, headers_handle) = if has_init {
-                super::options::lower_response_init(ctx, &args[1])?
+            let (body, status_val, status_text_ptr, headers_handle) = if has_init {
+                super::options::lower_response_init(ctx, &args[1], |ctx| {
+                    let Some(root) = body_root else {
+                        return Ok(None);
+                    };
+                    let body = group.reread(ctx, root)?;
+                    let convert = "js_response_body_convert";
+                    Ok(Some(ctx.block().call(DOUBLE, convert, &[(DOUBLE, &body)])))
+                })?
             } else {
-                ("200.0".to_string(), "0".to_string(), "0.0".to_string())
+                let body = body_root.map(|root| group.reread(ctx, root)).transpose()?;
+                let (text, headers) = ("0".to_string(), "0.0".to_string());
+                (body, "200.0".to_string(), text, headers)
             };
-            // The conversion can run the body's `toString`.
+            // The extraction of a body can allocate, and run an override of
+            // `toString` on a URLSearchParams.
             let status_root = group.adopt_emitted(ctx, rooting::Repr::Boxed, &status_val, has_init);
             let text_root =
                 group.adopt_emitted(ctx, rooting::Repr::Ptr, &status_text_ptr, has_init);
             let headers_root =
                 group.adopt_emitted(ctx, rooting::Repr::Boxed, &headers_handle, has_init);
 
-            ctx.block().call(DOUBLE, "js_response_body_init_reset", &[]);
-            // js_response_body_init_ptr, not the plain string coercion, so a
-            // ReadableStream body (Hono's `new Response(res.body, res)` header
-            // re-wrap) is taken as a stream, not stringified to its handle.
-            let body_ptr = match body_root {
-                Some(root) => {
-                    let v = group.reread(ctx, root)?;
+            // Not the plain string coercion, so a ReadableStream body (Hono's
+            // `new Response(res.body, res)` header re-wrap) is taken as a stream.
+            let body_ptr = match body {
+                Some(body) => {
                     ctx.block()
-                        .call(I64, "js_response_body_init_ptr", &[(DOUBLE, &v)])
+                        .call(I64, "js_response_body_init_ptr", &[(DOUBLE, &body)])
                 }
                 None => "0".to_string(),
             };

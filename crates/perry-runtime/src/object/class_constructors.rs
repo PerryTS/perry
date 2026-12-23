@@ -39,7 +39,42 @@ pub extern "C" fn js_class_object_refresh_capture_values(
     if object.is_null() {
         return;
     }
+    // The capture list is no property of the program: `Object.freeze(C)` does
+    // not fix it. A frozen class object keeps its array and takes the values.
+    let frozen = unsafe {
+        crate::value::addr_class::try_read_gc_header(object as usize)
+            .is_some_and(|header| header._reserved & crate::gc::OBJ_FLAG_FROZEN != 0)
+    };
+    if frozen {
+        if let (Some(held), Some(current)) = (capture_array(class_value), array_of(captures)) {
+            let len =
+                crate::array::js_array_length(held).min(crate::array::js_array_length(current));
+            for index in 0..len {
+                let value = crate::array::js_array_get_f64(current, index);
+                crate::array::js_array_set_f64(held, index, value);
+            }
+        }
+        return;
+    }
     super::js_object_set_field_by_name(object, key as *const crate::StringHeader, captures);
+}
+
+fn array_of(value: f64) -> Option<*mut crate::array::ArrayHeader> {
+    let value = crate::value::JSValue::from_bits(value.to_bits());
+    if !value.is_pointer() {
+        return None;
+    }
+    let array = value.as_pointer::<crate::array::ArrayHeader>();
+    (!array.is_null()).then_some(array as *mut crate::array::ArrayHeader)
+}
+
+/// The capture list a class object carries.
+fn capture_array(class_value: f64) -> Option<*mut crate::array::ArrayHeader> {
+    array_of(super::js_object_get_own_field_or_undef(
+        class_value,
+        b"__perry_ctor_caps".as_ptr(),
+        17,
+    ))
 }
 
 /// Read a static method capture from the actual receiver when it is a fresh
@@ -139,14 +174,8 @@ pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f6
 /// (`capture_owner_for_template` only answers with one), so this does not
 /// repeat that registry check on the static-method prologue's hot path.
 fn class_object_capture_slot(class_value: f64, index: u32) -> Option<f64> {
-    let caps_value =
-        super::js_object_get_own_field_or_undef(class_value, b"__perry_ctor_caps".as_ptr(), 17);
-    let caps = crate::value::JSValue::from_bits(caps_value.to_bits());
-    if !caps.is_pointer() {
-        return None;
-    }
-    let array = caps.as_pointer::<crate::array::ArrayHeader>();
-    if array.is_null() || index >= crate::array::js_array_length(array) {
+    let array = capture_array(class_value)?;
+    if index >= crate::array::js_array_length(array) {
         return None;
     }
     Some(crate::array::js_array_get_f64(array, index))

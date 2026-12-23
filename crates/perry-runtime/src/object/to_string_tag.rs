@@ -127,6 +127,9 @@ pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
     if crate::object::url_layout::is_url_object_shape(obj as *mut ObjectHeader) {
         return Some("URL");
     }
+    if crate::node_submodules::blob::is_blob_object(obj) {
+        return Some("Blob");
+    }
     if crate::url_hooks::shape_is_url_search_params(obj) {
         return Some("URLSearchParams");
     }

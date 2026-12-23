@@ -883,20 +883,13 @@ fn lower_assignment_target(
                                     Some("__set_strictContentLength")
                                 }
                                 // #2154 — `http.Agent` / `https.Agent` tunable
-                                // properties + the `createConnection` /
-                                // `createSocket` overrides. PR #2264 added the
-                                // FFI setters + native-table entries but never
-                                // wired the assignment path, so `agent.<prop> =
-                                // x` silently no-op'd. Route them to the
-                                // `__set_<name>` NativeMethodCall here.
+                                // properties, which its native record keeps.
                                 ("Agent", "protocol") => Some("__set_protocol"),
                                 ("Agent", "maxSockets") => Some("__set_maxSockets"),
                                 ("Agent", "maxFreeSockets") => Some("__set_maxFreeSockets"),
                                 ("Agent", "maxTotalSockets") => Some("__set_maxTotalSockets"),
                                 ("Agent", "keepAlive") => Some("__set_keepAlive"),
                                 ("Agent", "keepAliveMsecs") => Some("__set_keepAliveMsecs"),
-                                ("Agent", "createConnection") => Some("__set_createConnection"),
-                                ("Agent", "createSocket") => Some("__set_createSocket"),
                                 _ => None,
                             };
                             if let Some(method) = setter_method {
@@ -942,12 +935,13 @@ fn lower_assignment_target(
                             matches!(
                                 new_expr.callee.as_ref(),
                                 ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
+                                    && !ctx.shadows_unqualified_global("URL")
                             ) && !super::native_host_constructs(ctx, &new_expr.callee)
+                                && !super::constructs_written_global(ctx, new_expr)
                         }
-                        ast::Expr::Ident(ident) => ctx
-                            .lookup_local_type(ident.sym.as_ref())
-                            .map(|ty| matches!(ty, Type::Named(n) if n == "URL"))
-                            .unwrap_or(false),
+                        ast::Expr::Ident(ident) => {
+                            ctx.local_is_builtin_instance(ident.sym.as_ref(), "URL")
+                        }
                         _ => false,
                     };
                     if is_url_recv {

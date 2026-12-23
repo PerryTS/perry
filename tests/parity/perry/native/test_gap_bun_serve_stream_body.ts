@@ -17,6 +17,14 @@ const two = () =>
       console.log("cancelled");
     },
   });
+const fails = () =>
+  new ReadableStream({
+    async start(c) {
+      c.enqueue("st");
+      await sleep(10);
+      throw "boom";
+    },
+  });
 const block = new Uint8Array(65536);
 let pulled = 0;
 
@@ -59,6 +67,10 @@ const server: any = Bun.serve({
             },
           }),
         );
+      case "/tee":
+        return new Response(fails().tee()[0]);
+      case "/transform":
+        return new Response(fails().pipeThrough(new TransformStream()));
       case "/endless":
         return new Response(
           new ReadableStream({
@@ -157,6 +169,8 @@ show("HEAD", await exchange(line("HEAD", "/two"), "\r\n\r\n"));
 show("next request", await exchange(line("GET", "/two") + line("GET", "/plain"), "plain"));
 show("HTTP/1.0", await exchange("GET /two HTTP/1.0\r\nHost: a\r\n\r\n", "never"));
 show("error", await exchange(line("GET", "/error"), "never"));
+show("tee error", await exchange(line("GET", "/tee"), "never"));
+show("transform error", await exchange(line("GET", "/transform"), "never"));
 console.log(
   await fetch(`http://127.0.0.1:${server.port}/error`)
     .then((r) => r.text())
@@ -191,4 +205,6 @@ await new Promise<void>((resolve) => {
     socket.resume();
   }, 300);
 });
-await server.stop(true);
+// A failed body left no connection behind that would hold `stop()`.
+await server.stop();
+console.log("stopped");

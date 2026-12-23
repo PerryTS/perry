@@ -316,7 +316,7 @@ extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
     }
     if let Some(request) = REQUEST_REGISTRY.lock().unwrap().get(&id) {
         edges.push(request.signal.to_bits());
-        edges.extend(request.body_error.map(f64::to_bits));
+        edges.extend(request.body_stream);
         if request.cached_headers != 0 {
             edges.push(request.cached_headers);
         }
@@ -404,6 +404,65 @@ mod tests {
             let stream = crate::streams::RsRef::from_value(body);
             assert!(crate::streams::is_readable_stream(stream));
             assert_eq!(crate::streams::drain_readable_into_bytes(stream), b"hi");
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// An abort drops the only reference to the response of a queued scheme
+    /// fetch, so the record and its body go with the next full traces, as any
+    /// unreachable response's do.
+    #[test]
+    fn an_abort_leaves_no_response_record_behind() {
+        let _band = crate::fetch::handle_band_test_lock();
+        let _queue = crate::common::async_bridge::pending_queue_test_lock();
+        std::thread::spawn(|| unsafe {
+            crate::test_runtime::initialize();
+            const FETCHES: usize = 20;
+            let records = || {
+                let responses = FETCH_RESPONSES.lock().unwrap();
+                OWNED.with(|owned| {
+                    owned
+                        .borrow()
+                        .iter()
+                        .filter(|id| responses.contains_key(id))
+                        .count()
+                })
+            };
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let url = format!("data:,{}", "x".repeat(4096));
+            let url = scope.root_string_ptr(js_string_from_bytes(url.as_ptr(), url.len() as u32));
+            use perry_runtime::event_target_hook_slots as events;
+            let controller = scope.root_raw_mut_ptr(events::js_abort_controller_new());
+            let signal = scope.root_raw_mut_ptr(events::js_abort_controller_signal(
+                controller.get_raw_mut_ptr(),
+            ));
+            let address = || signal.get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as i64;
+            unsafe extern "C" {
+                fn js_fetch_set_pending_signal(signal: f64);
+            }
+            let promises: Vec<_> = (0..FETCHES)
+                .map(|_| {
+                    js_fetch_set_pending_signal(perry_runtime::value::js_nanbox_pointer(address()));
+                    scope.root_raw_mut_ptr(js_fetch_with_options(
+                        url.get_raw_const_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                    ))
+                })
+                .collect();
+            collect();
+            assert_eq!(records(), FETCHES, "a queued response is reachable");
+            abort_bridge::js_fetch_notify_signal_aborted(address());
+            crate::common::async_bridge::js_stdlib_process_pending();
+            for promise in &promises {
+                assert_eq!(
+                    perry_runtime::promise::js_promise_state(promise.get_raw_mut_ptr()),
+                    2
+                );
+            }
+            collect();
+            assert_eq!(records(), 0, "a replaced response must be released");
         })
         .join()
         .unwrap();

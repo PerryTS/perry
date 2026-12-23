@@ -195,8 +195,6 @@ const FFI_REGISTRY: &[(&str, OwnerKind)] = &[
     // stripping `http-client`, breaking the link on agent symbols.
     ("js_http_agent_new",                           OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_https_agent_new",                          OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_get_name",                      OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_noop_self",                     OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_max_sockets",                   OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_max_free_sockets",              OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_max_total_sockets",             OwnerKind::Stdlib { feature: Some("http-client") }),
@@ -207,7 +205,6 @@ const FFI_REGISTRY: &[(&str, OwnerKind)] = &[
     ("js_http_agent_set_protocol",                  OwnerKind::Stdlib { feature: Some("http-client") }),
     // ── #2154: Agent argument validation + per-agent client + setter
     // / sockets-accessor surface ─────────────────────────────────────
-    ("js_http_agent_destroy",                       OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_destroyed",                     OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_sockets",                       OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_free_sockets",                  OwnerKind::Stdlib { feature: Some("http-client") }),
@@ -217,10 +214,6 @@ const FFI_REGISTRY: &[(&str, OwnerKind)] = &[
     ("js_http_agent_set_max_total_sockets",         OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_set_keep_alive",                OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_set_keep_alive_msecs",          OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_set_create_connection",         OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_set_create_socket",             OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_create_connection",             OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_create_socket",                 OwnerKind::Stdlib { feature: Some("http-client") }),
 
     // ── #3954: external node:http client/server surface ─────────────
     // These native-table rows are implemented by `perry-ext-http`

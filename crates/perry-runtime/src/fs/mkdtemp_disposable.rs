@@ -114,7 +114,7 @@ pub(crate) fn js_fs_mkdtemp_disposable_object(
     async_remove: bool,
 ) -> f64 {
     validate::validate_path("prefix", prefix_value);
-    validate::validate_string_or_object_options("options", options_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     if fs_encoding_option(options_value).as_deref() == Some("buffer") {
         mkdtemp_disposable_buffer_encoding_error();
     }

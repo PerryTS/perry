@@ -57,7 +57,7 @@ For stricter type checking, Perry can integrate with Microsoft's TypeScript chec
 perry file.ts --type-check
 ```
 
-This starts `tsgo`, loads the project tsconfig and requests diagnostics and resolved types over IPC. Reported type errors stop compilation. Missing tooling, project-load failures or unavailable diagnostics can leave compilation running without checking; this option is not a guaranteed standalone type-check gate.
+This starts the native compiler of the project's `typescript` package (7.1.2), loads the project tsconfig and requests diagnostics and resolved types over IPC. Reported type errors stop compilation. Missing tooling, project-load failures or unavailable diagnostics can leave compilation running without checking; this option is not a guaranteed standalone type-check gate.
 
 Without `--type-check`, Perry relies on its own inference engine, which handles common patterns but doesn't perform full TypeScript type checking.
 

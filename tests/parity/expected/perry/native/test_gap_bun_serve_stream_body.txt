@@ -9,6 +9,10 @@ HTTP/1.0 "HTTP/1.1 200 OK\r\nx-a: 1\r\n\r\nstream"
 boom
 error "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n"
 boom
+tee error "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n"
+boom
+transform error "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n"
+boom
 a cut body rejects
 cancelled
 leave /answers closed
@@ -28,3 +32,4 @@ leave /answers half closed
   cancelled /answers
 read ahead false
 large true 801
+stopped

@@ -295,10 +295,15 @@ fn transform_root_scanner_writes_relocated_pointers_back() {
     let mut writable =
         WritableStreamData::new(0, 0, 0, 0, 1.0, std::ptr::null_mut(), std::ptr::null_mut());
     writable.transform_pending_close = Some(0x3100 as *mut Promise);
+    writable.transform_pending_abort = Some(0x5100 as *mut Promise);
     writable.trace(&mut RelocatingVisitor);
     assert_eq!(
         writable.transform_pending_close,
         Some(0x4100 as *mut Promise)
+    );
+    assert_eq!(
+        writable.transform_pending_abort,
+        Some(0x6100 as *mut Promise)
     );
 }
 
@@ -1259,7 +1264,7 @@ fn byob_request_survives_a_rejected_response() {
         let request = js_readable_stream_controller_byob_request(ctrl);
         let stream = state::byob_request_stream(request);
         assert!(perry_runtime::exception::catch_js_throw(|| {
-            byob::byob_request_respond(stream, 2.0)
+            byob::byob_request_respond(request, 2.0)
         })
         .is_err());
         assert_eq!(
@@ -1286,7 +1291,7 @@ fn answered_byob_request_cannot_answer_the_next_read() {
     unsafe {
         let (id, reader, ctrl) = byte_stream_with_parked_read(1);
         let first = js_readable_stream_controller_byob_request(ctrl);
-        byob::byob_request_respond(state::byob_request_stream(first), 1.0);
+        byob::byob_request_respond(first, 1.0);
         let view = f64::from_bits(alloc_uint8array_from_bytes(&[0]));
         js_reader_read_with_view(reader, view);
         let second = js_readable_stream_controller_byob_request(ctrl);
@@ -1305,7 +1310,7 @@ fn invalidated_byob_request_throws_from_method_dispatch() {
     unsafe {
         let (_, _, ctrl) = byte_stream_with_parked_read(1);
         let request = js_readable_stream_controller_byob_request(ctrl);
-        byob::byob_request_respond(state::byob_request_stream(request), 1.0);
+        byob::byob_request_respond(request, 1.0);
         let view = f64::from_bits(alloc_uint8array_from_bytes(&[0]));
         let message = |call: &dyn Fn() -> f64| {
             let thrown = perry_runtime::exception::catch_js_throw(call).expect_err("throws");
@@ -1323,12 +1328,38 @@ fn invalidated_byob_request_throws_from_method_dispatch() {
         );
         let stream = state::byob_request_stream(request);
         assert_eq!(
-            message(&|| byob::byob_request_respond(stream, 1.0)),
+            message(&|| byob::byob_request_respond(request, 1.0)),
             invalidated
         );
         assert_eq!(
             message(&|| byob::byob_request_respond_with_new_view(stream, view)),
             invalidated
         );
+    }
+}
+
+/// A body that ends inside an element of a parked read closes from native code,
+/// where no JS frame can catch: the stream errors and nothing throws.
+#[test]
+fn native_close_inside_an_element_errors_without_throwing() {
+    let _serial = serial_guard();
+    unsafe {
+        let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+        let reader = js_readable_stream_get_byob_reader(stream_value(id));
+        let view = perry_runtime::typedarray_hook_slots::typed_array_alloc(
+            perry_runtime::typedarray::KIND_UINT16,
+            1,
+        );
+        let read =
+            js_reader_read_with_view(reader, f64::from_bits(JSValue::pointer(view.cast()).bits()));
+        let byte = f64::from_bits(alloc_uint8array_from_bytes(&[1]));
+        js_readable_stream_controller_enqueue(controller_value(id), byte);
+        let closed = perry_runtime::exception::catch_js_throw(|| {
+            js_readable_stream_controller_close(controller_value(id))
+        });
+        assert!(closed.is_ok());
+        assert_eq!(perry_runtime::promise::js_promise_state(read), 2);
+        let errored = with_rs(RsRef(id), |s| s.state == ReadableState::Errored);
+        assert_eq!(errored, Some(true));
     }
 }

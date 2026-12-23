@@ -59,13 +59,13 @@ pub(super) fn maybe_init_type_checker(
             // Try to load the project's tsconfig.json
             if let Some(tsconfig) = crate::commands::typecheck::find_tsconfig(project_root) {
                 match format {
-                    OutputFormat::Text => println!("  Type checking enabled (tsgo)"),
+                    OutputFormat::Text => println!("  Type checking enabled (TypeScript)"),
                     OutputFormat::Json => {}
                 }
                 if let Err(e) = client.load_project(&tsconfig) {
                     match format {
                         OutputFormat::Text => eprintln!(
-                            "  Warning: tsgo project load failed: {}. Continuing without type checking.",
+                            "  Warning: TypeScript project load failed: {}. Continuing without type checking.",
                             e
                         ),
                         OutputFormat::Json => {}
@@ -89,7 +89,7 @@ pub(super) fn maybe_init_type_checker(
                         }
                         Err(e) => {
                             if matches!(format, OutputFormat::Text) {
-                                eprintln!("  Warning: tsgo diagnostics failed: {e}. Continuing without type checking.");
+                                eprintln!("  Warning: TypeScript diagnostics failed: {e}. Continuing without type checking.");
                             }
                         }
                     }

@@ -1,6 +1,5 @@
 {
   "per_file": {
-    "crates/perry-ext-http/src/agent.rs": 1,
     "crates/perry-ext-http/src/client_request_surface.rs": 2,
     "crates/perry-ext-http/src/server/handle_dispatch.rs": 2,
     "crates/perry-ext-http/src/server/request.rs": 7,
@@ -21,5 +20,5 @@
     "crates/perry-stdlib/src/worker_threads/worker_surface.rs": 1
   },
   "schema_version": 3,
-  "total": 56
+  "total": 55
 }

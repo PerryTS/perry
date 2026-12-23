@@ -397,3 +397,46 @@ fn qualified_type_receiver_known_objects_and_unknowns_do_not_fold_join() {
         );
     }
 }
+
+/// #17966: an import that takes a builtin class's name is what the name means,
+/// for a value built here and for one that a type annotation names.
+#[test]
+fn imported_classes_named_like_builtins_stay_method_calls() {
+    let names = "Date, URL, URLSearchParams, TextDecoder";
+    let uses = r#"
+        const d = new Date(), u = new URL("a"), q = new URLSearchParams(), t = new TextDecoder();
+        function typed(d2: Date, u2: URL, q2: URLSearchParams, t2: TextDecoder) {
+            u2.pathname = "/";
+            return [d2.toISOString(), u2.toJSON(), q2.get("a"), t2.decode(), t2.encoding];
+        }
+        console.log(d.getTime(), u.toString(), q.get("a"), t.decode(), new Date().getTime(),
+            new URL("a").toJSON(), new URLSearchParams().get("a"), new TextDecoder().decode(),
+            new TextDecoder().encoding, typed(d, u, q, t));
+        "#;
+    let builtin = [
+        "DateGetTime",
+        "DateToISOString",
+        "UrlInstanceTo",
+        "UrlSetPathname",
+        "UrlSearchParamsGet",
+        "TextDecoderDecode",
+        "TextDecoderEncoding",
+    ];
+    for import in [
+        format!("import {{ {names} }} from './own.ts';"),
+        "import { A as Date, B as URL, C as URLSearchParams, D as TextDecoder } from './own.ts';"
+            .to_string(),
+    ] {
+        let hir = lower(&format!("{import}{uses}"));
+        for intrinsic in builtin {
+            assert!(!hir.contains(intrinsic), "{import} {intrinsic}: {hir}");
+        }
+    }
+    #[cfg(not(feature = "native-frontend-host"))]
+    {
+        let hir = lower(uses);
+        for intrinsic in builtin {
+            assert!(hir.contains(intrinsic), "builtin {intrinsic}: {hir}");
+        }
+    }
+}

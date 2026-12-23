@@ -74,6 +74,26 @@ fn holder(i: usize) -> *const ObjectHeader {
     crate::agent_ptrs::intrinsic_proto(FIRST + i)
 }
 
+/// The name of the builtin namespace whose members the object `obj` holds as
+/// its own (`Math`, `JSON`, `console`, ...), from the family it was sealed
+/// under. A constructor's holder is its property bag, which no store names.
+///
+/// # Safety
+/// `obj` is a live `ObjectHeader`.
+#[inline]
+pub(crate) unsafe fn namespace_name(obj: *const ObjectHeader) -> Option<&'static str> {
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    if meta.is_null() {
+        return None;
+    }
+    let flags = (*meta).flags;
+    if flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC == 0 {
+        return None;
+    }
+    let i = super::builtin_proto::sealed_family(flags).checked_sub(FIRST)?;
+    crate::codegen_abi::BUILTIN_NAMESPACES.get(i).copied()
+}
+
 /// Is the slot of namespace `i` still a real holder (not a stand-in)?
 #[inline]
 fn holder_is_live(p: *const ObjectHeader) -> bool {

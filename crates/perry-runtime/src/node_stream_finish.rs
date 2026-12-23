@@ -129,6 +129,10 @@ fn take_pending_writable_finish_callback(stream: f64) -> Option<f64> {
 }
 
 pub(in crate::node_stream) fn schedule_pending_writable_finish_if_ready(stream: f64) {
+    // A write that completes after `destroy()` does not finish the stream.
+    if stream_destroyed(stream) {
+        return;
+    }
     if has_truthy_hidden(stream, hidden_transform_end_pending_key())
         && writable_length(stream) == 0.0
         && !super::write_state::writable_writing(stream)

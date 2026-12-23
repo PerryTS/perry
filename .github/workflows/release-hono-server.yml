@@ -51,7 +51,10 @@ jobs:
           node-version: "26"
 
       - name: Upgrade npm (OIDC Trusted Publisher requires >= 11.5.1)
-        run: npm install -g npm@latest
+        run: |
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
+          npm install -g npm@latest --min-release-age="$soak_days"
 
       # Guard against a mislabeled release: the tag's version must equal the
       # version in package.json. Tag-pushes only — workflow_dispatch (manual

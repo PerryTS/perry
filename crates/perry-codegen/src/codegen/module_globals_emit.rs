@@ -17,6 +17,7 @@ use crate::types::DOUBLE;
 use crate::collectors::{collect_closures_in_stmts, collect_let_ids, collect_ref_ids_in_stmts};
 
 // Name-mangling helpers + ImportedClass from the trunk (also via `super::*`).
+use super::thread_guard::ReadGuard;
 use super::ImportedClass;
 
 /// Result bundle of the module-global + static-field emission pass.
@@ -26,6 +27,14 @@ pub(crate) struct ModuleGlobals {
     pub module_global_proven_types: HashMap<u32, perry_hir::types::Type>,
     pub static_field_globals: HashMap<(String, String), String>,
     pub module_global_transfers: HashMap<u32, super::global_transfer::GlobalTransfer>,
+}
+
+fn guard_static(llmod: &mut LlModule, symbol: &str, class: &str, field: &str) {
+    llmod.guard_slot(
+        symbol,
+        &format!("static field '{class}.{field}'"),
+        ReadGuard::Object,
+    );
 }
 
 /// Runtime kinds established without consulting a TypeScript annotation.
@@ -551,6 +560,20 @@ pub(crate) fn emit_module_globals(
                         transfer_slots.len() as u32,
                     )
                 });
+                // A transferred leaf never comes out of the slot itself; what
+                // does is another heap kind.
+                let free = module_global_proven_types
+                    .get(id)
+                    .is_some_and(crate::lower_call::is_thread_transferable_global_type);
+                llmod.guard_slot(
+                    &global_name,
+                    &format!("file-level variable '{name}'"),
+                    if free {
+                        ReadGuard::Free
+                    } else {
+                        ReadGuard::Heap
+                    },
+                );
                 if let Some(transfer) = &transfer {
                     transfer_slots.push(transfer.clone());
                     module_global_transfers.insert(*id, transfer.clone());
@@ -672,6 +695,11 @@ pub(crate) fn emit_module_globals(
         let from = super::sanitize(&g.module);
         let global_name = format!("perry_global_{from}__{}", g.origin);
         llmod.add_external_module_state_global(&global_name, DOUBLE);
+        llmod.guard_slot(
+            &global_name,
+            &format!("a file-level variable of module '{}'", g.module),
+            ReadGuard::Heap,
+        );
         module_globals.insert(g.id, global_name);
         if g.ty != perry_hir::types::Type::Any {
             module_global_types.insert(g.id, g.ty.clone());
@@ -720,6 +748,7 @@ pub(crate) fn emit_module_globals(
                 // `undefined` until the field's definition: an earlier read
                 // (`static a = C.b; static b = 1;`) finds no own property.
                 llmod.add_module_state_global(&name, DOUBLE, "0x7FFC000000000001");
+                guard_static(llmod, &name, &c.name, &sf.name);
             }
             static_field_globals.insert((c.name.clone(), sf.name.clone()), name);
         }
@@ -794,6 +823,7 @@ pub(crate) fn emit_module_globals(
             // the same class).
             if external_globals_emitted.insert(global_name.clone()) {
                 llmod.add_external_module_state_global(&global_name, DOUBLE);
+                guard_static(llmod, &global_name, &ic.name, sf_name);
             }
             // Register under both the alias (if any) and the source name so
             // either resolves.

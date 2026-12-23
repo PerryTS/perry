@@ -122,6 +122,16 @@ impl FetchFailure {
     }
 }
 
+/// `TypeError: fetch failed` whose cause is `reason`, the error the request's
+/// body stream ended with.
+pub(crate) fn fetch_failed_bits(reason: f64) -> u64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    let message = perry_runtime::js_string_from_bytes(b"fetch failed".as_ptr(), 12);
+    let error = perry_runtime::error::js_typeerror_new_with_cause(message, reason.get_nanbox_f64());
+    perry_runtime::JSValue::pointer(error as *const u8).bits()
+}
+
 /// How a request the turnloop engine refused to build rejects.
 ///
 /// Each arm below is Node's answer for the same input, measured rather than

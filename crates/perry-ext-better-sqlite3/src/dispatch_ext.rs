@@ -3,21 +3,18 @@
 //! `new Database(path)` and `db.prepare(sql)` return native handle ids. A call
 //! on a statically typed receiver is lowered through the native table
 //! (`native_table/databases.rs`). A call whose receiver type was erased (`any`,
-//! an object field, a Map value) reaches the runtime's handle-method dispatch,
-//! which asks each registered extension in turn. This one claims only ids that
-//! are live `SqliteDbHandle` / `SqliteStmtHandle` entries of THIS crate and
-//! only the methods the typed table supports, with the same argument
-//! conventions: `run`/`get`/`all` take their variadic parameters as one array.
+//! an object field, a Map value), or of a method without a row there, reaches
+//! the runtime's handle-method dispatch, which asks each registered extension
+//! in turn. This one claims only ids that are live `SqliteDbHandle` /
+//! `SqliteStmtHandle` entries of THIS crate and only the methods below.
 //! Everything else is left unclaimed so a user object keeps its own methods.
 
 use std::sync::Once;
 
-use perry_ffi::{
-    alloc_string, js_array_alloc, js_array_push, ArrayHeader, Handle, JsValue, StringHeader,
-    TransientRootScope, TransientRootedNanbox,
-};
+use perry_ffi::{alloc_string, ErrorKind, Handle, JsValue, StringHeader, TransientRootScope};
 
-use crate::{SqliteDbHandle, SqliteStmtHandle};
+use crate::error::Failure;
+use crate::{bits, database, iterate, statement, transaction, SqliteDbHandle, SqliteStmtHandle};
 
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
@@ -32,12 +29,46 @@ unsafe extern "C" {
     fn js_class_method_bind(receiver: f64, name: *const u8, len: usize) -> f64;
 }
 
-/// The methods the typed table and the method dispatch above serve. A read of
+/// The methods of a statement and a database. A read of
 /// one of these names yields the bound method rather than `undefined`.
-const STMT_METHODS: &[&str] = &["run", "get", "all", "raw", "columns", "safeIntegers"];
-const DB_METHODS: &[&str] = &["prepare", "exec", "close"];
+const STMT_METHODS: &[&str] = &[
+    "run",
+    "get",
+    "all",
+    "iterate",
+    "bind",
+    "raw",
+    "pluck",
+    "expand",
+    "safeIntegers",
+    "columns",
+];
+const DB_METHODS: &[&str] = &["prepare", "exec", "close", "pragma", "transaction"];
 
-/// Idempotent; called from `js_sqlite_open`, so it runs before any method call
+/// The methods of better-sqlite3 that Perry does not have. A call throws: an
+/// `undefined` result would let the program go on as if it had worked. A read
+/// is `undefined`, so a program can test for them.
+const MISSING_DB_METHODS: &[&str] = &[
+    "explain",
+    "backup",
+    "serialize",
+    "function",
+    "aggregate",
+    "table",
+    "loadExtension",
+    "defaultSafeIntegers",
+    "unsafeMode",
+];
+
+fn throw_missing(name: &str) -> ! {
+    let message = format!("Perry does not support Database.{name}() of better-sqlite3");
+    let error = perry_ffi::error_value_with_code(&message, "", ErrorKind::TypeError);
+    // A throw runs no destructors.
+    drop(message);
+    perry_ffi::throw_program_value(bits(error))
+}
+
+/// Idempotent; called from `js_better_sqlite3_open`, so it runs before any method call
 /// on a Database can be made.
 pub(crate) fn ensure_registered() {
     static REGISTER: Once = Once::new();
@@ -51,26 +82,19 @@ pub(crate) fn ensure_registered() {
     });
 }
 
-/// The parameter array for a statement call. Each push returns the array to
-/// use next and nothing else is held, so no earlier pointer outlives a push.
-unsafe fn rooted_params_array(rooted: &[TransientRootedNanbox]) -> *mut ArrayHeader {
-    unsafe {
-        rooted
-            .iter()
-            .fold(js_array_alloc(rooted.len() as u32), |arr, v| {
-                js_array_push(arr, JsValue::from_bits(v.get().to_bits()))
-            })
-    }
-}
-
-fn bits(v: JsValue) -> f64 {
-    f64::from_bits(v.bits())
-}
-
 fn arg(args: &[f64], i: usize) -> f64 {
     args.get(i)
         .copied()
         .unwrap_or_else(|| bits(JsValue::UNDEFINED))
+}
+
+fn object<T>(ptr: *mut T) -> f64 {
+    bits(JsValue::from_object_ptr(ptr))
+}
+
+/// The value of a call, or the throw of its failure.
+fn value(result: Result<f64, Failure>) -> f64 {
+    result.unwrap_or_else(|failure| failure.throw())
 }
 
 /// A heap `StringHeader` for a string argument (short or heap), or null.
@@ -84,7 +108,6 @@ fn string_ptr(value: f64) -> *const StringHeader {
 /// Dispatch one method; `None` means "not claimed".
 unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
     unsafe {
-        let undefined = JsValue::UNDEFINED;
         if perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |_| ()).is_some() {
             return Some(match name {
                 "prepare" => {
@@ -92,62 +115,63 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
                     bits(JsValue::from_handle(stmt as u64))
                 }
                 "exec" => {
-                    crate::js_sqlite_exec(handle, string_ptr(arg(args, 0)));
-                    bits(JsValue::from_handle(handle as u64))
+                    let db = database::js_better_sqlite3_exec(handle, arg(args, 0));
+                    bits(JsValue::from_handle(db as u64))
                 }
                 "close" => {
-                    crate::js_sqlite_close(handle);
-                    bits(undefined)
+                    let db = database::js_better_sqlite3_close(handle);
+                    bits(JsValue::from_handle(db as u64))
                 }
+                "pragma" => database::js_better_sqlite3_pragma(handle, arg(args, 0), arg(args, 1)),
+                "transaction" => value(transaction::transaction(handle, arg(args, 0))),
+                _ if MISSING_DB_METHODS.contains(&name) => throw_missing(name),
                 _ => return None,
             });
         }
         if perry_ffi::with_handle::<SqliteStmtHandle, _, _>(handle, |_| ()).is_some() {
+            let this = bits(JsValue::from_handle(handle as u64));
             return Some(match name {
-                "raw" => {
-                    crate::js_sqlite_stmt_raw(handle);
-                    bits(JsValue::from_handle(handle as u64))
-                }
-                // Both return the statement, so they chain like `raw()`.
-                "safeIntegers" => {
-                    crate::js_sqlite_stmt_safe_integers(handle, arg(args, 0));
-                    bits(JsValue::from_handle(handle as u64))
+                // These return the statement, so they chain.
+                "raw" | "pluck" | "expand" | "safeIntegers" => {
+                    value(statement::toggle(handle, name, args).map(|()| this))
                 }
                 "columns" => bits(JsValue::from_object_ptr(crate::js_sqlite_stmt_columns(
                     handle,
                 ))),
-                "run" | "get" | "all" => {
+                "run" | "get" | "all" | "iterate" | "bind" => {
                     let scope = TransientRootScope::enter();
-                    // Short strings become heap strings first (the parameter
-                    // reader only knows heap ones); every value stays rooted
-                    // while later ones allocate, then the array is filled
-                    // without allocating (capacity is exact).
-                    let rooted: Vec<_> = args
-                        .iter()
-                        .map(|v| {
-                            let jv = JsValue::from_bits(v.to_bits());
-                            let v = if jv.is_short_string() {
-                                bits(JsValue::from_string_ptr(
-                                    alloc_string(&jv.to_owned_string().unwrap_or_default())
-                                        .as_raw(),
-                                ))
-                            } else {
-                                *v
-                            };
-                            scope.root_nanbox(v)
-                        })
-                        .collect();
-                    let params = rooted_params_array(&rooted);
+                    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
                     // A throw out of the call runs no destructors.
-                    drop(rooted);
                     match name {
-                        "run" => bits(JsValue::from_object_ptr(crate::js_sqlite_stmt_run(
-                            handle, params,
-                        ))),
-                        "get" => crate::js_sqlite_stmt_get(handle, params),
-                        _ => bits(JsValue::from_object_ptr(crate::js_sqlite_stmt_all(
-                            handle, params,
-                        ))),
+                        "run" => {
+                            let result = statement::run(handle, &args);
+                            drop(args);
+                            value(result.map(|(changes, id, safe)| {
+                                object(crate::run_result(changes as f64, id, safe))
+                            }))
+                        }
+                        "get" | "all" => {
+                            let first_only = name == "get";
+                            let result = statement::query(handle, &args, first_only);
+                            drop(args);
+                            value(result.map(|(shape, rows, safe)| {
+                                if !first_only {
+                                    return object(shape.array(&rows, safe));
+                                }
+                                let first = rows.first();
+                                bits(first.map_or(JsValue::UNDEFINED, |row| shape.value(row, safe)))
+                            }))
+                        }
+                        "iterate" => {
+                            let result = iterate::iterate(handle, &args);
+                            drop(args);
+                            value(result)
+                        }
+                        _ => {
+                            let result = statement::bind_once(handle, &args);
+                            drop(args);
+                            value(result.map(|()| this))
+                        }
                     }
                 }
                 _ => return None,
@@ -198,24 +222,23 @@ unsafe extern "C" fn sqlite_method_dispatch_ext(
 unsafe fn property_of(handle: Handle, name: &str) -> Option<f64> {
     unsafe {
         let database = perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |db| {
-            let conn = db.conn.lock().ok()?;
-            let path = conn.path();
-            Some((
-                path.filter(|p| !p.is_empty())
-                    .unwrap_or(":memory:")
-                    .to_string(),
-                !conn.is_autocommit(),
-                path.is_none_or(|p| p.is_empty() || p == ":memory:"),
-            ))
-        })
-        .flatten();
-        if let Some((path, in_transaction, memory)) = database {
+            let conn = db.lock();
+            let in_transaction = conn.as_ref().is_some_and(|conn| !conn.is_autocommit());
+            (
+                db.name.clone(),
+                conn.is_some(),
+                in_transaction,
+                db.memory,
+                db.readonly,
+            )
+        });
+        if let Some((name_given, open, in_transaction, memory, readonly)) = database {
             return Some(match name {
-                "name" => bits(JsValue::from_string_ptr(alloc_string(&path).as_raw())),
-                "open" => bits(JsValue::from_bool(true)),
+                "name" => bits(JsValue::from_string_ptr(alloc_string(&name_given).as_raw())),
+                "open" => bits(JsValue::from_bool(open)),
                 "inTransaction" => bits(JsValue::from_bool(in_transaction)),
                 "memory" => bits(JsValue::from_bool(memory)),
-                "readonly" => bits(JsValue::from_bool(false)),
+                "readonly" => bits(JsValue::from_bool(readonly)),
                 _ if DB_METHODS.contains(&name) => js_class_method_bind(
                     bits(JsValue::from_handle(handle as u64)),
                     name.as_ptr(),
@@ -224,23 +247,15 @@ unsafe fn property_of(handle: Handle, name: &str) -> Option<f64> {
                 _ => return None,
             });
         }
-        if let Some((sql, db_handle, _, _)) = crate::statement_snapshot(handle) {
+        let statement = perry_ffi::with_handle::<SqliteStmtHandle, _, _>(handle, |stmt| {
+            (stmt.source.clone(), stmt.db_handle, stmt.is_locked())
+        });
+        if let Some((source, db_handle, locked)) = statement {
             return Some(match name {
-                "source" => bits(JsValue::from_string_ptr(alloc_string(&sql).as_raw())),
-                "reader" | "readonly" => {
-                    let value = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-                        let conn = db.conn.lock().ok()?;
-                        let prepared = conn.prepare(&sql).ok()?;
-                        Some(if name == "reader" {
-                            prepared.column_count() > 0
-                        } else {
-                            prepared.readonly()
-                        })
-                    })
-                    .flatten()?;
-                    bits(JsValue::from_bool(value))
-                }
-                "busy" => bits(JsValue::from_bool(false)),
+                "source" => bits(JsValue::from_string_ptr(alloc_string(&source.sql).as_raw())),
+                "reader" => bits(JsValue::from_bool(source.reader)),
+                "readonly" => bits(JsValue::from_bool(source.readonly)),
+                "busy" => bits(JsValue::from_bool(locked)),
                 "database" => bits(JsValue::from_handle(db_handle as u64)),
                 _ if STMT_METHODS.contains(&name) => js_class_method_bind(
                     bits(JsValue::from_handle(handle as u64)),
@@ -297,8 +312,7 @@ mod tests {
 
     #[test]
     fn unknown_methods_and_foreign_handles_are_unclaimed() {
-        let path = alloc_string(":memory:");
-        let db = unsafe { crate::js_sqlite_open(path.as_raw() as *const _) };
+        let db = crate::tests::open(":memory:", bits(JsValue::UNDEFINED));
         assert_eq!(dispatch(db, b"nope"), 0);
         let foreign = perry_ffi::register_handle(String::from("another registry type"));
         assert_eq!(dispatch(foreign, b"exec"), 0);
@@ -307,8 +321,7 @@ mod tests {
     #[test]
     fn statement_flags_use_metadata_without_stepping() {
         perry_ffi::initialize_runtime_fixture();
-        let path = alloc_string(":memory:");
-        let db = unsafe { crate::js_sqlite_open(path.as_raw() as *const _) };
+        let db = crate::tests::open(":memory:", bits(JsValue::UNDEFINED));
         assert_eq!(
             unsafe { crate::js_sqlite_exec(db, alloc_string("CREATE TABLE t(v)").as_raw()) },
             1
@@ -333,8 +346,8 @@ mod tests {
             perry_ffi::drop_handle(stmt);
         }
         let rows = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |h| {
-            h.conn
-                .lock()
+            h.lock()
+                .as_ref()
                 .unwrap()
                 .query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
                 .unwrap()
@@ -345,9 +358,11 @@ mod tests {
 
     #[test]
     fn database_close_is_claimed() {
-        let path = alloc_string(":memory:");
-        let db = unsafe { crate::js_sqlite_open(path.as_raw() as *const _) };
+        let db = crate::tests::open(":memory:", bits(JsValue::UNDEFINED));
         assert_eq!(dispatch(db, b"close"), 1);
-        assert!(perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |_| ()).is_none());
+        assert_eq!(
+            perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |db| db.lock().is_some()),
+            Some(false)
+        );
     }
 }

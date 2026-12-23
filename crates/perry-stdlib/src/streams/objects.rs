@@ -70,7 +70,9 @@ pub(super) mod rs {
     /// The native producer's pending read promise.
     pub(crate) const NATIVE_PROMISE: u32 = 18;
     pub(crate) const BODY_CONSUMER_PROMISE: u32 = 19;
-    pub(crate) const LEN: u32 = 20;
+    /// Tee branch: the reason it was cancelled with.
+    pub(crate) const TEE_CANCEL_REASON: u32 = 20;
+    pub(crate) const LEN: u32 = 21;
 }
 
 /// Default / byte controller slots.
@@ -82,7 +84,8 @@ pub(super) mod ctrl {
 /// ReadableStreamBYOBRequest slots.
 pub(super) mod req {
     pub(crate) const CONTROLLER: u32 = 0;
-    pub(crate) const LEN: u32 = 1;
+    pub(crate) const VIEW: u32 = 1;
+    pub(crate) const LEN: u32 = 2;
 }
 
 /// Default / BYOB reader slots.

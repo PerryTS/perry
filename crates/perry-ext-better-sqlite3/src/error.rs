@@ -10,7 +10,12 @@ use rusqlite::ffi;
 pub(crate) enum Failure {
     Type(&'static str),
     Range(String),
-    Sqlite { message: String, code: i32 },
+    Sqlite {
+        message: String,
+        code: i32,
+    },
+    /// A value that JS threw. It is not rooted: throw it before any allocation.
+    Js(f64),
 }
 
 impl Failure {
@@ -24,6 +29,7 @@ impl Failure {
                 drop(message);
                 perry_ffi::throw_program_value(f64::from_bits(error.bits()))
             }
+            Self::Js(value) => perry_ffi::throw_program_value(value),
             Self::Sqlite { message, code } => {
                 let error = sqlite_error(&message, code);
                 drop(message);
@@ -49,11 +55,11 @@ impl From<rusqlite::Error> for Failure {
         match error {
             rusqlite::Error::SqliteFailure(error, message) => Self::Sqlite {
                 message: message.unwrap_or_else(|| error.to_string()),
-                code: error.extended_code,
+                code: error.extended_code.get(),
             },
             rusqlite::Error::SqlInputError { error, msg, .. } => Self::Sqlite {
                 message: msg,
-                code: error.extended_code,
+                code: error.extended_code.get(),
             },
             rusqlite::Error::MultipleStatement => {
                 Self::Range("The supplied SQL string contains more than one statement".into())

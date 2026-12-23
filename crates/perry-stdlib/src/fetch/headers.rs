@@ -125,6 +125,16 @@ pub(super) unsafe fn headers_store_from_init(init: f64) -> HeadersStore {
     headers_store_of(handle).unwrap_or_default()
 }
 
+/// The list of a ResponseInit's `headers`: any HeadersInit, or absent
+/// (`undefined`, or the 0.0 sentinel codegen passes when the init names none).
+/// Throws for `null` as node does.
+pub(super) unsafe fn headers_store_of_init(init: f64) -> HeadersStore {
+    match init.to_bits() {
+        0 | TAG_UNDEFINED => HeadersStore::default(),
+        _ => headers_store_from_init(init),
+    }
+}
+
 unsafe fn header_init_string(value: f64) -> String {
     let ptr = perry_runtime::value::js_jsvalue_to_string(value);
     string_from_header(ptr as *const StringHeader).unwrap_or_default()

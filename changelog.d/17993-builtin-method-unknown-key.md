@@ -1,0 +1,1 @@
+A method of a built-in object called through a key computed at run time (`map[key](..)`, `promise[key](callback)`) has its effects in the whole-program facts. They were missed, so a program could print a wrong value.

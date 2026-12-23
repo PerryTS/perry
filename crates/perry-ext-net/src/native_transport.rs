@@ -297,7 +297,7 @@ pub fn listen_tcp(
     backlog: u32,
     reuse_port: bool,
     no_delay: bool,
-    tls_config: Option<std::sync::Arc<rustls::ServerConfig>>,
+    tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
     crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
 }
@@ -401,6 +401,10 @@ pub fn own_get(object: f64, key: &str) -> f64 {
 /// Read an opaque parser/transport state record without invoking JS.
 pub fn record_get(object: f64, key: &str) -> f64 {
     p::record_get(object, key)
+}
+/// Write one, without allocating the key of a field it already has.
+pub fn record_set(object: f64, key: &str, value: f64) {
+    p::record_set(object, key, value)
 }
 pub fn own_set(object: f64, key: &str, value: f64) {
     p::own_set(object, key, value)
@@ -557,6 +561,10 @@ pub fn deadline_cancel(owner: f64) {
         }
     }
 }
+/// Start the program's own `setTimeout` again, as activity does.
+pub fn deadline_refresh(owner: f64) {
+    socket::refresh_timeout(socket::link(owner));
+}
 pub fn queued_bytes(owner: f64) -> usize {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -623,7 +631,7 @@ pub fn connect(owner: f64, a: f64, b: f64, c: f64) -> f64 {
 
 /// A copy of a client options object's resolution options, for a dial that
 /// happens after the caller may have changed the object.
-pub fn resolution_options(options: f64) -> f64 {
+pub fn resolution_options(options: f64) -> Option<f64> {
     crate::payload_lookup::resolution_options(options)
 }
 
@@ -677,9 +685,9 @@ pub fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
 }
 pub fn install_server_tls(
     owner: f64,
-    config: std::sync::Arc<rustls::ServerConfig>,
+    tls: &std::sync::Arc<crate::ServerTls>,
 ) -> Result<(), String> {
-    crate::payload_tls::install_server(owner, config)
+    crate::payload_tls::install_server(owner, tls)
 }
 
 /// Owned certificate facts for a prebuilt client configuration. Callback
@@ -731,11 +739,56 @@ pub(crate) fn set_identity_host(state: f64, host: &str) {
     let host = scope.root_nanbox(crate::payload_events::string(host));
     p::record_set(state.get(), "identityHost", host.get());
 }
-pub fn tls_installed(owner: f64) -> bool {
-    socket::transport_link(owner).is_ok_and(crate::payload_tls::installed)
+/// Whether the TLS socket with this `state` never got to talk: the handshake
+/// failed, or completed with a peer this side refuses.
+pub fn handshake_failed(state: f64) -> bool {
+    let is_set = |key| p::record_get(state, key).to_bits() == JsValue::TRUE.bits();
+    !is_set("tlsConnected") || is_set("identityRefused")
 }
+/// Whether the socket's bytes go through TLS, or will once it connects.
+pub fn tls_installed(owner: f64) -> bool {
+    socket::transport_link(owner).is_ok_and(|link| {
+        crate::payload_tls::installed(link)
+            || unsafe {
+                p::socket_ptr(link).is_ok_and(|payload| (*payload).ext.direct_tls.is_some())
+            }
+    })
+}
+/// The error message of a client whose peer ended before the handshake was done.
+pub use crate::payload_tls::ENDED_BEFORE_SECURE;
 pub fn receive_tls(owner: f64, bytes: &[u8]) {
     crate::payload_tls::receive(owner, bytes);
+}
+
+/// The Socket a completion of `link` is for: the `TLSSocket` that wraps the
+/// link's own Socket, when there is one.
+pub fn receiver(link: OwnerLink) -> Option<f64> {
+    // SAFETY: the completion's owed ref keeps the link's cell alive, and no
+    // read here allocates or runs JS.
+    unsafe {
+        let owner = perry_ffi::native_payload::link_event_owner(link)?;
+        if !crate::payload_tls::installed(link) {
+            return Some(owner);
+        }
+        let wrapper = p::record_get(p::socket_state(link, false), "tlsWrapper");
+        let open = p::socket_link(wrapper).is_ok_and(|own| p::socket_ptr(own).is_ok());
+        Some(if open { wrapper } else { owner })
+    }
+}
+
+/// A TLS server hears no end, error or deadline of a client that is still
+/// handshaking from its protocol route: the socket decides those. False when
+/// the event is the route's own.
+///
+/// # Safety
+/// `event` must be the live completion supplied by the runtime to this sink.
+pub unsafe fn dispatch_handshake(event: &tl::NetCompletion) -> bool {
+    let ours = matches!(event.kind, tl::NET_EOF | tl::NET_ERROR | tl::NET_TIMER)
+        && event.link().is_some_and(crate::payload_tls::handshaking);
+    if ours {
+        io::sink(event);
+    }
+    ours
 }
 
 /// Common transport completions still belong to the Socket when its parser
@@ -757,7 +810,12 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
         if socket::transport_link(owner.get()).is_err() {
             return true;
         }
+        let wrapped = receiver(link).is_some_and(|to| to.to_bits() != owner.get().to_bits());
         match event.kind {
+            // A wrapper closed before its transport is in no live link: only the
+            // ordinary sink finds it, in the close it filed.
+            tl::NET_CLOSED => io::sink(event),
+            tl::NET_CONNECT | tl::NET_WROTE | tl::NET_SHUTDOWN if wrapped => io::sink(event),
             tl::NET_CONNECT => io::connected(owner.get()),
             tl::NET_WROTE => {
                 if crate::payload_tls::installed(link) {
@@ -773,13 +831,21 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
                 }
             }
             tl::NET_SHUTDOWN => io::shutdown(owner.get(), event.user),
-            tl::NET_CLOSED => io::socket_closed(owner.get(), event),
             tl::NET_LOOKUP => crate::payload_lookup::resolved(owner.get(), event.bytes()),
             tl::NET_ATTEMPT => crate::payload_lookup::attempted(owner.get(), event),
             _ => return false,
         }
         true
     }
+}
+
+/// Destroy the socket of a `NET_ERROR` completion with the error an ordinary
+/// Socket reports for it.
+///
+/// # Safety
+/// As [`dispatch_common`].
+pub unsafe fn fail_common(event: &tl::NetCompletion) {
+    io::sink(event);
 }
 
 /// Install an ordinary emitter listener; callbacks remain solely in JS fields.

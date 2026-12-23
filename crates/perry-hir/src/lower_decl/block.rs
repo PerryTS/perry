@@ -25,6 +25,7 @@ pub(crate) use forward_class_bindings::{
     hidden_name, is_hidden_pending_binding, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
 };
+use forward_class_bindings::{last_class_declaration, mark_pending, read_before_declared};
 pub(crate) use switch_case_tdz::register_switch_case_tdz_lets;
 pub(crate) use var_names::{
     collect_annexb_block_fn_decl_names, collect_lexical_decl_names,
@@ -140,10 +141,13 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
     // What the closures created so far read as a class binding (see
     // `forward_class_bindings`), as in `pre_register_forward_captured_lets`.
     let mut class_binding_refs = std::collections::HashSet::new();
-    for stmt in stmts {
+    // The same with the members of the classes among them.
+    let mut member_refs = std::collections::HashSet::new();
+    let last_class = last_class_declaration(stmts);
+    for (index, stmt) in stmts.iter().enumerate() {
         if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
             let span_lo = class_decl.ident.span.lo.0;
-            if reads_class(&class_binding_refs, class_decl.ident.sym.as_ref())
+            if read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs)
                 && registered_here.insert(class_decl.ident.sym.to_string())
                 && !ctx.lexical_forward_decls.contains_key(&span_lo)
             {
@@ -152,8 +156,7 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
                 ctx.tdz_forward_ids.insert(id);
                 ctx.nested_forward_scope_ids.insert(id);
                 ctx.lexical_forward_decls.insert(span_lo, id);
-                ctx.pending_forward_class_bindings
-                    .insert(id, (ctx.current_fn_scope, class_decl.ident.sym.to_string()));
+                mark_pending(ctx, id, class_decl);
             }
         }
         if let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt {
@@ -192,6 +195,9 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
         }
         cic_stmt(stmt, false, &mut seen_closure_refs);
         class_binding_reads_stmt(stmt, &mut class_binding_refs);
+        if index < last_class {
+            cic_stmt(stmt, false, &mut member_refs);
+        }
     }
 }
 
@@ -312,13 +318,16 @@ pub(crate) fn pre_register_forward_captured_lets(
         // binding (see `forward_class_bindings`).
         let mut class_binding_refs: std::collections::HashSet<String> =
             std::collections::HashSet::new();
-        for stmt in scope_stmts {
+        // The same with the members of the classes among them.
+        let mut member_refs: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let last_class = last_class_declaration(scope_stmts);
+        for (index, stmt) in scope_stmts.iter().enumerate() {
             if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
                 let name = class_decl.ident.sym.to_string();
                 // A closure created EARLIER in this scope reads the class
                 // through its binding: pre-register it like a forward
                 // `let` (boxed, TDZ until the declaration runs).
-                if reads_class(&class_binding_refs, &name) {
+                if read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs) {
                     let span_lo = class_decl.ident.span.lo.0;
                     if !registered_here.contains(&name)
                         && !ctx.lexical_forward_decls.contains_key(&span_lo)
@@ -329,8 +338,7 @@ pub(crate) fn pre_register_forward_captured_lets(
                             ctx.tdz_forward_ids.insert(id);
                             ctx.nested_forward_scope_ids.insert(id);
                             ctx.lexical_forward_decls.insert(span_lo, id);
-                            ctx.pending_forward_class_bindings
-                                .insert(id, (ctx.current_fn_scope, name.clone()));
+                            mark_pending(ctx, id, class_decl);
                             registered_here.insert(name);
                         } else if ctx
                             .locals
@@ -342,8 +350,7 @@ pub(crate) fn pre_register_forward_captured_lets(
                             ctx.tdz_forward_ids.insert(id);
                             forward_boxed_ids.push(id);
                             ctx.lexical_forward_decls.insert(span_lo, id);
-                            ctx.pending_forward_class_bindings
-                                .insert(id, (ctx.current_fn_scope, name.clone()));
+                            mark_pending(ctx, id, class_decl);
                             registered_here.insert(name);
                         }
                     }
@@ -453,6 +460,9 @@ pub(crate) fn pre_register_forward_captured_lets(
             // Record closures introduced by THIS statement for subsequent decls.
             cic_stmt(stmt, false, &mut seen_closure_refs);
             class_binding_reads_stmt(stmt, &mut class_binding_refs);
+            if index < last_class {
+                cic_stmt(stmt, false, &mut member_refs);
+            }
         }
     }
     forward_boxed_ids

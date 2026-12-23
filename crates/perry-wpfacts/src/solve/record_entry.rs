@@ -58,7 +58,9 @@ impl Model {
     }
 
     /// `t` (an object token) is in no code outside the program (not escaped,
-    /// not HARD), has no own `@@iterator`, keeps the chain it was born with,
+    /// not HARD), has no own `@@iterator` (an `arguments` object: none but
+    /// the `%Array.prototype.values%` it is born with, 10.4.4.6 step 7,
+    /// 10.4.4.7 step 20), keeps the chain it was born with,
     /// and no write may change the `@@iterator` a builtin prototype gives or
     /// `%ArrayIteratorPrototype%`'s `next` / `return`
     /// (`Model::array_proto_iteration_writes`).
@@ -68,10 +70,15 @@ impl Model {
         }
         let wk = self.atom_index.get(crate::builtins::WK_ITERATOR).copied();
         let star = |a: Atom| self.atoms[a as usize] == crate::STAR_KEY;
+        let born = self
+            .tok_index
+            .get(&crate::builtins::ARGUMENTS_VALUES)
+            .copied()
+            .filter(|_| self.is_args(t));
         // A field node a read made holds nothing until a store fills it.
         let filled = |f: NodeId| {
             let nd = &self.nodes[f as usize];
-            nd.prim != 0 || !nd.pts.to_sorted().is_empty()
+            nd.prim != 0 || nd.pts.to_sorted().iter().any(|&v| Some(v) != born)
         };
         if wk.is_some_and(|a| self.fields.get(&(t, a)).is_some_and(|&f| filled(f)))
             || self
@@ -191,6 +198,24 @@ impl Model {
             | TokKind::BuiltinFn(_)
             | TokKind::ModNs(_)
             | TokKind::NativeProto(..) => false,
+        }
+    }
+
+    /// May `t` be a typed array (a TypedArray exotic object, ECMA-262
+    /// 10.4.5)? ⊤, a marker, a view's birth and an instance of a class whose
+    /// chain reaches a native or a value parent may; the kind of any other
+    /// object is fixed at its birth, whatever its [[Prototype]] is later.
+    pub(crate) fn may_be_typed_array(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) {
+            return true;
+        }
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return false;
+        };
+        match &self.tmpls[tm as usize].kind {
+            TmplKind::BObj { what, .. } => matches!(*what, "TypedArray" | "Buffer"),
+            TmplKind::Class { .. } => !self.plain_class_chain(tm),
+            _ => false,
         }
     }
 

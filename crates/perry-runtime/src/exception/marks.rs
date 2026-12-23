@@ -428,10 +428,6 @@ catch_stacks! {
     check: crate::object::derived_super_binding_check_marks;
     private_member_access_hints: record: private_member_access_hints, unwind: crate::object::private_member_access_hints_unwind_to,
     check: crate::object::private_member_access_hints_check_marks;
-    // #10848: a throwing native-namespace override must not leave its pair
-    // marked running.
-    namespace_override: record: namespace_override, unwind: crate::object::namespace_override_unwind_to,
-    check: crate::object::namespace_override_check_marks;
     // A user toString/valueOf/@@toPrimitive that throws must not leave its
     // conversion level counted toward the recursion cap.
     to_primitive: record: to_primitive, unwind: crate::value::to_primitive_levels_unwind_to,
@@ -461,7 +457,6 @@ pub(crate) struct CatchStacks {
         RefCell<CatchStack<crate::object::this_binding::DerivedSuperBinding>>,
     pub(crate) private_member_access_hints:
         RefCell<CatchStack<crate::object::field_get_set::ic_miss::PrivateMemberAccessHint>>,
-    pub(crate) namespace_override: RefCell<CatchStack<(String, String)>>,
     pub(crate) to_primitive: RefCell<CatchStack<()>>,
     pub(crate) stringify: RefCell<CatchStack<usize>>,
 }
@@ -478,7 +473,6 @@ impl CatchStacks {
             private_lexical_brand: RefCell::new(CatchStack::new()),
             derived_super_binding: RefCell::new(CatchStack::new()),
             private_member_access_hints: RefCell::new(CatchStack::new()),
-            namespace_override: RefCell::new(CatchStack::new()),
             to_primitive: RefCell::new(CatchStack::new()),
             stringify: RefCell::new(CatchStack::new()),
         }
@@ -518,7 +512,6 @@ pub(crate) struct CatchStackDepths {
     pub(crate) private_lexical_brand: usize,
     pub(crate) derived_super_binding: usize,
     pub(crate) private_member_access_hints: usize,
-    pub(crate) namespace_override: usize,
     pub(crate) to_primitive: usize,
     pub(crate) stringify: usize,
 }
@@ -536,7 +529,6 @@ pub(crate) fn catch_stack_depths() -> CatchStackDepths {
         private_lexical_brand: s.private_lexical_brand.borrow().len(),
         derived_super_binding: s.derived_super_binding.borrow().len(),
         private_member_access_hints: s.private_member_access_hints.borrow().len(),
-        namespace_override: s.namespace_override.borrow().len(),
         to_primitive: s.to_primitive.borrow().len(),
         stringify: s.stringify.borrow().len(),
     })

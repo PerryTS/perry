@@ -192,7 +192,7 @@ pub use codegen::{
     FactsSignature, FpContractMode, ImportedClass, ImportedObjectLiteral,
     ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry, NamespaceEntryKind,
     ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
-    ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
+    ResolvedConstructorContracts, TypedMasks, UnlistedField, STATIC_SEED_FORMAT, TARGET_NAMES,
 };
 // The `.next/server/**` predicate the driver and the entry seed share.
 pub use codegen::is_nextjs_runtime_module;

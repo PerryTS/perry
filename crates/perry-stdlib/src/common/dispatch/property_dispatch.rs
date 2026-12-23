@@ -136,6 +136,9 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
             property_name,
             "createConnection"
                 | "createSocket"
+                | "addRequest"
+                | "removeSocket"
+                | "options"
                 | "keepSocketAlive"
                 | "reuseSocket"
                 | "getName"
@@ -144,6 +147,7 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
                 | "maxFreeSockets"
                 | "maxTotalSockets"
                 | "totalSocketCount"
+                | "scheduling"
                 | "keepAliveMsecs"
                 | "agentKeepAliveTimeoutBuffer"
                 | "keepAlive"
@@ -155,6 +159,21 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
                 | "requests"
                 | "_sessionCache"
                 | "maxCachedSessions"
+                | "on"
+                | "once"
+                | "addListener"
+                | "prependListener"
+                | "prependOnceListener"
+                | "emit"
+                | "removeListener"
+                | "off"
+                | "removeAllListeners"
+                | "setMaxListeners"
+                | "getMaxListeners"
+                | "listeners"
+                | "rawListeners"
+                | "listenerCount"
+                | "eventNames"
         ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
         {
             return Some(unsafe {
@@ -217,7 +236,6 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
             property_name,
             "method"
                 | "url"
-                | "rawBody"
                 | "httpVersion"
                 | "httpVersionMajor"
                 | "httpVersionMinor"

@@ -172,7 +172,7 @@ fn connection(response: &TransientRootedNanbox) -> Option<(RootedConnection, u64
     }
     let (conn, seq) = state.turnloop?;
     let conn = conn.root(response_socket(object_handle(response.get())));
-    route::is_live(&conn).then_some((conn, seq))
+    route::is_live(&conn, seq).then_some((conn, seq))
 }
 
 /// Read and send until the stream or the connection has to be waited for.

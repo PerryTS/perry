@@ -1568,6 +1568,7 @@ mod diagnostic_report_roots;
 mod dyn_eval_hook_roots;
 mod interp_proto_guard;
 
+pub(crate) mod builtin_write_guard;
 mod family_never;
 pub(crate) mod proto_key_guard;
 

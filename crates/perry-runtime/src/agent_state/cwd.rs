@@ -3,10 +3,45 @@
 //! process's: relative paths resolve against it at the syscall boundary.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 static CWD: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// How often the program changed the process's directory.
+static PROCESS_DIR_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+crate::perry_thread_local! {
+    /// The process's directory as this thread last read it, and the
+    /// [`PROCESS_DIR_CHANGES`] of that read.
+    static PROCESS_DIR: RefCell<Option<(u64, PathBuf)>> = const { RefCell::new(None) };
+}
+
+/// Every thread reads the process's directory again at its next [`cwd`].
+pub fn process_dir_changed() {
+    PROCESS_DIR_CHANGES.fetch_add(1, Ordering::Release);
+}
+
+/// The process's directory, read once per change, as Node does
+/// (lib/internal/bootstrap/switches/does_own_process_state.js, and the shared
+/// counter of lib/internal/worker.js): a directory that is renamed or removed
+/// keeps the name the program entered it by.
+fn process_dir() -> std::io::Result<PathBuf> {
+    // Read before the directory: a change in between is seen next time.
+    let changes = PROCESS_DIR_CHANGES.load(Ordering::Acquire);
+    let known = PROCESS_DIR.try_with(|known| match &*known.borrow() {
+        Some((at, dir)) if *at == changes => Some(dir.clone()),
+        _ => None,
+    });
+    if let Ok(Some(dir)) = known {
+        return Ok(dir);
+    }
+    let dir = std::env::current_dir()?;
+    let _ = PROCESS_DIR.try_with(|known| *known.borrow_mut() = Some((changes, dir.clone())));
+    Ok(dir)
+}
 
 pub(super) fn install(dir: PathBuf) {
     *CWD.write().unwrap_or_else(|e| e.into_inner()) = Some(dir);
@@ -27,7 +62,7 @@ fn agent_cwd() -> Option<PathBuf> {
 pub fn cwd() -> std::io::Result<PathBuf> {
     match agent_cwd() {
         Some(dir) => Ok(dir),
-        None => std::env::current_dir(),
+        None => process_dir(),
     }
 }
 
@@ -38,13 +73,25 @@ pub fn cwd_string() -> String {
         .unwrap_or_default()
 }
 
+/// The directory as it is named now, for the `path` of a failed `chdir`
+/// (Node asks libuv there, not its kept answer). Lossy, empty when it cannot
+/// be read.
+pub(crate) fn current_cwd_string() -> String {
+    agent_cwd()
+        .map_or_else(std::env::current_dir, Ok)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// `process.chdir(target)`. An embedded agent checks that `target` (resolved
 /// against its directory) is a directory it can enter and records it; the
 /// process directory never changes. The `io::Error` kinds match what
 /// `chdir(2)` / `SetCurrentDirectory` report.
 pub fn set_cwd(target: &str) -> std::io::Result<()> {
     let Some(_) = agent_cwd() else {
-        return std::env::set_current_dir(target);
+        std::env::set_current_dir(target)?;
+        process_dir_changed();
+        return Ok(());
     };
     let resolved = normalize(&os_path(Path::new(target)));
     let meta = std::fs::metadata(&resolved)?;

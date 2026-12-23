@@ -63,6 +63,7 @@
 
 use perry_hir::ir::*;
 use perry_hir::types::{LocalId, Type};
+use perry_hir::walker::module_for_each_code_root_mut;
 use std::collections::HashSet;
 
 // #5293: the max-LocalId / max-FuncId scans were copy-pasted here; route through
@@ -158,102 +159,14 @@ pub fn transform_async_to_generator(module: &mut Module) {
         // `async () => { items.map(async x => await f(x)) }` are
         // handled.
         let work = module.async_step_closures.clone();
-        for func in &mut module.functions {
+        module_for_each_code_root_mut(module, &mut |root| {
             rewrite_async_closures_in_stmts(
-                &mut func.body,
+                root.stmts,
                 &work,
                 &mut next_local_id,
                 &mut next_func_id,
-            );
-        }
-        rewrite_async_closures_in_stmts(
-            &mut module.init,
-            &work,
-            &mut next_local_id,
-            &mut next_func_id,
-        );
-        for class in &mut module.classes {
-            for m in &mut class.methods {
-                rewrite_async_closures_in_stmts(
-                    &mut m.body,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-            }
-            for m in &mut class.static_methods {
-                rewrite_async_closures_in_stmts(
-                    &mut m.body,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-            }
-            if let Some(ctor) = &mut class.constructor {
-                rewrite_async_closures_in_stmts(
-                    &mut ctor.body,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-            }
-            for getter in &mut class.getters {
-                rewrite_async_closures_in_stmts(
-                    &mut getter.1.body,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-            }
-            for setter in &mut class.setters {
-                rewrite_async_closures_in_stmts(
-                    &mut setter.1.body,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-            }
-            for member in &mut class.computed_members {
-                rewrite_async_closures_in_expr(
-                    &mut member.key_expr,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-                rewrite_async_closures_in_stmts(
-                    &mut member.function.body,
-                    &work,
-                    &mut next_local_id,
-                    &mut next_func_id,
-                );
-            }
-            // #5854: instance + static FIELD initializers (and computed-key
-            // exprs) can hold async closures (`handler = async () => await x`);
-            // mirror the collect scan above so they are actually rewritten into
-            // the async-step state machine, not merely listed in the set.
-            for field in class
-                .fields
-                .iter_mut()
-                .chain(class.static_fields.iter_mut())
-            {
-                if let Some(init) = &mut field.init {
-                    rewrite_async_closures_in_expr(
-                        init,
-                        &work,
-                        &mut next_local_id,
-                        &mut next_func_id,
-                    );
-                }
-                if let Some(key_expr) = &mut field.key_expr {
-                    rewrite_async_closures_in_expr(
-                        key_expr,
-                        &work,
-                        &mut next_local_id,
-                        &mut next_func_id,
-                    );
-                }
-            }
-        }
+            )
+        });
     }
     provenance.finish(module);
 }
@@ -1548,52 +1461,11 @@ fn rewrite_expr(expr: &mut Expr, had_await: &mut bool) {
 fn collect_async_step_closures(module: &mut Module) {
     let mut found: std::collections::HashSet<perry_hir::types::FuncId> =
         std::collections::HashSet::new();
-    for func in &module.functions {
-        scan_stmts_for_async_closures(&func.body, &mut found);
-    }
-    for stmt in &module.init {
-        scan_stmt_for_async_closures(stmt, &mut found);
-    }
-    for class in &module.classes {
-        for m in &class.methods {
-            scan_stmts_for_async_closures(&m.body, &mut found);
-        }
-        for m in &class.static_methods {
-            scan_stmts_for_async_closures(&m.body, &mut found);
-        }
-        if let Some(ctor) = &class.constructor {
-            scan_stmts_for_async_closures(&ctor.body, &mut found);
-        }
-        for getter in &class.getters {
-            scan_stmts_for_async_closures(&getter.1.body, &mut found);
-        }
-        for setter in &class.setters {
-            scan_stmts_for_async_closures(&setter.1.body, &mut found);
-        }
-        // #5854: async closures reachable ONLY through computed-key members
-        // (`async [k]() {…}` / `[k] = async () => …`), instance FIELD
-        // initializers (`f = async () => …`), and static-field initializers.
-        // The rewrite pass walks these same containers but only rewrites a
-        // closure whose FuncId is in this set — so without scanning them here
-        // the rewrite is a no-op and the closure stays a raw block-waiting
-        // async fn (the exact dead-code the computed-members rewrite was before
-        // this scan). Safe against the #212/#5143 id-collision class:
-        // `compute_max_local_id`/`compute_max_func_id` (id_scan.rs) already
-        // scan these exact containers, so the state machine's fresh
-        // state/done/sent ids always clear a field/computed-member closure's.
-        for member in &class.computed_members {
-            scan_expr_for_async_closures(&member.key_expr, &mut found);
-            scan_stmts_for_async_closures(&member.function.body, &mut found);
-        }
-        for field in class.fields.iter().chain(class.static_fields.iter()) {
-            if let Some(init) = &field.init {
-                scan_expr_for_async_closures(init, &mut found);
-            }
-            if let Some(key_expr) = &field.key_expr {
-                scan_expr_for_async_closures(key_expr, &mut found);
-            }
-        }
-    }
+    // The places the rewrite below walks: a closure it can reach is in the set
+    // and a closure in the set is rewritten.
+    module_for_each_code_root_mut(module, &mut |root| {
+        scan_stmts_for_async_closures(root.stmts, &mut found)
+    });
     module.async_step_closures = found;
 }
 

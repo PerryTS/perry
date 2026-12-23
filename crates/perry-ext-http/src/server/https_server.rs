@@ -1,8 +1,9 @@
 //! HTTPS uses the HTTP receiver and parser. Its connection listener negotiates
 //! TLS before the secureConnection listener hands the socket to HTTP.
 use super::server::{object, object_handle, with_base_server, with_base_server_mut};
-use super::tls::{self, NodeTicketKey};
+use super::tls::NodeTicketKey;
 use perry_ext_net::native_transport as net;
+use perry_ext_net::{own_options, throw_option_error, ServerOptions, ServerTls};
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::sync::Arc;
 
@@ -33,7 +34,9 @@ perry_ffi::realm_decl! {
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
-        reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ALPNProtocols),
+        reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ca), field(arg(0), crl),
+              field(arg(0), requestCert), field(arg(0), rejectUnauthorized), field(arg(0), SNICallback),
+              field(arg(0), minVersion), field(arg(0), maxVersion), field(arg(0), ALPNProtocols),
               field(arg(0), alpnProtocols), field(arg(0), ALPNCallback), field(arg(0), sessionTimeout));
         stores(field(arg(0), key) -> field(result, key));
         stores(field(arg(0), cert) -> field(result, cert));
@@ -77,7 +80,9 @@ perry_ffi::realm_decl! {
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
-        reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ALPNProtocols),
+        reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ca), field(arg(0), crl),
+              field(arg(0), requestCert), field(arg(0), rejectUnauthorized), field(arg(0), SNICallback),
+              field(arg(0), minVersion), field(arg(0), maxVersion), field(arg(0), ALPNProtocols),
               field(arg(0), alpnProtocols), field(arg(0), ALPNCallback), field(arg(0), sessionTimeout));
         stores(field(arg(0), key) -> field(result, key));
         stores(field(arg(0), cert) -> field(result, cert));
@@ -96,8 +101,8 @@ pub extern "C" fn js_node_https_server_new(first: f64, second: f64) -> f64 {
 
 /// Only native data lives in the payload. JS options and listeners are
 /// ordinary, traced properties of the public server.
-pub(super) struct ServerTls {
-    config: Arc<rustls::ServerConfig>,
+pub(super) struct HttpsTls {
+    config: Arc<ServerTls>,
     ticket_key: Arc<NodeTicketKey>,
     certificate_cn: Option<String>,
 }
@@ -112,16 +117,19 @@ fn json(value: f64) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-pub(super) fn configure(get: impl Fn(&str) -> f64, set: impl Fn(&str, f64)) -> ServerTls {
+pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
     let scope = TransientRootScope::enter();
-    let key = scope.root_nanbox(get("key"));
-    let cert = scope.root_nanbox(get("cert"));
-    let callback = scope.root_nanbox(get("ALPNCallback"));
-    let mut protocols = scope.root_nanbox(get("ALPNProtocols"));
+    // SAFETY: the copy is rooted at once, and lives as long as `get`.
+    let options = scope.root_nanbox(unsafe { own_options(options) });
+    let get = |name| unsafe { perry_ffi::runtime_get(options.get(), name) };
+    let key = scope.root_nanbox(get(b"key"));
+    let cert = scope.root_nanbox(get(b"cert"));
+    let callback = scope.root_nanbox(get(b"ALPNCallback"));
+    let mut protocols = scope.root_nanbox(get(b"ALPNProtocols"));
     if protocols.get().to_bits() == JsValue::UNDEFINED.bits() {
-        protocols = scope.root_nanbox(get("alpnProtocols"));
+        protocols = scope.root_nanbox(get(b"alpnProtocols"));
     }
-    let timeout = json(get("sessionTimeout"))
+    let timeout = json(get(b"sessionTimeout"))
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(300);
@@ -151,37 +159,24 @@ pub(super) fn configure(get: impl Fn(&str) -> f64, set: impl Fn(&str, f64)) -> S
         );
     }
     let enable_h2 = values.is_some_and(|items| items.iter().any(|v| v.as_str() == Some("h2")));
-    let key = tls::json_value_to_pem_bytes(Some(&json(key.get())));
-    let cert = tls::json_value_to_pem_bytes(Some(&json(cert.get())));
-    let chain = tls::parse_cert_chain(&cert);
-    let certificate_cn = chain
-        .first()
-        .and_then(|c| perry_ext_net::certificate_common_name(c.as_ref()));
-    let mut config = if tls::has_pem_material(&key, &cert) {
-        let private = tls::parse_private_key(&key).unwrap_or_else(|| {
-            perry_ffi::throw_with_code(
-                "Invalid private key",
-                "ERR_OSSL_UNSUPPORTED",
-                perry_ffi::ErrorKind::Error,
-            )
-        });
-        tls::build_server_config(chain, private, enable_h2).unwrap_or_else(|message| {
-            perry_ffi::throw_with_code(
-                &message,
-                "ERR_SSL_CTX_USE_CERTIFICATE_CHAIN",
-                perry_ffi::ErrorKind::Error,
-            )
-        })
-    } else {
-        tls::build_certless_server_config(enable_h2)
-    };
     let ticket_key =
         NodeTicketKey::random(timeout).unwrap_or_else(|_| NodeTicketKey::disabled(timeout));
-    tls::install_ticket_key(&mut config, ticket_key.clone());
-    ServerTls {
+    let mut alpn = vec![b"http/1.1".to_vec()];
+    if enable_h2 {
+        alpn.insert(0, b"h2".to_vec());
+    }
+    // SAFETY: the options are a live value, which the read roots.
+    let options = unsafe { ServerOptions::read(options.get()) };
+    let config = ServerTls::new(ServerOptions {
+        alpn,
+        ticketer: Some(ticket_key.clone()),
+        ..options
+    })
+    .unwrap_or_else(|error| throw_option_error(error));
+    HttpsTls {
+        certificate_cn: perry_ext_net::certificate_common_name(&config.certificate()),
         config,
         ticket_key,
-        certificate_cn,
     }
 }
 
@@ -220,7 +215,7 @@ pub(super) unsafe extern "C" fn handshake(
     net::once(socket.get(), "error", object::value(on_error as i64));
     let on_secure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(secure, 0), 0);
     net::once(socket.get(), "secure", object::value(on_secure as i64));
-    if let Err(message) = net::install_server_tls(socket.get(), config) {
+    if let Err(message) = net::install_server_tls(socket.get(), &config) {
         net::destroy_error(socket.get(), "ERR_TLS_HANDSHAKE_FAILED", &message);
     }
     undefined()
@@ -238,7 +233,7 @@ unsafe extern "C" fn handshake_error(_: *const RawClosureHeader, this: JsThis, e
     let socket = scope.root_nanbox(this.as_f64());
     let error = scope.root_nanbox(error);
     let state = scope.root_nanbox(net::state(socket.get()));
-    if net::record_get(state.get(), "tlsConnected").to_bits() == JsValue::TRUE.bits() {
+    if !net::handshake_failed(state.get()) {
         return undefined();
     }
     let server = net::record_get(state.get(), "httpServer");
@@ -293,8 +288,53 @@ pub(super) unsafe fn install_prototype(proto: f64) {
                 returns(prim(undefined))
             })] reference export crate::server::https_server::set_ticket_keys, 1; with_flags(perry_ffi::FN_BUILTIN)),
             1,
-        )
+        );
+        perry_ffi::native_payload::prototype_method(
+            object_handle(proto) as *mut _,
+            "setSecureContext",
+            perry_ffi::fn_info!(#[realm("node:tls.Server.prototype.setSecureContext")] reference export crate::server::https_server::set_secure_context, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        );
+        perry_ffi::native_payload::prototype_method(
+            object_handle(proto) as *mut _,
+            "addContext",
+            perry_ffi::fn_info!(#[realm("node:tls.Server.prototype.addContext")] reference export crate::server::https_server::add_context, 2; with_flags(perry_ffi::FN_BUILTIN)),
+            2,
+        );
     };
+}
+
+fn config_of(server: f64) -> Arc<ServerTls> {
+    with_base_server(object_handle(server), |s| {
+        s.tls.as_ref().map(|tls| tls.config.clone())
+    })
+    .flatten()
+    .unwrap_or_else(|| {
+        perry_ffi::throw_with_code(
+            "The receiver is not an HTTPS server",
+            "ERR_INVALID_THIS",
+            perry_ffi::ErrorKind::TypeError,
+        )
+    })
+}
+
+unsafe extern "C" fn set_secure_context(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    options: f64,
+) -> f64 {
+    unsafe { config_of(this.as_f64()).set_context_value(options) };
+    undefined()
+}
+
+unsafe extern "C" fn add_context(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    name: f64,
+    options: f64,
+) -> f64 {
+    unsafe { config_of(this.as_f64()).add_context_value(name, options) };
+    undefined()
 }
 
 unsafe extern "C" fn set_ticket_keys(_: *const RawClosureHeader, this: JsThis, value: f64) -> f64 {

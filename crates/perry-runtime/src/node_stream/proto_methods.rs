@@ -973,7 +973,7 @@ impl Prop {
             Prop::WritableBuffer => match buffered_writable_writes(stream) {
                 Some(value) if is_array_like_value(value) => {
                     let arr = raw_ptr_from_value(value) as *const crate::array::ArrayHeader;
-                    build_writev_chunks(arr, crate::array::js_array_length(arr))
+                    build_writev_chunks(value, crate::array::js_array_length(arr))
                 }
                 _ => box_pointer(crate::array::js_array_alloc(0) as *const u8),
             },

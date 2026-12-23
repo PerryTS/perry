@@ -1,6 +1,6 @@
 //! ECMA-262 23.2. The caller has a solved TypedArray-family receiver;
 //! own_method's intrinsic_miss replays the opaque path if a method changes.
-use super::collections::cb_call;
+use super::collections::{cb_call, cb_call_read};
 use super::string_methods::{read_prim, to_prim};
 use super::*;
 
@@ -256,15 +256,10 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
         "forEach" | "map" | "filter" | "some" | "every" | "find" | "findLast" | "findIndex"
         | "findLastIndex" => {
             if let Some(&cb) = c.arg(0) {
-                let r = cb_call(
-                    m,
-                    call,
-                    cb,
-                    this_arg(),
-                    vec![elem, num, recv],
-                    ArgList::Complete,
-                );
-                if name == "map" {
+                let read = name == "map";
+                let args = vec![elem, num, recv];
+                let r = cb_call_read(m, call, cb, this_arg(), args, ArgList::Complete, read);
+                if read {
                     to_prim(m, r, "typed-array map result ToNumber/ToBigInt");
                 }
                 // Predicates only ToBoolean their result (no hooks).
@@ -336,7 +331,6 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
             let nested = m.calls.len() as CallId;
             // The patched primitive path in native_call_method/typed_array.rs
             // calls with argc zero. Keep the locale projection open.
-            let r = m.node_l("typed-locale-result");
             let _nested = m.chain_call(
                 call,
                 0,
@@ -349,7 +343,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                     this: ThisArg::Node(elem),
                     args: c.args.iter().take(2).copied().collect(),
                     spread: vec![],
-                    ret: r,
+                    ret: crate::model::NO_NODE,
                     site: nested,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
@@ -361,10 +355,14 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                             key: Key::Named(a),
                             call: nested,
                         },
-                    )
+                    );
+                    super::collections::shared_result_to_prim(
+                        m,
+                        nested,
+                        "typed-array locale element ToString",
+                    );
                 },
             );
-            to_prim(m, r, "typed-array locale element ToString");
             ret_prim(m, call, prim::STR);
         }
         "toString" => {

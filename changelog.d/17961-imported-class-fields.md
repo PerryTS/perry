@@ -1,0 +1,1 @@
+An instance of an imported class now lists its keys in Node's order when the class has a computed string key (`{ a = 1; ["k" + 1] = "x"; b = 2 }` listed `a,b,k1`) or extends a mixin (its own fields came first). Fields declared before a private or symbol-keyed field, and method calls on a class with a symbol-keyed field, no longer take the slower checked access.

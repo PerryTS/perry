@@ -1,6 +1,7 @@
 //! A class slot is a named key's packed index only while nothing the packed
 //! layout leaves out is defined before it (`chain_field_slot`).
 use super::chain_field_slot;
+use crate::UnlistedField;
 use perry_hir::ClassField;
 
 fn chain(source: &str, names: &[&str]) -> Vec<(String, Vec<ClassField>)> {
@@ -36,9 +37,13 @@ fn both(parent: &str) -> [Vec<(String, Vec<ClassField>)>; 2] {
     import.field_names.clear();
     for f in &local[0].1 {
         if f.is_private {
-            import.unlisted_fields.push((listed, Some(f.name.clone())));
+            import
+                .unlisted_fields
+                .push((listed, UnlistedField::Private(f.name.clone())));
         } else if f.key_expr.is_some() {
-            import.unlisted_fields.push((listed, None));
+            import
+                .unlisted_fields
+                .push((listed, UnlistedField::Computed));
         } else {
             listed += 1;
             import.field_names.push(f.name.clone());
@@ -71,20 +76,23 @@ fn a_method_or_accessor_between_fields_takes_no_slot() {
     }
 }
 
-/// Only the class that claims its private field leaves the shapes the guards
-/// accept: a stub's entry marks a place, so the fields before it stay direct.
+/// A key the importer knows to be a symbol cannot be the name of a method or
+/// field; one it does not know can be any.
 #[test]
-fn a_private_entry_of_an_imported_stub_leaves_the_fields_before_it_direct() {
-    let class = |fields: Vec<ClassField>| {
-        let ast = perry_parser::parse_typescript("class C {}", "stub.ts").unwrap();
-        let hir = perry_hir::lower_module(&ast, "stub", "stub.ts").unwrap();
-        perry_hir::Class {
-            fields,
-            ..hir.classes[0].clone()
-        }
-    };
-    let [local, stub] = both("Priv").map(|chain| class(chain[0].1.clone()));
-    use crate::expr::class_field_inline_guard::adds_private_elements;
-    assert!(adds_private_elements(&local));
-    assert!(!adds_private_elements(&stub));
+fn an_imported_symbol_key_is_no_name() {
+    let mut import = crate::expr::super_constructor::no_heritage_tests::same_named_import("Tag");
+    import.unlisted_fields = vec![
+        (0, UnlistedField::Private("#p".into())),
+        (0, UnlistedField::WellKnownSymbol("toStringTag")),
+        (0, UnlistedField::Computed),
+    ];
+    let fields = import.stub_fields(|_| perry_hir::types::Type::Any);
+    let any_name: Vec<bool> = fields[..3]
+        .iter()
+        .map(ClassField::may_define_any_name)
+        .collect();
+    assert_eq!(any_name, [false, false, true]);
+    let source = &chain(SOURCE, &["Tag", "Last"]);
+    assert!(!source[0].1.iter().any(ClassField::may_define_any_name));
+    assert!(source[1].1.iter().any(ClassField::may_define_any_name));
 }

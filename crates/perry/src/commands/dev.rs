@@ -349,6 +349,7 @@ fn build_once(
         facts_stop_at: None,
         facts_list_unknown: false,
         allow_computed_proto_writes: false,
+        allow_computed_builtin_writes: false,
         fp_contract: None,
         verify_native_regions: false,
         disable_buffer_fast_path: false,

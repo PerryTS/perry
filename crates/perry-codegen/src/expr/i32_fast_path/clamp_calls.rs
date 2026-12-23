@@ -42,7 +42,7 @@ fn sabotaged() -> bool {
 }
 
 /// The operators whose result is an int32 Number once the chain admits them.
-fn is_int32_operator(e: &Expr) -> bool {
+pub(super) fn is_int32_operator(e: &Expr) -> bool {
     match e {
         Expr::Integer(n) => i32::try_from(*n).is_ok(),
         Expr::Binary { op, .. } => matches!(

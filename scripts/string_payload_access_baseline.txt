@@ -6,7 +6,7 @@
 inline-offset | perry-ext-http | 1
 inline-offset | perry-ext-net | 1
 inline-offset | perry-ffi | 3
-inline-offset | perry-runtime | 309
-inline-offset | perry-stdlib | 18
+inline-offset | perry-runtime | 305
+inline-offset | perry-stdlib | 17
 inline-offset | perry-updater | 4
 reader-helper | perry-runtime | 7

@@ -7,14 +7,19 @@
 //! returns.
 use super::*;
 
-/// The kinds field `v` holds after `h.v = <expr>`.
+/// The kinds field `v` (first `null`) holds after `h.v = <expr>`.
 fn held(expr: &str) -> String {
     let pf = facts(&format!(
-        "class H {{ v: any = undefined; }}\nconst h = new H();\n\
+        "class H {{ v: any = null; }}\nconst h = new H();\n\
          const a: Buffer[] = [Buffer.from(\"abcd\"), Buffer.from(\"efgh\")];\n\
          const ab = new ArrayBuffer(16);\n\
          h.v = {expr};\nconsole.log(h.v);\n"
     ));
+    kind_of(&pf)
+}
+
+/// The kinds field `v` holds.
+fn kind_of(pf: &ProgramFacts) -> String {
     let d = pf.dump_text();
     let line = d.lines().find(|l| l.contains(" F v "));
     let line = line.unwrap_or_else(|| panic!("no field v\n{d}"));
@@ -42,7 +47,7 @@ fn bufbirth_buffer_methods_have_their_result() {
         "toJSON()",
     ] {
         let want = held(&format!("Buffer.alloc(8).{call}"));
-        assert_ne!(want, held("undefined"), "{call}");
+        assert_ne!(want, held("null"), "{call}");
         for b in BIRTHS {
             assert_eq!(held(&format!("{b}.{call}")), want, "{b}.{call}");
         }
@@ -59,6 +64,35 @@ fn bufbirth_accumulator_is_not_its_initial_value() {
             )),
             held("((s: number) => { s += Buffer.alloc(8).readUInt32LE(0); return s; })(0)"),
             "{b}"
+        );
+    }
+}
+
+/// `os.userInfo({ encoding: "buffer" })` has Buffer text fields and Number
+/// ids; `buffer.transcode` is a function of the module and makes a Buffer.
+#[test]
+fn bufbirth_user_info_and_transcode_make_buffers() {
+    let of = |import: &str, expr: &str| {
+        let pf = facts(&format!(
+            "{import}\nclass H {{ v: any = \"\"; }}\nconst h = new H();\n\
+             h.v = {expr};\nconsole.log(h.v);\n"
+        ));
+        kind_of(&pf)
+    };
+    let os = "import * as os from \"node:os\";";
+    let info = "os.userInfo({ encoding: \"buffer\" })";
+    let buffer =
+        "import * as buffer from \"node:buffer\";\nimport { transcode } from \"node:buffer\";";
+    let read = of("", "Buffer.alloc(8).readUInt32LE(0)");
+    assert_eq!(of(os, &format!("{info}.homedir.readUInt32LE(0)")), read);
+    // A named read off the record also has the absent value.
+    assert_eq!(of(os, &format!("{info}.uid")), format!("{read}|undef"));
+    let recoded = "transcode(Buffer.from(\"abcd\"), \"utf8\", \"latin1\")";
+    for f in ["", "buffer."] {
+        assert_eq!(
+            of(buffer, &format!("{f}{recoded}.readUInt32LE(0)")),
+            read,
+            "{f}"
         );
     }
 }

@@ -165,13 +165,10 @@ unsafe fn promise_op(this: JsThis, kind: u8, interface: &str, op: impl FnOnce(f6
     if kind_of(this) == kind {
         return op(this);
     }
-    let promise = js_promise_new();
-    let err = make_type_error_with_code(
+    box_promise(rejected_type_error_with_code(
         &format!("Value of \"this\" must be of type {interface}"),
         "ERR_INVALID_THIS",
-    );
-    js_promise_reject(promise, f64::from_bits(err));
-    box_promise(promise)
+    ))
 }
 
 unsafe fn call(this: f64, method: &str, args: &[f64]) -> f64 {
@@ -193,7 +190,7 @@ const RSDR: &str = "ReadableStreamDefaultReader";
 extern "C" fn rs_locked(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { js_readable_stream_locked(receiver(this, KIND_READABLE, RS)) }
 }
-extern "C" fn rs_cancel(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
+pub(super) extern "C" fn rs_cancel(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
     unsafe { promise_op(this, KIND_READABLE, RS, |s| call(s, "cancel", &[reason])) }
 }
 extern "C" fn rs_get_reader(_: *const ClosureHeader, this: JsThis, options: f64) -> f64 {
@@ -336,7 +333,10 @@ extern "C" fn req_view(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { super::byob::byob_request_view(receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ)) }
 }
 extern "C" fn req_respond(_: *const ClosureHeader, this: JsThis, bytes_written: f64) -> f64 {
-    unsafe { super::byob::byob_request_respond(request_stream(this), bytes_written) }
+    unsafe {
+        let request = receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ);
+        super::byob::byob_request_respond(request, bytes_written)
+    }
 }
 extern "C" fn req_respond_with_new_view(_: *const ClosureHeader, this: JsThis, view: f64) -> f64 {
     unsafe { super::byob::byob_request_respond_with_new_view(request_stream(this), view) }
@@ -490,12 +490,14 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
             protos::method(proto, "cancel", perry_runtime::fn_info!(#[realm("ReadableStreamDefaultReader.prototype.cancel", effects = { stores(arg(0) -> islot(islot(this, stream), cancelReason)); returns(promise(prim(undefined), reject = fresh(TypeError.prototype))) })] export crate::streams::prototypes::reader_cancel, 1; with_declared(1)), 0);
         }
         // Byte-stream internal slots the declarations name (the stream's live in
-        // byob.rs): `queue` also holds the Uint8Array remainders the runtime
-        // makes (fill_view_from_queue, service_pending_with_chunk; the
-        // constructor declares them born with the stream), `pendingView` is the
-        // parked BYOB read's view (the record's byob_pending, byobRequest.view),
-        // `filledView` the view respondWithNewView fulfills that read with, and
-        // the controller's `byobRequest` is the request object it hands out.
+        // byob.rs): `queue` also holds the Uint8Arrays the runtime makes (the
+        // transferred chunk enqueue queues and what a BYOB read leaves of one;
+        // the constructor declares them born with the stream), `pendingView` is
+        // the view a BYOB read was given, `filledView` the view
+        // respondWithNewView was given (the read settles with a fresh view over
+        // its transfer), the controller's `byobRequest` is the request object it
+        // hands out, and the request's `view` its Uint8Array over the
+        // transferred buffer.
         BYTE_CONTROLLER => {
             protos::getter(proto, "byobRequest", perry_runtime::fn_info!(#[realm("ReadableByteStreamController.prototype.byobRequest.<get>", effects = { returns(prim(null) | islot(this, byobRequest)) })] export crate::streams::prototypes::bctl_byob_request, 0; with_name("get byobRequest"), with_declared(0)));
             protos::getter(proto, "desiredSize", perry_runtime::fn_info!(#[realm("ReadableByteStreamController.prototype.desiredSize.<get>", effects = { returns(prim(num | null)) })] export crate::streams::prototypes::bctl_desired_size, 0; with_name("get desiredSize"), with_declared(0)));
@@ -510,8 +512,8 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
             protos::method(proto, "cancel", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBReader.prototype.cancel", effects = { stores(arg(0) -> islot(islot(this, stream), cancelReason)); returns(promise(prim(undefined), reject = fresh(TypeError.prototype))) })] export crate::streams::prototypes::byob_cancel, 1; with_declared(1)), 0);
         }
         BYOB_REQUEST => {
-            protos::getter(proto, "view", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.view.<get>", effects = { returns(prim(null) | islot(islot(this, stream), pendingView)) })] export crate::streams::prototypes::req_view, 0; with_name("get view"), with_declared(0)));
-            protos::method(proto, "respond", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respond", effects = { returns(prim(undefined)) })] export crate::streams::prototypes::req_respond, 1; with_declared(1)), 1);
+            protos::getter(proto, "view", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.view.<get>", effects = { returns(prim(null) | islot(this, view)) })] export crate::streams::prototypes::req_view, 0; with_name("get view"), with_declared(0)));
+            protos::method(proto, "respond", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respond", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::streams::prototypes::req_respond, 1; with_declared(1)), 1);
             protos::method(proto, "respondWithNewView", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respondWithNewView", effects = { detaches(arg(0)); stores(arg(0) -> islot(islot(this, stream), filledView)); returns(prim(undefined)) })] export crate::streams::prototypes::req_respond_with_new_view, 1; with_declared(1)), 1);
         }
         WRITABLE_STREAM => {

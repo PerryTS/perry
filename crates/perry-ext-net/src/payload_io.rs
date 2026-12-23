@@ -47,7 +47,7 @@ pub(crate) fn matches(socket: OwnerLink, snapshot: &tl::HandleSnapshot) -> bool 
     }
 }
 
-extern "C" fn sink(completion: *const tl::NetCompletion) {
+pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
     if completion.is_null() {
         return;
     }
@@ -184,7 +184,6 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
     if p::server_link(owner.get()).is_ok() {
         match event.kind {
             tl::NET_ACCEPT => server::accepted(owner.get(), completion),
-            tl::NET_CLOSED => server::listener_closed(owner.get(), event),
             tl::NET_ERROR => {
                 // SAFETY: The retained link belongs to this agent; projection checks family/open
                 // lifecycle, and field/core access ends before allocation or JS.
@@ -332,7 +331,9 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             }
         }
         tl::NET_TIMER => {
-            events::emit(owner.get(), "timeout", &[]);
+            if !super::payload_tls::timed_out(owner.get()) {
+                events::emit(owner.get(), "timeout", &[]);
+            }
         }
         // SAFETY: The runtime keeps the completion and its spans valid until this sink returns.
         tl::NET_LOOKUP => super::payload_lookup::resolved(owner.get(), unsafe { event.bytes() }),
@@ -486,6 +487,9 @@ pub(crate) fn eof(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
+    if super::payload_tls::handshaking(link) {
+        return super::payload_tls::hang_up(owner.get());
+    }
     // SAFETY: Receipt only marks the callback-free transport state. Deliver
     // end on the existing generation-bound nextTick, like endReadableNT,
     // so promise continuations cannot overtake the deferred writable end.
@@ -536,6 +540,12 @@ pub(crate) fn emit_eof(owner: f64) {
         })
     };
     if !emit {
+        return;
+    }
+    if let Some(error) = super::payload_tls::ended_before_secure(owner.get()) {
+        // Node's own listener comes first, so 'end' finds the socket destroyed.
+        socket::destroy(owner.get(), error);
+        events::emit(owner.get(), "end", &[]);
         return;
     }
     events::emit(owner.get(), "end", &[]);
@@ -847,25 +857,25 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
                 // returns; these reads do not retain the borrowed metadata.
                 unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
             ));
-            let group = scope.root_nanbox(p::record_get(state.get(), "serverGroup"));
-            p::record_set(record.get(), "serverGroup", group.get());
         }
-        socket::cache_before_release(owner.get(), link);
+        socket::prepare_release(owner.get(), link);
         if own != link {
-            socket::cache_before_release(parent.get(), link);
+            socket::prepare_release(parent.get(), link);
             let parent_state = scope.root_nanbox(socket::state(parent.get()));
             let parent_record = scope.root_nanbox(closed::record(
                 // SAFETY: The runtime keeps the completion and its spans valid until this sink
                 // returns; these reads do not retain the borrowed metadata.
                 unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
             ));
-            let group = scope.root_nanbox(p::record_get(parent_state.get(), "serverGroup"));
-            p::own_set(parent_record.get(), "serverGroup", group.get());
             provider::capture_socket(parent_state.get(), parent_record.get());
             closed::append(parent_state.get(), parent_record.get());
         }
         let error = scope.root_nanbox(socket::error("ERR_STREAM_DESTROYED", "Socket is closed"));
         socket::cancel_callbacks(owner.get(), state.get(), error.get());
+        socket::leave_server(owner.get());
+        if own != link {
+            socket::leave_server(parent.get());
+        }
         provider::capture_socket(state.get(), record.get());
         super::native_transport::release_codec(owner.get());
         // The driver already retired this handle. No close is submitted here.
@@ -885,10 +895,11 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
                 // returns; these reads do not retain the borrowed metadata.
                 unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
             ));
-            socket::cache_before_release(owner.get(), link);
+            socket::prepare_release(owner.get(), link);
             let error =
                 scope.root_nanbox(socket::error("ERR_STREAM_DESTROYED", "Socket is closed"));
             socket::cancel_callbacks(owner.get(), state.get(), error.get());
+            socket::leave_server(owner.get());
             provider::capture_socket(state.get(), record.get());
         }
         // The driver resource belongs to the parent. Dispose the wrapper's
@@ -912,11 +923,6 @@ fn emit_socket_closed(owner: f64, record: f64) {
     } else {
         p::undefined()
     });
-    let group = scope.root_nanbox(if record_exists {
-        p::record_get(record.get(), "serverGroup")
-    } else {
-        p::undefined()
-    });
     let had_error = !JsValue::from_bits(error.get().to_bits()).is_undefined()
         && !JsValue::from_bits(error.get().to_bits()).is_null();
     let resource = scope.root_nanbox(if record_exists {
@@ -924,7 +930,6 @@ fn emit_socket_closed(owner: f64, record: f64) {
     } else {
         p::undefined()
     });
-    server::child_closed(owner.get(), group.get());
     let had_handle = !record_exists
         || p::record_get(record.get(), "hadHandle").to_bits() != JsValue::FALSE.bits();
     let args = if had_handle {

@@ -125,6 +125,70 @@ console.log("stopped");
     );
 }
 
+/// `stop()` lets a large answer to a slow reader and a handler that still runs
+/// finish, and its promise waits for both; `stop(true)` cuts them off.
+#[test]
+fn stop_waits_for_running_answers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = compile(
+        dir.path(),
+        r#"
+import { serve } from "bun";
+import { connect } from "node:net";
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const size = 20000000;
+for (const force of [false, true]) {
+  const server = serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request: Request) {
+      if (new URL(request.url).pathname === "/big") return new Response("x".repeat(size));
+      await wait(200);
+      return new Response("late");
+    },
+  });
+  const port = server.port;
+  const open = (path: string) => {
+    const socket = connect(port, "127.0.0.1");
+    const client = { socket, received: 0, tail: "", closed: false, done: Promise.resolve() };
+    client.done = new Promise<void>((resolve) => socket.on("close", () => {
+      client.closed = true;
+      resolve();
+    }));
+    socket.on("error", () => {});
+    socket.on("data", (data) => {
+      client.received += data.length;
+      client.tail = String(data.subarray(-4));
+      if (client.received === data.length && path === "/big") socket.pause();
+    });
+    socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`);
+    return client;
+  };
+  const big = open("/big");
+  while (big.received === 0) await wait(5);
+  const late = open("/late");
+  await wait(50);
+  let resolved = false;
+  const stopped = server.stop(force).then(() => {
+    resolved = true;
+  });
+  await wait(20);
+  console.log("resolved early", resolved);
+  big.socket.resume();
+  await Promise.all([big.done, late.done, stopped]);
+  console.log("big", big.received > size, "late", late.tail === "late");
+}
+"#,
+    );
+    let (stdout, stderr) = run_with_timeout(&bin, 60);
+    assert_eq!(
+        stdout,
+        "resolved early false\nbig true late true\nresolved early true\nbig false late false\n",
+        "unexpected stderr:\n{stderr}"
+    );
+}
+
 #[test]
 fn tls_options_fail_with_an_explicit_diagnostic() {
     let dir = tempfile::tempdir().expect("tempdir");

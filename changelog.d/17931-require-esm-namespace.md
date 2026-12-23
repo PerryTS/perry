@@ -1,0 +1,1 @@
+`require()` of an ES module returns its namespace when the module has a default export too. `const m = require("./m.mjs")` returned the default export itself, so `m.named` was `undefined`; so did a `require` of an ES module package inside a function or a `try`.

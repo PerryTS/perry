@@ -1,0 +1,20 @@
+// Classes of one function that name each other and variables declared between them, in blocks, loops and `switch` cases.
+const t = (name: string, f: (n: number) => any) => { const r: string[] = []; for (let n = 1; n <= 3; n++) { try { r.push(JSON.stringify(f(n)) ?? "undefined"); } catch (e) { r.push(String(e)); } } console.log(name, "|", r.join(" / ")); };
+const p = (f: () => any) => { try { return f(); } catch (e) { return (e as Error).message; } };
+t("closure, late let", (n) => { const g = () => new B().m(); let x = n; class B { m() { return x; } } return g(); });
+t("function, late let", (n) => { function g() { return new B().m(); } let x = n; class B { m() { return x; } } x++; return g(); });
+t("member, late let", (n) => { class A { m() { return new B().m(); } } let x = n; class B { m() { return x; } } x++; return new A().m(); });
+t("early return", (n) => { const g = () => new B().m(); let x = n; if (n === 2) return "early"; class B { m() { return x; } } return g(); });
+t("early return, member", (n) => { class A { m() { return new B().m(); } } let x = n; if (n === 2) return "early"; class B { m() { return x; } } return new A().m(); });
+t("early throw", (n) => { class A { m() { return new B().m(); } } let x = n; new A().m(); class B { m() { return x; } } return new A().m(); });
+t("read early", (n) => { class A { m() { return new B(); } } let x = n; const y = new B(); class B { m() { return x; } } return [y, new A().m()]; });
+t("switch, closure", (n) => { switch (n % 3) { case 0: var h: any = () => new B().v; case 1: class B { v = n; } return h ? h() : -n; } return "none"; });
+t("switch, both directions", (n) => { switch (n % 2) { case 0: class A { make() { return new B(); } } case 1: class B { make() { return n % 2 ? 7 : new A(); } v = n; } return n % 2 ? new B().make() : [new A().make().v, new A().make().make() instanceof A]; } });
+t("switch, not declared", (n) => { switch (n % 2) { case 0: class A { make() { return new B(); } } return new A().make(); case 1: class B { v = n; } return new B().v; } });
+t("switch in a loop", (n) => { const r: any[] = []; for (let i = 0; i < 3; i++) switch (0) { case 0: class A { make() { return [new B().v, i]; } } default: class B { v = n * 10 + i; } r.push(new A()); } return r.map((a) => a.make()); });
+t("ring in a loop", (n) => { const r: any[] = []; for (let i = 0; i < 2; i++) { class A { to() { return B; } } class B { to() { return A; } v = [n, i]; } r.push([A, B]); } return r.map(([A, B]) => [new A().to() === B, new B().to() === A, new B().v]); });
+t("ring, written", (n) => { class A { to() { return new B().v; } } let x = n; class B { v = x; a = new A(); } x += 5; return [new A().to(), new B().v, new B().a instanceof A]; });
+t("switch in a switch", (n) => { const r: any[] = []; switch (0) { case 0: switch (0) { case 0: r.push(p(() => new B().v)); class A { m() { return [new B().v, x]; } } class B { v = n; } let x = n * 2; r.push(new A().m()); } } return r; });
+t("labeled switch in a switch", (n) => { const r: any[] = []; switch (0) { case 0: inner: switch (0) { case 0: r.push(p(() => x)); class A { m() { return x; } } let x = n * 2; r.push(new A().m()); break inner; } } return r; });
+t("dead zone on the right", (n) => { const r: any[] = []; r.push(p(() => { v = w; })); class A { m() { return v; } } let v: any = n; let w = n + 1; v = w; r.push(new A().m()); return r; });
+export {};

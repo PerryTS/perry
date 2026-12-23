@@ -42,7 +42,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod client;
 pub mod session;
-pub use session::TlsSession;
+pub use session::{needs_header, not_tls_code, TlsSession, NO_PEER_CERTIFICATE};
 
 use turnloop_tls::rustls::{
     self,

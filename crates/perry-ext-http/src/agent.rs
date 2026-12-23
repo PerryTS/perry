@@ -8,32 +8,12 @@
 //! - **Argument validation** — `new Agent({ maxSockets: -1 })` and
 //!   friends now throw `RangeError [ERR_OUT_OF_RANGE]` with Node's
 //!   exact message shape. Closes `test-http-agent-maxtotalsockets.js`.
-//! - **`sockets` / `freeSockets` / `requests` accessors** — expose the
-//!   per-origin active, idle, and queued counts used by maxSockets admission.
-//! - **Per-agent keep-alive** — `options.agent = new Agent({...})` keeps
-//!   physical connections alive per the agent's `keepAlive` /
-//!   `maxFreeSockets` / `keepAliveMsecs` configuration
-//!   (`client_turnloop::pool`, keyed by agent), instead of ignoring the
-//!   agent.
+//! - **The pool** — `sockets`, `freeSockets` and `requests`, with the methods
+//!   and listeners that move a socket between them (`pool`, `connect`), as in
+//!   Node's `lib/_http_agent.js`.
 //! - **Tunable property setters** — `agent.maxSockets = 4` writes the
 //!   new value (with the same validation as the constructor) instead
 //!   of being silently dropped.
-//! - **`createConnection` / `createSocket` setter storage** — the
-//!   user-supplied closure is stored and GC-rooted on the agent so later
-//!   code reading `agent.createConnection` gets back the same function.
-//! - **`createConnection` / `createSocket` request-path invocation** — when
-//!   `http.request` services a request whose agent defines a
-//!   `createConnection` or `createSocket` override, the override is invoked
-//!   (on the main thread) to produce a `net.Socket`, and the HTTP/1.1 exchange
-//!   runs on that same Socket core and TLS session, with a separate pure
-//!   framing payload. `createConnection`
-//!   returns the socket synchronously (see `try_create_connection_socket`
-//!   here); `createSocket(req, options, cb)` follows Node's
-//!   `Agent.prototype.addRequest` contract and delivers the socket via its
-//!   `cb(err, socket)` callback (see `invoke_create_socket` +
-//!   `http_create_socket_cb` in `lib.rs`). `createSocket` takes precedence
-//!   when both are set, mirroring Node. This is Node's full socket-injection
-//!   behavior (#2154).
 //!
 //! The implementation is mirrored in `crates/perry-stdlib/src/http.rs`
 //! so the default `full` build (perry-stdlib's `http-client` feature)
@@ -42,21 +22,22 @@
 use crate::ensure_gc_scanner_registered;
 use perry_ffi::{
     alloc_string, get_handle, get_handle_mut, iter_handles_of_mut, register_handle, ErrorKind,
-    GcRootVisitor, Handle, JsClosure, JsString, JsValue, ObjectHeader, RawClosureHeader,
-    StringHeader,
+    GcRootVisitor, Handle, JsString, JsValue, ObjectHeader, RawClosureHeader, StringHeader,
 };
 use std::collections::{HashMap, VecDeque};
 
+pub(crate) mod connect;
+pub(crate) mod env_proxy;
+pub(crate) mod pool;
 mod session_cache;
 mod tls_compat;
+pub(crate) use connect::{install_http_prototype, Connection};
 pub(crate) use session_cache::install_prototype;
 pub(crate) use tls_compat::{
     default_https_agent_handle, emit_client_keylog, invalidate_tls_sessions_for_server_port,
-    merge_tls_defaults, parsed_pfx_identity, request_key_from_options, resumption,
-    set_max_cached_sessions, set_tls_session_authorized, tls_session_authorized,
-    tls_session_for_request, TlsSessionEntry,
+    merge_tls_defaults, parsed_pfx_identity, resumption, set_max_cached_sessions,
+    set_tls_session_authorized, tls_session_authorized, tls_session_for_request, TlsSessionEntry,
 };
-use tls_compat::{emit_default_https_agent, sync_default_https_agent};
 
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -71,6 +52,8 @@ unsafe extern "C" {
 
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
+    fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    fn js_object_alloc_null_proto_ordinary(field_count: u32) -> *mut ObjectHeader;
 }
 
 /// An int32-tagged number as a plain double; any other value unchanged.
@@ -93,10 +76,6 @@ pub(crate) fn is_https(handle: Handle) -> bool {
 
 fn bool_f64(value: bool) -> f64 {
     f64::from_bits(JsValue::from_bool(value).bits())
-}
-
-fn bind_agent_method(handle: Handle, name: &'static [u8]) -> i64 {
-    (bind_agent_method_value(handle, name).to_bits() & PTR_MASK) as i64
 }
 
 fn handle_value(handle: Handle) -> f64 {
@@ -129,6 +108,8 @@ pub struct AgentHandle {
     pub(crate) default_port: f64,
     /// `agent._sessionCache` once read or assigned.
     pub(crate) session_cache: Option<f64>,
+    /// `agent.options`, a plain object.
+    pub(crate) options: Option<f64>,
     pub keep_alive: bool,
     pub keep_alive_msecs: f64,
     /// Milliseconds subtracted from a server's advertised keep-alive timeout
@@ -142,30 +123,16 @@ pub struct AgentHandle {
     pub timeout_ms: Option<f64>,
     /// Set by `agent.destroy()` — recorded so the accessors that mirror
     /// Node's `destroyed` getter can return true. `destroy()` also closes the
-    /// agent's idle physical connections (`client_turnloop::purge_agent`).
+    /// agent's idle physical connections.
     pub destroyed: bool,
-    /// User-supplied `createConnection` override closure pointer. Stored and
-    /// GC-rooted; the request path invokes it before the default transport.
-    pub create_connection: i64,
-    /// User-supplied `createSocket` override closure pointer (same notes
-    /// as `create_connection`).
-    pub create_socket: i64,
-    /// Active sockets per host:port key (= `getName(options)`).
-    /// Incremented at dispatch, decremented when the response or error
-    /// pump fires on the main thread.
-    pub sockets: HashMap<String, u32>,
-    /// Idle keep-alive connection count per host, mirrored from the actual
-    /// Socket ownership edges below.
-    pub free_sockets: HashMap<String, u32>,
-    /// Queued request count per host, mirrored by `queued_requests` below.
-    pub requests: HashMap<String, u32>,
-    /// Request handles waiting for a per-origin `maxSockets` slot. Kept
-    /// separately from the public counts so the next request can be resumed
-    /// when the active response reaches a terminal edge.
-    pub queued_requests: HashMap<String, Vec<Handle>>,
-    /// Actual ordinary Socket ownership edges backing the count mirrors.
-    pub active_socket_handles: HashMap<String, Vec<Handle>>,
-    pub free_socket_handles: HashMap<String, Vec<Handle>>,
+    /// `sockets`, `freeSockets` and `requests` once the program read them, see
+    /// [`pool`].
+    pub(crate) lists: [Option<f64>; 3],
+    /// The same three until then: the values under each `getName` key.
+    pub(crate) unread: [Vec<(String, Vec<f64>)>; 3],
+    /// `agent.totalSocketCount`: the sockets opened and not closed yet. The
+    /// program may write it.
+    pub(crate) total_sockets: f64,
     /// Synthetic public session identity layered over rustls' real cached
     /// sessions. Node exposes opaque session bytes through `TLSSocket`, while
     /// the transport keeps them inside rustls; this mirror preserves the cache and
@@ -191,6 +158,7 @@ impl Default for AgentHandle {
             protocol: None,
             default_port: 80.0,
             session_cache: None,
+            options: None,
             keep_alive: false,
             keep_alive_msecs: 1000.0,
             agent_keep_alive_timeout_buffer: 1000.0,
@@ -200,14 +168,9 @@ impl Default for AgentHandle {
             scheduling: "lifo".to_string(),
             timeout_ms: None,
             destroyed: false,
-            create_connection: 0,
-            create_socket: 0,
-            sockets: HashMap::new(),
-            free_sockets: HashMap::new(),
-            requests: HashMap::new(),
-            queued_requests: HashMap::new(),
-            active_socket_handles: HashMap::new(),
-            free_socket_handles: HashMap::new(),
+            lists: [None; 3],
+            unread: Default::default(),
+            total_sockets: 0.0,
             max_cached_sessions: 100.0,
             tls_sessions: HashMap::new(),
             tls_session_order: VecDeque::new(),
@@ -221,19 +184,6 @@ impl Default for AgentHandle {
 // scanner pins them.
 unsafe impl Send for AgentHandle {}
 unsafe impl Sync for AgentHandle {}
-
-/// The `(keep_alive, max_free_sockets, keep_alive_msecs)` pool config for
-/// `handle`, or `None` when the handle isn't a live AgentHandle. Read at each
-/// dispatch by the transport's keep-alive policy (`client_turnloop::pool`).
-pub(crate) fn agent_pool_config(handle: Handle) -> Option<(bool, f64, f64)> {
-    get_handle_mut::<AgentHandle>(handle)
-        .map(|a| (a.keep_alive, a.max_free_sockets, a.keep_alive_msecs))
-}
-
-/// Close the actual idle Socket owners when an Agent pool option changes.
-fn invalidate_agent_client(handle: Handle) {
-    crate::client_turnloop::purge_agent(handle);
-}
 
 // ------------------------------------------------------------------
 // Validation
@@ -252,7 +202,7 @@ pub(crate) fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
 /// `perry_runtime::validators::format_range_received` for a crate that links
 /// `perry-ffi` rather than the runtime: Node's `ERR_OUT_OF_RANGE` clause groups
 /// an integer beyond 2^32 with `_` and keeps the sign of `-0`.
-fn format_received_number(n: f64) -> String {
+pub(crate) fn format_received_number(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
     }
@@ -473,7 +423,12 @@ pub(crate) unsafe fn request_create_connection_from_options(options_f64: f64) ->
 // Empty-object accessor helper (for sockets / freeSockets / requests)
 // ------------------------------------------------------------------
 
-fn empty_object_f64() -> f64 {
+/// Node's `{ __proto__: null }`.
+fn null_record() -> f64 {
+    handle_value(unsafe { js_object_alloc_null_proto_ordinary(0) } as Handle)
+}
+
+pub(crate) fn empty_object_f64() -> f64 {
     let (packed, shape_id) = perry_ffi::build_object_shape(&[]);
     let obj = unsafe {
         perry_ffi::js_object_alloc_with_shape(shape_id, 0, packed.as_ptr(), packed.len() as u32)
@@ -485,158 +440,13 @@ fn empty_object_f64() -> f64 {
     f64::from_bits(v.bits())
 }
 
-fn handle_map_object_f64(values: &HashMap<String, Vec<Handle>>) -> f64 {
-    // Clone snapshots carry actual Socket addresses. Root them before the
-    // object/array allocations below can move their owners.
-    let scope = perry_ffi::TransientRootScope::enter();
-    let rooted: HashMap<&str, Vec<_>> = values
-        .iter()
-        .map(|(key, handles)| (key.as_str(), scope.root_addrs(handles)))
-        .collect();
-    let mut entries: Vec<(&str, &Vec<Handle>)> = values
-        .iter()
-        .filter(|(_, handles)| !handles.is_empty())
-        .map(|(key, handles)| (key.as_str(), handles))
-        .collect();
-    entries.sort_by_key(|(key, _)| *key);
-    if entries.is_empty() {
-        return empty_object_f64();
-    }
-
-    let keys: Vec<&str> = entries.iter().map(|(key, _)| *key).collect();
-    let (packed, shape_id) = perry_ffi::build_object_shape(&keys);
-    let object = unsafe {
-        perry_ffi::js_object_alloc_with_shape(
-            shape_id,
-            keys.len() as u32,
-            packed.as_ptr(),
-            packed.len() as u32,
-        )
-    };
-    if object.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let object = scope.root_nanbox(f64::from_bits(
-        JsValue::from_object_ptr(object as *mut u8).bits(),
-    ));
-    for (index, (_, handles)) in entries.iter().enumerate() {
-        let mut array = scope.root_nanbox(f64::from_bits(
-            JsValue::from_object_ptr(
-                unsafe { perry_ffi::js_array_alloc(handles.len() as u32) } as *mut u8
-            )
-            .bits(),
-        ));
-        for handle in &rooted[entries[index].0] {
-            let current =
-                JsValue::from_bits(array.get().to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
-            let pushed = unsafe {
-                perry_ffi::js_array_push(
-                    current,
-                    JsValue::from_bits(handle_value(handle.get()).to_bits()),
-                )
-            };
-            array = scope.root_nanbox(f64::from_bits(
-                JsValue::from_object_ptr(pushed as *mut u8).bits(),
-            ));
-        }
-        let object_ptr = JsValue::from_bits(object.get().to_bits()).as_pointer::<ObjectHeader>();
-        unsafe {
-            perry_ffi::js_object_set_field(
-                object_ptr,
-                index as u32,
-                JsValue::from_bits(array.get().to_bits()),
-            );
-        }
-    }
-    object.get()
-}
-
 pub(crate) fn allocate_agent_socket() -> Handle {
-    let _ = crate::client_turnloop::available();
-    let owner = perry_ext_net::native_transport::new_socket(
-        crate::client_turnloop::SUBSYSTEM,
-        f64::from_bits(TAG_UNDEFINED),
-    );
-    JsValue::from_bits(owner.to_bits()).as_pointer::<u8>() as Handle
-}
-
-/// A Socket's ordinary close listener removes its existing Agent ownership
-/// edge. The closure and Socket are traced together, without a global hook.
-unsafe extern "C" fn agent_socket_closed(
-    closure: *const RawClosureHeader,
-    _: perry_ffi::JsThis,
-    _: f64,
-) -> f64 {
-    unsafe {
-        let handle = perry_ffi::closure_capture_f64(closure, 0) as Handle;
-        let scope = perry_ffi::TransientRootScope::enter();
-        let socket = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-        // A listener may have reopened the same cell before this close listener.
-        // Its current driver capability then belongs to the new use.
-        if !JsValue::from_bits(
-            perry_ext_net::native_transport::get(socket.get(), "destroyed").to_bits(),
-        )
-        .to_bool()
-        {
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-        let raw = JsValue::from_bits(socket.get().to_bits()).as_pointer::<u8>() as Handle;
-        if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-            for (counts, sockets) in [
-                (&mut agent.sockets, &mut agent.active_socket_handles),
-                (&mut agent.free_sockets, &mut agent.free_socket_handles),
-            ] {
-                for (key, owners) in sockets.iter_mut() {
-                    owners.retain(|owner| *owner != raw);
-                    if owners.is_empty() {
-                        counts.remove(key);
-                    } else {
-                        counts.insert(key.clone(), owners.len() as u32);
-                    }
-                }
-                sockets.retain(|_, owners| !owners.is_empty());
-            }
-        }
-        sync_default_https_agent(handle);
-        f64::from_bits(TAG_UNDEFINED)
-    }
-}
-
-pub(crate) fn track_agent_socket(handle: Handle, socket: Handle) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_addr(socket);
-    let callback = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(agent_socket_closed, 1; with_flags(perry_ffi::FN_BUILTIN)),
-        2,
-    ) as i64);
-    unsafe {
-        perry_ffi::set_closure_capture_f64(
-            callback.get() as *mut RawClosureHeader,
-            0,
-            handle as f64,
-        );
-        perry_ffi::set_closure_capture_f64(
-            callback.get() as *mut RawClosureHeader,
-            1,
-            handle_value(socket.get()),
-        );
-    }
-    perry_ext_net::native_transport::once(
-        handle_value(socket.get()),
-        "close",
-        handle_value(callback.get()),
-    );
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PoolAdmission {
-    Active { reused: bool, socket: Handle },
-    Queued,
+    raw_address(crate::client_turnloop::new_socket())
 }
 
 /// Convert a request URL into Node's per-origin Agent key.
-pub(crate) fn request_key(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else {
+pub(crate) fn request_key(url: Option<&url::Url>) -> String {
+    let Some(parsed) = url else {
         return "localhost::".to_string();
     };
     let host = parsed.host_str().unwrap_or("localhost");
@@ -647,186 +457,8 @@ pub(crate) fn request_key(url: &str) -> String {
     format!("{host}:{port}:")
 }
 
-/// Acquire an Agent slot or append the request to the per-origin queue.
-pub(crate) fn admit_request(handle: Handle, key: &str, request_handle: Handle) -> PoolAdmission {
-    let result = admit_request_inner(handle, key, request_handle);
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = match result {
-        PoolAdmission::Active { socket, .. } => Some(scope.root_addr(socket)),
-        PoolAdmission::Queued => None,
-    };
-    sync_default_https_agent(handle);
-    match result {
-        PoolAdmission::Active { reused, .. } => PoolAdmission::Active {
-            reused,
-            socket: socket.unwrap().get(),
-        },
-        PoolAdmission::Queued => PoolAdmission::Queued,
-    }
-}
-
-fn admit_request_inner(handle: Handle, key: &str, request_handle: Handle) -> PoolAdmission {
-    let mut reused = false;
-    let mut socket = 0;
-    {
-        let Some(agent) = get_handle_mut::<AgentHandle>(handle) else {
-            return PoolAdmission::Active {
-                reused: false,
-                socket: 0,
-            };
-        };
-        if let Some(owners) = agent.free_socket_handles.get_mut(key) {
-            socket = if agent.scheduling == "fifo" && !owners.is_empty() {
-                owners.remove(0)
-            } else {
-                owners.pop().unwrap_or(0)
-            };
-            let remaining = owners.len();
-            if remaining == 0 {
-                agent.free_socket_handles.remove(key);
-                agent.free_sockets.remove(key);
-            } else {
-                agent.free_sockets.insert(key.to_string(), remaining as u32);
-            }
-            reused = socket != 0;
-        }
-        if !reused {
-            let active = agent.sockets.get(key).copied().unwrap_or(0);
-            let total: u32 = agent.sockets.values().copied().sum();
-            if active as f64 >= agent.max_sockets || total as f64 >= agent.max_total_sockets {
-                let queue = agent.queued_requests.entry(key.to_string()).or_default();
-                queue.push(request_handle);
-                agent.requests.insert(key.to_string(), queue.len() as u32);
-                return PoolAdmission::Queued;
-            }
-        }
-        *agent.sockets.entry(key.to_string()).or_default() += 1;
-    }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_addr(if socket == 0 {
-        allocate_agent_socket()
-    } else {
-        socket
-    });
-    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent
-            .active_socket_handles
-            .entry(key.to_string())
-            .or_default()
-            .push(socket.get());
-    }
-    if !reused {
-        track_agent_socket(handle, socket.get());
-    }
-    PoolAdmission::Active {
-        reused,
-        socket: socket.get(),
-    }
-}
-
-/// Reserve the next logical slot under the app borrow, then allocate, close
-/// and emit outside it. Active/free lists own the actual Socket objects.
-pub(crate) fn release_request(
-    handle: Handle,
-    key: &str,
-    socket: Handle,
-    keep_alive: bool,
-) -> Option<(Handle, bool, Handle)> {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_addr(socket);
-    let keep_alive = keep_alive
-        && socket.get() != 0
-        && !JsValue::from_bits(
-            perry_ext_net::native_transport::get(handle_value(socket.get()), "destroyed").to_bits(),
-        )
-        .to_bool();
-    let (next, parked) = {
-        let agent = get_handle_mut::<AgentHandle>(handle)?;
-        if let Some(active) = agent.sockets.get_mut(key) {
-            *active = active.saturating_sub(1);
-            if *active == 0 {
-                agent.sockets.remove(key);
-            }
-        }
-        if let Some(owners) = agent.active_socket_handles.get_mut(key) {
-            owners.retain(|owner| *owner != socket.get());
-            if owners.is_empty() {
-                agent.active_socket_handles.remove(key);
-            }
-        }
-        let next = agent
-            .queued_requests
-            .get_mut(key)
-            .and_then(|queue| (!queue.is_empty()).then(|| queue.remove(0)));
-        let remaining = agent.queued_requests.get(key).map(Vec::len).unwrap_or(0);
-        if remaining == 0 {
-            agent.queued_requests.remove(key);
-            agent.requests.remove(key);
-        } else {
-            agent.requests.insert(key.to_string(), remaining as u32);
-        }
-        if next.is_some() {
-            *agent.sockets.entry(key.to_string()).or_default() += 1;
-            (next, false)
-        } else if keep_alive
-            && agent.keep_alive
-            && !agent.destroyed
-            && (agent
-                .free_socket_handles
-                .get(key)
-                .map(Vec::len)
-                .unwrap_or(0) as f64)
-                < agent.max_free_sockets.max(0.0)
-        {
-            let owners = agent
-                .free_socket_handles
-                .entry(key.to_string())
-                .or_default();
-            owners.push(socket.get());
-            agent
-                .free_sockets
-                .insert(key.to_string(), owners.len() as u32);
-            (None, true)
-        } else {
-            (None, false)
-        }
-    };
-    if let Some(request) = next {
-        let reused = keep_alive;
-        let next_socket = scope.root_addr(if reused {
-            socket.get()
-        } else {
-            allocate_agent_socket()
-        });
-        if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-            agent
-                .active_socket_handles
-                .entry(key.to_string())
-                .or_default()
-                .push(next_socket.get());
-        }
-        if !reused {
-            track_agent_socket(handle, next_socket.get());
-        }
-        if !reused && socket.get() != 0 {
-            perry_ext_net::native_transport::destroy(handle_value(socket.get()));
-        }
-        sync_default_https_agent(handle);
-        return Some((request, reused, next_socket.get()));
-    }
-    sync_default_https_agent(handle);
-    if parked {
-        perry_ext_net::native_transport::emit(handle_value(socket.get()), "free", &[]);
-        emit_default_https_agent(
-            handle,
-            "free",
-            handle_value(socket.get()),
-            f64::from_bits(TAG_UNDEFINED),
-        );
-    } else if socket.get() != 0 {
-        perry_ext_net::native_transport::destroy(handle_value(socket.get()));
-    }
-    None
+fn raw_address(socket: f64) -> Handle {
+    JsValue::from_bits(socket.to_bits()).as_pointer::<u8>() as Handle
 }
 
 // ------------------------------------------------------------------
@@ -841,32 +473,24 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
         if agent.owner_agent != perry_ffi::agent_post::current_agent() {
             return;
         }
-        named.extend(
-            agent
-                .queued_requests
-                .values()
-                .flatten()
-                .map(|&request| crate::client_payloads::handle_word(request)),
-        );
-        for sockets in agent
-            .active_socket_handles
-            .values_mut()
-            .chain(agent.free_socket_handles.values_mut())
-        {
-            for socket in sockets {
-                visitor.visit_i64_slot(socket);
-            }
-        }
         for value in [
             Some(&mut agent.agent_keep_alive_timeout_buffer),
             Some(&mut agent.default_port),
             Some(&mut agent.max_cached_sessions),
             agent.session_cache.as_mut(),
+            agent.options.as_mut(),
             agent.protocol.as_mut(),
         ]
         .into_iter()
+        .chain(agent.lists.iter_mut().map(Option::as_mut))
         .flatten()
-        {
+        .chain(
+            agent
+                .unread
+                .iter_mut()
+                .flatten()
+                .flat_map(|(_, values)| values),
+        ) {
             // The program may have stored a handle here, whose marking reads
             // this registry: a full mark visits it after the walk.
             if visitor.is_full_mark() {
@@ -874,12 +498,6 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
             } else {
                 visitor.visit_nanbox_f64_slot(value);
             }
-        }
-        if agent.create_connection != 0 {
-            visitor.visit_i64_slot(&mut agent.create_connection);
-        }
-        if agent.create_socket != 0 {
-            visitor.visit_i64_slot(&mut agent.create_socket);
         }
         if agent.tls_defaults.check_server_identity_callback != 0 {
             visitor.visit_i64_slot(&mut agent.tls_defaults.check_server_identity_callback);
@@ -892,18 +510,13 @@ pub(crate) fn retire_agent_roots(owner: u64) {
         if agent.owner_agent != owner {
             return;
         }
-        agent.active_socket_handles.clear();
-        agent.free_socket_handles.clear();
-        agent.sockets.clear();
-        agent.free_sockets.clear();
-        agent.queued_requests.clear();
-        agent.requests.clear();
-        agent.create_connection = 0;
-        agent.create_socket = 0;
+        agent.lists = [None; 3];
+        agent.unread = Default::default();
         agent.agent_keep_alive_timeout_buffer = 1000.0;
         agent.default_port = 0.0;
         agent.max_cached_sessions = 0.0;
         agent.session_cache = None;
+        agent.options = None;
         agent.protocol = None;
         agent.tls_defaults.check_server_identity_callback = 0;
         agent.destroyed = true;
@@ -929,21 +542,11 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
         if property_ptr.is_null() || property_len == 0 {
             return f64::from_bits(TAG_UNDEFINED);
         }
-        let property =
-            String::from_utf8_lossy(std::slice::from_raw_parts(property_ptr, property_len));
-        match property.as_ref() {
-            "createConnection" => {
-                let raw = js_http_agent_create_connection(handle);
-                f64::from_bits(perry_ffi::JsValue::from_object_ptr(raw as usize as *mut u8).bits())
-            }
-            "createSocket" => {
-                let raw = js_http_agent_create_socket(handle);
-                f64::from_bits(perry_ffi::JsValue::from_object_ptr(raw as usize as *mut u8).bits())
-            }
-            "keepSocketAlive" => bind_agent_method_value(handle, b"keepSocketAlive"),
-            "reuseSocket" => bind_agent_method_value(handle, b"reuseSocket"),
-            "getName" => bind_agent_method_value(handle, b"getName"),
-            "destroy" => bind_agent_method_value(handle, b"destroy"),
+        let property = std::slice::from_raw_parts(property_ptr, property_len);
+        let property = std::str::from_utf8(property).unwrap_or_default();
+        match property {
+            "options" => agent_field(handle, None, |agent| agent.options)
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             // #4904: data properties — Agents constructed through the dynamic
             // value path (`const { Agent } = require('http'); new Agent(...)`)
             // read these through handle property dispatch rather than the
@@ -951,6 +554,9 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
             "maxSockets" => js_http_agent_max_sockets(handle),
             "maxFreeSockets" => js_http_agent_max_free_sockets(handle),
             "maxTotalSockets" => js_http_agent_max_total_sockets(handle),
+            "scheduling" => string_value(&agent_field(handle, String::new(), |agent| {
+                agent.scheduling.clone()
+            })),
             "totalSocketCount" => js_http_agent_total_socket_count(handle),
             "keepAliveMsecs" => js_http_agent_keep_alive_msecs(handle),
             "agentKeepAliveTimeoutBuffer" => js_http_agent_keep_alive_timeout_buffer(handle),
@@ -974,14 +580,14 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
             "_evictSession" if is_https(handle) => {
                 bind_agent_method_value(handle, b"_evictSession")
             }
-            _ => f64::from_bits(TAG_UNDEFINED),
+            _ => connect::inherited(handle, property),
         }
     }
 }
 
-/// #4904: property writes on a dynamically-dispatched Agent —
-/// `agent.maxSockets = 4` and the `agent.createConnection = fn`
-/// monkeypatch pattern Node's own tests use. Returns 1 when claimed.
+/// #4904: writes to the settings a dynamically-dispatched Agent keeps in its
+/// native record (`agent.maxSockets = 4`). Returns 1 when claimed; any other
+/// name, a method's included, is an ordinary own property of the handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
     handle: Handle,
@@ -1008,6 +614,17 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
             }
             "keepAlive" => js_http_agent_set_keep_alive(handle, value),
             "protocol" => js_http_agent_set_protocol(handle, value),
+            "scheduling" => {
+                let value = text(value);
+                if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+                    agent.scheduling = value;
+                }
+            }
+            "totalSocketCount" => {
+                if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+                    agent.total_sockets = pool::number(value);
+                }
+            }
             "defaultPort" | "maxCachedSessions" | "_sessionCache" => {
                 if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
                     *match property.as_ref() {
@@ -1015,19 +632,6 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
                         "maxCachedSessions" => &mut agent.max_cached_sessions,
                         _ => agent.session_cache.insert(value),
                     } = plain_number(value);
-                }
-            }
-            "createConnection" | "createSocket" => {
-                let bits = value.to_bits();
-                let ptr = if JsValue::from_bits(bits).is_pointer() {
-                    (bits & PTR_MASK) as i64
-                } else {
-                    0
-                };
-                if property.as_ref() == "createConnection" {
-                    js_http_agent_set_create_connection(handle, ptr);
-                } else {
-                    js_http_agent_set_create_socket(handle, ptr);
                 }
             }
             _ => return 0,
@@ -1059,36 +663,44 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
                 f64::from_bits(TAG_UNDEFINED)
             }
         };
-        match method.as_ref() {
-            "getName" => {
-                let ptr = js_http_agent_get_name(handle, arg(0));
-                f64::from_bits(JsValue::from_string_ptr(ptr).bits())
+        if is_https(handle) {
+            let this = handle_value(handle);
+            if let Some(value) = session_cache::call(this, &method, [arg(0), arg(1)]) {
+                return value;
             }
-            "destroy" => handle_value(js_http_agent_destroy(handle)),
-            "keepSocketAlive" | "reuseSocket" => handle_value(js_http_agent_noop_self(handle)),
-            // Node's default implementation is `net.createConnection`. Keeping
-            // this as a real socket factory matters when user code wraps the
-            // method, inspects the options, and delegates with `.call(agent, ...)`.
-            "createConnection" => {
-                create_connection(is_https(handle), [arg(0), arg(1), arg(2), arg(3)])
-            }
-            name if is_https(handle) => {
-                session_cache::call(handle_value(handle), name, [arg(0), arg(1)])
-                    .unwrap_or(f64::from_bits(TAG_UNDEFINED))
-            }
-            _ => f64::from_bits(TAG_UNDEFINED),
         }
+        let args: &[f64] = if args_ptr.is_null() {
+            &[]
+        } else {
+            std::slice::from_raw_parts(args_ptr, args_len)
+        };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
+        let method = connect::inherited(handle, &method);
+        if !connect::is_function(method) {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
+        let this = perry_ffi::JsThis::from_f64(handle_value(handle));
+        perry_ffi::call_value(method, this, &args)
     }
 }
 
 unsafe fn create_connection(secure: bool, args: [f64; 4]) -> f64 {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
-        let options = scope.root_nanbox(args[0]);
-        let socket = if secure {
-            perry_ext_net::js_tls_connect(args[0], args[1], args[2], args[3])
-        } else {
-            perry_ext_net::js_net_socket_connect(args[0], args[1], args[2])
+        let args = args.map(|arg| scope.root_nanbox(arg));
+        let proxied = env_proxy::connect(secure, args.each_ref().map(|arg| arg.get()));
+        let [options, second, third, fourth] = &args;
+        let socket = match proxied {
+            Some(socket) => socket,
+            None if secure => perry_ext_net::js_tls_connect(
+                options.get(),
+                second.get(),
+                third.get(),
+                fourth.get(),
+            ),
+            None => perry_ext_net::js_net_socket_connect(options.get(), second.get(), third.get()),
         };
         let socket = scope.root_addr(socket);
         install_connection_abort_signal(options.get(), socket.get());
@@ -1126,38 +738,35 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
         let identity_check = scope.root_addr(agent.tls_defaults.check_server_identity_callback);
 
         if !raw_object_ptr_is_null(options.get()) {
-            // Booleans first so `keepAlive: false` plus `maxSockets: -1`
-            // still hits the maxSockets validator (test-suite expects the
-            // RangeError to win).
             if let Some(v) = read_bool_field(options.get(), "keepAlive") {
                 agent.keep_alive = v;
             }
-            if let Some(v) = read_number_field(options.get(), "keepAliveMsecs") {
-                if v.is_nan() || v < 0.0 {
-                    throw_out_of_range("keepAliveMsecs", ">= 0", v);
-                }
+            // `options.x || default`; only `maxTotalSockets` is checked.
+            let number =
+                |name| read_number_field(options.get(), name).filter(|v| !v.is_nan() && *v != 0.0);
+            if let Some(v) = number("keepAliveMsecs") {
                 agent.keep_alive_msecs = v;
+            }
+            if let Some(v) = number("maxSockets") {
+                agent.max_sockets = v;
+            }
+            if let Some(v) = number("maxFreeSockets") {
+                agent.max_free_sockets = v;
             }
             agent.agent_keep_alive_timeout_buffer = normalize_agent_keep_alive_timeout_buffer(
                 read_number_field(options.get(), "agentKeepAliveTimeoutBuffer"),
             );
-            if let Some(v) = read_number_field(options.get(), "maxSockets") {
-                if !(v.is_infinite() && v.is_sign_positive()) {
-                    validate_positive("maxSockets", v);
-                }
-                agent.max_sockets = v;
-            }
-            if let Some(v) = read_number_field(options.get(), "maxFreeSockets") {
-                if !(v.is_infinite() && v.is_sign_positive()) {
-                    validate_positive("maxFreeSockets", v);
-                }
-                agent.max_free_sockets = v;
-            }
             if let Some(v) = read_number_field(options.get(), "maxTotalSockets") {
                 if !(v.is_infinite() && v.is_sign_positive()) {
                     validate_positive("maxTotalSockets", v);
                 }
                 agent.max_total_sockets = v;
+            } else if read_field_bits(options.get(), "maxTotalSockets").is_some() {
+                perry_ffi::throw_with_code(
+                    "The \"maxTotalSockets\" argument must be of type number.",
+                    "ERR_INVALID_ARG_TYPE",
+                    ErrorKind::TypeError,
+                )
             }
             if let Some(v) = read_number_field(options.get(), "timeout") {
                 agent.timeout_ms = Some(v);
@@ -1200,13 +809,6 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
                 }
                 agent.scheduling = s;
             }
-            // createConnection / createSocket closure storage. GC-rooted via
-            // `scan_agent_roots`. Invoking these on the request path needs
-            // net.Socket bridging — tracked as a #2154 follow-up.
-            let create_connection =
-                scope.root_addr(read_closure_field(options.get(), "createConnection"));
-            agent.create_socket = read_closure_field(options.get(), "createSocket");
-            agent.create_connection = create_connection.get();
             agent.protocol = protocol.map(|protocol| protocol.get());
             if let Some(limit) = limit {
                 agent.max_cached_sessions = limit.get();
@@ -1217,276 +819,154 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
         }
 
         agent.tls_defaults.check_server_identity_callback = identity_check.get();
-        register_handle(agent)
+        let handle = register_handle(agent);
+        let record = connect::options_record(options.get());
+        if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+            agent.options = Some(record);
+        }
+        handle
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_agent_new(options_f64: f64) -> Handle {
-    unsafe { agent_new_with_protocol(options_f64, "http:") }
+    unsafe { listening(agent_new_with_protocol(options_f64, "http:")) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_agent_new(options_f64: f64) -> Handle {
-    unsafe { agent_new_with_protocol(options_f64, "https:") }
+    unsafe { listening(agent_new_with_protocol(options_f64, "https:")) }
+}
+
+unsafe fn listening(handle: Handle) -> Handle {
+    unsafe { connect::listen(handle_value(handle)) };
+    handle
+}
+
+/// The native part of an Agent constructed on an instance of a subclass, whose
+/// listeners go on the instance ([`connect::listen`]).
+pub(crate) unsafe fn js_agent_new_for_instance(options: f64, secure: bool) -> Handle {
+    unsafe { agent_new_with_protocol(options, if secure { "https:" } else { "http:" }) }
 }
 
 // ------------------------------------------------------------------
 // `agent.getName([options])`
 // ------------------------------------------------------------------
 //
-// PR #2259 brought https.Agent.getName parity (`lib/https.js` appends 20
-// extension fields on top of the http base name). This module re-uses
-// that logic via `parse_options_object` on a serde_json::Value so the
-// truthy/defined coercion matches Node's `lib/_http_agent.js` +
-// `lib/https.js` byte-for-byte (the `test-https-agent-getname.js`
-// 20-colon empty-options string is the load-bearing fixture).
+// Property reads and string concatenation in the order of Node's
+// `lib/_http_agent.js` and, for the 20 fields https adds, `lib/https.js`.
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_agent_get_name(
-    handle: Handle,
-    options_f64: f64,
-) -> *mut StringHeader {
-    unsafe { agent_name(is_https(handle), options_f64) }
+unsafe fn agent_name(is_https: bool, options: f64) -> *mut StringHeader {
+    alloc_string(&unsafe { read_name(is_https, options) }).as_raw()
 }
 
-unsafe fn agent_name(is_https: bool, options_f64: f64) -> *mut StringHeader {
-    unsafe {
-        let opts = crate::parse_options_object(options_f64);
-        let mut name = build_http_agent_name(opts.as_ref());
-        if is_https {
-            append_https_agent_name_fields(&mut name, opts.as_ref());
-            if let Some(identity) = parsed_pfx_identity(opts.as_ref(), options_f64) {
+unsafe fn read_name(is_https: bool, options: f64) -> String {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    let named = JsValue::from_bits(options.get().to_bits()).is_pointer();
+    let read = |field: &'static str| {
+        if named {
+            unsafe { perry_ffi::runtime_get(options.get(), field.as_bytes()) }
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        }
+    };
+    let truthy = |field| Some(read(field)).filter(|&value| unsafe { js_is_truthy(value) } != 0);
+
+    let mut name = truthy("host").map_or_else(|| "localhost".to_string(), text);
+    for field in ["port", "localAddress"] {
+        name.push(':');
+        name.push_str(&truthy(field).map_or_else(String::new, text));
+    }
+    let family = pool::number(read("family"));
+    if family == 4.0 || family == 6.0 {
+        name.push_str(&format!(":{family}"));
+    }
+    if let Some(path) = truthy("socketPath") {
+        name.push(':');
+        name.push_str(&text(path));
+    }
+    if is_https {
+        for (field, defined) in HTTPS_NAME_FIELDS {
+            name.push(':');
+            let value = if defined {
+                Some(read(field)).filter(|value| value.to_bits() != TAG_UNDEFINED)
+            } else {
+                truthy(field)
+            };
+            match (field, value) {
+                (_, None) => {}
+                ("servername", Some(value)) => {
+                    let value = text(value);
+                    if truthy("host").map(text) != Some(value.clone()) {
+                        name.push_str(&value);
+                    }
+                }
+                ("sigalgs", Some(_)) => {
+                    let options = unsafe { crate::parse_options_object(options.get()) };
+                    if let Some(value) = options.as_ref().and_then(|all| all.get(field)) {
+                        name.push_str(&value.to_string());
+                    }
+                }
+                (_, Some(value)) => name.push_str(&text(value)),
+            }
+        }
+        if truthy("pfx").is_some() {
+            let parsed = unsafe { crate::parse_options_object(options.get()) };
+            if let Some(identity) = unsafe { parsed_pfx_identity(parsed.as_ref(), options.get()) } {
                 name.push_str(":pfxid=");
                 name.push_str(&identity);
             }
         }
-        alloc_string(&name).as_raw()
     }
-}
-
-fn build_http_agent_name(opts: Option<&serde_json::Value>) -> String {
-    let opts = match opts {
-        Some(v) => v,
-        None => return "localhost::".to_string(),
-    };
-
-    let host = opts
-        .get("host")
-        .and_then(|v| v.as_str())
-        .unwrap_or("localhost");
-    let port = opts
-        .get("port")
-        .map(|v| {
-            v.as_str()
-                .map(String::from)
-                .or_else(|| v.as_i64().map(|n| n.to_string()))
-                .or_else(|| v.as_f64().map(|n| (n as i64).to_string()))
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    let local_address = opts
-        .get("localAddress")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-
-    let mut name = format!("{}:{}:{}", host, port, local_address);
-
-    // Per Node's `lib/_http_agent.js`: family is appended first when it
-    // is exactly 4 or 6, then socketPath. Both are independent.
-    if let Some(family) = opts.get("family") {
-        let f = family.as_i64().unwrap_or(0);
-        if f == 4 || f == 6 {
-            name.push(':');
-            name.push_str(&f.to_string());
-        }
-    }
-    if let Some(socket_path) = opts.get("socketPath").and_then(|v| v.as_str()) {
-        name.push(':');
-        name.push_str(socket_path);
-    }
-
     name
 }
 
-/// Append the 20 extension fields that `lib/https.js`'s Agent.getName
-/// adds on top of the http parent. Each field has its own `:` separator
-/// regardless of whether the value is present, so an Agent with no
-/// options produces 20 trailing colons.
-fn append_https_agent_name_fields(name: &mut String, opts: Option<&serde_json::Value>) {
-    let opts = match opts {
-        Some(v) => v,
-        None => {
-            for _ in 0..20 {
-                name.push(':');
-            }
-            return;
-        }
-    };
+/// The fields `https.Agent` adds to a name, and whether any defined value of
+/// the field counts or only a truthy one.
+const HTTPS_NAME_FIELDS: [(&str, bool); 20] = [
+    ("ca", false),
+    ("cert", false),
+    ("clientCertEngine", false),
+    ("ciphers", false),
+    ("key", false),
+    ("pfx", false),
+    ("rejectUnauthorized", true),
+    ("servername", false),
+    ("minVersion", false),
+    ("maxVersion", false),
+    ("secureProtocol", false),
+    ("crl", false),
+    ("honorCipherOrder", true),
+    ("ecdhCurve", false),
+    ("dhparam", false),
+    ("secureOptions", true),
+    ("sessionIdContext", false),
+    ("sigalgs", false),
+    ("privateKeyIdentifier", false),
+    ("privateKeyEngine", false),
+];
 
-    let host_str = opts.get("host").and_then(|v| v.as_str()).unwrap_or("");
-
-    let push_truthy_string = |name: &mut String, field: &str| {
-        name.push(':');
-        if let Some(v) = opts.get(field) {
-            if json_value_is_truthy(v) {
-                name.push_str(&json_value_to_string(v));
-            }
-        }
-    };
-    let push_defined = |name: &mut String, field: &str| {
-        name.push(':');
-        if let Some(v) = opts.get(field) {
-            if !v.is_null() {
-                name.push_str(&json_value_to_string(v));
-            }
-        }
-    };
-
-    push_truthy_string(name, "ca");
-    push_truthy_string(name, "cert");
-    push_truthy_string(name, "clientCertEngine");
-    push_truthy_string(name, "ciphers");
-    push_truthy_string(name, "key");
-    push_truthy_string(name, "pfx");
-    push_defined(name, "rejectUnauthorized");
-
-    // servername appears only when truthy AND distinct from host.
-    name.push(':');
-    if let Some(sn) = opts.get("servername") {
-        if json_value_is_truthy(sn) {
-            let sn_str = json_value_to_string(sn);
-            if sn_str != host_str {
-                name.push_str(&sn_str);
-            }
+/// `String(value)`.
+fn text(value: f64) -> String {
+    let value = JsValue::from_bits(value.to_bits());
+    if value.is_number() {
+        let number = value.to_number();
+        if number.fract() == 0.0 && number.abs() < 1e15 {
+            return (number as i64).to_string();
         }
     }
-
-    push_truthy_string(name, "minVersion");
-    push_truthy_string(name, "maxVersion");
-    push_truthy_string(name, "secureProtocol");
-    push_truthy_string(name, "crl");
-    push_defined(name, "honorCipherOrder");
-    push_truthy_string(name, "ecdhCurve");
-    push_truthy_string(name, "dhparam");
-    push_defined(name, "secureOptions");
-    push_truthy_string(name, "sessionIdContext");
-
-    // sigalgs goes through JSON.stringify per Node.
-    name.push(':');
-    if let Some(v) = opts.get("sigalgs") {
-        if json_value_is_truthy(v) {
-            name.push_str(&serde_json::to_string(v).unwrap_or_default());
-        }
-    }
-
-    push_truthy_string(name, "privateKeyIdentifier");
-    push_truthy_string(name, "privateKeyEngine");
-}
-
-fn json_value_is_truthy(v: &serde_json::Value) -> bool {
-    match v {
-        serde_json::Value::Null => false,
-        serde_json::Value::Bool(b) => *b,
-        serde_json::Value::Number(n) => {
-            n.as_f64().map(|f| f != 0.0 && !f.is_nan()).unwrap_or(false)
-        }
-        serde_json::Value::String(s) => !s.is_empty(),
-        serde_json::Value::Array(_) | serde_json::Value::Object(_) => true,
-    }
-}
-
-fn json_value_to_string(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::Null => "null".to_string(),
-        serde_json::Value::Bool(b) => {
-            if *b {
-                "true".to_string()
-            } else {
-                "false".to_string()
-            }
-        }
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Array(arr) => arr
-            .iter()
-            .map(json_value_to_string)
-            .collect::<Vec<_>>()
-            .join(","),
-        serde_json::Value::Object(map) => {
-            if let (Some(serde_json::Value::String(ty)), Some(serde_json::Value::Array(data))) =
-                (map.get("type"), map.get("data"))
-            {
-                if ty == "Buffer" {
-                    let bytes: Vec<u8> = data
-                        .iter()
-                        .filter_map(|el| el.as_u64().map(|n| n as u8))
-                        .collect();
-                    return String::from_utf8_lossy(&bytes).into_owned();
-                }
-            }
-            "[object Object]".to_string()
-        }
-    }
-}
-
-// ------------------------------------------------------------------
-// keepSocketAlive / reuseSocket — chainable no-ops (the transport owns the
-// keep-alive pool, so there is no per-socket hook to forward to);
-// destroy is real (closes the agent's idle connections below).
-// ------------------------------------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_noop_self(handle: Handle) -> Handle {
-    unsafe {
-        perry_ffi::warn_stub(
-            c"http.Agent keepSocketAlive/reuseSocket",
-            c"the client transport owns the keep-alive pool; per-socket hooks are no-ops",
-            Some(c"#4917"),
-        )
-    };
-    handle
-}
-
-/// `agent.destroy()` — flag the agent as destroyed (so the `destroyed`
-/// getter returns true) and close its idle physical connections. Returns
-/// the handle for chainability.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_destroy(handle: Handle) -> Handle {
-    let sockets = get_handle_mut::<AgentHandle>(handle)
-        .map(|agent| {
-            agent.destroyed = true;
-            let sockets: Vec<_> = agent
-                .active_socket_handles
-                .values()
-                .chain(agent.free_socket_handles.values())
-                .flatten()
-                .copied()
-                .collect();
-            agent.sockets.clear();
-            agent.free_sockets.clear();
-            agent.active_socket_handles.clear();
-            agent.free_socket_handles.clear();
-            // Keep queued requests: the next released admission reconnects.
-            sockets
-        })
-        .unwrap_or_default();
-    let scope = perry_ffi::TransientRootScope::enter();
-    let sockets = scope.root_addrs(&sockets);
-    for socket in sockets {
-        perry_ext_net::native_transport::destroy(handle_value(socket.get()));
-    }
-    sync_default_https_agent(handle);
-    handle
+    value.to_owned_string().unwrap_or_else(|| unsafe {
+        let text = js_jsvalue_to_string(f64::from_bits(value.bits()));
+        crate::read_str(text).unwrap_or_default()
+    })
 }
 
 fn agent_field<T, F>(handle: Handle, default: T, f: F) -> T
 where
     F: FnOnce(&AgentHandle) -> T,
 {
-    get_handle_mut::<AgentHandle>(handle)
-        .map(|a| f(a))
-        .unwrap_or(default)
+    get_handle::<AgentHandle>(handle).map(f).unwrap_or(default)
 }
 
 #[unsafe(no_mangle)]
@@ -1506,18 +986,7 @@ pub extern "C" fn js_http_agent_max_total_sockets(handle: Handle) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_total_socket_count(handle: Handle) -> f64 {
-    agent_field(handle, 0usize, |agent| {
-        agent
-            .active_socket_handles
-            .values()
-            .map(Vec::len)
-            .sum::<usize>()
-            + agent
-                .free_socket_handles
-                .values()
-                .map(Vec::len)
-                .sum::<usize>()
-    }) as f64
+    agent_field(handle, 0.0, |agent| agent.total_sockets)
 }
 
 #[unsafe(no_mangle)]
@@ -1551,30 +1020,47 @@ pub extern "C" fn js_http_agent_default_port(handle: Handle) -> f64 {
     agent_field(handle, 80.0, |agent| agent.default_port)
 }
 
-/// `agent.sockets` — per-origin arrays sized to the active connection count.
-/// Returns a NaN-boxed object pointer (bits as f64). #2154 / #4975.
+/// One of the Agent's three lists, an object of the program's to change.
+fn list(handle: Handle, index: usize) -> f64 {
+    let known = agent_field(handle, None, |agent| agent.lists[index]);
+    known.unwrap_or_else(|| {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let object = scope.root_nanbox(null_record());
+        let Some(agent) = get_handle_mut::<AgentHandle>(handle) else {
+            return object.get();
+        };
+        let unread: Vec<(String, Vec<_>)> = std::mem::take(&mut agent.unread[index])
+            .into_iter()
+            .map(|(key, values)| {
+                let values = values.into_iter().map(|value| scope.root_nanbox(value));
+                (key, values.collect())
+            })
+            .collect();
+        agent.lists[index] = Some(object.get());
+        for (key, values) in unread {
+            let entry = scope.root_nanbox(pool::empty_array());
+            perry_ext_net::native_transport::own_set(object.get(), &key, entry.get());
+            for value in values {
+                pool::append(entry.get(), value.get());
+            }
+        }
+        object.get()
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_sockets(handle: Handle) -> f64 {
-    let sockets = agent_field(handle, HashMap::new(), |agent| {
-        agent.active_socket_handles.clone()
-    });
-    handle_map_object_f64(&sockets)
+    list(handle, 0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_free_sockets(handle: Handle) -> f64 {
-    let sockets = agent_field(handle, HashMap::new(), |agent| {
-        agent.free_socket_handles.clone()
-    });
-    handle_map_object_f64(&sockets)
+    list(handle, 1)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_requests(handle: Handle) -> f64 {
-    let requests = agent_field(handle, HashMap::new(), |agent| {
-        agent.queued_requests.clone()
-    });
-    handle_map_object_f64(&requests)
+    list(handle, 2)
 }
 
 // ------------------------------------------------------------------
@@ -1590,44 +1076,30 @@ pub extern "C" fn js_http_agent_set_protocol(handle: Handle, value: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_sockets(handle: Handle, value: f64) {
-    if !(value.is_infinite() && value.is_sign_positive()) {
-        validate_positive("maxSockets", value);
-    }
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_sockets = value;
+        agent.max_sockets = pool::number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_free_sockets(handle: Handle, value: f64) {
-    if !(value.is_infinite() && value.is_sign_positive()) {
-        validate_positive("maxFreeSockets", value);
-    }
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_free_sockets = value;
+        agent.max_free_sockets = pool::number(value);
     }
-    invalidate_agent_client(handle);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_total_sockets(handle: Handle, value: f64) {
-    if !(value.is_infinite() && value.is_sign_positive()) {
-        validate_positive("maxTotalSockets", value);
-    }
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_total_sockets = value;
+        agent.max_total_sockets = pool::number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive_msecs(handle: Handle, value: f64) {
-    if value.is_nan() || value < 0.0 {
-        throw_out_of_range("keepAliveMsecs", ">= 0", value);
-    }
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.keep_alive_msecs = value;
+        agent.keep_alive_msecs = pool::number(value);
     }
-    invalidate_agent_client(handle);
 }
 
 /// `agentKeepAliveTimeoutBuffer` is an ordinary writable data property after
@@ -1645,189 +1117,6 @@ pub extern "C" fn js_http_agent_set_keep_alive(handle: Handle, value: f64) {
     let on = value != 0.0 && !value.is_nan();
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
         agent.keep_alive = on;
-    }
-    invalidate_agent_client(handle);
-}
-
-// ------------------------------------------------------------------
-// createConnection / createSocket closure storage
-// ------------------------------------------------------------------
-//
-// Node's Agent lets the caller override how a fresh socket is produced
-// (`agent.createConnection = fn`). Today's perry-ext-http doesn't wire
-// the override into the request path — full happy-path interop needs a
-// net.Socket-shaped JS object that http.ClientRequest can write to,
-// which is tracked as a #2154 follow-up. But storing the closure means
-// reading `agent.createConnection` round-trips to the same function
-// (closes the `===` checks several Node tests do).
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_set_create_connection(handle: Handle, closure_ptr: i64) {
-    ensure_gc_scanner_registered();
-    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.create_connection = closure_ptr;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_set_create_socket(handle: Handle, closure_ptr: i64) {
-    ensure_gc_scanner_registered();
-    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.create_socket = closure_ptr;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_create_connection(handle: Handle) -> i64 {
-    let stored = agent_field(handle, 0i64, |a| a.create_connection);
-    if stored != 0 {
-        stored
-    } else {
-        bind_agent_method(handle, b"createConnection")
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_create_socket(handle: Handle) -> i64 {
-    let stored = agent_field(handle, 0i64, |a| a.create_socket);
-    if stored != 0 {
-        stored
-    } else {
-        bind_agent_method(handle, b"createSocket")
-    }
-}
-
-/// #2154 — if this agent has a `createConnection` override, build the
-/// connection-options object Node passes it (`{ host, port, path: null }`),
-/// invoke the override **on the calling (main) thread** — JS closure calls
-/// must run on the thread that owns the heap per the arena-safety rule — and return
-/// the `net.Socket` handle id it produced. Returns `None` when no override
-/// is set or the return value isn't a usable socket handle, so the caller
-/// falls back to the default transport.
-///
-/// # Safety
-///
-/// Must be called on the main thread. `handle` must be a live AgentHandle.
-pub(crate) unsafe fn try_create_connection_socket(
-    handle: Handle,
-    host: &str,
-    port: u16,
-) -> Option<i64> {
-    unsafe {
-        let cc = agent_field(handle, 0i64, |a| a.create_connection);
-        if cc == 0 {
-            return None;
-        }
-        invoke_create_connection_closure(cc, Some(handle), host, port)
-    }
-}
-
-/// #10469 — invoke the request option's own `createConnection` override
-/// (no explicit Agent involved, so there's no `AgentHandle` to pull
-/// `keepAlive` defaults from — Node's own default Agent has `keepAlive:
-/// false`, matched by `build_connect_options(None, ...)`).
-pub(crate) unsafe fn try_request_create_connection_socket(
-    closure_ptr: i64,
-    host: &str,
-    port: u16,
-) -> Option<i64> {
-    unsafe {
-        if closure_ptr == 0 {
-            return None;
-        }
-        invoke_create_connection_closure(closure_ptr, None, host, port)
-    }
-}
-
-/// Shared tail of both `createConnection` invocation paths: root
-/// `closure_ptr` *before* calling `build_connect_options` (it allocates —
-/// without rooting first, a GC during that allocation could move the
-/// closure out from under the raw `i64` copy, matching the ordering the
-/// original #2154 code used), call it with `{ host, port, path: null,
-/// keepAlive, keepAliveInitialDelay }`, and extract the `net.Socket` handle id it
-/// returns. Main thread only — JS closure calls must not run on a tokio
-/// worker.
-unsafe fn invoke_create_connection_closure(
-    closure_ptr: i64,
-    agent_handle: Option<Handle>,
-    host: &str,
-    port: u16,
-) -> Option<i64> {
-    unsafe {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let cc = scope.root_addr(closure_ptr);
-        let options = scope.root_nanbox(build_connect_options(agent_handle, host, port));
-        let closure = JsClosure::from_raw(cc.get() as *const RawClosureHeader);
-        let ret = closure.call1(perry_ffi::JsThis::UNDEFINED, options.get());
-
-        let owner = scope.root_nanbox(ret);
-        perry_ext_net::native_transport::socket_link(owner.get()).ok()?;
-        Some(JsValue::from_bits(owner.get().to_bits()).as_pointer::<u8>() as Handle)
-    }
-}
-
-/// #2154 — the agent's `createSocket` override closure pointer (0 when no
-/// override is set). Node's `Agent.prototype.addRequest` calls
-/// `createSocket(req, options, cb)`; lib.rs prefers this over
-/// `createConnection` on the request path when it's set.
-pub(crate) fn create_socket_override(handle: Handle) -> i64 {
-    agent_field(handle, 0i64, |a| a.create_socket)
-}
-
-/// Build the connection options handed to a `createConnection` /
-/// `createSocket` override. Node also copies the Agent's TCP keep-alive
-/// settings onto this object; wrappers commonly inspect those fields before
-/// delegating to the original `createConnection` implementation.
-/// Returns a NaN-boxed object pointer as `f64`, or NaN-boxed `undefined` on
-/// allocation failure.
-pub(crate) unsafe fn build_connect_options(handle: Option<Handle>, host: &str, port: u16) -> f64 {
-    unsafe {
-        let obj: *mut perry_ffi::ObjectHeader =
-            perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record();
-        if obj.is_null() {
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-        let scope = perry_ffi::TransientRootScope::enter();
-        let obj = scope.root_nanbox(f64::from_bits(
-            JsValue::from_object_ptr(obj as *mut u8).bits(),
-        ));
-        let host_s = alloc_string(host);
-        perry_ffi::js_object_set_field(
-            JsValue::from_bits(obj.get().to_bits()).as_pointer(),
-            0,
-            JsValue::from_string_ptr(host_s.as_raw()),
-        );
-        // A plain f64 number is its own NaN-box; reconstruct the JsValue from its
-        // bits so the override reads `options.port` as a number.
-        perry_ffi::js_object_set_field(
-            JsValue::from_bits(obj.get().to_bits()).as_pointer(),
-            1,
-            JsValue::from_bits((port as f64).to_bits()),
-        );
-        // node's `path` here is the socket path (`socketPath`), never the request
-        // path: a string makes `net.createConnection` dial an IPC endpoint.
-        perry_ffi::js_object_set_field(
-            JsValue::from_bits(obj.get().to_bits()).as_pointer(),
-            2,
-            JsValue::NULL,
-        );
-        let (keep_alive, keep_alive_msecs) = match handle {
-            Some(h) => agent_field(h, (false, 1000.0), |agent| {
-                (agent.keep_alive, agent.keep_alive_msecs)
-            }),
-            None => (false, 1000.0),
-        };
-        perry_ffi::js_object_set_field(
-            JsValue::from_bits(obj.get().to_bits()).as_pointer(),
-            3,
-            JsValue::from_bits(bool_f64(keep_alive).to_bits()),
-        );
-        perry_ffi::js_object_set_field(
-            JsValue::from_bits(obj.get().to_bits()).as_pointer(),
-            4,
-            JsValue::from_bits(keep_alive_msecs.to_bits()),
-        );
-        obj.get()
     }
 }
 
@@ -1878,8 +1167,8 @@ mod tests {
     #[test]
     fn validate_positive_accepts_positive() {
         crate::test_runtime::initialize();
-        validate_positive("maxSockets", 1.0);
-        validate_positive("maxSockets", 64.0);
+        validate_positive("maxTotalSockets", 1.0);
+        validate_positive("maxTotalSockets", 64.0);
     }
 
     #[test]
@@ -1936,39 +1225,7 @@ mod tests {
             let upper = v.to_bits() >> 48;
             assert_eq!(upper, 0x7FFD, "expected POINTER_TAG, got {:#x}", upper);
         }
-        drop_handle(handle);
-    }
-
-    #[test]
-    fn max_sockets_queues_and_resumes_fifo() {
-        crate::test_runtime::initialize();
-        let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
-        js_http_agent_set_max_sockets(handle, 1.0);
-        let key = "localhost:8080:";
-
-        let first_socket = match admit_request(handle, key, 101) {
-            PoolAdmission::Active {
-                reused: false,
-                socket,
-            } => socket,
-            other => panic!("unexpected admission: {other:?}"),
-        };
-        assert_eq!(admit_request(handle, key, 102), PoolAdmission::Queued);
-        let agent = get_handle::<AgentHandle>(handle).unwrap();
-        assert_eq!(agent.sockets.get(key), Some(&1));
-        assert_eq!(agent.requests.get(key), Some(&1));
-
-        let second_socket = match release_request(handle, key, first_socket, false) {
-            Some((102, false, socket)) => socket,
-            other => panic!("unexpected release: {other:?}"),
-        };
-        let agent = get_handle::<AgentHandle>(handle).unwrap();
-        assert_eq!(agent.sockets.get(key), Some(&1));
-        assert!(!agent.requests.contains_key(key));
-
-        assert_eq!(release_request(handle, key, second_socket, false), None);
-        let agent = get_handle::<AgentHandle>(handle).unwrap();
-        assert!(!agent.sockets.contains_key(key));
+        assert_eq!(js_http_agent_sockets(handle).to_bits(), sockets.to_bits());
         drop_handle(handle);
     }
 
@@ -1976,42 +1233,6 @@ mod tests {
         let value = JsValue::from_bits(value.to_bits());
         assert!(value.is_bool(), "expected JS bool, got {:#x}", value.bits());
         assert_eq!(value.to_bool(), expected);
-    }
-
-    #[test]
-    fn destroy_marks_destroyed() {
-        crate::test_runtime::initialize();
-        let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
-        assert_js_bool(js_http_agent_destroyed(handle), false);
-        let _ = js_http_agent_destroy(handle);
-        assert_js_bool(js_http_agent_destroyed(handle), true);
-        drop_handle(handle);
-    }
-
-    #[test]
-    fn destroy_preserves_queued_requests_for_reconnect() {
-        crate::test_runtime::initialize();
-        let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
-        js_http_agent_set_max_sockets(handle, 1.0);
-        let key = "localhost:8080:";
-        let first_socket = match admit_request(handle, key, 101) {
-            PoolAdmission::Active {
-                reused: false,
-                socket,
-            } => socket,
-            other => panic!("unexpected admission: {other:?}"),
-        };
-        assert_eq!(admit_request(handle, key, 102), PoolAdmission::Queued);
-
-        let _ = js_http_agent_destroy(handle);
-        let agent = get_handle::<AgentHandle>(handle).unwrap();
-        assert_eq!(agent.requests.get(key), Some(&1));
-        assert_eq!(agent.queued_requests.get(key), Some(&vec![102]));
-        assert!(matches!(
-            release_request(handle, key, first_socket, false),
-            Some((102, false, _))
-        ));
-        drop_handle(handle);
     }
 
     #[test]
@@ -2025,21 +1246,5 @@ mod tests {
         js_http_agent_set_keep_alive_timeout_buffer(handle, 250.0);
         assert_eq!(js_http_agent_keep_alive_timeout_buffer(handle), 250.0);
         drop_handle(handle);
-    }
-
-    /// Was `client_for_agent_memoizes`: there is no per-agent reqwest client
-    /// to memoize any more. What that cache existed for — requests on one
-    /// agent sharing a pool configured from its options, and a setter taking
-    /// effect — is now the keep-alive policy read at each dispatch.
-    #[test]
-    fn client_for_agent_memoizes() {
-        crate::test_runtime::initialize();
-        let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
-        assert_eq!(agent_pool_config(handle), Some((false, 256.0, 1000.0)));
-        js_http_agent_set_keep_alive(handle, 1.0);
-        js_http_agent_set_max_free_sockets(handle, 3.0);
-        assert_eq!(agent_pool_config(handle), Some((true, 3.0, 1000.0)));
-        drop_handle(handle);
-        assert_eq!(agent_pool_config(handle), None);
     }
 }

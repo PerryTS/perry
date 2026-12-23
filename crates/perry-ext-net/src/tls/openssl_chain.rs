@@ -1,4 +1,4 @@
-//! The verdict OpenSSL's `X509_verify_cert` reaches on a server's chain, and
+//! The verdict OpenSSL's `X509_verify_cert` reaches on a peer's chain, and
 //! Node's code for it.
 //!
 //! webpki searches every path and names the first problem of the last one it
@@ -55,7 +55,14 @@ const MAY_NOT_SIGN: Cause = (
 );
 const UNHANDLED_EXTENSION: Cause = ("UNSPECIFIED", "unhandled critical extension");
 
-/// What a client trusts.
+/// Which side of the connection the chain belongs to.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Purpose {
+    Server,
+    Client,
+}
+
+/// Whom one side trusts to be the other.
 #[derive(Debug)]
 pub(super) struct Trusted {
     /// The certificates of `ca`. As in OpenSSL's store, one that is not
@@ -63,6 +70,10 @@ pub(super) struct Trusted {
     pub(super) certificates: Vec<Certificate>,
     /// The built-in roots, of which only the name and key are kept.
     pub(super) anchors: std::sync::Arc<rustls::RootCertStore>,
+    pub(super) purpose: Purpose,
+    /// OpenSSL's `X509_V_FLAG_PARTIAL_CHAIN`: any of `certificates` can be the
+    /// end of the chain.
+    pub(super) partial_chain: bool,
 }
 
 pub(super) struct Verdict {
@@ -73,6 +84,8 @@ pub(super) struct Verdict {
     /// A certificate writes its issuer's name in another way than the issuer
     /// does. webpki compares names byte by byte.
     pub(super) renamed: bool,
+    /// The chain is the leaf alone, trusted although another one issued it.
+    pub(super) trusted_leaf: bool,
     /// This build has no algorithm for a signature of the chain.
     unchecked: bool,
 }
@@ -93,13 +106,14 @@ pub(super) fn judge<'a>(
         failure: None,
         complete: true,
         renamed: false,
+        trusted_leaf: false,
         unchecked: false,
     };
 
     // build_chain: the trusted certificates first, then the presented ones
     // until a trusted one is found.
     let mut chain = vec![leaf];
-    let mut reached_trusted = false;
+    let mut reached_trusted = trusted.partial_chain && trusted.certificates.contains(leaf);
     let mut anchor = None;
     let self_signed = loop {
         let top = chain[chain.len() - 1];
@@ -155,7 +169,9 @@ pub(super) fn judge<'a>(
         }
         break false;
     };
-    if anchor.is_none() {
+    let partial = trusted.partial_chain && reached_trusted && !self_signed && anchor.is_none();
+    verdict.trusted_leaf = partial && chain.len() == 1;
+    if anchor.is_none() && !partial {
         match (self_signed, reached_trusted) {
             (true, true) => {}
             (true, false) if chain.len() == 1 => verdict.fail(SELF_SIGNED),
@@ -165,8 +181,9 @@ pub(super) fn judge<'a>(
         }
     }
 
-    verdict.check_extensions(&chain);
-    verdict.internal_verify(&chain, self_signed, anchor.as_ref(), now);
+    verdict.check_extensions(&chain, trusted.purpose);
+    let from_top = self_signed || trusted.partial_chain;
+    verdict.internal_verify(&chain, from_top, anchor.as_ref(), now);
     if verdict.unchecked && verdict.failure.is_none() {
         verdict.fail(UNVERIFIED_LEAF);
     }
@@ -205,7 +222,11 @@ impl Verdict {
         self.failure = Some(cause);
     }
 
-    fn check_extensions(&mut self, chain: &[&Certificate]) {
+    fn check_extensions(&mut self, chain: &[&Certificate], purpose: Purpose) {
+        let (wanted, may_be_leaf): (_, fn(KeyUsage) -> bool) = match purpose {
+            Purpose::Server => (SERVER_AUTH, KeyUsage::may_serve),
+            Purpose::Client => (CLIENT_AUTH, KeyUsage::may_be_client),
+        };
         let mut path_length = 0;
         for (depth, certificate) in chain.iter().enumerate() {
             let is_issuer = depth > 0;
@@ -221,14 +242,14 @@ impl Verdict {
             if is_issuer && !may_issue {
                 self.fail(INVALID_CA);
             }
-            let for_servers = extension::<ExtendedKeyUsage>(certificate)
-                .is_none_or(|usage| usage.0.contains(&SERVER_AUTH));
+            let for_purpose = extension::<ExtendedKeyUsage>(certificate)
+                .is_none_or(|usage| usage.0.contains(&wanted));
             let usable = if is_issuer {
                 may_issue
             } else {
-                extension::<KeyUsage>(certificate).is_none_or(KeyUsage::may_serve)
+                extension::<KeyUsage>(certificate).is_none_or(may_be_leaf)
             };
-            if !for_servers || !usable {
+            if !for_purpose || !usable {
                 self.fail(INVALID_PURPOSE);
             }
             if is_issuer {
@@ -244,10 +265,11 @@ impl Verdict {
     }
 
     /// Signatures and validity, from the top of the chain to the leaf.
+    /// `from_top`: a top certificate without an issuer is no failure here.
     fn internal_verify(
         &mut self,
         chain: &[&Certificate],
-        self_signed: bool,
+        from_top: bool,
         anchor: Option<&SubjectPublicKeyInfoOwned>,
         now: UnixTime,
     ) {
@@ -260,7 +282,7 @@ impl Verdict {
                 self.check_signature(certificate, public_key(issuer));
             } else if let Some(key) = anchor {
                 self.check_signature(certificate, key);
-            } else if !self_signed {
+            } else if !from_top {
                 // With no issuer to check it, OpenSSL starts below the top.
                 if last > 0 {
                     continue;
@@ -283,6 +305,7 @@ impl Verdict {
 }
 
 const SERVER_AUTH: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.1");
+const CLIENT_AUTH: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.2");
 
 /// OpenSSL's `X509_supported_extension`, without the obsolete ones.
 const HANDLED_EXTENSIONS: [ObjectIdentifier; 10] = [

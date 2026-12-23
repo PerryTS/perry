@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2197 entries across 106 modules
+// Coverage: 2203 entries across 106 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -274,7 +274,7 @@ declare module "bcrypt" {
 
 declare module "better-sqlite3" {
   /** stdlib */
-  export default function (p0: string): any;
+  export default function (filename?: string, options?: any): any;
 }
 
 declare module "buffer" {
@@ -1970,10 +1970,22 @@ declare module "inspector/promises" {
   /** stdlib */
   export class Session { [key: string]: any; }
   /** stdlib */
+  export const Network: any;
+  /** stdlib */
+  export const console: any;
+  /** stdlib */
   const _default: any;
   export default _default;
   /** stdlib */
   export function Session(...args: any[]): any;
+  /** stdlib */
+  export function close(...args: any[]): any;
+  /** stdlib @perryStub accepts port/host but binds no real WebSocket inspector endpoint; sessions are in-process fakes (#4916) */
+  export function open(...args: any[]): any;
+  /** stdlib @perryStub always undefined: Perry never exposes a real inspector endpoint (#4916) */
+  export function url(...args: any[]): any;
+  /** stdlib @perryStub returns immediately after open(); there is no debugger to wait for (#4916) */
+  export function waitForDebugger(...args: any[]): any;
 }
 
 declare module "module" {

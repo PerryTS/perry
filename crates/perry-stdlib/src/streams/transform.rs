@@ -293,46 +293,50 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
 unsafe fn transform_write_inner<const PIPE: bool>(writable_id: usize, chunk: f64) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let chunk_root = scope.root_nanbox_f64(chunk);
+    // A refusal is read under the registry lock and answered after it is
+    // released: the answer allocates, and the root scan takes the same lock.
+    let refused = match ws_rec(WsRef(writable_id)).as_deref() {
+        Some(s) if s.state == WritableState::Writable => None,
+        Some(s) if s.state == WritableState::Errored => Some(Some(s.error_value)),
+        _ => Some(None),
+    };
+    match refused {
+        Some(Some(error)) => return js_promise_rejected(f64::from_bits(error)),
+        Some(None) => return rejected_type_error("Stream is closed or closing"),
+        None => {}
+    }
     let promise = js_promise_new();
     let chunk = chunk_root.get_nanbox_f64();
-    {
-        match ws_rec(WsRef(writable_id)).as_deref() {
-            Some(s) if s.state == WritableState::Writable => {}
-            Some(s) if s.state == WritableState::Errored => {
-                js_promise_reject(promise, f64::from_bits(s.error_value));
-                return promise;
-            }
-            _ => {
-                let err = make_error_with_message("Stream is closed or closing");
-                js_promise_reject(promise, f64::from_bits(err));
-                return promise;
-            }
-        }
-    }
     let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
     // The coercion and every allocation below can move the promise and the
     // readable: both are read back from roots.
     let promise_root = scope.root_raw_mut_ptr(promise);
     let held = state::Held::new(&scope, readable_id);
     if let Some((t_id, mut native)) = native {
+        // The coercion is JS that can abort or close this stream.
+        with_ws(WsRef(writable_id), |s| {
+            s.transform_pending_writes += 1;
+            s.transform_running = true;
+        });
         let error = native_transform_write(&mut native, readable_id, chunk)
             .err()
             .map(|bits| scope.root_nanbox_u64(bits));
         with_ts(t_id, |t| t.native = Some(native));
-        let promise = promise_root.get_raw_mut_ptr::<Promise>();
         let Some(error) = error else {
-            js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
-            return promise;
-        };
-        if readable_id != 0 {
-            js_readable_stream_controller_error(
-                controller_value(held.id()),
-                f64::from_bits(error.get_nanbox_u64()),
+            js_promise_resolve(
+                promise_root.get_raw_mut_ptr(),
+                f64::from_bits(TAG_UNDEFINED),
             );
-        }
-        let promise = promise_root.get_raw_mut_ptr::<Promise>();
-        js_promise_reject(promise, f64::from_bits(error.get_nanbox_u64()));
-        return promise;
+            transform_write_job_done(writable_id);
+            return promise_root.get_raw_mut_ptr();
+        };
+        transform_write_failed(
+            held.id(),
+            writable_id,
+            promise_root.get_raw_mut_ptr(),
+            error.get_nanbox_f64(),
+        );
+        return promise_root.get_raw_mut_ptr();
     }
     // A pipe already runs in the forwarding job. With demand it can
     // transform now, otherwise the pull queues its continuation. The
@@ -412,20 +416,41 @@ extern "C" fn transform_write_job2(
         let promise = perry_runtime::closure::closure_capture_ref(closure, 3) as *mut Promise;
         let writable_id = super::captured_stream(closure, 4);
         let chunk = f64::from_bits(chunk_bits);
+        // The stream errored while this write was queued. The write an abort
+        // waits for still runs.
+        let error = with_ws(WsRef(writable_id), |s| {
+            let refused = s.state == WritableState::Errored
+                && (s.transform_running || s.transform_pending_abort.is_none());
+            s.transform_running |= !refused;
+            refused.then(|| f64::from_bits(s.error_value))
+        });
+        if let Some(error) = error.flatten() {
+            js_promise_reject(promise, error);
+            transform_write_job_done(writable_id);
+            return f64::from_bits(TAG_UNDEFINED);
+        }
         // transform() is JS: the readable and the write promise are rooted
         // across it and read back.
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let held = super::state::Held::new(&scope, readable_id);
         let promise_root = scope.root_raw_mut_ptr(promise);
         if transform_cb != 0 && readable_id != 0 {
-            let ret = js_closure_call2(
-                transform_cb as *const ClosureHeader,
-                perry_runtime::closure::plain_call_receiver(),
-                chunk,
-                controller_value(readable_id),
-            );
-            let readable_id = held.id();
-            let promise = promise_root.get_raw_mut_ptr::<Promise>();
+            let called = perry_runtime::exception::js_call_catching(|| {
+                js_closure_call2(
+                    transform_cb as *const ClosureHeader,
+                    perry_runtime::closure::plain_call_receiver(),
+                    chunk,
+                    controller_value(readable_id),
+                )
+            });
+            let ret = match called {
+                Ok(ret) => ret,
+                Err(reason) => {
+                    let promise = promise_root.get_raw_mut_ptr();
+                    transform_write_failed(held.id(), writable_id, promise, reason);
+                    return f64::from_bits(TAG_UNDEFINED);
+                }
+            };
             // Spec PerformTransform: `Promise.resolve(transformer.transform(
             // chunk, controller))` — an async transform's returned promise
             // gates the write's settlement. Next's buffered transform returns
@@ -434,21 +459,29 @@ extern "C" fn transform_write_job2(
             if perry_runtime::promise::js_value_is_promise(ret) != 0 {
                 let inner = perry_runtime::value::js_nanbox_get_pointer(ret) as *mut Promise;
                 if !inner.is_null() {
-                    let fc = perry_runtime::closure::js_closure_alloc(
+                    let inner = scope.root_raw_mut_ptr(inner);
+                    let handler = |info| {
+                        let cb = js_closure_alloc(info, 3);
+                        super::capture_stream(cb, 0, held.id());
+                        perry_runtime::closure::closure_set_capture_ref(
+                            cb,
+                            1,
+                            promise_root.get_raw_mut_ptr::<Promise>() as i64,
+                        );
+                        super::capture_stream(cb, 2, writable_id);
+                        cb
+                    };
+                    let fulfilled = scope.root_raw_mut_ptr(handler(
                         perry_runtime::fn_info!(transform_write_settle_fulfilled, 1; with_declared(1)),
-                        3,
-                    );
-                    super::capture_stream(fc, 0, readable_id);
-                    perry_runtime::closure::closure_set_capture_ref(fc, 1, promise as i64);
-                    super::capture_stream(fc, 2, writable_id);
-                    let rc = perry_runtime::closure::js_closure_alloc(
+                    ));
+                    let rejected = handler(
                         perry_runtime::fn_info!(transform_write_settle_rejected, 1; with_declared(1)),
-                        3,
                     );
-                    super::capture_stream(rc, 0, readable_id);
-                    perry_runtime::closure::closure_set_capture_ref(rc, 1, promise as i64);
-                    super::capture_stream(rc, 2, writable_id);
-                    let _ = perry_runtime::promise::js_promise_then(inner, fc, rc);
+                    let _ = js_promise_then(
+                        inner.get_raw_mut_ptr(),
+                        fulfilled.get_raw_mut_ptr::<ClosureHeader>(),
+                        rejected,
+                    );
                     return f64::from_bits(TAG_UNDEFINED);
                 }
             }
@@ -460,11 +493,14 @@ extern "C" fn transform_write_job2(
                 Some((t_id, mut native)) => {
                     let error = native_transform_write(&mut native, held.id(), chunk).err();
                     with_ts(t_id, |t| t.native = Some(native));
-                    if let Some(error_bits) = error {
-                        js_readable_stream_controller_error(
-                            controller_value(held.id()),
-                            f64::from_bits(error_bits),
+                    if let Some(error) = error {
+                        transform_write_failed(
+                            held.id(),
+                            writable_id,
+                            promise_root.get_raw_mut_ptr(),
+                            f64::from_bits(error),
                         );
+                        return f64::from_bits(TAG_UNDEFINED);
                     }
                 }
                 // Identity transform — pass-through.
@@ -489,29 +525,104 @@ extern "C" fn transform_write_job2(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Settle a transform write with spec semantics: reject when the readable
-/// side has errored (the TransformStream is errored — writes must not report
-/// success), park on backpressure while undrained chunks remain, else resolve.
+/// Settle a write whose transform() succeeded: park it on backpressure while
+/// undrained chunks remain, else resolve it. A `controller.error()` inside the
+/// transform fails the later writes, not this one.
 unsafe fn settle_transform_write(readable_id: usize, promise: *mut Promise) {
-    enum Settle {
-        Errored(u64),
-        Park,
-        Resolve,
-    }
     let initial_backpressure = transform_initial_backpressure(readable_id);
-    let settle = {
-        match rs_rec(RsRef(readable_id)).as_deref() {
-            Some(s) if s.state == ReadableState::Errored => Settle::Errored(s.error_value()),
-            Some(s) if transform_has_backpressure(s, initial_backpressure) => Settle::Park,
-            _ => Settle::Resolve,
+    let parked = with_rs(RsRef(readable_id), |s| {
+        let park = s.state != ReadableState::Errored
+            && transform_has_backpressure(s, initial_backpressure);
+        if park {
+            s.park_write(promise);
         }
+        park
+    });
+    if parked != Some(true) {
+        js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+    }
+}
+
+/// PerformTransform failed: TransformStreamError, then the write rejects.
+unsafe fn transform_write_failed(
+    readable_id: usize,
+    writable_id: usize,
+    promise: *mut Promise,
+    reason: f64,
+) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    let promise = scope.root_raw_mut_ptr(promise);
+    super::controller::error_if_open(readable_id, reason.get_nanbox_f64());
+    transform_error_writable(writable_id, reason.get_nanbox_f64());
+    js_promise_reject(promise.get_raw_mut_ptr(), reason.get_nanbox_f64());
+    transform_write_job_done(writable_id);
+}
+
+/// The stored error of an errored writable stream.
+fn writable_error(writable_id: usize) -> Option<f64> {
+    with_ws(WsRef(writable_id), |s| {
+        (s.state == WritableState::Errored).then(|| f64::from_bits(s.error_value))
+    })
+    .flatten()
+}
+
+/// TransformStreamErrorWritableAndUnblockWrite: new and queued writes fail
+/// with `reason` from here on. `closed` rejects now, or after the write whose
+/// transform() runs. A no-op on a writable side that already ended.
+pub(super) unsafe fn transform_error_writable(writable_id: usize, reason: f64) {
+    let write_runs = with_ws(WsRef(writable_id), |s| {
+        if !matches!(s.state, WritableState::Writable | WritableState::Closing) {
+            return None;
+        }
+        let write_runs = s.transform_pending_writes > 0;
+        if write_runs {
+            s.state = WritableState::Errored;
+            s.error_value = reason.to_bits();
+            s.pending_error = Some(reason.to_bits());
+        }
+        Some(write_runs)
+    });
+    if write_runs.flatten() == Some(false) {
+        writable::finish_writable_write_error(writable_id, std::ptr::null_mut(), reason);
+    }
+}
+
+/// An abort waits for the write or the close in flight, whose chunks still
+/// reach the readable side (WritableStreamFinishErroring runs after them). A
+/// write that waits for read demand is not in flight.
+pub(super) fn transform_abort_waits(writable_id: usize) -> bool {
+    let Some(readable_id) = transform_readable(writable_id) else {
+        return false;
     };
-    match settle {
-        Settle::Errored(reason) => js_promise_reject(promise, f64::from_bits(reason)),
-        Settle::Park => {
-            with_rs(RsRef(readable_id), |s| s.park_write(promise));
-        }
-        Settle::Resolve => js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED)),
+    let demand = !transform_initial_backpressure(readable_id);
+    with_rs(RsRef(readable_id), |s| s.state == ReadableState::Readable) == Some(true)
+        && with_ws(WsRef(writable_id), |s| {
+            s.transform_running || (demand && s.transform_pending_writes > 0)
+        }) == Some(true)
+}
+
+/// The operation an abort waited for settled: TransformStreamDefaultSink-
+/// AbortAlgorithm. A readable side that failed by itself refuses the abort.
+unsafe fn settle_waiting_abort(writable_id: usize) {
+    let waiting = with_ws(WsRef(writable_id), |s| {
+        Some((s.transform_pending_abort.take()?, s.error_value))
+    });
+    let Some((answer, reason)) = waiting.flatten() else {
+        return;
+    };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let answer = scope.root_raw_mut_ptr(answer);
+    let failure = transform_readable(writable_id)
+        .and_then(|readable| errored_readable_reason(RsRef(readable)))
+        .map(|error| scope.root_nanbox_f64(error));
+    writable_clear_algorithms(writable_id);
+    transform_abort_readable(writable_id, f64::from_bits(reason));
+    transform_clear_algorithms(writable_id);
+    super::expando::stream_expando_clear(writable_id);
+    match failure {
+        Some(error) => js_promise_reject(answer.get_raw_mut_ptr(), error.get_nanbox_f64()),
+        None => js_promise_resolve(answer.get_raw_mut_ptr(), f64::from_bits(TAG_UNDEFINED)),
     }
 }
 
@@ -530,18 +641,30 @@ unsafe fn transform_write_job_done(writable_id: usize) {
     if !drained {
         return;
     }
+    with_ws(WsRef(writable_id), |s| s.transform_running = false);
+    settle_waiting_abort(writable_id);
     let deferred = with_ws(WsRef(writable_id), |s| s.transform_pending_close.take()).flatten();
     if let Some(promise) = deferred {
         // The stream may have errored (writer.abort(), controller.error(...))
         // while the close waited on the jobs — settle the close request with
         // that error instead of running flush on an errored stream.
-        let errored = ws_rec(WsRef(writable_id))
-            .as_deref()
-            .and_then(|s| (s.state == WritableState::Errored).then_some(s.error_value));
-        match errored {
-            Some(reason) => js_promise_reject(promise, f64::from_bits(reason)),
+        match writable_error(writable_id) {
+            Some(reason) => js_promise_reject(promise, reason),
             None => perform_transform_close(writable_id, promise),
         }
+    }
+    finish_pending_error(writable_id);
+}
+
+/// Reject `closed` with the error that waited for the operation in flight.
+unsafe fn finish_pending_error(writable_id: usize) {
+    let pending_error = with_ws(WsRef(writable_id), |s| s.pending_error).flatten();
+    if let Some(error) = pending_error {
+        writable::finish_writable_write_error(
+            writable_id,
+            std::ptr::null_mut(),
+            f64::from_bits(error),
+        );
     }
 }
 
@@ -574,63 +697,63 @@ extern "C" fn transform_write_settle_rejected(
         let readable_id = super::captured_stream(closure, 0);
         let promise = perry_runtime::closure::closure_capture_ref(closure, 1) as *mut Promise;
         let writable_id = super::captured_stream(closure, 2);
-        if readable_id != 0 {
-            js_readable_stream_controller_error(controller_value(readable_id), reason);
-        }
-        js_promise_reject(promise, reason);
-        transform_write_job_done(writable_id);
+        transform_write_failed(readable_id, writable_id, promise, reason);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
 /// Consumer progress on a transform's readable side: release parked write
 /// promises once its queue has drained (spec: the source pull algorithm sets
-/// backpressure = false). Called from the reader-read paths in `streams.rs`.
+/// backpressure = false). Called from the reader-read paths in `streams.rs`,
+/// and when either side errors.
 pub(super) unsafe fn transform_release_writes(readable_id: usize) {
     set_transform_initial_backpressure(readable_id, false);
-    // Detached arrays below are locals (stack-pinned with their entries).
-    let jobs = with_rs(RsRef(readable_id), |s| s.take_deferred_jobs())
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    for k in 0..objects::array_len(jobs) {
-        let job = closure_of_value(objects::array_get(jobs, k));
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, readable_id);
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let jobs = scope.root_nanbox_f64(
+        with_rs(RsRef(held.id()), |s| s.take_deferred_jobs()).unwrap_or(undefined),
+    );
+    for k in 0..objects::array_len(jobs.get_nanbox_f64()) {
+        let job = closure_of_value(objects::array_get(jobs.get_nanbox_f64(), k));
         perry_runtime::builtins::js_queue_microtask(job as i64);
     }
-    let (backpressured, errored) = {
-        match rs_rec(RsRef(readable_id)).as_deref() {
-            Some(s) => (
-                transform_has_backpressure(s, false),
-                (s.state == ReadableState::Errored).then_some(s.error_value()),
-            ),
-            None => (false, None),
-        }
-    };
-    if backpressured && errored.is_none() {
-        return;
-    }
-    let parked = with_rs(RsRef(readable_id), |s| s.take_parked_writes())
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    for k in 0..objects::array_len(parked) {
-        let p = state::promise_of(objects::array_get(parked, k));
-        match errored {
-            Some(reason) => js_promise_reject(p, f64::from_bits(reason)),
-            None => js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED)),
-        }
+    let parked = with_rs(RsRef(held.id()), |s| {
+        (s.state == ReadableState::Errored || !transform_has_backpressure(s, false))
+            .then(|| s.take_parked_writes())
+    });
+    let parked = scope.root_nanbox_f64(parked.flatten().unwrap_or(undefined));
+    for k in 0..objects::array_len(parked.get_nanbox_f64()) {
+        let p = state::promise_of(objects::array_get(parked.get_nanbox_f64(), k));
+        js_promise_resolve(p, undefined);
     }
 }
 
-pub(super) unsafe fn transform_abort_pending_writes(writable_id: usize, reason: f64) {
-    let readable_id = transform_of_writable(WsRef(writable_id))
-        .and_then(|transform| with_ts(transform, |stream| stream.readable_handle()));
-    let Some(readable_id) = readable_id else {
+/// The readable side of the transform `writable_id` belongs to.
+fn transform_readable(writable_id: usize) -> Option<usize> {
+    transform_of_writable(WsRef(writable_id))
+        .and_then(|transform| with_ts(transform, |stream| stream.readable_handle()))
+}
+
+/// TransformStreamDefaultSinkAbortAlgorithm: the readable side errors with the
+/// abort's reason. The jobs this releases see the writable side errored.
+pub(super) unsafe fn transform_abort_readable(writable_id: usize, reason: f64) {
+    let Some(readable_id) = transform_readable(writable_id) else {
         return;
     };
-    let jobs = with_rs(RsRef(readable_id), |s| s.take_deferred_jobs())
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    for k in 0..objects::array_len(jobs) {
-        let job = closure_of_value(objects::array_get(jobs, k));
-        let promise = perry_runtime::closure::closure_capture_ref(job, 3) as *mut Promise;
-        js_promise_reject(promise, reason);
-        transform_write_job_done(writable_id);
+    // A cancelled or terminated readable side is closed already, and the
+    // chunks a terminated one still holds stay readable.
+    if with_rs(RsRef(readable_id), |s| s.state == ReadableState::Readable) == Some(true) {
+        if super::tee::tee_delivery_pending(readable_id) {
+            // The last chunk still travels to the branches of a tee.
+            with_rs(RsRef(readable_id), |s| {
+                s.set_pending_error_after_chunks(Some(reason.to_bits()))
+            });
+            return;
+        }
+        super::controller::error_readable_stream(readable_id, reason.to_bits());
+    } else {
+        transform_release_writes(readable_id);
     }
 }
 
@@ -765,8 +888,11 @@ pub(super) unsafe fn transform_close(writable_id: usize) -> *mut Promise {
         }
         return promise;
     }
+    // The close runs flush() and settles promises: the answer may move.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = scope.root_raw_mut_ptr(promise);
     perform_transform_close(writable_id, promise);
-    promise
+    held.get_raw_mut_ptr()
 }
 
 unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
@@ -787,20 +913,7 @@ unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
     };
     if let Some(error_bits) = native_error {
         clear_close_algorithms();
-        if readable_id != 0 {
-            js_readable_stream_controller_error(
-                controller_value(readable_id),
-                f64::from_bits(error_bits),
-            );
-        }
-        if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
-            s.state = WritableState::Errored;
-            s.error_value = error_bits;
-            let cp = s.closed_promise;
-            js_promise_reject(cp, f64::from_bits(error_bits));
-        }
-        super::idalloc::retire_writable_terminal(writable_id);
-        js_promise_reject(promise, f64::from_bits(error_bits));
+        error_transform_close(writable_id, readable_id, promise, error_bits);
         return;
     }
     // Invoke the user `flush(controller)`. It may return a promise: e.g.
@@ -816,18 +929,30 @@ unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = super::state::Held::new(&scope, readable_id);
     let promise_root = scope.root_raw_mut_ptr(promise);
+    with_ws(WsRef(writable_id), |s| s.transform_running = true);
     let flush_result = if !handled_native && flush_cb != 0 && readable_id != 0 {
-        Some(js_closure_call1(
-            flush_cb as *const ClosureHeader,
-            perry_runtime::closure::plain_call_receiver(),
-            controller_value(readable_id),
-        ))
+        Some(perry_runtime::exception::js_call_catching(|| {
+            js_closure_call1(
+                flush_cb as *const ClosureHeader,
+                perry_runtime::closure::plain_call_receiver(),
+                controller_value(readable_id),
+            )
+        }))
     } else {
         None
     };
+    clear_close_algorithms();
+    let flush_result = match flush_result {
+        Some(Err(reason)) => {
+            let promise = promise_root.get_raw_mut_ptr();
+            error_transform_close(writable_id, held.id(), promise, reason.to_bits());
+            return;
+        }
+        Some(Ok(result)) => Some(result),
+        None => None,
+    };
     let readable_id = held.id();
     let promise = promise_root.get_raw_mut_ptr::<Promise>();
-    clear_close_algorithms();
 
     if let Some(fv) = flush_result {
         if perry_runtime::promise::js_value_is_promise(fv) != 0 {
@@ -845,21 +970,28 @@ unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
                     // Pending — chain the close onto flush's settlement so the
                     // deferred enqueue lands on the still-open readable first.
                     _ => {
-                        let fulfill = perry_runtime::closure::js_closure_alloc(
-                            perry_runtime::fn_info!(transform_flush_fulfilled, 1),
-                            3,
+                        let inner = scope.root_raw_mut_ptr(inner);
+                        let handler = |info| {
+                            let cb = js_closure_alloc(info, 3);
+                            super::capture_stream(cb, 0, writable_id);
+                            super::capture_stream(cb, 1, held.id());
+                            perry_runtime::closure::closure_set_capture_ref(
+                                cb,
+                                2,
+                                promise_root.get_raw_mut_ptr::<Promise>() as i64,
+                            );
+                            cb
+                        };
+                        let fulfill = scope.root_raw_mut_ptr(handler(perry_runtime::fn_info!(
+                            transform_flush_fulfilled,
+                            1
+                        )));
+                        let reject = handler(perry_runtime::fn_info!(transform_flush_rejected, 1));
+                        let _ = js_promise_then(
+                            inner.get_raw_mut_ptr(),
+                            fulfill.get_raw_mut_ptr::<ClosureHeader>(),
+                            reject,
                         );
-                        let reject = perry_runtime::closure::js_closure_alloc(
-                            perry_runtime::fn_info!(transform_flush_rejected, 1),
-                            3,
-                        );
-                        super::capture_stream(fulfill, 0, writable_id);
-                        super::capture_stream(fulfill, 1, readable_id);
-                        perry_runtime::closure::closure_set_capture_ref(fulfill, 2, promise as i64);
-                        super::capture_stream(reject, 0, writable_id);
-                        super::capture_stream(reject, 1, readable_id);
-                        perry_runtime::closure::closure_set_capture_ref(reject, 2, promise as i64);
-                        let _ = perry_runtime::promise::js_promise_then(inner, fulfill, reject);
                         return;
                     }
                 }
@@ -880,20 +1012,29 @@ unsafe fn finish_transform_close(
     readable_id: usize,
     close_promise: *mut Promise,
 ) {
+    // flush() errored the stream, or it was aborted meanwhile.
+    if let Some(error) = errored_readable_reason(RsRef(readable_id)) {
+        error_transform_close(writable_id, readable_id, close_promise, error.to_bits());
+        return;
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let close_promise = scope.root_raw_mut_ptr(close_promise);
+    // A close that succeeds wins over the abort that waited for it.
+    let waiting = with_ws(WsRef(writable_id), |s| s.transform_pending_abort.take())
+        .flatten()
+        .map(|answer| scope.root_raw_mut_ptr(answer));
     if readable_id != 0 {
         js_readable_stream_controller_close(controller_value(readable_id));
     }
-    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
-        s.state = WritableState::Closed;
-        let cp = s.closed_promise;
-        js_promise_resolve(cp, f64::from_bits(TAG_UNDEFINED));
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    js_promise_resolve(close_promise.get_raw_mut_ptr(), undefined);
+    if let Some(answer) = waiting {
+        js_promise_resolve(answer.get_raw_mut_ptr(), undefined);
     }
-    super::idalloc::retire_writable_terminal(writable_id);
-    js_promise_resolve(close_promise, f64::from_bits(TAG_UNDEFINED));
+    writable::finish_writable_close_success(writable_id, std::ptr::null_mut());
 }
 
-/// Error a TransformStream's writable side when `flush()` rejected: error the
-/// readable, mark the writable errored, and reject both the closed promise and
+/// Error a TransformStream whose `flush()` failed: both sides, `closed` and
 /// the close-request promise.
 unsafe fn error_transform_close(
     writable_id: usize,
@@ -901,20 +1042,14 @@ unsafe fn error_transform_close(
     close_promise: *mut Promise,
     reason_bits: u64,
 ) {
-    if readable_id != 0 {
-        js_readable_stream_controller_error(
-            controller_value(readable_id),
-            f64::from_bits(reason_bits),
-        );
-    }
-    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
-        s.state = WritableState::Errored;
-        s.error_value = reason_bits;
-        let cp = s.closed_promise;
-        js_promise_reject(cp, f64::from_bits(reason_bits));
-    }
-    super::idalloc::retire_writable_terminal(writable_id);
-    js_promise_reject(close_promise, f64::from_bits(reason_bits));
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_u64(reason_bits);
+    let close_promise = scope.root_raw_mut_ptr(close_promise);
+    super::controller::error_if_open(readable_id, reason.get_nanbox_f64());
+    transform_error_writable(writable_id, reason.get_nanbox_f64());
+    js_promise_reject(close_promise.get_raw_mut_ptr(), reason.get_nanbox_f64());
+    settle_waiting_abort(writable_id);
+    finish_pending_error(writable_id);
 }
 
 extern "C" fn transform_flush_fulfilled(

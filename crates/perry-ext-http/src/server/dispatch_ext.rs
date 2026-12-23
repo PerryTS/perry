@@ -101,6 +101,8 @@ fn is_http_server_method(name: &str) -> bool {
             | "ref"
             | "unref"
             | "setTicketKeys"
+            | "setSecureContext"
+            | "addContext"
             | "@@__perry_wk_asyncDispose"
     )
 }
@@ -137,6 +139,8 @@ fn is_incoming_message_member(name: &str) -> bool {
         "on" | "addListener"
             | "once"
             | "prependOnceListener"
+            | "removeListener"
+            | "off"
             | "setEncoding"
             | "setTimeout"
             | "pause"
@@ -152,11 +156,11 @@ fn is_incoming_message_member(name: &str) -> bool {
             | "__set_socket"
             | "__set_connection"
             | "@@asyncIterator"
+            | "iterator"
     ) || matches!(
         name,
         "method"
             | "url"
-            | "rawBody"
             | "httpVersion"
             | "httpVersionMajor"
             | "httpVersionMinor"
@@ -220,6 +224,7 @@ fn is_server_response_member(name: &str) -> bool {
             | "addTrailers"
             | "end"
             | "flushHeaders"
+            | "_implicitHeader"
             | "cork"
             | "uncork"
             | "destroy"
@@ -312,6 +317,7 @@ fn is_h2_stream_member(name: &str) -> bool {
         name,
         "on" | "addListener"
             | "setEncoding"
+            | "pushAllowed"
             | "respond"
             | "end"
             | "close"
@@ -404,8 +410,9 @@ unsafe extern "C" fn http_server_method_dispatch_ext(
                     handle, method_ptr, method_len, args_ptr, args_len,
                 ),
             )
-        } else if is_h2_stream_member(name)
-            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0
+        } else if (is_h2_stream_member(name)
+            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0)
+            || crate::server::http2_stream_props::server_method(handle, name).is_some()
         {
             Some(
                 crate::server::http2_server::dispatch::js_ext_http2_stream_dispatch_method(
@@ -481,8 +488,9 @@ unsafe extern "C" fn http_server_property_dispatch_ext(
                     property_len,
                 ),
             )
-        } else if is_h2_stream_member(name)
-            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0
+        } else if (is_h2_stream_member(name)
+            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0)
+            || crate::server::http2_stream_props::server_method(handle, name).is_some()
         {
             Some(
                 crate::server::http2_stream_props::js_ext_http2_stream_dispatch_property(

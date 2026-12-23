@@ -186,6 +186,7 @@ impl CurrentDirGuard {
         let lock = crate::test_support::process_cwd_test_lock();
         let previous = std::env::current_dir().expect("current dir");
         std::env::set_current_dir(path).expect("set current dir");
+        crate::agent_state::process_dir_changed();
         Self {
             previous,
             _lock: lock,
@@ -196,6 +197,7 @@ impl CurrentDirGuard {
 impl Drop for CurrentDirGuard {
     fn drop(&mut self) {
         let _ = std::env::set_current_dir(&self.previous);
+        crate::agent_state::process_dir_changed();
     }
 }
 

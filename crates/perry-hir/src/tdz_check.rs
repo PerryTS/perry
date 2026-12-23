@@ -348,7 +348,7 @@ pub fn for_each_module_stmt_list(module: &Module, f: &mut dyn FnMut(&[Stmt])) {
     }
 }
 
-pub fn for_each_module_expr(module: &Module, f: &mut dyn FnMut(&Expr)) {
+pub fn for_each_module_expr<'a>(module: &'a Module, f: &mut dyn FnMut(&'a Expr)) {
     for_each_stmts_expr(&module.init, f);
     for func in &module.functions {
         for_each_function_expr(func, f);

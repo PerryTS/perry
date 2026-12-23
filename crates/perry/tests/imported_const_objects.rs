@@ -382,39 +382,50 @@ parentPort!.postMessage(bump());
     check(&files, "11 5");
 }
 
-/// `perry/thread` agents share the exporter's one evaluation. Built without
-/// `PERRY_VERIFY_FACTS`: its receiver check rejects an object of another
-/// agent's heap, also for a `const` of the same module.
+/// The object belongs to the main thread's heap: a function a `perry/thread`
+/// worker calls may not use it, and the worker closure may not name it.
 #[test]
-fn a_thread_reads_the_exporters_object() {
-    let files = [
+fn a_thread_does_not_use_the_exporters_object() {
+    for (worker, refusal) in [
         (
-            "main.ts",
+            "cell(1)",
+            "function `cell` uses imported file-level variable `TABLE`",
+        ),
+        (
+            "GRID.nx + 1",
+            "the closure passed to `spawn` uses imported file-level variable `GRID`",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let main = format!(
             r#"
-import { spawn } from "perry/thread";
-import { GRID, TABLE } from "./map";
-function cell(i: number): number { return TABLE[i] + GRID.nx; }
-const total = await spawn((): number => {
-  let s = 0;
-  for (let i = 0; i < 400; i++) s += cell(i % 4);
-  return s;
-});
-console.log(total, cell(1));
-"#,
-        ),
-        (
-            "map.ts",
+import {{ spawn }} from "perry/thread";
+import {{ GRID, TABLE }} from "./map";
+function cell(i: number): number {{ let s = 0; for (let k = 0; k <= i; k++) s += TABLE[k]; return s; }}
+console.log(await spawn((): number => {worker}), cell(1), GRID.nx);
+"#
+        );
+        std::fs::write(dir.path().join("main.ts"), main).unwrap();
+        std::fs::write(
+            dir.path().join("map.ts"),
             "export const GRID = { nx: 10, nz: 2 };\nexport const TABLE: number[] = [1, 2, 3, 4];\n",
-        ),
-    ];
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(build(dir.path(), &files, &[]).1, "5000 12");
+        )
+        .unwrap();
+        let out = clean(&mut Command::new(env!("CARGO_BIN_EXE_perry")))
+            .current_dir(dir.path())
+            .env("PERRY_NO_CACHE", "1")
+            .args(["compile", "main.ts", "-o", "main.out"])
+            .output()
+            .expect("compile");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{worker} compiled");
+        assert!(text.contains(refusal), "{text}");
+    }
 }
 
-/// The closure a thread runs reads the import as an import: naming it there
-/// is no error, and the rest of the module still reads the global.
+/// A program with a worker still reads the import directly on the main thread.
 #[test]
-fn a_thread_closure_may_name_the_import() {
+fn a_program_with_a_thread_reads_the_import_directly() {
     let files = [
         (
             "main.ts",
@@ -422,7 +433,7 @@ fn a_thread_closure_may_name_the_import() {
 import { spawn } from "perry/thread";
 import { GRID } from "./map";
 function twice(): number { return GRID.nx * 2; }
-const r = await spawn((): number => GRID.nx + 1);
+const r = await spawn((): number => 10 + 1);
 console.log(r, twice());
 "#,
         ),

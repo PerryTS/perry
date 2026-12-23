@@ -134,7 +134,7 @@ mod new_builtin_shadow_tests;
 mod new_ctor_args;
 mod new_error_init;
 mod new_helpers;
-pub(crate) use new_helpers::emit_ctor_return_override;
+pub(crate) use new_helpers::{builtin_parent_name, emit_ctor_return_override};
 #[cfg(test)]
 mod class_birth_rep_tests;
 mod omitted_native_params;
@@ -196,7 +196,7 @@ pub(super) use native_module_dispatch::{lower_native_module_dispatch, native_mod
 // `super::` for the perry/thread thread-safety check.
 pub(super) use closure_analysis::{
     collect_closure_introduced_ids, find_outer_writes_stmt, find_thread_hazard_in_body,
-    hazardous_module_global_ids, ThreadClosureHazard,
+    hazardous_module_global_ids, is_thread_transferable_global_type, ThreadClosureHazard,
 };
 
 // Re-export pub(crate) so callers outside this module (e.g.
@@ -212,7 +212,8 @@ pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,
 };
 pub(crate) use new_ctor_args::{
-    bind_inline_constructor_params, restore_inline_constructor_scope, CaptureFill,
+    bind_inline_constructor_params, box_inline_constructor_params, call_imported_parent_ctor,
+    restore_inline_constructor_scope, store_inline_constructor_param, CaptureFill,
 };
 // The derived-ctor no-super static-throw predicates (shared with the
 // standalone-ctor-symbol path in `codegen/method.rs`, which is the default
@@ -283,12 +284,24 @@ pub(crate) fn lower_call_args_rooted<'a>(
     ctx: &mut FnCtx<'_>,
     args: &'a [Expr],
 ) -> Result<(Vec<String>, crate::rooting::RootedGroup<'a>)> {
+    lower_call_args_rooted_across(ctx, args, false)
+}
+
+/// [`lower_call_args_rooted`] for a caller that may collect between the last
+/// argument and the call (`marshal`: it packs arguments into arrays). Every
+/// argument is then rooted, and the caller re-reads each one from the group.
+pub(crate) fn lower_call_args_rooted_across<'a>(
+    ctx: &mut FnCtx<'_>,
+    args: &'a [Expr],
+    marshal: bool,
+) -> Result<(Vec<String>, crate::rooting::RootedGroup<'a>)> {
     let mut group = crate::rooting::open_rooted_group(args.len());
     for (i, arg) in args.iter().enumerate() {
         // The window is "can anything between this argument and the consuming
         // call collect?", which for a plain direct call is the arguments that
         // follow it.
-        let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+        let collects =
+            marshal || crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
         // R-HEAL-ARG: a holder of a moved Array passes the live head and
         // keeps it (`heal_holder::heal_argument`). The value is the same
         // Array, and an argument expression is never re-lowered (only a

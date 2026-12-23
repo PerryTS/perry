@@ -55,7 +55,11 @@ pub(crate) fn infer_hoisted_text_codec_var_type(
 
     match peel_expr_for_hoisted_var_type(new_expr.callee.as_ref()) {
         ast::Expr::Ident(ctor) => match ctor.sym.as_ref() {
-            "TextEncoder" | "TextDecoder" => Type::Named(ctor.sym.to_string()),
+            name @ ("TextEncoder" | "TextDecoder")
+                if !crate::patched_builtins::global_constructor_written(name) =>
+            {
+                Type::Named(name.to_string())
+            }
             _ => Type::Any,
         },
         ast::Expr::Member(member) => {

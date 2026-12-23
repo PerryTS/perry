@@ -957,6 +957,25 @@ mod tests {
     }
 
     #[test]
+    fn a_method_that_finds_its_class_evaluation_through_its_receiver_stays_a_call() {
+        let read = |guarded| {
+            function(
+                1,
+                vec![Stmt::Return(
+                    Some(Expr::ClassEnvGet {
+                        class_name: "C".to_string(),
+                        index: 0,
+                        guarded,
+                    }),
+                    0,
+                )],
+            )
+        };
+        assert!(is_inlinable_method(&read(false)));
+        assert!(!is_inlinable_method(&read(true)));
+    }
+
+    #[test]
     fn nonprimitive_local_inline_argument_keeps_a_parameter_binding() {
         let params = vec![Param {
             byte_offset: 0,

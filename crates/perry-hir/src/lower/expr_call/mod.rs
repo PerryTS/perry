@@ -84,6 +84,7 @@ mod module_static;
 pub(crate) use module_static::math_intrinsic;
 mod name_fold;
 mod native_module;
+pub(super) use native_module::{written_module_namespace_member, written_node_member_callee};
 mod native_module_spread_tests;
 
 /// Does this call pass any argument with `...`?
@@ -168,6 +169,7 @@ mod nested_namespace;
 mod object_static;
 mod os;
 mod patched_builtin_call;
+pub(in crate::lower) use patched_builtin_call::report_written_builtin;
 mod patched_proto_call;
 mod post_args_dispatch;
 mod prescans;
@@ -290,10 +292,16 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
     // #12643: a namespace call dynamic code may redirect is lowered as usual
     // and then guarded by its namespace's shadow bit.
     let mut ns_guard = None;
+    let named = patched_builtin_call::named_builtin_call(ctx, call);
     let result = lower_call_inner(ctx, call, &mut ns_guard).map(|fast| match ns_guard {
         Some(guard) => guard.wrap(fast),
         None => fast,
     });
+    if let (Some(named), Ok(lowered)) = (named, &result) {
+        if !patched_builtin_call::reads_member(lowered, &named, call.args.len()) {
+            crate::patched_builtins::note_direct_call(&ctx.source_file_path, named);
+        }
+    }
     ctx.suppress_stdlib_dispatch_guard_once = prev_suppress;
     // Restore: drop any native-instance tags this call's pre-scans
     // added (and anything nested calls left above the mark — those
@@ -336,6 +344,11 @@ fn lower_call_inner(
     // reactive desugar fires, return it directly.
     if let Some(desugared) = run_call_prescans(ctx, call)? {
         return Ok(desugared);
+    }
+    // STATICWRITE1: a constructor static or global binding the program
+    // writes is called through its value, before any arm binds it by name.
+    if let Some(expr) = patched_builtin_call::try_written_static_call(ctx, call)? {
+        return Ok(expr);
     }
 
     // Compile-time intrinsics + legacy CJS/UMD bare-callee shapes
@@ -542,7 +555,7 @@ fn lower_call_inner(
         }
         ast::Callee::Expr(expr) => {
             // Check for super.method() call
-            if let ast::Expr::SuperProp(super_prop) = expr.as_ref() {
+            if let ast::Expr::SuperProp(super_prop) = native_module::unwrap_ts_wrappers(expr) {
                 if let (Some(home_id), Some(spread_args)) = (
                     ctx.object_super_home_stack.last().copied(),
                     spread_args.as_ref(),
@@ -649,6 +662,16 @@ fn lower_call_inner(
                 }
             }
 
+            if let ast::Expr::Member(member) = native_module::unwrap_ts_wrappers(expr) {
+                if let Some(callee) = written_node_member_callee(ctx, member)? {
+                    return Ok(patched_builtin_call::plain_call(
+                        call,
+                        Box::new(callee),
+                        args,
+                    ));
+                }
+            }
+
             // #7720: a spread argument (`path.join(...parts)`) makes every
             // native fast path below WRONG, not merely unoptimized: each one
             // consumes `args` positionally, so the spread operand is folded in
@@ -678,18 +701,6 @@ fn lower_call_inner(
                         args,
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
-                        callee_text: None,
-                    });
-                }
-                if native_module::namespace_call_needs_esm_binding(ctx, expr)
-                    || native_module::node_namespace_call_patched(ctx, expr)
-                {
-                    return Ok(Expr::Call {
-                        callee: Box::new(lower_expr(ctx, expr)?),
-                        args,
-                        type_args: Vec::new(),
-                        byte_offset: crate::lower::call_token(call),
-                        byte_end: 0,
                         callee_text: None,
                     });
                 }

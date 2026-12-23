@@ -100,3 +100,21 @@ console.log(opt("ab", 3));
     assert!(!has_label(&opt, "rloop."), "{opt}");
     assert!(has_label(&opt, "optcall.short"), "{opt}");
 }
+
+#[test]
+fn a_literal_method_that_captures_nothing_keeps_the_region() {
+    let looped = |method: &str| {
+        let src = format!(
+            "function f(o: any, k: number, r: any[]) {{ let s = 0; \
+             for (let i = 0; i < k; i++) {{ s += o.x + o.y; r[0] = {{ {method} }}; }} return s; }} \
+             console.log(f({{ x: 1, y: 2 }}, 9, []));"
+        );
+        has_label(&function_body(&ir(&src), "__f"), "rloop.")
+    };
+    assert!(looped("m: 1"), "the loop without a method has a region");
+    assert!(looped("m() { return 1; }"));
+    assert!(
+        !looped("m() { return k; }"),
+        "a captured binding refuses it"
+    );
+}

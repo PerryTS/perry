@@ -18,7 +18,18 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "default",
         false,
         None,
-        &[p_str("p0")],
+        &[
+            ParamSpec::Named {
+                name: "filename",
+                ty: TypeSpec::String,
+                optional: true,
+            },
+            ParamSpec::Named {
+                name: "options",
+                ty: TypeSpec::Any,
+                optional: true,
+            },
+        ],
         TypeSpec::Any,
     ),
     method("better-sqlite3", "prepare", true, None),
@@ -27,25 +38,15 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     method("better-sqlite3", "all", true, None),
     method("better-sqlite3", "exec", true, None),
     method("better-sqlite3", "close", true, None),
-    // Manifest-consistency catch-up (release-sweep gate): NATIVE_MODULE_TABLE
-    // had a `raw` row that wasn't mirrored here.
-    method("better-sqlite3", "raw", true, None),
-    // #1022 — surface the rest of the v8-proxy-materialized methods so
-    // the api-docs drift check stays green. `pragma` / `iterate` /
-    // `pluck` / `columns` / `transaction` are wired through
-    // `perry-jsruntime::bridge::materialize_sqlite_*_proxy` for the V8
-    // fallback path (drizzle on better-sqlite3); the native-side
-    // codegen lowering already routes the same names through
-    // `NATIVE_MODULE_TABLE`.
     method("better-sqlite3", "pragma", true, None),
-    method("better-sqlite3", "iterate", true, None),
-    method("better-sqlite3", "pluck", true, None),
-    method("better-sqlite3", "columns", true, None),
     method("better-sqlite3", "transaction", true, None),
-    // `safeIntegers` joins them: the native table now lowers it, and this
-    // row keeps the dispatch/manifest consistency gate green. `columns` was
-    // already listed above.
+    method("better-sqlite3", "iterate", true, None),
+    method("better-sqlite3", "bind", true, None),
+    method("better-sqlite3", "raw", true, None),
+    method("better-sqlite3", "pluck", true, None),
+    method("better-sqlite3", "expand", true, None),
     method("better-sqlite3", "safeIntegers", true, None),
+    method("better-sqlite3", "columns", true, None),
     // bun:ffi (#6562). `FFIType` and `suffix` are
     // constants; symbol-table call stubs live on the object `dlopen`
     // returns, so the module surface itself is small. The later-stage
@@ -201,6 +202,18 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         None,
     ),
     property("inspector/promises", "default"),
+    // Every export but `Session` is the one of `node:inspector`.
+    method("inspector/promises", "open", false, None).stub_note(
+        "accepts port/host but binds no real WebSocket inspector endpoint; sessions are in-process fakes (#4916)",
+    ),
+    method("inspector/promises", "close", false, None),
+    method("inspector/promises", "url", false, None)
+        .stub_note("always undefined: Perry never exposes a real inspector endpoint (#4916)"),
+    method("inspector/promises", "waitForDebugger", false, None).stub_note(
+        "returns immediately after open(); there is no debugger to wait for (#4916)",
+    ),
+    property("inspector/promises", "console"),
+    property("inspector/promises", "Network"),
     class("inspector/promises", "Session"),
     method("inspector/promises", "Session", false, None),
     // Synthetic dispatch row for `Session(...)` invoked without `new`

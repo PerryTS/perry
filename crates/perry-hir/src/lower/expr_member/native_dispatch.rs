@@ -88,7 +88,7 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
                             | "writableFinished"
                     )
             }
-            "Agent" => matches!(prop, "createConnection" | "createSocket"),
+            "Agent" => false,
             _ => true,
         },
         // net instances dispatch their socket methods and getters through the

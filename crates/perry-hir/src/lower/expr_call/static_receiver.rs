@@ -58,6 +58,9 @@ pub(super) fn static_receiver_class(
         // forms into the same shadow check below, incorrectly downgrading
         // `new globalThis.URL()` to "Object" whenever a local `URL` shadowed
         // the bare name.
+        if crate::lower::constructs_written_global(ctx, new_expr) {
+            return Some("Object");
+        }
         let (class_name, is_global_qualified) = match new_expr.callee.as_ref() {
             ast::Expr::Ident(ident) => (Some(ident.sym.as_ref()), false),
             ast::Expr::Member(member)
@@ -171,12 +174,15 @@ pub(super) fn static_receiver_class(
                 _ => None,
             };
             if let Some(n) = named {
-                // Issue #5912: the local's inferred type name can legitimately
-                // be "URL" because it holds an instance of a REAL user class
-                // named `URL` (shadowing the global) — not perry's native
-                // WHATWG URL. Route those through generic dispatch too, same
+                // Issue #5912: the type name can be "URL" because the local
+                // holds an instance of the program's own class, declared here
+                // or imported. Route those through generic dispatch too, same
                 // as the `New`-expression branch above.
-                if ctx.lookup_class(n).is_some() {
+                if ctx.shadows_unqualified_global(n) {
+                    return Some("Object");
+                }
+                // An annotation `Date` is no proof once the program replaces it.
+                if crate::patched_builtins::global_constructor_written(n) {
                     return Some("Object");
                 }
                 return match n {

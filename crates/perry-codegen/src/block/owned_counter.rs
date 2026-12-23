@@ -32,6 +32,7 @@ impl RegCounter {
             shadow_slot_allocas,
             preserve_none_fns,
             fn_infos,
+            thread_guards,
             null_guard_symbol,
             stable_packed_revalidation_slots,
             byte_access_dirty_slots,
@@ -43,7 +44,7 @@ impl RegCounter {
             exact_i64_doubles,
             unsigned_index_i32s,
         } = self;
-        drop((preserve_none_fns, fn_infos));
+        drop((preserve_none_fns, fn_infos, thread_guards));
         OwnedCounter {
             value,
             map_entry_slots,
@@ -106,6 +107,7 @@ impl OwnedCounter {
             unsigned_index_i32s,
             preserve_none_fns: RefCell::new(None),
             fn_infos: RefCell::new(None),
+            thread_guards: RefCell::new(None),
         }
     }
 }

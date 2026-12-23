@@ -130,10 +130,10 @@ fn same_named_member_parent_never_resolves_to_the_child() {
 }
 
 #[test]
-fn same_named_http_agent_keeps_its_native_fallback() {
+fn same_named_http_agent_keeps_its_evaluated_parent() {
     let hir = lower("import * as http from \"node:http\"; class Agent extends http.Agent {}");
     let child = class(&hir, "Agent");
     assert_eq!(child.extends, None);
     assert_eq!(child.extends_name, None);
-    assert!(child.extends_expr.is_none());
+    assert!(child.extends_expr.is_some());
 }

@@ -1,17 +1,16 @@
 {
   "_comment": "Files still declaring raw `thread_local!`. The count is the number of DECLARATIONS that survive into a shipping build \u2014 each one pays `_tlv_get_addr` per read on Darwin \u2014 and it is a ratchet, so adding a `static` to an already-listed file fails whether or not it opens a new block. New code should use `crate::perry_thread_local!` \u2014 see crates/perry-runtime/src/tls_hot.rs. Regenerate with scripts/check_thread_locals.py --update.",
-  "_hot_declarations": 590,
+  "_hot_declarations": 592,
   "files": {
     "crates/perry-audio-miniaudio/src/lib.rs": 8,
     "crates/perry-ext-ads/src/ios_real.rs": 2,
-    "crates/perry-ext-http/src/server/http2_server.rs": 2,
+    "crates/perry-ext-http/src/server/http2_server.rs": 1,
     "crates/perry-ext-http/src/server/server/activity.rs": 1,
     "crates/perry-ext-http/src/server/server/exchanges.rs": 1,
     "crates/perry-ffi/src/handle.rs": 2,
     "crates/perry-ffi/src/handle_lifecycle.rs": 2,
     "crates/perry-ffi/src/native_handle_record.rs": 2,
     "crates/perry-runtime-static/src/wasi_ffi.rs": 2,
-    "crates/perry-runtime/src/agent.rs": 1,
     "crates/perry-runtime/src/alloc_census.rs": 2,
     "crates/perry-runtime/src/arena/block.rs": 4,
     "crates/perry-runtime/src/arena/owned_stores.rs": 2,
@@ -271,6 +270,7 @@
   },
   "_native_comment": "Files whose raw `#[thread_local]` statics are read directly (not through `crate::native_tls_addr!`): the same per-read `_tlv_get_addr` on Darwin, the same ratchet.",
   "native_files": {
+    "crates/perry-runtime/src/agent.rs": 1,
     "crates/perry-runtime/src/arena/block.rs": 1,
     "crates/perry-runtime/src/eh_walker.rs": 1,
     "crates/perry-runtime/src/gc/cycle_malloc_trim.rs": 1,

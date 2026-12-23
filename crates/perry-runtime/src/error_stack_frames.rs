@@ -348,9 +348,10 @@ mod walk {
     /// `out.len()` of them. A frame is JS when its function (the covering
     /// FDE's start) lies in the JS text section: exactly the bodies
     /// `render_frames` can name, decided by where the code lives (two
-    /// compares, no lookup), so the walk stops once it holds
-    /// `Error.stackTraceLimit` of them and stores no runtime frame. A frame
-    /// no table covers is kept for the resolver to judge.
+    /// compares), so the walk stops once it holds `Error.stackTraceLimit` of
+    /// them and stores no runtime frame. A body without a name lies outside
+    /// it; its frame counts where a function with a name is inlined at the
+    /// call. A frame no table covers is kept for the resolver to judge.
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     pub(super) fn capture_js(
         origin: Origin,
@@ -363,8 +364,11 @@ mod walk {
             return 0;
         }
         let (lo, hi) = js_text_bounds();
-        crate::eh_walker::capture_js_return_addresses(origin, out, top, |_pc, start| {
-            start == 0 || (lo..hi).contains(&(start as usize))
+        crate::eh_walker::capture_js_return_addresses(origin, out, top, |pc, start| {
+            let (pc, start) = (pc as usize, start as usize);
+            start == 0
+                || (lo..hi).contains(&start)
+                || super::inline_frames::holds_a_named_frame(pc, start, lo..hi)
         })
     }
 

@@ -4,6 +4,9 @@ js_argon2_verify	NR_GCPTR	crates/perry-ext-argon2/src/lib.rs	*mut Promise
 js_bcrypt_compare	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
 js_bcrypt_gen_salt	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
 js_bcrypt_hash	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
+js_better_sqlite3_close	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
+js_better_sqlite3_exec	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
+js_better_sqlite3_open	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
 js_buffer_alloc_unsafe_slow	NR_GCPTR	crates/perry-runtime/src/buffer/from.rs	*mut BufferHeader
 js_buffer_copy_bytes_from	NR_GCPTR	crates/perry-runtime/src/buffer/copy_bytes.rs	*mut BufferHeader
 js_buffer_transcode	NR_GCPTR	crates/perry-runtime/src/buffer/transcode.rs	*mut BufferHeader
@@ -27,11 +30,7 @@ js_ext_net_create_server	NR_GCPTR	crates/perry-ext-net/src/lib.rs	i64
 js_ext_net_socket_alloc	NR_GCPTR	crates/perry-ext-net/src/lib.rs	i64
 js_ext_net_socket_connect	NR_GCPTR	crates/perry-ext-net/src/lib.rs	i64
 js_ext_tls_connect	NR_GCPTR	crates/perry-ext-net/src/tls.rs	i64
-js_http_agent_create_connection	NR_GCPTR	crates/perry-ext-http/src/agent.rs	i64
-js_http_agent_create_socket	NR_GCPTR	crates/perry-ext-http/src/agent.rs	i64
-js_http_agent_destroy	NR_HANDLE_ID	crates/perry-ext-http/src/agent.rs	Handle
 js_http_agent_new	NR_HANDLE_ID	crates/perry-ext-http/src/agent.rs	Handle
-js_http_agent_noop_self	NR_HANDLE_ID	crates/perry-ext-http/src/agent.rs	Handle
 js_http_client_request_destroy	NR_HANDLE_ID	crates/perry-ext-http/src/client_request_surface.rs	Handle
 js_http_client_request_end_full	NR_HANDLE_ID	crates/perry-ext-http/src/client_outgoing.rs	Handle
 js_http_get_overload	NR_HANDLE_ID	crates/perry-ext-http/src/lib.rs	Handle
@@ -120,13 +119,10 @@ js_sharp_to_buffer	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
 js_sharp_to_file	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
 js_sharp_trim	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_webp	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sqlite_open	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
 js_sqlite_prepare	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
 js_sqlite_stmt_all	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ArrayHeader
 js_sqlite_stmt_columns	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ArrayHeader
-js_sqlite_stmt_raw	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
 js_sqlite_stmt_run	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ObjectHeader
-js_sqlite_stmt_safe_integers	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
 js_tls_create_server	NR_HANDLE_ID	crates/perry-stdlib/src/tls.rs	i64
 js_tls_server_close	NR_HANDLE_ID	crates/perry-stdlib/src/tls.rs	i64
 js_tls_server_listen	NR_HANDLE_ID	crates/perry-stdlib/src/tls.rs	i64

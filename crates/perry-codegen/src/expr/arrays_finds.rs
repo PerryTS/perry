@@ -224,6 +224,7 @@ fn lower_index_i32(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<String> {
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     ) {
         lower_expr_as_i32(ctx, index)
     } else {
@@ -1238,6 +1239,7 @@ pub(crate) fn lower(
                 ctx.clamp_u8_functions,
                 ctx.integer_returning_functions,
                 ctx.i32_identity_functions,
+                ctx.unsigned_i32_locals,
             );
             let val_is_i32 = can_lower_expr_as_i32(
                 value,
@@ -1250,6 +1252,7 @@ pub(crate) fn lower(
                 ctx.clamp_u8_functions,
                 ctx.integer_returning_functions,
                 ctx.i32_identity_functions,
+                ctx.unsigned_i32_locals,
             );
             // `idx_d` / `val_d`: the key and value as Numbers, for an
             // unproven receiver's dynamic miss.
@@ -1421,6 +1424,7 @@ pub(crate) fn lower(
                 ctx.clamp_u8_functions,
                 ctx.integer_returning_functions,
                 ctx.i32_identity_functions,
+                ctx.unsigned_i32_locals,
             );
             let val_is_i32 = can_lower_expr_as_i32(
                 value,
@@ -1433,6 +1437,7 @@ pub(crate) fn lower(
                 ctx.clamp_u8_functions,
                 ctx.integer_returning_functions,
                 ctx.i32_identity_functions,
+                ctx.unsigned_i32_locals,
             );
             // `idx_d` / `val_d`: the key and value as Numbers, for an
             // unproven receiver's dynamic miss.

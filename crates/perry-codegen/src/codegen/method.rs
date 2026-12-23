@@ -63,7 +63,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
 
 /// Publish the module-level artifacts emitted while lowering one function.
 /// Every exit after body lowering must go through this path: the function IR
-/// already references these names even when constructor setup bails out early.
+/// already references these names.
 fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifacts) {
     llmod.ic_counter = artifacts.ic_end;
     llmod.commit_buffer_alias_scopes(artifacts.buffer_alias_scopes);
@@ -117,7 +117,8 @@ fn synthesized_super_parent(ctx: &FnCtx<'_>, class: &perry_hir::Class) -> Option
         if has_local_body || has_imported_ctor {
             break;
         }
-        if pc.extends_expr.is_some() {
+        if pc.extends_expr.is_some() && !crate::expr::super_constructor::static_parent_edge(ctx, pc)
+        {
             break;
         }
         effective_parent = pc.extends_name.as_deref();
@@ -715,6 +716,7 @@ pub(super) fn compile_method(
         super::facts_number_locals::facts_number_cells(
             &cross_module.wpfacts,
             method_boxed_vars.iter().copied(),
+            [],
             &method.body,
             &cross_module.defaulted_params,
             module_globals,
@@ -1263,7 +1265,16 @@ pub(super) fn compile_method(
         } else {
             None
         };
-        if !live_super && dynamic_parent_owner.is_none() && local_parent_ctor.is_none() {
+        // An imported ancestor's symbol installs the fields of its whole chain
+        // too, so the classes below it are the ones left for the tail.
+        let imported_parent_ctor = synthesized_super_parent(&ctx, class)
+            .filter(|_| class.constructor.is_none() && dynamic_parent_owner.is_none())
+            .filter(|parent| ctx.imported_class_ctors.contains_key(parent));
+        if !live_super
+            && dynamic_parent_owner.is_none()
+            && local_parent_ctor.is_none()
+            && imported_parent_ctor.is_none()
+        {
             let init_mode = if class.extends_name.is_some() {
                 crate::lower_call::FieldInitMode::AncestorsOnly
             } else if class.extends_expr.is_some() {
@@ -1305,7 +1316,8 @@ pub(super) fn compile_method(
                 .filter(|p| !perry_hir::cap_fields::is_cap_field_name(&p.name))
                 .map(|p| perry_hir::Expr::LocalGet(p.id))
                 .collect();
-            crate::expr::checked_super::default_call(&mut ctx, class, &forwarded)?;
+            let list = crate::expr::super_constructor::forwarded_list(&ctx, class, &method.params);
+            crate::expr::checked_super::default_call(&mut ctx, class, &forwarded, list)?;
         }
         if class.constructor.is_none()
             && !live_super
@@ -1380,36 +1392,12 @@ pub(super) fn compile_method(
                         {
                             (ctor.symbol, ctor.param_count)
                         } else {
-                            // No callable ctor symbol — bail.
-                            crate::expr::numeric_order::parameters_ready(&mut ctx, &method.params);
-                            super::facts_number_locals::emit_param_witnesses(
-                                &mut ctx,
-                                &facts_number_params,
-                                &facts_number_written_params,
+                            // The walk stops at a class without a constructor
+                            // only at a dynamic edge, which has its own arm.
+                            anyhow::bail!(
+                                "default constructor of '{}' has no parent constructor to call: '{pname_owned}'",
+                                class.name
                             );
-                            super::facts_rep::bind_params(
-                                &mut ctx,
-                                &facts_number_params,
-                                &facts_number_written_params,
-                            );
-                            stmt::lower_stmts(&mut ctx, method_body).with_context(|| {
-                                format!("lowering body of method '{}::{}'", class.name, method.name)
-                            })?;
-                            debug_assert_eq!(
-                                ctx.leaf_checked_copy_depth, 0,
-                                "a checked loop copy was left open"
-                            );
-                            // Fall through to the default ret at end.
-                            if !ctx.block().is_terminated() {
-                                let undef = crate::nanbox::double_literal(f64::from_bits(
-                                    crate::nanbox::TAG_UNDEFINED,
-                                ));
-                                ctx.block().ret(DOUBLE, &undef);
-                            }
-                            let artifacts = take_lowered_fn_artifacts(&mut ctx);
-                            drop(ctx);
-                            publish_lowered_fn_artifacts(llmod, artifacts);
-                            return Ok(());
                         }
                     } else if let Some(ctor) = ctx.imported_class_ctors.get(&pname_owned).cloned() {
                         (ctor.symbol, ctor.param_count)
@@ -1791,13 +1779,17 @@ pub(super) fn compile_method(
             // in Column body via super-chain). Refs #420.
             // #11120: after a LOCAL ancestor's constructor symbol ran, every
             // class below it is still uninstalled — ctor-less intermediates
-            // included, which `SelfOnly` used to skip.
-            let post_init_mode = match (dynamic_parent_owner, local_parent_ctor) {
+            // included.
+            let post_init_mode = match (
+                dynamic_parent_owner,
+                local_parent_ctor.or(imported_parent_ctor),
+            ) {
                 (Some(owner), _) => crate::lower_call::FieldInitMode::FromInclusive(owner),
                 (None, Some(parent)) => {
                     crate::lower_call::FieldInitMode::BetweenExclusiveTo(parent)
                 }
-                (None, None) => crate::lower_call::FieldInitMode::SelfOnly,
+                // No constructor above: only the root's fields are staged.
+                (None, None) => crate::lower_call::FieldInitMode::AfterRoot,
             };
             crate::lower_call::apply_field_initializers_recursive(
                 &mut ctx,

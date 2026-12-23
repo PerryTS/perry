@@ -27,7 +27,7 @@ use perry_ffi::{
     StringHeader,
 };
 
-use crate::server::http2_server::Http2SecureServer;
+use crate::server::http2_server::{async_iterator, server_stream, Http2SecureServer};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
@@ -108,12 +108,10 @@ unsafe extern "C" {
     fn js_node_http_im_signal(handle: i64) -> f64;
     fn js_node_http_im_remote_address(handle: i64) -> *mut StringHeader;
     fn js_node_http_im_remote_port(handle: i64) -> f64;
-    fn js_node_http_im_raw_body(handle: i64) -> f64;
     // #6432: perry-runtime helper — an async iterator that yields `value` once.
-    fn js_make_single_value_async_iterator(value: f64) -> f64;
     fn js_node_http_im_pause(handle: i64);
     fn js_node_http_im_resume(handle: i64);
-    fn js_node_http_im_destroy(handle: i64);
+    fn js_node_http_im_destroy(handle: i64, error: f64) -> f64;
     fn js_node_http_im_on(handle: i64, event_name_ptr: *const StringHeader, callback: i64) -> f64;
     fn js_node_http_im_once(handle: i64, event_name_ptr: *const StringHeader, callback: i64)
         -> f64;
@@ -283,6 +281,8 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
         "removeListener" => Some(b"removeListener"),
         "off" => Some(b"off"),
         "setTimeout" => Some(b"setTimeout"),
+        "setSecureContext" => Some(b"setSecureContext"),
+        "addContext" => Some(b"addContext"),
         "ref" => Some(b"ref"),
         "unref" => Some(b"unref"),
         "stop" => Some(b"stop"),
@@ -326,6 +326,21 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
 
         match method.as_str() {
+            "setSecureContext" | "addContext" => {
+                let tls = get_handle::<Http2SecureServer>(handle)
+                    .and_then(|server| server.tls_config.clone());
+                let arg = |index| args.get(index).copied().unwrap_or(undef);
+                match tls {
+                    Some(tls) if method == "addContext" => tls.add_context_value(arg(0), arg(1)),
+                    Some(tls) => tls.set_context_value(arg(0)),
+                    None => perry_ffi::throw_with_code(
+                        "The receiver is not a TLS server",
+                        "ERR_INVALID_THIS",
+                        perry_ffi::ErrorKind::TypeError,
+                    ),
+                }
+                undef
+            }
             "listen" => {
                 let parsed =
                     crate::server::types::parse_listen_values(args.iter().take(8).copied());
@@ -698,7 +713,13 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
         let self_ref = handle_to_pointer_f64(handle);
 
         match method.as_str() {
-            "on" | "addListener" if args.len() >= 2 => {
+            "on" | "addListener" | "once" | "prependOnceListener" | "removeListener" | "off"
+                if closure_arg(args.get(1).copied()) == 0 =>
+            {
+                server_stream::function_arg("listener", args.get(1).copied());
+                self_ref
+            }
+            "on" | "addListener" => {
                 let event_ptr = string_arg(args[0]);
                 if event_ptr.is_null() {
                     return self_ref;
@@ -712,21 +733,33 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                     return self_ref;
                 }
                 js_node_http_im_once(handle, event_ptr, closure_arg(Some(args[1])));
+                if method == "prependOnceListener" {
+                    if let Some(event) = crate::server::types::jsvalue_to_owned_string(args[0]) {
+                        crate::server::request::move_last_listener_first(handle, &event);
+                    }
+                }
                 self_ref
             }
-            // #6432: `for await (const chunk of req)` — reads the buffered request
-            // body. Perry delivers the whole body as one buffer (its `.on('data')`
-            // emits `body_bytes` in a single shot), so a one-shot async iterator over
-            // `req.rawBody` reproduces Node's observable result (same total bytes)
-            // for Next.js's `requestToBodyStream` / any `for await` body reader.
-            "@@asyncIterator" => {
-                js_make_single_value_async_iterator(js_node_http_im_raw_body(handle))
-            }
-            "setEncoding" if !args.is_empty() => {
-                let encoding_ptr = string_value_arg(args[0]);
-                if !encoding_ptr.is_null() {
-                    js_node_http_im_set_encoding(handle, encoding_ptr);
+            "removeListener" | "off" if args.len() >= 2 => {
+                if let Some(event) = crate::server::types::jsvalue_to_owned_string(args[0]) {
+                    let callback = closure_arg(Some(args[1]));
+                    crate::server::request::remove_listener(handle, &event, callback);
                 }
+                self_ref
+            }
+            "@@asyncIterator" => async_iterator::create(handle, true),
+            "iterator" => {
+                let destroys = async_iterator::destroy_on_return(args.first().copied());
+                async_iterator::create(handle, destroys)
+            }
+            "setEncoding" => {
+                let encoding = server_stream::encoding_arg(args.first().copied());
+                let encoding = encoding.map_or(std::ptr::null(), |name| string_value_arg(name));
+                js_node_http_im_set_encoding(handle, encoding);
+                self_ref
+            }
+            "setTimeout" if let Some(response) = crate::server::request::timer_response(handle) => {
+                server_stream::set_timeout(response, args);
                 self_ref
             }
             "setTimeout" => {
@@ -750,8 +783,16 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 js_node_http_im_resume(handle);
                 self_ref
             }
+            "destroy"
+                if get_handle::<IncomingMessage>(handle).is_some_and(|im| im.http2_compat) =>
+            {
+                let error = args.first().copied();
+                let error = error.filter(|error| server_stream::truthy(*error));
+                crate::server::request::destroy_compat(handle, error);
+                self_ref
+            }
             "destroy" => {
-                js_node_http_im_destroy(handle);
+                js_node_http_im_destroy(handle, args.first().copied().unwrap_or(undef));
                 self_ref
             }
             "unref" => self_ref,
@@ -871,15 +912,14 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             "writeHead" if !args.is_empty() => {
                 super::response_methods::write_head(response_root.get(), args)
             }
-            "write" if !args.is_empty() => {
-                super::response_methods::write(response_root.get(), args)
-            }
+            "write" => super::response_methods::write(response_root.get(), args),
             "addTrailers" if !args.is_empty() => {
                 js_node_http_res_add_trailers(response_root.get(), args[0]);
                 undef
             }
             "end" => super::response_methods::end(response_root.get(), args),
             "flushHeaders" => super::response_methods::flush_headers(response_root.get(), args),
+            "_implicitHeader" => super::response::call_write_head(response_root.get()),
             "cork" => {
                 js_node_http_res_cork(response_root.get());
                 undef
@@ -1105,7 +1145,6 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property(
             "bytesWritten" => super::request::message(handle)
                 .map(|message| message.connection_bytes_written as f64)
                 .unwrap_or(0.0),
-            "rawBody" => js_node_http_im_raw_body(handle),
             "constructor" => handle_constructor(handle, "IncomingMessage"),
             _ => undef,
         }
@@ -1584,6 +1623,8 @@ fn incoming_method_bytes(name: &str) -> Option<&'static [u8]> {
         "addListener" => Some(b"addListener"),
         "once" => Some(b"once"),
         "prependOnceListener" => Some(b"prependOnceListener"),
+        "removeListener" => Some(b"removeListener"),
+        "off" => Some(b"off"),
         "setEncoding" => Some(b"setEncoding"),
         "setTimeout" => Some(b"setTimeout"),
         "pause" => Some(b"pause"),
@@ -1598,9 +1639,8 @@ fn incoming_method_bytes(name: &str) -> Option<&'static [u8]> {
         // #4904: internal-by-convention header-merge API, exercised
         // directly by Node's own tests on standalone IncomingMessages.
         "_addHeaderLine" => Some(b"_addHeaderLine"),
-        // #6432: `req[Symbol.asyncIterator]()` — makes `for await…of req` read
-        // the buffered request body (Next.js `requestToBodyStream`).
         "@@asyncIterator" => Some(b"@@asyncIterator"),
+        "iterator" => Some(b"iterator"),
         _ => None,
     }
 }
@@ -1623,6 +1663,7 @@ fn server_response_method_bytes(name: &str) -> Option<&'static [u8]> {
         "assignSocket" => Some(b"assignSocket"),
         "detachSocket" => Some(b"detachSocket"),
         "flushHeaders" => Some(b"flushHeaders"),
+        "_implicitHeader" => Some(b"_implicitHeader"),
         "cork" => Some(b"cork"),
         "uncork" => Some(b"uncork"),
         "destroy" => Some(b"destroy"),
@@ -1645,7 +1686,11 @@ fn server_response_method_bytes_for_handle(handle: i64, name: &str) -> Option<&'
         .unwrap_or(false)
         && matches!(
             name,
-            "writeHead" | "writeEarlyHints" | "writeContinue" | "writeProcessing"
+            "writeHead"
+                | "_implicitHeader"
+                | "writeEarlyHints"
+                | "writeContinue"
+                | "writeProcessing"
         )
     {
         return None;

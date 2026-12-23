@@ -50,6 +50,15 @@ pub(super) fn run(
     for hir_module in ctx.native_modules.values_mut() {
         perry_transform::module_const_fold::run(hir_module);
     }
+    // The last fold is done: a store key that became a constant after the
+    // builtin-write scan keeps its run-time check (`builtin_write_guard`).
+    let unnamed = perry_hir::patched_builtins::unnamed_bound_members(&ctx.patched_builtins);
+    for hir_module in ctx.native_modules.values_mut() {
+        perry_transform::static_write_keys::run(hir_module, &unnamed);
+    }
+    perry_hir::builtin_write_flag::set_direct_members(perry_hir::patched_builtins::direct_members(
+        &ctx.patched_builtins,
+    ));
 
     // `--source-root-target @entry`: every baked module path, folded or not,
     // reaches the program with the run-time install root put in. After the

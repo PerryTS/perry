@@ -30,7 +30,7 @@ pub(crate) struct InlineConstructorScope {
 }
 
 pub(crate) fn restore_inline_constructor_scope(ctx: &mut FnCtx<'_>, saved: InlineConstructorScope) {
-    ctx.locals = saved.locals;
+    crate::expr::restore_locals(ctx, saved.locals);
     ctx.local_types = saved.local_types;
     ctx.proven_local_types = saved.proven_local_types;
     ctx.guarded_discriminant_aliases = saved.guarded_discriminant_aliases;
@@ -83,20 +83,8 @@ pub(crate) fn bind_inline_constructor_params(
         .zip(values.iter())
         .zip(param_proofs.into_iter())
     {
-        let seeded = crate::scope_env::is_seeded_param(ctx.scope_map, param.id);
-        let boxed_param =
-            ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() && !seeded;
-        if seeded {
-            // A fresh value binding: the body's group statement moves it into
-            // this activation's scope object.
-            ctx.prealloc_boxes.remove(&param.id);
-        }
-        let slot = ctx
-            .func
-            .alloca_entry(if boxed_param { I64 } else { DOUBLE });
         // Spill all incoming values before any cell allocation can collect.
-        ctx.block().store(DOUBLE, arg_val, &slot);
-        ctx.locals.insert(param.id, slot);
+        store_inline_constructor_param(ctx, param, arg_val);
         crate::expr::emit_shadow_slot_bind_for_local(ctx, param.id);
         ctx.local_types.insert(param.id, param.ty.clone());
         ctx.proven_local_types.remove(&param.id);
@@ -106,6 +94,39 @@ pub(crate) fn bind_inline_constructor_params(
     }
 
     crate::expr::root_inlined_ctor_pointer_locals(ctx, params, &[]);
+    box_inline_constructor_params(ctx, params);
+
+    crate::codegen::arguments::materialize_arguments_object(
+        ctx,
+        params,
+        None,
+        crate::codegen::arguments::ArgumentsCallee::Undefined,
+    );
+
+    saved
+}
+
+/// Give `param` a slot in this frame and store its argument there.
+/// [`box_inline_constructor_params`] follows once every parameter has one.
+pub(crate) fn store_inline_constructor_param(ctx: &mut FnCtx<'_>, param: &Param, value: &str) {
+    if ctx.scope_map.is_boxed_constructor_param(param.id) {
+        ctx.boxed_vars.insert(param.id);
+    }
+    let seeded = crate::scope_env::is_seeded_param(ctx.scope_map, param.id);
+    let boxed = ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() && !seeded;
+    if seeded {
+        // A fresh value binding: the body's group statement moves it into
+        // this activation's scope object.
+        ctx.prealloc_boxes.remove(&param.id);
+    }
+    let slot = ctx.func.alloca_entry(if boxed { I64 } else { DOUBLE });
+    ctx.block().store(DOUBLE, value, &slot);
+    ctx.locals.insert(param.id, slot);
+}
+
+/// Move each parameter that a closure shares with the constructor body into
+/// its cell: the slot holds the argument on entry and the cell afterwards.
+pub(crate) fn box_inline_constructor_params(ctx: &mut FnCtx<'_>, params: &[Param]) {
     for param in params {
         if ctx.boxed_vars.contains(&param.id)
             && param.arguments_object.is_none()
@@ -118,15 +139,6 @@ pub(crate) fn bind_inline_constructor_params(
             ctx.block().store(I64, &cell, &slot);
         }
     }
-
-    crate::codegen::arguments::materialize_arguments_object(
-        ctx,
-        params,
-        None,
-        crate::codegen::arguments::ArgumentsCallee::Undefined,
-    );
-
-    saved
 }
 
 /// Where a synthesized `__perry_cap_<id>` param's value comes from when the
@@ -473,6 +485,37 @@ pub(super) fn marshal_imported_ctor_args(
     }
 }
 
+/// Run imported constructor `ctor` on the instance in `this_slot`, as the
+/// parent of the class under construction: Construct(func, args, NewTarget)
+/// (ECMA-262 13.3.7.1 step 6). The arguments are packed as the constructor's
+/// module compiled it, and an object it returns becomes `this` (10.2.2
+/// step 13). The `arg_count` arguments are the first operands of `group`, each
+/// rooted across the packing.
+pub(crate) fn call_imported_parent_ctor(
+    ctx: &mut FnCtx<'_>,
+    ctor: &crate::codegen::ImportedCtor,
+    arg_count: usize,
+    group: &mut RootedGroup<'_>,
+    this_slot: &str,
+) -> Result<()> {
+    let marshalled = marshal_imported_ctor_args(ctx, ctor, arg_count, group)?;
+    let values = marshalled
+        .iter()
+        .map(|arg| arg.reread(ctx, group))
+        .collect::<Result<Vec<_>>>()?;
+    let this = ctx.block().load(DOUBLE, this_slot);
+    let mut operands = vec![(DOUBLE, this.as_str())];
+    operands.extend(values.iter().map(|value| (DOUBLE, value.as_str())));
+    let types = operands.iter().map(|(ty, _)| *ty).collect();
+    ctx.pending_declares
+        .push((ctor.symbol.clone(), DOUBLE, types));
+    let returned = ctx.block().call(DOUBLE, &ctor.symbol, &operands);
+    let this = ctx.block().load(DOUBLE, this_slot);
+    let bound = super::emit_ctor_return_override(ctx, &this, &returned, false);
+    ctx.block().store(DOUBLE, &bound, this_slot);
+    Ok(())
+}
+
 /// The effective constructor arity for `new <class>(...)`: the class's own
 /// ctor params, else — for a subclass with no own ctor — the closest
 /// ancestor-with-a-ctor's param count (the synthesized default ctor forwards
@@ -559,7 +602,25 @@ pub(super) fn call_local_constructor_symbol(
     let mut ctor_values = if let Some(params) = effective_params {
         inline_constructor_param_values_with_class(ctx, &params, lowered_args, capture_fill)
     } else {
-        lowered_args.to_vec()
+        let imported = ctx.imported_class_ctors;
+        match crate::codegen::imported_parent_ctor(class, ctx.classes, imported)
+            .and_then(|(_, ctor)| Some((ctor, ctor.fixed_params()?)))
+        {
+            Some((ctor, fixed)) => {
+                let named = lowered_args.iter().take(fixed).cloned();
+                let missing = std::iter::repeat_n(undef_lit.clone(), fixed);
+                let mut values: Vec<String> = named.chain(missing).take(fixed).collect();
+                if ctor.has_rest {
+                    let rest = lowered_args.get(fixed..).unwrap_or_default();
+                    values.push(pack_lowered_args_array(ctx, rest));
+                }
+                if ctor.has_synthetic_arguments {
+                    values.push(pack_lowered_args_array(ctx, lowered_args));
+                }
+                values
+            }
+            None => lowered_args.to_vec(),
+        }
     };
     ctor_values.truncate(param_count);
     while ctor_values.len() < param_count {

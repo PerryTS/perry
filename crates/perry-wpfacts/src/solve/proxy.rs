@@ -8,9 +8,11 @@
 //! (10.5.7) and [[Delete]] (10.5.10) read their trap from `h` with the
 //! ordinary [[Get]] (GetMethod 7.3.11: the named read of `h`, so a trap
 //! stored later or a handler chosen at run time is in the read values),
-//! call it with `this = h` and the spec arguments, and also forward the
-//! operation to `t`: perry's runtime forwards when the trap is undefined,
-//! null or not callable (proxy/get.rs: `is_callable(trap)` else forward).
+//! call it with `this = h` and the spec arguments. Rule R-PX-ARM: the
+//! operation is forwarded to `t` only while that trap read may hold a value
+//! the forward arm is taken for (`proxy_forward`): `undefined`, `null`, or a
+//! value the runtime calls no closure for (proxy/get.rs: `is_callable(trap)`
+//! else forward).
 //! The trap's result is the operation's result; the invariant checks
 //! (10.5.8 step 9, 10.5.7 step 9) may throw a fresh TypeError instead, which
 //! runs no program code and carries no program value (the arm of every
@@ -187,6 +189,15 @@ pub enum ProxyOp {
     /// Rule PXTRAP: one definition of `key` on the objects of the node by
     /// the Proxy as its descriptor (`Cons::DefineDesc`).
     DefineDesc(NodeId, Atom),
+    /// Rule R-PX-ARM: the read of the trap named by the atom that chooses
+    /// the arm of its internal method (`proxy_arm`): its node.
+    Arm(Atom),
+    /// Rule R-PX-ARM: the target as the forward arm of the internal
+    /// methods of one or two traps sees it (`proxy_forward`): its node.
+    Forward(Atom, Atom),
+    /// Rule R-PX-ARM: a value node as the forward arm of one trap's
+    /// internal method passes it on (`proxy_forward_value`): its node.
+    ForwardValue(Atom, NodeId),
 }
 
 impl Model {
@@ -467,6 +478,100 @@ impl Model {
         self.proxies[p as usize].ops.insert(op, NO_NODE).is_some()
     }
 
+    /// Rule R-PX-ARM: the node of `trap = ? GetMethod( handler, name )`
+    /// (ECMA-262 10.5.1 step 5 and the same step of 10.5.2 - 10.5.13;
+    /// 7.3.11) of Proxy `p`: the named read on the handler node, so every
+    /// handler the Proxy may have, an inherited trap, a later store or
+    /// delete and a store under an unknown key are in it, a missed read as
+    /// `undefined`, an unknown handler as ⊤. Once per (Proxy, trap).
+    fn proxy_arm(&mut self, p: u32, name: &str) -> NodeId {
+        let a = self.atom(name);
+        if let Some(&n) = self.proxies[p as usize].ops.get(&ProxyOp::Arm(a)) {
+            return n;
+        }
+        let n = self.node_l("proxy-arm");
+        self.proxies[p as usize].ops.insert(ProxyOp::Arm(a), n);
+        let h = self.proxies[p as usize].handler;
+        let thrown = self.thrown;
+        self.cons(
+            h,
+            Cons::Load {
+                key: Key::Named(a),
+                dst: n,
+                region: thrown,
+            },
+        );
+        n
+    }
+
+    /// Rule R-PX-ARM: a Proxy internal method takes ONE arm, chosen by its
+    /// trap read (10.5.8 step 6: "If trap is undefined, return ?
+    /// target.[[Get]]( P, Receiver )", and the same step of every other
+    /// internal method; otherwise the trap is called and the method of the
+    /// target does not run). The node the forward arm of the internal
+    /// method of trap `name` runs on: it holds the target's values once the
+    /// trap read holds a value the forward is made for
+    /// (`guard::PX_FORWARD`), and none before. A forward is a rule on this
+    /// node: its result and its effects on the target (a store, a
+    /// definition, a delete, the target's accessors and its call) exist
+    /// only with that value. The trap node only grows, so the arm, once
+    /// open, stays open, and no answer rests on a trap not seen yet. The
+    /// invariant checks (rule PXINV) read the target itself.
+    /// `also`: a second trap whose forward the same rule on the target
+    /// stands for; the arm is open with either. Negative control
+    /// `PERRY_FACTS_SABOTAGE=px_arm`: the target itself, both arms always.
+    fn proxy_forward(&mut self, p: u32, name: &str, also: Option<&str>) -> NodeId {
+        let t = self.proxies[p as usize].target;
+        if self.px_arm_sabotage {
+            return t;
+        }
+        let a = self.atom(name);
+        let b = also.map_or(a, |n| self.atom(n));
+        let op = ProxyOp::Forward(a, b);
+        if let Some(&n) = self.proxies[p as usize].ops.get(&op) {
+            return n;
+        }
+        let n = self.node_l("proxy-fwd");
+        self.proxies[p as usize].ops.insert(op, n);
+        for name in std::iter::once(name).chain(also) {
+            let arm = self.proxy_arm(p, name);
+            self.cons(
+                arm,
+                Cons::Guard {
+                    test: crate::model::guard::PX_FORWARD,
+                    from: t,
+                    dst: n,
+                },
+            );
+        }
+        n
+    }
+
+    /// Rule R-PX-ARM: the values of `src` as the forward arm of the
+    /// internal method of trap `name` hands them on (`proxy_forward`).
+    fn proxy_forward_value(&mut self, p: u32, name: &str, src: NodeId) -> NodeId {
+        if self.px_arm_sabotage || src == NO_NODE {
+            return src;
+        }
+        let a = self.atom(name);
+        let op = ProxyOp::ForwardValue(a, src);
+        if let Some(&n) = self.proxies[p as usize].ops.get(&op) {
+            return n;
+        }
+        let n = self.node_l("proxy-fwd-value");
+        self.proxies[p as usize].ops.insert(op, n);
+        let arm = self.proxy_arm(p, name);
+        self.cons(
+            arm,
+            Cons::Guard {
+                test: crate::model::guard::PX_FORWARD,
+                from: src,
+                dst: n,
+            },
+        );
+        n
+    }
+
     /// Rule PXINV: the internal methods an operation's invariant checks
     /// (ECMA-262 10.5.x, after the trap returns) call on the target:
     /// target.[[GetOwnProperty]](P) (`own`: the key and its key node) and
@@ -529,7 +634,18 @@ impl Model {
             },
         );
         self.proxy_inv(p, None, true);
-        self.cons(t, Cons::ProtoOf { dst: pn });
+        // Step 10 (a non-extensible target): target.[[GetPrototypeOf]]()
+        // runs with a trap too; its value is the result only forwarded.
+        let r = self.reason("Proxy invariant check: target.[[GetPrototypeOf]]");
+        self.cons(
+            t,
+            Cons::Meta {
+                op: MetaOp::ProtoOf,
+                reason: r,
+            },
+        );
+        let fwd = self.proxy_forward(p, "getPrototypeOf", None);
+        self.cons(fwd, Cons::ProtoOf { dst: pn });
         pn
     }
 
@@ -560,8 +676,9 @@ impl Model {
         let r = self.proxy_recv(recv);
         self.proxy_trap(p, "get", Some(key), vec![t, k, r], g);
         self.proxy_inv(p, Some((key, idx)), false);
+        let fwd = self.proxy_forward(p, "get", None);
         self.cons(
-            t,
+            fwd,
             Cons::FwdLoad {
                 key,
                 idx,
@@ -617,8 +734,9 @@ impl Model {
         self.edge(src, v);
         self.edge(throw, region);
         if !self.proxy_made(p, ProxyOp::SetFwd(key, src, site, recv)) {
+            let fwd = self.proxy_forward(p, "set", None);
             self.cons(
-                t,
+                fwd,
                 Cons::FwdStore {
                     key,
                     src,
@@ -702,8 +820,9 @@ impl Model {
                 }
                 self.cons(t, Cons::OwnProp { key, idx: NO_NODE });
                 self.proxy_inv(p, None, true);
+                let fwd = self.proxy_forward(p, "defineProperty", None);
                 self.cons(
-                    t,
+                    fwd,
                     Cons::DefineOwn {
                         key,
                         value: v,
@@ -733,9 +852,9 @@ impl Model {
     fn proxy_define_value(&mut self, p: u32, key: Key, src: NodeId, site: SiteId, region: NodeId) {
         self.proxy_define(p, key, src, region);
         if !self.proxy_made(p, ProxyOp::DefineFwd(key, src, site)) {
-            let t = self.proxies[p as usize].target;
+            let fwd = self.proxy_forward(p, "defineProperty", None);
             self.cons(
-                t,
+                fwd,
                 Cons::Store {
                     key,
                     src,
@@ -767,9 +886,9 @@ impl Model {
             false => self.add_tok(fd, f),
         }
         if !self.proxy_made(p, ProxyOp::AccFwd(key, f, setter)) {
-            let t = self.proxies[p as usize].target;
+            let fwd = self.proxy_forward(p, "defineProperty", None);
             self.cons(
-                t,
+                fwd,
                 Cons::AccessorInstall {
                     key,
                     f,
@@ -1079,7 +1198,12 @@ impl Model {
             let dt = builtins::trap_descriptor(self, call, v);
             self.add_tok(d, dt);
         }
-        self.cons(t, Cons::Hard { kind, reason });
+        // The forward target.[[PreventExtensions]]() (10.5.4 step 6) and,
+        // for a freeze or a seal, target.[[DefineOwnProperty]] of each key
+        // (10.5.6 step 7): the one rule on the target stands for both.
+        let define = (kind != Hard::E8PreventExtensions).then_some("defineProperty");
+        let fwd = self.proxy_forward(p, "preventExtensions", define);
+        self.cons(fwd, Cons::Hard { kind, reason });
     }
 
     /// The own keys of Proxy `p` (`Protocol::OwnKeys`: Object.keys,
@@ -1130,10 +1254,13 @@ impl Model {
         if self.proxy_made(p, ProxyOp::Lookup(call)) {
             return;
         }
-        let target = self.proxies[p as usize].target;
         let next = self.proxy_lookup_traps(p, key, ret, setter);
         self.cons(next, Cons::AnnexBLookup { call, setter });
-        self.cons(target, Cons::AnnexBLookup { call, setter });
+        // The lookup on the target is the forward of [[GetOwnProperty]]
+        // (10.5.5 step 6) and, on from it, of [[GetPrototypeOf]] (10.5.1
+        // step 6).
+        let fwd = self.proxy_forward(p, "getOwnPropertyDescriptor", Some("getPrototypeOf"));
+        self.cons(fwd, Cons::AnnexBLookup { call, setter });
     }
 
     /// The Annex B loop's two steps at Proxy `p` (`proxy_annexb_lookup`):
@@ -1207,8 +1334,9 @@ impl Model {
         let k = self.proxy_key_arg(key, NO_NODE);
         let recv = self.proxy_chain_recv(p);
         self.proxy_trap(p, "get", Some(key), vec![t, k, recv], dst);
+        let fwd = self.proxy_forward(p, "get", None);
         self.cons(
-            t,
+            fwd,
             Cons::ChainUnion {
                 key,
                 dst,
@@ -1251,11 +1379,13 @@ impl Model {
         if self.proxy_made(p, ProxyOp::ChainWalk(origin, key, act)) {
             return;
         }
+        let mut t = self.proxies[p as usize].target;
         if let ChainAct::Lookup { dst, setter } = act {
             let next = self.proxy_lookup_traps(p, key, dst, setter);
             self.cons(next, Cons::Chain { origin, key, act });
+            // As `proxy_annexb_lookup`: the forward of both traps.
+            t = self.proxy_forward(p, "getOwnPropertyDescriptor", Some("getPrototypeOf"));
         }
-        let t = self.proxies[p as usize].target;
         self.cons(t, Cons::Chain { origin, key, act });
     }
 
@@ -1283,7 +1413,11 @@ impl Model {
             // `plain_key` makes neither.
             ChainAct::Store(..) | ChainAct::Lookup { .. } => {}
         }
-        self.cons(t, Cons::PlainKey { origin, act });
+        let fwd = match act {
+            ChainAct::Load(..) | ChainAct::Call(_) => self.proxy_forward(p, "get", None),
+            ChainAct::Store(..) | ChainAct::Lookup { .. } => t,
+        };
+        self.cons(fwd, Cons::PlainKey { origin, act });
     }
 
     /// Rule PXCHAIN [[Set]]: OrdinarySet (10.1.9.2 step 2.b) of `key` on
@@ -1498,8 +1632,7 @@ impl Model {
         let target = self.proxies[p as usize].target;
         let ret = self.node_l("implicit-ret");
         self.nodes[ret as usize].sink = true;
-        let arg = self.node_l("implicit-arg");
-        self.add_prim(arg, prim::ALL);
+        let args = self.inspect_hook_args(0);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             arg_list: crate::model::ArgList::Unstated,
@@ -1507,7 +1640,7 @@ impl Model {
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Tok(t),
-            args: vec![arg; 4],
+            args,
             spread: vec![],
             ret,
             site: 0,
@@ -1515,6 +1648,7 @@ impl Model {
             fwd_of: None,
         });
         self.protocol_calls.insert(call);
+        self.inspect_hook_calls.insert(call);
         self.why_mint(call, Some(t), reason);
         let hook = self.node_l("proxy-method");
         let a = self.atom(crate::model::INSPECT_CUSTOM_METHOD);
@@ -1697,7 +1831,8 @@ impl Model {
                 let arr = self.proxy_args_array(call);
                 self.proxy_trap_in(p, "apply", None, vec![t, th, arr], ret, region);
                 let call2 = self.proxy_fwd_call(call, ThisArg::Node(th), ret);
-                self.cons(t, Cons::Call { call: call2 });
+                let fwd = self.proxy_forward(p, "apply", None);
+                self.cons(fwd, Cons::Call { call: call2 });
                 th
             }
         };
@@ -1791,8 +1926,9 @@ impl Model {
         self.cons(tr, Cons::Objects { dst: ret });
         let fr = self.node_l("proxy-construct-fwd");
         let call2 = self.proxy_fwd_call(call, ThisArg::Undef, fr);
+        let fwd = self.proxy_forward(p, "construct", None);
         self.cons(
-            t,
+            fwd,
             Cons::ReflectNew {
                 call: call2,
                 new_target: nt,

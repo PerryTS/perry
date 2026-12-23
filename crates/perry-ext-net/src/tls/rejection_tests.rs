@@ -124,7 +124,7 @@ fn run_handshake(
     server: rustls::ServerConfig,
     host: &str,
 ) -> (bool, Option<String>) {
-    let mut server = crate::turnloop_tls::TlsSession::server(Arc::new(server)).unwrap();
+    let mut server = crate::turnloop_tls::TlsSession::server_over(Arc::new(server)).unwrap();
     let mut client = crate::turnloop_tls::TlsSession::client(
         config,
         ServerName::try_from(host.to_string()).unwrap(),

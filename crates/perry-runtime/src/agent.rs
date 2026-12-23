@@ -68,12 +68,22 @@ pub const PRIMARY_AGENT: AgentId = 0;
 /// [`PRIMARY_AGENT`], which is never handed out here.
 static NEXT_AGENT: AtomicU64 = AtomicU64::new(1);
 
-thread_local! {
-    /// The agent this thread *owns*. `None` means "no heap of my own" — the
-    /// main/`perry-native` JS thread (which owns the primary heap implicitly)
-    /// and any pure pump thread both leave this unset, and so resolve to
-    /// [`PRIMARY_AGENT`] via [`current_agent`].
-    static CURRENT_AGENT: Cell<Option<AgentId>> = const { Cell::new(None) };
+/// The agent this thread *owns*. [`PRIMARY_AGENT`] also means "no heap of my
+/// own": the main/`perry-native` JS thread (which owns the primary heap
+/// implicitly) and any pure pump thread never set it.
+///
+/// A `#[thread_local]` static with a symbol, not `thread_local!`: compiled code
+/// of a program with thread agents asks which agent it runs on
+/// (`perry-codegen/src/codegen/thread_guard.rs`). Not exported on Windows, whose
+/// targets cannot export thread-locals (see `agent_ptrs.rs`).
+#[cfg_attr(not(windows), unsafe(no_mangle))]
+#[thread_local]
+pub static PERRY_CURRENT_AGENT: Cell<AgentId> = Cell::new(PRIMARY_AGENT);
+
+/// [`current_agent`] for compiled code that cannot name the thread-local.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_current_agent() -> AgentId {
+    PERRY_CURRENT_AGENT.get()
 }
 
 /// Claim a fresh agent id for the calling thread. Called once at the top of
@@ -96,7 +106,7 @@ pub fn enter_worker_agent() -> AgentId {
 fn claim_identity() -> AgentId {
     let id = NEXT_AGENT.fetch_add(1, Ordering::Relaxed);
     crate::object::method_site::note_worker_agent();
-    CURRENT_AGENT.with(|slot| slot.set(Some(id)));
+    PERRY_CURRENT_AGENT.set(id);
     id
 }
 
@@ -116,16 +126,14 @@ pub use host::claim_worker_agent;
 /// fixed by [`enter_worker_agent`] or by having none.
 #[doc(hidden)]
 pub fn enter_agent_for_test(id: AgentId) {
-    CURRENT_AGENT.with(|slot| slot.set(Some(id)));
+    PERRY_CURRENT_AGENT.set(id);
 }
 
 /// The agent whose queued work the calling thread may touch: its own if it is a
 /// worker, otherwise [`PRIMARY_AGENT`] (it is a JS thread on the primary heap,
 /// or a pump acting for it).
 pub fn current_agent() -> AgentId {
-    CURRENT_AGENT
-        .with(|slot| slot.get())
-        .unwrap_or(PRIMARY_AGENT)
+    PERRY_CURRENT_AGENT.get()
 }
 
 /// True when `owner` is work the calling thread is allowed to drain and run.
@@ -213,7 +221,7 @@ pub fn retire_agent(id: AgentId) {
             RetireHook::Ffi(hook) => hook(id),
         }
     }
-    // Deliberately do NOT clear `CURRENT_AGENT`. Clearing it would make
+    // Deliberately do NOT clear `PERRY_CURRENT_AGENT`. Clearing it would make
     // `current_agent()` fall back to `PRIMARY_AGENT` for the rest of this
     // thread's life — i.e. a worker that has just torn down its heap would
     // start reporting itself as an owner of the *main* thread's queued work,

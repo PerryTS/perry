@@ -1,0 +1,1 @@
+`require()` of an ES module with a default export returns a namespace that also has `__esModule: true`, and an export named `"module.exports"` is returned as the value, as in Node. Compiled TypeScript and Babel output reads `__esModule` to find the default export; without it `import x from "pkg"` in such a file gave the whole namespace.

@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2945 entries across 108 modules.
+Total: 2949 entries across 108 modules.
 
 ## Modules
 
@@ -343,10 +343,12 @@ Total: 2945 entries across 108 modules.
 ### Methods
 
 - `all` — instance
+- `bind` — instance
 - `close` — instance
 - `columns` — instance
 - `default` — module
 - `exec` — instance
+- `expand` — instance
 - `get` — instance
 - `iterate` — instance
 - `pluck` — instance
@@ -1454,8 +1456,6 @@ Total: 2945 entries across 108 modules.
 - `__get_complete` — instance *(class: `IncomingMessage`)*
 - `__get_connection` — instance *(class: `IncomingMessage`)*
 - `__get_connection` — instance *(class: `ClientRequest`)*
-- `__get_createConnection` — instance *(class: `Agent`)*
-- `__get_createSocket` — instance *(class: `Agent`)*
 - `__get_defaultPort` — instance *(class: `Agent`)*
 - `__get_destroyed` — instance *(class: `Agent`)*
 - `__get_destroyed` — instance *(class: `ClientRequest`)*
@@ -1503,8 +1503,6 @@ Total: 2945 entries across 108 modules.
 - `__get_writableEnded` — instance *(class: `ServerResponse`)*
 - `__get_writableFinished` — instance *(class: `ClientRequest`)*
 - `__get_writableFinished` — instance *(class: `ServerResponse`)*
-- `__set_createConnection` — instance *(class: `Agent`)*
-- `__set_createSocket` — instance *(class: `Agent`)*
 - `__set_headersTimeout` — instance *(class: `HttpServer`)*
 - `__set_keepAlive` — instance *(class: `Agent`)*
 - `__set_keepAliveMsecs` — instance *(class: `Agent`)*
@@ -1754,15 +1752,21 @@ Total: 2945 entries across 108 modules.
 ### Methods
 
 - `Session` — module
+- `close` — module
 - `connect` — instance *(class: `Session`)*
 - `connectToMainThread` — instance *(class: `Session`)*
 - `disconnect` — instance *(class: `Session`)*
 - `on` — instance *(class: `Session`)*
 - `once` — instance *(class: `Session`)*
+- `open` — module ⚠ **stub** — accepts port/host but binds no real WebSocket inspector endpoint; sessions are in-process fakes (#4916)
 - `post` — instance *(class: `Session`)*
+- `url` — module ⚠ **stub** — always undefined: Perry never exposes a real inspector endpoint (#4916)
+- `waitForDebugger` — module ⚠ **stub** — returns immediately after open(); there is no debugger to wait for (#4916)
 
 ### Properties
 
+- `Network`
+- `console`
 - `default`
 
 ## `module`

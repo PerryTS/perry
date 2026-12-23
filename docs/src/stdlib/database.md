@@ -29,6 +29,77 @@ const db = new Better(":memory:");
 db.close();
 ```
 
+### Opening a better-sqlite3 database
+
+`new Database(filename, options)` checks its options as `better-sqlite3` does,
+and throws when the database cannot be opened as asked.
+
+| Option | In Perry |
+| --- | --- |
+| `readonly` | A write throws `SqliteError` with `SQLITE_READONLY` |
+| `fileMustExist` | A missing file throws `SQLITE_CANTOPEN` and is not created |
+| `timeout` | Milliseconds to wait for a lock; 5000 by default |
+| `verbose` | Called with each SQL string before it runs |
+| `nativeBinding` | Throws `TypeError`: Perry has its own SQLite |
+
+A filename must be a string. A `Buffer` or a file descriptor throws.
+`db.name`, `db.open`, `db.inTransaction`, `db.memory` and `db.readonly` stay
+readable after `db.close()`.
+
+`db.pragma(source)` returns the rows, and `db.pragma(source, { simple: true })`
+the first column of the first row:
+
+```js
+db.pragma("journal_mode = WAL");
+const version = db.pragma("user_version", { simple: true });
+```
+
+Values keep their type, as in `better-sqlite3`:
+
+| JavaScript | SQLite |
+| --- | --- |
+| number, also a whole one | `REAL`; SQLite stores `NaN` as `NULL` |
+| `BigInt` | `INTEGER`; one that does not fit in 64 signed bits throws `RangeError` |
+| string | `TEXT` |
+| `Buffer`, typed array | `BLOB` |
+| `null`, `undefined` | `NULL` |
+
+The column's declared type then applies, so 5 is stored as an integer in an
+`INTEGER` column. A `BLOB` is read as a `Buffer`, and an `INTEGER` as a number,
+or as a `BigInt` after `stmt.safeIntegers()`.
+
+Any other value, a boolean included, throws `TypeError` and the statement does
+not run.
+
+A named parameter starts with `@`, `:` or `$`, and takes its value from a plain
+object whose keys leave the prefix out. An array gives one value to each `?`:
+
+```js
+db.prepare("INSERT INTO users VALUES (@name, @age)").run({ name: "Ada", age: 36 });
+db.prepare("SELECT * FROM users WHERE name = ? AND age > ?").all(["Ada", 30]);
+```
+
+`db.transaction(fn)` returns a function that runs `fn` between `BEGIN` and
+`COMMIT`, and rolls back when it throws. Its `deferred`, `immediate` and
+`exclusive` versions choose the kind of transaction. Inside another
+transaction it uses a savepoint. `fn` cannot be async:
+
+```js
+const addAll = db.transaction((users) => {
+  for (const user of users) insert.run(user);
+});
+addAll.immediate(users);
+```
+
+`stmt.iterate()` reads one row at a time. Until the loop ends, a call that can
+write to the database throws. `stmt.pluck()` returns only the first column,
+`stmt.expand()` an object per table and `stmt.raw()` an array; each takes
+`false` to turn it off. `stmt.bind()` sets the values of every later call.
+
+These methods of a database are not implemented, and a call throws `TypeError`:
+`explain`, `backup`, `serialize`, `function`, `aggregate`, `table`,
+`loadExtension`, `defaultSafeIntegers` and `unsafeMode`.
+
 ### Experimental better-sqlite3 classes
 
 Set `PERRY_BS3_OWNER=1` when running `perry compile` to use the stdlib classes

@@ -8,17 +8,15 @@ use super::response_payload::{self as heap, Key as ResponseKey};
 use perry_ext_net::native_transport as net;
 use std::collections::HashMap;
 
-use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, register_handle, JsClosure, JsValue,
-    RawClosureHeader, StringHeader,
-};
+use perry_ffi::{alloc_string, get_handle, get_handle_mut, register_handle, JsValue, StringHeader};
 
 use crate::client_outgoing::pick_trailing_callback;
+use crate::server::http2_server::server_stream;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response_cork::{
     queue_connection_cork_tick, throw_unknown_chunked_encoding, writable_length,
 };
-use crate::server::response_end::call_closure0;
+use crate::server::response_end::call_program;
 use crate::server::types::{
     js_json_stringify, js_node_setheaders_entries, js_value_is_closure, jsvalue_to_body_bytes,
     read_string_header, PTR_MASK, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
@@ -102,7 +100,24 @@ pub struct ServerResponse {
     pub once_listeners: HashMap<String, Vec<i64>>,
     pub standalone_socket: f64,
     pub pending_write_callbacks: Vec<i64>,
+    /// `end()` leaves its callback in `held_end` instead of running the tail
+    /// (`response_end::hold_tail`). The response of an `Http2Stream` always
+    /// does, and keeps it `Some` until the stream's `'close'`.
+    pub(crate) hold_tail: bool,
+    pub(crate) held_end: Option<Vec<(EndOf, i64)>>,
+    /// That `end()` had something to send.
+    pub(crate) held_data: bool,
 }
+
+/// The `end()` a held callback was given to, which decides how it is called.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum EndOf {
+    Stream,
+    Response,
+    /// Of a response that had ended.
+    Again,
+}
+
 impl std::ops::Deref for ServerResponse {
     type Target = ResponseState;
     fn deref(&self) -> &ResponseState {
@@ -184,6 +199,13 @@ pub struct ResponseState {
     /// request after the first one was destroyed. `None` for a standalone
     /// `new http.ServerResponse(req)` and a bare `OutgoingMessage`.
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
+    /// The `Http2StreamHandle` that answers through this response, or zero.
+    pub(crate) h2_stream: i64,
+    /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
+    /// that counts them or zero. A server without a `'stream'` listener makes
+    /// no `Http2Stream`, so the response keeps them.
+    pub(crate) timeout: f64,
+    pub(crate) timer: i64,
     /// The `http2` compat API's response: its prototype is
     /// `Http2ServerResponse.prototype`, not `ServerResponse.prototype`
     /// (#13802).
@@ -225,6 +247,9 @@ impl ServerResponse {
             once_listeners: HashMap::new(),
             standalone_socket: f64::from_bits(TAG_UNDEFINED),
             pending_write_callbacks: Vec::new(),
+            hold_tail: false,
+            held_end: None,
+            held_data: false,
         }
     }
     pub fn outgoing_message() -> Self {
@@ -288,6 +313,9 @@ impl ResponseState {
             standalone_req_method: None,
             destroyed: false,
             turnloop: None,
+            h2_stream: 0,
+            timeout: 0.0,
+            timer: 0,
             http2_compat: false,
             turnloop_streaming: false,
             corked: 0,
@@ -947,6 +975,30 @@ pub(crate) fn implicit_header(handle: i64) {
     unsafe { perry_ffi::call_value(method, this, &[status]) };
 }
 
+/// `ServerResponse.prototype._implicitHeader`, called by a program
+/// (`compression` runs it before it looks at the headers):
+/// `this.writeHead(this.statusCode)`, two property reads.
+pub(super) fn call_write_head(handle: i64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let read = |name: &'static [u8]| {
+        // SAFETY: a property read on the live response `owner` keeps current.
+        unsafe {
+            js_get_property(
+                handle_to_pointer_f64(owner.get()),
+                name.as_ptr() as i64,
+                name.len() as i64,
+            )
+        }
+    };
+    let method = scope.root_nanbox(read(b"writeHead"));
+    let status = read(b"statusCode");
+    let this = perry_ffi::JsThis::from_f64(handle_to_pointer_f64(owner.get()));
+    // SAFETY: `method` is rooted, and a non-function throws as in node.
+    unsafe { perry_ffi::call_value(method.get(), this, &[status]) };
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 /// node's `writeHead` on a heap response: `statusMessage`, `statusCode`, then
 /// `_header` (`_storeHeader`).
 fn finish_heap_head(handle: i64, status: f64, reason: Option<String>) {
@@ -989,6 +1041,7 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
     if !begin_streaming_head(response_root.get(), true) {
         return None;
     }
+    server_stream::restart_timer(handle);
     let (conn, seq) = response_state(response_root.get()).and_then(|sr| sr.turnloop)?;
     let conn = conn.root(response_socket(response_root.get()));
     // node f9175a212c (`write_`): a write on an uncorked HTTP/1 message corks
@@ -1067,6 +1120,41 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     1
 }
 
+/// The chunk of `res.write()` or `res.end()`, checked as Node checks it. On
+/// HTTP/2 it is the Buffer of `encoding`, which allocates. A chunk after the
+/// end has no type to check in `end()`, and is dropped unless it is data.
+pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
+    unsafe extern "C" {
+        fn js_util_types_is_uint8_array(value: f64) -> f64;
+    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let value = JsValue::from_bits(chunk.to_bits());
+    let state = response_state(handle);
+    let open = state.is_some_and(|sr| !sr.writable_ended && !sr.destroyed);
+    if state.is_some_and(|sr| sr.http2_compat) {
+        if ends && (value.is_undefined() || value.is_null()) || !open {
+            return if ends { undefined } else { chunk };
+        }
+        return server_stream::chunk_buffer(chunk, Some(encoding));
+    }
+    if value.is_any_string() || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE
+    {
+        return chunk;
+    }
+    if ends && (!open || !heap::truthy(chunk)) {
+        return undefined;
+    }
+    if value.is_null() {
+        perry_ffi::throw_with_code(
+            "May not write null values to stream",
+            "ERR_STREAM_NULL_VALUES",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
+    let expected = "of type string or an instance of Buffer or Uint8Array";
+    server_stream::throw_invalid_type("chunk", expected, chunk)
+}
+
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed
 /// from the static native dispatch table. The trailing `(encoding?,
 /// callback?)` args arrive as raw NaN-boxed JSValues (`NA_JSV`); the callback
@@ -1086,6 +1174,7 @@ pub extern "C" fn js_node_http_res_write_full(
     let response_root = response_scope.root_addr(handle);
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(pick_trailing_callback(arg2, arg3));
+    let chunk = checked_chunk(handle, chunk, f64::from_bits(arg2 as u64), false);
     let callback = callback_root.get();
     let bytes = jsvalue_to_body_bytes(chunk);
     let ended = response_state(response_root.get())
@@ -1099,9 +1188,8 @@ pub extern "C" fn js_node_http_res_write_full(
         if let Some(below_hwm) = stream_write(response_root.get(), b) {
             // Streaming: the chunk is on its way to the wire, so the write
             // callback fires now rather than queueing for `.end()`.
-            if callback != 0 {
-                call_closure0(callback_root.get());
-            }
+            let undefined = f64::from_bits(TAG_UNDEFINED);
+            call_program(undefined, callback_root.get(), || []);
             return f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE });
         }
     }
@@ -1274,7 +1362,12 @@ pub(crate) fn finalize_buffered_end(
         );
         heap::mark_ended(response_root.get());
         crate::server::request::mark_connection_written(req_handle_of(response_root.get()));
-        return Some(end_outcome(response_root.get(), deferred));
+        return Some(end_outcome(
+            response_root.get(),
+            deferred,
+            end_callback.get(),
+            true,
+        ));
     }
 
     if let Some(c) = final_chunk {
@@ -1284,6 +1377,7 @@ pub(crate) fn finalize_buffered_end(
     sr.writable_ended = true;
     let auto_content_length = !has_explicit_length && sr.ensure_content_length();
     let body = std::mem::take(&mut sr.buffered_body);
+    let has_data = !body.is_empty();
     let mut headers = original_headers;
     if auto_content_length {
         headers.push(("Content-Length".into(), body.len().to_string()));
@@ -1320,11 +1414,28 @@ pub(crate) fn finalize_buffered_end(
     }
     heap::mark_ended(response_root.get());
     crate::server::request::mark_connection_written(req_handle_of(response_root.get()));
-    Some(end_outcome(response_root.get(), deferred))
+    Some(end_outcome(
+        response_root.get(),
+        deferred,
+        end_callback.get(),
+        has_data,
+    ))
 }
 
-fn end_outcome(handle: i64, deferred: bool) -> EndOutcome {
+fn end_outcome(handle: i64, deferred: bool, end_callback: i64, has_data: bool) -> EndOutcome {
     if deferred {
+        return EndOutcome::Deferred;
+    }
+    let held = |sr: &&mut ServerResponse| sr.hold_tail || sr.h2_stream != 0;
+    if let Some(sr) = get_handle_mut::<ServerResponse>(handle).filter(held) {
+        if sr.destroyed && server_stream::writable_ended(sr.h2_stream) {
+            // Its stream closed first, and runs no other tail.
+            return EndOutcome::Deferred;
+        }
+        sr.held_end = Some(vec![(EndOf::Response, end_callback)]);
+        sr.held_data = has_data;
+        let stream = sr.h2_stream;
+        server_stream::end_writable(stream, has_data);
         return EndOutcome::Deferred;
     }
     EndOutcome::Immediate {
@@ -1420,6 +1531,15 @@ pub(crate) fn take_drain_listeners_if_ready(handle: i64) -> Vec<i64> {
     response_event_listeners(response_root.get(), "drain")
 }
 
+/// `'drain'` of a response that is a handle, then of its stream.
+pub(crate) fn emit_drain(handle: i64) {
+    let listeners = response_event_listeners(handle, "drain");
+    crate::server::http2_server::emit(handle_to_pointer_f64(handle), &listeners, || []);
+    if let Some(stream) = response_state(handle).map(|sr| sr.h2_stream) {
+        server_stream::emit_own(stream, "drain");
+    }
+}
+
 /// Streaming backpressure has cleared: consume the pending `'drain'`. A heap
 /// response then emits it through its own `emit`; a legacy one fires its
 /// listener table.
@@ -1470,9 +1590,13 @@ pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
 /// `res.setTimeout(msecs[, callback])` — expose Node's chainable control
 /// surface; actual transport timeout scheduling is handled at the server.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_res_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
+pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
+    // An HTTP/2 response shares the timer of its request.
+    if is_legacy_response_handle(handle) {
+        crate::server::request::js_node_http_im_set_timeout(req_handle_of(handle), msecs, callback);
+    }
     response_root.get()
 }
 
@@ -1540,43 +1664,39 @@ pub unsafe extern "C" fn js_node_http_res_on(
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    unsafe {
-        let callback_scope = perry_ffi::TransientRootScope::enter();
-        let callback_root = callback_scope.root_addr(callback);
-        let response_scope = perry_ffi::TransientRootScope::enter();
-        let response_root = response_scope.root_addr(handle);
-        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-        if heap::is_response(response_root.get()) {
-            // A heap response is node's emitter: its listeners live in its
-            // `_events`, through `EventEmitter.prototype.on`.
-            return heap::add_listener(response_root.get(), b"on", &event, callback_root.get());
-        }
-        let mut should_fire_now = false;
-        if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
-            sr.listeners
-                .entry(event.clone())
-                .or_default()
-                .push(callback_root.get());
-            // If `.end()` already fired, late listeners for `'finish'` /
-            // `'close'` should still see them (Node fires them
-            // asynchronously, so a late `on` registration is racy but
-            // observed; our synchronous emit means we fire on
-            // registration if already done).
-            if sr.writable_finished && (event == "finish" || event == "close") {
-                should_fire_now = true;
-            }
-        } else {
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-        if should_fire_now && callback_root.get() != 0 {
-            let raw = callback_root.get() as *const RawClosureHeader;
-            let closure = JsClosure::from_raw(raw);
-            if !closure.is_null() {
-                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-        handle_to_pointer_f64(response_root.get())
+    let callback_scope = perry_ffi::TransientRootScope::enter();
+    let callback_root = callback_scope.root_addr(callback);
+    let response_scope = perry_ffi::TransientRootScope::enter();
+    let response_root = response_scope.root_addr(handle);
+    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+    if heap::is_response(response_root.get()) {
+        // A heap response is node's emitter: its listeners live in its
+        // `_events`, through `EventEmitter.prototype.on`.
+        return heap::add_listener(response_root.get(), b"on", &event, callback_root.get());
     }
+    let mut should_fire_now = false;
+    if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
+        sr.listeners
+            .entry(event.clone())
+            .or_default()
+            .push(callback_root.get());
+        // If `.end()` already fired, late listeners for `'finish'` /
+        // `'close'` should still see them (Node fires them
+        // asynchronously, so a late `on` registration is racy but
+        // observed; our synchronous emit means we fire on
+        // registration if already done).
+        if sr.writable_finished && sr.held_end.is_none() && (event == "finish" || event == "close")
+        {
+            should_fire_now = true;
+        }
+    } else {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    if should_fire_now {
+        let this = handle_to_pointer_f64(response_root.get());
+        call_program(this, callback_root.get(), || []);
+    }
+    handle_to_pointer_f64(response_root.get())
 }
 
 /// `res.once(event, cb)` — register a one-shot listener. Mirrors
@@ -1598,40 +1718,45 @@ pub unsafe extern "C" fn js_node_http_res_once(
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    unsafe {
-        let callback_scope = perry_ffi::TransientRootScope::enter();
-        let callback_root = callback_scope.root_addr(callback);
-        let response_scope = perry_ffi::TransientRootScope::enter();
-        let response_root = response_scope.root_addr(handle);
-        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-        if heap::is_response(response_root.get()) {
-            // A heap response is node's emitter: its listeners live in its
-            // `_events`, through `EventEmitter.prototype.once`.
-            return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
-        }
-        let mut should_fire_now = false;
-        if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
-            // `finish`/`close` already fired: run immediately without storing,
-            // matching the late-registration behavior of `js_node_http_res_on`.
-            if sr.writable_finished && (event == "finish" || event == "close") {
-                should_fire_now = true;
-            } else {
-                sr.once_listeners
-                    .entry(event)
-                    .or_default()
-                    .push(callback_root.get());
-            }
+    let callback_scope = perry_ffi::TransientRootScope::enter();
+    let callback_root = callback_scope.root_addr(callback);
+    let response_scope = perry_ffi::TransientRootScope::enter();
+    let response_root = response_scope.root_addr(handle);
+    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+    if heap::is_response(response_root.get()) {
+        // A heap response is node's emitter: its listeners live in its
+        // `_events`, through `EventEmitter.prototype.once`.
+        return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
+    }
+    let mut should_fire_now = false;
+    if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
+        // `finish`/`close` already fired: run immediately without storing,
+        // matching the late-registration behavior of `js_node_http_res_on`.
+        if sr.writable_finished && sr.held_end.is_none() && (event == "finish" || event == "close")
+        {
+            should_fire_now = true;
         } else {
-            return f64::from_bits(TAG_UNDEFINED);
+            sr.once_listeners
+                .entry(event)
+                .or_default()
+                .push(callback_root.get());
         }
-        if should_fire_now && callback_root.get() != 0 {
-            let raw = callback_root.get() as *const RawClosureHeader;
-            let closure = JsClosure::from_raw(raw);
-            if !closure.is_null() {
-                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-        handle_to_pointer_f64(response_root.get())
+    } else {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    if should_fire_now {
+        let this = handle_to_pointer_f64(response_root.get());
+        call_program(this, callback_root.get(), || []);
+    }
+    handle_to_pointer_f64(response_root.get())
+}
+
+/// Remove one `on` or `once` listener.
+pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) {
+    use crate::server::request::remove_from;
+    if let Some(sr) = get_handle_mut::<ServerResponse>(handle) {
+        let _ = remove_from(&mut sr.once_listeners, event, callback)
+            || remove_from(&mut sr.listeners, event, callback);
     }
 }
 
@@ -1784,7 +1909,11 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
                 "ERR_STREAM_DESTROYED",
                 perry_ffi::ErrorKind::Error,
             );
-            crate::server::http2_server::call1(callback_root.get(), f64::from_bits(err.bits()));
+            crate::server::http2_server::emit(
+                f64::from_bits(TAG_UNDEFINED),
+                &[callback_root.get()],
+                || [f64::from_bits(err.bits())],
+            );
         }
         return 0;
     }
@@ -1926,22 +2055,25 @@ pub(crate) fn close_abandoned_response(handle: i64) {
         heap::emit_close(owner.get());
         return;
     }
-    let Some(state) = response_state_mut(handle) else {
+    // An `Http2Stream` closes its own pair.
+    let Some(state) = response_state_mut(handle).filter(|state| state.h2_stream == 0) else {
         return;
     };
     if std::mem::replace(&mut state.destroyed, true) {
         return;
     }
-    crate::server::request::emit_no_arg_to_listeners(&response_event_listeners(handle, "close"));
+    crate::server::response_end::close_pair(handle);
 }
 
 /// Whether the response's `'close'` has fired. A numeric response has no
-/// close latch: an ended or destroyed one counts as closed.
+/// close latch: an ended or destroyed one counts as closed, unless its tail is
+/// still held.
 pub(crate) fn response_close_emitted(handle: i64) -> bool {
     if heap::is_response(handle) {
         return heap::close_emitted(handle);
     }
-    response_state(handle).is_none_or(|s| s.writable_ended || s.destroyed)
+    get_handle::<ServerResponse>(handle)
+        .is_none_or(|s| s.held_end.is_none() && (s.writable_ended || s.destroyed))
 }
 
 pub(crate) fn response_destroyed(handle: i64) -> bool {

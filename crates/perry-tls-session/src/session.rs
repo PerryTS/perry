@@ -306,6 +306,7 @@ impl TlsSession {
             for _ in 0..4096 {
                 let action = match &mut self.side {
                     Side::Client(c) => step(c.as_mut(), &mut self.buffers),
+                    Side::Server(s) if needs_header(s, &self.buffers.input) => break,
                     Side::Server(s) => step(s.as_mut(), &mut self.buffers),
                 };
                 if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
@@ -336,19 +337,55 @@ impl TlsSession {
     }
 }
 
+/// Node's code for a client that sent no certificate to a server that needs one.
+pub const NO_PEER_CERTIFICATE: &str = "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE";
+
 fn failure_of(error: &rustls::Error) -> Failure {
     Failure {
-        code: turnloop_tls::node_error_code(error),
+        code: match error {
+            rustls::Error::NoCertificatesPresented => NO_PEER_CERTIFICATE,
+            rustls::Error::PeerIncompatible(
+                rustls::PeerIncompatible::Tls12NotOffered
+                | rustls::PeerIncompatible::Tls12NotOfferedOrEnabled
+                | rustls::PeerIncompatible::SupportedVersionsExtensionRequired,
+            ) => "ERR_SSL_UNSUPPORTED_PROTOCOL",
+            _ => turnloop_tls::node_error_code(error),
+        },
         message: error.to_string(),
     }
 }
 
+/// Whether a server must read on before it judges the client: OpenSSL waits for
+/// a record header, five bytes, where rustls refuses at the first byte.
+pub fn needs_header(server: &rustls::server::UnbufferedServerConnection, input: &[u8]) -> bool {
+    server.protocol_version().is_none() && input.len() < 5
+}
+
+/// The code OpenSSL gives to a peer that does not speak TLS, by the first bytes
+/// of what it sent. `None` when `error` is another one.
+pub fn not_tls_code(error: &rustls::Error, sent: &[u8]) -> Option<&'static str> {
+    let rustls::Error::InvalidMessage(rustls::InvalidMessage::InvalidContentType) = error else {
+        return None;
+    };
+    let methods = [
+        "GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ",
+    ];
+    let is = |method: &str| sent.starts_with(&method.as_bytes()[..method.len().min(5)]);
+    Some(if methods.into_iter().any(is) {
+        "ERR_SSL_HTTP_REQUEST"
+    } else if is("CONNECT ") {
+        "ERR_SSL_HTTPS_PROXY_REQUEST"
+    } else {
+        "ERR_SSL_WRONG_VERSION_NUMBER"
+    })
+}
+
 fn record_failure(buffers: &mut Buffers, error: &rustls::Error) {
-    buffers.invalid_content_type = matches!(
-        error,
-        rustls::Error::InvalidMessage(rustls::InvalidMessage::InvalidContentType)
-    );
-    buffers.failed = Some(failure_of(error));
+    let not_tls = not_tls_code(error, &buffers.input);
+    buffers.invalid_content_type = not_tls.is_some();
+    let mut failure = failure_of(error);
+    failure.code = not_tls.unwrap_or(failure.code);
+    buffers.failed = Some(failure);
 }
 
 fn internal_failure(message: String) -> Failure {

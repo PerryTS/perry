@@ -96,10 +96,9 @@ fn init(owner: f64, first: f64, second: f64, secure: bool) {
         |owner, mut state, listener, options| {
             let scope = TransientRootScope::enter();
             if secure {
-                let tls = crate::server::https_server::configure(
-                    |name| options.get(name),
-                    |name, value| owner.set(name, value),
-                );
+                let tls = crate::server::https_server::configure(options.value(), |name, value| {
+                    owner.set(name, value)
+                });
                 state.tls = Some(Box::new(tls));
             }
             let child =

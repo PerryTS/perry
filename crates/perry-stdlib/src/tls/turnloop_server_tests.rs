@@ -5,30 +5,41 @@
 //! failed.
 
 use super::*;
-use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName};
+use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 const TEST_CERT: &str = include_str!("../../../perry-tls-session/tests/test-cert.pem");
 const TEST_CA: &str = include_str!("../../../perry-tls-session/tests/test-ca.pem");
 const TEST_KEY: &str = include_str!("../../../perry-tls-session/tests/test-key.pem");
+const CLIENT_CERT: &str =
+    include_str!("../../../../tests/parity/node-suite/tls/fixtures/cause-leaf.pem");
+const CLIENT_CA: &str =
+    include_str!("../../../../tests/parity/node-suite/tls/fixtures/cause-ca.pem");
+const CLIENT_KEY: &str =
+    include_str!("../../../../tests/parity/node-suite/tls/fixtures/localhost-key.pem");
 
-fn server_config() -> Arc<rustls::ServerConfig> {
-    ensure_crypto_provider_installed();
-    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(TEST_CERT.as_bytes())
-        .collect::<Result<_, _>>()
-        .unwrap();
-    let key = PrivateKeyDer::from_pem_slice(TEST_KEY.as_bytes()).unwrap();
-    Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .unwrap(),
-    )
+fn server_tls() -> Arc<ServerTls> {
+    server_tls_with(ServerOptions::default())
+}
+
+fn server_tls_with(options: ServerOptions) -> Arc<ServerTls> {
+    ServerTls::new(ServerOptions {
+        key: vec![TEST_KEY.into()],
+        cert: vec![TEST_CERT.into()],
+        ..options
+    })
+    .unwrap()
+}
+
+fn client_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
 }
 
 fn client_config(trust_test_ca: bool) -> Arc<rustls::ClientConfig> {
-    ensure_crypto_provider_installed();
     let mut roots = rustls::RootCertStore::empty();
     if trust_test_ca {
         for cert in CertificateDer::pem_slice_iter(TEST_CA.as_bytes()) {
@@ -36,7 +47,7 @@ fn client_config(trust_test_ca: bool) -> Arc<rustls::ClientConfig> {
         }
     }
     Arc::new(
-        rustls::ClientConfig::builder()
+        client_builder()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     )
@@ -70,14 +81,18 @@ fn snapshot_events() -> Vec<String> {
             PendingTlsEvent::ServerSecureConnection(_, socket) => format!("secure:{socket}"),
             PendingTlsEvent::ServerClose(_) => "server-close".to_string(),
             PendingTlsEvent::ServerError(_, message) => format!("server-error:{message}"),
-            PendingTlsEvent::ServerTlsClientError(_, _, message, _) => {
+            PendingTlsEvent::ServerTlsClientError(_, _, message, None) => {
                 format!("tls-client-error:{message}")
+            }
+            PendingTlsEvent::ServerTlsClientError(_, _, message, Some(code)) => {
+                format!("tls-client-error:{code}:{message}")
             }
             PendingTlsEvent::SocketData(_, bytes) => {
                 format!("data:{}", String::from_utf8_lossy(bytes))
             }
             PendingTlsEvent::SocketEnd(_) => "end".to_string(),
             PendingTlsEvent::SocketClose(_) => "close".to_string(),
+            PendingTlsEvent::SocketGone(_) => "gone".to_string(),
             PendingTlsEvent::SocketError(_, message) => format!("error:{message}"),
         })
         .collect()
@@ -100,6 +115,7 @@ fn drive_until(
         // event (it notifies the main thread, and only `js_wait_for_event`
         // consumes that), so it would spin without turning.
         perry_runtime::event_pump::js_loop_turn_bounded(0);
+        perry_runtime::timer::js_event_loop_check_phase();
         std::thread::sleep(Duration::from_millis(1));
         let batch = snapshot_events();
         // SAFETY: this test thread is the pump; no user closures are installed.
@@ -114,10 +130,14 @@ fn drive_until(
 }
 
 fn listening_server() -> (i64, u16) {
+    listening_server_with(server_tls())
+}
+
+fn listening_server_with(tls: Arc<ServerTls>) -> (i64, u16) {
     let undefined = TAG_UNDEFINED_BITS as i64;
     // SAFETY: undefined options/callbacks are valid API arguments.
     let server = unsafe { js_tls_create_server(undefined, undefined) };
-    servers().lock().unwrap().get_mut(&server).unwrap().config = Some(server_config());
+    servers().lock().unwrap().get_mut(&server).unwrap().tls = tls;
     // SAFETY: as above; `server` came from `js_tls_create_server`.
     unsafe { js_tls_server_listen(server, 0.0, undefined, undefined) };
     let port = servers().lock().unwrap().get(&server).unwrap().bound_port;
@@ -232,11 +252,86 @@ fn a_rejected_certificate_is_a_tls_client_error_not_a_connection() {
         .find(|e| e.starts_with("tls-client-error:"))
         .unwrap();
     assert!(
-        error.starts_with("tls-client-error:tls handshake: "),
+        error.starts_with("tls-client-error:") && error.contains(":tls handshake: "),
         "unexpected handshake error text: {error}"
     );
     assert!(!seen.iter().any(|e| e.starts_with("secure:")), "{seen:?}");
     close_server(server);
+}
+
+/// The test certificate, sent as a client's, is trusted only by a server whose
+/// `ca` is its issuer.
+#[test]
+fn a_client_certificate_decides_between_a_connection_and_an_error() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let sent = |chain: &'static str| {
+        let certs = CertificateDer::pem_slice_iter(chain.as_bytes())
+            .map(Result::unwrap)
+            .collect();
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(CLIENT_KEY.as_bytes()).unwrap();
+        let mut config = (*client_config(true)).clone();
+        config.client_auth_cert_resolver = Arc::new(rustls::sign::SingleCertAndKey::from(
+            rustls::sign::CertifiedKey::from_der(
+                certs,
+                key,
+                &rustls::crypto::ring::default_provider(),
+            )
+            .unwrap(),
+        ));
+        Arc::new(config)
+    };
+    let no_peer_certificate =
+        "tls-client-error:ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE:tls handshake: ";
+    for (ca, config, expected) in [
+        (CLIENT_CA, sent(CLIENT_CERT), "secure:"),
+        (
+            TEST_CA,
+            sent(CLIENT_CERT),
+            "tls-client-error:ECONNRESET:socket hang up",
+        ),
+        (CLIENT_CA, client_config(true), no_peer_certificate),
+    ] {
+        let (server, port) = listening_server_with(
+            ServerTls::new(ServerOptions {
+                key: vec![TEST_KEY.into()],
+                cert: vec![TEST_CERT.into()],
+                ca: Some(vec![ca.into()]),
+                request_cert: true,
+                ..ServerOptions::default()
+            })
+            .unwrap(),
+        );
+        let client = std::thread::spawn(move || {
+            let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let name = ServerName::try_from("localhost").unwrap();
+            let conn = rustls::ClientConnection::new(config, name).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            let _ = tls.write_all(b"x").and_then(|_| tls.flush());
+            let _ = tls.read(&mut [0; 1]);
+            // A bare EOF behind data waits for a check phase, which this loop has not.
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        });
+        let is_outcome =
+            |event: &String| event.starts_with("secure:") || event.starts_with("tls-client-error:");
+        let mut seen = Vec::new();
+        drive_until(
+            &mut seen,
+            |event| {
+                if let Some(id) = event.strip_prefix("secure:") {
+                    turnloop_server::end(id.parse().unwrap(), None);
+                }
+            },
+            |seen| seen.iter().any(is_outcome) && client.is_finished(),
+        );
+        client.join().unwrap();
+        let outcomes: Vec<_> = seen.iter().filter(|event| is_outcome(event)).collect();
+        assert!(
+            outcomes.len() == 1 && outcomes[0].starts_with(expected),
+            "{expected}: {seen:?}"
+        );
+        close_server(server);
+    }
 }
 
 #[test]
@@ -326,7 +421,7 @@ fn malformed_record_after_client_hello_preserves_tls_alert() {
 }
 
 #[test]
-fn tcp_eof_mid_handshake_reports_tls_handshake_eof() {
+fn a_client_that_ends_mid_handshake_hung_up() {
     let _owner = own_the_loop_and_the_tls_event_queue();
     let (server, port) = listening_server();
     drop(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
@@ -338,8 +433,82 @@ fn tcp_eof_mid_handshake_reports_tls_handshake_eof() {
     );
     assert!(
         seen.iter()
-            .any(|e| e == "tls-client-error:tls handshake: tls handshake eof"),
+            .any(|e| e == "tls-client-error:ECONNRESET:socket hang up"),
         "{seen:?}"
     );
     close_server(server);
+    assert_nothing_is_kept();
+}
+
+/// Neither the connection nor the socket a listener was given stays behind.
+fn assert_nothing_is_kept() {
+    drive_until(
+        &mut Vec::new(),
+        |_| {},
+        |_| sockets().lock().unwrap().is_empty() && turnloop_server::connections() == 0,
+    );
+}
+
+#[test]
+fn a_client_that_resets_mid_handshake_is_reported() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let client = std::thread::spawn(move || {
+        let mut tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut tls = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        tls.write_tls(&mut tcp).unwrap();
+        // Closing with the server's answer unread sends a reset.
+        tcp.peek(&mut [0]).unwrap();
+    });
+    let mut seen = Vec::new();
+    drive_until(&mut seen, |_| {}, |seen| seen.iter().any(|e| e == "close"));
+    assert!(
+        seen.iter()
+            .any(|e| e == "tls-client-error:ECONNRESET:read ECONNRESET"),
+        "{seen:?}"
+    );
+    client.join().unwrap();
+    close_server(server);
+    assert_nothing_is_kept();
+}
+
+#[test]
+fn a_silent_client_is_dropped_when_its_time_is_over() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server_with(server_tls_with(ServerOptions {
+        handshake_timeout: Some(100.0),
+        ..ServerOptions::default()
+    }));
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let client = std::thread::spawn(move || {
+        // A byte now and then does not buy more time.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            if client.write_all(&[22]).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        started.elapsed()
+    });
+    let mut seen = Vec::new();
+    drive_until(
+        &mut seen,
+        |_| {},
+        |seen| seen.iter().any(|e| e == "close") && client.is_finished(),
+    );
+    assert_eq!(
+        seen[1..],
+        [
+            "tls-client-error:ERR_TLS_HANDSHAKE_TIMEOUT:TLS handshake timeout",
+            "close"
+        ]
+    );
+    assert!(client.join().unwrap() < Duration::from_secs(5));
+    close_server(server);
+    assert_nothing_is_kept();
 }

@@ -27,6 +27,10 @@ use crate::types::{LocalId, Type};
 use crate::ir::*;
 use crate::walker::{walk_expr_children, walk_expr_children_mut};
 
+use super::capture_census::{retain_unambiguous, CensusWalker, DeclCensus};
+use super::late_capture_cells::{declare_early, guard, guard_expr, DeadNames};
+use super::loop_head_cells::{each_part_mut, Part};
+
 /// Collect every locally-assigned id in `stmt`, DESCENDING into closure bodies
 /// — unlike `analysis::collect_assigned_locals_stmt`, whose walker stops at
 /// closure boundaries. A field-init arrow that does `c += 1` lands its write on
@@ -129,6 +133,22 @@ struct BodySharedCaptures {
     ids: HashSet<LocalId>,
     by_class: HashMap<String, HashSet<LocalId>>,
     census: DeclCensus,
+    /// Ids the body or a nested function writes.
+    assigned: HashSet<LocalId>,
+}
+
+impl BodySharedCaptures {
+    /// The shared bindings whose declaration runs after a class captured them.
+    fn late(&self) -> HashSet<LocalId> {
+        let late = &self.census.late_declared;
+        self.ids.intersection(late).copied().collect()
+    }
+
+    /// Does every evaluation that captured `id` hold it for good? It holds
+    /// the cell, or a value nothing writes after the capture.
+    fn is_settled(&self, id: LocalId) -> bool {
+        self.ids.contains(&id) || (!self.assigned.contains(&id) && self.census.is_one_binding(id))
+    }
 }
 
 /// Returns the bindings it turned into cells.
@@ -158,7 +178,7 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
     // `undefined` and a uniform `Object.keys(undefined)` 500 on every route
     // (#6089). Detection results and rewrites are now scoped to the body that
     // owns the ids.
-    let (mut fn_shared, mut init_shared) = {
+    let (mut fn_shared, mut init_shared, mut member_shared) = {
         let classes: HashMap<&str, &Class> = module
             .classes
             .iter()
@@ -170,13 +190,33 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
             .map(|f| detect_shared_in_body(&f.params, &f.body, &classes))
             .collect();
         let init_shared = detect_shared_in_body(&[], &module.init, &classes);
-        (fn_shared, init_shared)
+        // A class member is a function body too. The bindings it holds for its
+        // own class (`__perry_cap_<id>`) belong to that class's declaring body.
+        let member_shared: Vec<Vec<BodySharedCaptures>> = module
+            .classes
+            .iter()
+            .map(|c| {
+                let detect = |f: &Function| {
+                    let mut shared = detect_shared_in_body(&f.params, &f.body, &classes);
+                    let held = |id: &LocalId| shared.census.is_capture_holder(*id);
+                    let held: HashSet<LocalId> = shared.ids.iter().copied().filter(held).collect();
+                    shared.ids.retain(|id| !held.contains(id));
+                    shared
+                };
+                class_member_fns(c).into_iter().map(detect).collect()
+            })
+            .collect();
+        (fn_shared, init_shared, member_shared)
     };
     // Keep only ids that denote ONE binding within their body (see
     // `DeclCensus::is_one_binding`). Nested closures restart their id spaces,
     // so a numeric rewrite over the whole body is only sound for those.
-    for shared in fn_shared.iter_mut() {
+    for shared in fn_shared
+        .iter_mut()
+        .chain(member_shared.iter_mut().flatten())
+    {
         if shared.ids.is_empty() {
+            shared.by_class.clear();
             continue;
         }
         retain_unambiguous(&mut shared.ids, &shared.census);
@@ -194,15 +234,29 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
         }
         init_shared.by_class.retain(|_, ids| !ids.is_empty());
     }
+    // A refresh of a class object's captures writes what the object has.
+    for (f, shared) in module.functions.iter_mut().zip(&fn_shared) {
+        drop_settled_refreshes(&mut f.body, shared);
+    }
+    for (c, shared) in module.classes.iter_mut().zip(&member_shared) {
+        for (f, shared) in class_member_fns_mut(c).into_iter().zip(shared) {
+            drop_settled_refreshes(&mut f.body, shared);
+        }
+    }
+    drop_settled_refreshes(&mut module.init, &init_shared);
     let mut all_shared: HashSet<LocalId> = init_shared.ids.iter().copied().collect();
-    for shared in &fn_shared {
+    for shared in fn_shared.iter().chain(member_shared.iter().flatten()) {
         all_shared.extend(shared.ids.iter().copied());
     }
     if all_shared.is_empty() {
         return HashSet::new();
     }
     let mut shared_by_class: HashMap<String, HashSet<LocalId>> = HashMap::new();
-    for shared in fn_shared.iter().chain(std::iter::once(&init_shared)) {
+    for shared in fn_shared
+        .iter()
+        .chain(member_shared.iter().flatten())
+        .chain(std::iter::once(&init_shared))
+    {
         for (class_name, ids) in &shared.by_class {
             shared_by_class
                 .entry(class_name.clone())
@@ -213,45 +267,24 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
     propagate_cells_to_nested_classes(module, &mut shared_by_class);
 
     // ---- declaring bodies: rewrite with ONLY the ids detected in them -------
+    let mut dead_names = DeadNames::new();
     for (f, shared) in module.functions.iter_mut().zip(fn_shared.iter()) {
-        let ids = &shared.ids;
-        if !ids.is_empty() {
-            // Parameters have no `Stmt::Let` for `rewrite_stmt` to wrap. Turn
-            // each flagged parameter into the same one-element shared cell at
-            // function entry, then let the already-rewritten body use
-            // `param[0]`. Add this after rewriting so the initializer's
-            // `LocalGet(param)` reads the incoming scalar rather than being
-            // rewritten into an index read before the cell exists. Retype the
-            // holder to `Any`: its slot now carries an array pointer, not the
-            // source parameter's scalar representation.
-            let shared_params: Vec<LocalId> = f
-                .params
-                .iter_mut()
-                .filter_map(|param| {
-                    if ids.contains(&param.id) {
-                        param.ty = Type::Any;
-                        Some(param.id)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            demote_var_redeclarations(&f.params, &mut f.body, ids);
-            rewrite_stmts(&mut f.body, ids, ids);
-            for id in shared_params.into_iter().rev() {
-                f.body.insert(
-                    0,
-                    Stmt::Expr(Expr::LocalSet(
-                        id,
-                        Box::new(Expr::Array(vec![Expr::LocalGet(id)], None)),
-                    )),
-                );
-            }
+        dead_names.extend(rewrite_declaring_fn(f, shared));
+    }
+    for (c, shared) in module.classes.iter_mut().zip(member_shared.iter()) {
+        for (f, shared) in class_member_fns_mut(c).into_iter().zip(shared) {
+            dead_names.extend(rewrite_declaring_fn(f, shared));
         }
     }
     if !init_shared.ids.is_empty() {
-        demote_var_redeclarations(&[], &mut module.init, &init_shared.ids);
-        rewrite_stmts(&mut module.init, &init_shared.ids, &init_shared.ids);
+        let late = init_shared.late();
+        let mut inserted = Vec::new();
+        let names = declare_early(&mut module.init, &late, &mut |at| inserted.push(at));
+        for at in inserted {
+            super::class_tdz::shift_decl_stmts(module, at, 1);
+        }
+        rewrite_declaring_stmts(&[], &mut module.init, &init_shared.ids, &late, &names);
+        dead_names.extend(names);
     }
 
     // ---- lifted class members: per-member rebind ids ------------------------
@@ -265,6 +298,11 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
     let no_shared: HashSet<LocalId> = HashSet::new();
     for c in &mut module.classes {
         let targets = shared_by_class.get(&c.name).unwrap_or(&no_shared);
+        let dead = if dead_names.is_empty() {
+            DeadNames::new()
+        } else {
+            dead_holders(&dead_names, &collect_class_names(c))
+        };
         for m in &mut c.methods {
             rewrite_member_scoped(m, &targets, &no_shared);
         }
@@ -333,7 +371,19 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
                 }
             }
         }
+        if !dead.is_empty() {
+            for f in class_member_fns_mut(c) {
+                guard(&mut f.body, &no_shared, &dead);
+            }
+            for f in &mut c.fields {
+                for e in f.init.iter_mut().chain(&mut f.key_expr) {
+                    guard_expr(e, &dead);
+                }
+            }
+        }
     }
+
+    super::definition_closures::follow_declaring_bodies(module);
 
     // The capture HOLDERS (constructor param, instance field, per-method rebind
     // `Let`, all named `__perry_cap_<id>`) were typed with the capture's ORIGINAL
@@ -361,6 +411,110 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
         );
     }
     all_shared
+}
+
+/// Remove each `RefreshClassExprCaptures` whose captures are all settled.
+fn drop_settled_refreshes(stmts: &mut Vec<Stmt>, shared: &BodySharedCaptures) {
+    if shared.census.sites.is_empty() {
+        return;
+    }
+    let settled = |e: &Expr| {
+        matches!(e, Expr::RefreshClassExprCaptures { captures, .. }
+        if captures.iter().all(|capture| match capture {
+            Expr::LocalGet(id) => shared.is_settled(*id),
+            // What the object holds already (`class_capture_scope`).
+            _ => true,
+        }))
+    };
+    drop_from_list(stmts, &settled);
+}
+
+fn drop_from_list(stmts: &mut Vec<Stmt>, settled: &dyn Fn(&Expr) -> bool) {
+    stmts.retain(|s| !matches!(s, Stmt::Expr(e) if settled(e)));
+    for s in stmts {
+        each_part_mut(s, &mut |part| match part {
+            Part::List(list) => drop_from_list(list, settled),
+            Part::Expr(e) => drop_from_expr(e, settled),
+        });
+    }
+}
+
+fn drop_from_expr(e: &mut Expr, settled: &dyn Fn(&Expr) -> bool) {
+    match e {
+        Expr::Closure { body, .. } => drop_from_list(body, settled),
+        // `(x = v, <refresh>, x)`: a refresh is never the value.
+        Expr::Sequence(items) => items.retain(|item| !settled(item)),
+        _ => {}
+    }
+    walk_expr_children_mut(e, &mut |child| drop_from_expr(child, settled));
+}
+
+/// Rewrite the function that declares `shared.ids`, with only those ids.
+/// Returns the names of the bindings a read can find in their dead zone.
+fn rewrite_declaring_fn(f: &mut Function, shared: &BodySharedCaptures) -> DeadNames {
+    let ids = &shared.ids;
+    if ids.is_empty() {
+        return DeadNames::new();
+    }
+    // Parameters have no `Stmt::Let` for `rewrite_stmt` to wrap. Turn
+    // each flagged parameter into the same one-element shared cell at
+    // function entry, then let the already-rewritten body use
+    // `param[0]`. Add this after rewriting so the initializer's
+    // `LocalGet(param)` reads the incoming scalar rather than being
+    // rewritten into an index read before the cell exists. Retype the
+    // holder to `Any`: its slot now carries an array pointer, not the
+    // source parameter's scalar representation.
+    let shared_params: Vec<LocalId> = f
+        .params
+        .iter_mut()
+        .filter_map(|param| {
+            if ids.contains(&param.id) {
+                param.ty = Type::Any;
+                Some(param.id)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let late = shared.late();
+    let names = declare_early(&mut f.body, &late, &mut |_| {});
+    rewrite_declaring_stmts(&f.params, &mut f.body, ids, &late, &names);
+    for id in shared_params.into_iter().rev() {
+        f.body.insert(
+            0,
+            Stmt::Expr(Expr::LocalSet(
+                id,
+                Box::new(Expr::Array(vec![Expr::LocalGet(id)], None)),
+            )),
+        );
+    }
+    names
+}
+
+fn rewrite_declaring_stmts(
+    params: &[Param],
+    body: &mut [Stmt],
+    ids: &HashSet<LocalId>,
+    late: &HashSet<LocalId>,
+    names: &DeadNames,
+) {
+    let redeclared: HashSet<LocalId> = ids.difference(late).copied().collect();
+    demote_var_redeclarations(params, body, &redeclared);
+    rewrite_stmts(body, ids, ids);
+    if !late.is_empty() {
+        guard(body, late, names);
+    }
+}
+
+/// The ids in one member's scope that hold a capture of `names`.
+fn dead_holders(names: &DeadNames, holders: &HashMap<LocalId, String>) -> DeadNames {
+    holders
+        .iter()
+        .filter_map(|(id, holder)| {
+            let outer = crate::cap_fields::cap_field_outer_id(holder)?;
+            Some((*id, names.get(&outer)?.clone()))
+        })
+        .collect()
 }
 
 /// The ids in `f`'s own scope (params + `Let`s, descending into nested
@@ -399,250 +553,6 @@ fn rewrite_member_scoped(
     retain_unambiguous(&mut ids, &census);
     if !ids.is_empty() {
         rewrite_stmts(&mut f.body, no_shared, &ids);
-    }
-}
-
-/// Drop every id that does not denote exactly ONE binding in the region.
-///
-/// LocalIds restart per closure scope (#5143 family): inside a CJS module
-/// wrapper the whole module body is ONE function whose nested closures reuse
-/// low numeric ids constantly. Rewriting `LocalGet(id)` by number is only
-/// sound when exactly one binding with that number exists in the region —
-/// otherwise an unrelated same-numbered local in a sibling closure would be
-/// index-rewritten (`local[0]` on a non-array → `undefined`), which 500'd
-/// every route of the Next.js standalone server (#6089). An ambiguous id is
-/// skipped: its capture stays a split cell (the safer outcome)
-/// instead of corrupting unrelated code.
-fn retain_unambiguous(ids: &mut HashSet<LocalId>, census: &DeclCensus) {
-    if std::env::var("PERRY_5951_TRACE").as_deref() == Ok("1") {
-        let dropped: Vec<LocalId> = ids
-            .iter()
-            .copied()
-            .filter(|id| !census.is_one_binding(*id))
-            .collect();
-        if !dropped.is_empty() {
-            eprintln!("[5951] skipped ambiguous ids {dropped:?}");
-        }
-    }
-    ids.retain(|id| census.is_one_binding(*id));
-}
-
-/// One declaration of a `LocalId` inside a detection region.
-#[derive(Debug)]
-struct DeclSite {
-    /// Closure scope the declaration lives in (0 = the region's own body).
-    scope: u32,
-    name: String,
-    /// A parameter, or a `Let` that is a direct statement of its scope's body
-    /// outside any loop: it runs once, before every later site of that scope.
-    dominating: bool,
-}
-
-/// Every declaration of every id in a region (params, `Let`s, nested closure
-/// params and bodies), in execution order, plus the `var` re-declarations that
-/// are real writes to a class-captured binding.
-#[derive(Default, Debug)]
-pub(super) struct DeclCensus {
-    sites: HashMap<LocalId, Vec<DeclSite>>,
-    /// Ids re-declared (`var x = v` after the body-entry `var` slot) at a point
-    /// where a class has ALREADY captured the binding, or inside a loop that
-    /// can re-run the declaration after a capture. Those declarations are
-    /// assignments to a captured binding, exactly like `x = v`.
-    late_redeclared: HashSet<LocalId>,
-}
-
-impl DeclCensus {
-    pub(super) fn of_body(params: &[Param], body: &[Stmt]) -> Self {
-        let mut census = DeclCensus::default();
-        let mut walker = CensusWalker::new(&mut census);
-        let scope = walker.open_scope();
-        walker.params(params, scope);
-        walker.stmts(body, scope, 0, true);
-        census
-    }
-
-    /// Is `id` exactly one binding in this region?
-    ///
-    /// A single declaration trivially is. Several are one binding only when
-    /// they all sit in the SAME closure scope under the SAME name and the first
-    /// dominates the rest. That is the shape of a `var`: lowering declares it at
-    /// body entry (`predefine_var_bindings_in_function_body`) or reuses a
-    /// same-named parameter, and every `var x = v` statement re-declares the
-    /// same id (#10485/#10489). Treating those as distinct bindings left every
-    /// `var` captured by a class on the value-snapshot path, so class members
-    /// never saw later writes and their own writes were lost. Declarations of
-    /// one id in different closure scopes stay ambiguous (#6089).
-    pub(super) fn is_one_binding(&self, id: LocalId) -> bool {
-        match self.sites.get(&id).map(Vec::as_slice) {
-            None | Some([]) => false,
-            Some([_]) => true,
-            Some([first, rest @ ..]) => {
-                first.dominating
-                    && rest
-                        .iter()
-                        .all(|site| site.scope == first.scope && site.name == first.name)
-            }
-        }
-    }
-}
-
-/// Execution-order walk that fills a [`DeclCensus`]. Closure bodies open a new
-/// scope with a fresh loop depth: each closure invocation gets its own
-/// bindings, so an enclosing loop does not re-run a closure-local declaration.
-struct CensusWalker<'a> {
-    census: &'a mut DeclCensus,
-    next_scope: u32,
-    /// Ids captured by a class registration seen so far.
-    captured: HashSet<LocalId>,
-}
-
-impl<'a> CensusWalker<'a> {
-    fn new(census: &'a mut DeclCensus) -> Self {
-        CensusWalker {
-            census,
-            next_scope: 0,
-            captured: HashSet::new(),
-        }
-    }
-
-    fn open_scope(&mut self) -> u32 {
-        let scope = self.next_scope;
-        self.next_scope += 1;
-        scope
-    }
-
-    fn declare(&mut self, id: LocalId, name: &str, scope: u32, dominating: bool) {
-        self.census.sites.entry(id).or_default().push(DeclSite {
-            scope,
-            name: name.to_string(),
-            dominating,
-        });
-    }
-
-    fn params(&mut self, params: &[Param], scope: u32) {
-        for p in params {
-            if let Some(default) = &p.default {
-                self.expr(default, scope, 0);
-            }
-            self.declare(p.id, &p.name, scope, true);
-        }
-    }
-
-    fn stmts(&mut self, stmts: &[Stmt], scope: u32, loop_depth: u32, top: bool) {
-        for s in stmts {
-            self.stmt(s, scope, loop_depth, top);
-        }
-    }
-
-    fn stmt(&mut self, stmt: &Stmt, scope: u32, loop_depth: u32, top: bool) {
-        match stmt {
-            Stmt::Let { id, name, init, .. } => {
-                if let Some(e) = init {
-                    self.expr(e, scope, loop_depth);
-                }
-                let redeclaration = self.census.sites.contains_key(id);
-                if redeclaration && init.is_some() && (loop_depth > 0 || self.captured.contains(id))
-                {
-                    self.census.late_redeclared.insert(*id);
-                }
-                self.declare(*id, name, scope, top && loop_depth == 0);
-            }
-            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => {
-                self.expr(e, scope, loop_depth)
-            }
-            Stmt::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.expr(condition, scope, loop_depth);
-                self.stmts(then_branch, scope, loop_depth, false);
-                if let Some(e) = else_branch {
-                    self.stmts(e, scope, loop_depth, false);
-                }
-            }
-            Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-                self.expr(condition, scope, loop_depth + 1);
-                self.stmts(body, scope, loop_depth + 1, false);
-            }
-            Stmt::For {
-                init,
-                condition,
-                update,
-                body,
-            } => {
-                if let Some(i) = init {
-                    self.stmt(i, scope, loop_depth, false);
-                }
-                if let Some(c) = condition {
-                    self.expr(c, scope, loop_depth + 1);
-                }
-                self.stmts(body, scope, loop_depth + 1, false);
-                if let Some(u) = update {
-                    self.expr(u, scope, loop_depth + 1);
-                }
-            }
-            Stmt::Labeled { body, .. } => self.stmt(body, scope, loop_depth, false),
-            Stmt::Try {
-                body,
-                catch,
-                finally,
-                ..
-            } => {
-                self.stmts(body, scope, loop_depth, false);
-                if let Some(c) = catch {
-                    self.stmts(&c.body, scope, loop_depth, false);
-                }
-                if let Some(fin) = finally {
-                    self.stmts(fin, scope, loop_depth, false);
-                }
-            }
-            Stmt::Switch {
-                discriminant,
-                cases,
-                ..
-            } => {
-                self.expr(discriminant, scope, loop_depth);
-                for case in cases {
-                    if let Some(t) = &case.test {
-                        self.expr(t, scope, loop_depth);
-                    }
-                    self.stmts(&case.body, scope, loop_depth, false);
-                }
-            }
-            Stmt::Return(None, _)
-            | Stmt::Break
-            | Stmt::Continue
-            | Stmt::LabeledBreak(_)
-            | Stmt::LabeledContinue(_)
-            | Stmt::PreallocateBoxes(_)
-            | Stmt::PreallocateTdzBoxes(_)
-            | Stmt::ReleaseBoxes(_) => {}
-        }
-    }
-
-    fn expr(&mut self, expr: &Expr, scope: u32, loop_depth: u32) {
-        match expr {
-            Expr::Closure { params, body, .. } => {
-                let inner = self.open_scope();
-                self.params(params, inner);
-                self.stmts(body, inner, 0, true);
-                return;
-            }
-            Expr::RegisterClassCaptures { captures, .. }
-            | Expr::ClassExprFresh {
-                captured_args: captures,
-                ..
-            } => {
-                for capture in captures {
-                    if let Expr::LocalGet(id) = capture {
-                        self.captured.insert(*id);
-                    }
-                }
-            }
-            _ => {}
-        }
-        walk_expr_children(expr, &mut |e| self.expr(e, scope, loop_depth));
     }
 }
 
@@ -913,6 +823,8 @@ fn detect_shared_in_body(
     // A `var x = v` re-declaration that runs after a class captured `x` writes
     // the captured binding just like `x = v` does.
     assigned.extend(shared.census.late_redeclared.iter().copied());
+    // So does the declaration itself, when it runs after the capture.
+    assigned.extend(shared.census.late_declared.iter().copied());
     // Memoized across every (class_name, id) pair checked below (#10757): a
     // class whose own methods construct fresh instances of itself
     // (`new Point(...)` inside a `Point` method, forwarding its own captured
@@ -949,6 +861,7 @@ fn detect_shared_in_body(
             }
         }
     }
+    shared.assigned = assigned;
     // Every class that captures a boxed id must treat its synthesized holder
     // as the array handle, even if a sibling class is the one that mutates it.
     for (class_name, ids) in regs {
@@ -1185,7 +1098,7 @@ fn propagate_cells_to_nested_classes(
 
 /// Every member function of a class: methods, accessors, statics, computed
 /// members and the constructor (whose scope the field initializers share).
-fn class_member_fns(c: &Class) -> Vec<&Function> {
+pub(super) fn class_member_fns(c: &Class) -> Vec<&Function> {
     let mut v: Vec<&Function> = Vec::new();
     v.extend(c.methods.iter());
     v.extend(c.getters.iter().map(|(_, g)| g));
@@ -1193,6 +1106,18 @@ fn class_member_fns(c: &Class) -> Vec<&Function> {
     v.extend(c.static_methods.iter());
     v.extend(c.computed_members.iter().map(|m| &m.function));
     v.extend(c.constructor.iter());
+    v
+}
+
+/// [`class_member_fns`], in the same order.
+fn class_member_fns_mut(c: &mut Class) -> Vec<&mut Function> {
+    let mut v: Vec<&mut Function> = Vec::new();
+    v.extend(c.methods.iter_mut());
+    v.extend(c.getters.iter_mut().map(|(_, g)| g));
+    v.extend(c.setters.iter_mut().map(|(_, s)| s));
+    v.extend(c.static_methods.iter_mut());
+    v.extend(c.computed_members.iter_mut().map(|m| &mut m.function));
+    v.extend(c.constructor.iter_mut());
     v
 }
 

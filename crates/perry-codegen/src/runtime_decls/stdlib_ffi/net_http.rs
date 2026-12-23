@@ -172,8 +172,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     // ========== http.Agent / https.Agent (#2129 / #2154) ==========
     module.declare_function("js_http_agent_new", I64, &[DOUBLE]);
     module.declare_function("js_https_agent_new", I64, &[DOUBLE]);
-    module.declare_function("js_http_agent_get_name", I64, &[I64, DOUBLE]);
-    module.declare_function("js_http_agent_noop_self", I64, &[I64]);
     module.declare_function("js_http_agent_max_sockets", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_max_free_sockets", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_max_total_sockets", DOUBLE, &[I64]);
@@ -183,7 +181,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_agent_default_port", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_set_protocol", VOID, &[I64, DOUBLE]);
     // #2154
-    module.declare_function("js_http_agent_destroy", I64, &[I64]);
     module.declare_function("js_http_agent_destroyed", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_sockets", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_free_sockets", DOUBLE, &[I64]);
@@ -193,10 +190,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_agent_set_max_total_sockets", VOID, &[I64, DOUBLE]);
     module.declare_function("js_http_agent_set_keep_alive", VOID, &[I64, DOUBLE]);
     module.declare_function("js_http_agent_set_keep_alive_msecs", VOID, &[I64, DOUBLE]);
-    module.declare_function("js_http_agent_set_create_connection", VOID, &[I64, I64]);
-    module.declare_function("js_http_agent_set_create_socket", VOID, &[I64, I64]);
-    module.declare_function("js_http_agent_create_connection", I64, &[I64]);
-    module.declare_function("js_http_agent_create_socket", I64, &[I64]);
 
     // ========== HTTPS ==========
     module.declare_function("js_https_get", I64, &[DOUBLE, I64]);
@@ -238,7 +231,7 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_node_http_im_remote_port", DOUBLE, &[I64]);
     module.declare_function("js_node_http_im_pause", VOID, &[I64]);
     module.declare_function("js_node_http_im_resume", VOID, &[I64]);
-    module.declare_function("js_node_http_im_destroy", VOID, &[I64]);
+    module.declare_function("js_node_http_im_destroy", DOUBLE, &[I64, DOUBLE]);
     module.declare_function("js_node_http_im_on", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_node_http_im_once", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_node_http_im_read", DOUBLE, &[I64, DOUBLE]);

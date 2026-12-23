@@ -26,9 +26,10 @@ use super::crypto_ns::module_uses_global_crypto_namespace;
 use crate::commands::compile::CompilationContext;
 use module_scans::{
     imports_fs_promises_glob, module_any_expr, module_names_process_report,
-    module_reads_process_by_value, module_uses_bigint_typed_array, module_uses_global_math,
-    module_uses_json_format, module_uses_process_object, module_uses_webassembly_namespace,
-    performance_now_calls, stmts_any_expr,
+    module_reads_process_by_value, module_registers_computed_process_event,
+    module_uses_bigint_typed_array, module_uses_global_math, module_uses_json_format,
+    module_uses_process_object, module_uses_webassembly_namespace, performance_now_calls,
+    stmts_any_expr,
 };
 use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
@@ -80,7 +81,7 @@ fn intrinsic_view(module: &perry_hir::Module) -> Option<perry_hir::Module> {
         return None;
     }
     let mut view = module.clone();
-    perry_hir::namespace_pairs::take_intrinsic_arms(&mut view);
+    let _ = perry_hir::namespace_pairs::take_intrinsic_arms(&mut view);
     Some(view)
 }
 
@@ -546,8 +547,8 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.uses_json_engine = true;
     }
 
-    // Web Streams constructors and FileHandle.readableWebStream call the
-    // stdlib factories. Select them when an API is named, including extracted
+    // Web Streams constructors, FileHandle.readableWebStream and the streams of
+    // openAsBlob's and getAssetAsBlob's blobs call the stdlib factories. Select them when an API is named, including extracted
     // methods and uses in class/function bodies, rather than for every
     // fs/promises import. The FileHandle reaches the factory through its slot.
     if globals_are_perrys
@@ -557,6 +558,8 @@ fn detect_optional_feature_usage_with_capabilities(
             "TextEncoderStream",
             "TextDecoderStream",
             "readableWebStream",
+            "openAsBlob",
+            "getAssetAsBlob",
         ]
         .iter()
         .any(|name| hir_debug.contains(name))
@@ -1013,6 +1016,15 @@ fn detect_optional_feature_usage_with_capabilities(
         // listener results still select the full process namespace (#13659).
         if process_ipc::needed(hir_module) {
             ctx.uses_proc_ipc = true;
+        }
+        // `uncaughtException`, its monitor event, the names of both capture
+        // setters, and a registration that names no event literally. One made
+        // through an alias of `process` with a computed name is not seen: a
+        // throw of the top level then ends the program without asking it.
+        if hir_debug.contains("ncaughtException")
+            || module_registers_computed_process_event(hir_module)
+        {
+            ctx.may_take_uncaught = true;
         }
         // `Intl.Locale`, `Intl.getCanonicalLocales(...)`, and
         // `Intl.*.supportedLocalesOf(...)` gate `perry-runtime/intl-locale`

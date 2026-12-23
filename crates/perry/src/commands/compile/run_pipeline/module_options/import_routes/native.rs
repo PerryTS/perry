@@ -483,7 +483,9 @@ pub(super) fn add(
                 // An EXPLICIT `import { Request } from "./mod.js"` is
                 // pushed by the specifier-driven sites above and already
                 // wins the name dedup below, so it is unaffected.
-                if perry_hir::analysis::is_global_intrinsic_value_name(&class.name)
+                // An exported `class Readable` does the same to an importer
+                // that extends the one of `node:stream` (#17836).
+                if perry_hir::analysis::may_name_builtin_class(&class.name)
                     || specifier_bound_names.contains(&class.name)
                 {
                     continue;

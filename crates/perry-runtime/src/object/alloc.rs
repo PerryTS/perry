@@ -1450,9 +1450,6 @@ pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
         return;
     }
     let key_count = src_keys.count() as usize;
-    let alloc_limit = crate::object::object_inline_capacity(src) as usize;
-    let header_size = std::mem::size_of::<ObjectHeader>();
-    let src_fields = (src as *const u8).add(header_size) as *const u64;
 
     // Iterate up to `key_count`, not `min(key_count, src_field_count)`.
     // For objects with overflow fields (≥9 keys) `src_field_count` caps
@@ -1486,14 +1483,9 @@ pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
         if key_ptr.is_null() {
             continue;
         }
-        let i = src_keys.storage_slot(i as u32) as usize;
-        let field_f64 = if i < alloc_limit {
-            let field_bits = *src_fields.add(i);
-            f64::from_bits(field_bits)
-        } else {
-            let v = js_object_get_field(src, i as u32);
-            f64::from_bits(v.bits())
-        };
+        let field_f64 = f64::from_bits(
+            crate::object::field_get_set::js_object_get_key_field(src, i as u32).bits(),
+        );
         js_object_set_field_by_name(dst, key_ptr, field_f64);
     }
 }

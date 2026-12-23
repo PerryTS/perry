@@ -182,7 +182,6 @@ pub extern "C" fn js_object_get_own_field_or_undef(
             return f64::from_bits(TAG_UNDEF);
         }
         let key_slots = crate::object::keys_array_dense_slots(keys).0;
-        let alloc_limit = crate::object::object_inline_capacity(obj) as usize;
         for i in 0..key_count {
             let key_val = crate::JSValue::from_bits((*key_slots.add(i)).to_bits());
             // #1781: SSO-aware match by byte slice — the
@@ -195,15 +194,7 @@ pub extern "C" fn js_object_get_own_field_or_undef(
                 if crate::object::key_attrs::key_is_accessor_at(keys, i as u32) {
                     return f64::from_bits(TAG_UNDEF);
                 }
-                let i = crate::object::key_attrs::key_storage_slot(keys, i as u32) as usize;
-                let val = if i < alloc_limit {
-                    js_object_get_field(obj, i as u32)
-                } else {
-                    match overflow_get(obj as usize, i) {
-                        Some(bits) => crate::JSValue::from_bits(bits),
-                        None => return f64::from_bits(TAG_UNDEF),
-                    }
-                };
+                let val = crate::object::field_get_set::js_object_get_key_field(obj, i as u32);
                 // A slot holding the hole is an absent optional key.
                 if val.bits() == crate::value::TAG_HOLE {
                     return f64::from_bits(TAG_UNDEF);

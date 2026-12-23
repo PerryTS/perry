@@ -282,6 +282,7 @@ pub(crate) use native_module_registry::js_nm_install_v8;
 pub(crate) use native_module_registry::nm_attach_lookup;
 pub(crate) use native_module_registry::nm_ctor_lookup;
 pub(crate) use native_module_registry::nm_register_v8_constructor_hooks;
+pub(crate) use native_module_registry::nm_util_installed;
 // Re-exported for submodule installers that delegate to a native module.
 #[cfg(test)]
 pub(crate) use native_module_registry::js_nm_install_events;
@@ -2188,11 +2189,6 @@ pub(crate) use this_binding::{
 pub(crate) use field_get_set::{
     private_lexical_brand_restore_depth, private_member_access_hints_restore_depth,
 };
-
-#[cfg(test)]
-pub(crate) use native_call_method::namespace_override_depth;
-#[cfg(any(test, target_os = "wasi"))]
-pub(crate) use native_call_method::namespace_override_restore_depth;
 
 // Optional native exotic receivers (embedder host heap). These modules retain only
 // callback code pointers; managed state lives in ordinary object/closure fields or

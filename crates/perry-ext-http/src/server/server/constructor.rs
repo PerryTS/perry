@@ -112,6 +112,10 @@ impl Receiver {
 pub(super) struct Options(TransientRootedNanbox);
 
 impl Options {
+    pub(super) fn value(&self) -> f64 {
+        self.0.get()
+    }
+
     pub(super) fn get(&self, name: &str) -> f64 {
         // A missing options bag stands for Node's frozen, null-prototype kEmptyObject.
         if boxed(self.0.get()).is_undefined() {

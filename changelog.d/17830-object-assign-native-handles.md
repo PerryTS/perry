@@ -1,0 +1,1 @@
+- fix(runtime): `Object.assign` onto a `Blob`, `File`, `FormData`, `Request`, `Response`, `WritableStream` or `TransformStream` crashed the program, and onto an `http.Agent` or `StringDecoder` it stored nothing. It now sets the properties, and `{...h}` or `Object.assign({}, h)` copies the properties a program put on such an object.

@@ -381,8 +381,25 @@ pub(crate) fn class_method_target<'a>(
     Some(targets[at].1.as_str())
 }
 
+/// R-ABSENT-ARM: the receiver classes that lack `property` at the call of
+/// `member` for their instances' life, beside classes with a method
+/// (`ClassMethodCall::absent`); empty where the facts name none.
+pub(crate) fn class_method_absent(ctx: &FnCtx<'_>, member: &Expr, property: &str) -> Vec<u32> {
+    let Expr::PropertyGet { byte_offset, .. } = member else {
+        return Vec::new();
+    };
+    if ctx.wpfacts_off {
+        return Vec::new();
+    }
+    ctx.wpfacts
+        .class_method_calls
+        .get(&(*byte_offset, property.to_string()))
+        .map_or_else(Vec::new, |call| call.absent.clone())
+}
+
 /// R5: the whole receiver of the call of `member`, where the facts name a
-/// body for every value it may hold (`ElisionFacts::class_method_calls`),
+/// body for every value it may hold (`ElisionFacts::class_method_calls`), or
+/// say that its class lacks the method (the third answer, the absent classes),
 /// whatever expression it is and whether or not this module knows the
 /// classes. `None`: another value may reach it, or it is no object (a
 /// scalar-replaced binding, a static method's `this`).
@@ -391,7 +408,7 @@ pub(crate) fn class_method_switch(
     object: &Expr,
     member: &Expr,
     property: &str,
-) -> Option<(bool, Vec<(u32, String, crate::DirectAbi)>)> {
+) -> Option<(bool, Vec<(u32, String, crate::DirectAbi)>, Vec<u32>)> {
     let Expr::PropertyGet { byte_offset, .. } = member else {
         return None;
     };
@@ -411,6 +428,7 @@ pub(crate) fn class_method_switch(
         (
             nullish && !tested_in_block(ctx, object),
             call.targets.clone(),
+            call.absent.clone(),
         )
     })
 }
@@ -855,11 +873,11 @@ pub(crate) fn prove(
                 Ok(Some(idx)) => {
                     let name = class_name_of(ctx, cid);
                     if let Some(name) = name.as_deref() {
-                        if super::property_get::class_has_evaluated_accessor(ctx, name)
-                            || super::class_field_inline_guard::class_instances_carry_private_elements(ctx, name)
-                        {
+                        // A brand takes no slot, and a private field takes the
+                        // one its family lists for it.
+                        if super::property_get::class_has_evaluated_accessor(ctx, name) {
                             crate::fallback_diag::refuse(
-                                "computed/private class layout refuses fixed-offset field access",
+                                "computed class layout refuses fixed-offset field access",
                             );
                             return None;
                         }
@@ -971,12 +989,14 @@ pub(crate) fn prove(
             );
             return None;
         }
+        // Private elements do not refuse the class: a brand takes no slot, and
+        // `class_field_slot` has none for a field after a private one. No
+        // ShapeId is compared here, so the shape they lead to does not matter.
         if super::property_get::class_has_evaluated_accessor(ctx, &name)
-            || super::class_field_inline_guard::class_instances_carry_private_elements(ctx, &name)
-            || super::class_field_inline_guard::class_instances_grow_past_layout(ctx, &name)
+            || super::class_field_inline_guard::class_constructors_add_keys(ctx, &name)
         {
             crate::fallback_diag::refuse(
-                "computed/private/growing class layout refuses fixed-offset field access",
+                "computed/growing class layout refuses fixed-offset field access",
             );
             return None;
         }

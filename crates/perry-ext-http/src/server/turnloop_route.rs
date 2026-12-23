@@ -69,8 +69,20 @@ pub(crate) fn destroy(connection: &RootedConnection) {
         crate::server::turnloop_h2::conn::destroy_connection(connection)
     }
 }
-pub(crate) fn is_live(connection: &RootedConnection) -> bool {
-    connection.socket().is_some() || connection.h2().is_some_and(|target| target.is_live())
+/// Whether the exchange `seq` still has its peer: on HTTP/2, its own stream.
+pub(crate) fn is_live(connection: &RootedConnection, seq: u64) -> bool {
+    connection.socket().is_some()
+        || connection.h2().is_some_and(|target| {
+            target.is_live() && crate::server::turnloop_h2::has_stream(target, seq as u32)
+        })
+}
+/// The transport stops naming the request of `h2_id`, whose id is retired.
+pub(crate) fn forget_h2_request(connection: ResponseConnection, h2_id: u64) {
+    if let ResponseConnection::H2Session(session) = connection {
+        if let Some(target) = crate::server::http2_server::turnloop_conn_of_session(session) {
+            crate::server::turnloop_h2::forget_request(target, h2_id as u32);
+        }
+    }
 }
 pub(crate) fn send_interim(connection: &RootedConnection, seq: u64, bytes: &[u8]) {
     if let Some(socket) = connection.socket() {

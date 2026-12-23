@@ -17,7 +17,7 @@ use super::package_patches::{
     rewrite_safe_buffer_slow_buffer_fallback, rewrite_safer_buffer_private_binding,
 };
 
-fn relative_import_specifier(from: &Path, to: &Path) -> Option<String> {
+pub(super) fn relative_import_specifier(from: &Path, to: &Path) -> Option<String> {
     let from: Vec<Component<'_>> = from.components().collect();
     let to: Vec<Component<'_>> = to.components().collect();
     if from.first() != to.first() {
@@ -150,6 +150,17 @@ fn is_es_module_target(target: &Path) -> bool {
         }),
         _ => false,
     }
+}
+
+/// The ES module file a relative or absolute `require(specifier)` names.
+fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    let absolute = Path::new(specifier);
+    let target = if absolute.is_absolute() {
+        absolute.to_path_buf()
+    } else {
+        super::super::resolve::resolve_relative_import_path(specifier, source_path)?
+    };
+    is_es_module_target(&target).then_some(target)
 }
 
 /// Is `name` declared at the module body's top level (brace depth 0) as a
@@ -414,7 +425,9 @@ fn wrap_form(
         source_cow = Cow::Owned(rewritten);
     }
     let source: &str = source_cow.as_ref();
-    let top_level_return = super::flat::has_top_level_return(source, source_path);
+    let redeclares_paths = super::flat::redeclares_path_binding(source, source_path);
+    // Either one keeps the body in a function of its own.
+    let body_function = redeclares_paths || super::flat::has_top_level_return(source, source_path);
 
     // Each of these scans reads the whole module and several steps below
     // need its result: scan once and share it.
@@ -480,16 +493,15 @@ fn wrap_form(
     // itself at module scope, where a copy would redeclare the original, so a
     // module that takes that path is hoisted without the copies; the copies
     // only ever hoist more, so its default class stays unhoisted either way.
-    let flat_candidate = extract_single_module_exports_assignment(source).filter(|name| {
-        top_level_class_names(source).iter().any(|c| c == name) && !top_level_return
-    });
+    let flat_candidate = extract_single_module_exports_assignment(source)
+        .filter(|name| top_level_class_names(source).iter().any(|c| c == name) && !body_function);
     // R-CJS-FLAT (`flat`): in a CommonJS-closed program an eligible module
     // (E1, E2 here; E3 once its module scope is known) is emitted flat. Its
     // import surface is the factory form's: a class the factory form would
     // hoist is exported directly (`export_class_names`) from its module-scope
     // declaration, hoisted or not.
     let closed_flat = closed_program
-        && !top_level_return
+        && !body_function
         && !super::flat::reads_top_level_receiver(source, source_path);
     let (
         hoisted_class_block,
@@ -626,14 +638,7 @@ fn wrap_form(
     lazy_specs.extend(
         require_specs
             .iter()
-            .filter(|spec| {
-                let absolute = Path::new(spec.as_str());
-                if absolute.is_absolute() {
-                    return is_es_module_target(absolute);
-                }
-                super::super::resolve::resolve_relative_import_path(spec, source_path)
-                    .is_some_and(|target| is_es_module_target(&target))
-            })
+            .filter(|spec| required_es_module_file(spec, source_path).is_some())
             .cloned(),
     );
 
@@ -815,16 +820,16 @@ fn wrap_form(
             // `export default` value: `@platformatic/globals` exports named
             // functions plus `export default getGlobal`, so a CommonJS
             // consumer's `require(..).getGlobal` read a property off the
-            // function. A deferred spec is loaded through the path registry,
-            // not this binding.
-            let namespace_binding = !lazy_specs.contains(spec)
-                && resolved_require_path
-                    .as_deref()
-                    .is_some_and(is_es_module_target);
-            let binding = if namespace_binding {
-                format!("* as {local}")
+            // function. A deferred spec too: the path registry runs an ES
+            // module but holds no exports for it, so the shim returns this
+            // binding (`__perry_cjs_require_deferred`'s `fallback`).
+            let es_module = if edge.is_some() {
+                None
             } else {
-                local.clone()
+                resolved_require_path
+                    .clone()
+                    .filter(|target| is_es_module_target(target))
+                    .or_else(|| required_es_module_file(spec, source_path))
             };
             // Keep the resolved target relative to the importing module.
             // Absolute node_modules imports are classified as ordinary
@@ -836,23 +841,22 @@ fn wrap_form(
                     .parent()
                     .and_then(|module_dir| relative_import_specifier(module_dir, path))
             });
-            let (binding, source_literal) = if let Some(resolved) = resolved_require_spec {
-                (
-                    binding,
-                    serde_json::to_string(&resolved)
-                        .expect("CJS import specifier is JSON encodable"),
-                )
+            let source_literal = if let Some(resolved) = resolved_require_spec {
+                serde_json::to_string(&resolved).expect("CJS import specifier is JSON encodable")
             } else {
-                (local.clone(), format!("'{import_spec}'"))
+                format!("'{import_spec}'")
             };
+            if let Some(target) = es_module {
+                return super::required_esm::import_statement(&target, local, &source_literal);
+            }
             // A static edge reads the target's record binding; the default
             // binding stays for class identity and named re-exports.
             match edge {
                 Some(i) => format!(
-                    "import {binding} from {source_literal};\nimport {{ {record} as __perry_cjs_rec_{i} }} from {source_literal};",
+                    "import {local} from {source_literal};\nimport {{ {record} as __perry_cjs_rec_{i} }} from {source_literal};",
                     record = perry_hir::CJS_RECORD_EXPORT,
                 ),
-                None => format!("import {binding} from {source_literal};"),
+                None => format!("import {local} from {source_literal};"),
             }
         })
         .collect::<Vec<_>>()
@@ -1286,7 +1290,7 @@ fn wrap_form(
     // A taken top-level `return` can skip the export, which a module-scope
     // binding would still surface.
     let default_export_identifier = extract_single_module_exports_assignment(source)
-        .filter(|name| export_class_names.contains(name) && !top_level_return);
+        .filter(|name| export_class_names.contains(name) && !body_function);
 
     // Issue #4933 — flat-emit a `module.exports = <Class>` module that we
     // could NOT hoist. The hoist refuses any class whose body references a
@@ -1310,7 +1314,7 @@ fn wrap_form(
     let flat_default_class = extract_single_module_exports_assignment(source).filter(|name| {
         !hoisted_class_names.contains(name)
             && top_level_class_names(source).iter().any(|c| c == name)
-            && !top_level_return
+            && !body_function
     });
     let flat = closed_flat || flat_default_class.is_some();
 
@@ -1429,7 +1433,7 @@ fn wrap_form(
         .iter()
         .filter(|n| named_exports.contains(n) && !named_reexport_names.contains(n))
         .filter(|n| export_key_is_own_binding(source, n) && !identifier_is_reassigned(source, n))
-        .filter(|_| !top_level_return)
+        .filter(|_| !body_function)
         .collect();
     let direct_class_exports = direct_class_names
         .iter()
@@ -2057,13 +2061,20 @@ const _cjs = __cjs_module.exports;
         // wrapper: the factory still publishes `module.exports`. The arrow
         // keeps the factory's `this` and `arguments`, and takes the wrapper
         // bindings as parameters, so a body `var module;` keeps their value.
-        let (body_open, body_close) = if top_level_return {
+        // The path bindings are parameters only where the body redeclares
+        // one: every other read of them folds to a literal.
+        let (body_open, body_close) = if body_function {
+            let paths = if redeclares_paths {
+                ", __dirname, __filename"
+            } else {
+                ""
+            };
             (
-                "((module, exports, require) => {",
-                "\n})(module, exports, require);",
+                format!("((module, exports, require{paths}) => {{"),
+                format!("\n}})(module, exports, require{paths});"),
             )
         } else {
-            ("", "")
+            (String::new(), String::new())
         };
         format!(
             r#"{imports}

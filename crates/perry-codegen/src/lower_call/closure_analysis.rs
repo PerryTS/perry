@@ -296,7 +296,7 @@ pub enum ThreadClosureHazard {
 /// plain 64-bit copies; strings/bigints are immutable and permanently
 /// rooted when they back a module global. The input comes from structural
 /// initializer evidence, never a declared TypeScript type (#7846).
-fn is_thread_transferable_global_type(ty: &perry_hir::types::Type) -> bool {
+pub(crate) fn is_thread_transferable_global_type(ty: &perry_hir::types::Type) -> bool {
     use perry_hir::types::Type;
     match ty {
         Type::Void

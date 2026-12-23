@@ -311,9 +311,26 @@ opt-level = 1
 opt-level = 1
 codegen-units = 256
 
+# The same reason: these inherit 1 or 16 units from `release`, so an edited
+# line makes LLVM compile most of the crate again.
+[profile.perry-dev.package.perry]
+codegen-units = 256
+[profile.perry-dev.package.perry-stdlib]
+codegen-units = 256
+[profile.perry-dev.package.perry-ext-http]
+codegen-units = 256
+[profile.perry-dev.package.perry-ext-net]
+codegen-units = 256
+[profile.perry-dev.package.perry-ext-ws]
+codegen-units = 256
+
 # `perry compile` hashes the perry binary and the runtime archives for the
 # link cache on every run; at opt-level 1 SHA-256 is ~40% of its CPU.
 [profile.perry-dev.package.sha2]
+opt-level = 3
+
+# scripts/gc_call_effects/sidecars.sh runs this analyzer after every build.
+[profile.perry-dev.package.perry-gc-effects]
 opt-level = 3
 
 [profile.perry-dev.package.memchr]

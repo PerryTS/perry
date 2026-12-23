@@ -349,9 +349,9 @@ pub struct CompileArgs {
     #[arg(long, value_name = "SPECIFIER=FILE")]
     pub module_alias: Vec<String>,
 
-    /// Enable type checking via tsgo (Microsoft's native TypeScript checker).
+    /// Enable type checking via TypeScript's native compiler.
     /// Resolves cross-file types, interfaces, and generics for better optimization.
-    /// Requires: npm install -g @typescript/native-preview
+    /// Requires: npm install --save-dev typescript@7.1.2
     #[arg(long)]
     pub type_check: bool,
 
@@ -541,6 +541,17 @@ pub struct CompileArgs {
     /// `PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`.
     #[arg(long)]
     pub allow_computed_proto_writes: bool,
+
+    /// Let a write whose key the compiler cannot read (`o[k] = v`, an
+    /// `Object.assign` copy, `Object.defineProperty(o, k, d)`) replace a
+    /// built-in static such as `Buffer.from` or a built-in global function, as
+    /// in Node. By default such a write throws a TypeError, because calls of
+    /// a built-in member the source never writes by name are compiled as
+    /// direct calls; with this flag a program that has such writes calls
+    /// those members through their current value. Also settable via
+    /// `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`.
+    #[arg(long)]
+    pub allow_computed_builtin_writes: bool,
 
     /// Control floating-point contraction separately from broad fast-math.
     /// `off` preserves independent multiply/add rounding. `on` and `fast`
@@ -1110,7 +1121,7 @@ pub struct CompilationContext {
     /// `package.json` they were declared in (relative script paths resolve
     /// against it). `None` when no host package.json was found.
     pub codegen_dir: Option<PathBuf>,
-    /// Optional tsgo type checker client (when --type-check is enabled)
+    /// Optional TypeScript checker client (when --type-check is enabled)
     pub type_checker: Option<crate::commands::typecheck::TsGoClient>,
     /// Cache for resolve_import results: (import_source, importer_dir) -> Option<(resolved_path, kind)>
     pub resolve_cache: HashMap<(String, PathBuf), Option<(PathBuf, ModuleKind)>>,
@@ -1267,6 +1278,9 @@ pub struct CompilationContext {
     /// the same feature and degrade gracefully when it's off, so they're absent
     /// from size-optimized binaries unless one of these APIs is also used.
     pub uses_diagnostics: bool,
+    /// A module names an uncaught-error event or capture setter of `process`
+    /// (`AppMetadata::may_take_uncaught`).
+    pub may_take_uncaught: bool,
     /// Whether any TS module imports `node:dgram` (UDP sockets). Installs
     /// `perry-runtime/mod-dgram` (`crate::dgram` + `crate::dgram_reactor`,
     /// ~43 KB, incl. the `js_dgram_*` externs codegen emits direct calls to).
@@ -1853,6 +1867,7 @@ impl CompilationContext {
             uses_intl_locale: false,
             uses_intl_datetime: false,
             uses_diagnostics: false,
+            may_take_uncaught: false,
             uses_dgram: false,
             uses_child_process: false,
             uses_node_test: false,

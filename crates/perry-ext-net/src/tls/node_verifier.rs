@@ -1,22 +1,24 @@
 //! The certificate check of a client that rejects bad servers, for
-//! `tls.connect`, HTTPS and `http2.connect`.
+//! `tls.connect`, HTTPS and `http2.connect`, and of a server that asks its
+//! clients for a certificate.
 
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::server::ParsedCertificate;
+use rustls::server::{danger::ClientCertVerifier, ParsedCertificate, WebPkiClientVerifier};
 use rustls::{CertificateError, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 use x509_cert::der::Decode;
 use x509_cert::ext::pkix::name::DirectoryString;
 
-use super::openssl_chain::{self as chain, Cause, Certificate, RawCertificate, Trusted};
+use super::openssl_chain::{self as chain, Cause, Certificate, Purpose, RawCertificate, Trusted};
 use super::{permissive, signature_algorithms};
 
 /// Accepts the chain when webpki and OpenSSL's rules both do. OpenSSL's alone
 /// are enough for two shapes that webpki refuses unseen, a leaf that is also a
-/// CA and a version 1 leaf, and for an issuer whose name is encoded in another
-/// way than in the certificate it issued.
+/// CA and a version 1 leaf, for a leaf trusted without its issuer, and for an
+/// issuer whose name is encoded in another way than in the certificate it
+/// issued.
 #[derive(Debug)]
 pub struct NodeVerifier {
     /// Everything trusted, for webpki.
@@ -24,9 +26,26 @@ pub struct NodeVerifier {
     trusted: Trusted,
     trusts_built_in: bool,
     skip_hostname: bool,
+    /// webpki's check of a client's chain, where this judges clients. `Err`
+    /// trusts no root.
+    clients: Option<Result<Arc<dyn ClientCertVerifier>, CertificateError>>,
 }
 
 impl NodeVerifier {
+    /// Judges the clients of a server with this `ca`, or with none.
+    pub(crate) fn of_clients(ca: Option<&[Vec<u8>]>) -> Self {
+        let (built_in, ca) = super::trust(ca);
+        let mut verifier = Self::new(built_in, ca, true);
+        let webpki = WebPkiClientVerifier::builder_with_provider(
+            verifier.roots.clone(),
+            Arc::new(rustls::crypto::ring::default_provider()),
+        );
+        let webpki = webpki.build().map_err(|_| CertificateError::UnknownIssuer);
+        verifier.trusted.purpose = Purpose::Client;
+        verifier.clients = Some(webpki);
+        verifier
+    }
+
     /// Trusts `built_in` and the certificates in the PEM texts of `ca`; what
     /// does not parse there trusts nothing. `skip_hostname` leaves
     /// the name to a `checkServerIdentity` callback.
@@ -35,11 +54,13 @@ impl NodeVerifier {
         let mut roots = built_in.clone();
         let mut certificates = Vec::new();
         for pem in ca {
-            for der in rustls_pemfile::certs(&mut pem.as_slice()).flatten() {
-                if let Some(certificate) = Certificate::from_der(&der) {
-                    certificates.push(certificate);
-                    let _ = Arc::make_mut(&mut roots).add(der);
-                }
+            // Node reads an entry up to its first broken certificate.
+            for der in rustls_pemfile::certs(&mut pem.as_slice()).map_while(Result::ok) {
+                let Some(certificate) = Certificate::from_der(&der) else {
+                    break;
+                };
+                certificates.push(certificate);
+                let _ = Arc::make_mut(&mut roots).add(der);
             }
         }
         Self {
@@ -47,15 +68,18 @@ impl NodeVerifier {
             trusted: Trusted {
                 certificates,
                 anchors: built_in,
+                purpose: Purpose::Server,
+                partial_chain: false,
             },
             trusts_built_in,
             skip_hostname,
+            clients: None,
         }
     }
 
-    /// The certificates of `ca` that issued the chain a server `sent`, as DER
+    /// The certificates of `ca` that issued the chain a peer `sent`, as DER
     /// one after another.
-    pub(super) fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
         chain::trusted_issuers(sent, &self.trusted)
     }
 
@@ -65,21 +89,34 @@ impl NodeVerifier {
         self.trusts_built_in
     }
 
-    fn verify_chain(
+    /// Node's `allowPartialTrustChain`: a certificate of `ca` that another one
+    /// issued also ends a chain.
+    pub fn allow_partial_chain(mut self, allow: bool) -> Self {
+        self.trusted.partial_chain = allow;
+        self
+    }
+
+    pub(super) fn verify_chain(
         &self,
         leaf: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<(), Error> {
-        let webpki = ParsedCertificate::try_from(leaf).and_then(|parsed| {
-            rustls::client::verify_server_cert_signed_by_trust_anchor(
-                &parsed,
-                &self.roots,
-                intermediates,
-                now,
-                signature_algorithms().all,
-            )
-        });
+        let webpki = match &self.clients {
+            Some(Ok(clients)) => clients
+                .verify_client_cert(leaf, intermediates, now)
+                .map(drop),
+            Some(Err(cause)) => Err(Error::InvalidCertificate(cause.clone())),
+            None => ParsedCertificate::try_from(leaf).and_then(|parsed| {
+                rustls::client::verify_server_cert_signed_by_trust_anchor(
+                    &parsed,
+                    &self.roots,
+                    intermediates,
+                    now,
+                    signature_algorithms().all,
+                )
+            }),
+        };
         let presented = std::iter::once(leaf)
             .chain(intermediates)
             .map(|der| der.as_ref());
@@ -88,7 +125,11 @@ impl NodeVerifier {
         };
         match (webpki, verdict.failure) {
             (Ok(()), None) => Ok(()),
-            (Err(error), None) if verdict.complete && refused_unseen(&error) => Ok(()),
+            (Err(error), None)
+                if verdict.complete && (verdict.trusted_leaf || refused_unseen(&error)) =>
+            {
+                Ok(())
+            }
             (Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)), None)
                 if verdict.complete && verdict.renamed =>
             {

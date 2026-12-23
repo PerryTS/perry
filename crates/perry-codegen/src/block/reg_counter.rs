@@ -68,6 +68,9 @@ pub struct RegCounter {
     /// `multiple definition`. Functions built outside a module (tests) keep
     /// the bare name.
     null_guard_symbol: RefCell<Option<String>>,
+    /// The module's guarded file-level slots; `None` in a program without
+    /// thread agents and in a body only the main thread runs.
+    thread_guards: RefCell<Option<crate::codegen::thread_guard::ThreadGuards>>,
     /// Compiler-private validity bits for nested stable-packed loop proofs.
     ///
     /// A guarded inner receiver may keep its raw address across call-free
@@ -142,6 +145,7 @@ impl RegCounter {
             preserve_none_fns: RefCell::new(None),
             fn_infos: RefCell::new(None),
             null_guard_symbol: RefCell::new(None),
+            thread_guards: RefCell::new(None),
             stable_packed_revalidation_slots: RefCell::new(Vec::new()),
             byte_access_dirty_slots: RefCell::new(Vec::new()),
             ta_holds: RefCell::new(Vec::new()),
@@ -292,6 +296,28 @@ impl RegCounter {
         *self.fn_infos.borrow_mut() = from.fn_infos.borrow().clone();
         *self.null_guard_symbol.borrow_mut() = from.null_guard_symbol.borrow().clone();
         *self.gc_effects.borrow_mut() = from.gc_effects.borrow().clone();
+        *self.thread_guards.borrow_mut() = from.thread_guards.borrow().clone();
+    }
+
+    /// Install (or, for a main-thread-only body, remove) the module's guards.
+    pub(crate) fn set_thread_guards(
+        &self,
+        guards: Option<crate::codegen::thread_guard::ThreadGuards>,
+    ) {
+        *self.thread_guards.borrow_mut() = guards;
+    }
+
+    /// The guard of the file-level slot `ptr` names, if any.
+    pub(crate) fn thread_guard(
+        &self,
+        ptr: &str,
+    ) -> Option<crate::codegen::thread_guard::SlotGuard> {
+        self.thread_guards
+            .borrow()
+            .as_ref()?
+            .borrow()
+            .get(ptr)
+            .cloned()
     }
 
     /// Install the module's `JsFunctionInfo` state (`crate::fn_info`).

@@ -1467,8 +1467,15 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                 let array = || {
                     extract_obj_ptr(receiver.get_nanbox_f64()) as *const crate::array::ArrayHeader
                 };
-                let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(n + 1));
-                for i in 0..n {
+                // An array keeps the elements past its store by name, however
+                // far `length` reaches.
+                let stored = if is_array {
+                    n.min((*crate::array::clean_arr_ptr(array())).capacity)
+                } else {
+                    n
+                };
+                let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(stored + 1));
+                for i in 0..stored {
                     let s = i.to_string();
                     if is_array {
                         let key = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
@@ -1478,20 +1485,34 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     }
                     push_name(out, s.as_bytes());
                 }
-                push_name(out, b"length");
+                let mut named: Vec<String> = Vec::new();
                 if is_array {
-                    let named =
-                        crate::array::array_named_property_enumeration_names(array(), false, n);
-                    for name in &named {
-                        push_name(out, name.as_bytes());
-                    }
-                    // Accessor-only named properties (defineProperty {get/set})
-                    // are own keys too (gOPN includes non-enumerable).
+                    named = crate::array::array_named_property_enumeration_names(
+                        array(),
+                        false,
+                        stored,
+                    );
+                    // Accessor-only properties (defineProperty {get/set}) are
+                    // own keys too (gOPN includes non-enumerable).
                     for name in super::accessor_descriptor_keys_for_obj(array() as usize) {
-                        if super::canonical_array_index(&name).is_none() && !named.contains(&name) {
-                            push_name(out, name.as_bytes());
+                        let index = super::canonical_array_index(&name);
+                        if index.is_none_or(|i| i >= stored) && !named.contains(&name) {
+                            named.push(name);
                         }
                     }
+                }
+                let (mut far, named): (Vec<String>, Vec<String>) = named
+                    .into_iter()
+                    .partition(|name| super::canonical_array_index(name).is_some());
+                crate::cold_sort::sort_by_dyn(&mut far, &mut |a, b| {
+                    super::canonical_array_index(a).cmp(&super::canonical_array_index(b))
+                });
+                for name in &far {
+                    push_name(out, name.as_bytes());
+                }
+                push_name(out, b"length");
+                for name in &named {
+                    push_name(out, name.as_bytes());
                 }
                 return names_value(out);
             }

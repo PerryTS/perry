@@ -149,7 +149,8 @@ pub(crate) fn field(handle_id: usize, key: *const crate::StringHeader) -> Option
         ),
         HttpServerHandleKind::Http2ServerRequest => matches!(
             name,
-            "_events" | "_readableState" | "_maxListeners" | "_eventsCount"
+            // `destroyed` is a Readable accessor whose state the request has.
+            "_events" | "_readableState" | "_maxListeners" | "_eventsCount" | "destroyed"
         ),
         HttpServerHandleKind::Http2ServerResponse => matches!(
             name,

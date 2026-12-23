@@ -64,11 +64,7 @@ use disposal::{
     js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
 };
 pub(crate) use handle_methods::try_dispatch_handle_method_value;
-#[cfg(test)]
-pub(crate) use namespace_override::namespace_override_depth;
-#[cfg(test)]
-pub(crate) use namespace_override::test_push_catch_namespace_override;
-pub(crate) use namespace_override::{namespace_override_check_marks, namespace_override_unwind_to};
+pub(crate) use namespace_override::try_dispatch_namespace_method_value;
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
@@ -2799,6 +2795,3 @@ mod receiver_repr_guard_tests {
 }
 
 pub(crate) mod compiled_target;
-
-#[cfg(any(test, target_os = "wasi"))]
-pub(crate) use namespace_override::namespace_override_restore_depth;

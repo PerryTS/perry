@@ -163,6 +163,7 @@ static GLOBAL_FETCH_RESPONSE_STATIC_JSON: AtomicPtr<()> = AtomicPtr::new(null_mu
 static GLOBAL_FETCH_RESPONSE_STATIC_REDIRECT: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static GLOBAL_FETCH_RESPONSE_STATIC_ERROR: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static GLOBAL_FETCH_BODY_INIT_PTR: AtomicPtr<()> = AtomicPtr::new(null_mut());
+static GLOBAL_FETCH_BODY_CONVERT: AtomicPtr<()> = AtomicPtr::new(null_mut());
 /// #4965: perry-stdlib's `Headers` → `[name, value]` entries-JSON producer,
 /// used by `res.setHeaders(headers)`. Registered separately from the fetch
 /// constructors because the http-server crate (not the fetch crate) is the
@@ -173,15 +174,27 @@ static GLOBAL_HEADERS_ENTRIES_JSON: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
 type HeadersEntriesJsonFn = extern "C" fn(f64) -> *mut crate::StringHeader;
 
-/// Register the stdlib body-init coercion (`js_response_body_init_ptr`), which
-/// drains a `ReadableStream` body to a `*const StringHeader` (and falls back to
-/// the ordinary string coercion for non-stream values). Used by the
-/// `Request`/`Response` thunks so a streamed request body (`@hono/node-server`
-/// wraps the incoming body as a `ReadableStream`) resolves to its bytes instead
-/// of a stringified stream handle id.
+/// Register the two stdlib steps of a `Response` body: its extraction
+/// (`js_response_body_init_ptr`) and the conversion before it
+/// (`js_response_body_convert`).
 #[unsafe(no_mangle)]
-pub extern "C" fn js_register_global_fetch_body_init_ptr(f: extern "C" fn(f64) -> i64) {
-    GLOBAL_FETCH_BODY_INIT_PTR.store(f as *mut (), Ordering::Release);
+pub extern "C" fn js_register_global_fetch_body_init_ptr(
+    init_ptr: extern "C" fn(f64) -> i64,
+    convert: extern "C" fn(f64) -> f64,
+) {
+    GLOBAL_FETCH_BODY_INIT_PTR.store(init_ptr as *mut (), Ordering::Release);
+    GLOBAL_FETCH_BODY_CONVERT.store(convert as *mut (), Ordering::Release);
+}
+
+/// `js_response_body_convert`, or `value` itself when no helper is registered.
+pub(crate) fn call_global_body_convert(value: f64) -> f64 {
+    let f = GLOBAL_FETCH_BODY_CONVERT.load(Ordering::Acquire);
+    if f.is_null() {
+        return value;
+    }
+    // NOT-A-JS-BODY: a native Rust helper registered by another crate.
+    let func: extern "C" fn(f64) -> f64 = unsafe { std::mem::transmute(f) };
+    func(value)
 }
 
 /// Coerce a fetch body-init value to a `*const StringHeader`, draining a

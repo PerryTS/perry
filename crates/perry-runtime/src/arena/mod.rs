@@ -211,6 +211,8 @@ pub(crate) use promote::{
 };
 
 // quarantine.rs (#7154 from-space protection; default-off)
+#[cfg(feature = "gc-test-hooks")]
+pub use quarantine::gc_collect_minor_poisoning_from_space;
 pub(crate) use quarantine::{copying_quarantine_from_spaces_and_flip, protect_fromspace_enabled};
 #[cfg(test)]
 pub(crate) use quarantine::{

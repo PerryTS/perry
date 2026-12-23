@@ -19,7 +19,10 @@ fn scan(src: &str) -> PatchedBuiltins {
 /// a value nobody follows.
 fn patches(set: &PatchedBuiltins) -> usize {
     set.iter()
-        .filter(|(ns, _)| ns != reach::HANDED_ON && ns != stores::STORED)
+        .filter(|(ns, _)| {
+            ![reach::HANDED_ON, stores::STORED, STATIC_ESCAPED].contains(&ns.as_str())
+                && !ns.starts_with(STATIC_HOLDER)
+        })
         .count()
 }
 
@@ -61,10 +64,12 @@ fn scans_member_writes_on_namespaces() {
                 ![
                     ARRAY_ITERATION,
                     NS_ESCAPED,
+                    STATIC_ESCAPED,
                     reach::HANDED_ON,
                     stores::STORED,
                 ]
                 .contains(&ns.as_str())
+                    && !ns.starts_with(STATIC_HOLDER)
             })
             .count(),
         5,
@@ -379,6 +384,24 @@ fn named_init(module: &crate::Module, name: &str) -> String {
         _ => None,
     });
     init.unwrap_or_else(|| panic!("no binding {name}"))
+}
+
+/// The global object handed on, and a store of a namespace's name on an
+/// unresolved receiver: the store may replace the binding `Number`, so a call
+/// without a verdict reads the live holder, with namespace pairs or without.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_call_on_a_namespace_the_handed_on_global_may_replace_stays_dynamic() {
+    let src = r#"
+        const c: any = {};
+        const r: any = c.a ? c : globalThis;
+        r.Number = () => "MINE";
+        const v = Number.parseFloat((() => "2")());
+        "#;
+    for m in [lower_with_pairs(src), lower_with_patches(src)] {
+        let v = init_of(&m, 2);
+        assert!(is_dynamic_member_call(&v, "parseFloat"), "{v}");
+    }
 }
 
 /// The init statement `const r = <init>;` for local `r`.
@@ -791,21 +814,18 @@ fn typeof_beside_a_store_through_an_unseen_constructor_reads_the_value() {
         "({ a: x[k].isArray } = y);",
         "for (x[k].isArray of y) {}",
         "const C = Reflect.get(x, \"constructor\"); C.isArray = 5;",
-        "const { [k]: C } = x; C.isArray = 5;",
-        "const m = new Map([[\"c\", x[k]]]); m.get(\"c\").isArray = 5;",
-        "let o: any = {}; o = x[k]; o.isArray = 5;",
         "const o = {}; function f(o: any) { o.isArray = 5; }",
         "class A { m() { this.isArray = 5; } }",
         "class A extends B { constructor() { super(); this.isArray = 5; } }",
         "class A { constructor() { (function () { this.isArray = 5; })(); } }",
         "class A { m() { super.isArray = 5; } }",
-        "Object.defineProperty(x[k], \"isArray\", d);",
-        "Object.defineProperties(x[k], { isArray: d });",
-        "Object.assign(x[k], {}, { isArray() {} });",
+        "Object.defineProperty(y, \"isArray\", d);",
+        "Object.defineProperties(y, { isArray: d });",
+        "Object.assign(y, {}, { isArray() {} });",
         "const C = @dec class {}; C.isArray = 5;",
-        "Reflect.set(x[k], \"isArray\", 5);",
-        "Reflect.set({}, \"isArray\", 5, x[k]);",
-        "Reflect.deleteProperty(x[k], \"isArray\");",
+        "Reflect.set(y, \"isArray\", 5);",
+        "Reflect.set({}, \"isArray\", 5, y);",
+        "Reflect.deleteProperty(y, \"isArray\");",
         "x[k].__defineGetter__(\"isArray\", f);",
     ];
     let any = [
@@ -834,10 +854,30 @@ fn typeof_beside_a_store_through_an_unseen_constructor_reads_the_value() {
         "Object[q](x[k], \"isArray\", d);",
         "x[k][q](y, \"isArray\", d);",
         "const s = Symbol(\"a\"); x[k][s] = 5; Symbol.for = f;",
+        "const { [k]: C } = x; C.isArray = 5;",
+        "const m = new Map([[\"c\", x[k]]]); m.get(\"c\").isArray = 5;",
+        "let o: any = {}; o = x[k]; o.isArray = 5;",
+        // `x[k]` may be `Object.defineProperty`.
+        "put(x[k]);",
+        "const f = x[k]; f(y, \"isArray\", d);",
+        "function pick(o: any, q: any) { return o[q]; }",
+        "const { [q]: f } = Object;",
+        "({ [q]: y.f } = x);",
+        "const f = Object.getOwnPropertyDescriptor(x, k)!.value;",
+        "const f = Object.getOwnPropertyDescriptors(x);",
+        "const f = Reflect.get(x, k);",
+        "const f = Object.getOwnPropertyDescriptor; f(Object, k)!.value(y, \"isArray\", d);",
+        "const { getOwnPropertyDescriptors: f } = Object;",
+        "const f = Reflect.get; f(Object, k)(y, \"isArray\", d);",
+        "Object.getOwnPropertyDescriptor.call(Object, x, k);",
+        "const { [k]: { [q]: f } } = { a: x };",
+        "const { a: { [k]: f } } = { a: x };",
+        "x[k].call(Object, y, \"isArray\", d);",
+        "x[\"define\" + q].bind(Object);",
     ];
     let same = [
         "x.a = 5; x.b++; delete x.c;",
-        "x.a[0] = 5; for (let i = 0; i < 3; i++) { x[i] = x[k]; x[i + 1] = 1; }",
+        "x.a[0] = 5; for (let i = 0; i < 3; i++) { x[i] = x[i + 2]; x[i + 1] = 1; }",
         "let i = 0; i += 2; x[i - 1] = 5; x[Symbol.iterator] = f;",
         "const s = Symbol(\"a\"); x[s] = 5; const a = \"a\"; x[a] = 5;",
         "const o: any = class {}; o.isArray = 5;",
@@ -847,7 +887,11 @@ fn typeof_beside_a_store_through_an_unseen_constructor_reads_the_value() {
         "class A { static from = 1; static { this.isArray = 5; } }",
         "function F() {} F.isArray = f; F.from = f;",
         "if (typeof Object.assign !== \"function\") put(1);",
-        "x.set(\"isArray\", 5); put(x[k]); put(x[k](1));",
+        "x.set(\"isArray\", 5); put(x[k](1)); put(x[k].a); x[k].b(1);",
+        "const o = { a: 1 }; put(o[k]); const { [k]: b } = o; put(typeof x[k], x[k] === y);",
+        "let b; const o = { a: 1 }; ({ [k]: b } = o);",
+        "put(Object.getOwnPropertyDescriptor(x, \"a\")); put(Object.getOwnPropertyDescriptor({}, k));",
+        "put(typeof Object.getOwnPropertyDescriptor, Reflect.get(x, \"a\"), x.get(k)); y.get = x.get;",
     ];
     let of = |store: &str, operand: &str| {
         named_init(
@@ -1333,4 +1377,390 @@ fn strict_comparison_does_not_escape_a_namespace() {
         let s = scan(src);
         assert!(s.contains(&pair(NS_ESCAPED, ns)), "{src}: {s:?}");
     }
+}
+
+/// A member of the global object under a run-time key, used as a value, may be
+/// any namespace, or hold one: a store through it replaces a member of it.
+#[test]
+fn a_computed_member_of_the_global_escapes_every_namespace() {
+    let patched = |src: &str| {
+        with_installed(src, || {
+            ["Math", "Promise", "Array"].map(|ns| namespace_member_patched(ns, "from"))
+        })
+    };
+    for src in [
+        "declare const k: string; const o: any = (globalThis as any)[k];",
+        "const g: any = globalThis; function f(k: string) { return g[k]; }",
+        "declare const k: string; (globalThis as any)[k].from = 1;",
+        "declare const k: string; const o: any = (globalThis as any)?.[k];",
+        "declare const k: string, v: any; const g: any = globalThis; g[k][k] = v;",
+    ] {
+        assert_eq!(patched(src), [true; 3], "{src}");
+        assert!(written(
+            &format!("{src} declare const x: any; x.from = 1;"),
+            "Buffer",
+            "from"
+        ));
+    }
+    for src in [
+        "declare const k: string; (globalThis as any)[k](1);",
+        "declare const k: string; const t = typeof (globalThis as any)[k];",
+        "declare const k: string; const t = (globalThis as any)[k] === undefined;",
+        "declare const k: string; new (globalThis as any)[k]();",
+        "const k = Symbol.for('a'); const o: any = (globalThis as any)[k];",
+        "const k = '__state'; const g: any = globalThis; const o: any = g[k] ?? {};",
+    ] {
+        assert_eq!(patched(src), [false; 3], "{src}");
+    }
+    // Constant keys hand on what they name.
+    let named = "const k = 'Math'; const o: any = (globalThis as any)[k];";
+    assert_eq!(patched(named), [true, false, false]);
+}
+
+/// The global object handed on, or a namespace read off it: a store of the
+/// member's name on an unresolved receiver may replace it.
+#[test]
+fn a_named_store_reaches_a_namespace_through_the_global() {
+    let patched = |src: &str| {
+        with_installed(src, || {
+            ["abs", "max"].map(|m| namespace_member_patched("Math", m))
+        })
+    };
+    for src in [
+        "function f(g: any) { g.Math.abs = 1; } f(globalThis);",
+        "declare const c: any; const o: any = c ? c : (globalThis as any).Math; o.abs = 1;",
+        "const g: any = globalThis; g.Math.abs = 1;",
+    ] {
+        assert_eq!(patched(src), [true, false], "{src}");
+    }
+    assert_eq!(patched("declare const o: any; o.abs = 1;"), [false; 2]);
+}
+
+// STATICWRITE1: the written-set of free global holders and global bindings.
+
+fn written(src: &str, holder: &str, member: &str) -> bool {
+    static_written_in(&scan(src), holder, member)
+}
+
+fn global_written(src: &str, name: &str) -> bool {
+    global_written_in(&scan(src), name)
+}
+
+#[test]
+fn static_member_store_is_written_for_that_member_only() {
+    let src = r#"Buffer.from = (x: any) => x; Buffer.alloc(1);"#;
+    assert!(written(src, "Buffer", "from"));
+    assert!(!written(src, "Buffer", "alloc"));
+    assert!(!written(src, "URL", "from"));
+    assert!(written(
+        r#"(Buffer as any)["concat"] = 1;"#,
+        "Buffer",
+        "concat"
+    ));
+    assert!(written(
+        r#"delete (Buffer as any).isBuffer;"#,
+        "Buffer",
+        "isBuffer"
+    ));
+}
+
+#[test]
+fn computed_key_store_names_only_its_constant_strings() {
+    // An unknown key names nothing: the runtime refuses that store.
+    let src = r#"declare const k: string; (Buffer as any)[k] = 1;"#;
+    assert!(!written(src, "Buffer", "from"));
+    let copied =
+        r#"function f(o: any, k: string) { o[k] = 1; } f(Buffer, "from"); f(globalThis, "isNaN");"#;
+    assert!(!written(copied, "Buffer", "from"));
+    assert!(!global_written(copied, "isNaN"));
+    // Constants name their strings: a binding, a concatenation, a template, a
+    // choice, an enum member, a chain of bindings.
+    for key in [
+        r#"const k = "from"; (Buffer as any)[k] = 1;"#,
+        r#"(Buffer as any)["fr" + "om"] = 1;"#,
+        r#"const a = "fr"; (Buffer as any)[`${a}om`] = 1;"#,
+        r#"declare const c: any; (Buffer as any)[c ? "from" : "of"] = 1;"#,
+        r#"enum K { F = "from" } (Buffer as any)[K.F] = 1;"#,
+        r#"const a = "fr"; const k = a + "om"; Object.defineProperty(Buffer, k, { value: 1 });"#,
+        r#"declare const c: any; const k = c ? "from" : "of"; Reflect.set(Buffer, k, 1);"#,
+        r#"Object.assign(Buffer, { 1: 1, from: 1 });"#,
+        r#"const k = "from"; function f(o: any) { o[k] = 1; } f(Buffer);"#,
+    ] {
+        assert!(written(key, "Buffer", "from"), "{key}");
+        assert!(!written(key, "Buffer", "alloc"), "{key}");
+    }
+    // A choice names every string of the set; one unknown part makes the whole
+    // key (or copied literal) a run-time one, which names nothing.
+    let choice = r#"declare const c: any; (Buffer as any)[c ? "from" : "of"] = 1;"#;
+    assert!(written(choice, "Buffer", "of"));
+    for key in [
+        r#"declare const c: any; (Buffer as any)[c ? "from" : c] = 1;"#,
+        r#"declare const c: any; (Buffer as any)[c || "from"] = 1;"#,
+        r#"declare const o: any; Object.assign(Buffer, { ...o, from: 1 });"#,
+        r#"declare const o: any; Object.assign(Buffer, { [o.k]: 1, from: 1 });"#,
+    ] {
+        assert!(!written(key, "Buffer", "from"), "{key}");
+    }
+    // A run-time key that becomes a constant later may be a name another store
+    // states: the holder then counts as written for that name, and only it.
+    let late = r#"declare const k: any, o: any; (Buffer as any)[k] = 1; o.from = 1;"#;
+    assert!(written(late, "Buffer", "from"));
+    assert!(!written(late, "Buffer", "alloc"));
+    assert!(!written(late, "URL", "from"));
+    // The holder replaced through a handed-on global object.
+    let holder = r#"function f(o: any) { o.Buffer = 1; } f(globalThis);"#;
+    assert!(written(holder, "Buffer", "from"));
+    assert!(global_written(
+        r#"const k = "isNaN"; (globalThis as any)[k] = 1;"#,
+        "isNaN"
+    ));
+}
+
+#[test]
+fn a_stored_into_or_read_holder_is_not_handed_on() {
+    let stores = "declare const o: any; o.from = 1; o.isNaN = 1;";
+    for kept in [
+        "Object.assign(window, { web3d: 1 });",
+        "Object.defineProperty(globalThis, \"x\", { value: 1 }), o.y;",
+        "const ok = Reflect.set(globalThis, \"x\", 1);",
+        "const { crypto } = globalThis;",
+        "const { from: f, alloc = 1 } = Buffer as any;",
+        "const f = o.f ?? globalThis.fetch.bind(globalThis);",
+        "setTimeout.call(window, o.f, 1);",
+    ] {
+        let src = format!("{stores} {kept}");
+        assert!(!written(&src, "Buffer", "from"), "{kept}");
+        assert!(!global_written(&src, "isNaN"), "{kept}");
+    }
+    for handed_on in [
+        "const g = Object.assign(globalThis, { a: 1 });",
+        "const { ...all } = globalThis;",
+        "const { [o.k]: x } = globalThis;",
+        "const { Buffer: B } = globalThis; o.f(B);",
+        "o.f.call(globalThis);",
+        "o.f(Object.assign(o, globalThis));",
+    ] {
+        let src = format!("{stores} {handed_on}");
+        assert!(written(&src, "Buffer", "from"), "{handed_on}");
+    }
+}
+
+#[test]
+fn stores_through_an_alias_resolve_to_the_holder() {
+    assert!(written(
+        r#"const B = Buffer; B.from = () => 0;"#,
+        "Buffer",
+        "from"
+    ));
+    assert!(written(
+        r#"const B = globalThis.Buffer; B.from = () => 0;"#,
+        "Buffer",
+        "from"
+    ));
+    assert!(written(
+        r#"globalThis.Buffer.from = () => 0;"#,
+        "Buffer",
+        "from"
+    ));
+    assert!(written(
+        r#"const G = globalThis; G.URL.parse = () => 0;"#,
+        "URL",
+        "parse"
+    ));
+}
+
+#[test]
+fn global_object_store_writes_the_binding_and_replaces_the_holder() {
+    let src = r#"globalThis.parseInt = () => 0;"#;
+    assert!(global_written(src, "parseInt"));
+    assert!(!global_written(src, "isNaN"));
+    // Replacing the holder writes every member of it.
+    assert!(written(
+        r#"globalThis.Buffer = {} as any;"#,
+        "Buffer",
+        "from"
+    ));
+    assert!(global_written(
+        r#"const P = globalThis; P.isNaN = () => 0;"#,
+        "isNaN"
+    ));
+    assert!(global_written(
+        r#"(parseFloat as any) = () => 0;"#,
+        "parseFloat"
+    ));
+}
+
+#[test]
+fn bound_names_are_not_free_holders() {
+    let src = r#"class Buffer { static from() {} } Buffer.from = () => 0; function parseInt() {} parseInt = 1 as any;"#;
+    assert!(!written(src, "Buffer", "from"));
+    assert!(!global_written(src, "parseInt"));
+}
+
+#[test]
+fn define_property_and_assign_write_static_members() {
+    assert!(written(
+        r#"Object.defineProperty(Buffer, "from", { value: () => 0 });"#,
+        "Buffer",
+        "from"
+    ));
+    assert!(written(
+        r#"Reflect.set(URL, "parse", () => 0);"#,
+        "URL",
+        "parse"
+    ));
+    let lit = r#"Object.assign(Buffer, { from: () => 0 });"#;
+    assert!(written(lit, "Buffer", "from"));
+    assert!(!written(lit, "Buffer", "alloc"));
+    let any = r#"declare const o: any; Object.assign(Buffer, o);"#;
+    assert!(!written(any, "Buffer", "alloc"));
+    assert!(global_written(
+        r#"Object.defineProperty(globalThis, "isNaN", { value: () => 0 });"#,
+        "isNaN"
+    ));
+}
+
+#[test]
+fn escaped_holder_loses_only_with_an_unresolved_store() {
+    // Handed on, no unresolved store: still direct.
+    let esc = r#"function f(x: any) { return x; } f(Buffer);"#;
+    assert!(!written(esc, "Buffer", "from"));
+    // Handed on + unresolved store of that key: written.
+    let named = r#"function f(x: any) { x.from = 1; } f(Buffer);"#;
+    assert!(written(named, "Buffer", "from"));
+    assert!(!written(named, "Buffer", "alloc"));
+    // Handed on + a computed store whose key is unknown: no member.
+    let any = r#"function f(x: any, k: string) { x[k] = 1; } f(Buffer, "a");"#;
+    assert!(!written(any, "Buffer", "alloc"));
+    // Unresolved store without any escape: direct.
+    assert!(!written(
+        r#"declare const o: any; o.from = 1; o[o.k] = 2;"#,
+        "Buffer",
+        "from"
+    ));
+    // The global object handed on escapes every holder and binding.
+    let g = r#"(function (g: any) { g.parseInt = 1; })(globalThis);"#;
+    assert!(global_written(g, "parseInt"));
+    assert!(!global_written(g, "isNaN"));
+    // Member read, call, typeof, instanceof are not an escape.
+    let uses = r#"declare const o: any; o[o.k] = 1; Buffer.from(""); typeof Buffer; o instanceof Buffer; const B = Buffer;"#;
+    assert!(!written(uses, "Buffer", "from"));
+}
+
+/// `super.m = v` stores onto `this` and `Reflect.set(t, k, v, r)` onto `r`.
+#[test]
+fn super_stores_and_explicit_receivers_name_their_constant_keys() {
+    let src = r#"declare const key: string; const c = Math.random() > 1;
+        const o: any = { m(v: any) { super.from = v; }, n(v: any) { super[c ? "of" : "alloc"] = v; },
+            k(v: any) { super[key] = v; } };
+        o.m.call(Buffer, 1);
+        Reflect.set({}, "canParse", 1, URL);"#;
+    for member in ["from", "of", "alloc"] {
+        assert!(written(src, "Buffer", member), "{member}");
+    }
+    assert!(!written(src, "Buffer", "concat"));
+    assert!(written(src, "URL", "canParse"));
+    assert!(!written(src, "URL", "parse"));
+}
+
+/// What a module calls without reading it, by the lowering itself: a call that
+/// stays a read of the live holder is not in the set.
+#[test]
+fn direct_calls_are_the_calls_lowering_binds() {
+    let src = r#"
+        import { Buffer as B } from "node:buffer";
+        Buffer.from("a"); URL.canParse("x"); parseInt("7"); Float64Array.of(1);
+        queueMicrotask(() => {}); crypto.randomUUID(); crypto.subtle.digest("SHA-256", x);
+        B.concat([]); Buffer.compare(a, b); Buffer["isEncoding"]("a");
+        globalThis.isNaN(1); globalThis.Buffer.alloc(1); Buffer.byteLength(...["a"]);
+        performance.now(); Error.isError(1); escape("a"); const f = Buffer.isBuffer; f(1);
+        new Map(); (1 as any) instanceof Array;
+        function own(parseFloat: any) { return parseFloat("1"); }
+    "#;
+    let path = "/direct_calls_test.ts";
+    let lower = |src: &str| {
+        let mut cache = perry_diagnostics::SourceCache::new();
+        let parsed = parse_typescript_with_cache(src, path, &mut cache).expect("parse");
+        lower_module(&parsed.module, "direct_calls_test", path).expect("lower");
+    };
+    let lines = || -> Vec<String> {
+        let calls = direct_calls_of(path);
+        let line = |c: &DirectCall| format!("{}.{}", c.holder.as_deref().unwrap_or(""), c.member);
+        calls.iter().map(line).collect()
+    };
+    lower(src);
+    let direct = [
+        ".parseInt",
+        ".queueMicrotask",
+        "Buffer.compare",
+        "Buffer.concat",
+        "Buffer.from",
+        "Buffer.isEncoding",
+        "Float64Array.of",
+        "URL.canParse",
+        "crypto.randomUUID",
+        "crypto.subtle.digest",
+    ];
+    assert_eq!(lines(), direct);
+    // Lowered again, a module starts over.
+    lower("");
+    assert!(lines().is_empty());
+}
+
+/// `new X()` constructs the value of the global exactly when the program
+/// stores X on the global object by name.
+#[test]
+fn a_constructor_replaced_by_name_is_read_by_new() {
+    let path = "/new_reads_global_test.ts";
+    let reads = |store: &str, new: &str| -> bool {
+        let src = format!("{store} {new}");
+        let mut cache = perry_diagnostics::SourceCache::new();
+        let parsed = parse_typescript_with_cache(&src, path, &mut cache).expect("parse");
+        let mut set = PatchedBuiltins::new();
+        scan_module(&parsed.module, &mut set);
+        set_patched_builtins(std::sync::Arc::new(set));
+        let lowered = lower_module(&parsed.module, "new_reads_global_test", path);
+        clear_patched_builtins();
+        format!("{:?}", lowered.expect("lower")).contains("NewDynamic")
+    };
+    let news = ["new Date(1);", "new globalThis.Date(1);"];
+    let others = ["new Set([1]);", "new globalThis.URL(u);", "new Error(m);"];
+    for store in [
+        "globalThis.Date = f;",
+        "Date = f;",
+        "const g = globalThis; g.Date = f;",
+        "Object.defineProperty(globalThis, \"Date\", { value: f });",
+        "Object.assign(globalThis, { Date: f });",
+        "delete globalThis.Date;",
+        "[Date] = [f];",
+        "({ Date } = o);",
+        "({ a: Date } = o);",
+        "for (Date of fs);",
+    ] {
+        for new in news {
+            assert!(reads(store, new), "{store} {new}");
+        }
+        for new in others {
+            assert!(!reads(store, new), "{store} {new}");
+        }
+    }
+    // No store names the constructor on the global object.
+    for store in [
+        "",
+        "globalThis[k] = f;",
+        "const g = globalThis; g[k] = f;",
+        "Object.assign(globalThis, shims);",
+        "delete self[k];",
+        "h(globalThis); o.Date = f;",
+        "enum E { Date, Set }",
+        "o.Date = f;",
+        "function m(self) { self[k] = f; }",
+        "h(globalThis); o[k] = f;",
+    ] {
+        for new in news.iter().chain(&others) {
+            assert!(!reads(store, new), "{store} {new}");
+        }
+    }
+    // A binding of the name is not the global.
+    assert!(!reads("globalThis.Date = f; class Date {}", "new Date();"));
 }

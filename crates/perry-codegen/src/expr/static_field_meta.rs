@@ -124,7 +124,7 @@ fn emit_detached_static_put(
     field_name: &str,
     global_name: &str,
     value: &str,
-) -> usize {
+) -> (usize, String, String) {
     let current = ctx.block().load(DOUBLE, &format!("@{global_name}"));
     let bits = ctx.block().bitcast_double_to_i64(&current);
     let detached = ctx
@@ -139,18 +139,21 @@ fn emit_detached_static_put(
     ctx.block().cond_br(&detached, &slow_l, &fast_l);
     ctx.current_block = slow_idx;
     let (bytes, len) = static_field_name_bytes(ctx, field_name);
-    ctx.block().call_void(
-        "js_class_static_field_put",
-        &[
-            (crate::types::I32, &(class_id as i32).to_string()),
-            (PTR, &bytes),
-            (crate::types::I64, &len),
-            (DOUBLE, value),
-        ],
-    );
+    let (_, kept) = super::helpers::store_keeping_value(ctx, value, true, |ctx| {
+        ctx.block().call_void(
+            "js_class_static_field_put",
+            &[
+                (crate::types::I32, &(class_id as i32).to_string()),
+                (PTR, &bytes),
+                (crate::types::I64, &len),
+                (DOUBLE, value),
+            ],
+        );
+    });
+    let slow_end = ctx.current_block_label();
     ctx.block().br(&join_l);
     ctx.current_block = fast_idx;
-    join_idx
+    (join_idx, kept, slow_end)
 }
 
 fn private_static_storage_name(class_id: u32, field_name: &str) -> String {
@@ -262,10 +265,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ],
                 );
             }
-            if let Some(join_idx) = join_idx {
+            if let Some((join_idx, kept, detached_end)) = join_idx {
                 let join_l = ctx.block_label(join_idx);
+                let attached_end = ctx.current_block_label();
                 ctx.block().br(&join_l);
                 ctx.current_block = join_idx;
+                return Ok(ctx
+                    .block()
+                    .phi(DOUBLE, &[(&kept, &detached_end), (&v, &attached_end)]));
             }
             Ok(v)
         }

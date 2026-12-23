@@ -19,7 +19,7 @@
 //!   BYOB reads, expando properties), so an entry lives and dies with the
 //!   record of the id it was keyed by.
 
-use super::byob::ByobPending;
+use super::byob::{ByobExtent, ByobPending};
 use super::gc::{visit_stream_value_slot, StreamRootVisitor};
 use super::objects::{self, ctrl as ctrl_slot, reader as reader_slot, rs as rs_slot};
 use super::*;
@@ -247,6 +247,9 @@ pub(super) struct ReadableStreamData {
     /// `unshift_chunk` / `pop_chunk` / `clear_chunks` so the running
     /// `queue_total_size` stays in sync.
     pub(super) chunk_sizes: VecDeque<f64>,
+    /// [`ByobPending::extent`] of each parked `read(view)`, parallel to the
+    /// BYOB_PENDING slot.
+    pub(super) byob_extents: VecDeque<ByobExtent>,
     /// Running sum of `chunk_sizes` — what `desiredSize` subtracts from the
     /// highWaterMark (real ByteLengthQueuingStrategy accounting, #4915).
     pub(super) queue_total_size: f64,
@@ -256,7 +259,13 @@ pub(super) struct ReadableStreamData {
     /// of receiving a Web Streams controller.
     pub(super) pull_returns_byte_chunk: bool,
     pub(super) pulling: bool,
+    /// `pull()` runs and the stream asked for more since.
+    pub(super) pull_again: bool,
+    /// `start()` returned and its result settled: `pull()` may run.
     pub(super) started: bool,
+    /// Node's `closeRequested`: `close()` found chunks still queued. It stays
+    /// set once they are read.
+    pub(super) close_requested: bool,
     /// Per-controller cancel reason captured when `cancel()` is called.
     pub(super) canceled: bool,
     pub(super) disturbed: bool,
@@ -358,12 +367,15 @@ impl ReadableStreamData {
             body_consumer: None,
             state: ReadableState::Readable,
             chunk_sizes: VecDeque::new(),
+            byob_extents: VecDeque::new(),
             queue_total_size: 0.0,
             high_water_mark,
             is_byte_stream,
             pull_returns_byte_chunk: false,
             pulling: false,
+            pull_again: false,
             started: false,
+            close_requested: false,
             canceled: false,
             disturbed: false,
             tee_pulling: false,
@@ -419,6 +431,12 @@ impl ReadableStreamData {
         self.set_slot(rs_slot::QUEUE, undefined());
         self.chunk_sizes.clear();
         self.queue_total_size = 0.0;
+    }
+
+    /// The controller's `close()` on a readable stream.
+    pub(super) fn request_close(&mut self) {
+        self.state = ReadableState::Closed;
+        self.close_requested = !self.chunks_empty();
     }
 
     /// Number of queued chunks.
@@ -544,8 +562,8 @@ impl ReadableStreamData {
         self.set_slot(rs_slot::TEE_SOURCE, ref_value(source.unwrap_or(0)))
     }
 
-    /// Tee source: the promise its cancel() returns while both branches
-    /// cancel.
+    /// Cancelled tee branch: the promise its cancel() returned, pending until
+    /// the other branch is cancelled too or the source ends.
     pub(super) fn tee_cancel_promise(&self) -> Option<*mut Promise> {
         let p = promise_of(self.slot(rs_slot::TEE_CANCEL_PROMISE));
         (!p.is_null()).then_some(p)
@@ -555,6 +573,14 @@ impl ReadableStreamData {
             rs_slot::TEE_CANCEL_PROMISE,
             promise_value(promise.unwrap_or(std::ptr::null_mut())),
         )
+    }
+
+    /// Cancelled tee branch: its reason.
+    pub(super) fn tee_cancel_reason(&self) -> f64 {
+        self.slot(rs_slot::TEE_CANCEL_REASON)
+    }
+    pub(super) fn set_tee_cancel_reason(&self, reason: f64) {
+        self.set_slot(rs_slot::TEE_CANCEL_REASON, reason)
     }
 
     // ── transform bookkeeping (readable side of a TransformStream) ──
@@ -603,6 +629,7 @@ impl ReadableStreamData {
             promise_value(pending.promise),
         );
         objects::queue_push(self.obj(), rs_slot::BYOB_PENDING, view.get_nanbox_f64());
+        self.byob_extents.push_back(pending.extent);
     }
     pub(super) fn byob_push_front(&mut self, pending: ByobPending) {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -613,6 +640,7 @@ impl ReadableStreamData {
             f64::from_bits(pending.view_bits),
         );
         objects::queue_unshift(self.obj(), rs_slot::BYOB_PENDING, promise.get_nanbox_f64());
+        self.byob_extents.push_front(pending.extent);
     }
     /// Invalidate the current BYOB request object (if any): its pull-into was
     /// answered or drained, so it no longer names the controller.
@@ -620,6 +648,7 @@ impl ReadableStreamData {
         let request = self.slot(rs_slot::BYOB_REQUEST);
         if !is_undefined(request) {
             objects::set_slot(request, objects::req::CONTROLLER, undefined());
+            objects::set_slot(request, objects::req::VIEW, undefined());
             self.set_slot(rs_slot::BYOB_REQUEST, undefined());
         }
     }
@@ -631,7 +660,11 @@ impl ReadableStreamData {
         let view_bits = objects::queue_shift(obj, rs_slot::BYOB_PENDING)
             .unwrap_or_else(undefined)
             .to_bits();
-        Some(ByobPending { promise, view_bits })
+        Some(ByobPending {
+            promise,
+            view_bits,
+            extent: self.byob_extents.pop_front().unwrap_or_default(),
+        })
     }
     pub(super) fn byob_front_view(&self) -> Option<u64> {
         let obj = self.obj();
@@ -639,10 +672,13 @@ impl ReadableStreamData {
             .then(|| objects::queue_get(obj, rs_slot::BYOB_PENDING, 1).to_bits())
     }
     /// Detach every pending BYOB read: a flat JS array value of
-    /// (promise, view) pairs.
-    pub(super) fn take_byob_pending(&mut self) -> f64 {
+    /// (promise, view) pairs, and their extents.
+    pub(super) fn take_byob_pending(&mut self) -> (f64, VecDeque<ByobExtent>) {
         self.drop_byob_request();
-        objects::queue_take(self.obj(), rs_slot::BYOB_PENDING)
+        (
+            objects::queue_take(self.obj(), rs_slot::BYOB_PENDING),
+            std::mem::take(&mut self.byob_extents),
+        )
     }
 
     // ── native producer / body consumer promises ──
@@ -708,9 +744,15 @@ pub(super) struct WritableStreamData {
     pub(super) transform_pending_writes: usize,
     /// #6607: the close-request promise deferred until those jobs drain.
     pub(super) transform_pending_close: Option<*mut Promise>,
+    /// A transform() or flush() of the owner began and has not settled.
+    pub(super) transform_running: bool,
+    /// The answer of an `abort()` that waits for it (`transform_abort_waits`).
+    pub(super) transform_pending_abort: Option<*mut Promise>,
     /// `controller.error(e)` while a write is in flight: the stream errors
     /// with `e` once that write settles (WritableStreamStartErroring, then
-    /// WritableStreamFinishErroring when nothing is in flight).
+    /// WritableStreamFinishErroring when nothing is in flight). The writable
+    /// side of a TransformStream is `Errored` meanwhile, and only its `closed`
+    /// waits (`transform_error_writable`).
     pub(super) pending_error: Option<u64>,
     /// The controller's [[abortController]] (NaN-boxed object bits, 0 until
     /// `controller.signal` is first read); `abort()` signals it.
@@ -750,6 +792,8 @@ impl WritableStreamData {
             owner_transform: None,
             transform_pending_writes: 0,
             transform_pending_close: None,
+            transform_running: false,
+            transform_pending_abort: None,
             pending_error: None,
             abort_controller: 0,
             aborted: false,
@@ -785,8 +829,13 @@ impl WritableStreamData {
         if self.state == WritableState::Errored {
             visit_stream_value_slot(visitor, &mut self.error_value);
         }
-        if let Some(promise) = self.transform_pending_close.as_mut() {
-            visitor.visit_raw_mut_ptr_slot(promise);
+        for promise in [
+            &mut self.transform_pending_close,
+            &mut self.transform_pending_abort,
+        ] {
+            if let Some(promise) = promise {
+                visitor.visit_raw_mut_ptr_slot(promise);
+            }
         }
         if let Some(error) = self.pending_error.as_mut() {
             visit_stream_value_slot(visitor, error);
@@ -816,6 +865,7 @@ impl WritableStreamData {
             || promise(self.closed_promise)
             || promise(self.close_request_promise)
             || self.transform_pending_close.is_some_and(promise)
+            || self.transform_pending_abort.is_some_and(promise)
     }
 }
 
@@ -1575,6 +1625,7 @@ pub(crate) fn transform_side_tables_hold_for_test(id: usize) -> bool {
             s.owner_transform.is_some()
                 || s.transform_pending_writes != 0
                 || s.transform_pending_close.is_some()
+                || s.transform_pending_abort.is_some()
         })
         .unwrap_or(false)
         || ts_exists(TsRef(id))

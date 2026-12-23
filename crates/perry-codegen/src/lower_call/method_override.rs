@@ -917,7 +917,9 @@ pub(super) fn emit_guarded_direct_method_call(
     let multi_arm = !subclass_arms.is_empty();
     let inline_single_arm = shape_only_guard && !multi_arm;
     // Feedback builds retain their observation guard.
+    // A certificate ends the guard block itself and leaves no runtime guard.
     let probe_before_runtime_guard = !shape_only_guard
+        && certificate.is_none()
         && !multi_arm
         && !crate::expr::typed_feedback_emission_enabled()
         && method_inline_probe_enabled();

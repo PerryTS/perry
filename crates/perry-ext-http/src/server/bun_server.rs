@@ -1,7 +1,6 @@
 //! Bun-compatible `serve()` facade over Perry's native HTTP server.
 
 use std::collections::HashMap;
-use std::os::raw::c_int;
 use std::sync::Mutex;
 
 use perry_ffi::{
@@ -83,25 +82,11 @@ unsafe extern "C" {
     fn js_abort_controller_abort_reason(controller: *mut perry_ffi::ObjectHeader, reason: f64);
     fn js_dom_exception_new(message: f64, name: f64) -> *mut perry_ffi::ObjectHeader;
     fn js_promise_resolve(promise: *mut Promise, value: f64);
-    fn js_get_exception() -> f64;
-    fn js_clear_exception();
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_object_get_field_by_name(
         obj: *const perry_ffi::ObjectHeader,
         key: *const StringHeader,
     ) -> JsValue;
-}
-
-unsafe extern "C" {
-    /// perry-runtime's runtime trap (`exception::js_trap_call`): pushes a
-    /// handler entry, runs `body(ctx)` under the landing-pad shim, pops the
-    /// entry. 0 = returned, 1 = a JS throw landed (value in the exception
-    /// slot, not yet cleared). Nounwind on purpose: nothing unwinds out of it,
-    /// and a `"C-unwind"` declaration would plant terminate pads in callers.
-    fn js_trap_call(
-        body: unsafe extern "C-unwind" fn(*mut core::ffi::c_void),
-        ctx: *mut core::ffi::c_void,
-    ) -> c_int;
 }
 
 #[derive(Clone, Copy)]
@@ -217,54 +202,16 @@ pub(crate) struct ClosureCallResult {
     pub(crate) thrown: Option<f64>,
 }
 
-/// Run `f` under the runtime's trap; `None` when a JS throw landed.
-fn trap<R, F: FnOnce() -> R>(f: F) -> Option<R> {
-    struct Ctx<F, R> {
-        f: Option<F>,
-        ret: Option<R>,
-    }
-    unsafe extern "C-unwind" fn invoke<F: FnOnce() -> R, R>(raw: *mut core::ffi::c_void) {
-        let ctx = unsafe { &mut *(raw as *mut Ctx<F, R>) };
-        let f = ctx.f.take().expect("trap shim invoked body twice");
-        ctx.ret = Some(f());
-    }
-    let mut ctx = Ctx {
-        f: Some(f),
-        ret: None,
-    };
-    let rc = unsafe {
-        js_trap_call(
-            invoke::<F, R>,
-            &mut ctx as *mut Ctx<_, R> as *mut core::ffi::c_void,
-        )
-    };
-    if rc == 0 {
-        Some(
-            ctx.ret
-                .take()
-                .expect("trap shim returned without a body result"),
-        )
-    } else {
-        None
-    }
-}
-
 pub(crate) unsafe fn call_catching(f: impl FnOnce() -> f64) -> ClosureCallResult {
-    unsafe {
-        match trap(f) {
-            Some(value) => ClosureCallResult {
-                value,
-                thrown: None,
-            },
-            None => {
-                let exception = js_get_exception();
-                js_clear_exception();
-                ClosureCallResult {
-                    value: f64::from_bits(TAG_UNDEFINED),
-                    thrown: Some(exception),
-                }
-            }
-        }
+    match perry_ffi::catch_throw(f) {
+        Ok(value) => ClosureCallResult {
+            value,
+            thrown: None,
+        },
+        Err(exception) => ClosureCallResult {
+            value: f64::from_bits(TAG_UNDEFINED),
+            thrown: Some(exception),
+        },
     }
 }
 
@@ -564,9 +511,9 @@ fn exchange_is_gone(request: f64, response: f64) -> bool {
     let Some(state) = response_state(response) else {
         return true;
     };
-    state.turnloop.is_some_and(|(conn, _)| {
+    state.turnloop.is_some_and(|(conn, seq)| {
         let _scope = TransientRootScope::enter();
-        !route::is_live(&conn.root(response_socket(response)))
+        !route::is_live(&conn.root(response_socket(response)), seq)
     })
 }
 
@@ -980,7 +927,6 @@ pub(crate) fn process_pending_promises() -> i32 {
             request: entry.request.get(),
             response: entry.response.get(),
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,

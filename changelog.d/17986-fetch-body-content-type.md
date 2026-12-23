@@ -1,0 +1,5 @@
+`new Response(body)`, `new Request(url, { body })` and `fetch(url, { body })` set the `Content-Type` that the body gives, as Node does: the multipart type with its boundary for a `FormData`, the `type` of a `Blob` or `File`, `application/x-www-form-urlencoded;charset=UTF-8` for a `URLSearchParams`, and `text/plain;charset=UTF-8` for a string or a value converted to one. A `Content-Type` in the init wins. `new Response(form).formData()` therefore reads the form back. An instance of a class that extends `Blob` or `FormData` is sent as its content instead of `[object Blob]`.
+
+The `toString` of a body runs before the getters of the init, and a `statusText` that is not a string is converted instead of dropped. The multipart boundary is random, and line breaks in a form's names and text values are sent as CRLF.
+
+The `statusText` and `headers` that an init gives `Response.json` are intact when the `toJSON` of the data allocates, and so are the `headers` of a `new Response` whose body is an async iterable; they could be lost or replaced by other data.

@@ -549,6 +549,7 @@ pub(crate) fn lower_module_decl(
                                 source.clone()
                             };
                             ctx.register_native_module(local.clone(), native_source, None);
+                            ctx.native_namespace_imports.insert(local.clone());
                             // Also register as builtin module alias so method-level
                             // recognition works (child_process, fs, os, etc.)
                             ctx.register_builtin_module_alias(local.clone(), source.clone());

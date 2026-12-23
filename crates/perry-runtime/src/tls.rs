@@ -283,6 +283,11 @@ fn get_field(obj: *mut ObjectHeader, name: &str) -> f64 {
     })
 }
 
+/// `get_field` of options that a getter may move.
+fn rooted_field(obj: &crate::gc::RuntimeHandle<'_>, name: &str) -> f64 {
+    obj.with_mut_ptr(|obj| get_field(obj, name))
+}
+
 unsafe fn set_rooted_object_field(obj: &crate::gc::RuntimeHandle<'_>, name: &str, value: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -792,11 +797,13 @@ fn material_values(
         return Ok(Vec::new());
     }
     if let Some(arr) = array_ptr(value) {
-        let len = crate::array::js_array_length(arr);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let arr = scope.root_raw_mut_ptr(arr);
+        let len = arr.with_mut_ptr(|arr: *mut ArrayHeader| crate::array::js_array_length(arr));
         let mut out = Vec::new();
         for i in 0..len {
             out.extend(material_values(
-                crate::array::js_array_get_f64(arr, i),
+                arr.with_mut_ptr(|arr: *mut ArrayHeader| crate::array::js_array_get_f64(arr, i)),
                 allow_key_object,
                 true,
             )?);
@@ -920,16 +927,21 @@ fn throw_plain_error(message: &str) -> ! {
     crate::exception::throw_core(err)
 }
 
-fn validate_material_property(obj: *mut ObjectHeader, field: &str, allow_key_object: bool) {
-    let value = get_field(obj, field);
-    let materials = material_values(value, allow_key_object, false).unwrap_or_else(|_| {
+fn validate_material_property(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    field: &str,
+    allow_key_object: bool,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(rooted_field(obj, field));
+    let materials = material_values(value.get_nanbox_f64(), allow_key_object, false).unwrap_or_else(|_| {
         let message = format!(
             "The \"options.{field}\" property must be of type string or an instance of Buffer, TypedArray, DataView, or an array of those values. Received {}",
-            crate::fs::validate::describe_received(value)
+            crate::fs::validate::describe_received(value.get_nanbox_f64())
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
     });
-    for material in materials {
+    for material in &materials {
         if material.is_empty() {
             continue;
         }
@@ -946,10 +958,17 @@ fn validate_material_property(obj: *mut ObjectHeader, field: &str, allow_key_obj
             );
         }
     }
+    let texts: Vec<_> = materials.iter().map(String::as_str).collect();
+    let text = match texts[..] {
+        _ if is_falsy_material(value.get_nanbox_f64()) => f64::from_bits(TAG_UNDEFINED),
+        [text] if array_ptr(value.get_nanbox_f64()).is_none() => string_value(text),
+        _ => string_array(&texts),
+    };
+    unsafe { set_rooted_object_field(obj, field, text) };
 }
 
-fn validate_algorithm_options(obj: *mut ObjectHeader) {
-    let sigalgs = get_field(obj, "sigalgs");
+fn validate_algorithm_options(obj: &crate::gc::RuntimeHandle<'_>) {
+    let sigalgs = rooted_field(obj, "sigalgs");
     if !JSValue::from_bits(sigalgs.to_bits()).is_undefined() {
         let Some(value) = strict_string(sigalgs) else {
             let message = format!(
@@ -963,7 +982,7 @@ fn validate_algorithm_options(obj: *mut ObjectHeader) {
         }
     }
 
-    let curve = get_field(obj, "ecdhCurve");
+    let curve = rooted_field(obj, "ecdhCurve");
     if !JSValue::from_bits(curve.to_bits()).is_undefined() {
         let Some(value) = strict_string(curve) else {
             let message = format!(
@@ -977,7 +996,7 @@ fn validate_algorithm_options(obj: *mut ObjectHeader) {
         }
     }
 
-    let ciphers = get_field(obj, "ciphers");
+    let ciphers = rooted_field(obj, "ciphers");
     if !JSValue::from_bits(ciphers.to_bits()).is_undefined() {
         let Some(value) = strict_string(ciphers) else {
             let message = format!(
@@ -992,8 +1011,8 @@ fn validate_algorithm_options(obj: *mut ObjectHeader) {
     }
 }
 
-fn validate_certificate_compression(obj: *mut ObjectHeader) {
-    let value = get_field(obj, "certificateCompression");
+fn validate_certificate_compression(obj: &crate::gc::RuntimeHandle<'_>) {
+    let value = rooted_field(obj, "certificateCompression");
     let js = JSValue::from_bits(value.to_bits());
     if js.is_undefined() || js.is_null() {
         return;
@@ -1021,7 +1040,7 @@ fn validate_certificate_compression(obj: *mut ObjectHeader) {
             );
         }
     }
-    if len > 0 && value_to_string(get_field(obj, "maxVersion")).as_deref() == Some("TLSv1.2") {
+    if len > 0 && value_to_string(rooted_field(obj, "maxVersion")).as_deref() == Some("TLSv1.2") {
         crate::fs::validate::throw_type_error_with_code(
             "Certificate compression requires TLSv1.3",
             "ERR_INVALID_ARG_VALUE",
@@ -1029,16 +1048,23 @@ fn validate_certificate_compression(obj: *mut ObjectHeader) {
     }
 }
 
-fn validate_secure_context_options(options: f64) {
+/// The options of `createSecureContext`, each read once, so that the value
+/// checked is the value used; `key`, `cert` and `ca` as text.
+fn read_secure_context_options(options: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let read = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let options = options.get_nanbox_f64();
     let js = JSValue::from_bits(options.to_bits());
+    let result = || read.with_mut_ptr(|read: *mut ObjectHeader| ptr_value(read));
     if js.is_undefined() || js.is_null() {
-        return;
+        return result();
     }
-    let Some(obj) = object_ptr(options) else {
+    let Some(source) = object_ptr(options).map(|obj| scope.root_raw_mut_ptr(obj)) else {
         // createSecureContext treats falsy primitive options like an omitted
         // options object. This is an observable Node compatibility quirk.
         if !crate::value::js_is_truthy(options).eq(&1) {
-            return;
+            return result();
         }
         let message = format!(
             "The \"options\" argument must be of type object. Received {}",
@@ -1046,34 +1072,50 @@ fn validate_secure_context_options(options: f64) {
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     };
-    validate_protocol_version(get_field(obj, "minVersion"), "minVersion");
-    validate_protocol_version(get_field(obj, "maxVersion"), "maxVersion");
-    let secure_protocol = get_field(obj, "secureProtocol");
-    if !JSValue::from_bits(secure_protocol.to_bits()).is_undefined() {
-        let Some(protocol) = value_to_string(secure_protocol) else {
-            crate::fs::validate::throw_type_error_with_code(
-                "Invalid TLS protocol method",
-                "ERR_TLS_INVALID_PROTOCOL_METHOD",
-            );
-        };
-        if !matches!(protocol.as_str(), "TLSv1_2_method" | "TLS_method") {
-            crate::fs::validate::throw_type_error_with_code(
-                "Invalid TLS protocol method",
-                "ERR_TLS_INVALID_PROTOCOL_METHOD",
-            );
+    for name in SECURE_CONTEXT_FIELDS.iter().chain(&[
+        "sigalgs",
+        "ecdhCurve",
+        "ciphers",
+        "certificateCompression",
+        "passphrase",
+        "pfx",
+    ]) {
+        let value = rooted_field(&source, name);
+        if !JSValue::from_bits(value.to_bits()).is_undefined() {
+            unsafe { set_rooted_object_field(&read, name, value) };
         }
-        if !JSValue::from_bits(get_field(obj, "minVersion").to_bits()).is_undefined()
-            || !JSValue::from_bits(get_field(obj, "maxVersion").to_bits()).is_undefined()
-        {
+    }
+    let obj = read;
+    if let Some(method) =
+        strict_string(rooted_field(&obj, "secureProtocol")).filter(|method| !method.is_empty())
+    {
+        for bound in ["minVersion", "maxVersion"] {
+            let version = rooted_field(&obj, bound);
+            let js = JSValue::from_bits(version.to_bits());
+            if !js.is_undefined() && !js.is_null() {
+                let version = value_to_string(version).unwrap_or_default();
+                crate::fs::validate::throw_type_error_with_code(
+                    &format!("TLS protocol version \"{version}\" conflicts with secureProtocol \"{method}\""),
+                    "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
+                );
+            }
+        }
+        if method_versions(&method).is_none() {
+            let message = match method.get(..6) {
+                Some(old @ ("SSLv2_" | "SSLv3_")) => format!("{} methods disabled", &old[..5]),
+                _ => format!("Unknown method: {method}"),
+            };
             crate::fs::validate::throw_type_error_with_code(
-                "TLS protocol version conflict",
-                "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
+                &message,
+                "ERR_TLS_INVALID_PROTOCOL_METHOD",
             );
         }
     }
-    validate_algorithm_options(obj);
-    validate_certificate_compression(obj);
-    let passphrase = get_field(obj, "passphrase");
+    validate_protocol_version(rooted_field(&obj, "minVersion"), "minVersion");
+    validate_protocol_version(rooted_field(&obj, "maxVersion"), "maxVersion");
+    validate_algorithm_options(&obj);
+    validate_certificate_compression(&obj);
+    let passphrase = rooted_field(&obj, "passphrase");
     let passphrase_js = JSValue::from_bits(passphrase.to_bits());
     if !passphrase_js.is_undefined()
         && !passphrase_js.is_null()
@@ -1085,15 +1127,16 @@ fn validate_secure_context_options(options: f64) {
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
-    validate_material_property(obj, "cert", false);
-    validate_material_property(obj, "key", true);
-    validate_material_property(obj, "ca", false);
-    let pfx = get_field(obj, "pfx");
+    validate_material_property(&obj, "cert", false);
+    validate_material_property(&obj, "key", true);
+    validate_material_property(&obj, "ca", false);
+    let pfx = rooted_field(&obj, "pfx");
     if !JSValue::from_bits(pfx.to_bits()).is_undefined() && !is_falsy_material(pfx) {
         if value_to_bytes(pfx).is_none() {
             throw_error_with_code("ERR_CRYPTO_OPERATION_FAILED", "Unable to load PFX material");
         }
     }
+    result()
 }
 
 #[unsafe(no_mangle)]
@@ -1184,8 +1227,11 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     let Some(obj) = object_ptr(options) else {
         return;
     };
+    // TLS over the caller's own socket opens no connection.
+    let socket = JSValue::from_bits(get_field(obj, "socket").to_bits());
+    let dials = socket.is_undefined() || socket.is_null();
     let port = get_field(obj, "port");
-    if object_has_own(obj, "port") {
+    if dials && object_has_own(obj, "port") {
         let port_js = JSValue::from_bits(port.to_bits());
         if !port_js.is_number() {
             crate::fs::validate::throw_type_error_with_code(
@@ -1194,7 +1240,7 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
             );
         }
         crate::net_validate::js_net_validate_connect_port(port);
-    } else if require_endpoint && !object_has_own(obj, "socket") {
+    } else if require_endpoint && dials {
         crate::fs::validate::throw_type_error_with_code(
             "The \"options.port\" argument must be specified",
             "ERR_MISSING_ARGS",
@@ -1237,42 +1283,77 @@ pub extern "C" fn js_tls_validate_positional_connect_options(options: f64) {
 }
 
 fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
-    let direct = object_ptr(options)
+    let given = |value: f64| {
+        let js = JSValue::from_bits(value.to_bits());
+        !js.is_undefined() && !js.is_null()
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let direct = object_ptr(options.get_nanbox_f64())
         .map(|object| get_field(object, name))
         .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED));
-    if !JSValue::from_bits(direct.to_bits()).is_undefined() {
+    if given(direct) {
         return Some(direct);
     }
-    if let Some(context) = object_ptr(options)
-        .map(|object| get_field(object, "secureContext"))
+    if let Some(context) = object_ptr(options.get_nanbox_f64())
+        .map(|object| js_tls_secure_context_fields(get_field(object, "secureContext")))
         .and_then(object_ptr)
     {
         let value = get_field(context, name);
-        if !JSValue::from_bits(value.to_bits()).is_undefined() {
+        if given(value) {
             return Some(value);
         }
     }
     None
 }
 
-/// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2 and bit 1 is
-/// TLS 1.3. Per-call options (including a SecureContext) win over mutable
-/// module defaults.
+/// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2, bit 1 is TLS 1.3,
+/// or `TLS_VERSIONS_NONE`. Per-call options (including a SecureContext) win over
+/// mutable module defaults.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
-    let min = explicit_tls_option(options, "minVersion")
-        .or_else(|| crate::object::native_namespace_prop_override_get("tls", "DEFAULT_MIN_VERSION"))
-        .unwrap_or_else(|| string_value("TLSv1.2"));
-    let max = explicit_tls_option(options, "maxVersion")
-        .or_else(|| crate::object::native_namespace_prop_override_get("tls", "DEFAULT_MAX_VERSION"))
-        .unwrap_or_else(|| string_value("TLSv1.3"));
-    let min = value_to_string(min).unwrap_or_else(|| "TLSv1.2".to_string());
-    let max = value_to_string(max).unwrap_or_else(|| "TLSv1.3".to_string());
-    match (min.as_str(), max.as_str()) {
-        ("TLSv1.3", _) => 0b10,
-        (_, "TLSv1.2") => 0b01,
-        _ => 0b11,
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let method = explicit_tls_option(options.get_nanbox_f64(), "secureProtocol")
+        .and_then(strict_string)
+        .and_then(|method| method_versions(&method));
+    let bound = |name, default_name, default| {
+        explicit_tls_option(options.get_nanbox_f64(), name)
+            .or_else(|| crate::object::native_namespace_prop_override_get("tls", default_name))
+            .and_then(value_to_string)
+            .and_then(|version| VERSIONS.iter().position(|it| *it == version))
+            .unwrap_or(default)
+    };
+    let (min, max) = method.unwrap_or((None, 3));
+    let min = min.unwrap_or_else(|| bound("minVersion", "DEFAULT_MIN_VERSION", 2));
+    let max = match method {
+        Some(_) => max,
+        None => bound("maxVersion", "DEFAULT_MAX_VERSION", 3),
+    };
+    let allows = |version| i32::from((min..=max).contains(&version));
+    match allows(2) | allows(3) << 1 {
+        0 => perry_abi::TLS_VERSIONS_NONE,
+        mask => mask,
     }
+}
+
+const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
+
+/// The oldest and newest of `VERSIONS` that a `secureProtocol` allows; without
+/// an oldest one, `DEFAULT_MIN_VERSION` holds.
+fn method_versions(method: &str) -> Option<(Option<usize>, usize)> {
+    let method = method.strip_suffix("_method")?;
+    let side = method
+        .strip_suffix("_server")
+        .or(method.strip_suffix("_client"));
+    Some(match side.unwrap_or(method) {
+        "TLS" => (Some(0), 3),
+        "SSLv23" => (None, 2),
+        "TLSv1" => (Some(0), 0),
+        "TLSv1_1" => (Some(1), 1),
+        "TLSv1_2" => (Some(2), 2),
+        _ => return None,
+    })
 }
 
 fn ensure_secure_context_prototype() {
@@ -1320,8 +1401,7 @@ pub extern "C" fn js_tls_create_secure_context(options: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options);
-    validate_secure_context_options(options.get_nanbox_f64());
+    let options = scope.root_nanbox_f64(read_secure_context_options(options));
     let constructor =
         scope.root_nanbox_f64(crate::object::native_module::tls_secure_context_export(0));
     attach_secure_context_constructor_prototype(constructor.get_nanbox_f64());
@@ -1353,23 +1433,53 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
             prototype.with_mut_ptr(|prototype: *mut ObjectHeader| ptr_value(prototype)),
         );
     }
-    for name in [
-        "ca",
-        "cert",
-        "key",
-        "minVersion",
-        "maxVersion",
-        "ALPNProtocols",
-    ] {
-        let Some(options_obj) = object_ptr(options.get_nanbox_f64()) else {
-            break;
-        };
-        let value = scope.root_nanbox_f64(get_field(options_obj, name));
-        if !JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_undefined() {
-            unsafe { set_rooted_object_field(&obj, name, value.get_nanbox_f64()) };
+    // They stand in for Node's native context, so the program does not see them.
+    let hidden = crate::object::PropertyAttrs::new(true, false, true);
+    for name in SECURE_CONTEXT_FIELDS {
+        let value = object_ptr(options.get_nanbox_f64()).map(|options| get_field(options, name));
+        if let Some(value) = value.filter(|it| it.to_bits() != TAG_UNDEFINED) {
+            unsafe { set_rooted_object_field(&context, name, value) };
+            context.with_mut_ptr(|context: *mut ObjectHeader| {
+                crate::object::set_property_attrs(context as usize, name.to_owned(), hidden)
+            });
         }
     }
     obj.with_mut_ptr(|obj: *mut ObjectHeader| ptr_value(obj))
+}
+
+/// What a SecureContext keeps of its options, in its `context`.
+const SECURE_CONTEXT_FIELDS: [&str; 9] = [
+    "ca",
+    "cert",
+    "crl",
+    "key",
+    "minVersion",
+    "maxVersion",
+    "secureProtocol",
+    "ALPNProtocols",
+    "allowPartialTrustChain",
+];
+
+/// The object with the `SECURE_CONTEXT_FIELDS` of `value`: the `context` of a
+/// SecureContext or of an object that inherits from one, else `value`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_secure_context_fields(value: f64) -> f64 {
+    if !js_tls_is_secure_context(value) {
+        return value;
+    }
+    object_ptr(value).map_or(value, |object| get_field(object, "context"))
+}
+
+/// `value instanceof tls.SecureContext`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_is_secure_context(mut value: f64) -> bool {
+    while object_ptr(value).is_some() {
+        if is_secure_context_instance(value) {
+            return true;
+        }
+        value = crate::object::js_object_get_prototype_of(value);
+    }
+    false
 }
 
 pub(crate) unsafe fn construct_registered_tls_class(

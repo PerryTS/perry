@@ -92,28 +92,37 @@ pub(crate) unsafe fn cleanup_request_signal(request_handle: Handle) {
 
 pub(crate) unsafe fn handle_request_signal_abort(request_handle: Handle) {
     unsafe {
-        let already_done =
+        let (already_done, socket_due) =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
                 let was = request.completed;
                 request.completed = true;
-                was
+                (was, request.socket_due)
             })
-            .unwrap_or(true);
+            .unwrap_or((true, false));
         cleanup_request_signal(request_handle);
         if already_done {
             return;
         }
-        client_events::fire_request_error_listeners(request_handle, js_abort_error_value());
-        client_events::fire_request_close_once(request_handle);
-        if let Some((agent_handle, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| (request.agent_handle, request.socket_handle))
+        let error = js_abort_error_value();
+        if socket_due {
+            if let Some(request) = get_handle_mut::<ClientRequestHandle>(request_handle) {
+                request.program_error_bits = error.to_bits();
+            }
+            return;
+        }
+        if let Some(request) = get_handle_mut::<ClientRequestHandle>(request_handle) {
+            request.program_error_bits = error.to_bits();
+        }
+        if let Some((pooled, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .map(|request| (request.agent_active, request.socket_handle))
         {
-            if agent_handle == 0 && socket != 0 {
+            if !pooled && socket != 0 {
                 if let Some(socket) = crate::current_request_socket(request_handle) {
                     perry_ext_net::native_transport::destroy(socket.value());
                 }
             }
         }
-        finish_agent_request(request_handle, false);
+        agent::connect::discard(request_handle);
+        end_request(request_handle);
     }
 }

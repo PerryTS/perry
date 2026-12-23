@@ -528,7 +528,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         );
     }
     if announce {
-        crate::server::server::emit_connection(server.address(), socket.value());
+        crate::server::server::emit_to_listeners(server.address(), "connection", &[socket.value()]);
     }
     if socket.is_current() {
         refresh_deadline(&socket);
@@ -1115,7 +1115,6 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
             request: f64::from_bits(JsValue::UNDEFINED.bits()),
             response: f64::from_bits(JsValue::UNDEFINED.bits()),
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue,

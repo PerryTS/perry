@@ -158,10 +158,9 @@ tls = ["tls-runtime"]
 external-net-tls = ["tls-runtime"]
 tls-runtime = [
     "async-bridge",
+    "dep:perry-ext-net",
     "dep:perry-tls-session",
     "dep:rustls",
-    "dep:rustls-pemfile",
-    "dep:x509-cert",
 ]
 
 # Retains the TLS module/server and TLSSocket dispatch surface when `node:tls`
@@ -169,10 +168,9 @@ tls-runtime = [
 # in because the wrapper owns client sockets and their event pump.
 external-tls-server = [
     "async-bridge",
+    "dep:perry-ext-net",
     "dep:perry-tls-session",
     "dep:rustls",
-    "dep:rustls-pemfile",
-    "dep:x509-cert",
 ]
 
 # Databases
@@ -273,6 +271,8 @@ container = ["dep:perry-container-compose", "async-bridge"]
 
 [dependencies]
 perry-ext-bcrypt = { workspace = true, optional = true }
+# The server TLS configuration `tls` shares with `https` and `http2`.
+perry-ext-net = { workspace = true, optional = true }
 perry-ext-zlib = { workspace = true, optional = true }
 perry-ffi.workspace = true
 perry-runtime = { workspace = true, features = ["stdlib"] }
@@ -324,14 +324,13 @@ dashmap.workspace = true
 # sans-I/O session (declared with the turnloop client engines above), not on
 # tokio-rustls (turnloop P8 group H).
 rustls = { workspace = true, optional = true }
-rustls-pemfile = { workspace = true, optional = true }
 
 # Database
 #
 # No sqlx / redis / mongodb / bson here any more (turnloop P8 group H): the
 # bundled copies that needed them were deleted, and the perry-ext-* wrappers
 # carry their own edges. rusqlite stays — it is not a tokio driver.
-rusqlite = { version = "0.43", features = ["bundled", "column_decltype", "limits", "session"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled", "column_decltype", "limits", "session"], optional = true }
 
 # Crypto
 # SHA-384/512 contexts come from OpenSSL's CPU-dispatched fixed contexts
@@ -430,7 +429,8 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10): these tests
 # link the runtime without a compiled program.
-perry-runtime = { workspace = true, features = ["test-layout-descriptors", "declaration-guard"] }
+# gc-test-hooks: the streams collection points poison the from-space they retire.
+perry-runtime = { workspace = true, features = ["test-layout-descriptors", "declaration-guard", "gc-test-hooks"] }
 # Property tests for the container FFI bridge (gated behind `container` feature
 # at the test-file level via `#[cfg(feature = "container")]`).
 proptest = "1"
