@@ -7,7 +7,9 @@ use crate::builtins::effects;
 use crate::builtins::*;
 
 /// What iterating `t` yields: each index below the length, `undefined` at
-/// a hole (`Model::hole`). It depends on `t` alone: one node per token,
+/// a hole (`Model::hole`), and at any index of an array-like (ArrayIterator
+/// reads each by Get alone, 23.1.5.1; the length anew at every step, so a
+/// shortened Array ends the iteration). It depends on `t` alone: one node per token,
 /// made by the first call that iterates `t`; each call reads it through
 /// its own edge.
 fn arr_iterated(m: &mut Model, t: Tok) -> NodeId {
@@ -21,6 +23,8 @@ fn arr_iterated(m: &mut Model, t: Tok) -> NodeId {
     if m.is_arr(t) {
         let h = m.hole(t);
         m.edge(h, n);
+    } else if !m.typed_array_elements(t) {
+        m.add_prim(n, prim::UNDEF);
     }
     n
 }
@@ -614,13 +618,15 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 site_tmpl(m, call, "Array")
             };
             if dense {
-                let source_holes = m.hole(t);
                 if name == Some("slice") {
+                    let source_holes = m.hole(t);
                     let out_holes = m.hole(out);
                     m.edge(source_holes, out_holes);
                 } else {
+                    // Rule R-GET-ABSENT: each index by Get alone.
+                    let got = m.index_get(t);
                     let out_elems = m.field_any(out);
-                    m.edge(source_holes, out_elems);
+                    m.edge(got, out_elems);
                 }
             }
             // Rule COPY-LEN: `slice()` copies every index below the
@@ -701,46 +707,25 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     },
                 );
             }
+            // SortIndexedProperties with read-through-holes (23.1.3.34 step
+            // 5): each index by Get alone (`index_get`). The comparator never
+            // gets an `undefined` (CompareArrayElements steps 1-3).
             let out = site_tmpl(m, call, "Array");
             let ofa = m.field_any(out);
-            m.edge(elems, ofa);
+            let got = m.index_get(t);
+            m.edge(got, ofa);
             ret_tok(m, call, out);
         }
         // `forEach` is declared, kept here: its declaration passes the
         // callback a Map/Set receiver's key as the second argument
         // (`prim(num) | elems(this)`), an array's is a number. `map` and
-        // `filter` run their declarations (`species(this, ...)`). `find` is
-        // kept here for the absent indices its declaration does not name.
-        Some("forEach" | "find" | "findIndex" | "findLast" | "findLastIndex" | "flatMap") => {
+        // `filter` run their declarations (`species(this, ...)`).
+        Some("forEach" | "flatMap") => {
             let Some(&cb) = c.arg(0) else {
                 return;
             };
             let this = this_arg(m, 1);
-            // FindViaPredicate (23.1.3.12.1) reads every index below `length`
-            // with no HasProperty test, so the callback gets `undefined` for a
-            // hole and for any index an array-like lacks. `forEach` and
-            // `flatMap` skip those.
-            let value = if matches!(name, Some("forEach" | "flatMap")) {
-                elems
-            } else {
-                let v = m.node_l("find-value");
-                m.edge(elems, v);
-                if m.is_arr(t) {
-                    let holes = m.hole(t);
-                    m.edge(holes, v);
-                    // `length` is read once, so an Array that may shrink (in
-                    // the callback) is read past its end.
-                    if m.unit_mode || m.arr_shrunk.contains(&t) {
-                        m.add_prim(v, prim::UNDEF);
-                    } else {
-                        m.kept_reads.entry(t).or_default().push((num, v));
-                    }
-                } else {
-                    m.add_prim(v, prim::UNDEF);
-                }
-                v
-            };
-            let r = cb_call(m, call, cb, this, vec![value, num, recv], ArgList::Complete);
+            let r = cb_call(m, call, cb, this, vec![elems, num, recv], ArgList::Complete);
             match name {
                 Some("flatMap") => {
                     let out = site_tmpl(m, call, "Array");
@@ -760,12 +745,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     );
                     ret_tok(m, call, out);
                 }
-                Some("find" | "findLast") => {
-                    m.edge(elems, c.ret);
-                    ret_prim(m, call, prim::UNDEF);
-                }
-                Some("forEach") => ret_prim(m, call, prim::UNDEF),
-                _ => ret_prim(m, call, prim::NUM),
+                _ => ret_prim(m, call, prim::UNDEF),
             }
         }
         Some("reduce" | "reduceRight") => {
