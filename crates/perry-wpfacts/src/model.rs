@@ -83,6 +83,10 @@ pub const IDX_ENUM_CHAIN: u16 = 66;
 pub const IDX_HOLE_IN: u16 = 67;
 /// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
 pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
+pub const IDX_INSTANCEOF_PROTO: u16 = 75;
+/// `builtins::concat_operand`: the Gets of one `concat` argument.
+pub const IDX_CONCAT_OPERAND: u16 = 76;
 /// R-B1-CONV: the watch of one view's buffer (`Model::conv_buffer_watch`).
 pub const IDX_CONV_BUFFER_WATCH: u16 = 74;
 pub const IDX_OWN_PRIM: u16 = 46;
@@ -3101,6 +3105,12 @@ pub struct Model {
     /// the layout holds keeps the layout claims (negative control of
     /// `layout_exit`; verify-facts must stop).
     pub defcls_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noinstproto`): `instanceof`
+    /// does not read the right side's `prototype` (`instanceof_prototype`).
+    pub no_inst_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noconcatget`): `concat` reads
+    /// nothing of an argument but its elements (`builtins::concat_operand`).
+    pub no_concat_get_sabotage: bool,
     /// Rule BD-A: the attribute entry of each birth key a class's
     /// constructor defines with a literal data descriptor
     /// (`CtorPhase::birth_defines`), on the defining class's template.

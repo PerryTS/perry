@@ -418,6 +418,10 @@ def main():
         # arm turns the rule off, and the body the program enters through
         # the member reports "inactive body".
         ("reach-proto-accessor-negative", "noreachprotoaccessors", "inactive body"),
+        # A getter only a specification step reads: Get(C, "prototype") of
+        # `instanceof`, @@isConcatSpreadable of a `concat` argument.
+        ("inst-prototype-negative", "noinstproto", "inactive body"),
+        ("concat-spreadable-negative", "noconcatget", "inactive body"),
     ]:
         source = fixtures / (name + ".ts")
         # The array arms written before PR-B (DESIGN-p4l1) test the

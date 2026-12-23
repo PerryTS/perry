@@ -185,18 +185,56 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         proxy_index_access(m, t, recv, name);
     }
     if name == "concat" {
-        let k = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
-        let v = m.node_l("array-like-spreadable");
+        spreadable_get(m, recv);
+    }
+    recv
+}
+
+/// IsConcatSpreadable step 2 (ECMA-262 23.1.3.2.1): Get(E,
+/// @@isConcatSpreadable) of `concat`'s element `e`, whose getter runs.
+fn spreadable_get(m: &mut Model, e: NodeId) {
+    let key = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
+    let dst = m.node_l("array-like-spreadable");
+    m.cons(
+        e,
+        Cons::Load {
+            key,
+            dst,
+            region: m.thrown,
+        },
+    );
+}
+
+/// Rule R-CONCAT-SPREADABLE: what `concat` does to its argument `a` beside
+/// the elements it takes (ECMA-262 23.1.3.2 step 5): Get of
+/// `@@isConcatSpreadable` (a), and of a spreadable one LengthOfArrayLike
+/// (b.ii: Get `length`, then ToLength) and HasProperty of each index
+/// (b.iv.2), each the program's own operation on the argument's values, as
+/// `array_like_model` makes them for a receiver. They depend on `a` alone:
+/// once per argument node.
+fn concat_operand(m: &mut Model, a: NodeId) {
+    if m.no_concat_get_sabotage
+        || !m
+            .idx_done
+            .insert((a, TOP, a, crate::model::IDX_CONCAT_OPERAND))
+    {
+        return;
+    }
+    m.per_token_nodes(|m| {
+        spreadable_get(m, a);
+        let key = Key::Named(m.atom("length"));
+        let len = m.node_l("array-like-length");
         m.cons(
-            recv,
+            a,
             Cons::Load {
-                key: k,
-                dst: v,
+                key,
+                dst: len,
                 region: m.thrown,
             },
         );
-    }
-    recv
+        to_prim(m, len, "array-like length (ToLength)");
+        index_presence(m, a, "concat");
+    });
 }
 
 /// HasProperty(O, ! ToString(𝔽(k))) of the receiver `recv` holds, for the
@@ -611,6 +649,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             for &a in added {
                 m.edge(a, ofa);
                 if name == Some("concat") {
+                    concat_operand(m, a);
                     // An array operand gives its elements (`Get(E, ToString(k))`),
                     // never a method an any-key read could name.
                     let key = m.elem_key();

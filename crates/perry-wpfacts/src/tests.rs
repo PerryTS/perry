@@ -1879,6 +1879,7 @@ mod regexp_results;
 mod regexp_species_keyed;
 mod signatures;
 mod sink_result;
+mod spec_step_gets;
 mod static_native_parent;
 mod stepout;
 mod string_iter_lock;
