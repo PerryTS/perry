@@ -101,6 +101,34 @@ CI, tooling, and reproducible investigations.
 After a `--timings` build, `scripts/cargo_timing_summary.py` prints the slowest
 units so build-time regressions are visible.
 
+### The local edit-build-test round
+
+`scripts/dev_build.sh` is the one command for local iteration on macOS and
+Linux. It always passes the same packages, features and environment, so no
+command throws away what another one built:
+
+```bash
+scripts/dev_build.sh clone ../built-worktree   # first, in a new worktree
+scripts/dev_build.sh                           # perry, the archives, their sidecars
+scripts/dev_build.sh test perry-ext-http       # one crate's unit tests
+scripts/dev_build.sh instr                     # the instrumented archives
+```
+
+- `libperry_stdlib.a` bundles `perry-ext-http`, `-net`, `-ws`, `-zlib` and
+  `-bcrypt`. Adding `-p perry-ext-http` or the `external-http-*-pump` features
+  to the build changes nothing.
+- Do not set `CARGO_INCREMENTAL=0`. The realm generators read the sources of
+  every crate linked with the runtime, so an edit in `perry-stdlib` or a
+  `perry-ext-*` crate makes Cargo compile `perry-runtime` and the compiler
+  again, in full without the incremental cache.
+- `scripts/rustc_cutoff.py`, which the script sets as `RUSTC_WRAPPER`, skips a
+  workspace crate when everything `rustc` read last time has the same content,
+  and compiles the others with the parallel frontend (`-Zthreads=8`).
+- `clone` starts `target/perry-dev` from an APFS clone of a built worktree,
+  which copies no data. Both worktrees must read the same Cargo configuration:
+  one nested in another checkout also loads that checkout's
+  `.cargo/config.toml`, and shares nothing with one that is not.
+
 ### Faster development rebuilds with Blaze
 
 `make build-dev` installs verified [Blaze](https://github.com/indexable-inc/blaze)
