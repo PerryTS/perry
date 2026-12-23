@@ -52,8 +52,8 @@ pub(crate) use crypto_misc::{
 };
 pub(crate) use fs::{arm_fs, arm_fs_promises};
 pub(crate) use helpers::{
-    emit_call_location_at, emit_validate_crypto_key_arg, emit_validate_integer_arg,
-    emit_validate_string_arg, hash_input_is_buffer,
+    emit_call_location_at, emit_validate_crypto_key_arg, emit_validate_string_arg,
+    hash_input_is_buffer,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
