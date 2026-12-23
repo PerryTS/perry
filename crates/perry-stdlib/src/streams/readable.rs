@@ -2,7 +2,7 @@
 
 use super::{
     acquire_reader, alloc_readable, alloc_readable_with_strategy, alloc_readable_with_type,
-    alloc_uint8array_from_bytes, close_pending, closure_from_bits, ensure_gc_registered,
+    alloc_uint8array_from_bytes, byob, close_pending, closure_from_bits, ensure_gc_registered,
     invoke_start, js_promise_new, js_promise_reject, js_stream_unwrap_handle,
     js_writable_stream_abort_inner, maybe_pull, native, reject_type_error, rs_rec,
     settle_stream_action_promise, strategy::size_then_high_water_mark, stream_action_promise,
@@ -357,14 +357,20 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
         js_promise_reject(promise, f64::from_bits(error));
         return promise;
     }
-    native::cancel_native(id);
-    let tee_cancellation = tee::tee_cancel_branch(id, promise);
-    // The writable abort and the source's cancel() run JS: what this frame
-    // uses after them is rooted and read back.
+    // Settling the parked reads allocates, and the writable abort and the
+    // source's cancel() run JS: what this frame uses after them is rooted and
+    // read back.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, id);
     let promise_root = scope.root_raw_mut_ptr(promise);
     let reason_root = scope.root_nanbox_f64(reason);
+    let cb_root = scope.root_raw_mut_ptr(cb as *mut ClosureHeader);
+    byob::resolve_reader_closed(held.id());
+    byob::close_pending_byob(held.id(), false);
+    let cb = cb_root.get_raw_mut_ptr::<ClosureHeader>() as i64;
+    let (id, reason) = (held.id(), reason_root.get_nanbox_f64());
+    native::cancel_native(id);
+    let tee_cancellation = tee::tee_cancel_branch(id, promise_root.get_raw_mut_ptr());
     let mut abort_action = None;
     if let Some(writable_id) = transform_writable_for_readable(id) {
         abort_action = Some(scope.root_raw_mut_ptr(js_writable_stream_abort_inner(

@@ -259,6 +259,8 @@ pub(super) struct ReadableStreamData {
     /// of receiving a Web Streams controller.
     pub(super) pull_returns_byte_chunk: bool,
     pub(super) pulling: bool,
+    /// Byte stream: its `pull()` runs and the stream asked for more since.
+    pub(super) pull_again: bool,
     pub(super) started: bool,
     /// Per-controller cancel reason captured when `cancel()` is called.
     pub(super) canceled: bool,
@@ -367,6 +369,7 @@ impl ReadableStreamData {
             is_byte_stream,
             pull_returns_byte_chunk: false,
             pulling: false,
+            pull_again: false,
             started: false,
             canceled: false,
             disturbed: false,
@@ -626,6 +629,7 @@ impl ReadableStreamData {
         let request = self.slot(rs_slot::BYOB_REQUEST);
         if !is_undefined(request) {
             objects::set_slot(request, objects::req::CONTROLLER, undefined());
+            objects::set_slot(request, objects::req::VIEW, undefined());
             self.set_slot(rs_slot::BYOB_REQUEST, undefined());
         }
     }

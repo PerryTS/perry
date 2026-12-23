@@ -931,10 +931,10 @@ pub(super) unsafe fn acquire_reader(r: RsRef, byob: bool) -> Result<ReaderRef, A
     if s.reader_handle().is_some() {
         return Err(AcquireError::Locked);
     }
-    let (state, error) = (s.state, s.error_value());
+    let (state, error, drained) = (s.state, s.error_value(), s.chunks_empty());
     drop(rec);
     let closed_p = internal_promise();
-    if state == ReadableState::Closed {
+    if state == ReadableState::Closed && drained {
         js_promise_resolve(closed_p, f64::from_bits(TAG_UNDEFINED));
     } else if state == ReadableState::Errored {
         js_promise_reject(closed_p, f64::from_bits(error));

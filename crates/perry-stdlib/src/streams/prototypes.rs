@@ -491,13 +491,13 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
         }
         // Byte-stream internal slots the declarations name (the stream's live in
         // byob.rs): `queue` also holds the Uint8Arrays the runtime makes (the
-        // transferred chunk enqueue queues, the remainders of
-        // fill_view_from_queue and service_pending_with_chunk; the
-        // constructor declares them born with the stream), `pendingView` is the
-        // view a BYOB read was given (byobRequest.view is a fresh view over its
-        // transferred buffer), `filledView` the view respondWithNewView was
-        // given (the read settles with a fresh view over its transfer), and
-        // the controller's `byobRequest` is the request object it hands out.
+        // transferred chunk enqueue queues and what a BYOB read leaves of one;
+        // the constructor declares them born with the stream), `pendingView` is
+        // the view a BYOB read was given, `filledView` the view
+        // respondWithNewView was given (the read settles with a fresh view over
+        // its transfer), the controller's `byobRequest` is the request object it
+        // hands out, and the request's `view` its Uint8Array over the
+        // transferred buffer.
         BYTE_CONTROLLER => {
             protos::getter(proto, "byobRequest", perry_runtime::fn_info!(#[realm("ReadableByteStreamController.prototype.byobRequest.<get>", effects = { returns(prim(null) | islot(this, byobRequest)) })] export crate::streams::prototypes::bctl_byob_request, 0; with_name("get byobRequest"), with_declared(0)));
             protos::getter(proto, "desiredSize", perry_runtime::fn_info!(#[realm("ReadableByteStreamController.prototype.desiredSize.<get>", effects = { returns(prim(num | null)) })] export crate::streams::prototypes::bctl_desired_size, 0; with_name("get desiredSize"), with_declared(0)));
@@ -512,7 +512,7 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
             protos::method(proto, "cancel", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBReader.prototype.cancel", effects = { stores(arg(0) -> islot(islot(this, stream), cancelReason)); returns(promise(prim(undefined), reject = fresh(TypeError.prototype))) })] export crate::streams::prototypes::byob_cancel, 1; with_declared(1)), 0);
         }
         BYOB_REQUEST => {
-            protos::getter(proto, "view", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.view.<get>", effects = { returns(prim(null) | fresh(Int8Array.prototype) | fresh(Uint8Array.prototype) | fresh(Uint8ClampedArray.prototype) | fresh(Int16Array.prototype) | fresh(Uint16Array.prototype) | fresh(Int32Array.prototype) | fresh(Uint32Array.prototype) | fresh(Float16Array.prototype) | fresh(Float32Array.prototype) | fresh(Float64Array.prototype) | fresh(BigInt64Array.prototype) | fresh(BigUint64Array.prototype) | fresh(DataView.prototype) | fresh(Buffer.prototype)) })] export crate::streams::prototypes::req_view, 0; with_name("get view"), with_declared(0)));
+            protos::getter(proto, "view", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.view.<get>", effects = { returns(prim(null) | islot(this, view)) })] export crate::streams::prototypes::req_view, 0; with_name("get view"), with_declared(0)));
             protos::method(proto, "respond", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respond", effects = { returns(prim(undefined)) })] export crate::streams::prototypes::req_respond, 1; with_declared(1)), 1);
             protos::method(proto, "respondWithNewView", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respondWithNewView", effects = { detaches(arg(0)); stores(arg(0) -> islot(islot(this, stream), filledView)); returns(prim(undefined)) })] export crate::streams::prototypes::req_respond_with_new_view, 1; with_declared(1)), 1);
         }

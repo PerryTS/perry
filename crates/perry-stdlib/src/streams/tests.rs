@@ -1332,3 +1332,29 @@ fn invalidated_byob_request_throws_from_method_dispatch() {
         );
     }
 }
+
+/// A body that ends inside an element of a parked read closes from native code,
+/// where no JS frame can catch: the stream errors and nothing throws.
+#[test]
+fn native_close_inside_an_element_errors_without_throwing() {
+    let _serial = serial_guard();
+    unsafe {
+        let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+        let reader = js_readable_stream_get_byob_reader(stream_value(id));
+        let view = perry_runtime::typedarray_hook_slots::typed_array_alloc(
+            perry_runtime::typedarray::KIND_UINT16,
+            1,
+        );
+        let read =
+            js_reader_read_with_view(reader, f64::from_bits(JSValue::pointer(view.cast()).bits()));
+        let byte = f64::from_bits(alloc_uint8array_from_bytes(&[1]));
+        js_readable_stream_controller_enqueue(controller_value(id), byte);
+        let closed = perry_runtime::exception::catch_js_throw(|| {
+            js_readable_stream_controller_close(controller_value(id))
+        });
+        assert!(closed.is_ok());
+        assert_eq!(perry_runtime::promise::js_promise_state(read), 2);
+        let errored = with_rs(RsRef(id), |s| s.state == ReadableState::Errored);
+        assert_eq!(errored, Some(true));
+    }
+}

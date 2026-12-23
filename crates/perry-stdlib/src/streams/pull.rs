@@ -45,7 +45,10 @@ pub(super) extern "C" fn readable_pull_microtask(
         let pull_returns_byte_chunk = js_closure_get_capture_ptr(closure, 2) != 0;
         let should_pull = {
             match rs_rec(RsRef(stream_id)).as_deref_mut() {
-                Some(s) if s.state == ReadableState::Readable && s.pulling => true,
+                Some(s) if s.state == ReadableState::Readable && s.pulling => {
+                    s.pull_again = false;
+                    true
+                }
                 Some(s) => {
                     s.pulling = false;
                     false
@@ -64,7 +67,6 @@ pub(super) extern "C" fn readable_pull_microtask(
             // handler surfaces the error, exactly as Node does.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let held = state::Held::new(&scope, stream_id);
-            let filled = byob::parked_filled(stream_id);
             let pull_outcome = perry_runtime::exception::js_call_catching(|| {
                 if pull_returns_byte_chunk {
                     pull_deferred_byte_chunk(stream_id, cb);
@@ -97,15 +99,11 @@ pub(super) extern "C" fn readable_pull_microtask(
                             return f64::from_bits(TAG_UNDEFINED);
                         }
                     }
-                    if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
+                    let again = with_rs(RsRef(stream_id), |s| {
                         s.pulling = false;
-                    }
-                    // A pull that gave a read a part of an element asks for the rest.
-                    if byob::parked_filled(stream_id) > filled
-                        || rs_rec(RsRef(stream_id))
-                            .as_deref()
-                            .is_some_and(|s| s.body_consumer.is_some())
-                    {
+                        std::mem::take(&mut s.pull_again) || s.body_consumer.is_some()
+                    });
+                    if again == Some(true) {
                         maybe_pull(stream_id);
                     }
                 }
@@ -137,10 +135,18 @@ pub(super) extern "C" fn readable_pull_fulfilled(
 ) -> f64 {
     unsafe {
         let stream_id = captured_stream(closure, 0);
-        if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
+        // A byte stream pulls again only when something asked for more since;
+        // a tee and a body consumer drive their source without asking.
+        let again = with_rs(RsRef(stream_id), |s| {
             s.pulling = false;
+            std::mem::take(&mut s.pull_again)
+                || !s.is_byte_stream
+                || s.body_consumer.is_some()
+                || s.tee_branches().is_some()
+        });
+        if again == Some(true) {
+            maybe_pull(stream_id);
         }
-        maybe_pull(stream_id);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -210,14 +216,17 @@ pub(super) unsafe fn maybe_pull_inner(stream_id: usize, force: bool) {
     let has_byob_pending = byob::has_pending(stream_id);
     let (cb, controller, should_pull, pull_returns_byte_chunk) = {
         match rs_rec(RsRef(stream_id)).as_deref_mut() {
-            Some(s) if s.state == ReadableState::Readable && !s.pulling && s.started => {
+            Some(s) if s.state == ReadableState::Readable && s.started => {
                 let has_read_request =
                     !(s.read_request_count() == 0) || s.body_consumer.is_some() || has_byob_pending;
                 let need = (force && s.chunks_empty())
                     || has_read_request
                     || (s.chunks_empty() && s.high_water_mark > 0.0)
                     || (!s.chunks_empty() && s.queue_total_size < s.high_water_mark);
-                if need && s.pull_cb() != 0 {
+                if s.pulling {
+                    s.pull_again |= need && s.is_byte_stream;
+                    (0, 0.0, false, false)
+                } else if need && s.pull_cb() != 0 {
                     s.pulling = true;
                     (
                         s.pull_cb(),
@@ -265,6 +274,15 @@ pub(super) unsafe fn pull_deferred_byte_chunk(stream_id: usize, cb: i64) {
 }
 
 pub(super) unsafe fn close_pending(stream_id: usize) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
+    byob::close_pending_byob(held.id(), true);
+    close_read_requests(held.id());
+}
+
+/// ReadableStreamClose: a byte stream's parked BYOB reads stay, for the source
+/// to answer with `respond(0)`.
+pub(super) unsafe fn close_read_requests(stream_id: usize) {
     // Every allocation below can move the stream; its ref is read back from
     // this root.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -281,7 +299,6 @@ pub(super) unsafe fn close_pending(stream_id: usize) {
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_resolve(p, f64::from_bits(result));
     }
-    byob::close_pending_byob(held.id());
     // ReadableStreamClose with the queue drained (or after the cancel
     // algorithm ran): the controller's ClearAlgorithms step.
     readable_clear_algorithms(held.id());
