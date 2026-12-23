@@ -2231,6 +2231,7 @@ mod unstated;
 mod url_setter_decls;
 mod using_dispose;
 mod util_call_sites;
+mod value_kinds;
 mod w10_idx;
 mod w3h;
 mod w3j;

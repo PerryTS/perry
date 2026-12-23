@@ -5962,6 +5962,7 @@ perry_verify_facts_record_array	i32s	f64,i64,i64
 perry_verify_facts_record_claim	void	f64
 perry_verify_facts_record_identity	i32s	f64,f64,i64,i64
 perry_verify_facts_tick	void	
+perry_verify_facts_value	void	f64,i64,i64,i64
 perry_vfs_read_file_v1	i32s	ptr,usize,ptr,ptr
 perry_watchos_classes_registered	void	
 perry_web_callback_invoke	i32s	i32s
