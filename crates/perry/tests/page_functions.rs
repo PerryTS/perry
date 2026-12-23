@@ -201,3 +201,16 @@ console.log(raise(arr, new Uint8Array([1, 2]), Number(process.argv[2] ?? 0)));
     let check = function_of(source, "raise", Some(("PERRY_VERIFY_FACTS", "1")));
     assert!(check.contains("u32.local.verify_miss"), "{check}");
 }
+
+/// The entry of a region over a proven owner reads the length and the data
+/// pointer from the address an element access reads them from, so the access
+/// in front of the loop has loaded both already.
+#[test]
+fn a_region_entry_reads_the_header_as_an_access_does() {
+    let external = "indexed.owner.data.external";
+    let on = function("lower", None);
+    assert!(on.contains("indexed.owner.attached"), "{on}");
+    assert!(!on.contains(external), "{on}");
+    let off = function("lower", Some("PERRY_REGION_HEADER"));
+    assert!(blocks(&off, external).contains("load ptr"), "{off}");
+}
