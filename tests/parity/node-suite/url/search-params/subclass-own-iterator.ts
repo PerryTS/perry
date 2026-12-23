@@ -28,6 +28,17 @@ class Explicit extends URLSearchParams {
 }
 console.log("explicit:", new Explicit(new Explicit("x=1")).toString());
 
+// A constructor sees its own instance, empty, while it reads the iterator.
+class Getter extends URLSearchParams {
+  get [Symbol.iterator](): any {
+    console.log("getter", this instanceof Getter, JSON.stringify(URLSearchParams.prototype.toString.call(this)));
+    return URLSearchParams.prototype[Symbol.iterator];
+  }
+}
+console.log("new:", new Getter(new URLSearchParams("a=1")).toString());
+const made: any = Reflect.construct(URLSearchParams, [new URLSearchParams("a=1")], Getter);
+console.log("reflected:", made instanceof Getter, URLSearchParams.prototype.toString.call(made));
+
 // A conversion that throws leaves the list alone, and the name is converted
 // before the value.
 const order: string[] = [];

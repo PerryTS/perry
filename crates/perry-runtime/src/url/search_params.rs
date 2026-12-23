@@ -145,27 +145,25 @@ pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f6
     if this_obj.is_null() {
         return undef;
     }
-    // Every allocation below (the key string, the native backing, and the
-    // field-storage growth in the final write) can GC-evacuate the objects held
-    // in raw pointers. Root `this`, `init`, the key, and the backing, and reload each
-    // from its handle after the last allocation before the field write.
+    // Every allocation below can move `this`, `init` and the backing.
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_handle = scope.root_raw_mut_ptr(this_obj);
     let init = scope.root_nanbox_f64(init);
+    // The backing is there, empty, before `init` is read: reading it runs user
+    // code, which can use `this`.
+    let backing = scope.root_raw_mut_ptr(js_url_search_params_new_empty());
     let key = js_string_from_bytes(
         URL_SEARCH_PARAMS_BACKING_KEY.as_ptr(),
         URL_SEARCH_PARAMS_BACKING_KEY.len() as u32,
     );
-    let key_handle = scope.root_string_ptr(key);
+    let value = backing
+        .with_mut_ptr::<ObjectHeader, _>(|backing| crate::value::js_nanbox_pointer(backing as i64));
+    this_handle.with_mut_ptr::<ObjectHeader, _>(|this| {
+        crate::object::js_object_set_field_by_name(this, key, value);
+    });
     let this = this_handle
         .with_mut_ptr::<ObjectHeader, _>(|this| crate::value::js_nanbox_pointer(this as i64));
-    let backing = url_search_params_new_for(init.get_nanbox_f64(), this);
-    let backing_handle = scope.root_raw_mut_ptr(backing);
-    let this_obj = this_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let key = key_handle.get_raw_const_ptr::<crate::StringHeader>();
-    let backing_ptr = backing_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let backing_f64 = crate::value::js_nanbox_pointer(backing_ptr as i64);
-    crate::object::js_object_set_field_by_name(this_obj, key, backing_f64);
+    fill_params(backing, init.get_nanbox_f64(), this);
     undef
 }
 
@@ -584,16 +582,48 @@ pub extern "C" fn js_url_search_params_new_any(init: f64) -> *mut ObjectHeader {
     url_search_params_new_for(init, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-/// The same for the instance `this`, or for one of the prototype `this`;
-/// `undefined` is an instance of the intrinsic prototype.
-pub(crate) extern "C" fn url_search_params_new_for(init: f64, this: f64) -> *mut ObjectHeader {
-    if init.to_bits() == crate::value::TAG_UNDEFINED {
-        return create_url_search_params_object(Vec::new());
+/// The same for an instance of `prototype`; `undefined` is the intrinsic one.
+pub(crate) extern "C" fn url_search_params_new_for(init: f64, prototype: f64) -> *mut ObjectHeader {
+    if !is_object_init(init) {
+        return params_over_entries(init_entries(init, init));
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let init = scope.root_nanbox_f64(init);
+    let prototype = scope.root_nanbox_f64(prototype);
+    let params = scope.root_raw_mut_ptr(js_url_search_params_new_empty());
+    if prototype.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+        params.with_mut_ptr::<ObjectHeader, _>(|params| {
+            crate::object::prototype_chain::object_set_static_prototype(
+                params as usize,
+                prototype.get_nanbox_u64(),
+            )
+        });
+    }
+    let this = params
+        .with_mut_ptr::<ObjectHeader, _>(|params| crate::value::js_nanbox_pointer(params as i64));
+    fill_params(params, init.get_nanbox_f64(), this);
+    params.with_mut_ptr(|params| params)
+}
+
+/// Give the empty `params` of the instance `this` the list `init` describes.
+fn fill_params(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
+    let entries = init_entries(init, this);
+    params.with_mut_ptr::<ObjectHeader, _>(|params| {
+        js_object_set_field_f64(params, URL_SEARCH_PARAMS_ENTRIES, entries)
+    });
+}
+
+/// The entries array `init` describes for the instance `this`.
+fn init_entries(init: f64, this: f64) -> f64 {
     if is_object_init(init) {
-        return params_over_entries(object_init_entries(init, this));
+        return object_init_entries(init, this);
     }
-    create_url_search_params_object(parse_query_string(&coerce_search_param_arg(init)))
+    let entries = if init.to_bits() == crate::value::TAG_UNDEFINED {
+        Vec::new()
+    } else {
+        parse_query_string(&coerce_search_param_arg(init))
+    };
+    entries_value(entries_array_from(entries))
 }
 
 /// Whether `value` is an Object: a Symbol is a pointer but no object, and a
@@ -707,12 +737,6 @@ fn object_init_entries(init: f64, this: f64) -> f64 {
     {
         // Node compares with the method `this` has now, not with the intrinsic:
         // a replaced one still copies the list and is never called.
-        if this.get_nanbox_u64() == crate::value::TAG_UNDEFINED {
-            let prototype = crate::array::intrinsic_prototype_addr(
-                crate::object::BuiltinConstructorIdentity::URLSearchParams,
-            );
-            this.set_nanbox_f64(crate::value::js_nanbox_pointer(prototype as i64));
-        }
         let own = iterator_method_of(this.get_nanbox_f64());
         if own.to_bits() == method.get_nanbox_u64() {
             return pairs_array(
