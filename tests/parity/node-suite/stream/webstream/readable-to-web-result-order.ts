@@ -7,7 +7,7 @@ const later = new PassThrough();
 setTimeout(() => later.end("late"), 5);
 const pair = new PassThrough();
 setTimeout(() => pair.end("pair"), 5);
-const file = createReadStream(fileURLToPath(import.meta.url), { encoding: "utf8", start: 0, end: 5 });
+const file = createReadStream(fileURLToPath(import.meta.url), { start: 0, end: 5 });
 const sources: Record<string, any> = {
   ready: (Readable as any).toWeb(Readable.from(["x"])),
   later: (Readable as any).toWeb(later),
