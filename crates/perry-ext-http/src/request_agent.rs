@@ -68,6 +68,7 @@ pub(crate) unsafe fn settle(
     let options = scope.root_nanbox(options);
     unsafe {
         let agent = scope.root_nanbox(resolve(&options, module));
+        agent::connect::validate(agent.get());
         let speaks = agent_protocol(agent.get());
         let default = if speaks.as_deref() == Some("http:")
             && (module, target.scheme.as_str()) == ("https", "https")
@@ -87,7 +88,7 @@ pub(crate) unsafe fn settle(
 /// The native agent behind an agent value, 0 for none: the handle itself, or
 /// the one an instance of an Agent subclass forwards to. An embedder may box
 /// the id as a pointer.
-fn native(agent: f64) -> Handle {
+pub(crate) fn native(agent: f64) -> Handle {
     let value = JsValue::from_bits(agent.to_bits());
     if !value.is_handle() && !value.is_pointer() {
         return 0;
@@ -159,7 +160,7 @@ pub(crate) unsafe fn default_scheme(module: &'static str) -> &'static str {
 /// Whether the agent computes `protocol`, as `agent-base` does from Node's own
 /// stack frames. Those do not exist here, so its answer for an https request
 /// is wrong, and so is its `defaultPort`.
-unsafe fn derives_protocol(agent: &perry_ffi::TransientRootedNanbox) -> bool {
+pub(crate) unsafe fn derives_protocol(agent: &perry_ffi::TransientRootedNanbox) -> bool {
     if !JsValue::from_bits(agent.get().to_bits()).is_pointer() {
         return false;
     }

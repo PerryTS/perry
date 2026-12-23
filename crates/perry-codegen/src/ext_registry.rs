@@ -196,7 +196,6 @@ const FFI_REGISTRY: &[(&str, OwnerKind)] = &[
     ("js_http_agent_new",                           OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_https_agent_new",                          OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_get_name",                      OwnerKind::Stdlib { feature: Some("http-client") }),
-    ("js_http_agent_noop_self",                     OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_max_sockets",                   OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_max_free_sockets",              OwnerKind::Stdlib { feature: Some("http-client") }),
     ("js_http_agent_max_total_sockets",             OwnerKind::Stdlib { feature: Some("http-client") }),

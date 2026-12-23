@@ -731,11 +731,33 @@ pub(crate) fn set_identity_host(state: f64, host: &str) {
     let host = scope.root_nanbox(crate::payload_events::string(host));
     p::record_set(state.get(), "identityHost", host.get());
 }
+/// Whether the socket's bytes go through TLS, or will once it connects.
 pub fn tls_installed(owner: f64) -> bool {
-    socket::transport_link(owner).is_ok_and(crate::payload_tls::installed)
+    socket::transport_link(owner).is_ok_and(|link| {
+        crate::payload_tls::installed(link)
+            || unsafe {
+                p::socket_ptr(link).is_ok_and(|payload| (*payload).ext.direct_tls.is_some())
+            }
+    })
 }
 pub fn receive_tls(owner: f64, bytes: &[u8]) {
     crate::payload_tls::receive(owner, bytes);
+}
+
+/// The Socket a completion of `link` is for: the `TLSSocket` that wraps the
+/// link's own Socket, when there is one.
+pub fn receiver(link: OwnerLink) -> Option<f64> {
+    // SAFETY: the completion's owed ref keeps the link's cell alive, and no
+    // read here allocates or runs JS.
+    unsafe {
+        let owner = perry_ffi::native_payload::link_event_owner(link)?;
+        if !crate::payload_tls::installed(link) {
+            return Some(owner);
+        }
+        let wrapper = p::record_get(p::socket_state(link, false), "tlsWrapper");
+        let open = p::socket_link(wrapper).is_ok_and(|own| p::socket_ptr(own).is_ok());
+        Some(if open { wrapper } else { owner })
+    }
 }
 
 /// Common transport completions still belong to the Socket when its parser
@@ -757,7 +779,11 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
         if socket::transport_link(owner.get()).is_err() {
             return true;
         }
+        let wrapped = receiver(link).is_some_and(|to| to.to_bits() != owner.get().to_bits());
         match event.kind {
+            tl::NET_CONNECT | tl::NET_WROTE | tl::NET_SHUTDOWN | tl::NET_CLOSED if wrapped => {
+                io::sink(event);
+            }
             tl::NET_CONNECT => io::connected(owner.get()),
             tl::NET_WROTE => {
                 if crate::payload_tls::installed(link) {
@@ -780,6 +806,15 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
         }
         true
     }
+}
+
+/// Destroy the socket of a `NET_ERROR` completion with the error an ordinary
+/// Socket reports for it.
+///
+/// # Safety
+/// As [`dispatch_common`].
+pub unsafe fn fail_common(event: &tl::NetCompletion) {
+    io::sink(event);
 }
 
 /// Install an ordinary emitter listener; callbacks remain solely in JS fields.

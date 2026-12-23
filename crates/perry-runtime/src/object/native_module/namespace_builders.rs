@@ -163,19 +163,6 @@ unsafe fn global_agent_value_to_string(value: JSValue) -> String {
     global_agent_string_from_header(ptr).unwrap_or_default()
 }
 
-unsafe fn global_agent_value_to_json_string(value: JSValue) -> String {
-    let ptr = crate::json::js_json_stringify(f64::from_bits(value.bits()), 0);
-    global_agent_string_from_header(ptr).unwrap_or_default()
-}
-
-fn global_agent_is_truthy(value: JSValue) -> bool {
-    crate::value::js_is_truthy(f64::from_bits(value.bits())) != 0
-}
-
-fn global_agent_is_undefined(value: f64) -> bool {
-    value.to_bits() == crate::value::TAG_UNDEFINED
-}
-
 unsafe fn global_agent_object_ptr(value: f64) -> Option<*const ObjectHeader> {
     let bits = value.to_bits();
     let top16 = bits >> 48;
@@ -187,194 +174,6 @@ unsafe fn global_agent_object_ptr(value: f64) -> Option<*const ObjectHeader> {
         return None;
     };
     (!ptr.is_null()).then_some(ptr)
-}
-
-unsafe fn global_agent_get_field_raw(value: f64, field: &str) -> Option<JSValue> {
-    let ptr = global_agent_object_ptr(value)?;
-    let key = crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32);
-    Some(js_object_get_field_by_name(ptr, key))
-}
-
-unsafe fn global_agent_get_string_field(value: f64, field: &str) -> Option<String> {
-    let field_value = global_agent_get_field_raw(value, field)?;
-    if field_value.is_undefined() || field_value.is_null() {
-        return None;
-    }
-    if field_value.is_any_string() {
-        let coerced = crate::builtins::js_string_coerce(f64::from_bits(field_value.bits()));
-        return global_agent_string_from_header(coerced);
-    }
-    if field_value.is_number() {
-        return Some(format!("{}", field_value.as_number() as i64));
-    }
-    None
-}
-
-unsafe fn global_agent_get_number_field(value: f64, field: &str) -> Option<f64> {
-    let field_value = global_agent_get_field_raw(value, field)?;
-    if field_value.is_undefined() || field_value.is_null() {
-        return None;
-    }
-    field_value.is_number().then(|| field_value.as_number())
-}
-
-unsafe fn global_agent_has_name_option(value: f64) -> bool {
-    for field in ["host", "port", "localAddress", "family", "socketPath"] {
-        if let Some(field_value) = global_agent_get_field_raw(value, field) {
-            if !field_value.is_undefined() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-unsafe fn global_agent_select_options(first: f64, second: f64) -> f64 {
-    if global_agent_is_undefined(second) {
-        return first;
-    }
-    if global_agent_has_name_option(first) {
-        first
-    } else {
-        second
-    }
-}
-
-unsafe fn global_agent_build_http_name(options: f64) -> String {
-    let bits = options.to_bits();
-    if bits == JSValue::undefined().bits() || bits == JSValue::null().bits() {
-        return "localhost::".to_string();
-    }
-
-    let host =
-        global_agent_get_string_field(options, "host").unwrap_or_else(|| "localhost".to_string());
-    let port = global_agent_get_string_field(options, "port").unwrap_or_default();
-    let local_address = global_agent_get_string_field(options, "localAddress").unwrap_or_default();
-    let mut name = format!("{}:{}:{}", host, port, local_address);
-
-    if let Some(family) = global_agent_get_number_field(options, "family") {
-        let family = family as i64;
-        if family == 4 || family == 6 {
-            name.push(':');
-            name.push_str(&family.to_string());
-        }
-    }
-    if let Some(socket_path) = global_agent_get_string_field(options, "socketPath") {
-        name.push(':');
-        name.push_str(&socket_path);
-    }
-
-    name
-}
-
-unsafe fn global_agent_append_https_name_fields(name: &mut String, options: f64) {
-    let bits = options.to_bits();
-    if bits == JSValue::undefined().bits() || bits == JSValue::null().bits() {
-        for _ in 0..20 {
-            name.push(':');
-        }
-        return;
-    }
-
-    let host_value = global_agent_get_field_raw(options, "host");
-
-    let push_truthy_string = |name: &mut String, field: &str| {
-        name.push(':');
-        if let Some(value) = global_agent_get_field_raw(options, field) {
-            if global_agent_is_truthy(value) {
-                name.push_str(&global_agent_value_to_string(value));
-            }
-        }
-    };
-    let push_defined = |name: &mut String, field: &str| {
-        name.push(':');
-        if let Some(value) = global_agent_get_field_raw(options, field) {
-            if !value.is_undefined() {
-                name.push_str(&global_agent_value_to_string(value));
-            }
-        }
-    };
-
-    push_truthy_string(name, "ca");
-    push_truthy_string(name, "cert");
-    push_truthy_string(name, "clientCertEngine");
-    push_truthy_string(name, "ciphers");
-    push_truthy_string(name, "key");
-    push_truthy_string(name, "pfx");
-    push_defined(name, "rejectUnauthorized");
-
-    name.push(':');
-    if let Some(servername) = global_agent_get_field_raw(options, "servername") {
-        if global_agent_is_truthy(servername) {
-            let same_as_host = match host_value {
-                Some(host) if global_agent_is_truthy(host) => {
-                    global_agent_value_to_string(host) == global_agent_value_to_string(servername)
-                }
-                _ => false,
-            };
-            if !same_as_host {
-                name.push_str(&global_agent_value_to_string(servername));
-            }
-        }
-    }
-
-    push_truthy_string(name, "minVersion");
-    push_truthy_string(name, "maxVersion");
-    push_truthy_string(name, "secureProtocol");
-    push_truthy_string(name, "crl");
-    push_defined(name, "honorCipherOrder");
-    push_truthy_string(name, "ecdhCurve");
-    push_truthy_string(name, "dhparam");
-    push_defined(name, "secureOptions");
-    push_truthy_string(name, "sessionIdContext");
-
-    name.push(':');
-    if let Some(value) = global_agent_get_field_raw(options, "sigalgs") {
-        if global_agent_is_truthy(value) {
-            name.push_str(&global_agent_value_to_json_string(value));
-        }
-    }
-
-    push_truthy_string(name, "privateKeyIdentifier");
-    push_truthy_string(name, "privateKeyEngine");
-}
-
-unsafe fn global_agent_build_name(options: f64, is_https: bool) -> String {
-    let mut name = global_agent_build_http_name(options);
-    if is_https {
-        global_agent_append_https_name_fields(&mut name, options);
-    }
-    name
-}
-
-extern "C" fn global_agent_get_name_thunk(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    first: f64,
-    second: f64,
-) -> f64 {
-    unsafe {
-        let is_https = crate::closure::js_closure_get_capture_ptr(closure, 0) != 0;
-        let options = global_agent_select_options(first, second);
-        global_agent_string_value(&global_agent_build_name(options, is_https))
-    }
-}
-
-extern "C" fn global_agent_keep_socket_alive_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    _socket: f64,
-) -> f64 {
-    f64::from_bits(JSValue::bool(true).bits())
-}
-
-extern "C" fn global_agent_reuse_socket_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    _socket: f64,
-    _request: f64,
-) -> f64 {
-    f64::from_bits(JSValue::undefined().bits())
 }
 
 extern "C" fn global_agent_listener_thunk(
@@ -428,97 +227,6 @@ extern "C" fn global_agent_destroy_thunk(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-extern "C" fn global_agent_add_request_thunk(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    first: f64,
-    second: f64,
-    third: f64,
-    fourth: f64,
-    fifth: f64,
-) -> f64 {
-    unsafe {
-        let agent = crate::closure::js_closure_get_capture_ptr(closure, 0) as *mut ObjectHeader;
-        if agent.is_null() {
-            return f64::from_bits(JSValue::undefined().bits());
-        }
-        let agent_value = crate::value::js_nanbox_pointer(agent as i64);
-        let args = [first, second, third, fourth, fifth];
-        let offset = usize::from(global_agent_object_ptr(first) == Some(agent));
-        let req = args
-            .get(offset)
-            .copied()
-            .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-        let host_or_options = args
-            .get(offset + 1)
-            .copied()
-            .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-        let is_https =
-            global_agent_get_string_field(agent_value, "protocol").as_deref() == Some("https:");
-
-        let key = if global_agent_has_name_option(host_or_options) {
-            global_agent_build_name(host_or_options, is_https)
-        } else {
-            let host = global_agent_value_to_string(JSValue::from_bits(host_or_options.to_bits()));
-            let port = args
-                .get(offset + 2)
-                .copied()
-                .map(|v| global_agent_value_to_string(JSValue::from_bits(v.to_bits())))
-                .unwrap_or_default();
-            let local_address = args
-                .get(offset + 3)
-                .copied()
-                .filter(|v| !global_agent_is_undefined(*v))
-                .map(|v| global_agent_value_to_string(JSValue::from_bits(v.to_bits())))
-                .unwrap_or_default();
-            let mut key = format!("{host}:{port}:{local_address}");
-            if is_https {
-                global_agent_append_https_name_fields(
-                    &mut key,
-                    f64::from_bits(JSValue::undefined().bits()),
-                );
-            }
-            key
-        };
-
-        if let Some(requests) = global_agent_get_field_raw(agent_value, "requests") {
-            let requests_value = f64::from_bits(requests.bits());
-            if let Some(requests_ptr) = global_agent_object_ptr(requests_value) {
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let requests = scope.root_raw_mut_ptr(requests_ptr as *mut ObjectHeader);
-                let req = scope.root_nanbox_f64(req);
-                let key_ptr = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-                let key = scope.root_string_ptr(key_ptr);
-                let existing = requests.with_mut_ptr(|requests_ptr| {
-                    key.with_const_ptr(|key_ptr| js_object_get_field_by_name(requests_ptr, key_ptr))
-                });
-                let queued: *mut crate::array::ArrayHeader =
-                    if crate::array::js_array_is_array(f64::from_bits(existing.bits())).to_bits()
-                        == crate::value::TAG_TRUE
-                    {
-                        existing.as_pointer::<crate::array::ArrayHeader>() as *mut _
-                    } else {
-                        crate::array::js_array_alloc_with_length(0)
-                    };
-                let queued = scope.root_raw_mut_ptr(queued);
-                let pushed = queued.with_mut_ptr::<crate::array::ArrayHeader, _>(|queued| {
-                    crate::array::js_array_push_f64(queued, req.get_nanbox_f64())
-                });
-                queued.set_raw_mut_ptr(pushed);
-                let queued_value = queued.with_mut_ptr::<crate::array::ArrayHeader, _>(|queued| {
-                    crate::value::js_nanbox_pointer(queued as i64)
-                });
-                requests.with_mut_ptr(|requests_ptr| {
-                    key.with_const_ptr(|key_ptr| {
-                        js_object_set_field_by_name(requests_ptr, key_ptr, queued_value)
-                    })
-                });
-            }
-        }
-    }
-    f64::from_bits(JSValue::undefined().bits())
-}
-
 fn global_agent_method_value(
     name: &str,
     info: *const crate::closure::JsFunctionInfo,
@@ -555,48 +263,12 @@ fn agent_class_prototype(is_https: bool) -> f64 {
     crate::object::object_ops::native_export_prototype_value(module, "Agent")
 }
 
-unsafe fn global_agent_prototype(is_https: bool, agent: *mut ObjectHeader) -> f64 {
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent.<prototype>", extends = "node:http.Agent.prototype", members = { keepSocketAlive; reuseSocket; getName; addRequest; destroy; on; once; }; "node:https.globalAgent.<prototype>", extends = "node:https.Agent.prototype", members = { keepSocketAlive; reuseSocket; getName; addRequest; destroy; on; once; }; } };
+unsafe fn global_agent_prototype(is_https: bool) -> f64 {
+    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent.<prototype>", extends = "node:http.Agent.prototype", members = { destroy; on; once; }; "node:https.globalAgent.<prototype>", extends = "node:https.Agent.prototype", members = { destroy; on; once; }; } };
     let proto_value = crate::value::js_nanbox_pointer(proto as i64);
     crate::object::js_object_set_prototype_of(proto_value, agent_class_prototype(is_https));
     let attrs = super::PropertyAttrs::new(true, false, true);
     for (name, value) in [
-        (
-            "keepSocketAlive",
-            global_agent_method_value(
-                "keepSocketAlive",
-                crate::fn_info!(#[realm(realm_decl! { "node:http.globalAgent.<prototype>.keepSocketAlive"; "node:https.globalAgent.<prototype>.keepSocketAlive"; })] export crate::object::native_module::namespace_builders::global_agent_keep_socket_alive_thunk, 1; with_declared(1)),
-                1,
-                None,
-            ),
-        ),
-        (
-            "reuseSocket",
-            global_agent_method_value(
-                "reuseSocket",
-                crate::fn_info!(#[realm(realm_decl! { "node:http.globalAgent.<prototype>.reuseSocket"; "node:https.globalAgent.<prototype>.reuseSocket"; })] export crate::object::native_module::namespace_builders::global_agent_reuse_socket_thunk, 2; with_declared(2)),
-                2,
-                None,
-            ),
-        ),
-        (
-            "getName",
-            global_agent_method_value(
-                "getName",
-                crate::fn_info!(#[realm(realm_decl! { "node:http.globalAgent.<prototype>.getName", capture = [flag_owner(global_agent_prototype, is_https, "node:http.globalAgent")], spec = {length = 0}, emit = metadata(realm_agent_getName_public); "node:https.globalAgent.<prototype>.getName", capture = [flag_owner(global_agent_prototype, is_https, "node:https.globalAgent")], spec = {length = 0}, emit = metadata(realm_agent_getName_public); })] export crate::object::native_module::namespace_builders::global_agent_get_name_thunk, 2; with_declared(2)),
-                realm_agent_getName_public!(length),
-                Some(i64::from(is_https)),
-            ),
-        ),
-        (
-            "addRequest",
-            global_agent_method_value(
-                "addRequest",
-                crate::fn_info!(#[realm(realm_decl! { "node:http.globalAgent.<prototype>.addRequest", capture = [raw_ref("node:http.globalAgent")], spec = {length = 4}, emit = metadata(realm_agent_addRequest_public); "node:https.globalAgent.<prototype>.addRequest", capture = [raw_ref("node:https.globalAgent")], spec = {length = 4}, emit = metadata(realm_agent_addRequest_public); })] export crate::object::native_module::namespace_builders::global_agent_add_request_thunk, 5; with_declared(5)),
-                realm_agent_addRequest_public!(length),
-                Some(agent as i64),
-            ),
-        ),
         (
             "destroy",
             global_agent_method_value(
@@ -745,7 +417,7 @@ pub(crate) unsafe fn https_global_agent_object() -> f64 {
     }
 
     let result = crate::value::js_nanbox_pointer(obj as i64);
-    crate::object::js_object_set_prototype_of(result, global_agent_prototype(true, obj));
+    crate::object::js_object_set_prototype_of(result, global_agent_prototype(true));
     let cache = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache", kind = namespace, members = { map, attrs = writable | enumerable | configurable; list, attrs = writable | enumerable | configurable; }; } };
     let map = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache.map", kind = namespace, members = { }; } };
     let list = crate::realm_decl! { birth crate::array::realm_string_array(&[], false); realm { "node:https.globalAgent._sessionCache.list", value = dynamic, elements = string } };
@@ -821,7 +493,7 @@ pub(crate) unsafe fn http_global_agent_object() -> f64 {
     }
 
     let result = crate::value::js_nanbox_pointer(obj as i64);
-    crate::object::js_object_set_prototype_of(result, global_agent_prototype(false, obj));
+    crate::object::js_object_set_prototype_of(result, global_agent_prototype(false));
     NATIVE_MODULE_NAMESPACES.with(|cache| {
         cache
             .borrow_mut()

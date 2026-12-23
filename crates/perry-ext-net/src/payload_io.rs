@@ -47,7 +47,7 @@ pub(crate) fn matches(socket: OwnerLink, snapshot: &tl::HandleSnapshot) -> bool 
     }
 }
 
-extern "C" fn sink(completion: *const tl::NetCompletion) {
+pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
     if completion.is_null() {
         return;
     }

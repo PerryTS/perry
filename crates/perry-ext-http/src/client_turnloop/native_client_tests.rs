@@ -94,7 +94,8 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         close_emitted: false,
         agent_handle: 0,
         agent_key: format!("127.0.0.1:{port}:"),
-        request_create_connection: 0,
+        connection: crate::agent::Connection::Native,
+        pool_agent_bits: 0,
         agent_active: false,
         agent_queued: false,
         reused_socket: false,
@@ -132,6 +133,7 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         timeout_ms: None,
         mode,
         reuse: None,
+        program: false,
         key: PoolKey {
             agent: 0,
             https: secure,
@@ -239,7 +241,7 @@ fn fragmented_response(public_factory: bool) {
                 );
             }
             let out = request(socket.get(), Mode::Trailers, port, false, callback.get());
-            start_on_socket(socket.get(), out, None, false).unwrap();
+            start_on_socket(socket.get(), out, false).unwrap();
             socket
         };
         let cell = net::socket_link(socket.get()).unwrap();
@@ -403,7 +405,7 @@ fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
         let scope = TransientRootScope::enter(); let socket = scope.root_nanbox(net::new_socket(SUBSYSTEM, undefined())); let holder = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         let callback = scope.root_addr(perry_ffi::alloc_closure(perry_ffi::js_function_info!(upgrade, 3; with_flags(perry_ffi::FN_BUILTIN)), 2) as i64);
         unsafe { perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, socket.get()); perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 1, holder.get()); }
-        let out = request(socket.get(), Mode::Upgrade, port, true, callback.get()); let handshakes = super::super::tls_handshakes_total(); start_on_socket(socket.get(), out, None, false).unwrap();
+        let out = request(socket.get(), Mode::Upgrade, port, true, callback.get()); let handshakes = super::super::tls_handshakes_total(); start_on_socket(socket.get(), out, false).unwrap();
         drive_until(|| super::super::tls_handshakes_total() == handshakes + 1 && net::queued_bytes(socket.get()) == 0 && !write_owed(socket.get()));
         let (cell, read, handle, route, refs) = diagnostics(socket.get()); assert_eq!(route, SUBSYSTEM); assert_ne!(read, "None"); net::own_set(holder.get(), "cell", cell as f64); net::own_set(holder.get(), "refs", refs as f64);
         for (key, text) in [("read", read), ("handle", handle)] { let text = scope.root_nanbox(f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(&text).as_raw()).bits())); net::own_set(holder.get(), key, text.get()); }
@@ -447,7 +449,7 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
             max_free: 1,
             idle_ms: 25,
         });
-        start_on_socket(owner.get(), out, None, false).unwrap();
+        start_on_socket(owner.get(), out, false).unwrap();
         let deadline = Instant::now() + Duration::from_millis(500);
         while !JsValue::from_bits(net::get(owner.get(), "destroyed").to_bits()).to_bool() {
             assert!(

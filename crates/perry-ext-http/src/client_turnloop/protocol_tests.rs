@@ -13,6 +13,7 @@ fn request(mode: Mode) -> Outbound {
         timeout_ms: None,
         mode,
         reuse: None,
+        program: false,
         key: PoolKey {
             agent: 7,
             https: false,
@@ -55,7 +56,7 @@ fn kinds(effects: &[Effect]) -> Vec<&'static str> {
         .collect()
 }
 fn connected(out: Outbound) -> Conn {
-    let mut conn = Conn::new(out, false, None);
+    let mut conn = Conn::new(out, false);
     let sent = on_connect(&mut conn);
     assert!(writes(&sent).starts_with(b"GET /path HTTP/1.1\r\n"));
     conn
@@ -88,7 +89,7 @@ fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {
     let mut out = request(Mode::Upgrade);
     out.key.https = true;
     // A user-supplied TLS socket already owns its session.
-    let mut conn = Conn::new(out, true, None);
+    let mut conn = Conn::new(out, true);
     on_connect(&mut conn);
     let effects = on_data(&mut conn,
         b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n\0HEAD\xff");
@@ -105,7 +106,7 @@ fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {
 fn continue_waits_for_interim_then_sends_the_supplied_body() {
     let mut out = request(Mode::Continue);
     out.body = b"held".to_vec();
-    let mut conn = Conn::new(out, false, None);
+    let mut conn = Conn::new(out, false);
     let initial = on_connect(&mut conn);
     assert!(!writes(&initial).ends_with(b"held"));
     let mut supplied = Vec::new();
@@ -169,7 +170,7 @@ fn deadline_retires_the_request_and_discards_later_response_bytes() {
 }
 #[test]
 fn connect_error_preserves_node_peer_and_transport_fields() {
-    let mut conn = Conn::new(request(Mode::Normal), false, None);
+    let mut conn = Conn::new(request(Mode::Normal), false);
     let effects = on_error(&mut conn, "ECONNREFUSED", "connect", -111);
     assert!(effects.iter().any(|effect| matches!(effect,
         Effect::Push(PendingHttpEvent::TransportError { message, code, syscall, errno, .. })

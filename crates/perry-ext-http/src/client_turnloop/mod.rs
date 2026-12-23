@@ -10,11 +10,13 @@ mod proxy;
 pub(crate) mod tls;
 mod wire;
 
+use crate::agent::Connection;
 use crate::tls_client::TlsOptions;
 use crate::{push_event, ClientRequestHandle, PendingHttpEvent};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{Handle, JsValue, TransientRootScope};
 pub(crate) use pool::{PoolKey, Reuse};
+pub(crate) use protocol::dial_host;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const SUBSYSTEM: u8 = 6;
@@ -115,6 +117,9 @@ pub(crate) struct Outbound {
     pub(crate) timeout_ms: Option<u64>,
     pub(crate) mode: Mode,
     pub(crate) reuse: Option<Reuse>,
+    /// The program opened the connection (`agent::connect`): the exchange runs
+    /// on its socket or fails. It never dials, so no proxy and no retry apply.
+    pub(crate) program: bool,
     pub(crate) key: PoolKey,
     /// Set for `https:`.
     pub(crate) tls: Option<tls::TlsPlan>,
@@ -216,7 +221,7 @@ fn wants_trailers(headers: &HashMap<String, String>) -> bool {
 
 /// Build the owned request. `Err` is the message for a request that cannot be
 /// sent at all (an unparseable URL, bad TLS material, an unusable proxy).
-fn prepare(request: Request<'_>) -> Result<Outbound, String> {
+fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
     let url = url::Url::parse(request.url).map_err(|e| e.to_string())?;
     let https = match url.scheme() {
         "http" => false,
@@ -227,7 +232,15 @@ fn prepare(request: Request<'_>) -> Result<Outbound, String> {
     let port = url
         .port_or_known_default()
         .unwrap_or(if https { 443 } else { 80 });
-    let proxy = proxy::proxy_for(&url)?;
+    let (program, pooled) = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
+        .map_or((false, false), |req| {
+            (req.connection != Connection::Native, req.agent_active)
+        });
+    let proxy = if program {
+        None
+    } else {
+        proxy::proxy_for(&url)?
+    };
     let tls = if https {
         Some(
             tls::plan(request.tls, &host)?.with_resumption(crate::request_agent::resumption(
@@ -239,16 +252,22 @@ fn prepare(request: Request<'_>) -> Result<Outbound, String> {
         None
     };
     let mode = mode_for(&request.headers, request.continue_mode);
-    let reuse = if mode == Mode::Normal {
+    let reuse = if mode == Mode::Normal && (pooled || !program) {
         pool::policy_for(request.agent_handle)
     } else {
         None
     };
+    let names = |name: &str| name.eq_ignore_ascii_case("connection");
+    if program && reuse.is_none() && !request.headers.keys().any(|name| names(name)) {
+        request
+            .headers
+            .insert("Connection".to_string(), "close".to_string());
+    }
 
     // The in-process HTTPS server's forwarding headers, exactly as the reqwest
     // path attached them (`tls_client::register_internal_https_server`).
     let mut extra = Vec::new();
-    if https {
+    if https && !program {
         if let Some(token) = crate::tls_client::internal_https_token_for_url(request.url) {
             extra.push(("x-perry-internal-tls-token".to_string(), token));
             if let Some(servername) = request.tls.servername.as_deref() {
@@ -286,6 +305,7 @@ fn prepare(request: Request<'_>) -> Result<Outbound, String> {
         timeout_ms: request.timeout_ms.filter(|ms| *ms > 0),
         mode,
         reuse,
+        program,
         key,
         tls,
         proxy,
@@ -356,7 +376,7 @@ fn start(outbound: Outbound) {
         });
         return;
     };
-    if let Err(message) = native_client::start_on_socket(owner, outbound, None, false) {
+    if let Err(message) = native_client::start_on_socket(owner, outbound, false) {
         push_event(PendingHttpEvent::Error {
             request_handle: request,
             error_message: message,
@@ -373,7 +393,18 @@ pub(crate) fn continue_body(request: Handle, body: Vec<u8>) {
         }
     });
 }
+/// Whether `socket` waits for its next exchange, and may carry `request`'s.
+pub(crate) fn idle(request: Handle, socket: f64) -> bool {
+    native_client::idle(request, socket)
+}
+
+/// Take over the errors of a socket the program handed to a request.
+pub(crate) fn adopt(socket: f64) {
+    native_client::adopt(socket);
+}
+
 pub(crate) fn cancel(request: Handle) {
+    crate::agent::connect::discard(request);
     // A posted job may run after the request was collected: the lease keeps
     // its id from naming a newer request meanwhile.
     let lease = crate::client_payloads::request_lease(request);
@@ -439,33 +470,6 @@ unsafe extern "C" fn deferred_timeout(
             });
         }
         f64::from_bits(JsValue::UNDEFINED.bits())
-    }
-}
-
-pub(crate) fn dispatch_supplied(request: Request<'_>, owner: f64, head: Vec<u8>) {
-    let request_handle = request.request_handle;
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let outbound = match prepare(request) {
-        Ok(mut out) => {
-            out.reuse = None;
-            out
-        }
-        Err(error_message) => {
-            push_event(PendingHttpEvent::Error {
-                request_handle,
-                error_message,
-            });
-            return;
-        }
-    };
-    if let Err(error_message) =
-        native_client::start_on_socket(owner.get(), outbound, Some(head), false)
-    {
-        push_event(PendingHttpEvent::Error {
-            request_handle,
-            error_message,
-        });
     }
 }
 

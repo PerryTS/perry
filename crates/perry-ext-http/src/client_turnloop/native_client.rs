@@ -57,6 +57,28 @@ pub(super) fn reusable(owner: f64, key: &PoolKey) -> bool {
     .unwrap_or(false)
 }
 
+pub(super) fn idle(request: Handle, owner: f64) -> bool {
+    let socket = RootedSocket::new(owner);
+    !has_own_identity_check(request)
+        && !destroyed(&socket)
+        && with_conn(&socket, |conn| conn.reusable()).unwrap_or(false)
+}
+
+fn destroyed(socket: &RootedSocket) -> bool {
+    JsValue::from_bits(net::get(socket.value(), "destroyed").to_bits()).to_bool()
+}
+
+pub(super) fn adopt(owner: f64) {
+    attach_http_errors(&RootedSocket::new(owner));
+}
+
+/// The error a socket closed with, `None` when it closed without one.
+fn close_error(socket: &RootedSocket) -> Option<f64> {
+    let error = net::record_get(net::state(socket.value()), "closeError");
+    let value = JsValue::from_bits(error.to_bits());
+    (!value.is_undefined() && !value.is_null()).then_some(error)
+}
+
 /// The request brought its own `checkServerIdentity`, which has to judge the
 /// peer of a connection opened for it, as in Node.
 fn has_own_identity_check(request: Handle) -> bool {
@@ -111,16 +133,19 @@ unsafe fn close_parser(owner: f64) {
         |key: &str| JsValue::from_bits(net::own_get(error.get(), key).to_bits()).to_owned_string();
     let code = text("code").unwrap_or_else(|| "ECONNRESET".into());
     let message = text("message").unwrap_or_else(|| "socket hang up".into());
+    // The request's 'error' listeners get the very value a
+    // `checkServerIdentity` or the program's own socket failed with.
+    let exact = net::record_get(state.get(), "identityRefused").to_bits() == JsValue::TRUE.bits()
+        || (close_error(&socket).is_some()
+            && with_conn(&socket, |conn| conn.program()).unwrap_or(false));
     let effects =
         with_conn(&socket, |conn| protocol::on_destroy(conn, &code, &message)).unwrap_or_default();
     let parser = scope.root_nanbox(net::record_get(state.get(), PARSER_EDGE));
     np::close(parser.get(), &PARSER);
-    let refused = net::record_get(state.get(), "identityRefused").to_bits() == JsValue::TRUE.bits();
     for effect in effects {
         match effect {
             Effect::RetireRequest(request) => retire_request(request),
-            // The request's 'error' listeners get the callback's own value.
-            Effect::Push(PendingHttpEvent::CodedError { request_handle, .. }) if refused => {
+            Effect::Push(PendingHttpEvent::CodedError { request_handle, .. }) if exact => {
                 if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request_handle)
                 {
                     req.refused_identity_bits = error.get().to_bits();
@@ -140,14 +165,10 @@ fn dispose_parser(socket: &RootedSocket) {
     np::close(parser.get(), &PARSER);
 }
 
-/// Begin on the actual Socket assigned by request/Agent ownership. A supplied
-/// Socket keeps its existing read and TLS state. A fresh Socket dials once.
-pub(super) fn start_on_socket(
-    owner: f64,
-    outbound: Outbound,
-    supplied_head: Option<Vec<u8>>,
-    retry: bool,
-) -> Result<(), String> {
+/// Begin on the actual Socket assigned by request/Agent ownership. A socket
+/// of the program keeps its existing read and TLS state, and is the only one
+/// its request runs on. A fresh Socket dials once.
+pub(super) fn start_on_socket(owner: f64, outbound: Outbound, retry: bool) -> Result<(), String> {
     let socket = RootedSocket::new(owner);
     if net::socket_link(socket.value()).is_err() {
         return Err("createConnection must return a net.Socket".into());
@@ -155,10 +176,34 @@ pub(super) fn start_on_socket(
     if !available() {
         return Err("connect ENOTSUP".into());
     }
-    let supplied = supplied_head.is_some();
+    let program = outbound.program;
     let request = outbound.request_handle;
+    if program {
+        if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
+            req.connection = crate::agent::Connection::Started;
+        }
+        if destroyed(&socket) {
+            match close_error(&socket) {
+                Some(error) => crate::agent::connect::fail(request, error),
+                None => push_event(PendingHttpEvent::CodedError {
+                    request_handle: request,
+                    message: "socket hang up".into(),
+                    code: "ECONNRESET".into(),
+                }),
+            }
+            return Ok(());
+        }
+        if with_conn(&socket, |conn| conn.request().is_some()).unwrap_or(false) {
+            return Err("createConnection returned a socket that is in use".into());
+        }
+    }
     mark_request(request);
-    if !supplied && !has_own_identity_check(request) && reusable(socket.value(), &outbound.key) {
+    let resumes = if program {
+        with_conn(&socket, |conn| conn.reusable()).unwrap_or(false)
+    } else {
+        !has_own_identity_check(request) && reusable(socket.value(), &outbound.key)
+    };
+    if resumes {
         net::deadline_cancel(socket.value());
         net::set_ref(socket.value(), true);
         super::REUSED.fetch_add(1, Ordering::Relaxed);
@@ -167,7 +212,7 @@ pub(super) fn start_on_socket(
         run(&socket, effects);
         return Ok(());
     }
-    if !supplied && net::snapshot(socket.value()).is_some() {
+    if !program && net::snapshot(socket.value()).is_some() {
         // An idle Socket with another TLS/pool identity cannot be redialed.
         // Replace the actual request/Agent edge, then close the old owner.
         return replace_socket(&socket, outbound, retry);
@@ -176,7 +221,7 @@ pub(super) fn start_on_socket(
     let conn = if retry {
         Conn::retry(outbound)
     } else {
-        Conn::new(outbound, net::tls_installed(socket.value()), supplied_head)
+        Conn::new(outbound, net::tls_installed(socket.value()))
     };
     let (host, port) = conn.peer();
     let (host, port) = (host.to_owned(), port);
@@ -191,12 +236,12 @@ pub(super) fn start_on_socket(
     net::own_set(
         state.get(),
         "httpClientSupplied",
-        f64::from_bits(JsValue::from_bool(supplied).bits()),
+        f64::from_bits(JsValue::from_bool(program).bits()),
     );
     unsafe { net::set_codec(socket.value(), PARSER_EDGE, parser.get(), close_parser) };
     attach_http_errors(&socket);
     net::set_route(socket.value(), SUBSYSTEM).map_err(|e| e.message())?;
-    if supplied {
+    if program {
         remember_capability(request, &socket);
         let connecting =
             JsValue::from_bits(net::get(socket.value(), "connecting").to_bits()).to_bool();
@@ -221,7 +266,7 @@ pub(super) fn start_on_socket(
             f64::from_bits(JsValue::UNDEFINED.bits()),
         );
     }
-    if !supplied {
+    if !program {
         remember_capability(request, &socket);
     }
     if let Some(ms) = timeout {
@@ -625,7 +670,7 @@ fn replace_socket(previous: &RootedSocket, outbound: Outbound, retry: bool) -> R
     push_event(PendingHttpEvent::Socket {
         request_handle: request,
     });
-    start_on_socket(owner.get(), outbound, None, retry)
+    start_on_socket(owner.get(), outbound, retry)
 }
 
 fn retry(previous: &RootedSocket, outbound: Outbound) {
@@ -645,7 +690,7 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
     }
     let event = unsafe { &*completion };
     let Some(link) = event.link() else { return };
-    let Some(owner) = (unsafe { np::link_event_owner(link) }) else {
+    let Some(owner) = net::receiver(link) else {
         return;
     };
     if event.kind == tl::NET_DATA {
@@ -695,6 +740,11 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             let effects = with_conn(&socket, protocol::on_timer).unwrap_or_default();
             run(&socket, effects);
         }
+        // The program's socket reports its own failure: `close_parser` hands
+        // the same error to the request.
+        tl::NET_ERROR if with_conn(&socket, |conn| conn.program()).unwrap_or(false) => unsafe {
+            net::fail_common(event);
+        },
         tl::NET_ERROR => {
             let code = unsafe { event.code() }.unwrap_or("EIO");
             let syscall = unsafe { event.syscall() }.unwrap_or("read");

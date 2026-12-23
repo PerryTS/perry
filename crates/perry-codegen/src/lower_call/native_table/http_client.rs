@@ -406,24 +406,6 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         args: &[],
         ret: NR_HANDLE_ID,
     },
-    NativeModSig {
-        module: "http",
-        has_receiver: true,
-        method: "keepSocketAlive",
-        class_filter: Some("Agent"),
-        runtime: "js_http_agent_noop_self",
-        args: &[],
-        ret: NR_HANDLE_ID,
-    },
-    NativeModSig {
-        module: "http",
-        has_receiver: true,
-        method: "reuseSocket",
-        class_filter: Some("Agent"),
-        runtime: "js_http_agent_noop_self",
-        args: &[],
-        ret: NR_HANDLE_ID,
-    },
     // Property accessors as `__get_<name>` synthetic methods. The HIR
     // rewrites bare `agent.maxSockets` reads to `agent.__get_maxSockets()`
     // when the receiver is tagged as ("http"|"https", "Agent").

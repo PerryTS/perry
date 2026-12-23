@@ -98,14 +98,13 @@ pub(super) struct Conn {
     /// Exchanges this connection has completed.
     served: u32,
     native_tls: bool,
-    preset_head: Option<Vec<u8>>,
 }
 
 fn new_decoder() -> http1::Decoder {
     http1::Decoder::new(http1::Mode::Response, http1::Limits::default())
 }
 
-pub(super) fn dial_host(url: &url::Url) -> Option<String> {
+pub(crate) fn dial_host(url: &url::Url) -> Option<String> {
     Some(match url.host()? {
         url::Host::Domain(domain) => domain.to_string(),
         url::Host::Ipv4(address) => address.to_string(),
@@ -124,7 +123,7 @@ fn streams(out: &Outbound) -> bool {
 }
 
 impl Conn {
-    pub(super) fn new(out: Outbound, native_tls: bool, preset_head: Option<Vec<u8>>) -> Self {
+    pub(super) fn new(out: Outbound, native_tls: bool) -> Self {
         let (peer_host, peer_port) = match &out.proxy {
             Some(proxy) => (
                 dial_host(proxy).unwrap_or_default(),
@@ -142,7 +141,6 @@ impl Conn {
             exchange: None,
             served: 0,
             native_tls,
-            preset_head,
         }
         .with_exchange(out, false, false)
     }
@@ -171,7 +169,7 @@ impl Conn {
         (&self.peer_host, self.peer_port)
     }
     pub(super) fn retry(out: Outbound) -> Self {
-        let mut conn = Self::new(out, false, None);
+        let mut conn = Self::new(out, false);
         if let Some(exchange) = &mut conn.exchange {
             exchange.retried = true;
         }
@@ -183,11 +181,15 @@ impl Conn {
     pub(super) fn request(&self) -> Option<Handle> {
         self.exchange.as_ref().map(|ex| ex.out.request_handle)
     }
+    /// Whether the exchange runs on a socket the program opened.
+    pub(super) fn program(&self) -> bool {
+        self.exchange.as_ref().is_some_and(|ex| ex.out.program)
+    }
     pub(super) fn reusable(&self) -> bool {
         self.phase == Phase::Idle && self.exchange.is_none()
     }
     pub(super) fn restart(&mut self, out: Outbound) -> Vec<Effect> {
-        self.exchange = Self::new(out, self.native_tls, None).exchange;
+        self.exchange = Self::new(out, self.native_tls).exchange;
         if let Some(ex) = &mut self.exchange {
             ex.reused = true;
         }
@@ -259,13 +261,6 @@ fn send_request(conn: &mut Conn, fx: &mut Vec<Effect>) {
         // Only a connection the decoder called reusable is ever parked, so
         // this cannot happen; if it does, a fresh decoder is the safe state.
         conn.decoder = new_decoder();
-    }
-    if let Some(bytes) = conn.preset_head.take() {
-        ex.sent = true;
-        conn.decoder
-            .response_to(&ex.out.method.to_ascii_uppercase());
-        fx.push(Effect::Write(bytes));
-        return;
     }
     let method = ex.out.method.to_ascii_uppercase();
     conn.decoder.response_to(&method);
@@ -669,7 +664,7 @@ fn premature(conn: &mut Conn, fx: &mut Vec<Effect>) {
 
 fn report_premature(ex: Exchange, fx: &mut Vec<Effect>) {
     let request_handle = ex.out.request_handle;
-    if ex.reused && !ex.got_bytes && !ex.retried {
+    if ex.reused && !ex.got_bytes && !ex.retried && !ex.out.program {
         // The stale keep-alive race: nothing of the response arrived, so the
         // request may safely be sent again on a fresh connection.
         let Exchange { out, .. } = ex;

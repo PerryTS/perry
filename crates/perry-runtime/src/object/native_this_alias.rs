@@ -500,8 +500,6 @@ unsafe fn construct_native_http_class_with_this(
         );
         return this_root.get_nanbox_f64();
     }
-    // The constructor runs the getters of `options`, which can collect.
-    let options = args.first().map(|options| scope.root_nanbox_f64(*options));
     let result = dispatch(
         module.as_ptr(),
         module.len(),
@@ -513,69 +511,28 @@ unsafe fn construct_native_http_class_with_this(
     let result = scope.root_nanbox_f64(result);
     register_this_to_handle_alias(this_root.get_nanbox_f64(), result.get_nanbox_f64(), false);
     if method == "Agent" {
-        let options = options.map(|options| options.get_nanbox_f64());
-        install_agent_options(&scope, this_root.get_nanbox_f64(), options);
+        install_agent_options(&scope, this_root.get_nanbox_f64());
     }
     result.get_nanbox_f64()
 }
 
-/// Node's `Agent` constructor stores `this.options` (a copy of the
-/// constructor options with `noDelay` defaulting to true and `path` forced to
-/// null) and subclasses read it: agentkeepalive's `HttpsAgent` reads
-/// `this.options.maxCachedSessions`, and its timeouts live there. The native
-/// handle has no such record, so give the subclass instance its own.
-unsafe fn install_agent_options(
-    scope: &crate::gc::RuntimeHandleScope,
-    this_val: f64,
-    options: Option<f64>,
-) {
-    use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
-    let this_root = scope.root_nanbox_f64(this_val);
-    let options = options.map(|options| scope.root_nanbox_f64(options));
-    let record = scope.root_raw_mut_ptr(js_object_alloc(0, 4));
-    let record_value = scope.root_nanbox_f64(f64::from_bits(
-        crate::value::POINTER_TAG
-            | (record.with_mut_ptr::<ObjectHeader, _>(|ptr| ptr as u64)
-                & crate::value::POINTER_MASK),
-    ));
-    if let Some(options) = options {
-        super::assign::js_object_assign_one(
-            record_value.get_nanbox_f64(),
-            options.get_nanbox_f64(),
-        );
-    }
-    let set = |name: &[u8], value: f64| {
-        let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
-            name.as_ptr(),
-            name.len() as u32,
-        ));
-        key.with_const_ptr::<crate::string::StringHeader, _>(|key| {
-            js_object_set_field_by_name(
-                (record_value.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
-                    as *mut ObjectHeader,
-                key,
-                value,
-            )
-        });
+/// Node's `Agent` constructor stores `this.options`, and subclasses read it:
+/// agentkeepalive's `HttpsAgent` reads `this.options.maxCachedSessions`, and
+/// its timeouts live there. The instance shares the native agent's record.
+unsafe fn install_agent_options(scope: &crate::gc::RuntimeHandleScope, this_val: f64) {
+    let this = scope.root_nanbox_f64(this_val);
+    let Some(options) = alias_forward_property_read(this.get_nanbox_f64(), "options") else {
+        return;
     };
-    let no_delay_key =
-        scope.root_string_ptr(crate::string::js_string_from_bytes(b"noDelay".as_ptr(), 7));
-    let no_delay = no_delay_key.with_const_ptr::<crate::string::StringHeader, _>(|key| {
-        crate::object::js_object_get_field_by_name_f64(
-            (record_value.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
-                as *const ObjectHeader,
-            key,
-        )
-    });
-    if no_delay.to_bits() == crate::value::TAG_UNDEFINED {
-        set(b"noDelay", f64::from_bits(crate::value::TAG_TRUE));
-    }
-    set(b"path", f64::from_bits(crate::value::TAG_NULL));
-    let this_obj =
-        (this_root.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    let options = scope.root_nanbox_f64(options);
     let key = scope.root_string_ptr(crate::string::js_string_from_bytes(b"options".as_ptr(), 7));
     key.with_const_ptr::<crate::string::StringHeader, _>(|key| {
-        js_object_set_field_by_name(this_obj, key, record_value.get_nanbox_f64())
+        crate::object::js_object_set_field_by_name(
+            (this.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
+                as *mut crate::object::ObjectHeader,
+            key,
+            options.get_nanbox_f64(),
+        )
     });
 }
 

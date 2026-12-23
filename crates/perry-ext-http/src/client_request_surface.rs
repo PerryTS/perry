@@ -597,6 +597,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "uncork" => Some(b"uncork"),
         "setNoDelay" => Some(b"setNoDelay"),
         "setSocketKeepAlive" => Some(b"setSocketKeepAlive"),
+        "onSocket" => Some(b"onSocket"),
+        "emit" => Some(b"emit"),
         _ => None,
     };
     if let Some(name) = method {
@@ -867,6 +869,16 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             undefined_value()
         }
         "cork" | "uncork" | "setNoDelay" | "setSocketKeepAlive" => undefined_value(),
+        "onSocket" => {
+            let arg = |index: usize| args.get(index).copied().unwrap_or_else(undefined_value);
+            unsafe { crate::agent::connect::settle(handle, arg(0), arg(1)) };
+            undefined_value()
+        }
+        "emit" => {
+            let event = string_arg(args, 0).unwrap_or_default();
+            let args = args.get(1..).unwrap_or_default();
+            bool_value(unsafe { client_events::emit_request_event(handle, &event, args) })
+        }
         _ => return None,
     })
 }

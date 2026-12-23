@@ -105,15 +105,16 @@ pub(crate) unsafe fn handle_request_signal_abort(request_handle: Handle) {
         }
         client_events::fire_request_error_listeners(request_handle, js_abort_error_value());
         client_events::fire_request_close_once(request_handle);
-        if let Some((agent_handle, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| (request.agent_handle, request.socket_handle))
+        if let Some((pooled, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .map(|request| (request.agent_active, request.socket_handle))
         {
-            if agent_handle == 0 && socket != 0 {
+            if !pooled && socket != 0 {
                 if let Some(socket) = crate::current_request_socket(request_handle) {
                     perry_ext_net::native_transport::destroy(socket.value());
                 }
             }
         }
+        agent::connect::discard(request_handle);
         finish_agent_request(request_handle, false);
     }
 }

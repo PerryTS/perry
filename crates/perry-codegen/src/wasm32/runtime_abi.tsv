@@ -1901,7 +1901,6 @@ js_http_agent_max_free_sockets	f64	i64
 js_http_agent_max_sockets	f64	i64
 js_http_agent_max_total_sockets	f64	i64
 js_http_agent_new	i64	f64
-js_http_agent_noop_self	i64	i64
 js_http_agent_protocol	f64	i64
 js_http_agent_requests	f64	i64
 js_http_agent_set_create_connection	void	i64,i64

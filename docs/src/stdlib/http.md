@@ -105,6 +105,24 @@ sessions, and only for the same server name, port and TLS options. A request wit
 there. `ALPNProtocols` on the request or the agent is what the client offers;
 without it, none is.
 
+A program can open the connections itself, as in Node:
+
+- `http.Agent.prototype` has `addRequest`, `createSocket`, `createConnection`,
+  `removeSocket`, `keepSocketAlive`, `reuseSocket`, `getName` and `destroy`. A
+  request calls whichever a subclass, an instance or a patched prototype
+  overrides. `createConnection` returns the socket or passes it to its callback.
+- An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
+  which answers with `req.onSocket(socket)`. Without one the request throws
+  `ERR_INVALID_ARG_TYPE`.
+- `options.createConnection` serves a request that names no agent.
+
+Such a request runs only on the socket it is given. A thrown error, an error
+passed to the callback or no answer at all never makes Perry connect by itself,
+and `NODE_USE_ENV_PROXY` does not apply. The socket has to be a `net.Socket` or a
+`tls.TLSSocket`: another `Duplex` fails the request with
+`ERR_INVALID_RETURN_VALUE`. For an `https:` request Perry puts TLS on a socket
+that has none.
+
 ### Server certificates a client accepts
 
 `tls.connect`, `https.request` / `https.get` and `http2.connect` accept and

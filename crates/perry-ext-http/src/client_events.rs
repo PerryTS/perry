@@ -169,6 +169,31 @@ pub(crate) unsafe fn fire_request_event_listeners(request_handle: Handle, event:
     }
 }
 
+/// `req.emit(event, ...args)`: whether a listener took it. An `'error'` nobody
+/// listens for is thrown.
+pub(crate) unsafe fn emit_request_event(request: Handle, event: &str, args: &[f64]) -> bool {
+    let listeners = get_handle_mut::<ClientRequestHandle>(request)
+        .map(|request| take_request_event_listeners(request, event))
+        .unwrap_or_default();
+    if listeners.is_empty() {
+        if event == "error" {
+            let undefined = f64::from_bits(TAG_UNDEFINED);
+            perry_ffi::throw_program_value(args.first().copied().unwrap_or(undefined));
+        }
+        return false;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let listeners = scope.root_addrs(&listeners);
+    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
+    let this = f64::from_bits(client_payloads::handle_word(request));
+    for listener in listeners {
+        let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
+        let listener = f64::from_bits(JsValue::from_object_ptr(listener.get() as *mut u8).bits());
+        unsafe { perry_ffi::call_value(listener, perry_ffi::JsThis::from_f64(this), &args) };
+    }
+    true
+}
+
 pub(crate) unsafe fn fire_request_socket_event(request_handle: Handle) {
     unsafe {
         let (socket, listeners) = get_handle_mut::<ClientRequestHandle>(request_handle)
@@ -696,8 +721,8 @@ pub(crate) unsafe fn handle_error_event(request_handle: Handle, error_message: &
 }
 
 /// Drain handler for `PendingHttpEvent::RefusedIdentity`: `'error'` listeners
-/// get the very value `checkServerIdentity` returned, as in Node, then
-/// `'close'`. Suppressed once the request already completed.
+/// get the very value `checkServerIdentity` returned, or the one the program
+/// or its socket failed with (`agent::connect`), as in Node, then `'close'`. Suppressed once the request already completed.
 ///
 /// # Safety
 ///
@@ -706,12 +731,23 @@ pub(crate) unsafe fn handle_refused_identity_event(request_handle: Handle) {
     unsafe {
         let refusal = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
             let bits = std::mem::take(&mut req.refused_identity_bits);
-            (!std::mem::replace(&mut req.completed, true)).then_some(bits)
+            let incoming = req.incoming_handle;
+            (!std::mem::replace(&mut req.completed, true)).then_some((bits, incoming))
         })
         .flatten();
-        let Some(bits) = refusal else {
+        let Some((bits, incoming)) = refusal else {
             return;
         };
+        if incoming != 0 {
+            client_abort::cleanup_request_signal(request_handle);
+            let error = perry_ffi::error_value_with_code(
+                "aborted",
+                "ECONNRESET",
+                perry_ffi::ErrorKind::Error,
+            );
+            handle_incoming_transport_abort(request_handle, incoming, f64::from_bits(error.bits()));
+            return;
+        }
         let scope = perry_ffi::TransientRootScope::enter();
         let refusal = scope.root_nanbox(f64::from_bits(bits));
         client_abort::cleanup_request_signal(request_handle);

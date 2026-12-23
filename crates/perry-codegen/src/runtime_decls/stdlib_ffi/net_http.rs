@@ -173,7 +173,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_agent_new", I64, &[DOUBLE]);
     module.declare_function("js_https_agent_new", I64, &[DOUBLE]);
     module.declare_function("js_http_agent_get_name", I64, &[I64, DOUBLE]);
-    module.declare_function("js_http_agent_noop_self", I64, &[I64]);
     module.declare_function("js_http_agent_max_sockets", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_max_free_sockets", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_max_total_sockets", DOUBLE, &[I64]);

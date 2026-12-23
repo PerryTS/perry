@@ -188,6 +188,10 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 super::server::object::install_prototype(arg(0), module == "https");
                 return arg(0);
             }
+            ("http", "#Agent.prototype") => {
+                crate::agent::install_http_prototype(arg(0));
+                return arg(0);
+            }
             ("https", "#Agent.prototype") => {
                 crate::agent::install_prototype(arg(0));
                 return arg(0);

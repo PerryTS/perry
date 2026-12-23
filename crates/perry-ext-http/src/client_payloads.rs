@@ -80,7 +80,6 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
     out.extend(
         [
             req.socket_handle,
-            req.request_create_connection,
             req.response_callback,
             req.response_raw_wrapper,
             req.end_callback,
@@ -92,6 +91,7 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
         req.abort_signal_bits,
         req.abort_listener_bits,
         req.agent_bits,
+        req.pool_agent_bits,
         req.connect_options_bits,
         req.refused_identity_bits,
     ]);

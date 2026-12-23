@@ -136,6 +136,9 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
             property_name,
             "createConnection"
                 | "createSocket"
+                | "addRequest"
+                | "removeSocket"
+                | "options"
                 | "keepSocketAlive"
                 | "reuseSocket"
                 | "getName"

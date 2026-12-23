@@ -56,7 +56,8 @@ fn request(closed: bool) -> Handle {
         close_emitted: closed,
         agent_handle: 0,
         agent_key: "localhost::".to_string(),
-        request_create_connection: 0,
+        connection: crate::agent::Connection::Native,
+        pool_agent_bits: 0,
         agent_active: false,
         agent_queued: false,
         reused_socket: false,
@@ -329,5 +330,40 @@ fn a_fired_once_listener_leaves_no_once_target() {
             Some((0, 0)),
             "the fired wrapper and its target are gone"
         );
+    });
+}
+
+#[test]
+fn a_request_the_program_connects_never_dials() {
+    on_mutator(|| {
+        let undefined = f64::from_bits(UNDEFINED);
+        let refusal = f64::from_bits(client_payloads::handle_word(request(true)));
+        for error in [None, Some(undefined), Some(refusal)] {
+            let request = request(false);
+            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+                req.connection = crate::agent::Connection::Waiting;
+            });
+            let before = client_turnloop::accepted_total();
+            unsafe {
+                dispatch_waiting(request);
+                if let Some(error) = error {
+                    crate::agent::connect::settle(request, undefined, error);
+                    dispatch_waiting(request);
+                }
+            }
+            assert_eq!(client_turnloop::accepted_total(), before);
+            let failed = HTTP_PENDING_EVENTS
+                .lock()
+                .unwrap()
+                .drain(..)
+                .any(|(_, event)| {
+                    matches!(
+                        event,
+                        PendingHttpEvent::RefusedIdentity { .. }
+                            | PendingHttpEvent::CodedError { .. }
+                    )
+                });
+            assert_eq!(failed, error.is_some());
+        }
     });
 }

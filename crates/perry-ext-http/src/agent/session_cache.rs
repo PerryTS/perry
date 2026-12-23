@@ -206,6 +206,15 @@ unsafe extern "C" fn proto_evict_session(
     undefined()
 }
 
+pub(super) fn is_built_in(code: *const u8) -> bool {
+    [
+        proto_create_connection as *const u8,
+        proto_keep_socket_alive as *const u8,
+        proto_get_name as *const u8,
+    ]
+    .contains(&code)
+}
+
 /// Fill `https.Agent.prototype`. Each member is declared on
 /// `node:https.Agent.prototype` (prototype_objects.rs).
 pub(crate) unsafe fn install_prototype(proto: f64) {
