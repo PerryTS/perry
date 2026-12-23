@@ -558,6 +558,11 @@ pub extern "C" fn js_cluster_remove_all_listeners_args(args: *const ArrayHeader)
     js_cluster_remove_all_listeners(event, has_event as i32)
 }
 
+// The settings are copied and coerced by code the declaration does not spell
+// out. Each call has the event loop report the merged settings to the
+// `setup` listeners (`defer_cluster_setup_event`), with the cluster as
+// `this` and not through a program `emit`, as `fork` below.
+crate::realm_decl! { "node:cluster.setupMaster", effects = { escapes(arg(0)); calls(native("node:events.EventEmitter.prototype.emit"), this = namespace("node:cluster.default"), args = [str("setup"), unknown], throws = host); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_setup_primary(settings: f64) -> f64 {
     ensure_cluster_runtime();

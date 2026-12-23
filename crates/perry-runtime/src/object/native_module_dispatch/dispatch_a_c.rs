@@ -592,9 +592,8 @@ pub(crate) unsafe fn nm_dispatch_cluster(ctx: &NmCtx, module_name: &str, method_
         typed_kind
     );
     match (module_name, method_name) {
-        ("cluster", "setupPrimary") | ("cluster", "setupMaster") => {
-            crate::cluster::js_cluster_setup_primary(arg(0))
-        }
+        ("cluster", "setupPrimary") => crate::cluster::js_cluster_setup_primary(arg(0)),
+        ("cluster", "setupMaster") => crate::cluster::js_cluster_setup_primary(arg(0)),
         ("cluster", "fork") => crate::cluster::js_cluster_fork(arg(0)),
         ("cluster", "disconnect") => crate::cluster::js_cluster_disconnect(arg(0)),
         ("cluster", "Worker") => f64::from_bits(JSValue::undefined().bits()),
