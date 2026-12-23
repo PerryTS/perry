@@ -9,5 +9,7 @@ try {
 } catch (e: any) {
   console.log("caught", e.message);
 }
-require("./fixtures/uncaught_other.cjs");
+// In a function: a plain top-level require() runs its module before the entry.
+const load = () => require("./fixtures/uncaught_other.cjs");
+load();
 console.log("never");
