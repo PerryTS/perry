@@ -41,6 +41,7 @@ class Arg {
   }
   console.log("extends", keys(new Sub()), new Sub() instanceof EventEmitter, new Sub().on());
 }
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("class");
 
 {
@@ -89,6 +90,7 @@ function inFunction() {
   return outer + keys(new EventEmitter());
 }
 console.log("function body", inFunction());
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("function body");
 
 {
@@ -101,6 +103,7 @@ importIsBack("function body");
   const r = basename("/a/b");
   console.log("function", r, basename("/a/b"), keys(new (EventEmitter as any)()));
 }
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("function");
 
 {
@@ -116,6 +119,7 @@ importIsBack("function");
   }
   console.log(keys(new Sub()));
 }
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("class expression");
 
 const named = class EventEmitter {
@@ -125,6 +129,7 @@ const named = class EventEmitter {
   }
 };
 console.log("named class expression", keys(named.mk()), named.mk() instanceof named);
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("named class expression");
 
 function parameter(EventEmitter: any, util: any) {
@@ -136,6 +141,7 @@ const mine = { inspect: () => "arg inspect", join: () => "arg join" };
 console.log("parameter", parameter(Arg, mine));
 console.log(((EventEmitter: any, path: any) => keys(new EventEmitter()) + EventEmitter.st() + path.join())(Arg, mine));
 console.log({ m: (path: any) => path.join(), n(util: any) { return util.inspect(); } }.n(mine));
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("parameter");
 
 try {
@@ -150,6 +156,7 @@ try {
 } catch (util: any) {
   console.log("catch", util.inspect());
 }
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("catch");
 
 for (const EventEmitter of [Arg]) console.log("for of", keys(new EventEmitter()), EventEmitter.st());
@@ -160,4 +167,5 @@ switch (1 as number) {
     }
     console.log("switch", keys(new EventEmitter()));
 }
+console.log(typeof new EventEmitter().on, basename("/a/b"), path.join("a", "b"), util.inspect(1));
 importIsBack("switch");

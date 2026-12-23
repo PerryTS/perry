@@ -224,6 +224,7 @@ impl LoweringContext {
             construct_only_fn_spans: HashSet::new(),
             enum_image_sites: HashMap::new(),
             enum_object_locals: HashMap::new(),
+            enum_locals: HashSet::new(),
             enum_initializer_scope: None,
             class_env_classes: HashSet::new(),
             class_env_guarded: HashSet::new(),

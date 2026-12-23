@@ -641,17 +641,19 @@ impl LoweringContext {
             .map(|(_, id, members)| (*id, members.as_slice()))
     }
 
-    /// The enum a reference to `name` reads. The enum table is flat, so once a
-    /// block's enum leaves scope with its local, an import of the same name is
-    /// the binding again. `perry/ui` enums are themselves imports.
+    /// The enum a reference to `name` reads. The enum table is flat: a nearer
+    /// parameter or local hides the enum, and once a block's enum leaves scope
+    /// with its local, an import of the same name is the binding again.
+    /// `perry/ui` enums are themselves imports.
     pub(crate) fn enum_in_scope(&self, name: &str) -> Option<(EnumId, &[(String, EnumValue)])> {
-        let names_the_import = self.import_declaration_names.contains(name)
-            && self.lookup_local(name).is_none()
-            && !matches!(self.lookup_native_module(name), Some(("perry/ui", _)));
-        if names_the_import {
-            return None;
-        }
-        self.lookup_enum(name)
+        let is_the_binding = match self.lookup_local(name) {
+            Some(id) => self.enum_locals.contains(&id),
+            None => {
+                !self.import_declaration_names.contains(name)
+                    || matches!(self.lookup_native_module(name), Some(("perry/ui", _)))
+            }
+        };
+        is_the_binding.then(|| self.lookup_enum(name)).flatten()
     }
 
     pub(crate) fn lookup_enum_member(

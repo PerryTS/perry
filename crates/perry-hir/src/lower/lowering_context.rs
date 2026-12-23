@@ -548,6 +548,9 @@ pub struct LoweringContext {
     /// Module-level enums bound to their runtime object (`enum_value_binding`):
     /// a later declaration of the same name merges into that local.
     pub(crate) enum_object_locals: HashMap<String, LocalId>,
+    /// Every local that is an enum's own binding, which tells it from a
+    /// parameter or local of the same name (`LoweringContext::enum_in_scope`).
+    pub(crate) enum_locals: HashSet<LocalId>,
     /// Implicit enum-member lexical scope and the start of nested local bindings.
     pub(crate) enum_initializer_scope: Option<(String, usize)>,
     /// Subset of `pre_registered_module_vars` that came from syntactic `var`

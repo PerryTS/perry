@@ -75,3 +75,43 @@ fn a_local_hides_a_native_namespace_import() {
         assert!(hir.contains("PathSep"), "after {shadowed}: {hir}");
     }
 }
+
+#[test]
+fn a_nearer_binding_hides_an_enum() {
+    let body = |source: &str| format!("{:?}", lower(source).functions);
+    for shadowed in [
+        "enum E { A = 1 } function f(E: any) { return E.A; }",
+        "enum E { A = 1 } function f(E: any) { return E[0]; }",
+        "enum E { A = 1 } function f() { const E: any = {}; return E.A; }",
+        "{ enum E { A = 1 } } function f(E: any) { return E.A; }",
+    ] {
+        let hir = body(shadowed);
+        assert!(
+            !hir.contains("EnumMember") && !hir.contains("String(\"A\")"),
+            "{shadowed}: {hir}"
+        );
+    }
+    for read in [
+        "enum E { A = 1 } function f() { return E.A; }",
+        "function f() { return E.A; } enum E { A = 1 }",
+        "function f() { enum E { A = 1 } return E.A; }",
+        "declare enum E { A = 1 } function f() { return E.A; }",
+        "enum E { A = 1 } namespace E { export const b = 2; } function f() { return E.A; }",
+        "namespace E { export const b = 2; } enum E { A = 1 } function f() { return E.A; }",
+    ] {
+        assert!(body(read).contains("EnumMember"), "{read}");
+    }
+}
+
+#[test]
+fn a_value_binding_does_not_hide_an_imported_class_type() {
+    let hir = format!(
+        "{:?}",
+        lower(
+            "import { Stack } from './stack'; \
+             function f(Stack: any, value: Stack) { return value.find('key'); }"
+        )
+        .functions
+    );
+    assert!(!hir.contains("ArrayFind"), "{hir}");
+}

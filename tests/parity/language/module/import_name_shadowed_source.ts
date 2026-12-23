@@ -31,6 +31,7 @@ class Arg {
   console.log("class", keys(d), Dep.tag(), typeof Dep, d instanceof Dep, d instanceof Imported);
   console.log(keys(new Sub()), Sub.tag(), keys(new ({ Dep }).Dep()));
 }
+console.log(keys(new Dep()), Dep.tag(), depFn(), ns.depFn(), new Dep() instanceof Imported);
 importIsBack("class");
 
 {
@@ -43,6 +44,7 @@ importIsBack("class");
   class Sub extends Dep {}
   console.log("class expression", keys(new Dep()), Dep.tag(), new Dep() instanceof Dep, keys(new Sub()));
 }
+console.log(keys(new Dep()), Dep.tag(), depFn(), ns.depFn(), new Dep() instanceof Imported);
 importIsBack("class expression");
 
 const named = class Dep {
@@ -52,6 +54,7 @@ const named = class Dep {
   }
 };
 console.log("named class expression", keys(named.mk()));
+console.log(keys(new Dep()), Dep.tag(), depFn(), ns.depFn(), new Dep() instanceof Imported);
 importIsBack("named class expression");
 
 {
@@ -68,6 +71,7 @@ importIsBack("named class expression");
   }
   console.log("function", depFn(), keys(new (Dep as any)()), ns.depFn());
 }
+console.log(keys(new Dep()), Dep.tag(), depFn(), ns.depFn(), new Dep() instanceof Imported);
 importIsBack("function");
 
 function parameter(Dep: any) {
@@ -81,4 +85,5 @@ try {
 } catch (Dep: any) {
   console.log("catch", keys(new Dep()), Dep.tag(), new Dep() instanceof Dep);
 }
+console.log(keys(new Dep()), Dep.tag(), depFn(), ns.depFn(), new Dep() instanceof Imported);
 importIsBack("parameter and catch");
