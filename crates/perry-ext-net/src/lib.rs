@@ -26,6 +26,7 @@ mod classes;
 pub use classes::*;
 mod jsvalue;
 pub mod native_transport;
+mod payload_callbacks;
 mod payload_closed;
 mod payload_delivery;
 mod payload_events;
