@@ -266,6 +266,11 @@ unsafe fn params_from_array(arr_ptr: *const ArrayHeader) -> Result<Vec<SqliteVal
 fn check_count(prepared: &Statement<'_>, values: &[SqliteValue]) -> Result<(), Failure> {
     let message = match values.len().cmp(&prepared.parameter_count()) {
         std::cmp::Ordering::Equal => return Ok(()),
+        std::cmp::Ordering::Less
+            if (1..=prepared.parameter_count()).any(|i| prepared.parameter_name(i).is_some()) =>
+        {
+            return Err(Failure::Type("Missing named parameters"));
+        }
         std::cmp::Ordering::Less => "Too few parameter values were provided",
         std::cmp::Ordering::Greater => "Too many parameter values were provided",
     };

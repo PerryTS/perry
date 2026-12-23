@@ -18,9 +18,16 @@ impl Failure {
     pub(crate) fn throw(self) -> ! {
         match self {
             Self::Type(message) => perry_ffi::throw_with_code(message, "", ErrorKind::TypeError),
-            Self::Range(message) => perry_ffi::throw_with_code(&message, "", ErrorKind::RangeError),
+            // A throw runs no destructors: the message is freed before it.
+            Self::Range(message) => {
+                let error = perry_ffi::error_value_with_code(&message, "", ErrorKind::RangeError);
+                drop(message);
+                perry_ffi::throw_program_value(f64::from_bits(error.bits()))
+            }
             Self::Sqlite { message, code } => {
-                perry_ffi::throw_program_value(sqlite_error(&message, code))
+                let error = sqlite_error(&message, code);
+                drop(message);
+                perry_ffi::throw_program_value(error)
             }
         }
     }
@@ -50,6 +57,9 @@ impl From<rusqlite::Error> for Failure {
             },
             rusqlite::Error::MultipleStatement => {
                 Self::Range("The supplied SQL string contains more than one statement".into())
+            }
+            rusqlite::Error::Empty => {
+                Self::Range("The supplied SQL string contains no statements".into())
             }
             other => Self::Sqlite {
                 message: other.to_string(),

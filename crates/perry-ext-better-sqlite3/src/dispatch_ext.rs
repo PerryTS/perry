@@ -138,6 +138,8 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
                         })
                         .collect();
                     let params = rooted_params_array(&rooted);
+                    // A throw out of the call runs no destructors.
+                    drop(rooted);
                     match name {
                         "run" => bits(JsValue::from_object_ptr(crate::js_sqlite_stmt_run(
                             handle, params,

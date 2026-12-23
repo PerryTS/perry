@@ -259,9 +259,7 @@ fn sqlite_preparation_run_dml_reuses_validation_and_preserves_results() {
     unsafe {
         assert_eq!(
             run_statement(insert, &[]),
-            Err(Failure::Range(
-                "Too few parameter values were provided".into()
-            ))
+            Err(Failure::Type("Missing named parameters"))
         );
         for n in 1..=3 {
             let result = js_sqlite_stmt_run(insert, params(n * 10));
@@ -347,8 +345,8 @@ fn sqlite_preparation_handles_keep_flags_and_reset_bindings_after_errors() {
         assert_eq!(field_number(get(record, params(11)), 0), 11.0);
         // A refused call leaves no binding behind: the next one binds its own.
         for first_only in [true, false] {
-            let few = Failure::Range("Too few parameter values were provided".into());
-            assert_eq!(query_owned_rows(record, &[], first_only), Err(few));
+            let missing = Failure::Type("Missing named parameters");
+            assert_eq!(query_owned_rows(record, &[], first_only), Err(missing));
         }
         assert_eq!(field_number(get(record, params(23)), 0), 23.0);
         let row = get(raw, params(31)).as_pointer::<ArrayHeader>();
@@ -616,6 +614,10 @@ fn a_failed_call_names_its_error() {
     let db = make_in_memory_db();
     let syntax = sqlite_failure("near \"selec\": syntax error", 1);
     assert_eq!(prepare_handle(db, Some("selec".into())), Err(syntax));
+    for sql in ["", "-- nothing"] {
+        let empty = Failure::Range("The supplied SQL string contains no statements".into());
+        assert_eq!(prepare_handle(db, Some(sql.into())), Err(empty));
+    }
     let two = prepare(db, "SELECT ?, ?");
     let one = [SqliteValue::Integer(1)];
     let few = Failure::Range("Too few parameter values were provided".into());
