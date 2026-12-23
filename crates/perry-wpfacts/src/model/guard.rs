@@ -101,6 +101,32 @@ pub const KEY_OBJECT: u8 = 35;
 /// function or a bound function (the token test of `ITER_SELF`).
 pub const PX_FORWARD: u8 = 36;
 
+/// What admitted a test: a primitive kind of the node, or a token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admit {
+    Prim,
+    Tok(u32),
+}
+
+/// Negative controls of rule GUARD-ONCE (`FactsConfig::sabotage`,
+/// `tests::guard_once`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuardOnceSabotage {
+    #[default]
+    None,
+    /// `guardonce-test`: a pop takes the verdict of the first test it
+    /// decides for every other test of the node.
+    Test,
+    /// `guardonce-marker`: a delta that holds a marker is shared too.
+    Marker,
+    /// `guardonce-attach-fired`: a guard whose edge the attach replay made
+    /// inside a clause counts as fired.
+    AttachFired,
+    /// `guardattach-stale`: a verdict that nothing admits is kept when the
+    /// node's set has grown.
+    AttachStale,
+}
+
 /// The primitive kinds (`prim` bits) a test admits.
 pub fn prims(test: u8) -> u16 {
     use super::prim as p;

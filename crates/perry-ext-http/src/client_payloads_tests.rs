@@ -34,7 +34,7 @@ extern "C" fn noop_listener(_: *const RawClosureHeader, _: perry_ffi::JsThis) ->
 
 /// A request whose listener closure captures the request itself, the cycle
 /// every `req.on('x', () => req...)` creates.
-fn request(closed: bool) -> Handle {
+pub(crate) fn request(closed: bool) -> Handle {
     let request = register_handle(ClientRequestHandle {
         surface: client_request_surface::ClientRequestSurfaceState::default(),
         owner_agent: perry_ffi::agent_post::current_agent(),
@@ -50,23 +50,31 @@ fn request(closed: bool) -> Handle {
         ended: true,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: closed,
         timeout_fired: false,
         close_emitted: closed,
         agent_handle: 0,
         agent_key: "localhost::".to_string(),
-        request_create_connection: 0,
+        connection: crate::agent::Connection::Native,
+        pool_agent_bits: 0,
         agent_active: false,
-        agent_queued: false,
+        socket_due: false,
+        answered: false,
+        close_due: false,
         reused_socket: false,
         socket_handle: 0,
         socket_snapshot: None,
         abort_signal_bits: 0,
         abort_listener_bits: 0,
         connect_options_bits: 0,
+        queued_options_bits: 0,
+        queued_options_merged: false,
         tls: crate::tls_client::TlsOptions::default(),
-        refused_identity_bits: 0,
+        program_error_bits: 0,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
@@ -329,5 +337,95 @@ fn a_fired_once_listener_leaves_no_once_target() {
             Some((0, 0)),
             "the fired wrapper and its target are gone"
         );
+    });
+}
+
+#[test]
+fn a_request_the_program_connects_never_dials() {
+    on_mutator(|| {
+        let undefined = f64::from_bits(UNDEFINED);
+        let refusal = f64::from_bits(client_payloads::handle_word(request(true)));
+        for error in [None, Some(undefined), Some(refusal)] {
+            let request = request(false);
+            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+                req.connection = crate::agent::Connection::Waiting;
+            });
+            let before = client_turnloop::accepted_total();
+            unsafe {
+                dispatch_waiting(request);
+                if let Some(error) = error {
+                    crate::agent::connect::settle(request, undefined, error);
+                    dispatch_waiting(request);
+                }
+            }
+            assert_eq!(client_turnloop::accepted_total(), before);
+            let failed = HTTP_PENDING_EVENTS
+                .lock()
+                .unwrap()
+                .drain(..)
+                .any(|(_, event)| {
+                    matches!(
+                        event,
+                        PendingHttpEvent::ProgramError { .. } | PendingHttpEvent::CodedError { .. }
+                    )
+                });
+            assert_eq!(failed, error.is_some());
+        }
+    });
+}
+
+#[test]
+fn a_flushed_head_keeps_the_body_owed_until_end() {
+    on_mutator(|| {
+        let request = request(false);
+        with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+            req.headers.insert("Expect".into(), "100-continue".into());
+            req.connection = crate::agent::Connection::Ready;
+            req.flushed_early = true;
+        });
+        let state = || {
+            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+                (req.ended, req.continue_body_pending, req.flushed_early)
+            })
+        };
+        unsafe { dispatch_waiting(request) };
+        assert_eq!(state(), Some((false, true, false)));
+        unsafe { client_request_end_impl(request, f64::from_bits(UNDEFINED)) };
+        assert_eq!(state(), Some((true, false, false)));
+    });
+}
+
+#[test]
+fn a_late_answer_closes_only_a_socket_nobody_has() {
+    on_mutator(|| {
+        use crate::agent::connect::settle;
+        use perry_ext_net::native_transport as net;
+        crate::test_runtime::install();
+        let undefined = f64::from_bits(UNDEFINED);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let socket = scope.root_nanbox(net::new_socket(net::ROUTE, undefined));
+        let destroyed = || {
+            let destroyed = net::get(socket.get(), "destroyed");
+            perry_ffi::JsValue::from_bits(destroyed.to_bits()).to_bool()
+        };
+        let waiting = |over: bool| {
+            let request = request(over);
+            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+                req.ended = false;
+                req.connection = crate::agent::Connection::Waiting;
+            });
+            request
+        };
+        let (owner, late, later) = (waiting(false), waiting(true), waiting(true));
+        unsafe {
+            settle(owner, socket.get(), undefined);
+            settle(late, socket.get(), undefined);
+            assert!(!destroyed(), "another request waits to use it");
+            crate::agent::connect::fail(owner, undefined);
+            settle(late, socket.get(), undefined);
+            assert!(!destroyed(), "only the first answer counts");
+            settle(later, socket.get(), undefined);
+        }
+        assert!(destroyed());
     });
 }

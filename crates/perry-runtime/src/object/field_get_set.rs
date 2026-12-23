@@ -346,7 +346,7 @@ pub(crate) use accessors::{
     object_field_at_with_live, object_key_field_at_with_keys, object_property_at_with_live,
     ordinary_object_prototype_property_value, own_accessor_get_by_bytes, own_data_field_by_name,
     primitive_builtin_prototype_property, primitive_object_prototype_accessor,
-    primitive_tagged_prototype_property, string_index_value,
+    primitive_tagged_prototype_property, store_object_key_field, string_index_value,
 };
 pub use accessors::{
     js_object_get_field, js_object_record_get_by_bytes, js_object_record_set_by_bytes,

@@ -26,7 +26,8 @@ mod tests;
 pub(crate) use conn::{connect_client, ClientTls};
 pub(crate) use native_server::listen;
 pub(crate) use stream::{
-    destroy_stream, h2_begin_stream, h2_finish_body, h2_send_body, h2_send_response,
+    destroy_stream, forget_request, h2_begin_stream, h2_finish_body, h2_send_body,
+    h2_send_response, has_stream,
 };
 
 /// The phase-C client completion slot; server codecs have a link sink.

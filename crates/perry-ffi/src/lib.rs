@@ -48,7 +48,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod runtime_state_key;
-pub use runtime_state_key::{runtime_call, runtime_get, runtime_set};
+pub use runtime_state_key::{runtime_call, runtime_get, runtime_get_for, runtime_set};
 
 mod async_runtime;
 pub use async_runtime::{
@@ -436,6 +436,7 @@ pub fn initialize_runtime_fixture() {
 // Providers share the owning function-info mechanism without linking runtime.
 #[doc(hidden)]
 pub use perry_abi as __fn_info_abi;
+pub use perry_abi::TLS_VERSIONS_NONE;
 /// Declare a provider body's immutable, externally named function-info record.
 /// The symbol derives from its fully qualified body path and ABI builders.
 #[macro_export]

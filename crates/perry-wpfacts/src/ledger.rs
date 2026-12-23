@@ -413,6 +413,8 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             UnknownCalleeEscape
         } else if starts("`new` of an opaque builtin")
             || starts("result of an opaque builtin")
+            // `ret_undescribed`: a builtin method the model gives no result.
+            || starts("result of an undescribed builtin method")
             || starts("result: ")
             || starts("result of unmodeled runtime entry")
             || starts("result of runtime glue")

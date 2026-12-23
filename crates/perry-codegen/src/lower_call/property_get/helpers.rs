@@ -54,9 +54,12 @@ pub(crate) fn string_only_method_arity_ok(name: &str, argc: usize) -> bool {
     }
 }
 
+/// Is the receiver the builtin Date? A name the program declares a class under
+/// is that class, whose instances have no time value.
 pub(crate) fn is_date_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     matches!(object, Expr::DateNew(_))
-        || receiver_class_name(ctx, object).as_deref() == Some("Date")
+        || receiver_class_name(ctx, object)
+            .is_some_and(|name| name == "Date" && !ctx.classes.contains_key(&name))
 }
 
 pub(crate) fn is_inherited_object_prototype_method(name: &str) -> bool {

@@ -1,0 +1,1 @@
+fix(buffer): `Buffer.from()` throws `ERR_INVALID_ARG_TYPE` for a `Request`, `Response`, `Blob`, `File`, `FormData`, `WritableStream` or `TransformStream` instead of ending the process, and its message names what it received.

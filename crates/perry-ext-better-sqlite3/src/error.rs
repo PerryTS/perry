@@ -49,11 +49,11 @@ impl From<rusqlite::Error> for Failure {
         match error {
             rusqlite::Error::SqliteFailure(error, message) => Self::Sqlite {
                 message: message.unwrap_or_else(|| error.to_string()),
-                code: error.extended_code,
+                code: error.extended_code.get(),
             },
             rusqlite::Error::SqlInputError { error, msg, .. } => Self::Sqlite {
                 message: msg,
-                code: error.extended_code,
+                code: error.extended_code.get(),
             },
             rusqlite::Error::MultipleStatement => {
                 Self::Range("The supplied SQL string contains more than one statement".into())

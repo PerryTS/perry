@@ -87,13 +87,15 @@ impl<'a> Gen<'a> {
     }
 
     /// A primitive operation whose result may be a runtime container of
-    /// primitives (path.parse, os.cpus, process.memoryUsage …).
+    /// primitives (path.parse, process.memoryUsage …), or (`nested`) of
+    /// such containers (os.cpus, os.networkInterfaces, a template object).
     pub(crate) fn prim_box_op(
         &mut self,
         fx: &Fx,
         operands: &[&Expr],
         why: &str,
         proto: Protocol,
+        nested: bool,
     ) -> NodeId {
         let out = self.prim_op(fx, operands, prim::ALL, why, proto);
         let tm = self.new_bobj_template(fx.module, "primbox");
@@ -101,7 +103,9 @@ impl<'a> Gen<'a> {
         let fa = self.m.field_any(t);
         self.m.add_prim(fa, prim::ALL);
         // Nested containers (os.cpus() elements ...) are the site's own.
-        self.m.add_tok(fa, t);
+        if nested {
+            self.m.add_tok(fa, t);
+        }
         self.m.add_tok(out, t);
         out
     }

@@ -1698,8 +1698,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             | ("ClientRequest", "socket")
                             | ("ClientRequest", "writableEnded")
                             | ("ClientRequest", "writableFinished")
-                            | ("Agent", "createConnection")
-                            | ("Agent", "createSocket")
                             | ("IncomingMessage", "method")
                             | ("IncomingMessage", "url")
                             | ("IncomingMessage", "httpVersion")

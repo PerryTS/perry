@@ -1,0 +1,60 @@
+namespace class asyncLoop 10,11,12
+namespace class generatorLoop 10,11,12
+namespace class asyncGeneratorLoop 10,11,12
+namespace class asyncFinally finally0,finally1
+namespace class generatorFinally finally0,finally1
+namespace class asyncGeneratorReturn caught operand
+namespace asyncLoop 10,11,12
+namespace generatorLoop 10,11,12
+namespace asyncGeneratorLoop 10,11,12
+namespace asyncFinally finally0,finally1
+namespace generatorFinally finally0,finally1
+namespace asyncGeneratorReturn caught operand
+parameter asyncLoop 10,11,12
+parameter generatorLoop 10,11,12
+parameter asyncGeneratorLoop 10,11,12
+parameter asyncFinally finally0,finally1
+parameter generatorFinally finally0,finally1
+parameter asyncGeneratorReturn caught operand
+generic asyncLoop 10,11,12
+generic generatorLoop 10,11,12
+generic asyncGeneratorLoop 10,11,12
+generic asyncFinally finally0,finally1
+generic generatorFinally finally0,finally1
+generic asyncGeneratorReturn caught operand
+enum asyncLoop 10,11,12
+enum generatorLoop 10,11,12
+enum asyncGeneratorLoop 10,11,12
+enum asyncFinally finally0,finally1
+enum generatorFinally finally0,finally1
+enum asyncGeneratorReturn caught operand
+member decorator asyncLoop 10,11,12
+member decorator generatorLoop 10,11,12
+member decorator asyncGeneratorLoop 10,11,12
+member decorator asyncFinally finally0,finally1
+member decorator generatorFinally finally0,finally1
+member decorator asyncGeneratorReturn caught operand
+class decorator asyncLoop 10,11,12
+class decorator generatorLoop 10,11,12
+class decorator asyncGeneratorLoop 10,11,12
+class decorator asyncFinally finally0,finally1
+class decorator generatorFinally finally0,finally1
+class decorator asyncGeneratorReturn caught operand
+computed key asyncLoop 10,11,12
+computed key generatorLoop 10,11,12
+computed key asyncGeneratorLoop 10,11,12
+computed key asyncFinally finally0,finally1
+computed key generatorFinally finally0,finally1
+computed key asyncGeneratorReturn caught operand
+static block asyncLoop 10,11,12
+static block generatorLoop 10,11,12
+static block asyncGeneratorLoop 10,11,12
+static block asyncFinally finally0,finally1
+static block generatorFinally finally0,finally1
+static block asyncGeneratorReturn caught operand
+heritage asyncLoop 10,11,12
+heritage generatorLoop 10,11,12
+heritage asyncGeneratorLoop 10,11,12
+heritage asyncFinally finally0,finally1
+heritage generatorFinally finally0,finally1
+heritage asyncGeneratorReturn caught operand

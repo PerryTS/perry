@@ -178,8 +178,8 @@ enum MethodKeyKind {
 }
 
 /// Lower an object-literal method (`m() {}`, `[Symbol.x]() {}`) into its
-/// value expression (a `FuncRef` for capture-free non-`this` methods, else a
-/// dynamic-`this` `Closure`) plus its key.
+/// value expression (a `FuncRef` for a capture-free non-`this` method of a
+/// literal evaluated once, else a dynamic-`this` `Closure`) plus its key.
 ///
 /// Returns `Ok(None)` for key shapes the legacy loop skipped (a `Num`/other
 /// non-computed PropName, or a computed key that failed to lower). Extracted
@@ -487,8 +487,10 @@ fn lower_method_prop(
     // through any receiver stays on the probe's ordinary call path.
     let uses_this = closure_uses_this(&body);
 
-    let value_expr: Expr = if captures.is_empty() && !uses_this {
-        // No captures and no `this`: keep as standalone Function + FuncRef
+    let value_expr: Expr = if captures.is_empty() && !uses_this && ctx.runs_once() {
+        // Each evaluation of the literal makes a new function object (ECMA-262
+        // 15.4.5), and a `FuncRef` value is one object: only a literal that is
+        // evaluated once may name its method as a standalone Function.
         ctx.register_func(func_name.clone(), func_id);
         let defaults: Vec<Option<Expr>> = params.iter().map(|p| p.default.clone()).collect();
         let param_ids: Vec<LocalId> = params.iter().map(|p| p.id).collect();
@@ -516,7 +518,7 @@ fn lower_method_prop(
         });
         Expr::FuncRef(func_id)
     } else {
-        // Has captures or reads `this`: emit as a dynamic-`this` Closure
+        // A dynamic-`this` Closure, allocated where the literal is evaluated
         let mut all_assigned = Vec::new();
         for stmt in &body {
             collect_assigned_locals_stmt(stmt, &mut all_assigned);

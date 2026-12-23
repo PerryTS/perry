@@ -345,7 +345,7 @@ pub(super) fn stmt_exprs<'a>(s: &'a Stmt, f: &mut dyn FnMut(&'a Expr)) {
 
 /// Call `f` with the body of every closure literal directly in this body's
 /// statements (not inside another closure's body — the caller recurses).
-pub(super) fn for_each_closure_in_stmts(stmts: &[Stmt], f: &mut dyn FnMut(&[Param], &[Stmt])) {
+pub(crate) fn for_each_closure_in_stmts(stmts: &[Stmt], f: &mut dyn FnMut(&[Param], &[Stmt])) {
     for_each_stmt_shallow(stmts, &mut |s| {
         stmt_exprs(s, &mut |e| for_each_closure_in_expr(e, f));
     });

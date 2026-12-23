@@ -108,6 +108,15 @@ impl<'a> Gen<'a> {
         }
         self.zs_mark(n, zs_ok);
         self.note_element_value(fx, e, n);
+        // A converted element read (R-B1-CONV) holds what the conversion
+        // sees, not the value: no claim, for no read that shares its site
+        // either (`a[i][j]` is two element reads at one position).
+        if self.verify_values {
+            if let Some((offset, key)) = e.value_site() {
+                let value = (!conv_read).then_some(n);
+                self.value_sites.push((fx.module, offset, key, value));
+            }
+        }
         if self.diagnostic.is_some() {
             self.diagnostic_expr(fx, e, n);
         }

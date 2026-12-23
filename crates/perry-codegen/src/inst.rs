@@ -603,6 +603,9 @@ impl LlInst {
                 !callee.starts_with("llvm.")
                     && callee != "js_shadow_slot_set"
                     && callee != "perry_verify_facts_tick"
+                    // A read-only test of one value that ends the process or
+                    // returns: it runs no code and collects nothing.
+                    && callee != "perry_verify_facts_value"
             }
             LlInst::CallIndirect { .. } => true,
             _ => false,

@@ -24,6 +24,9 @@ pub(crate) const ARRAY_BUFFER_KEY: &str = "#<perry:array-buffer>";
 pub(crate) const VIEW_OWNER_KEY: &str = "#<perry:view-owner>";
 pub(crate) const PIN_OVERFLOW_KEY: &str = "#<perry:pin-overflow>";
 pub(crate) const PROTOTYPE_KEY: &str = "#<perry:prototype>";
+/// Marks the ArrayBuffer a `WebAssembly.Memory` publishes: only the memory
+/// itself may detach it.
+pub(crate) const WASM_MEMORY_KEY: &str = "#<perry:wasm-memory>";
 
 const _: () = assert!(std::mem::size_of::<BufferHeader>() == crate::codegen_abi::BYTES_STORE);
 const _: () = assert!(std::mem::offset_of!(BufferHeader, link) == crate::codegen_abi::BYTES_LINK);

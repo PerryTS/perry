@@ -1632,8 +1632,7 @@ impl Model {
         let target = self.proxies[p as usize].target;
         let ret = self.node_l("implicit-ret");
         self.nodes[ret as usize].sink = true;
-        let arg = self.node_l("implicit-arg");
-        self.add_prim(arg, prim::ALL);
+        let args = self.inspect_hook_args(0);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             arg_list: crate::model::ArgList::Unstated,
@@ -1641,7 +1640,7 @@ impl Model {
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Tok(t),
-            args: vec![arg; 4],
+            args,
             spread: vec![],
             ret,
             site: 0,
@@ -1649,6 +1648,7 @@ impl Model {
             fwd_of: None,
         });
         self.protocol_calls.insert(call);
+        self.inspect_hook_calls.insert(call);
         self.why_mint(call, Some(t), reason);
         let hook = self.node_l("proxy-method");
         let a = self.atom(crate::model::INSPECT_CUSTOM_METHOD);

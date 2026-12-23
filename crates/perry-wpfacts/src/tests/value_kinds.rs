@@ -1,0 +1,135 @@
+//! What a builtin's result is described as holds every value the builtin can
+//! return, as the check-mode claim of the call or read says it
+//! (`value_kinds`, `ModuleBindings::value_kinds`).
+use super::*;
+use perry_hir::ValueKinds as K;
+
+/// The kinds claimed at the sites named `key` of `src`: `K::ALL` where one
+/// of them has no claim.
+fn kinds(src: &str, key: &str) -> u16 {
+    kinds_under(src, key, None)
+}
+
+fn kinds_under(src: &str, key: &str, sabotage: Option<&str>) -> u16 {
+    let cfg = FactsConfig {
+        verify_facts: true,
+        sabotage: sabotage.map(str::to_owned),
+        max_work: Some(50_000_000),
+        ..Default::default()
+    };
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let mut hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+    // As the compiler hands it over: a generator is its step closure.
+    perry_transform::transform_generators(&mut hir);
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let at: Vec<u16> = pf
+        .bindings
+        .iter()
+        .flat_map(|b| &b.value_kinds)
+        .filter(|(_, k, _)| k == key)
+        .map(|(_, _, kinds)| *kinds)
+        .collect();
+    at.iter().copied().reduce(|a, b| a | b).unwrap_or(K::ALL)
+}
+
+/// A method without a declared result may return any object.
+#[test]
+fn an_undescribed_buffer_method_has_an_unknown_result() {
+    let src = "const b: any = Buffer.from([1, 2]);\nconsole.log(b.inspect());\n";
+    assert_eq!(kinds(src, "inspect()") & K::OBJECTS, K::OBJECTS);
+}
+
+/// `Buffer.prototype.toJSON` (Node lib/buffer.js) returns an ordinary object
+/// `{ type, data }`, `data` an Array.
+#[test]
+fn a_buffers_json_is_an_object_with_an_array() {
+    let src = "const b: any = Buffer.from([1, 2]);\nconst j = b.toJSON();\nconsole.log(j.data);\n";
+    assert_eq!(kinds(src, "toJSON()"), K::OTHER);
+    assert_ne!(kinds(src, "data") & K::ARRAY, 0);
+}
+
+/// A method called with a spread argument, whose operands are not told
+/// apart: the view `%TypedArray%.prototype.subarray` returns (23.2.3.30).
+#[test]
+fn a_spread_call_of_a_view_method_may_return_a_view() {
+    let src = "const u: any = new Uint8Array(4);\nconst a: any[] = [0, 1];\n\
+               const s = u.subarray(...a);\nconsole.log(s);\n";
+    assert_ne!(kinds(src, "subarray()") & K::VIEW, 0);
+}
+
+/// `os.cpus()` holds records that hold a record; `path.parse` holds Strings
+/// alone, by a named key as by any other.
+#[test]
+fn a_container_of_containers_holds_them_under_a_named_key() {
+    let src = "import os from 'node:os';\nimport path from 'node:path';\n\
+               const c: any = os.cpus();\nconst t = c[0].times;\n\
+               const d = (path.parse('/a/b') as any).dir;\nconsole.log(t, d);\n";
+    assert_ne!(kinds(src, "times") & K::OTHER, 0);
+    assert_eq!(kinds(src, "dir") & K::OBJECTS, 0);
+}
+
+/// GetTemplateObject (13.2.8.4 step 14): `raw` is an Array.
+#[test]
+fn a_template_objects_raw_may_be_an_array() {
+    let src = "function tag(s: any, ...v: any[]) { return s.raw; }\nconsole.log(tag`a${1}b`);\n";
+    assert_ne!(kinds(src, "raw") & K::ARRAY, 0);
+}
+
+/// `Object.prototype.valueOf` (20.1.3.7) on a primitive is its wrapper and
+/// never a primitive.
+#[test]
+fn object_value_of_a_primitive_is_its_wrapper() {
+    let src = "const w: any = Object.prototype.valueOf.call(5);\nconsole.log(w);\n";
+    let k = kinds(src, "call()");
+    assert_ne!(k & K::OTHER, 0, "{k:#x}");
+    assert_eq!(k & !K::OBJECTS, 0, "{k:#x}");
+}
+
+/// A described result keeps its kind: a Number, a String, an Array.
+#[test]
+fn a_described_result_is_claimed() {
+    let src = "const s: any = 'a,b';\nconsole.log(s.split(','), s.indexOf(','), s.trim());\n";
+    assert_eq!(kinds(src, "split()"), K::ARRAY);
+    assert_eq!(kinds(src, "indexOf()"), K::NUMBER);
+    assert_eq!(kinds(src, "trim()"), K::STRING);
+}
+
+/// A call the facts give no result is a claim of its own: it never
+/// completes normally (7.3.13 step 2).
+#[test]
+fn a_call_that_only_throws_has_no_kind() {
+    let src = "const o: any = { f: 1 };\ntry { o.f(); } catch { console.log(1); }\n";
+    assert_eq!(kinds(src, "f()"), 0);
+}
+
+/// The negative control drops the objects of every claim.
+#[test]
+fn the_control_claims_no_object() {
+    let src = "const s: any = 'a,b';\nconsole.log(s.split(','));\n";
+    assert_eq!(kinds_under(src, "split()", Some("valuekinds")), 0);
+}
+
+/// The call of a generator function gives a generator object (27.5.1), an
+/// ordinary object, though the model holds its step closure; a call that
+/// returns a function gives a function.
+#[test]
+fn a_generator_call_gives_an_object() {
+    let src = "function* g(n: number) { yield n; }\nconsole.log([...g(3)]);\n";
+    assert_eq!(kinds(src, "()"), K::OTHER);
+    let src = "async function* g(n: number) { yield n; }\nconst it = g(3);\nconsole.log(it);\n";
+    assert_eq!(kinds(src, "()"), K::OTHER);
+    let src = "function f(n: number) { return () => n; }\nconst h = f(3);\nconsole.log(h);\n";
+    assert_eq!(kinds(src, "()"), K::FUNCTION);
+}
+
+/// `keep[50][1]` is two element reads at one position: the claim of the site
+/// holds the inner Array and the outer element, also where the outer read is
+/// a converted one and its node does not hold the value.
+#[test]
+fn two_element_reads_at_one_position_share_the_claim() {
+    let src = "function f(n: number): number {\n  const keep: number[][] = [];\n  let s = 0;\n\
+               for (let i = 0; i < n; i++) { keep.push([i, i * 2]); if (keep.length > 9) keep.shift(); }\n\
+               return s + keep.length + keep[5][1];\n}\nconsole.log(f(20));\n";
+    let k = kinds(src, "[]");
+    assert_eq!(k & (K::ARRAY | K::NUMBER), K::ARRAY | K::NUMBER, "{k:#x}");
+}

@@ -199,6 +199,13 @@ impl Model {
         } else {
             self.own_accessor_lookup(t, key, get, false);
             self.own_accessor_lookup(t, key, set, true);
+            // A strict function's `arguments.callee` is an accessor whose
+            // getter and setter are %ThrowTypeError% (10.4.4.6 step 8).
+            if self.is_args(t) && self.key_may_name_str(key, "callee") {
+                let thrower = builtins::throw_type_error(self);
+                self.add_tok(get, thrower);
+                self.add_tok(set, thrower);
+            }
         }
     }
 

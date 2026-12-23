@@ -224,14 +224,13 @@ pub(super) fn lower_sqlite_database_ctor<'a>(
     args: &'a [Expr],
     group: &mut RootedGroup<'a>,
 ) -> Result<String> {
-    let path = if args.is_empty() {
-        "0".to_string()
-    } else {
-        let filename = adopt_leading_arg_discard_rest(ctx, args, group)?;
-        super::raw_string_ptr_of(ctx, &filename)
-    };
+    let (filename, options) = adopt_two_leading_args_discard_rest(ctx, args, group)?;
     let blk = ctx.block();
-    let handle = blk.call(I64, "js_sqlite_open", &[(I64, &path)]);
+    let handle = blk.call(
+        I64,
+        "js_better_sqlite3_open",
+        &[(DOUBLE, &filename), (DOUBLE, &options)],
+    );
     Ok(crate::expr::nanbox_inline::nanbox_handle_inline(
         blk, &handle,
     ))

@@ -115,7 +115,7 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     // binary). The one runtime-internal path that reaches a `module` export
     // without an import, `MODULE_CJS` instance `.constructor`, is armed by the
     // instance constructor (`process::node_module::js_module_module_new`).
-    let key = format!("{callable_module_name}\0{property_name}");
+    let key = [callable_module_name, property_name].join("\0");
     if let Some(bits) = NATIVE_CALLABLE_EXPORTS.with(|c| c.borrow().get(&key).copied()) {
         return f64::from_bits(bits);
     }
@@ -1152,7 +1152,7 @@ pub(crate) fn util_inspect_default_options_value() -> f64 {
     })
 }
 
-fn util_inspect_styles() -> f64 {
+pub(crate) fn util_inspect_styles() -> f64 {
     UTIL_INSPECT_STYLES.with(|slot| {
         let bits = slot.get();
         if bits != 0 {
@@ -1227,7 +1227,7 @@ extern "C" fn util_inspect_highlight_regexp(
     source
 }
 
-fn util_inspect_colors() -> f64 {
+pub(crate) fn util_inspect_colors() -> f64 {
     UTIL_INSPECT_COLORS.with(|slot| {
         let bits = slot.get();
         if bits != 0 {
@@ -1783,14 +1783,15 @@ pub(crate) unsafe fn nm_attach_process(property_name: &str, value: f64, _addr: u
 /// (`hrtime.bigint = hrtimeBigInt`: writable, enumerable, configurable), so a
 /// `process.hrtime` read as a value (`const p = process; p.hrtime.bigint()`)
 /// holds what the direct `process.hrtime.bigint()` lowering calls. Decorated
-/// where the one `hrtime` callable is minted ([`nm_attach_process`]).
+/// where the one `hrtime` callable is minted ([`nm_attach_process`]). A program
+/// reaches that without the `process` dispatch bucket, so `bigint` is a static
+/// export, which needs none.
 fn attach_process_hrtime_bigint(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let hrtime = scope.root_nanbox_f64(value);
-    let bigint = scope.root_nanbox_f64(bound_native_callable_export_value(
-        "process",
-        "hrtime.bigint",
-    ));
+    let bigint = scope.root_nanbox_f64(
+        super::static_exports::js_native_export_70726f63657373_687274696d652e626967696e74(0),
+    );
     crate::closure::closure_define_data_with_attrs(
         crate::value::js_nanbox_get_pointer(hrtime.get_nanbox_f64()) as usize,
         "bigint",

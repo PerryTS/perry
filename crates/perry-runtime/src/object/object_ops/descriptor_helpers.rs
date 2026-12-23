@@ -993,30 +993,23 @@ pub(crate) unsafe fn define_property_force_store_value(
                     crate::object::key_attrs::keys_entry(keys, i as u32),
                 )
             {
-                let i = crate::object::key_attrs::key_storage_slot(keys, i as u32) as usize;
-                let inline_limit = crate::object::object_inline_capacity(obj) as usize;
-                let current = if i < inline_limit {
-                    crate::object::js_object_get_field(obj, i as u32).bits()
-                } else {
-                    crate::object::overflow_get(obj as usize, i).unwrap_or(0)
-                };
+                // By key position, never by slot number: with an ordered
+                // overflow `keys` is its table, whose entry order is the key
+                // order and not the slot order.
+                let current =
+                    crate::object::field_get_set::js_object_get_key_field(obj, i as u32).bits();
                 if crate::object::arguments_store_through_cell(
                     obj,
                     current,
                     value_handle.get_nanbox_f64(),
                 ) {
                     // A mapped arguments key keeps its cell.
-                } else if i < inline_limit {
-                    js_object_set_field(
+                } else {
+                    crate::object::field_get_set::store_object_key_field(
                         obj,
+                        keys,
                         i as u32,
                         JSValue::from_bits(value_handle.get_nanbox_f64().to_bits()),
-                    );
-                } else {
-                    crate::object::overflow_set(
-                        obj as usize,
-                        i,
-                        value_handle.get_nanbox_f64().to_bits(),
                     );
                 }
                 break;

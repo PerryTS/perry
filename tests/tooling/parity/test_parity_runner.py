@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -290,6 +291,8 @@ class Headers(unittest.TestCase):
         self.assertFalse(h["rlimit"])
         self.assertTrue(parity.parse_headers("// parity-rlimit-as-mb: 64\n")["rlimit"])
         self.assertIsNone(parity.parse_headers("x\n")["skip"])
+        self.assertEqual(parity.parse_headers("// perry-test: run-timeout=60\n")["timeout"], 60)
+        self.assertEqual(h["timeout"], parity.RUN_TIMEOUT)
 
 
 class Expected(unittest.TestCase):
@@ -404,6 +407,16 @@ class Verdicts(Repo):
         write(self.root / "tests/parity/snapshots/linux-fast/test-files.json",
               json.dumps({"tests": {"test_a": {"status": "crash"}}}))
         self.assertEqual(self.run_cli()[0], 2)
+
+
+class RunTimeout(Repo):
+    def test_a_case_that_asks_for_more_time_gets_it(self):
+        programs = self.root / "tests/fixtures/programs"
+        write(programs / "test_long.ts", "// perry-test: run-timeout=60\n// perry-sleep: 2\n")
+        write(programs / "test_plain.ts", "// perry-sleep: 2\n")
+        with mock.patch.object(parity, "RUN_TIMEOUT", 1):
+            _, data = self.run_cli()
+        self.assertEqual(self.statuses(data), {"test_long": "pass", "test_plain": "crash"})
 
 
 class WebMode(Repo):
@@ -731,23 +744,155 @@ class Lanes(unittest.TestCase):
 
 
 class SerialLane(Repo):
-    def test_serial_cases_compile_before_any_of_them_runs(self):
+    def case(self, name, *directives):
+        return write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                     'import "node:timers";\n' + "".join(f"// {d}\n" for d in directives))
+
+    def logged_run(self, *argv, disturbed=()):
+        """Run the CLI; `disturbed` cases fail whenever they share the machine."""
+        runs, compiles, real_run, real_compile = [], [], parity.run_case, parity.compile_case
+
+        def run_case(ctx, cid, path, built=None, keep=False):
+            runs.append((cid, "shared" if keep else "alone"))
+            verdict = real_run(ctx, cid, path, built, keep)
+            return ("parity_fail", "neighbour") if keep and cid in disturbed else verdict
+
+        def compile_case(ctx, cid, *rest):
+            compiles.append(cid)
+            return real_compile(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_case", run_case), \
+                mock.patch.object(parity, "compile_case", compile_case):
+            code, data = self.run_cli("--unpinned-oracle", *argv)
+        return code, self.statuses(data), runs, compiles
+
+    def test_a_disturbed_case_is_judged_by_its_run_alone(self):
         for name in ("test_a", "test_b", "test_c"):
-            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
-                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
-        steps, real = [], parity.run
+            self.case(name, "node-out: hi", "perry-out: hi")
+        code, statuses, runs, compiles = self.logged_run(disturbed=("test_a",))
+        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+        self.assertEqual(sorted(runs[:3]), [(c, "shared") for c in ("test_a", "test_b", "test_c")])
+        self.assertEqual(runs[3:], [("test_a", "alone")])
+        self.assertEqual(sorted(compiles), ["test_a", "test_b", "test_c"])  # The build is reused.
 
-        def logged(cmd, timeout, cwd, env, out_path):
-            steps.append(out_path.name)
-            return real(cmd, timeout, cwd, env, out_path)
+    def test_only_the_verdict_the_snapshot_expects_stands_without_a_run_alone(self):
+        for name in ("test_known", "test_fixed"):
+            self.case(name, "node-out: a", "perry-out: b")
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
+        self.case("test_fixed", "node-out: a", "perry-out: a")
+        self.case("test_new", "node-out: a", "perry-out: b")
+        code, statuses, runs, _ = self.logged_run()
+        self.assertEqual(code, 1)
+        self.assertEqual(statuses, {"test_known": "parity_fail", "test_fixed": "pass",
+                                    "test_new": "parity_fail"})
+        self.assertEqual(sorted(cid for cid, lane in runs if lane == "alone"),
+                         ["test_fixed", "test_new"])
 
-        with mock.patch.object(parity, "run", logged):
-            code, data = self.run_cli("--unpinned-oracle")
+    def test_the_summary_tells_a_disturbed_case_from_an_improvement(self):
+        self.case("test_fixed", "node-out: a", "perry-out: b")
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
+        for name in ("test_fixed", "test_disturbed"):
+            self.case(name, "node-out: a", "perry-out: a")
+        with mock.patch.object(parity, "print", create=True) as printed:
+            self.logged_run(disturbed=("test_disturbed",))
+        summary = next(c.args[0] for c in printed.call_args_list if "ran again alone" in c.args[0])
+        self.assertIn("2 cases ran again alone, 1 of them passed only then", summary)
+        self.assertIn("- test_disturbed: parity_fail beside other cases (neighbour)", summary)
+        self.assertNotIn("test_fixed", summary)
+
+    def test_builds_beyond_the_bound_compile_again_before_any_case_runs_alone(self):
+        names = [f"test_{n}" for n in range(6)]
+        for name in names:
+            self.case(name, "node-out: hi", "perry-out: hi")
+        code, statuses, runs, compiles = self.logged_run("--jobs", "1", disturbed=names)
+        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+        self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
+        self.assertEqual(len(compiles), 6 + 2)  # One worker holds a batch of four.
+
+    def test_held_builds_and_new_ones_share_one_batch(self):
+        names = [f"test_{n}" for n in range(6)]
+        for name in names:
+            self.case(name, "node-out: hi", "perry-out: hi")
+        scratch, most, real = self.tmp / "scratch", 0, parity.wait
+        scratch.mkdir()
+
+        def counted(futures):
+            nonlocal most
+            real(futures)
+            most = max(most, len(list(scratch.glob("*/*/case*"))))
+
+        # The first cases to finish are held; the others would share a chunk with new builds.
+        with mock.patch.object(parity, "wait", counted), \
+                mock.patch.object(parity, "as_completed", lambda f: sorted(f, key=f.get, reverse=True)), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _, _, _ = self.logged_run("--jobs", "1", disturbed=names)
+        self.assertEqual((code, most), (0, 4))
+
+    def test_cases_that_name_one_port_never_run_together(self):
+        for lane, module in (("shared", 'import "node:timers";'), ("parallel", "")):
+            with self.subTest(lane):
+                self.assert_ports_apart(module)
+
+    def test_a_compile_does_not_hold_the_port(self):
+        for name, module in (("test_a", 'import "node:timers";'), ("test_b", "")):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts", f"{module}\nlisten(18993);\n")
+        locks, held, real_lock, real = [], [], threading.Lock, parity.compile_case
+
+        def lock():
+            locks.append(real_lock())
+            return locks[-1]
+
+        def compile_case(ctx, cid, *rest):
+            held.append((cid, any(made.locked() for made in locks)))
+            return real(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "compile_case", compile_case), \
+                mock.patch.object(parity, "threading", mock.Mock(Lock=lock)):
+            code, _ = self.run_cli("--unpinned-oracle", "--jobs", "1")
         self.assertEqual(code, 0)
-        self.assertEqual(set(self.statuses(data).values()), {"pass"})
-        # Three compiles ahead, then node and the binary per case.
-        self.assertEqual(steps[:3], ["compile"] * 3)
-        self.assertEqual(steps[3:], ["node", "perry"] * 3)
+        self.assertTrue(locks)
+        self.assertEqual(sorted(held), [("test_a", False), ("test_b", False)])
+
+    def test_fixed_ports_of_a_case(self):
+        for text, ports in (('const port = parseInt(process.argv[2] || "18099", 10);', ["18099"]),
+                            ("const wsPort: number = Number(env.P ?? 18952);", ["18952"]),
+                            ("listen({ port: 18994, backlog: 5110 })", ["18994"]),
+                            ("connect(18993); connect(18992)", ["18992", "18993"]),
+                            ("server.listen(0); let port = 0, size = 65536;", []),
+                            ("net.connect(17891)", ["17891"])):
+            with self.subTest(text):
+                self.assertEqual(sorted(parity.FIXED_PORT.findall(text)), ports)
+
+    def assert_ports_apart(self, module):
+        for name, line in (("test_a", "const PORT = 18993;"), ("test_b", "server.listen(18993);"),
+                           ("test_c", 'fetch("http://127.0.0.1:18993/");'), ("test_d", "listen({ port: 18994 });"),
+                           ("test_e", "const port: number = 18994, other = { port: 18993 };")):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts", f"{module}\n{line}\n")
+        lock, live, clashes, most, real = threading.Lock(), [], [], 0, parity.run_case
+
+        def run_case(ctx, cid, path, *rest, **kwargs):
+            nonlocal most
+            ports = set(re.findall(r"1899\d", path.read_text()))
+            with lock:
+                clashes.extend((cid, other) for other, used in live if used & ports)
+                live.append((cid, ports))
+                most = max(most, len(live))
+            time.sleep(0.2)
+            try:
+                return real(ctx, cid, path, *rest, **kwargs)
+            finally:
+                with lock:
+                    live.remove((cid, ports))
+
+        with mock.patch.object(parity, "run_case", run_case):
+            code, data = self.run_cli("--unpinned-oracle", "--jobs", "5")
+        self.assertEqual((code, len(self.statuses(data)), clashes), (0, 5, []))
+        self.assertGreater(most, 1)  # Cases with different ports still share the machine.
+
+    def test_a_failed_compile_is_repeated(self):
+        self.case("test_a", "perry-compile-fail")
+        code, statuses, _, compiles = self.logged_run()
+        self.assertEqual((code, statuses["test_a"], len(compiles)), (1, "compile_fail", 2))
 
     def test_packages_compiled_from_source_start_each_lane(self):
         for cid in ("language/a/test_a", "npm/b/test_b"):
@@ -755,16 +900,16 @@ class SerialLane(Repo):
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
         ran, real = [], parity.run_case
 
-        def logged(ctx, cid, *rest):
+        def logged(ctx, cid, *rest, **kwargs):
             ran.append(cid)
-            return real(ctx, cid, *rest)
+            return real(ctx, cid, *rest, **kwargs)
 
         with mock.patch.object(parity, "run_case", logged):
-            code, _ = self.run_cli("--unpinned-oracle")
+            code, _ = self.run_cli("--unpinned-oracle", "--jobs", "1")
         self.assertEqual(code, 0)
         self.assertEqual(ran, ["npm/b/test_b", "language/a/test_a"])
 
-    def test_a_failed_ahead_compile_leaves_no_work_directory(self):
+    def test_a_failed_harness_step_leaves_no_work_directory(self):
         for name in ("test_a", "test_b", "test_c"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
@@ -782,7 +927,7 @@ class SerialLane(Repo):
         self.assertEqual(code, 2)
         self.assertEqual(list(scratch.iterdir()), [])
 
-    def test_an_interrupted_batch_leaves_no_work_directory(self):
+    def test_an_interrupted_run_leaves_no_work_directory(self):
         for name in ("test_a", "test_b"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
@@ -790,13 +935,61 @@ class SerialLane(Repo):
         scratch.mkdir()
 
         def interrupted(futures):
+            if not futures:  # The parallel lane is empty.
+                return []
+            parity.wait(futures)
+            # Both finished cases still hold a build at this point.
+            self.assertEqual(len(list(scratch.glob("*/*/case*"))), 2)
             raise KeyboardInterrupt
 
-        with mock.patch.object(parity, "wait", interrupted), \
+        with mock.patch.object(parity, "as_completed", interrupted), \
                 mock.patch.object(parity.tempfile, "tempdir", str(scratch)), \
                 self.assertRaises(KeyboardInterrupt):
             self.run_cli("--unpinned-oracle")
         self.assertEqual(list(scratch.iterdir()), [])
+
+
+@unittest.skipIf(parity.WINDOWS, "POSIX signals")
+class Interrupted(Repo):
+    def test_a_stopped_run_leaves_no_process_or_directory(self):
+        # The first run fails beside other cases, so the second one is the run alone.
+        for lane, shared_exit in (("shared", 0), ("alone", 1)):
+            with self.subTest(lane):
+                scratch, pids = self.tmp / lane, self.tmp / f"{lane}.pids"
+                scratch.mkdir()
+                node = write(self.tmp / f"{lane}.node", f"""#!{sys.executable}
+import os, sys, time
+if sys.argv[1:] == ["--version"]:
+    sys.exit(print("v1.0.0"))
+with open({str(pids)!r}, "a") as f:
+    f.write(f"{{os.getpid()}}\\n")
+if len(open({str(pids)!r}).readlines()) > {shared_exit}:
+    time.sleep(4 if {lane!r} == "shared" else 60)
+print("only node")
+""")
+                node.chmod(0o755)
+                write(self.root / "tests/fixtures/programs/test_a.ts", 'import "node:timers";\n')
+                runner = subprocess.Popen(
+                    [sys.executable, "-c", f"""import sys
+from pathlib import Path
+sys.path.insert(0, {str(parity.SCRIPTS)!r})
+import parity
+parity.ROOT = Path({str(self.root)!r})
+parity.stop_on_sigterm()
+sys.exit(parity.main(["run", "--unpinned-oracle", "--jobs", "1", "--report", "r.json"], parity.ROOT))
+"""], cwd=self.tmp, env={**os.environ, "NODE_BIN": str(node), "TMPDIR": str(scratch)},
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.addCleanup(runner.kill)
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and not (
+                        pids.exists() and len(pids.read_text().splitlines()) > shared_exit):
+                    time.sleep(0.05)
+                runner.terminate()
+                self.assertEqual(runner.wait(timeout=30), 143)
+                self.assertEqual(list(scratch.iterdir()), [])
+                for pid in map(int, pids.read_text().split()):
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(pid, 0)
 
 
 class Companions(unittest.TestCase):

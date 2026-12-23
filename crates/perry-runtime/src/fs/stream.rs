@@ -1630,12 +1630,16 @@ fn create_utf8_stream_with_state(state: Utf8StreamState) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_create_write_stream(path_value: f64, options_value: f64) -> f64 {
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     let state = init_write_state_from_options(path_value, options_value, None);
     create_write_stream_with_state(state)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_create_read_stream(path_value: f64, options_value: f64) -> f64 {
+    let options_value =
+        crate::fs::validate::validate_string_or_object_options("options", options_value);
     let state = init_read_state_from_options(path_value, options_value, None);
     create_read_stream_with_state(state)
 }
