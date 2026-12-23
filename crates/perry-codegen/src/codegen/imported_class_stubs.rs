@@ -128,8 +128,14 @@ pub(super) fn build_imported_class_stubs(
         class_ids.entry(effective_name.clone()).or_insert(class_id);
         // A lexical alias also exposes the canonical binding for legacy
         // source-name lookups. Namespace members do not: `ns.Service` must
-        // never claim the unrelated bare `Service` binding in this module.
-        if ic.namespace.is_none() && ic.local_alias.is_some() && !class_ids.contains_key(&ic.name) {
+        // never claim the unrelated bare `Service` binding in this module. A
+        // built-in class owns its bare name: `extends Readable` finds its
+        // parent's id under it (#17836).
+        if ic.namespace.is_none()
+            && ic.local_alias.is_some()
+            && !perry_hir::analysis::may_name_builtin_class(&ic.name)
+            && !class_ids.contains_key(&ic.name)
+        {
             class_ids.insert(ic.name.clone(), class_id);
         }
 

@@ -3,8 +3,30 @@
 
 use super::*;
 
+/// The key of `class` where a module reaches it only as the parent of a class
+/// it imports. Under its own name it would be the class the module means by a
+/// built-in of that name (`import { Readable } from "node:stream"`, #17836), so
+/// such a name gets a key no source can spell. `None`: the name serves.
+fn unnamed_parent_key(
+    hir_module: &perry_hir::Module,
+    class: &perry_hir::Class,
+    ref_name: &str,
+    source_prefix: &str,
+) -> Option<String> {
+    // A class this module declares owns its name, and codegen keeps an
+    // import of that name out of the table.
+    let declared = hir_module.classes.iter().any(|own| own.name == ref_name);
+    (perry_hir::analysis::may_name_builtin_class(ref_name) && !declared).then(|| {
+        perry_codegen::namespace_member_class_key(
+            &format!("unnamed parent {source_prefix}"),
+            &class.name,
+        )
+    })
+}
+
 pub(super) fn close(
     env: &ModuleOptionsEnv<'_>,
+    hir_module: &perry_hir::Module,
     imported_classes: &mut Vec<perry_codegen::ImportedClass>,
 ) {
     let ModuleOptionsEnv {
@@ -133,8 +155,9 @@ pub(super) fn close(
             // A parent ref is exempt: `class Sub extends Request` really
             // does need its parent's layout registered (#485 — too few
             // inline slots otherwise), and parent refs already resolve
-            // path-aware in the child's own module (#26/#321).
-            if !is_parent_ref && perry_hir::analysis::is_global_intrinsic_value_name(&ref_name) {
+            // path-aware in the child's own module (#26/#321). It is
+            // registered under a key of its own (`unnamed_parent_key`).
+            if !is_parent_ref && perry_hir::analysis::may_name_builtin_class(&ref_name) {
                 continue;
             }
             // Resolve the type name in the declaring class's own
@@ -248,6 +271,7 @@ pub(super) fn close(
                         (canonical_path, *class)
                     })
             });
+            let mut parent_key = None;
             // Dedup: parent refs key on (resolved_path, name) so a
             // distinct same-named parent in another module is still
             // imported; all other refs key on name only (legacy).
@@ -270,14 +294,25 @@ pub(super) fn close(
                     // duplicate would overwrite the correct ctor in
                     // codegen's name-keyed map (OpenTUI's index.node.js
                     // / chunk-node BoxRenderable shape).
+                    // A plain child finds no parent under a namespace's key,
+                    // and would take the built-in of that name.
+                    let plain_child = imported_classes[idx].namespace.is_none()
+                        && perry_hir::analysis::may_name_builtin_class(effective_name);
                     if imported_classes.iter().any(|imported| {
-                        imported.source_prefix == source_prefix
+                        !(plain_child && imported.namespace.is_some())
+                            && imported.source_prefix == source_prefix
                             && imported.name == class.name
                             && imported.local_alias.as_deref().unwrap_or(&imported.name)
                                 == effective_name
                     }) {
                         visited_parent_paths.insert((src_path.clone(), ref_name.clone()));
                         continue;
+                    }
+                    parent_key = unnamed_parent_key(hir_module, class, &ref_name, &source_prefix);
+                    if parent_key.is_some() && imported_classes[idx].namespace.is_none() {
+                        // The child finds its parent under the same key; a
+                        // namespace member looks in its namespace.
+                        imported_classes[idx].parent_name = parent_key.clone();
                     }
                     if !visited_parent_paths.insert((src_path.clone(), ref_name.clone())) {
                         continue;
@@ -309,11 +344,8 @@ pub(super) fn close(
                 // child's `extends_name` is "HBase", and the
                 // packed-keys / slot-index walker fails to traverse
                 // the chain.
-                let alias = if ref_name != class.name {
-                    Some(ref_name.clone())
-                } else {
-                    None
-                };
+                let alias =
+                    parent_key.or_else(|| (ref_name != class.name).then(|| ref_name.clone()));
                 imported_classes.push(imported_class_from_hir(
                     class,
                     class_prefix,
