@@ -210,6 +210,9 @@ impl Model {
         if !self.bind_done.insert((call, t, key_this)) {
             return;
         }
+        if !self.inspect_hook_calls.is_empty() {
+            self.inspect_hook_found(call, t);
+        }
         match self.toks[t as usize] {
             TokKind::Top | TokKind::BuiltinFn(_) => unreachable!(),
             // Rule PXAPPLY: a direct call of a Proxy is its [[Call]]

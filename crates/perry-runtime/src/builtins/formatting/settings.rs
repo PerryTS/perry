@@ -53,13 +53,23 @@ pub(crate) fn inspect_settings() -> InspectSettings {
     })
 }
 
+/// The options object of the inspection in progress, or undefined.
+pub(super) fn user_options() -> f64 {
+    OVERRIDES.with(|overrides| overrides.borrow().last_root())
+}
+
 /// Puts `settings` in force until it drops, or until a throw leaves its frame.
 pub(crate) struct InspectSettingsGuard(Frame);
 
 impl InspectSettingsGuard {
     pub(crate) fn new(settings: InspectSettings) -> Self {
-        let root = f64::from_bits(crate::value::TAG_UNDEFINED);
-        Self(OVERRIDES.with(|overrides| overrides.borrow_mut().begin(settings, root)))
+        Self::with_options(settings, f64::from_bits(crate::value::TAG_UNDEFINED))
+    }
+
+    /// `options`: the program's own options object, which an inspect hook gets
+    /// a copy of.
+    pub(crate) fn with_options(settings: InspectSettings, options: f64) -> Self {
+        Self(OVERRIDES.with(|overrides| overrides.borrow_mut().begin(settings, options)))
     }
 
     /// For program code the formatter calls: what it prints itself does not

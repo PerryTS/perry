@@ -37,6 +37,8 @@ mod collections;
 mod frame_stack;
 mod native_object;
 pub use native_object::{NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM};
+mod hook_arguments;
+pub(crate) use hook_arguments::primitive_options;
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
@@ -824,12 +826,14 @@ unsafe fn format_object_value(
         return body;
     }
     // The object's `[util.inspect.custom]` hook replaces its text, before the
-    // back-edge check and the depth cap as in Node. It runs with
-    // `customInspect` off, so a hook returning `this` does not recurse (#1201).
+    // back-edge check and the depth cap as in Node.
     if inspect_settings().custom_inspect {
         if let Some(hook) = inspect_custom_hook(&mut obj_ptr) {
-            let object = crate::value::js_nanbox_pointer(obj_ptr as i64);
-            return run_inspect_custom_hook(hook, None, object, depth);
+            let mut object = crate::value::js_nanbox_pointer(obj_ptr as i64);
+            if let Some(text) = run_inspect_custom_hook(hook, None, &mut object, depth) {
+                return text;
+            }
+            obj_ptr = crate::value::js_nanbox_get_pointer(object) as *const _;
         }
     }
     let value = crate::value::js_nanbox_pointer(obj_ptr as i64);
@@ -903,6 +907,7 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
     }
     let mut target = crate::proxy_hooks::proxy_target(value);
     if !inspect_settings().show_proxy {
+        let mut hook_ran = false;
         if inspect_settings().custom_inspect {
             if let Some(text) = native_object::run_own_hook(target, Some(value), depth) {
                 return text;
@@ -913,12 +918,26 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
                 // SAFETY: `obj` is a live GC object of type OBJECT.
                 if let Some(hook) = unsafe { inspect_custom_hook(&mut obj) } {
                     let this = Some(proxy.get_nanbox_f64());
-                    let object = crate::value::js_nanbox_pointer(obj as i64);
-                    return unsafe { run_inspect_custom_hook(hook, this, object, depth) };
+                    let mut object = crate::value::js_nanbox_pointer(obj as i64);
+                    // SAFETY: as above; `object` is refreshed.
+                    let text = unsafe { run_inspect_custom_hook(hook, this, &mut object, depth) };
+                    if let Some(text) = text {
+                        return text;
+                    }
+                    obj = crate::value::js_nanbox_get_pointer(object) as *const _;
+                    // The hook returned the Proxy: it must not run again below.
+                    hook_ran = true;
                 }
                 target = crate::value::js_nanbox_pointer(obj as i64);
             }
         }
+        let _settings = InspectSettingsGuard::with_options(
+            InspectSettings {
+                custom_inspect: inspect_settings().custom_inspect && !hook_ran,
+                ..inspect_settings()
+            },
+            settings::user_options(),
+        );
         let target_str = if json {
             format_jsvalue_for_json(target, depth)
         } else {
@@ -1057,29 +1076,22 @@ fn closure_ptr(v: f64) -> Option<*const crate::closure::ClosureHeader> {
     (ty == crate::gc::GC_TYPE_CLOSURE).then_some(ptr as *const crate::closure::ClosureHeader)
 }
 
-/// Run `hook` of `object` and format what it returns. Node invokes it as
-/// `hook.call(context, depth, options, inspect)` (#1247): `this_value` is
-/// that context when the value shown is a Proxy over `object`; `None` makes
-/// it `object` itself, which a `Method` needs to be a heap object. `depth` is the
-/// REMAINING recursion budget (counts down from `util.inspect`'s `depth`
-/// option, default 2); perry's internal `depth` counts UP from 0. `options`
-/// is a placeholder object; `inspect` is undefined. The hook runs with
-/// `customInspect` off, so a hook returning `this` does not recurse.
+/// Run `hook` of `object` and format what it returns, as Node does:
+/// `hook.call(context, depth, options, inspect)` (#1247). `this_value` is that
+/// context when the value shown is a Proxy over `object`; `None` makes it
+/// `object` itself, which a `Method` needs to be a heap object. `depth` counts
+/// up from 0 here. `None`: the hook returned its context, which is then shown
+/// without it; `object` is refreshed.
 unsafe fn run_inspect_custom_hook(
     hook: InspectCustomHook,
     this_value: Option<f64>,
-    object: f64,
+    object: &mut f64,
     depth: usize,
-) -> String {
-    let _guard = InspectSettingsGuard::new(InspectSettings {
-        custom_inspect: false,
-        ..inspect_settings()
-    });
-    let remaining = inspect_settings().depth.saturating_sub(depth) as f64;
-    // The options allocation can collect: the hook, `this` and the object
-    // are read back from roots after it.
+) -> Option<String> {
+    // The arguments allocate and can collect: the hook, `this` and the object
+    // are read back from roots after them.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_nanbox_f64(object);
+    let obj = scope.root_nanbox_f64(*object);
     let this = scope.root_nanbox_f64(this_value.unwrap_or(obj.get_nanbox_f64()));
     let closure = match hook {
         InspectCustomHook::Own(ptr) => {
@@ -1087,57 +1099,57 @@ unsafe fn run_inspect_custom_hook(
         }
         InspectCustomHook::Method { .. } => None,
     };
-    let options_obj = crate::object::js_object_alloc(0, 0);
-    let options_arg = crate::value::js_nanbox_pointer(options_obj as i64);
-    let undef_arg = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const u8;
-    let this_value = this_value.map(|_| this.get_nanbox_f64());
+    let (remaining, options) = hook_arguments::depth_and_options(depth);
+    let options = scope.root_nanbox_f64(options);
+    let inspect = hook_arguments::inspect_function();
+    let args = [remaining, options.get_nanbox_f64(), inspect];
+    let receiver = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const u8;
     let own_settings = InspectSettingsGuard::for_program_code();
     let ret = match hook {
         InspectCustomHook::Own(_) => crate::closure::js_closure_call3(
             crate::value::js_nanbox_get_pointer(closure.unwrap().get_nanbox_f64()) as *const _,
             crate::codegen_abi::JsThis::from_f64(this.get_nanbox_f64()),
-            remaining,
-            options_arg,
-            undef_arg,
+            args[0],
+            args[1],
+            args[2],
         ),
         InspectCustomHook::Method {
             func_ptr,
             param_count,
             has_synthetic_arguments,
             has_rest,
-        } => {
-            let args = [remaining, options_arg, undef_arg];
-            match this_value {
-                None => crate::object::call_vtable_method(
-                    func_ptr,
-                    obj_ptr as i64,
-                    args.as_ptr(),
-                    args.len(),
-                    param_count,
-                    has_synthetic_arguments,
-                    has_rest,
-                ),
-                Some(this) => crate::object::call_vtable_method_value(
-                    func_ptr,
-                    this,
-                    args.as_ptr(),
-                    args.len(),
-                    param_count,
-                    has_synthetic_arguments,
-                    has_rest,
-                    None,
-                ),
-            }
-        }
+        } => match this_value {
+            None => crate::object::call_vtable_method(
+                func_ptr,
+                receiver as i64,
+                args.as_ptr(),
+                args.len(),
+                param_count,
+                has_synthetic_arguments,
+                has_rest,
+            ),
+            Some(_) => crate::object::call_vtable_method_value(
+                func_ptr,
+                this.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+                param_count,
+                has_synthetic_arguments,
+                has_rest,
+                None,
+            ),
+        },
     };
     drop(own_settings);
-    let ret_jv = crate::value::JSValue::from_bits(ret.to_bits());
-    if ret_jv.is_any_string() {
-        return jsvalue_string_content(ret).unwrap_or_default();
+    *object = obj.get_nanbox_f64();
+    if ret.to_bits() == this.get_nanbox_f64().to_bits() {
+        return None;
+    }
+    if crate::value::JSValue::from_bits(ret.to_bits()).is_any_string() {
+        return Some(jsvalue_string_content(ret).unwrap_or_default());
     }
     // #1251: a non-string result is formatted at the hook's own `depth`.
-    format_jsvalue(ret, depth)
+    Some(format_jsvalue(ret, depth))
 }
 
 fn format_weak_wrapper(

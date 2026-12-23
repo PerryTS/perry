@@ -650,6 +650,29 @@ impl Model {
                 self.reasons[reason as usize]
             );
         }
+        // The inspect hook alone gets an options object and the `inspect`
+        // function (`Model::inspect_hook_args`).
+        let hook = self.atom(crate::model::INSPECT_CUSTOM_METHOD);
+        let hook_call = match &looked_up {
+            Some(ks) if ks.contains(&hook) => {
+                let args = self.inspect_hook_args(home);
+                let site = CallSite {
+                    args,
+                    ..self.calls[call as usize].clone()
+                };
+                let hook_call = self.calls.len() as CallId;
+                self.calls.push(site);
+                self.protocol_calls.insert(hook_call);
+                self.inspect_hook_calls.insert(hook_call);
+                self.why_mint(hook_call, Some(t), reason);
+                hook_call
+            }
+            _ => call,
+        };
+        let call_of = |key: Key| match key {
+            Key::Named(a) if a == hook => hook_call,
+            _ => call,
+        };
         // A Proxy's protocol keys are its [[Get]]s (10.5.8, `proxy_get`),
         // each value called with `this` = the Proxy; OrdinaryHasInstance
         // (7.3.21 step 4) also reads Get( p, "prototype" ), a value compared
@@ -664,14 +687,14 @@ impl Model {
             }
             for key in ks {
                 let f = self.proxy_get(p, key, NO_NODE);
-                self.cons(f, Cons::Call { call });
+                self.cons(f, Cons::Call { call: call_of(key) });
             }
         } else {
             match looked_up {
                 None => self.method_on(t, Key::any(), call),
                 Some(ks) => {
                     for a in ks {
-                        self.method_on(t, Key::Named(a), call);
+                        self.method_on(t, Key::Named(a), call_of(Key::Named(a)));
                     }
                 }
             }
@@ -697,6 +720,33 @@ impl Model {
                     region: throw,
                 },
             );
+        }
+    }
+}
+
+impl Model {
+    /// The arguments of `[util.inspect.custom](depth, options, inspect)`
+    /// (perry-runtime builtins/formatting.rs `run_inspect_custom_hook`): a
+    /// primitive, then two values the runtime makes. Those are unknown here,
+    /// but only for a hook there is: [`Self::inspect_hook_found`].
+    pub(super) fn inspect_hook_args(&mut self, home: u32) -> Vec<NodeId> {
+        let depth = self.node_l("implicit-arg");
+        self.nodes[depth as usize].frame = home;
+        self.add_prim(depth, prim::ALL);
+        let made = self.node_l("implicit-arg");
+        self.nodes[made as usize].frame = home;
+        vec![depth, made, made, depth]
+    }
+
+    /// `callee` can run `call`: an inspect hook then gets its objects.
+    pub(super) fn inspect_hook_found(&mut self, call: CallId, callee: Tok) {
+        if matches!(
+            self.toks[callee as usize],
+            TokKind::Func(..) | TokKind::Bound(_) | TokKind::Proxy(_)
+        ) && self.inspect_hook_calls.remove(&call)
+        {
+            let made = self.calls[call as usize].args[1];
+            self.add_tok(made, TOP);
         }
     }
 }
