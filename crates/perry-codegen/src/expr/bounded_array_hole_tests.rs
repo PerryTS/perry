@@ -51,6 +51,8 @@ fn quiet_facts() -> ProgramFactsView {
     let mut elision = ElisionFacts::default();
     elision.quiet_reads.insert((0, "length".to_string()));
     elision.primitive_reads.insert((0, "length".to_string()));
+    // `bs` holds only Arrays: its length is a Number.
+    elision.length_number_inputs.insert(BS);
     elision.quiet_elements.insert(0);
     elision.primitive_elements.insert(0);
     ProgramFactsView {
