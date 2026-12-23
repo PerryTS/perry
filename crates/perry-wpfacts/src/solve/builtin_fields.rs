@@ -372,6 +372,26 @@ impl Model {
             .unwrap_or_else(|| self.reason("field of a built-in object interpreted code may read"));
         let all = self.all_fields(holder);
         self.sink_node(all, r);
+        self.held_state_sink(holder, r);
+    }
+
+    /// Rule KEPT-STATE: a host object keeps program functions in its
+    /// internal slots (ECMA-262 6.1.7.2: the listeners `process` or
+    /// `node:cluster` holds). An operation the model does not describe on
+    /// it, one of its own members run by the program or any member run by
+    /// code that was handed the object, may run them with any arguments:
+    /// what the slots hold, now or later (`field_r`), leaves, as the slots
+    /// of an escaped program object do (`escape_inner`).
+    pub(crate) fn held_state_sink(&mut self, t: Tok, reason: u32) {
+        if self.held_state_sabotage || self.held_state.insert(t, reason).is_some() {
+            return;
+        }
+        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+            if self.is_internal_atom(a) {
+                let n = self.fields[&(t, a)];
+                self.cons(n, Cons::TopSink { reason });
+            }
+        }
     }
 
     /// Unknown code exists: it holds the realm (ECMA-262 9.3: every

@@ -1124,13 +1124,15 @@ pub(in crate::builtins) fn ns_method_inner(
             } else {
                 Recv::Own
             };
-            unknown_method_at(
-                m,
-                call,
-                &format!("argument of builtin {ns:?}.{n}"),
-                None,
-                recv,
-            )
+            let why = format!("argument of builtin {ns:?}.{n}");
+            if recv == Recv::Own {
+                // Its function value is bound to the namespace: without a
+                // receiver too it may run what that object keeps.
+                let t = m.tok(TokKind::Builtin(ns));
+                let r = m.reason(&why);
+                m.held_state_sink(t, r);
+            }
+            unknown_method_at(m, call, &why, None, recv)
         }
     }
 }

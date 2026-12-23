@@ -4199,6 +4199,12 @@ pub struct Model {
     /// Rule R1 sinks (`builtin_fields_sink`): [namespace holders, of them
     /// holding fields; native function values, of them holding fields].
     pub r1_sinks: [u64; 4],
+    /// Rule KEPT-STATE (`held_state_sink`): the host objects whose kept
+    /// state unknown code may run, with the reason.
+    pub held_state: FxHashMap<Tok, u32>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=heldstate`): an undescribed
+    /// operation runs nothing a host object keeps.
+    pub held_state_sabotage: bool,
     /// FVA 4.3b: a for-in body run's copy of its key variable -> the run's one
     /// key (the variable holds nothing else).
     pub key_nodes: FxHashMap<NodeId, Atom>,
