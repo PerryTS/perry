@@ -335,6 +335,8 @@ pub(super) unsafe fn settle_read_requests(stream_id: usize) {
             .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
     );
     for k in 0..objects::array_len(promises.get_nanbox_f64()) {
+        #[cfg(test)]
+        super::pipe_gc::collect_at(super::pipe_gc::Point::IterResult);
         let result = build_iter_result(TAG_UNDEFINED, true);
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_resolve(p, f64::from_bits(result));
