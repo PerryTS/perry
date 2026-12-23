@@ -360,6 +360,13 @@ pub(crate) fn mark_destroyed(handle: i64) {
         unsafe { js_node_http_response_mark_destroyed(value(handle), false) };
     }
 }
+/// [`mark_destroyed`] with the `'close'` latch set, for a response no program
+/// holds: there is nobody to emit it to.
+pub(crate) fn mark_closed(handle: i64) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_mark_destroyed(value(handle), true) };
+    }
+}
 /// `this.sendDate = false` (node's `removeHeader('date')`).
 pub(crate) fn clear_send_date(handle: i64) {
     if is_response(handle) {
