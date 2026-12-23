@@ -1,0 +1,1 @@
+- A large number used as a property key gets its JavaScript name everywhere. Reading a known array with a key such as `36028797018963970` or `1e21`, writing such a literal key on an object, and destructuring `{ 1e21: a, 1e-7: b }` used other digits before, so the value was not found again.
