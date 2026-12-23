@@ -2091,6 +2091,7 @@ mod not_unit;
 mod notunit6;
 mod notunit7;
 mod notunit9;
+mod ns_own_acc;
 mod ns_prim_call;
 mod nsprim;
 mod object_prototype_method_calls;

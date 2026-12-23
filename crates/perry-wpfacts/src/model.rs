@@ -2682,6 +2682,11 @@ pub struct Model {
     /// sentinel visits the sentinel's own token, as before the rule
     /// (`Model::global_holder`).
     pub globget_sabotage: bool,
+    /// Negative control of rule NS-OWN-ACC (`PERRY_FACTS_SABOTAGE=nsownacc`,
+    /// verify-facts must stop): a read of a builtin object's own declared
+    /// property ends at the realm's value and asks no accessor the program
+    /// defined over it, as before the rule (`Model::load_from`).
+    pub ns_own_acc_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nsinherit`, verify-facts must
     /// stop): a builtin constructor counts a key its parent constructor or
     /// its chain holds as its own, as before `builtins::namespace_inherits`.
