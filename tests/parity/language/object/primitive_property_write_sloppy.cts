@@ -10,7 +10,7 @@ function put(base: any, name: any, value: any) { base[name] = value; return base
 function dot(base: any, value: any) { base.sloppy = value; base.strict = value; base.nothing = value; return base.nothing; }
 for (var base of ["x", 1, 0, true, 1n, Symbol("p")] as any[]) {
   put(base, "sloppy", 1); put(base, "strict", 2); put(base, key, 3);
-  seen.push(put(base, "none", 4), put(base, "getter", 5), put(base, 0, 6), dot(base, 7), "|");
+  seen.push(put(base, "none", 4), void put(base, "getter", 5), put(base, 0, 6), dot(base, 7), "|");
 }
 console.log(seen.map(String).join(" "));
 var text: any = "abc";
