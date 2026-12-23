@@ -303,8 +303,36 @@ pub(crate) unsafe fn release_native_pin(promise: *mut Promise) {
     }
 }
 
+/// A `promiseResolve` or `settled` hook observes settlements.
+#[inline(always)]
+fn settle_hooks_active() -> bool {
+    crate::async_hook_slots::promise_hooks_active() || crate::v8::promise_hooks_active()
+}
+
+/// Runs the settlement hooks of a promise whose state and `result` are already
+/// stored. They are user code, so they can collect: a promise older than the
+/// hooks is in the arena and moves, and a younger one is malloc-resident and
+/// is freed when only the settling native code holds it. Returns the current
+/// addresses of the promise and its result.
+#[cold]
+#[inline(never)]
+unsafe fn run_settle_hooks(promise: *mut Promise, result: f64) -> (*mut Promise, f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise_h = scope.root_raw_mut_ptr(promise);
+    let result_h = scope.root_nanbox_f64(result);
+    // The promise owns the state cell its id names, so the id stays valid
+    // while every hook runs.
+    crate::async_hook_slots::promise_resolve((*promise).async_id);
+    let (((), result), promise) = promise_h.across_mut::<Promise, _>(|| {
+        result_h.across_nanbox(|| {
+            promise_h.with_mut_ptr::<Promise, _>(crate::v8::promise_hook_settled);
+        })
+    });
+    (promise, result)
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
+pub extern "C" fn js_promise_resolve(mut promise: *mut Promise, value: f64) {
     if promise.is_null() {
         return;
     }
@@ -312,7 +340,7 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         if (*promise).state != PromiseState::Pending {
             return; // Already settled
         }
-        let value = match (*promise).vf_payload {
+        let mut value = match (*promise).vf_payload {
             0 => value,
             _ => crate::wpfacts_check::native_promise_settles(promise, value, true),
         };
@@ -325,8 +353,9 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         (*promise).state = PromiseState::Fulfilled;
         release_native_pin(promise);
         store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).value), value);
-        crate::async_hook_slots::promise_resolve((*promise).async_id);
-        crate::v8::promise_hook_settled(promise);
+        if settle_hooks_active() {
+            (promise, value) = run_settle_hooks(promise, value);
+        }
 
         // Schedule callbacks. Push to TASK_QUEUE whenever there's anything
         // for the microtask runner to do — either invoke the user callback,
@@ -543,7 +572,7 @@ extern "C" fn promise_forward_reject(
 
 /// Reject a promise with a reason
 #[unsafe(no_mangle)]
-pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
+pub extern "C" fn js_promise_reject(mut promise: *mut Promise, reason: f64) {
     if promise.is_null() {
         return;
     }
@@ -551,7 +580,7 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         if (*promise).state != PromiseState::Pending {
             return; // Already settled
         }
-        let reason = match (*promise).vf_payload {
+        let mut reason = match (*promise).vf_payload {
             0 => reason,
             _ => crate::wpfacts_check::native_promise_settles(promise, reason, false),
         };
@@ -576,8 +605,9 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         (*promise).state = PromiseState::Rejected;
         release_native_pin(promise);
         store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).reason), reason);
-        crate::async_hook_slots::promise_resolve((*promise).async_id);
-        crate::v8::promise_hook_settled(promise);
+        if settle_hooks_active() {
+            (promise, reason) = run_settle_hooks(promise, reason);
+        }
 
         // Schedule callbacks. Same propagation rule as `js_promise_resolve`
         // (#236): push to the queue whenever there's a callback to invoke
