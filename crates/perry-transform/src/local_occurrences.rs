@@ -1,7 +1,7 @@
 //! Complete LocalId census shared by nonescaping-object projections.
-use perry_hir::types::LocalId;
+use perry_hir::types::{FuncId, LocalId};
 use perry_hir::walker::walk_expr_children;
-use perry_hir::{Decorator, Expr, Function, Module, Param, Stmt};
+use perry_hir::{BinaryOp, Decorator, Expr, Function, Module, Param, Stmt};
 use std::collections::{HashMap, HashSet};
 type Counts = HashMap<LocalId, usize>;
 
@@ -24,6 +24,17 @@ pub(crate) struct WriteCensus {
     /// initializer is primitive whatever its operands hold
     /// ([`primitive_valued`]), and never stored anything else.
     primitive_only: HashSet<LocalId>,
+    /// Locals declared by a `let` whose initializer gives a Number or throws
+    /// ([`number_valued`]), by every one of them.
+    number_lets: HashSet<LocalId>,
+    /// The loop helpers whose calls the inliner replaces by their bodies.
+    helpers: HashSet<FuncId>,
+    copies: crate::inline::LoopHelperCopies,
+    /// Locals only the body that declares them writes. Taken only with
+    /// helpers, as the next.
+    private: HashSet<LocalId>,
+    /// Parameters with a default.
+    defaulted: HashSet<LocalId>,
     /// Ids from here on were allocated after the census; it knows nothing
     /// about their writes.
     limit: LocalId,
@@ -34,11 +45,69 @@ impl WriteCensus {
         let counter = count_module_with(module, true);
         let mut primitive_only = counter.primitive_lets;
         primitive_only.retain(|id| !counter.other_stores.contains(id));
+        let number_lets = settle_number_lets(
+            counter.number_lets,
+            counter.product_lets,
+            &counter.other_lets,
+            &counter.counts,
+        );
         Self {
             writes: counter.counts,
             primitive_only,
+            number_lets,
+            helpers: HashSet::new(),
+            copies: Default::default(),
+            private: HashSet::new(),
+            defaulted: HashSet::new(),
             limit: crate::generator::compute_max_local_id(module).saturating_add(1),
         }
+    }
+
+    /// `helpers`: see [`crate::inline`]'s loop helpers.
+    pub(crate) fn with_helpers(
+        mut self,
+        module: &Module,
+        helpers: HashSet<FuncId>,
+        copies: crate::inline::LoopHelperCopies,
+    ) -> Self {
+        self.copies = copies;
+        if !helpers.is_empty() {
+            let mut counter = Counter::new(true);
+            counter.sharing = Some(Sharing::default());
+            count_module_into(module, &mut counter);
+            let sharing = counter.sharing.unwrap_or_default();
+            self.private = sharing.private();
+            self.defaulted = sharing.defaulted;
+        }
+        self.helpers = helpers;
+        self
+    }
+
+    /// A read of a local only its own body writes: no code that runs in
+    /// place of a call changes it, unless that code itself names the local.
+    pub(crate) fn is_private_read(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::LocalGet(id) if self.private.contains(id))
+    }
+
+    /// `if (p === undefined) p = <default>`, the start of a function whose
+    /// parameter `p` has a default.
+    pub(crate) fn is_default_test(&self, condition: &Expr) -> bool {
+        matches!(condition, Expr::Compare { left, right, .. }
+            if matches!((left.as_ref(), right.as_ref()),
+                (Expr::LocalGet(id), Expr::Undefined) if self.defaulted.contains(id)))
+    }
+
+    pub(crate) fn is_helper(&self, id: FuncId) -> bool {
+        self.helpers.contains(&id)
+    }
+
+    /// Takes one of the copies the call of `helper` at `byte_offset` has left.
+    pub(crate) fn take_copy(&self, helper: FuncId, byte_offset: u32) -> bool {
+        self.copies.take(helper, byte_offset)
+    }
+
+    pub(crate) fn has_helpers(&self) -> bool {
+        !self.helpers.is_empty()
     }
 
     /// A census of a module that writes no local (unit tests).
@@ -47,6 +116,11 @@ impl WriteCensus {
         Self {
             writes: Counts::new(),
             primitive_only: HashSet::new(),
+            number_lets: HashSet::new(),
+            helpers: HashSet::new(),
+            copies: Default::default(),
+            private: HashSet::new(),
+            defaulted: HashSet::new(),
             limit: LocalId::MAX,
         }
     }
@@ -59,6 +133,31 @@ impl WriteCensus {
     /// True when the census shows at most one write of `id` in the module.
     pub(crate) fn written_at_most_once(&self, id: LocalId) -> bool {
         id < self.limit && self.writes.get(&id).is_none_or(|n| *n <= 1)
+    }
+
+    pub(crate) fn limit(&self) -> LocalId {
+        self.limit
+    }
+
+    /// Evaluating `expr` does nothing and gives the same value before and
+    /// after any code that runs in this place: a read of a local nothing in
+    /// the module writes, or arithmetic over such locals and literals that
+    /// are Numbers (no conversion, and no BigInt to throw on).
+    pub(crate) fn is_fixed(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::LocalGet(id) if !self.may_be_written(*id))
+            || self.is_fixed_number(expr)
+    }
+
+    fn is_fixed_number(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Integer(_) | Expr::Number(_) => true,
+            // Read before its `let` ran, a `var` is `undefined`: no effect.
+            Expr::LocalGet(id) => !self.may_be_written(*id) && self.number_lets.contains(id),
+            Expr::Binary { left, right, .. } => {
+                self.is_fixed_number(left) && self.is_fixed_number(right)
+            }
+            _ => false,
+        }
     }
 
     /// An argument that may be substituted for its parameter: nothing the
@@ -125,6 +224,69 @@ impl WriteCensus {
     }
 }
 
+/// An expression whose value is a Number whatever its other operands hold
+/// (one with a BigInt operand throws instead of giving a value).
+fn number_valued(expr: &Expr) -> bool {
+    match expr {
+        Expr::Integer(_) | Expr::Number(_) => true,
+        Expr::Binary {
+            op, left, right, ..
+        } => match op {
+            BinaryOp::Add => number_valued(left) && number_valued(right),
+            BinaryOp::UShr => true,
+            _ => number_valued(left) || number_valued(right),
+        },
+        _ => false,
+    }
+}
+
+/// `g * PAGE_WORDS`: gives a Number, or throws, if one of these locals holds
+/// a Number.
+fn number_if_any(expr: &Expr) -> Option<[Option<LocalId>; 2]> {
+    let Expr::Binary {
+        op, left, right, ..
+    } = expr
+    else {
+        return None;
+    };
+    let local = |e: &Expr| match e {
+        Expr::LocalGet(id) => Some(*id),
+        _ => None,
+    };
+    let any = [local(left), local(right)];
+    (*op != BinaryOp::Add && any != [None, None]).then_some(any)
+}
+
+/// The locals that hold a Number by every one of their `let`s. A local read
+/// before its `let` ran is `undefined`, which gives NaN or throws.
+fn settle_number_lets(
+    mut numbers: HashSet<LocalId>,
+    mut open: Vec<(LocalId, [Option<LocalId>; 2])>,
+    others: &HashSet<LocalId>,
+    writes: &Counts,
+) -> HashSet<LocalId> {
+    loop {
+        let before = open.len();
+        let unsettled: HashSet<LocalId> = open.iter().map(|(id, _)| *id).collect();
+        open.retain(|(id, any)| {
+            let known = any.iter().flatten().any(|x| {
+                numbers.contains(x)
+                    && !unsettled.contains(x)
+                    && !others.contains(x)
+                    && !writes.contains_key(x)
+            });
+            if known {
+                numbers.insert(*id);
+            }
+            !known
+        });
+        if open.len() == before {
+            numbers.retain(|id| !others.contains(id) && !unsettled.contains(id));
+            return numbers;
+        }
+    }
+}
+
 /// An expression whose value is a primitive whatever its operands hold: a
 /// literal, or an operator that always yields one. A read of a local is not
 /// (an annotation is not a proof), so substituting arguments for reads
@@ -177,7 +339,11 @@ pub(crate) fn count_module(module: &Module, writes_only: bool) -> Counts {
 
 fn count_module_with(module: &Module, writes_only: bool) -> Counter {
     let mut counter = Counter::new(writes_only);
-    let c = &mut counter;
+    count_module_into(module, &mut counter);
+    counter
+}
+
+fn count_module_into(module: &Module, c: &mut Counter) {
     for f in &module.functions {
         count_function(f, c);
     }
@@ -217,14 +383,65 @@ fn count_module_with(module: &Module, writes_only: bool) -> Counter {
             count_expr(e, c);
         }
     }
-    counter
+}
+
+/// What [`WriteCensus::with_helpers`] asks of the walk besides the writes.
+#[derive(Default)]
+struct Sharing {
+    /// The function or closure the walk is in; 0 is the module's top level.
+    body: usize,
+    bodies: usize,
+    /// The body that declares a local; `None` for two.
+    declared: HashMap<LocalId, Option<usize>>,
+    written: HashSet<(LocalId, usize)>,
+    /// Parameters `arguments` may write.
+    aliased: HashSet<LocalId>,
+    defaulted: HashSet<LocalId>,
+    /// A direct `eval` may write any local by its name.
+    by_name: bool,
+}
+
+impl Sharing {
+    fn declare(&mut self, id: LocalId) {
+        let body = self.body;
+        self.declared
+            .entry(id)
+            .and_modify(|b| *b = b.filter(|b| *b == body))
+            .or_insert(Some(body));
+    }
+
+    fn private(&self) -> HashSet<LocalId> {
+        if self.by_name {
+            return HashSet::new();
+        }
+        let home = |id: &LocalId| self.declared.get(id).copied().flatten();
+        let mut private: HashSet<LocalId> = self
+            .declared
+            .keys()
+            .filter(|id| home(id).is_some() && !self.aliased.contains(id))
+            .copied()
+            .collect();
+        for (id, body) in &self.written {
+            if home(id) != Some(*body) {
+                private.remove(id);
+            }
+        }
+        private
+    }
 }
 
 struct Counter {
+    sharing: Option<Sharing>,
     counts: Counts,
     writes_only: bool,
     /// `let` locals whose initializer is [`primitive_valued`].
     primitive_lets: HashSet<LocalId>,
+    /// `let` locals whose initializer is [`number_valued`], and the others.
+    number_lets: HashSet<LocalId>,
+    other_lets: HashSet<LocalId>,
+    /// `let` locals that are Numbers if one of the locals is
+    /// ([`number_if_any`]).
+    product_lets: Vec<(LocalId, [Option<LocalId>; 2])>,
     /// Locals stored a value that is not, or by something that is no plain
     /// store.
     other_stores: HashSet<LocalId>,
@@ -233,10 +450,48 @@ struct Counter {
 impl Counter {
     fn new(writes_only: bool) -> Self {
         Counter {
+            sharing: None,
             counts: Counts::new(),
             writes_only,
             primitive_lets: HashSet::new(),
+            number_lets: HashSet::new(),
+            other_lets: HashSet::new(),
+            product_lets: Vec::new(),
             other_stores: HashSet::new(),
+        }
+    }
+
+    /// The walk goes into a function or closure: the body it leaves.
+    fn enter(&mut self) -> usize {
+        self.sharing.as_mut().map_or(0, |s| {
+            s.bodies += 1;
+            std::mem::replace(&mut s.body, s.bodies)
+        })
+    }
+
+    fn leave(&mut self, outer: usize) {
+        if let Some(s) = &mut self.sharing {
+            s.body = outer;
+        }
+    }
+
+    fn declare(&mut self, id: LocalId) {
+        if let Some(s) = &mut self.sharing {
+            s.declare(id);
+        }
+    }
+
+    fn param(&mut self, p: &Param) {
+        let Some(s) = &mut self.sharing else {
+            return;
+        };
+        s.declare(p.id);
+        if p.default.is_some() {
+            s.defaulted.insert(p.id);
+        }
+        if let Some(meta) = &p.arguments_object {
+            let aliased = meta.mapped_parameter_ids.iter().map(|(_, id)| *id);
+            s.aliased.extend(aliased);
         }
     }
 
@@ -248,6 +503,9 @@ impl Counter {
     }
 
     fn write(&mut self, id: LocalId) {
+        if let Some(s) = &mut self.sharing {
+            s.written.insert((id, s.body));
+        }
         bump(&mut self.counts, id);
     }
 }
@@ -263,6 +521,7 @@ fn count_decorators(decorators: &[Decorator], c: &mut Counter) {
 fn count_params(params: &[Param], c: &mut Counter) {
     for p in params {
         c.any(p.id);
+        c.param(p);
         if let Some(d) = &p.default {
             count_expr(d, c);
         }
@@ -276,12 +535,14 @@ fn count_params(params: &[Param], c: &mut Counter) {
 }
 
 fn count_function(f: &Function, c: &mut Counter) {
+    let outer = c.enter();
     count_params(&f.params, c);
     count_decorators(&f.decorators, c);
     for id in &f.captures {
         c.any(*id);
     }
     count_stmts(&f.body, c);
+    c.leave(outer);
 }
 
 fn count_stmts(stmts: &[Stmt], c: &mut Counter) {
@@ -294,8 +555,16 @@ fn count_stmt(stmt: &Stmt, c: &mut Counter) {
     match stmt {
         Stmt::Let { id, init, .. } => {
             c.any(*id);
+            c.declare(*id);
             // A second `let` of the same id (a rebuilt frame) with any other
             // initializer, or none, takes the local out.
+            if init.as_ref().is_some_and(number_valued) {
+                c.number_lets.insert(*id);
+            } else if let Some(any) = init.as_ref().and_then(number_if_any) {
+                c.product_lets.push((*id, any));
+            } else {
+                c.other_lets.insert(*id);
+            }
             if init.as_ref().is_some_and(primitive_valued) {
                 c.primitive_lets.insert(*id);
             } else {
@@ -354,6 +623,7 @@ fn count_stmt(stmt: &Stmt, c: &mut Counter) {
             if let Some(catch) = catch {
                 if let Some((id, _)) = catch.param {
                     c.any(id);
+                    c.declare(id);
                 }
                 count_stmts(&catch.body, c);
             }
@@ -432,9 +702,11 @@ fn count_expr(expr: &Expr, c: &mut Counter) {
             mutable_captures,
             ..
         } => {
+            let outer = c.enter();
             // Param defaults are reached by the walker below.
             for p in params {
                 c.any(p.id);
+                c.param(p);
                 count_decorators(&p.decorators, c);
                 if let Some(meta) = &p.arguments_object {
                     for (_, local) in &meta.mapped_parameter_ids {
@@ -446,6 +718,15 @@ fn count_expr(expr: &Expr, c: &mut Counter) {
                 c.any(*id);
             }
             count_stmts(body, c);
+            walk_expr_children(expr, &mut |child| count_expr(child, c));
+            c.leave(outer);
+            return;
+        }
+        // A direct `eval` writes the locals it is handed by name.
+        Expr::ExternFuncRef { name, .. } if name == "js_eval_in_scope" => {
+            if let Some(s) = &mut c.sharing {
+                s.by_name = true;
+            }
         }
         _ => {}
     }

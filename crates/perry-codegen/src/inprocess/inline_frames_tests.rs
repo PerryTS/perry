@@ -203,6 +203,23 @@ define double @caller(double %x) gc "statepoint-example" {
     assert!(err.contains("has no function the link keeps"), "{err}");
 }
 
+/// A call of a statement the HIR inliner copied names that statement's
+/// function, also when the module is split and another unit defines it: only
+/// the attribute mentions the function here.
+#[test]
+fn a_copied_statement_names_a_function_of_another_unit() {
+    let ir = r#"
+declare void @may_collect()
+define double @caller(double %x) "perry-js-frame" gc "statepoint-example" {
+  call void @may_collect() "perry-copied-frame"="elsewhere"
+  ret double %x
+}
+"#;
+    let (lines, after) = chains_of(ir, "split_copy").unwrap();
+    assert!(lines.contains("elsewhere"), "{lines}");
+    assert!(after.contains("declare void @elsewhere()"), "{after}");
+}
+
 const FRAME: &str = "\"perry-js-frame\"";
 
 /// DUPFRAME1: the boxed entry `F` forwards to the body `F$sig`. Inlined
