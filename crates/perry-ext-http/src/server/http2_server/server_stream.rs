@@ -307,7 +307,7 @@ fn is_undefined(value: f64) -> bool {
     value.to_bits() == TAG_UNDEFINED
 }
 
-fn throw_invalid_type(name: &str, expected: &str, value: f64) -> ! {
+pub(crate) fn throw_invalid_type(name: &str, expected: &str, value: f64) -> ! {
     let received = crate::client_incoming_emitter::describe_received(value);
     throw_with_code(
         &format!("The \"{name}\" argument must be {expected}. Received {received}"),

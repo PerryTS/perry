@@ -12,8 +12,8 @@ use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader};
 use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
 use crate::server::request::emit_no_arg_to_listeners;
 use crate::server::response::{
-    finalize_buffered_end, response_event_listeners, socket_write_str, take_write_callbacks,
-    EndOutcome, ServerResponse,
+    checked_chunk, finalize_buffered_end, response_event_listeners, socket_write_str,
+    take_write_callbacks, EndOutcome, ServerResponse,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
 use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
@@ -39,6 +39,10 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
         } else {
             (chunk, pick_trailing_callback(arg2, arg3))
         };
+        let callback = response_scope.root_addr(callback);
+        let encoding = f64::from_bits(arg2 as u64);
+        let real_chunk = checked_chunk(response_root.get(), real_chunk, encoding, true);
+        let callback = callback.get();
 
         if super::response_lean::end(response_root.get(), real_chunk, callback) {
             return;

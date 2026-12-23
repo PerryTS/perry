@@ -1086,6 +1086,41 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     1
 }
 
+/// The chunk of `res.write()` or `res.end()`, checked as Node checks it. On
+/// HTTP/2 it is the Buffer of `encoding`, which allocates. A chunk after the
+/// end has no type to check in `end()`, and is dropped unless it is data.
+pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
+    unsafe extern "C" {
+        fn js_util_types_is_uint8_array(value: f64) -> f64;
+    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let value = JsValue::from_bits(chunk.to_bits());
+    let state = response_state(handle);
+    let open = state.is_some_and(|sr| !sr.writable_ended && !sr.destroyed);
+    if state.is_some_and(|sr| sr.http2_compat) {
+        if ends && (value.is_undefined() || value.is_null()) || !open {
+            return if ends { undefined } else { chunk };
+        }
+        return server_stream::chunk_buffer(chunk, Some(encoding));
+    }
+    if value.is_any_string() || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE
+    {
+        return chunk;
+    }
+    if ends && (!open || !heap::truthy(chunk)) {
+        return undefined;
+    }
+    if value.is_null() {
+        perry_ffi::throw_with_code(
+            "May not write null values to stream",
+            "ERR_STREAM_NULL_VALUES",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
+    let expected = "of type string or an instance of Buffer or Uint8Array";
+    server_stream::throw_invalid_type("chunk", expected, chunk)
+}
+
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed
 /// from the static native dispatch table. The trailing `(encoding?,
 /// callback?)` args arrive as raw NaN-boxed JSValues (`NA_JSV`); the callback
@@ -1105,6 +1140,7 @@ pub extern "C" fn js_node_http_res_write_full(
     let response_root = response_scope.root_addr(handle);
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(pick_trailing_callback(arg2, arg3));
+    let chunk = checked_chunk(handle, chunk, f64::from_bits(arg2 as u64), false);
     let callback = callback_root.get();
     let bytes = jsvalue_to_body_bytes(chunk);
     let ended = response_state(response_root.get())

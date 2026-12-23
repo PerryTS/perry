@@ -884,9 +884,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             "writeHead" if !args.is_empty() => {
                 super::response_methods::write_head(response_root.get(), args)
             }
-            "write" if !args.is_empty() => {
-                super::response_methods::write(response_root.get(), args)
-            }
+            "write" => super::response_methods::write(response_root.get(), args),
             "addTrailers" if !args.is_empty() => {
                 js_node_http_res_add_trailers(response_root.get(), args[0]);
                 undef
