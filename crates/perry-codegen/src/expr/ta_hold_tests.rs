@@ -487,3 +487,100 @@ fn a_proven_put_value_store_is_a_site() {
     });
     assert!(held(&scan_local(vec![store], &[READ_A])));
 }
+
+/// `b[i]++` with a proven receiver.
+fn update() -> Stmt {
+    Stmt::Expr(Expr::IndexUpdate {
+        object: Box::new(Expr::LocalGet(1)),
+        index: Box::new(Expr::LocalGet(4)),
+        op: BinaryOp::Add,
+        prefix: false,
+        strict: true,
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: STORE,
+    })
+}
+
+/// `b[i] = b[i] + 1` with a proven receiver.
+fn read_modify_write() -> Stmt {
+    Stmt::Expr(Expr::IndexSet {
+        object: Box::new(Expr::LocalGet(1)),
+        index: Box::new(Expr::LocalGet(4)),
+        value: Box::new(add(read(READ_B), Expr::Number(1.0))),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: STORE,
+    })
+}
+
+/// The admitted arm after `label`, up to the element store.
+fn arm<'a>(f: &'a str, label: &str) -> &'a str {
+    let after = f
+        .split(&format!("\n{label}"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no {label} arm:\n{f}"));
+    after.split("store i8").next().expect("the element store")
+}
+
+/// A loop whose only sites of `b` are updates holds it: `b[i]++` is a site.
+#[test]
+fn an_element_update_is_a_site_of_the_hold() {
+    assert!(held(&scan(vec![update()], &[], params(), |_| {})));
+}
+
+/// A held update loads the held length and base: no storage select and no
+/// header load between the bounds test and the element store. The exits of
+/// the update are collecting calls, each followed by the refresh (the region
+/// proof accepted the function).
+#[test]
+fn a_held_update_reads_the_held_slots() {
+    let ir = ir(&scan(vec![update()], &[READ_A], params(), |_| {}));
+    let f = body(&ir, "scan");
+    assert!(f.contains("; ta.hold.entry"), "{f}");
+    let arm = arm(f, "tael.upd.store");
+    assert!(
+        !arm.contains("select "),
+        "the update selects its storage again:\n{arm}\n{f}"
+    );
+    assert!(
+        f.contains("@js_put_value_set") || f.contains("@js_dyn_index_set"),
+        "{f}"
+    );
+}
+
+/// The same for `b[i] = b[i] + 1`.
+#[test]
+fn a_held_read_modify_write_reads_the_held_slots() {
+    let ir = ir(&scan(
+        vec![read_modify_write()],
+        &[READ_A],
+        params(),
+        |_| {},
+    ));
+    let f = body(&ir, "scan");
+    assert!(f.contains("; ta.hold.entry"), "{f}");
+    let arm = arm(f, "tael.rmw.load");
+    assert!(
+        !arm.contains("select "),
+        "the store selects its storage again:\n{arm}\n{f}"
+    );
+}
+
+/// Outside a live region (a user call refuses the loop) the update keeps its
+/// header path.
+#[test]
+fn an_update_outside_a_live_region_keeps_the_header_path() {
+    let call = Stmt::Expr(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(11)),
+        args: Vec::new(),
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    });
+    let ir = ir(&scan(vec![call, update()], &[READ_A], params(), |_| {}));
+    let f = body(&ir, "scan");
+    assert!(!f.contains("; ta.hold.entry"), "{f}");
+    assert!(arm(f, "tael.upd.store").contains("select "), "{f}");
+}

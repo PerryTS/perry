@@ -415,6 +415,23 @@ fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(
     }
 }
 
+/// R-TA-HOLD at a read-modify-write (`x[k]++`, `x[k] op= v`,
+/// `x[k] = x[k] op v`): the held slots of the site's binding, as a read or a
+/// store of it takes them. `update_kind` gives a site a view may reach
+/// `Proof::Brand`, which holds nothing. `PERRY_TA_HOLD_RMW=0`: the header
+/// path at every such site, and `x[k]++` is no hold site (A/B arm).
+pub(crate) fn rmw_held(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    kind: u8,
+    proven: Proof,
+) -> Option<(String, String)> {
+    if !super::ta_hold::rmw_enabled() {
+        return None;
+    }
+    held_for(ctx, object, kind, proven)
+}
+
 /// R-TA-INBOUNDS: the site's key lies inside a length every receiver value
 /// keeps for its whole life, so the access needs no bounds test and no exit.
 /// The receiver is a binding whose every value is a proven owner
@@ -2134,11 +2151,22 @@ pub(crate) fn emit_rmw_load(
     kind: u8,
     integer_index: bool,
     proven: Proof,
+    held: Option<&(String, String)>,
     miss: &str,
     label: &str,
 ) -> RmwElem {
     debug_assert!(!is_bigint(kind) && kind != KIND_FLOAT16);
-    let ptr = emit_rmw_address(ctx, boxed, key, kind, integer_index, proven, miss, label);
+    let ptr = emit_rmw_address(
+        ctx,
+        boxed,
+        key,
+        kind,
+        integer_index,
+        proven,
+        held,
+        miss,
+        label,
+    );
     if is_float_kind(kind) {
         let old = super::ta_element_read::emit_element(ctx.block(), LaneMem::Plain, &ptr, kind);
         return RmwElem {
@@ -2175,11 +2203,23 @@ pub(crate) fn emit_rmw_address(
     kind: u8,
     integer_index: bool,
     proven: Proof,
+    held: Option<&(String, String)>,
     miss: &str,
     label: &str,
 ) -> String {
     let hit = ctx.new_block(label);
     let hit_l = ctx.block_label(hit);
+    if let Some((len_slot, data_slot)) = held {
+        // R-TA-HOLD: the binding's held length and base (`rmw_held`).
+        super::held_extent::verify(ctx, boxed, kind, proven, held);
+        let len = ctx.block().load(I32, len_slot);
+        let (index, ok) = emit_index_below(ctx, &len, key, integer_index);
+        ctx.block().cond_br(&ok, &hit_l, miss);
+        ctx.current_block = hit;
+        emit_contract_witness(ctx, boxed, kind, &index);
+        let data = ctx.block().load(I64, data_slot);
+        return emit_address_from(ctx.block(), &data, &index, kind);
+    }
     let biased = emit_owner_proof(ctx, boxed, kind, miss, proven);
     let (index, ok) = emit_index(ctx, &biased, key, integer_index);
     ctx.block().cond_br(&ok, &hit_l, miss);
@@ -2469,6 +2509,7 @@ pub(crate) fn emit_update_arm(
     kind: u8,
     integer_index: bool,
     proven: Proof,
+    held: Option<&(String, String)>,
     decrement: bool,
     miss: &str,
 ) -> (String, String) {
@@ -2479,6 +2520,7 @@ pub(crate) fn emit_update_arm(
         kind,
         integer_index,
         proven,
+        held,
         miss,
         "tael.upd.store",
     );
