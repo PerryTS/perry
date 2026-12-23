@@ -48,6 +48,7 @@ cjs_default_namespace_modules!(
     "querystring",
     "repl",
     "sea",
+    "sqlite",
     "url",
     "util",
     "wasi",

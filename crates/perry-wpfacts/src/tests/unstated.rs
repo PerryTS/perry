@@ -225,3 +225,84 @@ fn an_undescribed_module_export_is_never_absent() {
         "{l}"
     );
 }
+
+/// `node:ffi`, `node:punycode` and `node:sqlite` declare every key and no
+/// value: a declared export is unknown and a key none of them has is absent,
+/// through each import form. `process.getBuiltinModule` gives an unknown
+/// value for any module here, so only the first half holds through it.
+#[test]
+fn a_module_with_undescribed_exports_keeps_its_absent_keys() {
+    for (module, export) in [
+        ("node:ffi", "dlopen"),
+        ("node:punycode", "decode"),
+        ("node:sqlite", "backup"),
+    ] {
+        for import in [
+            format!("import * as m from \"{module}\";"),
+            format!("import m from \"{module}\";"),
+            format!("import {{ createRequire }} from \"node:module\";\nconst m = createRequire(import.meta.url)(\"{module}\");"),
+            format!("const m = (process as any).getBuiltinModule(\"{module}\");"),
+        ] {
+            let read = |key: &str| {
+                site(
+                    &format!(
+                        "{import}\nconst v: any = (m as any).{key};\n\
+                         if (v !== undefined) console.log(v.probe);\n"
+                    ),
+                    "probe",
+                )
+            };
+            let l = read(export);
+            assert!(!l.contains("verdict=dead"), "{import} .{export}: {l}");
+            if import.contains("getBuiltinModule") {
+                continue;
+            }
+            let l = read("noSuchExport");
+            assert!(l.contains("verdict=dead"), "{import} .noSuchExport: {l}");
+        }
+    }
+}
+
+/// An undescribed export may do anything with what it is given: an object
+/// passed to it is not the literal it was (`backup(db, path, options)` calls
+/// `options.progress` later).
+#[test]
+fn an_undescribed_export_may_change_its_argument() {
+    for (module, export) in [
+        ("node:ffi", "dlopen"),
+        ("node:punycode", "decode"),
+        ("node:sqlite", "backup"),
+        ("node:sqlite", "DatabaseSync"),
+    ] {
+        for call in ["", "new "] {
+            let l = site(
+                &format!(
+                    "import * as m from \"{module}\";\n\
+                     const o: any = {{ hit: undefined, cb() {{ o.hit = {{ probe: 1 }}; }} }};\n\
+                     {call}(m as any).{export}(o);\n\
+                     if (o.hit) console.log(o.hit.probe);\n"
+                ),
+                "probe",
+            );
+            assert!(!l.contains("verdict=dead"), "{call}{export}: {l}");
+        }
+    }
+}
+
+/// The object `require` returns is an ordinary one: a program's own member is
+/// read back.
+#[test]
+fn a_member_stored_on_a_required_module_is_read_back() {
+    for module in ["node:ffi", "node:punycode", "node:sqlite"] {
+        let l = site(
+            &format!(
+                "import {{ createRequire }} from \"node:module\";\n\
+                 const m: any = createRequire(import.meta.url)(\"{module}\");\n\
+                 m.V = {{ probe: 1 }};\n\
+                 if (m.V) console.log(m.V.probe);\n"
+            ),
+            "probe",
+        );
+        assert!(!l.contains("verdict=dead"), "{module}: {l}");
+    }
+}

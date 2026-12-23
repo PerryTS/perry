@@ -34,6 +34,7 @@ pub(super) fn should_cache_native_module_namespace(module_name: &str) -> bool {
         | "constants"
         | "cluster"
         | "dgram"
+        | "ffi"
         | "inspector"
         | "inspector/promises"
         | "node-pty"
@@ -46,6 +47,7 @@ pub(super) fn should_cache_native_module_namespace(module_name: &str) -> bool {
         | "querystring"
         | "repl"
         | "sea"
+        | "sqlite"
         | "process"
         | "url"
         | "util" => true,

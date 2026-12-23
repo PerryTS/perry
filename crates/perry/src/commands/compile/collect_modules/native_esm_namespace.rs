@@ -267,6 +267,28 @@ mod tests {
         }
     }
 
+    /// The exports of these modules have no declared value, so their keys are
+    /// all the declaration states: exactly the names the namespace forwards.
+    #[test]
+    fn undescribed_exports_are_declared_exactly_as_forwarded() {
+        for module in ["punycode", "sqlite"] {
+            let name = format!("node:{module}");
+            assert!(is_builtin(&name));
+            let declared: BTreeSet<&str> = perry_codegen::realm_manifest::REALM
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap_or_else(|| panic!("{name} is not declared"))
+                .own
+                .iter()
+                .filter(|p| !p.symbol)
+                .map(|p| p.key)
+                .collect();
+            let mut forwarded = named_exports(module);
+            forwarded.insert("default");
+            assert_eq!(declared, forwarded, "{name}");
+        }
+    }
+
     #[test]
     fn canonical_builtin_names_and_prefix_only_rule() {
         assert!(is_builtin("fs"));
