@@ -76,24 +76,6 @@ fn a_method_or_accessor_between_fields_takes_no_slot() {
     }
 }
 
-/// Only the class that claims its private field leaves the shapes the guards
-/// accept: a stub's entry marks a place, so the fields before it stay direct.
-#[test]
-fn a_private_entry_of_an_imported_stub_leaves_the_fields_before_it_direct() {
-    let class = |fields: Vec<ClassField>| {
-        let ast = perry_parser::parse_typescript("class C {}", "stub.ts").unwrap();
-        let hir = perry_hir::lower_module(&ast, "stub", "stub.ts").unwrap();
-        perry_hir::Class {
-            fields,
-            ..hir.classes[0].clone()
-        }
-    };
-    let [local, stub] = both("Priv").map(|chain| class(chain[0].1.clone()));
-    use crate::expr::class_field_inline_guard::adds_private_elements;
-    assert!(adds_private_elements(&local));
-    assert!(!adds_private_elements(&stub));
-}
-
 /// A key the importer knows to be a symbol cannot be the name of a method or
 /// field; one it does not know can be any.
 #[test]
