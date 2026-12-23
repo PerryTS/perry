@@ -921,6 +921,16 @@ fn compute_object_cache_key_with_env(
                 buf.push_str(namespace);
                 buf.push('|');
             }
+            // The fields the named list leaves out decide which named ones
+            // have a slot here; a class without any keeps its key.
+            if !c.unlisted_fields.is_empty() {
+                buf.push_str(":unlisted=");
+                for (before, private) in &c.unlisted_fields {
+                    let name = private.as_deref().unwrap_or("[]");
+                    buf.push_str(&format!("{before}{name},"));
+                }
+                buf.push('|');
+            }
             // #10484: the constructor's trailing-array layout decides how a
             // `new` site packs its arguments. Only constructors reading
             // `arguments` add a component, so other keys stay byte-identical.

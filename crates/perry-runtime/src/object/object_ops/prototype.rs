@@ -313,6 +313,15 @@ pub(crate) fn native_export_prototype_value(module: &str, export: &str) -> f64 {
     if !crate::value::JSValue::from_bits(ctor.to_bits()).is_pointer() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
+    let addr = crate::value::js_nanbox_get_pointer(ctor) as usize;
+    if crate::closure::is_closure_ptr(addr) {
+        // SAFETY: just proven a live closure cell.
+        if let Some(Some(proto)) =
+            unsafe { crate::closure::shape::closure_own_prototype_by_shape(addr as *const _) }
+        {
+            return proto;
+        }
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor = scope.root_nanbox_f64(ctor);
     let key = b"prototype";

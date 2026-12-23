@@ -11,6 +11,8 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `derive/template/facts.rs:25` | read/map | read: tests or masks the fact, seeds nothing |
 | `gen_rest.rs:275` | seed | native-module `array.push` new length: perry-runtime array/push_pop.rs js_array_push_f64 (length re-read, `as f64`) |
 | `gen_rest.rs:287` | seed | native-module receiver method count: perry-runtime returns `as f64` (gen_rest.rs:281 comment); NUM joined with the call's own result node |
+| `gen_rest.rs:557` | seed | `os.userInfo({ encoding: "buffer" })` text field bytes: a Buffer element read, perry-runtime buffer (u8 `as f64`) |
+| `gen_rest.rs:568` | seed | `os.userInfo({ encoding: "buffer" })` `uid` / `gid`: perry-runtime os.rs js_os_user_info_impl (`as f64`) |
 | `gen_rest.rs:824` | seed | Expr::DateNow: perry-runtime date.rs js_date_now (f64 ms) |
 | `gen_rest.rs:828` | seed | Expr::DateParse: perry-runtime date.rs js_date_parse (f64, NaN on failure = canonical f64 NaN) |
 | `gen_rest.rs:835` | seed | Expr::DateUtc: perry-runtime date.rs js_date_utc (f64) |
@@ -138,7 +140,6 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/collections/arrays.rs:136` | seed | push/pop/shift/unshift/splice new length on array-likes: array/push_pop.rs, array/splice_slice.rs; also above 2^32 a plain double (REVIEW-p3 p4) |
 | `builtins/collections/arrays.rs:295` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
 | `builtins/collections/arrays.rs:369` | seed | unshift result (with or without spread arguments): the new length, array/push_pop.rs |
-| `builtins/collections/arrays.rs:503` | seed | index-returning array methods (indexOf/findIndex/...): array/search.rs, array/iter_methods.rs js_array_findIndex (i32 `as f64`) |
 | `builtins/collections/arrays.rs:523` | seed | lastIndexOf/findIndexOf: NUM\|BOOL, not NUM-only |
 | `builtins/collections/builtin_objects.rs:255` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
 | `builtins/collections/builtin_objects.rs:283` | seed | Date setters' result: date.rs (f64 time value) |
@@ -171,6 +172,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `canonical_numbers.rs:93` | read/map | read: tests or masks the fact, seeds nothing (P3 B1's element-value test) |
 | `zero_sign.rs:482` | read/map | read: a node holding Numbers whose uses the generator does not see is a zero-sign seed; seeds nothing (PR D) |
 | `zero_sign.rs:589` | read/map | read: counts the tolerated Number nodes; seeds nothing (PR D) |
+| `value_kinds.rs:87` | read/map | map: the NUM prim bit to the NUMBER kind of the check mode; seeds nothing |
 | `solve/escape.rs:1744` | seed | B1-exposed typed-array elements: NUM\|BIGINT, not NUM-only |
 | `solve/fixpoint.rs:266` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/fixpoint.rs:284` | read/map | read: tests or masks the fact, seeds nothing |

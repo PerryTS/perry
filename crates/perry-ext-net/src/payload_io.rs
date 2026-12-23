@@ -47,7 +47,7 @@ pub(crate) fn matches(socket: OwnerLink, snapshot: &tl::HandleSnapshot) -> bool 
     }
 }
 
-extern "C" fn sink(completion: *const tl::NetCompletion) {
+pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
     if completion.is_null() {
         return;
     }
@@ -536,6 +536,12 @@ pub(crate) fn emit_eof(owner: f64) {
         })
     };
     if !emit {
+        return;
+    }
+    if let Some(error) = super::payload_tls::ended_before_secure(owner.get()) {
+        // Node's own listener comes first, so 'end' finds the socket destroyed.
+        socket::destroy(owner.get(), error);
+        events::emit(owner.get(), "end", &[]);
         return;
     }
     events::emit(owner.get(), "end", &[]);

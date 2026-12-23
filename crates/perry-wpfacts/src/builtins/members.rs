@@ -869,12 +869,24 @@ pub(crate) fn realm_parent_constructor(identity: &str) -> Option<&'static str> {
 /// What a method lookup of a named key finds on the [[Prototype]] chain of
 /// an object a realm declaration made (`fresh(P)`, builtin object kind `P`):
 /// the own property of the first declaration on `P`'s declared chain that
-/// has the key (with that declaration, its holder), or that no declaration
-/// on it does.
+/// has the key (with that declaration, its holder), that no declaration
+/// on it does, or that one without the key does not state its object's
+/// properties (`states_layout`), so it may have it.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum RealmFind {
+pub(crate) enum RealmFind {
     Own(&'static RealmOwn, &'static RealmEntry),
     Absent,
+    Unstated,
+}
+
+/// Does declaration `e` state what its object holds? One with neither an own
+/// property nor a [[Prototype]] names a runtime birth and nothing more (the
+/// native packages' module objects, `node:better-sqlite3`, `node:ws`,
+/// `node:sqlite`, are born by one generic site that adds their exports by
+/// name: native_module.rs): a key it does not list is unknown, never absent.
+/// An object a program can reach has a property or a prototype to state.
+pub(super) fn states_layout(e: &RealmEntry) -> bool {
+    !e.own.is_empty() || e.proto.is_some()
 }
 
 /// The realm declaration `P` of a builtin object of kind `what` that a
@@ -941,13 +953,66 @@ pub(super) fn ownless_inherited(
     proto_inherited(&format!("{what}.prototype"), name)
 }
 
+/// The realm declaration to look member `name` of an object of kind `what`
+/// up from, when no prototype below `Object.prototype` declares it: a view's
+/// chain is its kind's prototype, `%TypedArray%.prototype`, then
+/// `Object.prototype`; a TextEncoder's, a TextDecoder's and a Timeout's
+/// prototypes declare none of `Object.prototype`'s methods.
+pub(super) fn object_proto_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let born = realm_entry(match what {
+        "Buffer" => "Buffer.prototype",
+        "TypedArray" => "%TypedArray%.prototype",
+        "TextCodec" | "Timer" => "Object.prototype",
+        _ => return None,
+    })?;
+    match realm_chain_find(born, name) {
+        found if held_by_object_proto(&found) => Some(born),
+        // A symbol key no prototype of the chain declares.
+        RealmFind::Absent if name.starts_with(super::WK_PREFIX) && what != "Timer" => Some(born),
+        _ => None,
+    }
+}
+
+/// Is member `name` of an object of kind `what` one its realm chain declares
+/// as an accessor or a primitive data property, never as a method?
+pub(super) fn declared_value_member(what: &str, name: &str) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let start = match what {
+        "Buffer" | "TypedArray" => super::loads::view_chain(Some(what)),
+        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "Date" | "RegExp" | "URL"
+        | "URLSearchParams" => realm_entry(&format!("{what}.prototype")),
+        _ => None,
+    };
+    start.is_some_and(|p| {
+        matches!(
+            realm_chain_find(p, name),
+            RealmFind::Own(
+                RealmOwn {
+                    value: V::Accessor { .. }
+                        | V::Undefined
+                        | V::Null
+                        | V::Boolean
+                        | V::Number
+                        | V::String
+                        | V::Symbol,
+                    ..
+                },
+                _
+            )
+        )
+    })
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,
     name: &str,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     let p = realm_entry(proto).filter(|e| e.kind == RealmKind::Prototype)?;
-    let own = name.starts_with(super::WK_PREFIX) || p.own.iter().any(|o| realm_key_is(o, name));
+    let own = matches!(realm_chain_find(p, name), RealmFind::Own(_, h) if h.name == p.name);
     (!own).then_some(p)
 }
 
@@ -975,7 +1040,7 @@ pub(super) fn worker_inherited(name: &str) -> Option<&'static RealmEntry> {
 /// The lookup of `name` (spelled as atoms are) on the chain of `born`
 /// (`realm_born`): its realm-declared own properties, then those of its
 /// declared [[Prototype]]s, to `null`.
-pub(super) fn realm_chain_find(
+pub(crate) fn realm_chain_find(
     born: &'static perry_hir::realm_manifest::RealmEntry,
     name: &str,
 ) -> RealmFind {
@@ -986,9 +1051,16 @@ pub(super) fn realm_chain_find(
         }
         match at.proto.and_then(realm_entry) {
             Some(next) => at = next,
-            None => return RealmFind::Absent,
+            None if states_layout(at) => return RealmFind::Absent,
+            None => return RealmFind::Unstated,
         }
     }
+}
+
+/// Is the member a chain lookup found `Object.prototype`'s, with no link below
+/// it declaring the key?
+pub(super) fn held_by_object_proto(found: &RealmFind) -> bool {
+    matches!(found, RealmFind::Own(_, holder) if holder.name == "Object.prototype")
 }
 
 /// The keys the realm declares on `start` and on every [[Prototype]] of its
@@ -1696,7 +1768,8 @@ fn realm_layout_find(start: &str, name: &str) -> StdioHas {
             return StdioHas::Realm(p, at);
         }
         match at.proto {
-            None => return StdioHas::Absent,
+            None if states_layout(at) => return StdioHas::Absent,
+            None => return StdioHas::Undescribed,
             Some(next) => match realm_entry(next) {
                 Some(e) => at = e,
                 None => return StdioHas::Undescribed,
@@ -1923,7 +1996,9 @@ pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> b
             if chain {
                 matches!(realm_layout_find(d, name), StdioHas::Absent)
             } else {
-                realm_entry(d).is_some_and(|e| !e.own.iter().any(|p| realm_key_is(p, name)))
+                realm_entry(d).is_some_and(|e| {
+                    states_layout(e) && !e.own.iter().any(|p| realm_key_is(p, name))
+                })
             }
         })
 }
@@ -2362,7 +2437,7 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
     // `Object.prototype.hasOwnProperty` under `Response.prototype`.
     let found = |what: &str, key: &str| match realm_chain_find(realm_born(what).unwrap(), key) {
         RealmFind::Own(p, _) => p.value,
-        RealmFind::Absent => panic!("{what}.{key} absent"),
+        RealmFind::Absent | RealmFind::Unstated => panic!("{what}.{key} absent"),
     };
     assert_eq!(
         found("Response.prototype", "hasOwnProperty"),

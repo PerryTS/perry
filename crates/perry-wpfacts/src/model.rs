@@ -83,6 +83,10 @@ pub const IDX_ENUM_CHAIN: u16 = 66;
 pub const IDX_HOLE_IN: u16 = 67;
 /// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
 pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
+pub const IDX_INSTANCEOF_PROTO: u16 = 75;
+/// `builtins::concat_operand`: the Gets of one `concat` argument.
+pub const IDX_CONCAT_OPERAND: u16 = 76;
 /// R-B1-CONV: the watch of one view's buffer (`Model::conv_buffer_watch`).
 pub const IDX_CONV_BUFFER_WATCH: u16 = 74;
 pub const IDX_OWN_PRIM: u16 = 46;
@@ -1380,12 +1384,15 @@ pub enum Protocol {
     /// lib/internal/util/inspect.js `formatValue` / `formatRaw`): the
     /// `[util.inspect.custom]` hook (what it returns is formatted the same
     /// way), `@@toStringTag`, and for the types it prints before the depth
-    /// check an Error's `stack` / `message` / `name` / `errors`, an
-    /// ArrayBuffer's `byteLength`, a URL's `href`. Each value read is
+    /// check an Error's `stack` / `message` / `name` / `errors` / `cause`,
+    /// a typed array's `length`, an ArrayBuffer's `byteLength`, a URL's
+    /// `href`. Each value read is
     /// formatted the same way and ToString'd. No other key is read: own
     /// values are not shown at depth -1. To name the value it runs
     /// `v instanceof C` for the `constructor` data values on its chain
-    /// (`getConstructorName`; `instance_of_reads`).
+    /// (`getConstructorName`; `instance_of_reads`) and prints their `name`
+    /// (`determineSpecificType`: `'name' in value.constructor`, then its
+    /// [[Get]] and ToString).
     ShallowInspect,
     /// StructuredSerialize (HTML 2.7.3), what `structuredClone` runs: a
     /// [[Get]] of every own value (own getters run), each serialized in
@@ -1533,6 +1540,7 @@ impl Protocol {
                 "message",
                 "name",
                 "errors",
+                "cause",
                 "byteLength",
                 "href",
             ],
@@ -1730,6 +1738,7 @@ mod node_vec;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
+pub(crate) use node_constraints::GuardSeen;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
@@ -2653,6 +2662,9 @@ pub struct Model {
     /// Rule M8: each regex literal template whose `source` is its pattern
     /// text (`regex_tail::source_is_pattern`).
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
+    /// Each regex literal template without the `d` flag: its `exec` records
+    /// have no `indices` (`Model::regexp_may_have_indices`).
+    pub(crate) regexp_no_indices: crate::pts::FxHashSet<TmplId>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
@@ -2878,6 +2890,14 @@ pub struct Model {
     /// callback is given a groups object, and every `exec` record of a
     /// literal without group names has one (rule GROUPS-ARG off).
     pub groups_arg_sabotage: bool,
+    /// Sabotage `argsiterator`: `@@iterator` of an arguments object returns
+    /// nothing.
+    pub(crate) args_iterator_sabotage: bool,
+    /// Sabotage `nomatchindices`: an `exec` record has no `indices`.
+    pub(crate) match_indices_sabotage: bool,
+    /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
+    /// another new target calls no `set` / `add`.
+    pub(crate) new_target_adder_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
@@ -2966,6 +2986,13 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noabsent`): a builtin's Get
+    /// of an index yields the elements only (`index_get`), a wrong claim the
+    /// callback's input witness must catch.
+    pub no_absent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=slicehole`): a `slice` birth
+    /// is dense whatever its receiver holds (`bindings::tok_arr_rep`).
+    pub slice_hole_sabotage: bool,
     /// Verify that every named delete on an intrinsic records absence.
     pub verify_named_delete: bool,
     /// Negative control: omit the named absence effect.
@@ -2999,6 +3026,9 @@ pub struct Model {
     pub declined_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
     pub chan_sabotage: bool,
+    /// Tests only (`sabotage: protorecv`): `builtins::methods::object_proto_holds`
+    /// takes every declared key as `Object.prototype`'s, the prototype's own too.
+    pub proto_recv_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved
@@ -3006,6 +3036,9 @@ pub struct Model {
     pub require_spec_done: crate::pts::FxHashSet<(CallId, Option<Atom>)>,
     /// `builtins::arr_iterated`: what iterating Array `t` yields.
     pub arr_iterated: FxHashMap<Tok, NodeId>,
+    /// `Model::index_get`: what a builtin's Get of an index below its entry
+    /// length reads from `t`, one node per token.
+    pub index_gets: FxHashMap<Tok, NodeId>,
     /// `builtins::species_from`: the `constructor` ArraySpeciesCreate
     /// reads off receiver `t`.
     pub species_ctor: FxHashMap<Tok, NodeId>,
@@ -3110,6 +3143,12 @@ pub struct Model {
     /// the layout holds keeps the layout claims (negative control of
     /// `layout_exit`; verify-facts must stop).
     pub defcls_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noinstproto`): `instanceof`
+    /// does not read the right side's `prototype` (`instanceof_prototype`).
+    pub no_inst_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noconcatget`): `concat` reads
+    /// nothing of an argument but its elements (`builtins::concat_operand`).
+    pub no_concat_get_sabotage: bool,
     /// Rule BD-A: the attribute entry of each birth key a class's
     /// constructor defines with a literal data descriptor
     /// (`CtorPhase::birth_defines`), on the defining class's template.
@@ -3155,6 +3194,21 @@ pub struct Model {
     /// where only a node's constants or interval grew skips the rules
     /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
     pub rerun_sabotage: bool,
+    /// Rule GUARD-ONCE (`solve/guard_once.rs`): the last application of a
+    /// `Cons::Guard` admitted and made its edge for every run
+    /// (`Model::guard_every_run`). Read by the pop right after it applies
+    /// an open guard.
+    pub guard_fired: bool,
+    /// The verdict of that application on all it was given: `Some(None)`
+    /// nothing admitted the test. `None`: the guard's arm was not reached.
+    /// Read by the attach replay, which keeps it (`Model::guard_learn`).
+    pub guard_by: Option<Option<guard::Admit>>,
+    /// Test only: the solve without rule GUARD-ONCE (every guard of a node
+    /// applied to every delta, and replayed on the whole set at attach).
+    /// The rule changes cost alone (`tests::guard_once`).
+    pub guard_once_off: bool,
+    /// Negative controls of rule GUARD-ONCE (`FactsConfig::sabotage`).
+    pub guard_once_sabotage: guard::GuardOnceSabotage,
     /// Negative control (`FactsConfig::sabotage` = `primeq`): rule
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
@@ -3325,6 +3379,14 @@ pub struct Model {
     pub(crate) strs_src_at: u32,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
     pub sets: crate::pts::SetTable,
+    /// Set by `add_tokens` when it leaves a delivered token out of the node
+    /// (a marker that crossed into the node's own marker, a member that is
+    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-MEMO)
+    /// clears it before its delivery.
+    pub(crate) left_out: bool,
+    /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
+    /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
+    pub submemo_marker_sabotage: bool,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -3421,6 +3483,26 @@ pub struct Model {
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
+    /// R-FNPROTO-NOENUM: the functions born with an own `prototype`
+    /// (`Model::born_proto_fn`), by the syntactic kind gen registers.
+    pub born_proto_fns: crate::pts::FxHashSet<FnIdx>,
+    /// R-FNPROTO-NOENUM (b): the store sites `X[k] = v` in `for (k in X)`,
+    /// `X` the one binding the loop enumerates (`Gen::enum_delete_subject`):
+    /// the object stored into is the object enumerated
+    /// (`Model::enum_pair_store`).
+    pub enum_self_sites: crate::pts::FxHashSet<SiteId>,
+    /// R-FNPROTO-NOENUM (b): a subject token of such a site -> the node
+    /// that holds it alone, the receiver of the stores its own keys decide;
+    /// and back.
+    pub enum_pair_recv: FxHashMap<Tok, NodeId>,
+    pub enum_pair_of: FxHashMap<NodeId, Tok>,
+    /// The receiver node of the primitive subjects of such sites.
+    pub enum_pair_prim: Option<NodeId>,
+    /// Test-only negative controls of R-FNPROTO-NOENUM
+    /// (`FactsConfig::sabotage`): 1 `fnprotoarrow` (an arrow function
+    /// counts as born with `prototype`), 2 `fnprotorecv` (the rule applied
+    /// by the receiver of the store, not by the enumerated subject).
+    pub fnproto_noenum_sabotage: u8,
     /// ENUM3: a for-in subject (or chain link) token -> the node its
     /// unknown-key writes reach (`Model::enum_key_watch`).
     pub enum_key_watch: FxHashMap<Tok, NodeId>,
@@ -3568,6 +3650,9 @@ pub struct Model {
     pub enum_lost_keys: crate::pts::FxHashSet<(Tok, EnumFiled, Atom)>,
     /// Calls the runtime makes for a protocol (ToPrimitive, iteration …).
     pub protocol_calls: crate::pts::FxHashSet<CallId>,
+    /// The `[util.inspect.custom]` calls among them, until a function that
+    /// can run them is found (`Model::inspect_hook_found`).
+    pub inspect_hook_calls: crate::pts::FxHashSet<CallId>,
     /// The `join` calls of the Array.prototype.toString model (ECMA-262
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).

@@ -7,7 +7,6 @@
 
 use super::{
     lazy, EagerIndex, IndexMode, StackMapDerived, StackMapIndex, StackMapLocation, StackMapRecord,
-    MAX_SAFEPOINT_RETURN_DELTA,
 };
 
 impl StackMapIndex {
@@ -31,7 +30,7 @@ impl StackMapIndex {
     /// Under `PERRY_GC_STACK_MAP_CROSSCHECK=1` this also asks the v4 index the
     /// same question and aborts on any difference — see [`Self::cross_check`].
     pub(super) fn match_records(&self, ip: usize) -> Option<lazy::RecordMatch> {
-        let matched = lazy::match_records(&self.functions, ip, MAX_SAFEPOINT_RETURN_DELTA);
+        let matched = lazy::match_records(&self.functions, ip);
         if self.mode == IndexMode::CrossCheck {
             self.cross_check(ip, matched.as_ref());
         }
@@ -88,12 +87,8 @@ impl StackMapIndex {
 
     /// Ask the v4 index the same question and abort on any difference.
     ///
-    /// The oracle uses the SAME containment rule as the lazy lookup — search
-    /// inside the function containing `ip` — rather than v4's global
-    /// nearest-then-filter. That is deliberate: the lookup rule change is a
-    /// separate, documented decision, and mixing it into this check would make
-    /// every run report a difference that is not a defect and hide the ones
-    /// that are. What this checks is the part that is genuinely new: that
+    /// The oracle uses the SAME rule as the lazy lookup: the owning function's
+    /// records at exactly `ip`. What this checks is the part that is genuinely new: that
     /// starting a decode at a recorded per-function stream offset produces the
     /// same records, roots and derived slots as decoding the whole section.
     #[cold]
@@ -134,42 +129,9 @@ impl StackMapIndex {
     }
 }
 
-pub(super) fn closest_record_pc(maps: &[StackMapRecord], ip: usize) -> Option<usize> {
-    let insertion = maps.partition_point(|record| record.pc < ip);
-    let before = insertion
-        .checked_sub(1)
-        .and_then(|idx| maps.get(idx))
-        .map(|record| record.pc);
-    let at_or_after = maps.get(insertion).map(|record| record.pc);
-    match (before, at_or_after) {
-        (Some(before), Some(after)) => Some(if ip.abs_diff(before) <= ip.abs_diff(after) {
-            before
-        } else {
-            after
-        }),
-        (Some(before), None) => Some(before),
-        (None, Some(after)) => Some(after),
-        (None, None) => None,
-    }
-}
-
 impl EagerIndex {
-    /// The v4 records for `ip`, restricted to the function containing it.
-    ///
-    /// The ±16 window is a distance, not a containment check: nothing in it
-    /// says the matched record belongs to the function `ip` is executing.
-    /// Functions are adjacent in .text, so an `ip` early in B can sit within
-    /// the window of a safepoint at the end of A — and the walker would then
-    /// use A's frame offsets against B's frame and rewrite unrelated words.
-    ///
-    /// Containment is of `ip - 1` (the call), for the reason
-    /// `lazy::match_records` states.
-    ///
-    /// Residual gap, stated rather than papered over: a function with no
-    /// safepoints is absent from `function_starts`, so an `ip` inside one
-    /// resolves to the previous mapped function. Closing that needs a
-    /// per-function code extent, which Mach-O does not expose cheaply
-    /// (`Lfunc_end` covers only EH-carrying functions; there is no `.size`).
+    /// The v4 records whose pc is `ip`, in the function containing the call
+    /// (`ip - 1`), by the rule `lazy::match_records` states.
     pub(super) fn match_records_in_owning_function(&self, ip: usize) -> &[StackMapRecord] {
         let Some(owning) = self
             .function_starts
@@ -201,14 +163,8 @@ impl EagerIndex {
             last += 1;
         }
         let owned = &self.records[first..last];
-        let Some(candidate_pc) = closest_record_pc(owned, ip) else {
-            return &[];
-        };
-        if ip.abs_diff(candidate_pc) > MAX_SAFEPOINT_RETURN_DELTA {
-            return &[];
-        }
-        let from = owned.partition_point(|record| record.pc < candidate_pc);
-        let to = owned.partition_point(|record| record.pc <= candidate_pc);
+        let from = owned.partition_point(|record| record.pc < ip);
+        let to = owned.partition_point(|record| record.pc <= ip);
         &owned[from..to]
     }
 }

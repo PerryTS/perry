@@ -1,0 +1,1 @@
+- An `Event` whose type is a short string such as `"after"` keeps its brand: a read of `type` after `initEvent`, or `dispatchEvent`, no longer throws "Value of this must be of type Event".

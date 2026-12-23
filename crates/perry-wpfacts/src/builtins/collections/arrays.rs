@@ -7,7 +7,9 @@ use crate::builtins::effects;
 use crate::builtins::*;
 
 /// What iterating `t` yields: each index below the length, `undefined` at
-/// a hole (`Model::hole`). It depends on `t` alone: one node per token,
+/// a hole (`Model::hole`), and at any index of an array-like (ArrayIterator
+/// reads each by Get alone, 23.1.5.1; the length anew at every step, so a
+/// shortened Array ends the iteration). It depends on `t` alone: one node per token,
 /// made by the first call that iterates `t`; each call reads it through
 /// its own edge.
 fn arr_iterated(m: &mut Model, t: Tok) -> NodeId {
@@ -21,6 +23,8 @@ fn arr_iterated(m: &mut Model, t: Tok) -> NodeId {
     if m.is_arr(t) {
         let h = m.hole(t);
         m.edge(h, n);
+    } else if !m.typed_array_elements(t) {
+        m.add_prim(n, prim::UNDEF);
     }
     n
 }
@@ -185,18 +189,56 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         proxy_index_access(m, t, recv, name);
     }
     if name == "concat" {
-        let k = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
-        let v = m.node_l("array-like-spreadable");
+        spreadable_get(m, recv);
+    }
+    recv
+}
+
+/// IsConcatSpreadable step 2 (ECMA-262 23.1.3.2.1): Get(E,
+/// @@isConcatSpreadable) of `concat`'s element `e`, whose getter runs.
+fn spreadable_get(m: &mut Model, e: NodeId) {
+    let key = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
+    let dst = m.node_l("array-like-spreadable");
+    m.cons(
+        e,
+        Cons::Load {
+            key,
+            dst,
+            region: m.thrown,
+        },
+    );
+}
+
+/// Rule R-CONCAT-SPREADABLE: what `concat` does to its argument `a` beside
+/// the elements it takes (ECMA-262 23.1.3.2 step 5): Get of
+/// `@@isConcatSpreadable` (a), and of a spreadable one LengthOfArrayLike
+/// (b.ii: Get `length`, then ToLength) and HasProperty of each index
+/// (b.iv.2), each the program's own operation on the argument's values, as
+/// `array_like_model` makes them for a receiver. They depend on `a` alone:
+/// once per argument node.
+fn concat_operand(m: &mut Model, a: NodeId) {
+    if m.no_concat_get_sabotage
+        || !m
+            .idx_done
+            .insert((a, TOP, a, crate::model::IDX_CONCAT_OPERAND))
+    {
+        return;
+    }
+    m.per_token_nodes(|m| {
+        spreadable_get(m, a);
+        let key = Key::Named(m.atom("length"));
+        let len = m.node_l("array-like-length");
         m.cons(
-            recv,
+            a,
             Cons::Load {
-                key: k,
-                dst: v,
+                key,
+                dst: len,
                 region: m.thrown,
             },
         );
-    }
-    recv
+        to_prim(m, len, "array-like length (ToLength)");
+        index_presence(m, a, "concat");
+    });
 }
 
 /// HasProperty(O, ! ToString(𝔽(k))) of the receiver `recv` holds, for the
@@ -449,7 +491,10 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     m.native_index_access(t, elems);
     let num = m.prim_src(prim::NUM, "num");
     let recv = m.node_l("arr-recv");
-    m.add_tok(recv, t);
+    // CreateArrayIterator (23.1.5.1) gives the receiver to no code.
+    if !matches!(name, Some("keys" | "values" | "entries" | WK_ITERATOR)) {
+        m.add_tok(recv, t);
+    }
     if crate::rest_elems::fused_fill(m, call) {
         // I32 at rest: the fused fill's own receiver relay (`rest_elems`).
         m.rest_fill_relays.push(recv);
@@ -576,13 +621,15 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 site_tmpl(m, call, "Array")
             };
             if dense {
-                let source_holes = m.hole(t);
                 if name == Some("slice") {
+                    let source_holes = m.hole(t);
                     let out_holes = m.hole(out);
                     m.edge(source_holes, out_holes);
                 } else {
+                    // Rule R-GET-ABSENT: each index by Get alone.
+                    let got = m.index_get(t);
                     let out_elems = m.field_any(out);
-                    m.edge(source_holes, out_elems);
+                    m.edge(got, out_elems);
                 }
             }
             // Rule COPY-LEN: `slice()` copies every index below the
@@ -611,6 +658,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             for &a in added {
                 m.edge(a, ofa);
                 if name == Some("concat") {
+                    concat_operand(m, a);
                     // An array operand gives its elements (`Get(E, ToString(k))`),
                     // never a method an any-key read could name.
                     let key = m.elem_key();
@@ -662,39 +710,25 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     },
                 );
             }
+            // SortIndexedProperties with read-through-holes (23.1.3.34 step
+            // 5): each index by Get alone (`index_get`). The comparator never
+            // gets an `undefined` (CompareArrayElements steps 1-3).
             let out = site_tmpl(m, call, "Array");
             let ofa = m.field_any(out);
-            m.edge(elems, ofa);
+            let got = m.index_get(t);
+            m.edge(got, ofa);
             ret_tok(m, call, out);
         }
         // `forEach` is declared, kept here: its declaration passes the
         // callback a Map/Set receiver's key as the second argument
         // (`prim(num) | elems(this)`), an array's is a number. `map` and
-        // `filter` run their declarations (`species(this, ...)`). `find` is
-        // kept here for the absent indices its declaration does not name.
-        Some("forEach" | "find" | "findIndex" | "findLast" | "findLastIndex" | "flatMap") => {
+        // `filter` run their declarations (`species(this, ...)`).
+        Some("forEach" | "flatMap") => {
             let Some(&cb) = c.arg(0) else {
                 return;
             };
             let this = this_arg(m, 1);
-            // FindViaPredicate (23.1.3.12.1) reads every index below `length`
-            // with no HasProperty test, so the callback gets `undefined` for a
-            // hole and for any index an array-like lacks. `forEach` and
-            // `flatMap` skip those.
-            let value = if matches!(name, Some("forEach" | "flatMap")) {
-                elems
-            } else {
-                let v = m.node_l("find-value");
-                m.edge(elems, v);
-                if m.is_arr(t) {
-                    let holes = m.hole(t);
-                    m.edge(holes, v);
-                } else {
-                    m.add_prim(v, prim::UNDEF);
-                }
-                v
-            };
-            let r = cb_call(m, call, cb, this, vec![value, num, recv], ArgList::Complete);
+            let r = cb_call(m, call, cb, this, vec![elems, num, recv], ArgList::Complete);
             match name {
                 Some("flatMap") => {
                     let out = site_tmpl(m, call, "Array");
@@ -714,12 +748,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     );
                     ret_tok(m, call, out);
                 }
-                Some("find" | "findLast") => {
-                    m.edge(elems, c.ret);
-                    ret_prim(m, call, prim::UNDEF);
-                }
-                Some("forEach") => ret_prim(m, call, prim::UNDEF),
-                _ => ret_prim(m, call, prim::NUM),
+                _ => ret_prim(m, call, prim::UNDEF),
             }
         }
         Some("reduce" | "reduceRight") => {

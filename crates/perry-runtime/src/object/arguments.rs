@@ -108,23 +108,18 @@ unsafe fn own_index_key(obj: *const ObjectHeader, index: u32) -> Option<u32> {
 
 /// The storage word of the key at key-list `position` of `obj`. Never allocates.
 unsafe fn key_word(obj: *const ObjectHeader, position: u32) -> u64 {
-    let slot = crate::object::object_keys(obj).storage_slot(position) as usize;
-    if slot < crate::object::object_inline_capacity(obj) as usize {
-        js_object_get_field(obj, slot as u32).bits()
-    } else {
-        overflow_get(obj as usize, slot).unwrap_or(crate::value::TAG_UNDEFINED)
-    }
+    crate::object::field_get_set::js_object_get_key_field(obj, position).bits()
 }
 
 /// Store the storage word of the key at key-list `position` of `obj`. Never
 /// allocates.
 unsafe fn set_key_word(obj: *mut ObjectHeader, position: u32, bits: u64) {
-    let slot = crate::object::object_keys(obj).storage_slot(position) as usize;
-    if slot < crate::object::object_inline_capacity(obj) as usize {
-        js_object_set_field(obj, slot as u32, JSValue::from_bits(bits));
-    } else {
-        overflow_set(obj as usize, slot, bits);
-    }
+    crate::object::field_get_set::store_object_key_field(
+        obj,
+        crate::object::object_keys(obj).arr(),
+        position,
+        JSValue::from_bits(bits),
+    );
 }
 
 /// `defineProperty`'s own-slot store of `value` into a slot of `obj` that
@@ -1569,17 +1564,10 @@ unsafe fn read_ordinary_own_value(
     let keys_view = crate::object::object_keys(obj);
     let keys = keys_view.arr();
     let key_count = keys_view.count() as usize;
-    let alloc_limit = crate::object::object_inline_capacity(obj) as usize;
     for i in 0..key_count {
         let key_val = crate::array::js_array_get(keys, i as u32);
         if crate::string::js_string_key_matches(key_val, key) {
-            let i = keys_view.storage_slot(i as u32) as usize;
-            if i < alloc_limit {
-                return js_object_get_field(obj, i as u32);
-            }
-            return overflow_get(obj as usize, i)
-                .map(JSValue::from_bits)
-                .unwrap_or_else(JSValue::undefined);
+            return crate::object::field_get_set::js_object_get_key_field(obj, i as u32);
         }
     }
     JSValue::undefined()
@@ -1593,16 +1581,15 @@ unsafe fn write_ordinary_own_value(
     let keys_view = crate::object::object_keys(obj);
     let keys = keys_view.arr();
     let key_count = keys_view.count() as usize;
-    let alloc_limit = crate::object::object_inline_capacity(obj) as usize;
     for i in 0..key_count {
         let key_val = crate::array::js_array_get(keys, i as u32);
         if crate::string::js_string_key_matches(key_val, key) {
-            let i = keys_view.storage_slot(i as u32) as usize;
-            if i < alloc_limit {
-                js_object_set_field(obj, i as u32, JSValue::from_bits(value.to_bits()));
-            } else {
-                overflow_set(obj as usize, i, value.to_bits());
-            }
+            crate::object::field_get_set::store_object_key_field(
+                obj,
+                keys,
+                i as u32,
+                JSValue::from_bits(value.to_bits()),
+            );
             return;
         }
     }

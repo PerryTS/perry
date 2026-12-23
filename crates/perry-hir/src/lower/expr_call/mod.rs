@@ -554,7 +554,7 @@ fn lower_call_inner(
         }
         ast::Callee::Expr(expr) => {
             // Check for super.method() call
-            if let ast::Expr::SuperProp(super_prop) = expr.as_ref() {
+            if let ast::Expr::SuperProp(super_prop) = native_module::unwrap_ts_wrappers(expr) {
                 if let (Some(home_id), Some(spread_args)) = (
                     ctx.object_super_home_stack.last().copied(),
                     spread_args.as_ref(),

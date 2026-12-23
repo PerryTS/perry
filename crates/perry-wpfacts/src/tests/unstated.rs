@@ -52,6 +52,21 @@ fn a_test_reporters_export_is_the_function_the_runtime_holds() {
     assert!(!l.contains("verdict=dead"), "{l}");
 }
 
+/// `process.hrtime` holds `bigint` (perry-runtime `nm_attach_process`); its
+/// declaration listed only `length` and `name`, so a test of the member took
+/// the other branch.
+#[test]
+fn a_function_member_the_runtime_attaches_is_not_claimed_absent() {
+    let src = r#"
+        const plain: any = { yes: 1 };
+        const h: any = process.hrtime;
+        const read: any = h.bigint;
+        if (read) console.log(plain.yes);
+    "#;
+    let l = site(src, "yes");
+    assert!(!l.contains("verdict=dead"), "{l}");
+}
+
 /// Mechanism C: the reviver's third argument (the parse context, Node
 /// >= 21's JSON.parse source text access, json/reviver.rs
 /// `create_reviver_context`) is a fresh object, not `undefined`: a read of
@@ -143,4 +158,189 @@ fn a_constant_table_member_is_not_claimed_absent() {
     "#;
     let l = site(src, "inner");
     assert!(!l.contains("verdict=dead"), "{l}");
+}
+
+/// A native package's module object is declared by name alone: no own key,
+/// no [[Prototype]]. Its exports are added by name at run time, so a read of
+/// one is unknown, never `undefined`: `new Database(..)` made no value and
+/// `if (!db)` stayed true, so every call opened a database again.
+#[test]
+fn a_native_constructor_the_realm_does_not_describe_makes_a_value() {
+    for (import, birth) in [
+        (
+            "import Database from \"better-sqlite3\";",
+            "new Database(\":memory:\")",
+        ),
+        (
+            "import { Database } from \"better-sqlite3\";",
+            "new Database(\":memory:\")",
+        ),
+        (
+            "import * as B from \"better-sqlite3\";",
+            "new (B as any).default(\":memory:\")",
+        ),
+        (
+            "import { WebSocketServer } from \"ws\";",
+            "new WebSocketServer({ noServer: true })",
+        ),
+        (
+            "import { DatabaseSync } from \"node:sqlite\";",
+            "new DatabaseSync(\":memory:\")",
+        ),
+        ("import sharp from \"sharp\";", "(sharp as any)(\"a.png\")"),
+        (
+            "import * as S from \"sharp\";",
+            "(S as any)[process.argv[2]](\"a.png\")",
+        ),
+    ] {
+        let l = site(
+            &format!(
+                "{import}\n\
+                 let made: any;\n\
+                 function get() {{ if (!made) made = {birth}; return made; }}\n\
+                 get();\n\
+                 if (get()) console.log(get().probe);\n"
+            ),
+            "probe",
+        );
+        assert!(!l.contains("verdict=dead"), "{birth}: {l}");
+    }
+}
+
+/// Every module object the realm declares by name alone reads each export as
+/// unknown, whichever module it is; one that states its properties keeps
+/// their absence.
+#[test]
+fn an_undescribed_module_export_is_never_absent() {
+    let mut seen = 0;
+    for e in crate::native_effects::realm() {
+        use perry_hir::realm_manifest::RealmKind;
+        if e.kind != RealmKind::Namespace || !e.own.is_empty() || e.proto.is_some() {
+            continue;
+        }
+        seen += 1;
+        assert!(
+            matches!(
+                crate::builtins::members::realm_chain_find(e, "default"),
+                crate::builtins::members::RealmFind::Unstated
+            ),
+            "{}",
+            e.name
+        );
+    }
+    assert!(seen > 0);
+    // No value at all: the branch is dead, or the read throws on undefined.
+    let l = site(
+        "import * as p from \"node:path\";\n\
+         if ((p as any).noSuchExport !== undefined) console.log((p as any).noSuchExport.probe);\n",
+        "probe",
+    );
+    assert!(
+        l.contains("top=0") && (l.contains("verdict=dead") || l.contains("verdict=throws")),
+        "{l}"
+    );
+}
+
+/// `node:ffi`, `node:punycode` and `node:sqlite` declare every key and no
+/// value: a declared export is unknown and a key none of them has is absent,
+/// through each import form. `process.getBuiltinModule` gives an unknown
+/// value for any module here, so only the first half holds through it.
+#[test]
+fn a_module_with_undescribed_exports_keeps_its_absent_keys() {
+    for (module, export) in [
+        ("node:ffi", "dlopen"),
+        ("node:punycode", "decode"),
+        ("node:sqlite", "backup"),
+    ] {
+        for import in [
+            format!("import * as m from \"{module}\";"),
+            format!("import m from \"{module}\";"),
+            format!("import {{ createRequire }} from \"node:module\";\nconst m = createRequire(import.meta.url)(\"{module}\");"),
+            format!("const m = (process as any).getBuiltinModule(\"{module}\");"),
+        ] {
+            let read = |key: &str| {
+                site(
+                    &format!(
+                        "{import}\nconst v: any = (m as any).{key};\n\
+                         if (v !== undefined) console.log(v.probe);\n"
+                    ),
+                    "probe",
+                )
+            };
+            let l = read(export);
+            assert!(!l.contains("verdict=dead"), "{import} .{export}: {l}");
+            if import.contains("getBuiltinModule") {
+                continue;
+            }
+            let l = read("noSuchExport");
+            assert!(l.contains("verdict=dead"), "{import} .noSuchExport: {l}");
+        }
+    }
+}
+
+/// An undescribed export may do anything with what it is given: an object
+/// passed to it is not the literal it was (`backup(db, path, options)` calls
+/// `options.progress` later).
+#[test]
+fn an_undescribed_export_may_change_its_argument() {
+    for (module, export) in [
+        ("node:ffi", "dlopen"),
+        ("node:punycode", "decode"),
+        ("node:sqlite", "backup"),
+        ("node:sqlite", "DatabaseSync"),
+    ] {
+        for call in ["", "new "] {
+            let l = site(
+                &format!(
+                    "import * as m from \"{module}\";\n\
+                     const o: any = {{ hit: undefined, cb() {{ o.hit = {{ probe: 1 }}; }} }};\n\
+                     {call}(m as any).{export}(o);\n\
+                     if (o.hit) console.log(o.hit.probe);\n"
+                ),
+                "probe",
+            );
+            assert!(!l.contains("verdict=dead"), "{call}{export}: {l}");
+        }
+    }
+}
+
+/// The object `require` returns is an ordinary one: a program's own member is
+/// read back.
+#[test]
+fn a_member_stored_on_a_required_module_is_read_back() {
+    for module in ["node:ffi", "node:punycode", "node:sqlite"] {
+        let l = site(
+            &format!(
+                "import {{ createRequire }} from \"node:module\";\n\
+                 const m: any = createRequire(import.meta.url)(\"{module}\");\n\
+                 m.V = {{ probe: 1 }};\n\
+                 if (m.V) console.log(m.V.probe);\n"
+            ),
+            "probe",
+        );
+        assert!(!l.contains("verdict=dead"), "{module}: {l}");
+    }
+}
+
+/// A well-known symbol the live prototype holds is no absent key:
+/// `Worker.prototype[Symbol.asyncDispose]` is a function and
+/// `URLPattern.prototype[Symbol.toStringTag]` a string.
+#[test]
+fn a_symbol_member_of_a_declared_prototype_is_not_absent() {
+    for (import, read) in [
+        (
+            "import { Worker } from \"node:worker_threads\";",
+            "(Worker.prototype as any)[Symbol.asyncDispose]",
+        ),
+        (
+            "",
+            "(globalThis as any).URLPattern.prototype[Symbol.toStringTag]",
+        ),
+    ] {
+        let l = site(
+            &format!("{import}\nconst d: any = {read};\nif (d) console.log(({{ a: 1 }} as any).probe);\n"),
+            "probe",
+        );
+        assert!(!l.contains("verdict=dead"), "{read}: {l}");
+    }
 }

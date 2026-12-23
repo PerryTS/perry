@@ -51,6 +51,10 @@ pub(crate) enum Operand {
     /// (`facts_canonical::Num::NumberOrUndefined`), or a plain local whose
     /// facts node holds only those two (`local_operand`).
     NumOrUndef,
+    /// R-ADD-NUMBER: a local or an element read carried as an integer and a
+    /// miss bit (`int_or_miss::number_operand`): a Number or `undefined`.
+    /// Its ToNumber is the integer's double, NaN where the bit is set.
+    Pair,
     /// A local whose ToNumber its binding computed once
     /// (`number_shadow`). Its value may still be `undefined`; only its
     /// converted operand is a Number.
@@ -192,6 +196,8 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
         }
     }
     local_operand(ctx, e)
+        .or_else(|| super::int_or_miss::number_operand(ctx, e).then_some(Operand::Pair))
+        .or_else(|| super::int_or_miss::number_claim_sabotaged(e).then_some(Operand::Number))
 }
 
 /// `left + right` is a Number by the facts: both operands are Numbers or
@@ -334,6 +340,10 @@ fn nan_tree_node<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<(BinaryOp, &'e Expr
     ) {
         return None;
     }
+    // A node lowered as integers is a leaf: a Number, converted once.
+    if super::int_or_miss::number_node(ctx, e) {
+        return None;
+    }
     (operand(ctx, left).is_some() && operand(ctx, right).is_some()).then_some((
         *op,
         left.as_ref(),
@@ -356,6 +366,18 @@ fn has_nan_leaf(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match nan_tree_node(ctx, e) {
         Some((_, l, r)) => has_nan_leaf(ctx, l) || has_nan_leaf(ctx, r),
         None => nan_leaf(ctx, e),
+    }
+}
+
+/// `e` is, or is a tree over, a value carried as an integer and a miss bit
+/// (R-ADD-NUMBER).
+fn has_pair(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    if super::int_or_miss::number_node(ctx, e) {
+        return true;
+    }
+    match nan_tree_node(ctx, e) {
+        Some((_, l, r)) => has_pair(ctx, l) || has_pair(ctx, r),
+        None => operand(ctx, e) == Some(Operand::Pair),
     }
 }
 
@@ -390,6 +412,9 @@ pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Resu
         if let Some(number) = super::number_shadow::load(ctx, e) {
             return Ok(number);
         }
+    }
+    if k == Operand::Pair {
+        return super::int_or_miss::lower_number_operand(ctx, e);
     }
     let raw = lower_expr(ctx, e)?;
     arith_to_number(ctx, e, k, &raw)
@@ -469,7 +494,7 @@ pub(crate) fn arith_to_number(
             }
             return Ok(raw.to_string());
         }
-        Operand::NumOrUndef => true,
+        Operand::NumOrUndef | Operand::Pair => true,
         Operand::Shadow => {
             if let Some(number) = super::number_shadow::load(ctx, e) {
                 return Ok(number);
@@ -526,12 +551,23 @@ pub(crate) fn try_lower_add(
     if has_nan_leaf(ctx, left) || has_nan_leaf(ctx, right) {
         return lower_nan_tree_root(ctx, BinaryOp::Add, left, right).map(Some);
     }
-    // Number + Number is the existing numeric path.
-    if lk == Operand::Number && rk == Operand::Number {
+    // Number + Number is the existing numeric path, unless the proof of one
+    // is a pair's: that path does not ask for it and would test the leaves.
+    let pair = has_pair(ctx, left) || has_pair(ctx, right);
+    if lk == Operand::Number && rk == Operand::Number && !pair {
+        return Ok(None);
+    }
+    // A byte reduction LLVM may reassociate keeps its own `fadd`.
+    if pair && super::binary::reduction_add_is_reassociable(ctx, left, right) {
         return Ok(None);
     }
     let l = lower_to_number(ctx, left, lk)?;
     let r = lower_to_number(ctx, right, rk)?;
+    if pair {
+        use crate::expr::facts_canonical::{witness, Num};
+        witness(ctx, &l, Num::Number, "add left operand")?;
+        witness(ctx, &r, Num::Number, "add right operand")?;
+    }
     crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ctx.block().fadd(&l, &r)))
 }

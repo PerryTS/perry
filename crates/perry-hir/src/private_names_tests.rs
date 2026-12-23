@@ -1,7 +1,7 @@
 //! The construction entry order of a class chain (#8969): the one rule field
 //! slots come from.
 
-use super::{claimed_private_chain, construction_entries, private_entry_precedes};
+use super::{claimed_private_chain, construction_entries, unlisted_entry_precedes};
 use crate::lower_module;
 use crate::{Class, Module};
 use perry_diagnostics::SourceCache;
@@ -52,8 +52,8 @@ fn a_parents_private_field_is_an_entry_before_the_subclass_fields() {
             .find(|f| f.name == n)
             .expect(n)
     };
-    assert!(!private_entry_precedes(fields.clone(), field("parent")));
-    assert!(private_entry_precedes(fields.clone(), field("child")));
+    assert!(!unlisted_entry_precedes(fields.clone(), field("parent")));
+    assert!(unlisted_entry_precedes(fields.clone(), field("child")));
     // The "birth keys + i" model is not this order: no claimed chain.
     let lookup = |n: &str| m.classes.iter().find(|c| c.name == n);
     assert!(claimed_private_chain(class(&m, "C"), &lookup).is_none());
@@ -73,13 +73,33 @@ fn a_public_field_after_a_private_one_follows_its_claim() {
     let b = construction_entries(a.clone())
         .find(|f| f.name == "b")
         .unwrap();
-    assert!(private_entry_precedes(a.clone(), b));
+    assert!(unlisted_entry_precedes(a.clone(), b));
     assert!(claimed_private_chain(class(&m, "A"), &lookup).is_none());
     // Every private entry last: the claimed layout holds.
     let l = chain(&m, &["L"]);
     let b = construction_entries(l.clone())
         .find(|f| f.name == "b")
         .unwrap();
-    assert!(!private_entry_precedes(l, b));
+    assert!(!unlisted_entry_precedes(l, b));
     assert!(claimed_private_chain(class(&m, "L"), &lookup).is_some());
+}
+
+/// A computed key is defined at its declaration, whatever it names, so the
+/// fields after it, a subclass's included, have no named-key slot.
+#[test]
+fn a_computed_key_is_an_entry_before_the_fields_after_it() {
+    let m = lower_src(
+        "class P { a = 1; [Symbol.toStringTag] = 2; b = 3; }\n\
+         class C extends P { c = 4; }\n\
+         console.log(new C().c);",
+    );
+    let fields = chain(&m, &["P", "C"]);
+    let field = |n: &str| {
+        construction_entries(fields.clone())
+            .find(|f| f.name == n)
+            .expect(n)
+    };
+    assert!(!unlisted_entry_precedes(fields.clone(), field("a")));
+    assert!(unlisted_entry_precedes(fields.clone(), field("b")));
+    assert!(unlisted_entry_precedes(fields.clone(), field("c")));
 }

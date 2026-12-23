@@ -526,6 +526,7 @@ fn static_method_rest_array_reads_each_argument_after_its_allocation() {
                     args.len(),
                     2,
                     true,
+                    0,
                 );
             }
         }

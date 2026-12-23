@@ -1,13 +1,7 @@
-// Phase 1 acceptance — req.on('data') + req.on('end') body
-// collection (the canonical Express body-parse pattern). The
-// IncomingMessage handle's synchronous emit-on-listener-registration
-// semantics mean both `'data'` and `'end'` fire as the listeners
-// are added, before the handler returns; the await on the wrapping
-// Promise resolves on the next microtask.
+// A request body collected with req.on('data') and req.on('end'), the way
+// Express body parsers do, in one write and in chunks.
 
-import { createServer } from "node:http";
-
-const port = 18878;
+import { createServer, request } from "node:http";
 
 const server = createServer((req: any, res: any) => {
   const method = req.method;
@@ -32,5 +26,27 @@ const server = createServer((req: any, res: any) => {
   res.end("method not allowed");
 });
 
-console.log("[node:http POST] starting on " + port);
-server.listen(port);
+const send = (method: string, path: string, chunks: string[]) =>
+  new Promise<void>((done) => {
+    const req = request(
+      { port: (server.address() as any).port, host: "127.0.0.1", method, path, agent: false },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (text += chunk));
+        res.on("end", () => {
+          console.log(method, path, res.statusCode, res.headers["x-body-bytes"], text);
+          done();
+        });
+      });
+    for (const chunk of chunks) req.write(chunk);
+    req.end();
+  });
+
+server.listen(0, "127.0.0.1", async () => {
+  await send("POST", "/echo", ["hello"]);
+  await send("POST", "/echo", ["one,", "two,", "three"]);
+  await send("POST", "/echo", []);
+  await send("GET", "/echo", []);
+  server.close(() => console.log("closed"));
+});

@@ -140,6 +140,13 @@ fn hides_native_parent(ctx: &LoweringContext, name: &str) -> bool {
         && ctx.lookup_class(name).is_none()
 }
 
+/// Codegen finds a native parent by the name of its export (`extends_name`), and
+/// a class of the program with that name takes its place there. Such a parent is
+/// evaluated at the class definition instead, as any binding is.
+fn native_parent_is_displaced(ctx: &LoweringContext, native: bool, export: &str) -> bool {
+    native && ctx.program_class_names.contains(export)
+}
+
 mod class_heritage;
 mod decl_self_binding;
 pub(crate) use decl_self_binding::{
@@ -572,7 +579,12 @@ pub fn lower_class_decl(
                     .is_some_and(|key| *key == canonical_parent_name);
                 let locally_shadowed = ctx.heritage_ident_is_lexical_local(&parent_name)
                     && !require_native_reexport
-                    && shared_first_parent.is_none();
+                    && shared_first_parent.is_none()
+                    || native_parent_is_displaced(
+                        ctx,
+                        native_parent.is_some() || require_native_reexport,
+                        &canonical_parent_name,
+                    );
                 if native_parent.is_some() && !locally_shadowed {
                     // Keep `extends_name` populated alongside `native_extends`
                     // so SuperCall codegen + downstream chain walks still
@@ -648,14 +660,8 @@ pub fn lower_class_decl(
                 // its evaluated constructor, but never a static/name self-link
                 // (#4908: codegen parent-chain walks would loop forever).
                 if parent_name == name {
-                    if member_heritage_is_http_agent(ctx, member, &parent_name) {
-                        // Native HTTP Agent super construction is not supported;
-                        // retain the #4908 fallback for its four node:http tests.
-                        (None, None, None, None)
-                    } else {
-                        let parent = lower_class_heritage_expr(ctx, super_class)?;
-                        (None, None, None, Some(Box::new(parent)))
-                    }
+                    let parent = lower_class_heritage_expr(ctx, super_class)?;
+                    (None, None, None, Some(Box::new(parent)))
                 } else if parent_name == "default" {
                     // `class X extends _mod.default` — the interop ESM
                     // default-export-class pattern (Next.js `NextNodeServer

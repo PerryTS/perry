@@ -905,7 +905,8 @@ fn count_decl_sites(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
         // does not surface (it owns no statement LIST). Count it explicitly, or
         // every for-init binding would look like it has zero declaration sites
         // and be rejected by the `decl_sites == 1` block-scoped test.
-        if let Stmt::For { init: Some(i), .. } = s {
+        // `as_loop`: a labelled loop's init is surfaced no more than a bare one's.
+        if let Some(Stmt::For { init: Some(i), .. }) = as_loop(s) {
             if let Stmt::Let { id, .. } = i.as_ref() {
                 *out.entry(*id).or_insert(0) += 1;
             }
@@ -1674,6 +1675,30 @@ mod tests {
         }];
 
         assert!(!collect_per_iteration_ids(&body).contains(&id));
+    }
+
+    #[test]
+    fn a_labelled_loop_head_keeps_one_binding_per_iteration() {
+        let id = 1;
+        let body = vec![Stmt::Labeled {
+            label: "outer".into(),
+            body: Box::new(Stmt::For {
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
+                    byte_offset: 0,
+                    id,
+                    name: "i".into(),
+                    ty: Type::Any,
+                    mutable: true,
+                    init: Some(Expr::Integer(0)),
+                })),
+                condition: Some(Expr::LocalGet(id)),
+                update: None,
+                body: Vec::new(),
+            }),
+        }];
+
+        assert!(collect_per_iteration_ids(&body).contains(&id));
     }
 
     /// `catch (e) { <closure reading e>; <between> }` with `body` as the try

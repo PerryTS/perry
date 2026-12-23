@@ -104,8 +104,13 @@ pub(crate) fn lower_class_from_ast(
                 .require_destructured_native_locals
                 .get(&parent_name)
                 .is_some_and(|key| *key == canonical_parent_name);
-            let locally_shadowed =
-                ctx.heritage_ident_is_lexical_local(&parent_name) && !require_native_reexport;
+            let locally_shadowed = ctx.heritage_ident_is_lexical_local(&parent_name)
+                && !require_native_reexport
+                || native_parent_is_displaced(
+                    ctx,
+                    native_parent.is_some() || require_native_reexport,
+                    &canonical_parent_name,
+                );
             if native_parent.is_some() && !locally_shadowed {
                 (None, Some(canonical_parent_name), native_parent, None)
             } else if locally_shadowed {
@@ -192,14 +197,10 @@ pub(crate) fn lower_class_from_ast(
             // inherited methods don't reach instances.
             let parent_name = extract_member_class_name(member);
             // Mirror declaration heritage: preserve the evaluated member
-            // without a static self-link, except the unsupported HTTP Agent.
+            // without a static self-link.
             if parent_name == name {
-                if member_heritage_is_http_agent(ctx, member, &parent_name) {
-                    (None, None, None, None)
-                } else {
-                    let parent = lower_class_heritage_expr(ctx, super_class)?;
-                    (None, None, None, Some(Box::new(parent)))
-                }
+                let parent = lower_class_heritage_expr(ctx, super_class)?;
+                (None, None, None, Some(Box::new(parent)))
             } else if parent_name == "default" {
                 // `class X extends _mod.default` — the interop ESM
                 // default-export-class pattern. Keep in lockstep with the

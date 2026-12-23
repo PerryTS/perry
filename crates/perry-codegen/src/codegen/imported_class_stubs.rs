@@ -101,25 +101,15 @@ pub(super) fn build_imported_class_stubs(
             // resolve to SchemaAST's `Type`. Record the shadowed import in a
             // side list keyed by source prefix so `resolve_parent`
             // can find it WITHOUT polluting the name-keyed dispatch maps.
-            if !ic.field_names.is_empty() || ic.parent_name.is_some() {
+            if !ic.field_names.is_empty()
+                || !ic.unlisted_fields.is_empty()
+                || ic.parent_name.is_some()
+            {
                 shadowed_parent_stubs.push((
                     effective_name.clone(),
                     ic.source_prefix.clone(),
                     ic.parent_name.clone(),
-                    ic.field_names
-                        .iter()
-                        .map(|name| perry_hir::ClassField {
-                            byte_offset: 0, /*HPOS*/
-                            origin: perry_hir::ClassFieldOrigin::Definition,
-                            name: name.clone(),
-                            key_expr: None,
-                            ty: perry_hir::types::Type::Any,
-                            init: None,
-                            is_private: false,
-                            is_readonly: false,
-                            decorators: Vec::new(),
-                        })
-                        .collect::<Vec<_>>(),
+                    ic.stub_fields(|_| perry_hir::types::Type::Any),
                 ));
             }
             continue;
@@ -212,31 +202,16 @@ pub(super) fn build_imported_class_stubs(
             native_extends: None,
             extends_expr: None,
             heritage_lexically_shadowed: false,
-            fields: ic
-                .field_names
-                .iter()
-                .enumerate()
-                .map(|(i, name)| perry_hir::ClassField {
-                    byte_offset: 0, /*HPOS*/
-                    origin: perry_hir::ClassFieldOrigin::Definition,
-                    name: name.clone(),
-                    key_expr: None,
-                    // Use the real declared type when the source-side
-                    // populated `field_types`; fall back to `Any` otherwise.
-                    // Real types let `receiver_class_name`'s `PropertyGet`
-                    // recursion identify chained imported-class field
-                    // dispatch (e.g. `vm.viewport.scroll.scrollTop`).
-                    ty: ic
-                        .field_types
-                        .get(i)
-                        .cloned()
-                        .unwrap_or(perry_hir::types::Type::Any),
-                    init: None,
-                    is_private: false,
-                    is_readonly: false,
-                    decorators: Vec::new(),
-                })
-                .collect(),
+            // Use the real declared type when the source-side populated
+            // `field_types`; fall back to `Any` otherwise. Real types let
+            // `receiver_class_name`'s `PropertyGet` recursion identify chained
+            // imported-class field dispatch (e.g. `vm.viewport.scroll.scrollTop`).
+            fields: ic.stub_fields(|i| {
+                ic.field_types
+                    .get(i)
+                    .cloned()
+                    .unwrap_or(perry_hir::types::Type::Any)
+            }),
             constructor: None,
             methods: ic
                 .method_names

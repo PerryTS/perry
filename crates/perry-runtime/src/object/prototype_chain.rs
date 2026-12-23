@@ -1123,6 +1123,11 @@ pub(crate) fn resolve_inherited_field_from_prototype(
         }
     }
     let top16 = proto_bits >> 48;
+    // `Object.create(handle)`: the handle's own [[Get]] answers.
+    if top16 == crate::value::HANDLE_TAG >> 48 {
+        let value = super::js_object_get_field_by_name(proto_bits as *const _, key);
+        return (!value.is_undefined()).then_some(value);
+    }
     let proto_ptr = if top16 == 0x7FFD {
         (proto_bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if top16 == 0 && crate::value::addr_class::is_above_handle_band(proto_bits as usize) {

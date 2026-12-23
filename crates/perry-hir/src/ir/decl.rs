@@ -651,6 +651,11 @@ pub enum ClassFieldOrigin {
     /// [`ClassFieldOrigin::is_definition`]); this origin is the one place that
     /// says "compiler capture field": no reader looks at the name.
     Capture,
+    /// In an imported class's stub only: a private or computed-key field of
+    /// the class, at its place among the named ones. It says that
+    /// construction makes an entry there; the defining module's constructor
+    /// makes it, never the importer.
+    ImportedEntry,
 }
 
 impl ClassFieldOrigin {

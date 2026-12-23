@@ -140,9 +140,9 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
 }
 
 /// The event names perry-runtime and perry-stdlib emit on the process
-/// object with arguments, each a case of `process_host_args`. Every other
-/// name (the signals and `disconnect`, emitted with no argument, and names
-/// the host never emits) gets nothing from the host.
+/// object with arguments, each a case of `process_host_args`, beside the
+/// signals ([`is_signal_event`]). Every other name (`disconnect`, emitted with
+/// no argument, and names the host never emits) gets nothing from the host.
 /// `tests::process_listeners` derives the emitted names from the runtime
 /// sources and checks them against this list.
 pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
@@ -156,6 +156,12 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
     "message",
     "workerMessage",
 ];
+
+/// Whether `event` can name a signal: os/signal.rs gives every signal event
+/// the name of its signal.
+fn is_signal_event(event: &str) -> bool {
+    event.starts_with("SIG")
+}
 
 /// What the host hands a process listener of `event` (`None`: any event)
 /// when it emits it, by position:
@@ -176,6 +182,8 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
 ///   which may hold a Date;
 /// - `workerMessage`: (the clone of the message, the sender's thread id)
 ///   (perry-stdlib worker_threads/direct_message.rs `deliver_worker_message`);
+/// - a signal: (its name, its number) (os_process_emitter.rs
+///   `js_process_signal_drain`);
 /// - every other name: nothing.
 ///
 /// The reported value and the promises are `Model::host_report` and
@@ -230,7 +238,16 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
         m.add_prim(a1, prim::NUM);
         len = 2;
     }
-    debug_assert!(event.is_none_or(|e| (len > 0) == PROCESS_EVENTS_WITH_ARGS.contains(&e)));
+    if event.is_none_or(is_signal_event) {
+        m.add_prim(a0, prim::STR);
+        m.add_prim(a1, prim::NUM);
+        len = 2;
+    }
+    debug_assert!(
+        event.is_none_or(
+            |e| (len > 0) == (is_signal_event(e) || PROCESS_EVENTS_WITH_ARGS.contains(&e))
+        )
+    );
     [a0, a1][..len].to_vec()
 }
 
@@ -249,30 +266,19 @@ pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> b
     if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
         return false;
     }
-    process_emitter(m, name, call, true)
-}
-
-/// `process.emit(e, ..args)` as the HIR names it, receiver-less (codegen
-/// lowers it to perry-runtime `js_process_emit`; the realm declares no
-/// `process.emit` property and the runtime's process object owns none): the
-/// contract's `emit` on the process object (`emit_process_event`).
-/// `event_may_be_error`: false when the event name is a string literal other
-/// than `"error"` (`emit_process_event` throws only for an `error` event
-/// with no listener: `throw_unhandled_error_event`).
-pub(crate) fn process_emit(m: &mut Model, call: CallId, event_may_be_error: bool) {
-    let handled = process_emitter(m, "emit", call, event_may_be_error);
-    debug_assert!(handled);
+    process_emitter(m, name, call)
 }
 
 /// The EventEmitter contract on the process object: the event name of a
 /// method that takes one is ToString'd (os_process_emitter.rs
 /// `coerce_event_name`), the listeners run with `this` undefined.
-fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: bool) -> bool {
+fn process_emitter(m: &mut Model, name: &str, call: CallId) -> bool {
     if !matches!(name, "setMaxListeners" | "getMaxListeners" | "eventNames") {
         if let Some(&e) = m.calls[call as usize].arg(0) {
             string_methods::to_prim(m, e, "process event name");
         }
     }
+    let event_may_be_error = native_protocol::emit_event_may_be_error(m, call);
     let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
     // Its listeners are the runtime's registry (`PROCESS_EMITTER`), no `_events`.
     native_protocol::event_emitter_method(
@@ -879,16 +885,14 @@ pub(in crate::builtins) fn ns_method_inner(
         (BuiltinNs::Number, _) if name == "raw" => {
             // `String.raw` reads `raw` and its elements.
             implicit_args(m, call, "String.raw template", Protocol::Any);
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            ret_undescribed(m, call);
         }
         (BuiltinNs::Number | BuiltinNs::BigInt, _) | (BuiltinNs::String, _) => {
             implicit_args(m, call, "ToPrimitive", Protocol::ToPrimitive);
-            ret_prim(m, call, prim::ALL);
             if name == "raw" || name == "split" {
-                let pb = site_tmpl(m, call, "primbox");
-                ret_tok(m, call, pb);
+                ret_undescribed(m, call);
+            } else {
+                ret_prim(m, call, prim::ALL);
             }
         }
         // Rule SYMFOR-CALL (ECMA-262 20.4.2.2, the GlobalSymbolRegistry):

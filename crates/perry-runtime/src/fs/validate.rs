@@ -323,6 +323,12 @@ fn gc_type_for_value(value: f64) -> Option<u8> {
     }
 }
 
+/// `typeof value === "function"`: a closure, a class, a proxy of either.
+fn is_function_value(value: f64) -> bool {
+    use crate::builtins::arithmetic::{classify_value_typeof, ValueTypeofTag};
+    classify_value_typeof(value) == ValueTypeofTag::Function
+}
+
 fn is_options_object_like(value: f64) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_pointer() {
@@ -342,13 +348,31 @@ fn is_plain_options_object(value: f64) -> bool {
     matches!(gc_type_for_value(value), Some(crate::gc_object_type_pat!()))
 }
 
-/// Validate fs options parameters that accept either an encoding string or an
+/// node's `validateObject`: an object of any kind, but no array, function or
+/// class (nor a proxy of one).
+fn is_object_not_array(value: f64) -> bool {
+    JSValue::from_bits(value.to_bits()).is_pointer()
+        && unsafe { crate::symbol::js_is_symbol(value) } == 0
+        && !is_function_value(value)
+        && crate::array::js_array_is_array(value).to_bits() != crate::value::TAG_TRUE
+}
+
+/// node's `getOptions`: validate fs options that are an encoding string or an
 /// object (`readFile`, `writeFile`, `readdir`, `readlink`, `realpath`,
-/// `mkdtemp`, ...). `null` and `undefined` are accepted.
-pub(crate) fn validate_string_or_object_options(arg_name: &str, value: f64) {
+/// `mkdtemp`, ...) and answer the value to read them from. `null` and
+/// `undefined` are accepted, and a function (a class, a proxy of one) is no
+/// options at all, whatever properties it has.
+#[must_use]
+pub(crate) fn validate_string_or_object_options(arg_name: &str, value: f64) -> f64 {
     let jv = JSValue::from_bits(value.to_bits());
-    if is_nullish(jv) || jv.is_any_string() || is_options_object_like(value) {
-        return;
+    if is_nullish(jv) || jv.is_any_string() {
+        return value;
+    }
+    if is_function_value(value) {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    if is_options_object_like(value) {
+        return value;
     }
     throw_received_type_error(
         &format!(
@@ -371,7 +395,7 @@ pub(crate) fn object_options_type_error(
     value: f64,
 ) -> Option<crate::error::CoreError> {
     let jv = JSValue::from_bits(value.to_bits());
-    if jv.is_undefined() || is_plain_options_object(value) {
+    if jv.is_undefined() || is_object_not_array(value) {
         return None;
     }
     Some(crate::validators::received::received_type_error(

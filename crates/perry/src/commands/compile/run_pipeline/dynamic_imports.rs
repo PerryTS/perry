@@ -168,9 +168,13 @@ pub(super) fn build(
                 // even when no dynamic import happens to request it too.
                 let static_namespace = import.specifiers.iter().any(|specifier| match specifier {
                     perry_hir::ImportSpecifier::Namespace { .. } => true,
-                    perry_hir::ImportSpecifier::Default { .. } => !all_module_exports
-                        .get(rp)
-                        .is_some_and(|exports| exports.contains_key("default")),
+                    perry_hir::ImportSpecifier::Default { .. } => {
+                        super::export_tables::default_import_binds_namespace(
+                            ctx,
+                            rp,
+                            all_module_exports,
+                        )
+                    }
                     _ => false,
                 });
                 if import.is_dynamic || import.is_dynamic_target || static_namespace {

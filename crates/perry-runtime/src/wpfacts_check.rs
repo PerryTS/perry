@@ -252,10 +252,7 @@ macro_rules! check_field {
     // object. An object that carries the class id on an ordinary record was
     // born off the family (its delete compacts, its late keys take the next
     // free slot) and is refused.
-    let admitted = ids.iter().any(|&c| {
-        crate::object::layout_desc::word_is_on_class_family(word, c)
-            || (c == cid && !crate::object::layout_desc::class_has_literal_family(c))
-    });
+    let admitted = ids.iter().any(|&c| is_on_class(cid, word, c));
     if !admitted {
         field_failure!(site, key, key_name,
             "F4 receiver set",
@@ -450,6 +447,44 @@ pub extern "C" fn perry_wpfacts_check_call_miss(
     );
 }
 
+/// Is an object with class id `cid` and layout word `word` one of class
+/// `class`, on the layout the facts give it?
+fn is_on_class(cid: u32, word: u32, class: u32) -> bool {
+    crate::object::layout_desc::word_is_on_class_family(word, class)
+        || (class == cid && !crate::object::layout_desc::class_has_literal_family(class))
+}
+
+/// Can `value` be an object of class `class` (1 or 0)? This is a claim about
+/// the value alone, not about its layout: an object of a literal family that
+/// left the family names no class, so it is accepted for any such class.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wpfacts_is_class_object(value: f64, class: i32) -> i32 {
+    use crate::object::layout_desc::{class_has_literal_family, word_is_off_families};
+    let bits = value.to_bits();
+    if bits & TAG_MASK != POINTER_TAG {
+        return 0;
+    }
+    let addr = (bits & POINTER_MASK) as usize;
+    if crate::value::addr_class::is_handle_band(addr)
+        || unsafe {
+            crate::value::addr_class::try_read_tracked_gc_header_of_type(
+                addr,
+                crate::gc_object_type_pat!(),
+            )
+        }
+        .is_none()
+    {
+        return 0;
+    }
+    let (cid, word) = unsafe {
+        let h = &*(addr as *const ObjectHeader);
+        (h.class_id, h.parent_class_id)
+    };
+    let class = class as u32;
+    let left_family = cid == 0 && class_has_literal_family(class) && word_is_off_families(word);
+    i32::from(is_on_class(cid, word, class) || left_family)
+}
+
 /// A site whose lowering checked its proof inline (a method switch over the
 /// proven receiver classes, a static call's guard, a dispatch-tower layout
 /// recheck) found a value outside it: `value` is what it found.
@@ -610,6 +645,44 @@ pub extern "C" fn perry_verify_facts_miss(value: f64, site: i64, site_len: i64) 
 pub extern "C" fn perry_verify_facts_entry(site: i64, site_len: i64) {
     CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Witness::raw(site, site_len).fail("inactive body", "body entered".into())
+}
+
+/// The kind bit (`perry_hir::ValueKinds`) of a value, for the witness of what
+/// a read or call evaluates to. It allocates nothing and runs no code.
+fn value_kind_bit(value: f64) -> u32 {
+    let bits = value.to_bits();
+    match kind_of(bits) {
+        K_BOOL if bits & 0xFF == 4 => 1 << 2,
+        K_BOOL => 1 << 7,
+        K_OBJ => {
+            let is = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
+            if crate::builtins::arithmetic::js_value_typeof_tag(value)
+                == crate::builtins::arithmetic::ValueTypeofTag::Function as u32
+            {
+                1 << 8
+            } else if is(crate::array::js_array_is_array(value)) {
+                1 << 9
+            } else if is(crate::object::js_util_types_is_typed_array(value)) {
+                1 << 10
+            } else {
+                1 << 11
+            }
+        }
+        primitive => primitive,
+    }
+}
+
+/// A read or call evaluated to a value outside the kinds the facts give it.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_verify_facts_value(value: f64, kinds: i64, site: i64, site_len: i64) {
+    CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let bit = value_kind_bit(value);
+    if i64::from(bit) & kinds == 0 {
+        Witness::raw(site, site_len).receiver(value.to_bits()).fail(
+            "value kinds",
+            format!("kind {bit:#x}, {}", describe(value.to_bits())),
+        )
+    }
 }
 
 /// Diagnostic startup only. Witnesses themselves neither inspect the environment

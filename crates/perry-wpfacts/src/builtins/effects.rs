@@ -463,7 +463,7 @@ fn set_data(s: &RealmSlot) -> bool {
 /// F4: whether effect `e` depends on the receiver token itself, not only
 /// on the values a receiver node holds: the receiver's elements
 /// (`elems(this)`, rule W10-IDX: `Model::array_like_elems` /
-/// `array_like_put` of the token), a store into the receiver that is no
+/// `array_like_put` of the token; `got(this)`: `Model::index_get`), a store into the receiver that is no
 /// keyed [[Set]] (it writes the Array: `arr_written`, `len_event`),
 /// `returns(this)` (the call returns the token, `ret_tok`), and `bound` /
 /// `species(this, ...)` (made from the token).
@@ -471,7 +471,10 @@ fn token_dependent(e: &RealmEffect) -> bool {
     let elems = |s: &RealmSlot| {
         set_data(s)
             || (s.root == RealmSlotRoot::This
-                && matches!(s.steps.first(), Some(RealmSlotStep::Elems)))
+                && matches!(
+                    s.steps.first(),
+                    Some(RealmSlotStep::Elems | RealmSlotStep::Got)
+                ))
     };
     fn returns_this(o: &RealmOperand) -> bool {
         match o {
@@ -962,6 +965,7 @@ fn protocol(p: RealmProtocol) -> Protocol {
         RealmProtocol::HasInstance => Protocol::HasInstance,
         RealmProtocol::OwnKeys => Protocol::OwnKeys,
         RealmProtocol::ShallowInspect => Protocol::ShallowInspect,
+        RealmProtocol::Inspect => Protocol::InspectShown(crate::model::InspectAt::DEFAULT_ARG),
         RealmProtocol::Clone => Protocol::Clone,
     }
 }
@@ -1168,9 +1172,20 @@ impl Run {
                 nodes: self.t.map(|t| m.array_like_elems(t)).into_iter().collect(),
                 spread: vec![],
             },
+            // Rule R-GET-ABSENT: what Get of an index below the receiver's
+            // entry length finds, untested by HasProperty.
+            (RealmSlotRoot::This, [RealmSlotStep::Got]) => Vals {
+                nodes: self.t.map(|t| m.index_get(t)).into_iter().collect(),
+                spread: vec![],
+            },
             // An argument's elements: the values a load of any key reads.
             (r, [RealmSlotStep::Elems]) => Vals {
                 nodes: vec![],
+                spread: self.root(m, r).nodes,
+            },
+            // The same read by Get alone: any index may be absent.
+            (r, [RealmSlotStep::Got]) => Vals {
+                nodes: vec![m.prim_src(prim::UNDEF, "absent-index")],
                 spread: self.root(m, r).nodes,
             },
             // A field: [[Get]] of the key on each value (a spread list's
@@ -1253,6 +1268,10 @@ impl Run {
                 match last {
                     RealmSlotStep::Elems => Vals {
                         nodes: vec![],
+                        spread: vec![n],
+                    },
+                    RealmSlotStep::Got => Vals {
+                        nodes: vec![m.prim_src(prim::UNDEF, "absent-index")],
                         spread: vec![n],
                     },
                     RealmSlotStep::FieldArg(_)
@@ -1377,6 +1396,10 @@ impl Run {
                 RealmSlotStep::FieldArg(i) => self.load_argument_key(m, base, *i),
                 RealmSlotStep::Elems => Vals {
                     nodes: vec![],
+                    spread: vec![base],
+                },
+                RealmSlotStep::Got => Vals {
+                    nodes: vec![m.prim_src(prim::UNDEF, "absent-index")],
                     spread: vec![base],
                 },
                 RealmSlotStep::Iterated | RealmSlotStep::OwnValues => Vals {
@@ -1744,6 +1767,17 @@ impl Run {
             // 25.1.6.7). Likewise a shared one (25.2.2.1).
             Cow::Borrowed("ArrayBuffer.prototype") => "ArrayBuffer",
             Cow::Borrowed("SharedArrayBuffer.prototype") => "SharedArrayBuffer",
+            // A view the realm makes (`Body.bytes()`, a BYOB read) is the one
+            // its constructor makes (constructors.rs), over an ArrayBuffer of
+            // its own: `.buffer` is an object, never `undefined`.
+            Cow::Borrowed("DataView.prototype") => "DataView",
+            Cow::Borrowed("Buffer.prototype") => "Buffer",
+            Cow::Borrowed(p)
+                if p.strip_suffix(".prototype")
+                    .is_some_and(|n| super::TYPED_ARRAYS.contains(&n)) =>
+            {
+                "TypedArray"
+            }
             // The URLSearchParams object a URL's `searchParams` getter returns
             // is the one `new URLSearchParams()` makes (constructors.rs),
             // with its modelled members (WHATWG URL 6.2).
@@ -1780,6 +1814,12 @@ impl Run {
             true => site_tmpl_result(m, self.call, what, self.need),
             false => site_tmpl(m, self.call, what),
         };
+        // A Buffer the realm makes may view the pool (lib/buffer.js).
+        if what == "Buffer" {
+            let pool = super::buffer_pool(m);
+            let f = super::viewed_buffer(m, out);
+            m.add_tok(f, pool);
+        }
         if !elems.is_empty() {
             let ofa = m.field_any(out);
             for e in elems {
@@ -2202,6 +2242,7 @@ fn step_key(m: &mut Model, st: &RealmSlotStep) -> Key {
         RealmSlotStep::StrKey => Key::any(),
         RealmSlotStep::FieldArg(_)
         | RealmSlotStep::Elems
+        | RealmSlotStep::Got
         | RealmSlotStep::Iterated
         | RealmSlotStep::OwnValues
         | RealmSlotStep::Proto => {

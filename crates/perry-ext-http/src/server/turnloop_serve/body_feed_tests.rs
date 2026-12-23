@@ -140,8 +140,40 @@ fn an_upgrade_or_connect_waits_for_its_end() {
         connection: None,
         upgrade,
         websocket: false,
+        body_limit: None,
     };
     assert!(streams(&building("POST", false)));
     assert!(!streams(&building("GET", true)));
     assert!(!streams(&building("CONNECT", false)));
+}
+
+/// `Bun.serve` hands its handler a finished `Request`: the head waits for the
+/// whole body, which may not pass `maxRequestBodySize`.
+#[test]
+fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
+    let mut server = crate::server::server::HttpServer::with_handler(0);
+    server.bun_body_limit = Some(5);
+    let server = perry_ffi::register_handle(server);
+    let bun = || Conn {
+        server: ServerOwner::Legacy(server),
+        ..conn()
+    };
+    let mut c = bun();
+    let head = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nab";
+    assert!(matches!(receive(&mut c, head), Step::Idle));
+    assert_eq!(
+        dispatched(receive(&mut c, b"cde")),
+        (false, b"abcde".to_vec())
+    );
+
+    let get = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+    assert_eq!(dispatched(receive(&mut bun(), get)), (false, Vec::new()));
+
+    let head = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\n";
+    assert!(matches!(receive(&mut bun(), head), Step::TooLarge));
+    let mut c = bun();
+    let head = b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
+    assert!(matches!(receive(&mut c, head), Step::Idle));
+    assert!(matches!(receive(&mut c, b"3\r\ndef\r\n"), Step::TooLarge));
+    perry_ffi::drop_handle(server);
 }

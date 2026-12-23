@@ -83,6 +83,11 @@ impl KeyUsage {
         self.0 & SIGNATURE_ENCIPHERMENT_OR_AGREEMENT != 0
     }
 
+    pub fn may_be_client(self) -> bool {
+        const SIGNATURE_OR_AGREEMENT: u8 = 0b1000_1000;
+        self.0 & SIGNATURE_OR_AGREEMENT != 0
+    }
+
     pub fn key_cert_sign(self) -> bool {
         self.0 & 0b0000_0100 != 0
     }

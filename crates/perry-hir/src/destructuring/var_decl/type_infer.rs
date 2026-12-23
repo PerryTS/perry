@@ -115,7 +115,7 @@ pub(crate) fn infer_decl_type(
                 if !matches!(inferred, Type::Any) {
                     return inferred;
                 }
-                // Fall back to tsgo resolved types if available
+                // Fall back to TypeScript's resolved types if available
                 if !constructs_live_global(ctx, init_expr.as_ref()) {
                     if let Some(resolved) = ctx.resolved_types.as_ref() {
                         if let Some(resolved_ty) = resolved.get(&(ident.id.span.lo.0)) {

@@ -114,6 +114,20 @@ fn index() -> &'static [Entry] {
     })
 }
 
+/// Whether a function whose entry lies in `named` is inlined at the call `pc`
+/// returns from, in the physical function that starts at `start`. That one may
+/// have no name of its own (an anonymous callback) and still hold the frame of
+/// a function that has.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+pub(super) fn holds_a_named_frame(pc: usize, start: usize, named: std::ops::Range<usize>) -> bool {
+    let known = index().binary_search_by_key(&start, |e| e.function).is_ok();
+    let mut hit = false;
+    if known {
+        inlined_at(pc, |entry| hit |= named.contains(&entry));
+    }
+    hit
+}
+
 /// The functions inlined at the call `pc` returns from, innermost first, as
 /// their entry addresses (named like a physical frame of that function).
 pub(super) fn inlined_at(pc: usize, mut visit: impl FnMut(usize)) {

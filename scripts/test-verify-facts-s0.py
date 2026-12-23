@@ -414,10 +414,18 @@ def main():
         # A read the facts call absent is the constant `undefined`: check mode
         # asks the receiver and its chain for the key.
         ("absent-key-negative", "absentkey", "absent key"),
+        # An absent index a builtin reads by Get alone reaches the callback.
+        ("absent-index-negative", "noabsent", "number input"),
+        # A `slice` copies its receiver's holes.
+        ("slice-hole-negative", "slicehole", "array rep"),
         # Activation reach, members on a built-in prototype (class H): the
         # arm turns the rule off, and the body the program enters through
         # the member reports "inactive body".
         ("reach-proto-accessor-negative", "noreachprotoaccessors", "inactive body"),
+        # A getter only a specification step reads: Get(C, "prototype") of
+        # `instanceof`, @@isConcatSpreadable of a `concat` argument.
+        ("inst-prototype-negative", "noinstproto", "inactive body"),
+        ("concat-spreadable-negative", "noconcatget", "inactive body"),
     ]:
         source = fixtures / (name + ".ts")
         # The array arms written before PR-B (DESIGN-p4l1) test the

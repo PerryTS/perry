@@ -463,6 +463,10 @@ js_bcrypt_gen_salt	ptr	f64
 js_bcrypt_gen_salt_sync	ptr	f64
 js_bcrypt_hash	ptr	ptr,i64
 js_bcrypt_hash_sync	ptr	ptr,i64
+js_better_sqlite3_close	i64	i64
+js_better_sqlite3_exec	i64	i64,f64
+js_better_sqlite3_open	i64	f64,f64
+js_better_sqlite3_pragma	f64	i64,f64,f64
 js_bigint_add	ptr	ptr,ptr
 js_bigint_and	ptr	ptr,ptr
 js_bigint_as_int_n	ptr	i32u,ptr
@@ -767,7 +771,7 @@ js_bun_gc	f64	f64
 js_bun_generate_heap_snapshot	f64	f64,f64
 js_bun_glob_new	f64	f64
 js_bun_hash	f64	f64,f64
-js_bun_http_request_from_json	f64	ptr
+js_bun_http_request_from_json	f64	ptr,ptr,usize
 js_bun_http_response_body_error	f64	f64
 js_bun_http_response_snapshot_json	ptr	f64
 js_bun_jsc_heap_stats	f64	f64
@@ -1868,6 +1872,7 @@ js_globalthis_seed_async_local_storage	void
 js_gt	i64	i64,i64
 js_handle_array_get	f64	f64,i32s
 js_handle_array_length	i32s	f64
+js_handle_bag_holds_only_listeners	i32s	ptr
 js_handle_clear_side_tables	void	i64
 js_handle_count	i64	
 js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
@@ -1892,13 +1897,9 @@ js_headers_new	f64
 js_headers_set	f64	f64,f64,f64
 js_headers_setheaders_entries_json	ptr	f64
 js_headers_values	f64	f64
-js_http_agent_create_connection	i64	i64
-js_http_agent_create_socket	i64	i64
 js_http_agent_default_port	f64	i64
-js_http_agent_destroy	i64	i64
 js_http_agent_destroyed	f64	i64
 js_http_agent_free_sockets	f64	i64
-js_http_agent_get_name	ptr	i64,f64
 js_http_agent_keep_alive	f64	i64
 js_http_agent_keep_alive_msecs	f64	i64
 js_http_agent_keep_alive_timeout_buffer	f64	i64
@@ -1906,11 +1907,8 @@ js_http_agent_max_free_sockets	f64	i64
 js_http_agent_max_sockets	f64	i64
 js_http_agent_max_total_sockets	f64	i64
 js_http_agent_new	i64	f64
-js_http_agent_noop_self	i64	i64
 js_http_agent_protocol	f64	i64
 js_http_agent_requests	f64	i64
-js_http_agent_set_create_connection	void	i64,i64
-js_http_agent_set_create_socket	void	i64,i64
 js_http_agent_set_keep_alive	void	i64,f64
 js_http_agent_set_keep_alive_msecs	void	i64,f64
 js_http_agent_set_keep_alive_timeout_buffer	void	i64,f64
@@ -2024,8 +2022,6 @@ js_http_validate_header_value	f64	f64,f64
 js_https_agent_new	i64	f64
 js_https_get	i64	f64,i64
 js_https_get_overload	i64	i64
-js_https_global_agent_emit	void	ptr,usize,f64,f64
-js_https_global_agent_sync_maps	void	f64,f64,f64
 js_https_request	i64	f64,i64
 js_https_request_overload	i64	i64
 js_https_server_construct_with_this	f64	f64,f64,f64
@@ -2049,6 +2045,7 @@ js_instanceof_noncallable_rhs	f64
 js_interval_timer_has_pending	i32s	
 js_interval_timer_next_deadline	f64	
 js_interval_timer_tick	i32s	
+js_is_emitter_emit	i32s	f64,f64
 js_is_finite	f64	f64
 js_is_nan	f64	f64
 js_is_promise	i32s	ptr
@@ -2122,7 +2119,6 @@ js_loop_turn_nonblocking	void
 js_loose_eq	i64	i64,i64
 js_lt	i64	i64,i64
 js_main_thread_notified	i32s	
-js_make_single_value_async_iterator	f64	f64
 js_map_alloc	ptr	i32u
 js_map_clear	void	ptr
 js_map_compaction_epoch	f64	f64
@@ -3881,6 +3877,7 @@ js_runtime_set_component_host_ops	void	ptr
 js_runtime_set_wasm_host_ops	void	ptr
 js_runtime_state_key_call	f64	f64,ptr,usize,ptr,usize
 js_runtime_state_key_get	f64	f64,ptr,usize
+js_runtime_state_key_get_for	f64	f64,ptr,usize,f64
 js_runtime_state_key_set	void	f64,ptr,usize,f64
 js_runtime_validate_crypto_key_arg	void	f64,ptr,i32u
 js_runtime_validate_integer_arg	void	f64,ptr,i32u,f64,f64
@@ -4046,7 +4043,6 @@ js_sqlite_in_transaction	i32s	i64
 js_sqlite_is_db_handle	i32s	i64
 js_sqlite_is_stmt_handle	i32s	i64
 js_sqlite_open	i64	ptr
-js_sqlite_pragma	ptr	i64,ptr,ptr
 js_sqlite_prepare	i64	i64,ptr
 js_sqlite_rollback	i32s	i64
 js_sqlite_stmt_all	ptr	i64,ptr
@@ -4466,7 +4462,7 @@ js_tls_client_certificate	f64	i64,i32s,f64
 js_tls_client_check_identity	f64	i64,f64,ptr
 js_tls_client_check_identity_from_metadata	f64	i64,ptr
 js_tls_client_is_connected	i32s	i64
-js_tls_client_preflight	i32s	f64,ptr,usize,f64
+js_tls_client_preflight	i32s	f64,ptr,usize,f64,ptr
 js_tls_client_record_closed	void	i64
 js_tls_client_record_connected	void	i64,i32s,ptr,usize,ptr,usize,ptr,usize,ptr,usize,ptr,usize
 js_tls_client_record_start	void	i64,f64,ptr,usize
@@ -4481,9 +4477,11 @@ js_tls_get_certificate_compression_algorithms	f64
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_is_secure_context	bool	f64
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
+js_tls_secure_context_fields	f64	f64
 js_tls_secure_context_new	f64	f64
 js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
@@ -5966,6 +5964,7 @@ perry_verify_facts_record_array	i32s	f64,i64,i64
 perry_verify_facts_record_claim	void	f64
 perry_verify_facts_record_identity	i32s	f64,f64,i64,i64
 perry_verify_facts_tick	void	
+perry_verify_facts_value	void	f64,i64,i64,i64
 perry_vfs_read_file_v1	i32s	ptr,usize,ptr,ptr
 perry_watchos_classes_registered	void	
 perry_web_callback_invoke	i32s	i32s
@@ -6000,6 +5999,7 @@ perry_wpfacts_check_call	ptr	f64,i64,i64
 perry_wpfacts_check_call_miss	i32s	ptr,i64
 perry_wpfacts_check_field	i32s	f64,f64,i64,i64,i64,i32s,i32s,i32s,i32s,i64
 perry_wpfacts_check_miss	i32s	f64,i64
+perry_wpfacts_is_class_object	i32s	f64,i32s
 ps_bs3_core_prepare	f64	ptr,i64,f64,f64,f64,f64
 ps_bs3_get	f64	ptr,i64,f64
 ps_bs3_run	f64	ptr,i64,f64

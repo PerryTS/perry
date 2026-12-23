@@ -1,0 +1,1 @@
+Fixed parameters and captured variables that a function assigns only with `>>> 0`: they were treated as numbers before that assignment, so a default such as `seed = x >>> 0` was skipped and `seed === undefined` was false.

@@ -84,7 +84,7 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
             let name = string(inner).ok_or("pool(\"node:<module>:<what>\") takes one string")?;
             (tagged("pool", Value::String(name)), Vec::new())
         }
-        (step @ ("elems" | "iterated" | "values" | "proto"), Some(inner)) => {
+        (step @ ("elems" | "got" | "iterated" | "values" | "proto"), Some(inner)) => {
             let Value::Object(mut base) = slot(inner)? else { unreachable!() };
             let Some(Value::Array(mut steps)) = base.remove("steps") else { unreachable!() };
             let tag = if step == "values" { "own_values" } else { step };
@@ -124,7 +124,7 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         _ => {
             return Err(format!(
-                "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), thrown(N), pool(\"name\"), elems(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
+                "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), thrown(N), pool(\"name\"), elems(slot), got(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
                 info::text(ts)
             ))
         }
@@ -552,11 +552,12 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 "HasInstance" => "has_instance",
                 "OwnKeys" => "own_keys",
                 "ShallowInspect" => "shallow_inspect",
+                "Inspect" => "inspect",
                 "Clone" => "clone",
                 "Any" => return Err("coerce(.., Any) is not declarable: name the protocol".into()),
                 p => {
                     return Err(format!(
-                        "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect, Clone)"
+                        "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect, Inspect, Clone)"
                     ))
                 }
             };
@@ -888,6 +889,10 @@ mod tests {
         assert_eq!(
             parse_text("{ returns(prim(num | undefined)); returns(fresh(Array.prototype, elems = [elems(this)])); returns(field(this, \"k\")) }").unwrap(),
             r#"[{"returns":{"prim":["num","undefined"]}},{"returns":{"fresh":{"elems":[{"slot":{"root":"this","steps":["elems"]}}],"fields":[],"proto":"Array.prototype"}}},{"returns":{"slot":{"root":"this","steps":[{"field":"k"}]}}}]"#
+        );
+        assert_eq!(
+            parse_text("{ calls(arg(0), this = arg(1), args = [got(this)]) }").unwrap(),
+            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["got"]}}],"callee":{"root":{"arg":0},"steps":[]},"host":false,"this":{"slot":{"root":{"arg":1},"steps":[]}}}}]"#
         );
         assert_eq!(parse_text("{ open }").unwrap(), r#"["open"]"#);
         assert_eq!(

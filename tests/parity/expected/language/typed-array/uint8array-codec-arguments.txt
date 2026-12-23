@@ -1,0 +1,218 @@
+fromBase64 undefined [] TypeError
+setFromBase64 undefined [] TypeError
+fromHex undefined [] TypeError
+setFromHex undefined [] TypeError
+alphabet to undefined [] = +/+/AQ==
+alphabet from undefined [] = u8 0
+alphabet set undefined [] = {"read":4,"written":1}
+last from undefined [] = u8 0
+last set undefined [] = {"read":4,"written":1}
+omitPadding undefined [] = +/+/AQ==
+options to undefined [] = +/+/AQ==
+options from undefined [] = u8 0
+options set undefined [] = {"read":4,"written":1}
+fromBase64 null [] TypeError
+setFromBase64 null [] TypeError
+fromHex null [] TypeError
+setFromHex null [] TypeError
+alphabet to null [] TypeError
+alphabet from null [] TypeError
+alphabet set null [] TypeError
+last from null [] TypeError
+last set null [] TypeError
+omitPadding null [] = +/+/AQ==
+options to null [] TypeError
+options from null [] TypeError
+options set null [] TypeError
+fromBase64 number [] TypeError
+setFromBase64 number [] TypeError
+fromHex number [] TypeError
+setFromHex number [] TypeError
+alphabet to number [] TypeError
+alphabet from number [] TypeError
+alphabet set number [] TypeError
+last from number [] TypeError
+last set number [] TypeError
+omitPadding number [] = +/+/AQ
+options to number [] TypeError
+options from number [] TypeError
+options set number [] TypeError
+fromBase64 bigint [] TypeError
+setFromBase64 bigint [] TypeError
+fromHex bigint [] TypeError
+setFromHex bigint [] TypeError
+alphabet to bigint [] TypeError
+alphabet from bigint [] TypeError
+alphabet set bigint [] TypeError
+last from bigint [] TypeError
+last set bigint [] TypeError
+omitPadding bigint [] = +/+/AQ
+options to bigint [] TypeError
+options from bigint [] TypeError
+options set bigint [] TypeError
+fromBase64 true [] TypeError
+setFromBase64 true [] TypeError
+fromHex true [] TypeError
+setFromHex true [] TypeError
+alphabet to true [] TypeError
+alphabet from true [] TypeError
+alphabet set true [] TypeError
+last from true [] TypeError
+last set true [] TypeError
+omitPadding true [] = +/+/AQ
+options to true [] TypeError
+options from true [] TypeError
+options set true [] TypeError
+fromBase64 object [] TypeError
+setFromBase64 object [] TypeError
+fromHex object [] TypeError
+setFromHex object [] TypeError
+alphabet to object [] TypeError
+alphabet from object [] TypeError
+alphabet set object [] TypeError
+last from object [] TypeError
+last set object [] TypeError
+omitPadding object [] = +/+/AQ
+options to object [] = +/+/AQ==
+options from object [] = u8 0
+options set object [] = {"read":4,"written":1}
+fromBase64 array [] TypeError
+setFromBase64 array [] TypeError
+fromHex array [] TypeError
+setFromHex array [] TypeError
+alphabet to array [] TypeError
+alphabet from array [] TypeError
+alphabet set array [] TypeError
+last from array [] TypeError
+last set array [] TypeError
+omitPadding array [] = +/+/AQ
+options to array [] = +/+/AQ==
+options from array [] = u8 0
+options set array [] = {"read":4,"written":1}
+fromBase64 symbol [] TypeError
+setFromBase64 symbol [] TypeError
+fromHex symbol [] TypeError
+setFromHex symbol [] TypeError
+alphabet to symbol [] TypeError
+alphabet from symbol [] TypeError
+alphabet set symbol [] TypeError
+last from symbol [] TypeError
+last set symbol [] TypeError
+omitPadding symbol [] = +/+/AQ
+options to symbol [] TypeError
+options from symbol [] TypeError
+options set symbol [] TypeError
+fromBase64 String object [] TypeError
+setFromBase64 String object [] TypeError
+fromHex String object [] TypeError
+setFromHex String object [] TypeError
+alphabet to String object [] TypeError
+alphabet from String object [] TypeError
+alphabet set String object [] TypeError
+last from String object [] TypeError
+last set String object [] TypeError
+omitPadding String object [] = +/+/AQ
+options to String object [] = +/+/AQ==
+options from String object [] = u8 0
+options set String object [] = {"read":4,"written":1}
+fromBase64 toString object [] TypeError
+setFromBase64 toString object [] TypeError
+fromHex toString object [] TypeError
+setFromHex toString object [] TypeError
+alphabet to toString object [] TypeError
+alphabet from toString object [] TypeError
+alphabet set toString object [] TypeError
+last from toString object [] TypeError
+last set toString object [] TypeError
+omitPadding toString object [] = +/+/AQ
+options to toString object [] = +/+/AQ==
+options from toString object [] = u8 0
+options set toString object [] = {"read":4,"written":1}
+no arguments [] TypeError
+no arguments hex [] TypeError
+no arguments set [] TypeError
+no arguments set64 [] TypeError
+alphabet "base64" [] = +/+/AQ==
+alphabet from "base64" [] SyntaxError
+alphabet "base64url" [] = -_-_AQ==
+alphabet from "base64url" [] = u8 251,255,191
+alphabet "BASE64" [] TypeError
+alphabet from "BASE64" [] TypeError
+alphabet "" [] TypeError
+alphabet from "" [] TypeError
+alphabet "base64\u0000" [] TypeError
+alphabet from "base64\u0000" [] TypeError
+last loose [] = u8 0,0
+last set loose [] = {"read":6,"written":4}
+last strict [] SyntaxError
+last set strict [] SyntaxError
+last stop-before-partial [] = u8 
+last set stop-before-partial [] = {"read":4,"written":3}
+last x [] TypeError
+last set x [] TypeError
+getters to [alphabet,omit] = -_-_AQ
+getters from [alphabet,last] = u8 0
+getters set [alphabet,last] = {"read":4,"written":1}
+getters bad alphabet to [alphabet] TypeError
+getters bad alphabet from [alphabet] TypeError
+getters bad last [alphabet,last] TypeError
+bad input before options [] TypeError
+bad input before options set [] TypeError
+getter throws to [alphabet] RangeError?mine
+getter throws from [alphabet] RangeError?mine
+getter throws set [alphabet] RangeError?mine
+proxy to [alphabet,omitPadding] = +/+/AQ==
+proxy from [alphabet,lastChunkHandling] = u8 0
+proxy set [alphabet,lastChunkHandling] = {"read":4,"written":1}
+inherited options [] = -_-_AQ
+function options [] = -_-_AQ==
+array options [] = +/+/AQ==
+receiver toBase64 undefined [] TypeError
+receiver toHex undefined [] TypeError
+receiver setFromHex undefined [] TypeError
+receiver setFromBase64 undefined [] TypeError
+receiver toBase64 opts undefined [] TypeError
+receiver toBase64 object [] TypeError
+receiver toHex object [] TypeError
+receiver setFromHex object [] TypeError
+receiver setFromBase64 object [] TypeError
+receiver toBase64 opts object [] TypeError
+receiver toBase64 Int8Array [] TypeError
+receiver toHex Int8Array [] TypeError
+receiver setFromHex Int8Array [] TypeError
+receiver setFromBase64 Int8Array [] TypeError
+receiver toBase64 opts Int8Array [] TypeError
+receiver toBase64 array [] TypeError
+receiver toHex array [] TypeError
+receiver setFromHex array [] TypeError
+receiver setFromBase64 array [] TypeError
+receiver toBase64 opts array [] TypeError
+receiver toBase64 string [] TypeError
+receiver toHex string [] TypeError
+receiver setFromHex string [] TypeError
+receiver setFromBase64 string [] TypeError
+receiver toBase64 opts string [] TypeError
+receiver toBase64 Uint8ClampedArray [] TypeError
+receiver toHex Uint8ClampedArray [] TypeError
+receiver setFromHex Uint8ClampedArray [] TypeError
+receiver setFromBase64 Uint8ClampedArray [] TypeError
+receiver toBase64 opts Uint8ClampedArray [] TypeError
+extracted fromBase64 [] = u8 0
+extracted fromHex bad [] TypeError
+buffer toHex [] = 0102
+buffer setFromHex bad [] TypeError
+buffer toBase64 bad [] TypeError
+hex odd [] SyntaxError
+hex bad [] SyntaxError
+hex short [] = u8 171
+hex upper [] = u8 171,205,239
+hex set [] = {"read":8,"written":4}
+hex set odd [] SyntaxError
+toHex [] = 000000ff
+typed direct [] TypeError
+ws base64 [] = u8 0
+set partial write [SyntaxError] = u8 0,0,0,1
+detached toBase64 [alphabet,omit] TypeError
+detached toHex [] TypeError
+detached setFromHex [] TypeError
+detached setFromBase64 [alphabet,last] TypeError

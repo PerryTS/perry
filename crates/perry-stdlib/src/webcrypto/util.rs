@@ -582,13 +582,7 @@ pub(super) unsafe fn extract_hash_algo(bits: u64) -> Option<HashAlgo> {
         return parse_hash_alg(&s);
     }
     // Object with `.name` — read via the runtime helper.
-    let obj_ptr = strip_ptr(bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key = b"name";
-    let key_ptr = perry_runtime::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    let name_val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let name_val = object_field_value(bits, b"name");
     string_from_jsvalue(name_val.bits()).and_then(|s| parse_hash_alg(&s))
 }
 
@@ -598,24 +592,12 @@ pub(super) unsafe fn extract_hmac_hash(algo_bits: u64) -> Option<HashAlgo> {
     // Direct string shorthand: `importKey("raw", k, "HMAC", ...)` is not
     // spec-legal but some libraries pass it; treat it as HMAC-SHA-256
     // by default — actually no, stay strict and require the object form.
-    let obj_ptr = strip_ptr(algo_bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key = b"hash";
-    let key_ptr = perry_runtime::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    let hash_val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let hash_val = object_field_value(algo_bits, b"hash");
     extract_hash_algo(hash_val.bits())
 }
 
 pub(super) unsafe fn extract_algorithm_hash(algo_bits: u64, default: HashAlgo) -> HashAlgo {
-    let obj_ptr = strip_ptr(algo_bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return default;
-    }
-    let key = b"hash";
-    let key_ptr = perry_runtime::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    let hash_val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let hash_val = object_field_value(algo_bits, b"hash");
     extract_hash_algo(hash_val.bits()).unwrap_or(default)
 }
 
@@ -629,14 +611,17 @@ pub(super) unsafe fn key_usages_from_jsvalue(bits: u64) -> Option<u32> {
     if !is_array.is_bool() || !is_array.as_bool() {
         return Some(0);
     }
-    let arr = strip_ptr(bits) as *const perry_runtime::ArrayHeader;
-    if (arr as usize) < 0x1000 {
+    if strip_ptr(bits) < 0x1000 {
         return Some(0);
     }
-    let len = perry_runtime::array::js_array_length(arr);
+    // An element can be an accessor, and its getter can move the array.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let array = scope.root_nanbox_u64(bits);
+    let array = || strip_ptr(array.get_nanbox_u64()) as *const perry_runtime::ArrayHeader;
+    let len = perry_runtime::array::js_array_length(array());
     let mut usages = 0u32;
     for i in 0..len {
-        let item = perry_runtime::array::js_array_get(arr, i);
+        let item = perry_runtime::array::js_array_get(array(), i);
         let name = string_from_jsvalue(item.bits())?;
         let bit = usage_bit(&name)?;
         usages |= bit;
@@ -964,10 +949,75 @@ pub(super) unsafe fn alloc_uint8array_from_slice(bytes: &[u8]) -> *mut BufferHea
     .cast_mut()
 }
 
+/// A new string, held raw until the caller stores or roots it.
+pub(super) fn new_string(text: &[u8]) -> *mut StringHeader {
+    let string = perry_runtime::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    #[cfg(test)]
+    let string = super::rooting_tests::collect_after(string);
+    string
+}
+
+/// `object[name]`, `undefined` when `bits` is no object. The name allocates, so
+/// the object stays rooted until the read.
+pub(super) unsafe fn object_field_value(bits: u64, name: &[u8]) -> JSValue {
+    if strip_ptr(bits) < 0x1000 {
+        return JSValue::undefined();
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_u64(bits);
+    let name = new_string(name);
+    let object = strip_ptr(object.get_nanbox_u64()) as *const perry_runtime::ObjectHeader;
+    perry_runtime::js_object_get_field_by_name(object, name)
+}
+
+/// A new CryptoKey over `bytes`, rooted in `scope` from its birth.
+pub(super) unsafe fn new_crypto_key<'scope>(
+    scope: &'scope perry_runtime::gc::RuntimeHandleScope,
+    bytes: &[u8],
+    material: CryptoKeyMaterial,
+) -> perry_runtime::gc::RuntimeHandle<'scope> {
+    let key = alloc_crypto_key_from_slice(bytes);
+    register_crypto_key(key as usize, material);
+    scope.root_nanbox_u64(JSValue::pointer(key as *const u8).bits())
+}
+
+/// Resolves with a new object of `members`, in order.
+pub(super) unsafe fn resolve_with_members(
+    members: &[(&[u8], perry_runtime::gc::RuntimeHandle<'_>)],
+) -> *mut Promise {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(js_object_alloc(0, members.len() as u32));
+    for (name, value) in members {
+        let name = new_string(name);
+        js_object_set_field_by_name(object.get_raw_mut_ptr(), name, value.get_nanbox_f64());
+    }
+    resolve_with_bits(JSValue::pointer(object.get_raw_mut_ptr::<u8>()).bits())
+}
+
+/// `generateKey`'s `{ publicKey, privateKey }`. `usages` are the private key's,
+/// then the public key's; a public key is always extractable.
+pub(super) unsafe fn resolve_with_key_pair(
+    algo: KeyAlgo,
+    hash: HashAlgo,
+    extractable: bool,
+    usages: (u32, u32),
+    private_bytes: &[u8],
+    public_bytes: &[u8],
+) -> *mut Promise {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let material =
+        |kind, extractable, usages| CryptoKeyMaterial::new(algo, hash, kind, extractable, usages);
+    let private = material(KeyKind::Private, extractable, usages.0);
+    let private = new_crypto_key(&scope, private_bytes, private);
+    let public = material(KeyKind::Public, true, usages.1);
+    let public = new_crypto_key(&scope, public_bytes, public);
+    resolve_with_members(&[(b"publicKey", public), (b"privateKey", private)])
+}
+
 /// Allocate key bytes with their final CryptoKey brand.
 pub(super) unsafe fn alloc_crypto_key_from_slice(bytes: &[u8]) -> *mut BufferHeader {
     crate::crypto::install_at_birth();
-    JSValue::from_bits(
+    let key = JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(
             perry_runtime::buffer::bytes::Brand::CryptoKey,
             bytes,
@@ -975,7 +1025,10 @@ pub(super) unsafe fn alloc_crypto_key_from_slice(bytes: &[u8]) -> *mut BufferHea
         .to_bits(),
     )
     .as_pointer::<perry_runtime::buffer::BufferHeader>()
-    .cast_mut()
+    .cast_mut();
+    #[cfg(test)]
+    let key = super::rooting_tests::collect_after(key);
+    key
 }
 
 /// Wrap a heap value (NaN-boxed bits) in an already-resolved Promise.
@@ -993,18 +1046,25 @@ pub(super) fn resolve_with_bits_provider(bits: u64, provider_type: &'static str)
     perry_runtime::value::js_nanbox_get_pointer(result) as *mut Promise
 }
 
+/// A new `DOMException`; `None` when the program links no DOMException.
+pub(super) unsafe fn new_dom_exception(name: &str, message: &str) -> Option<f64> {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let string = |text: &str| {
+        let text = new_string(text.as_bytes());
+        scope.root_nanbox_u64(JSValue::string_ptr(text).bits())
+    };
+    let (name, message) = (string(name), string(message));
+    let error = perry_runtime::event_target_hook_slots::js_dom_exception_new(
+        message.get_nanbox_f64(),
+        name.get_nanbox_f64(),
+    );
+    (!error.is_null()).then(|| f64::from_bits(JSValue::pointer(error as *const u8).bits()))
+}
+
 /// Construct a DOMException and return a rejected Promise carrying it.
 pub(super) unsafe fn reject_with_dom_exception(name: &str, message: &str) -> *mut Promise {
-    let name_str = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let message_str = perry_runtime::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    let name_val = f64::from_bits(JSValue::string_ptr(name_str).bits());
-    let message_val = f64::from_bits(JSValue::string_ptr(message_str).bits());
-    let err = perry_runtime::event_target_hook_slots::js_dom_exception_new(message_val, name_val);
-    if err.is_null() {
-        return perry_runtime::js_promise_rejected(f64::from_bits(0x7FFC_0000_0000_0001));
-    }
-    let err_val = f64::from_bits(JSValue::pointer(err as *const u8).bits());
-    perry_runtime::js_promise_rejected(err_val)
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    perry_runtime::js_promise_rejected(new_dom_exception(name, message).unwrap_or(undefined))
 }
 
 /// Resolve a Promise with a Uint8Array view of `bytes`.

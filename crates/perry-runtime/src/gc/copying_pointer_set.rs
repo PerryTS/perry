@@ -99,6 +99,42 @@ impl CopyingPointerSet {
         unsafe { super::died_in_this_minor(&*ptr.header, space, self.traced()) }
     }
 
+    /// A weak target at `ptr` is collected by this minor: it died in it, or
+    /// it is a malloc object this minor's malloc sweep frees (WEAKKEY2).
+    pub(crate) fn weak_target_died(&self, ptr: CopyingPointer) -> bool {
+        self.died_in_this_minor(ptr)
+            || self.sweeps_malloc()
+                && unsafe {
+                    (*ptr.header).gc_flags & GC_FLAG_ARENA == 0
+                        && crate::gc::malloc_sweep_frees(ptr.header)
+                }
+    }
+
+    /// The classified cell at the end of `ptr`'s forwarding chain: the stubs
+    /// of an array that grew and this minor's moves alike. A weak target is
+    /// judged there, since a stub is never marked. A word that names nothing
+    /// this set classifies ends the chain at its stub. `None`: `ptr` is not a
+    /// cell of this heap.
+    pub(crate) fn classify_current(&self, ptr: usize) -> Option<(usize, CopyingPointer)> {
+        let mut current = ptr;
+        let mut cp = self.classify(current)?;
+        for _ in 0..64 {
+            if unsafe { (*cp.header).gc_flags } & GC_FLAG_FORWARDED == 0 {
+                break;
+            }
+            let next = unsafe { forwarding_address(cp.header) } as usize;
+            if next == 0 || next == current {
+                break;
+            }
+            let Some(next_cp) = self.classify(next) else {
+                break;
+            };
+            current = next;
+            cp = next_cp;
+        }
+        Some((current, cp))
+    }
+
     /// See [`Self::traced`].
     #[inline]
     pub(crate) fn traced(&self) -> bool {

@@ -1,13 +1,7 @@
-// Phase 1 acceptance fixture for issue #577 — exercises the
-// idiomatic Node `node:http` shape: namespace-import createServer,
-// property-style `req.method` / `req.url`, property-set
-// `res.statusCode = N`, method-call `res.setHeader(...)` /
-// `res.end(...)`. End-to-end smoke for the HIR/codegen plumbing
-// through to perry-ext-http's hyper accept loop.
+// The idiomatic `node:http` server shape (#577): `req.method` / `req.url`,
+// `res.statusCode = N`, `res.setHeader(...)` and `res.end(...)`.
 
 import { createServer } from "node:http";
-
-const port = 18877;
 
 const server = createServer((req: any, res: any) => {
   const method = req.method;
@@ -31,5 +25,11 @@ const server = createServer((req: any, res: any) => {
   res.end("not found");
 });
 
-console.log("[node:http test] starting on " + port);
-server.listen(port);
+server.listen(0, "127.0.0.1", async () => {
+  const base = "http://127.0.0.1:" + (server.address() as any).port;
+  for (const [method, path] of [["GET", "/health"], ["PUT", "/echo-method"], ["GET", "/missing"]]) {
+    const res = await fetch(base + path, { method, headers: { connection: "close" } });
+    console.log(res.status, res.headers.get("content-type"), await res.text());
+  }
+  server.close(() => console.log("closed"));
+});

@@ -672,7 +672,7 @@ fn collect_module_one(
         .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "cts"))
         && !super::resolve::tsconfig_paths::use_define_for_class_fields(&canonical);
 
-    // If type checking is enabled, resolve types from tsgo before lowering
+    // If type checking is enabled, resolve types from TypeScript before lowering
     let resolved_types = if ctx.type_checker.is_some() {
         let positions = crate::commands::typecheck::collect_untyped_positions(ast_module);
         if !positions.is_empty() {
@@ -680,6 +680,7 @@ fn collect_module_one(
             match crate::commands::typecheck::resolve_types_for_file(
                 client,
                 &source_file_path,
+                &source,
                 &positions,
             ) {
                 Ok(types) => {
@@ -1437,6 +1438,15 @@ fn collect_module_one(
         if import.source == super::cjs_wrap::support::SPECIFIER {
             import.resolved_path = Some(cjs_support_path(ctx).to_string_lossy().into_owned());
             import.module_kind = ModuleKind::NativeCompiled;
+            continue;
+        }
+        if let Some(target) = super::cjs_wrap::required_esm::facade_target(&import.source) {
+            let path = super::cjs_wrap::required_esm::write_facade(&ctx.cache_dir, target)?;
+            // Compiled natively wherever the cache dir is, as `perry:cjs`.
+            ctx.aot_discovered_modules.insert(path.clone());
+            import.resolved_path = Some(path.to_string_lossy().into_owned());
+            import.module_kind = ModuleKind::NativeCompiled;
+            pending.push(path);
             continue;
         }
         // A native dynamic import owns the same ordinary ESM namespace as

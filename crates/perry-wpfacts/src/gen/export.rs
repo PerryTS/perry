@@ -28,6 +28,19 @@ impl<'a> Gen<'a> {
         n
     }
 
+    /// Whether `import x from` program module `t` binds its namespace: the
+    /// compiler's own test (`perry_hir::default_import_binds_namespace`), on
+    /// the modules it compiles (a unit's view included: the import's binding
+    /// is the whole module's).
+    pub(crate) fn default_binds_namespace(&self, t: u32) -> bool {
+        !self.default_ns_sabotage
+            && perry_hir::default_import_binds_namespace(
+                &t,
+                &|&mi| Some(self.modules[mi as usize].1),
+                &|&mi, source| self.resolve_source(mi, self.modules[mi as usize].1, source),
+            )
+    }
+
     /// Connect every module's export declarations to their export nodes.
     pub fn link_exports(&mut self) {
         let modules = self.modules.clone();
@@ -1457,7 +1470,7 @@ impl<'a> Gen<'a> {
     /// Unresolved, the export is ⊤ (a native or unknown module); a program
     /// module must never land there, or its namespace members are called
     /// through a ⊤ that never escaped them.
-    fn resolve_source(&self, mi: u32, module: &Module, source: &str) -> Option<u32> {
+    pub(crate) fn resolve_source(&self, mi: u32, module: &Module, source: &str) -> Option<u32> {
         let path = self.modules[mi as usize].0;
         if let Some(p) = self.export_sources.get(path).and_then(|m| m.get(source)) {
             return self.path_index.get(p).copied();

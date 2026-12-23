@@ -73,7 +73,7 @@ pub(crate) use call_effects::host_events::{
     worker_options, worker_slot_atom, worker_value_on, WorkerSite,
 };
 pub(crate) use call_effects::results::runtime_global_event;
-use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
+use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok, ret_undescribed};
 pub(crate) use call_effects::site_births::{
     buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_born, site_tmpl_image,
     site_tmpl_result, slice_births_enabled, to_object, to_object_into, trap_args_array,
@@ -94,7 +94,9 @@ pub(crate) use collections::name_fold_own;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
-pub(crate) use constructors::{construct_realm, realm_global_constructor, super_collection_adder};
+pub(crate) use constructors::{
+    construct_realm, new_target_collection_adder, realm_global_constructor, super_collection_adder,
+};
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
@@ -155,9 +157,7 @@ pub(crate) use namespace_calls::modules::{
 #[cfg(test)]
 pub(crate) use namespace_calls::statics::PROCESS_EVENTS_WITH_ARGS;
 use namespace_calls::statics::{ns_method, ns_method_inner};
-pub(crate) use namespace_calls::statics::{
-    process_emit, process_emitter_call, process_listener_registered,
-};
+pub(crate) use namespace_calls::statics::{process_emitter_call, process_listener_registered};
 use namespace_lookup::{
     builtin_module_names, builtin_module_names_of, node_module, same_builtin, vm_member,
 };

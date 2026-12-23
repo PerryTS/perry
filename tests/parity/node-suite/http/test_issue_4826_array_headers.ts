@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, get } from "node:http";
 
 const s = createServer((req, res) => {
   if (req.url === "/wh") {
@@ -14,6 +14,17 @@ const s = createServer((req, res) => {
   }
 });
 
-s.listen(3456, () => {
-  console.log("listening");
+const show = (path: string) =>
+  new Promise<void>((done) => {
+    get({ port: (s.address() as any).port, host: "127.0.0.1", path, agent: false }, (res) => {
+      console.log(path, res.statusCode, res.headers["set-cookie"], res.headers["content-type"]);
+      res.resume();
+      res.on("end", done);
+    });
+  });
+
+s.listen(0, "127.0.0.1", async () => {
+  await show("/wh");
+  await show("/sh");
+  s.close(() => console.log("closed"));
 });

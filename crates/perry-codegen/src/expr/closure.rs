@@ -374,7 +374,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // arrows and function expressions always mint fresh objects.
             let is_plain_async_step = plain_async_step_cells.is_some();
             let singleton_identity_safe = is_plain_async_step && (*is_arrow || captures_all_boxed);
-            let no_capture_singleton = is_plain_async_step && *is_arrow && total_caps == 0;
+            // A literal method whose function object no program code reads has
+            // no observable identity either (wpfacts `method_identity`).
+            let no_capture_singleton = total_caps == 0
+                && (is_plain_async_step && *is_arrow
+                    || !ctx.wpfacts_off && ctx.wpfacts.unread_methods.contains(func_id));
             let captured_singleton =
                 singleton_identity_safe && !no_capture_singleton && !writes_unboxed_capture;
 

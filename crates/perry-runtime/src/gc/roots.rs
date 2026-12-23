@@ -37,8 +37,8 @@ pub(super) use runtime_handles::{
     scan_runtime_handle_roots_mut_step,
 };
 pub(crate) use runtime_handles::{
-    new_target_save_pop_top, new_target_save_push, runtime_handle_stack_hot_addr,
-    runtime_handle_stack_len, runtime_handle_stack_restore_to,
+    new_target_save_pop_top, new_target_save_push, runtime_handle_nanbox,
+    runtime_handle_stack_hot_addr, runtime_handle_stack_len, runtime_handle_stack_restore_to,
 };
 pub use runtime_handles::{RuntimeHandle, RuntimeHandleScope};
 pub use scanner_shims::{

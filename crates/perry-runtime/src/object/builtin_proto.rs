@@ -2288,7 +2288,12 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
 /// into the guard page. No state of its own: the agent's stack limit is the
 /// one every prologue reads.
 #[optimize(size)]
-pub(crate) unsafe fn call_unknown_collection_method(recv: f64, name: &[u8], args: &[f64]) -> f64 {
+pub(crate) unsafe fn call_unknown_collection_method(
+    recv: f64,
+    name: &[u8],
+    args: &[f64],
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     crate::stack_guard::check_native_stack();
     select_and_call(
         recv,
@@ -2298,7 +2303,7 @@ pub(crate) unsafe fn call_unknown_collection_method(recv: f64, name: &[u8], args
         args.len(),
         true,
         None,
-        std::ptr::null(),
+        callee_text,
     )
     .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }

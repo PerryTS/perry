@@ -1103,6 +1103,7 @@ runtime_layout!(
         "ReadableStream",
         "fetch",
         "node:sqlite",
+        "node:sqlite.default",
         "node:better-sqlite3",
         "URLSearchParams"
     ]

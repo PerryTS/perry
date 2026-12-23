@@ -126,6 +126,13 @@ pub(super) fn family_at(index: u32) -> Option<*const PerryLayoutDesc> {
     unsafe { (literal || (*desc).class_id != 0).then_some(desc) }
 }
 
+/// Every literal family of the image, born or not.
+pub(super) fn families() -> impl Iterator<Item = *const PerryLayoutDesc> {
+    let (start, end) = bounds();
+    let first = start as *const PerryLayoutDesc;
+    (0..count((start, end)) as usize).map(move |i| first.wrapping_add(i))
+}
+
 /// Section ownership is the immutable classless-family authority.
 #[inline]
 pub(super) fn contains(desc: *const PerryLayoutDesc) -> bool {

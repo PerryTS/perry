@@ -303,7 +303,7 @@ pub(crate) fn listen(
     host: &str,
     port: u16,
     backlog: u32,
-    tls: Option<std::sync::Arc<rustls::ServerConfig>>,
+    tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
     reuse_port: bool,
     no_delay: bool,
     idle_close_ms: u64,

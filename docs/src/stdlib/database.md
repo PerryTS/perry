@@ -29,6 +29,51 @@ const db = new Better(":memory:");
 db.close();
 ```
 
+### Opening a better-sqlite3 database
+
+`new Database(filename, options)` checks its options as `better-sqlite3` does,
+and throws when the database cannot be opened as asked.
+
+| Option | In Perry |
+| --- | --- |
+| `readonly` | A write throws `SqliteError` with `SQLITE_READONLY` |
+| `fileMustExist` | A missing file throws `SQLITE_CANTOPEN` and is not created |
+| `timeout` | Milliseconds to wait for a lock; 5000 by default |
+| `verbose` | Called with each SQL string before it runs |
+| `nativeBinding` | Throws `TypeError`: Perry has its own SQLite |
+
+A filename must be a string. A `Buffer` or a file descriptor throws.
+`db.name`, `db.open`, `db.inTransaction`, `db.memory` and `db.readonly` stay
+readable after `db.close()`.
+
+`db.pragma(source)` returns the rows, and `db.pragma(source, { simple: true })`
+the first column of the first row:
+
+```js
+db.pragma("journal_mode = WAL");
+const version = db.pragma("user_version", { simple: true });
+```
+
+Values keep their type, as in `better-sqlite3`:
+
+| JavaScript | SQLite |
+| --- | --- |
+| number, also a whole one | `REAL`; SQLite stores `NaN` as `NULL` |
+| `BigInt` | `INTEGER`; one that does not fit in 64 signed bits throws `RangeError` |
+| string | `TEXT` |
+| `Buffer`, typed array | `BLOB` |
+| `null`, `undefined` | `NULL` |
+
+The column's declared type then applies, so 5 is stored as an integer in an
+`INTEGER` column. A `BLOB` is read as a `Buffer`, and an `INTEGER` as a number,
+or as a `BigInt` after `stmt.safeIntegers()`.
+
+These methods are not implemented, and a call throws `TypeError`:
+`transaction`, `explain`, `backup`, `serialize`, `function`, `aggregate`,
+`table`, `loadExtension`, `defaultSafeIntegers` and `unsafeMode` on a database;
+`iterate`, `bind`, `pluck` and `expand` on a statement. For a transaction, use
+`db.exec("BEGIN")` and `db.exec("COMMIT")`.
+
 ### Experimental better-sqlite3 classes
 
 Set `PERRY_BS3_OWNER=1` when running `perry compile` to use the stdlib classes

@@ -83,7 +83,16 @@ impl InstanceofRhs {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
+pub extern "C" fn js_instanceof_dynamic(value: f64, type_ref: f64) -> f64 {
+    instanceof_dynamic::<true>(value, type_ref)
+}
+
+/// `value instanceof type_ref`. Without `ASK_HOOK` it is OrdinaryHasInstance:
+/// `type_ref`'s own `@@hasInstance` is not consulted. That hook may be the
+/// caller (`Function.prototype[Symbol.hasInstance].call(this, value)`), and
+/// asking it again would never end.
+#[inline(always)]
+pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref: f64) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     // A typed array against the realm's typed-array constructor, answered from
     // structure before any other classification (none of which concerns them).
@@ -136,17 +145,18 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     // its intrinsic one: a linked function's `@@hasInstance` is GetMethod's
     // full [[Get]] over its chain (the intrinsic thunk, reached, answers the
     // same ordinary walk).
-    let linked = rhs.closure.is_some_and(|(closure, _)| unsafe {
-        linked_chain_may_hook(
-            closure,
-            crate::symbol::well_known_symbol("hasInstance") as usize,
-        )
-    });
+    let linked = ASK_HOOK
+        && rhs.closure.is_some_and(|(closure, _)| unsafe {
+            linked_chain_may_hook(
+                closure,
+                crate::symbol::well_known_symbol("hasInstance") as usize,
+            )
+        });
     let symbols_absent = !linked
         && rhs.closure.is_some_and(|(closure, _)| unsafe {
             crate::closure::props::proves_no_symbols(closure as usize)
         });
-    if !symbols_absent {
+    if ASK_HOOK && !symbols_absent {
         let hi_sym = crate::symbol::well_known_symbol("hasInstance");
         if !hi_sym.is_null() {
             let hi_f64 = f64::from_bits(crate::value::JSValue::pointer(hi_sym as *const u8).bits());
@@ -260,6 +270,8 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     if matches!(rhs.kind, RhsKind::Bound) {
         let (closure, _) = rhs.closure.unwrap();
         let target = crate::closure::js_closure_get_capture_f64(closure, 0);
+        // OrdinaryHasInstance step 2 is InstanceofOperator on the target: its
+        // hook is asked in either form.
         return js_instanceof_dynamic(value, target);
     }
     // Class identity comes from the constructor function object. Numeric
@@ -277,6 +289,15 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
             } else {
                 TAG_FALSE
             });
+        }
+        if !ASK_HOOK {
+            return super::static_dispatch::class_ordinary_has_instance(
+                value,
+                class_id,
+                type_ref,
+                primitive,
+                lhs_non_proxy,
+            );
         }
         // A class function object had its `@@hasInstance` resolved above on
         // its actual chain (`linked_chain_may_hook`, then the complete read).

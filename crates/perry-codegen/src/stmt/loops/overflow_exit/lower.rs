@@ -281,7 +281,7 @@ fn store_overflow_exit_counter(ctx: &mut FnCtx<'_>, counter_id: u32, value: &str
     }
     if let Some(slot) = f64_slot {
         let as_double = blk.sitofp(I32, value, DOUBLE);
-        blk.store(DOUBLE, &as_double, &slot);
+        crate::expr::int_or_miss::store_number(ctx, counter_id, &as_double, &slot);
     }
 }
 

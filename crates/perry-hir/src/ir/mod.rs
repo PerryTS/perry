@@ -18,6 +18,8 @@ pub use native_function_source::{
 };
 mod constants;
 mod decl;
+mod export_names;
+pub use export_names::{default_import_binds_namespace, module_exports_name};
 mod expr;
 mod module;
 mod object_literal;
@@ -89,7 +91,7 @@ pub use stmt::{CatchClause, Stmt, SwitchCase};
 // ---- expr.rs ----
 pub use expr::{
     ArrayBirthLayout, ArrayLikeSource, BirthLayout, BoxedPrimitiveKind, ClassFreshStaticInit, Expr,
-    ObjectPart, PathWin32Method, ProcessStdinLifecycleMethod, WithSetFallback,
+    ObjectPart, PathWin32Method, ProcessStdinLifecycleMethod, ValueKinds, WithSetFallback,
 };
 
 // ---- ops.rs ----

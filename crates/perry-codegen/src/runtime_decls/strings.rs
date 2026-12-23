@@ -780,6 +780,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("perry_wpfacts_check_call", PTR, &[DOUBLE, I64, I64]);
     module.declare_function("perry_wpfacts_check_call_miss", I32, &[PTR, I64]);
     module.declare_function("perry_wpfacts_check_miss", I32, &[DOUBLE, I64]);
+    module.declare_function("perry_wpfacts_is_class_object", I32, &[DOUBLE, I32]);
     if crate::verify_facts::dce_enabled() {
         module.declare_function("llvm.trap", crate::types::VOID, &[]);
     }
@@ -838,6 +839,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         // VR-4b: the receiver of a record-array intrinsic.
         module.declare_function("perry_verify_facts_record_array", I32, &[DOUBLE, I64, I64]);
         module.declare_function("perry_verify_facts_entry", crate::types::VOID, &[I64, I64]);
+        module.declare_function(
+            "perry_verify_facts_value",
+            crate::types::VOID,
+            &[DOUBLE, I64, I64, I64],
+        );
         // VFPROM1: a native `promise<T>` result and its payload kind.
         module.declare_function(
             "perry_verify_facts_native_promise",

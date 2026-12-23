@@ -1,6 +1,5 @@
 {
   "per_file": {
-    "crates/perry-ext-http/src/agent.rs": 1,
     "crates/perry-ext-http/src/client_request_surface.rs": 2,
     "crates/perry-ext-http/src/server/handle_dispatch.rs": 2,
     "crates/perry-ext-http/src/server/request.rs": 7,
@@ -16,14 +15,10 @@
     "crates/perry-stdlib/src/streams/tee.rs": 2,
     "crates/perry-stdlib/src/string_decoder.rs": 3,
     "crates/perry-stdlib/src/tls.rs": 4,
-    "crates/perry-stdlib/src/webcrypto/encapsulation.rs": 5,
-    "crates/perry-stdlib/src/webcrypto/key_object.rs": 1,
-    "crates/perry-stdlib/src/webcrypto/keys.rs": 35,
-    "crates/perry-stdlib/src/webcrypto/util.rs": 1,
     "crates/perry-stdlib/src/worker_threads.rs": 8,
     "crates/perry-stdlib/src/worker_threads/direct_message.rs": 2,
     "crates/perry-stdlib/src/worker_threads/worker_surface.rs": 1
   },
   "schema_version": 3,
-  "total": 98
+  "total": 55
 }

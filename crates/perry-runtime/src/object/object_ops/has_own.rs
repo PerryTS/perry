@@ -917,7 +917,12 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
         let name_len = (*key_str).byte_len as usize;
         let key_name = match std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) {
             Ok(s) => s,
-            Err(_) => return f64::from_bits(TAG_FALSE),
+            // A lone surrogate: the property itself knows its attributes.
+            Err(_) => {
+                let key = crate::value::js_nanbox_string(key_str as i64);
+                let enumerable = super::super::own_property_is_enumerable(obj_value, key);
+                return f64::from_bits(if enumerable { TAG_TRUE } else { TAG_FALSE });
+            }
         };
         if let Some(result) = super::super::array_property_is_enumerable(obj, key_str, key_name) {
             return result;

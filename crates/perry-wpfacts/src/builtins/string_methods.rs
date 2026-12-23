@@ -5,6 +5,7 @@
 //! `replace` is given, and the result type. A method a program replaced
 //! (`intrinsic_miss`) still runs what was stored, beside the rule.
 
+use super::call_effects::site_births::{declared_array, site_part};
 use super::collections::cb_call;
 use super::*;
 
@@ -620,7 +621,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             if str_regexp_create_on() {
                 regexp_create(m, call, arg0, name, s, c.ret);
             } else {
-                generic_result(m, call);
+                ret_undescribed(m, call);
             }
             return true;
         }
@@ -765,6 +766,41 @@ pub(super) fn regexp_described(name: &str) -> bool {
 fn rx_match_all_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_RXMATCHALL").as_deref() != Ok("0"))
+}
+
+/// `indices` of the `exec` record `rec` of regexp `t` (22.2.7.2 steps 34-35,
+/// 22.2.7.8 MakeMatchIndicesIndexPairArray): an Array with an element for
+/// each group from 0, a pair Array of the capture's start and end
+/// (22.2.7.7 GetMatchIndexPair) or `undefined` for a group that took no part,
+/// and `groups`: `undefined`, or, when the pattern names a group, an object
+/// without a prototype that holds the same pairs under the names.
+fn match_indices(m: &mut Model, t: Tok, rec: Tok, call: CallId) {
+    const RULE: &str = "MakeMatchIndicesIndexPairArray";
+    if m.match_indices_sabotage {
+        return;
+    }
+    let pair = declared_array(m, call, RULE, 0, 2);
+    let ends = m.field_any(pair);
+    m.add_prim(ends, prim::NUM);
+    let indices = site_part(m, call, "Array", true, (RULE, 1));
+    let elems = m.field_any(indices);
+    m.add_tok(elems, pair);
+    m.add_prim(elems, prim::UNDEF);
+    let ga = m.atom("groups");
+    let gf = m.field(indices, ga);
+    m.add_prim(gf, prim::UNDEF);
+    if m.regexp_may_name_groups(t) {
+        let g = site_part(m, call, "groups", false, (RULE, 2));
+        let named = m.field_any(g);
+        m.add_tok(named, pair);
+        m.add_prim(named, prim::UNDEF);
+        m.add_tok(gf, g);
+    }
+    let ia = m.atom("indices");
+    let f = m.field(rec, ia);
+    m.add_tok(f, indices);
+    // A regexp of unknown flags may leave it out.
+    m.add_prim(f, prim::UNDEF);
 }
 
 /// Rule RT (`regex_tail`): the record `rec` of `exec` on receiver `t`
@@ -920,6 +956,9 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
                 let f = m.field(rec, a);
                 m.add_tok(f, g);
             }
+            if m.regexp_may_have_indices(t) {
+                match_indices(m, t, rec, call);
+            }
             exec_captures(m, t, rec, c.arg(0).copied());
             ret_tok(m, call, rec);
             ret_prim(m, call, prim::NULL);
@@ -934,7 +973,7 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             ret_tok(m, call, a);
             ret_prim(m, call, prim::NULL);
         }
-        _ => generic_result(m, call),
+        _ => ret_undescribed(m, call),
     }
 }
 
@@ -1120,15 +1159,4 @@ fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> Node
         move |m, tg, call| m.cons(tg, Cons::New { call }),
     );
     ret
-}
-
-/// The result shape of a method of a primitive's chain the model does not
-/// describe one by one (DECISIONS 184: the unit boundary describes a
-/// `primbox` container beside the primitives): every primitive, or a
-/// container of them. The operands are what these rules make exact; the
-/// result types stay as `prim_method_generic` gave them.
-fn generic_result(m: &mut Model, call: CallId) {
-    ret_prim(m, call, prim::ALL);
-    let pb = site_tmpl(m, call, "primbox");
-    ret_tok(m, call, pb);
 }

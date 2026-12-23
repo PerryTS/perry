@@ -80,6 +80,14 @@ impl WeakLiveness for HostLiveness<'_> {
             }
         }
     }
+    /// The slot stays as it is. An array that grew has two addresses on a
+    /// host heap, and the host keeps both while either is live: the stub
+    /// traces the array, and the growth's `transfer` made the array trace its
+    /// source (`gc::external::array_growth`). The stub's liveness is the
+    /// array's, and no cycle frees the stub under a kept slot.
+    fn current_target(&self, target_bits: u64) -> u64 {
+        target_bits
+    }
     unsafe fn as_live_array(&self, bits: u64) -> Option<*mut ArrayHeader> {
         let address = self.live_address(bits)?;
         let header = crate::gc::host_header(address)?;

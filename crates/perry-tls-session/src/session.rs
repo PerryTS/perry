@@ -336,9 +336,20 @@ impl TlsSession {
     }
 }
 
+/// Node's code for a client that sent no certificate to a server that needs one.
+pub const NO_PEER_CERTIFICATE: &str = "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE";
+
 fn failure_of(error: &rustls::Error) -> Failure {
     Failure {
-        code: turnloop_tls::node_error_code(error),
+        code: match error {
+            rustls::Error::NoCertificatesPresented => NO_PEER_CERTIFICATE,
+            rustls::Error::PeerIncompatible(
+                rustls::PeerIncompatible::Tls12NotOffered
+                | rustls::PeerIncompatible::Tls12NotOfferedOrEnabled
+                | rustls::PeerIncompatible::SupportedVersionsExtensionRequired,
+            ) => "ERR_SSL_UNSUPPORTED_PROTOCOL",
+            _ => turnloop_tls::node_error_code(error),
+        },
         message: error.to_string(),
     }
 }

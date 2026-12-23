@@ -229,27 +229,41 @@ pub(crate) fn connect_options(options: Option<f64>, port: u16, host: &str) -> f6
     connect.get()
 }
 
+const RESOLUTION: [(&str, &[u8]); 5] = [
+    ("lookup", b"lookup"),
+    ("family", b"family"),
+    ("hints", b"hints"),
+    ("autoSelectFamily", b"autoSelectFamily"),
+    (
+        "autoSelectFamilyAttemptTimeout",
+        b"autoSelectFamilyAttemptTimeout",
+    ),
+];
+
 /// A copy of `options`' resolution options, which later changes to the
-/// caller's object do not reach.
-pub(crate) fn resolution_options(options: f64) -> f64 {
+/// caller's object do not reach. `None` when it sets none.
+pub(crate) fn resolution_options(options: f64) -> Option<f64> {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
-    let copy = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-    copy_resolution(options.get(), copy.get());
-    copy.get()
+    let mut copy = None;
+    for (key, name) in RESOLUTION {
+        // SAFETY: `options` is a live value of this agent.
+        let value = scope.root_nanbox(unsafe { perry_ffi::runtime_get(options.get(), name) });
+        if !JsValue::from_bits(value.get().to_bits()).is_undefined() {
+            let copy = copy.get_or_insert_with(|| {
+                scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()))
+            });
+            p::own_set(copy.get(), key, value.get());
+        }
+    }
+    copy.map(|copy| copy.get())
 }
 
 fn copy_resolution(from: f64, into: f64) {
     let scope = TransientRootScope::enter();
     let from = scope.root_nanbox(from);
     let into = scope.root_nanbox(into);
-    for key in [
-        "lookup",
-        "family",
-        "hints",
-        "autoSelectFamily",
-        "autoSelectFamilyAttemptTimeout",
-    ] {
+    for (key, _) in RESOLUTION {
         let value = scope.root_nanbox(field(from.get(), key));
         if !JsValue::from_bits(value.get().to_bits()).is_undefined() {
             p::own_set(into.get(), key, value.get());

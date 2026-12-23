@@ -1480,7 +1480,9 @@ fn lower_stmt_inner(
             });
         }
         ast::Stmt::While(while_stmt) => {
+            let outer = std::mem::replace(&mut ctx.in_module_loop, true);
             let condition = lower_expr(ctx, &while_stmt.test)?;
+            ctx.in_module_loop = outer;
             // A loop owns its block's statement list exactly as in a function
             // body (`lower_control_body_stmt`): a module-level loop lowers
             // like the same loop anywhere else.
@@ -1495,8 +1497,10 @@ fn lower_stmt_inner(
             module.init.push(Stmt::While { condition, body });
         }
         ast::Stmt::DoWhile(do_while_stmt) => {
+            let outer = std::mem::replace(&mut ctx.in_module_loop, true);
             let body = crate::lower_decl::lower_control_body_stmt(ctx, &do_while_stmt.body)?;
             let condition = lower_expr(ctx, &do_while_stmt.test)?;
+            ctx.in_module_loop = outer;
             module.init.push(Stmt::DoWhile { body, condition });
         }
         ast::Stmt::Labeled(labeled_stmt) => {
@@ -1738,6 +1742,12 @@ fn lower_stmt_inner(
                                         true,
                                         false,
                                     )?;
+                                    for stmt in &stmts {
+                                        crate::lower_decl::collect_let_decls_in_stmt(
+                                            stmt,
+                                            &mut ctx.classic_for_lexical_bindings,
+                                        );
+                                    }
                                     module.init.extend(stmts);
                                     None
                                 } else {

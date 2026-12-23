@@ -131,10 +131,11 @@ struct BodySharedCaptures {
     census: DeclCensus,
 }
 
-pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) {
+/// Returns the bindings it turned into cells.
+pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<LocalId> {
     // Bisection escape hatch (#5951): disable the desugar to isolate its effect.
     if std::env::var("PERRY_NO_5951").is_ok() {
-        return;
+        return HashSet::new();
     }
     // Module-level bisection gate (#6089 diagnosis): skip the desugar for any
     // module whose name contains one of the comma-separated substrings.
@@ -144,7 +145,7 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) {
             .filter(|s| !s.is_empty())
             .any(|s| module.name.contains(s))
         {
-            return;
+            return HashSet::new();
         }
     }
     // ---- detection, kept PER BODY ------------------------------------------
@@ -198,7 +199,7 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) {
         all_shared.extend(shared.ids.iter().copied());
     }
     if all_shared.is_empty() {
-        return;
+        return HashSet::new();
     }
     let mut shared_by_class: HashMap<String, HashSet<LocalId>> = HashMap::new();
     for shared in fn_shared.iter().chain(std::iter::once(&init_shared)) {
@@ -359,6 +360,7 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) {
             per_fn.join(" ")
         );
     }
+    all_shared
 }
 
 /// The ids in `f`'s own scope (params + `Let`s, descending into nested
@@ -440,7 +442,7 @@ struct DeclSite {
 /// params and bodies), in execution order, plus the `var` re-declarations that
 /// are real writes to a class-captured binding.
 #[derive(Default, Debug)]
-struct DeclCensus {
+pub(super) struct DeclCensus {
     sites: HashMap<LocalId, Vec<DeclSite>>,
     /// Ids re-declared (`var x = v` after the body-entry `var` slot) at a point
     /// where a class has ALREADY captured the binding, or inside a loop that
@@ -450,7 +452,7 @@ struct DeclCensus {
 }
 
 impl DeclCensus {
-    fn of_body(params: &[Param], body: &[Stmt]) -> Self {
+    pub(super) fn of_body(params: &[Param], body: &[Stmt]) -> Self {
         let mut census = DeclCensus::default();
         let mut walker = CensusWalker::new(&mut census);
         let scope = walker.open_scope();
@@ -470,7 +472,7 @@ impl DeclCensus {
     /// `var` captured by a class on the value-snapshot path, so class members
     /// never saw later writes and their own writes were lost. Declarations of
     /// one id in different closure scopes stay ambiguous (#6089).
-    fn is_one_binding(&self, id: LocalId) -> bool {
+    pub(super) fn is_one_binding(&self, id: LocalId) -> bool {
         match self.sites.get(&id).map(Vec::as_slice) {
             None | Some([]) => false,
             Some([_]) => true,
@@ -1099,7 +1101,7 @@ fn find_cap_arg_news_stmt(stmt: &Stmt, out: &mut Vec<(String, Vec<LocalId>)>) {
     for_each_top_expr(stmt, &mut |e| find_cap_arg_news_expr(e, out));
 }
 
-fn find_cap_arg_news_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
+pub(super) fn find_cap_arg_news_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
     if let Expr::New {
         class_name,
         args,
@@ -1280,7 +1282,7 @@ fn find_regs_stmt(stmt: &Stmt, out: &mut Vec<(String, Vec<LocalId>)>) {
     for_each_top_expr(stmt, &mut |e| find_regs_expr(e, out));
 }
 
-fn find_regs_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
+pub(super) fn find_regs_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
     let registration = match expr {
         Expr::RegisterClassCaptures {
             class_name,
@@ -1322,7 +1324,7 @@ fn find_regs_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
 }
 
 /// Call `f` on each nested statement body of `stmt` (NOT `stmt` itself).
-fn for_each_child_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Stmt)) {
+pub(super) fn for_each_child_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Stmt)) {
     match stmt {
         Stmt::If {
             then_branch,
@@ -1367,7 +1369,7 @@ fn for_each_child_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Stmt)) {
 
 /// Call `f` on each TOP-LEVEL expression of `stmt` (child exprs handled by the
 /// expr walker). Statement bodies are covered by `for_each_child_stmt`.
-fn for_each_top_expr(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
+pub(super) fn for_each_top_expr(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
     match stmt {
         Stmt::Let { init: Some(e), .. } | Stmt::Expr(e) | Stmt::Throw(e) => f(e),
         Stmt::Return(Some(e), _) => f(e),
@@ -1439,7 +1441,114 @@ fn is_redundant_env_propagation(items: &[Expr], index_uses: &HashSet<LocalId>) -
     index_uses.contains(&written) && matches!(value.as_ref(), Expr::LocalGet(id) if *id == written)
 }
 
-fn rewrite_stmts(stmts: &mut [Stmt], shared: &HashSet<LocalId>, index_uses: &HashSet<LocalId>) {
+/// Give each binding a fresh cell holding its current value: `id = [id[0]]`.
+pub(super) fn copy_cells(ids: &[LocalId]) -> Expr {
+    let mut copies: Vec<Expr> = ids
+        .iter()
+        .map(|&id| {
+            let value = Expr::IndexGet {
+                byte_end: 0,
+                element_offset: 0,
+                byte_offset: 0,
+                object: Box::new(Expr::LocalGet(id)),
+                index: Box::new(Expr::Integer(0)),
+            };
+            Expr::LocalSet(id, Box::new(Expr::Array(vec![value], None)))
+        })
+        .collect();
+    match copies.len() {
+        1 => copies.remove(0),
+        _ => Expr::Sequence(copies),
+    }
+}
+
+pub(super) fn run_before_update(update: &mut Option<Expr>, first: Expr) {
+    *update = Some(match update.take() {
+        Some(original) => Expr::Sequence(vec![first, original]),
+        None => first,
+    });
+}
+
+fn take(e: &mut Expr) -> Expr {
+    std::mem::replace(e, Expr::Undefined)
+}
+
+/// The array and set mutations that name their receiver by a bare local, as
+/// the method call on the receiver's value. A cell is not the receiver.
+fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
+    let (id, method) = match expr {
+        Expr::ArrayPush {
+            array_id,
+            field_writeback: None,
+            ..
+        }
+        | Expr::ArrayPushSpread { array_id, .. } => (*array_id, "push"),
+        Expr::ArrayPop(id) => (*id, "pop"),
+        Expr::ArrayShift(id) => (*id, "shift"),
+        Expr::ArrayUnshift { array_id, .. } => (*array_id, "unshift"),
+        Expr::ArraySplice { array_id, .. } => (*array_id, "splice"),
+        Expr::ArrayCopyWithin { array_id, .. } => (*array_id, "copyWithin"),
+        Expr::SetAdd { set_id, .. } => (*set_id, "add"),
+        _ => return None,
+    };
+    if !ids.contains(&id) {
+        return None;
+    }
+    let callee = Box::new(Expr::PropertyGet {
+        object: Box::new(Expr::LocalGet(id)),
+        property: method.to_string(),
+        byte_offset: 0,
+        byte_end: 0,
+    });
+    let args = match expr {
+        Expr::ArrayPushSpread { source, .. } => {
+            return Some(Expr::CallSpread {
+                callee,
+                args: vec![CallArg::Spread(take(source))],
+                type_args: Vec::new(),
+                byte_offset: 0,
+                byte_end: 0,
+                callee_text: None,
+            });
+        }
+        Expr::ArrayPush { value, .. }
+        | Expr::ArrayUnshift { value, .. }
+        | Expr::SetAdd { value, .. } => vec![take(value)],
+        Expr::ArraySplice {
+            start,
+            delete_count,
+            items,
+            ..
+        } => {
+            let mut args = vec![take(start)];
+            args.extend(delete_count.as_deref_mut().map(take));
+            args.append(items);
+            args
+        }
+        Expr::ArrayCopyWithin {
+            target, start, end, ..
+        } => {
+            let mut args = vec![take(target), take(start)];
+            args.extend(end.as_deref_mut().map(take));
+            args
+        }
+        _ => Vec::new(),
+    };
+    Some(Expr::Call {
+        callee,
+        args,
+        type_args: Vec::new(),
+        byte_offset: 0,
+        byte_end: 0,
+        callee_text: None,
+    })
+}
+
+pub(super) fn rewrite_stmts(
+    stmts: &mut [Stmt],
+    shared: &HashSet<LocalId>,
+    index_uses: &HashSet<LocalId>,
+) {
     for s in stmts.iter_mut() {
         rewrite_stmt(s, shared, index_uses);
     }
@@ -1528,23 +1637,7 @@ fn rewrite_stmt(stmt: &mut Stmt, shared: &HashSet<LocalId>, index_uses: &HashSet
                 // iteration attached to the old cell.  Insert this AFTER the
                 // ordinary rewrite so the whole-cell LocalSet is not itself
                 // changed into an IndexSet.
-                let freshen = Expr::LocalSet(
-                    id,
-                    Box::new(Expr::Array(
-                        vec![Expr::IndexGet {
-                            byte_end: 0,
-                            element_offset: 0,
-                            byte_offset: 0,
-                            object: Box::new(Expr::LocalGet(id)),
-                            index: Box::new(Expr::Integer(0)),
-                        }],
-                        None,
-                    )),
-                );
-                *update = Some(match update.take() {
-                    Some(original) => Expr::Sequence(vec![freshen, original]),
-                    None => freshen,
-                });
+                run_before_update(update, copy_cells(&[id]));
             }
         }
         Stmt::Labeled { body, .. } => rewrite_stmt(body, shared, index_uses),
@@ -1592,6 +1685,9 @@ fn rewrite_expr(expr: &mut Expr, shared: &HashSet<LocalId>, index_uses: &HashSet
         rewrite_expr(value, shared, index_uses)
     }) {
         return;
+    }
+    if let Some(call) = receiver_local_call(expr, index_uses) {
+        *expr = call;
     }
     match expr {
         // A member's write to a captured local arrives wrapped by the field

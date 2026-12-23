@@ -1087,6 +1087,12 @@ fn elision_for(
             out.frame_closures
                 .insert(s.func_id, (s.verdict.clone(), s.targets.clone()));
         }
+        out.unread_methods = pf
+            .unread_methods
+            .iter()
+            .filter(|(m, _)| *m as usize == module)
+            .map(|&(_, func_id)| func_id)
+            .collect();
     }
     // The certificate is the decision; the driver only names its entry.
     // Keep this before early returns so disabled worlds are asserted too.
@@ -1473,6 +1479,11 @@ fn elision_for(
             .and_modify(|f| *f &= *flags)
             .or_insert(*flags);
     }
+    if perry_codegen::verify_facts::enabled() {
+        let kinds = mb.value_kinds.iter();
+        out.value_kinds
+            .extend(kinds.map(|(at, key, kinds)| ((*at, key.clone()), *kinds)));
+    }
     // Quiet sites (wpfacts `quiet_sites`): empty with
     // `PERRY_FACTS_QUIET_SITES=0`, and when interpreted code can run.
     let quiet = perry_wpfacts::quiet_sites_enabled();
@@ -1511,7 +1522,7 @@ fn elision_for(
         if b.await_site {
             let sabotage = pf.sabotage.as_deref() == Some("awaitsite");
             if sabotage || !b.top {
-                let claim = if sabotage {
+                let mut claim = if sabotage {
                     perry_codegen::FactsResume::default()
                 } else {
                     perry_codegen::FactsResume {
@@ -1522,6 +1533,10 @@ fn elision_for(
                         zero_tol: b.zero_tol,
                     }
                 };
+                if pf.sabotage.as_deref() == Some("awaitsite-class") {
+                    // Classes 1 and 2 of a program, exchanged.
+                    claim.classes.iter_mut().for_each(|c| *c ^= 3);
+                }
                 out.resume_inputs.insert(*id, claim);
             }
         }
@@ -1748,7 +1763,8 @@ fn elision_for(
         }
         // POLYCALL2: per receiver class the holder's method symbol; every
         // record at the offset must name the same bodies, every body a
-        // symbol, or the offset has none.
+        // symbol, or the offset has none. R-ABSENT-ARM: and the same classes
+        // that lack the method.
         let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
         for s in pf
             .sites
@@ -1782,10 +1798,14 @@ fn elision_for(
             .flatten();
             match (named, out.class_method_calls.get_mut(&at)) {
                 (Some(targets), None) => {
-                    let call = perry_codegen::ClassMethodCall { nullish, targets };
+                    let call = perry_codegen::ClassMethodCall {
+                        nullish,
+                        targets,
+                        absent: s.class_absent.clone(),
+                    };
                     out.class_method_calls.insert(at, call);
                 }
-                (Some(n), Some(prev)) if prev.targets == n => {
+                (Some(n), Some(prev)) if prev.targets == n && prev.absent == s.class_absent => {
                     prev.nullish = prev.nullish.zip(nullish).map(|(a, b)| a || b);
                 }
                 _ => {

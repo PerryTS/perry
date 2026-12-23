@@ -45,7 +45,7 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
     type HmacSha256 = Hmac<Sha256>;
 
     let key = secret_bytes_from_ptr(key_ptr);
-    let data = bytes_from_ptr(data_ptr);
+    let data = utf8_bytes_from_ptr(data_ptr);
     let mut mac = match HmacSha256::new_from_slice(&key) {
         Ok(m) => m,
         Err(_) => return alloc_buffer_from_slice(&[]),

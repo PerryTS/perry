@@ -1,0 +1,1 @@
+- `find`, `findIndex`, `findLast` and `findLastIndex` pass `undefined` for an index that the callback removed (`pop`, `shift`, `splice`, a smaller `length`). The whole-program facts left that value out, so `v === undefined` was folded to `false`.

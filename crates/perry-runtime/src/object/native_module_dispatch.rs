@@ -470,6 +470,7 @@ mod cjs_default_dispatch_tests {
         "querystring.default",
         "repl.default",
         "sea.default",
+        "sqlite.default",
         "url.default",
         "util.default",
         "wasi.default",

@@ -1,5 +1,6 @@
 # Build artifacts
 target/
+target-instr/
 *.o
 *.app/
 __pycache__/

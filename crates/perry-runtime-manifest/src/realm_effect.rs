@@ -74,7 +74,15 @@ impl<'de> Deserialize<'de> for RealmName {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealmSlotStep {
+    /// The elements present: what a Get finds at an index HasProperty held
+    /// for, or the elements as a store destination.
     Elems,
+    /// What Get(O, k) finds at an index below the length the native read at
+    /// its entry, with no HasProperty test before it (`got(s)`: ECMA-262
+    /// 23.1.3.12.1 FindViaPredicate step 4.b): the elements, and
+    /// `undefined` where the index is absent. A value only: no store goes
+    /// there.
+    Got,
     /// The values iterating the slot yields (`iterated(s)`): GetIterator,
     /// then each IteratorStepValue (ECMA-262 7.4.3, 7.4.10), as a WebIDL
     /// `sequence<T>` conversion reads them; the iteration protocol calls
@@ -135,6 +143,10 @@ pub enum RealmProtocol {
     /// `[util.inspect.custom]` hook and the few labels printed before the
     /// depth check; no own value is read.
     ShallowInspect,
+    /// Node's `util.inspect(v)` at its default depth (the received value in
+    /// an `ERR_OUT_OF_RANGE` message that is no Number or BigInt): the
+    /// `[util.inspect.custom]` hook of the value and of each value shown.
+    Inspect,
     /// HTML 2.7.3 StructuredSerialize, the poster's side of a message
     /// (`postMessage(v)`, `structuredClone(v)`): a [[Get]] of every own
     /// enumerable String key, deep, so own getters run at the posting
@@ -1710,6 +1722,11 @@ fn effect_block(
                         "{at}: `proto(..)` is a value, not a store destination"
                     ));
                 }
+                if dst.steps.contains(&RealmSlotStep::Got) {
+                    return Err(format!(
+                        "{at}: `got(..)` is a value, not a store destination"
+                    ));
+                }
             }
             // Both are inputs of the call: values, never its result.
             RealmEffect::SetsProto { obj, proto } => {
@@ -1788,6 +1805,7 @@ pub mod emit {
         };
         let steps = list(&s.steps, |step| match step {
             RealmSlotStep::Elems => format!("{p}RealmSlotStep::Elems"),
+            RealmSlotStep::Got => format!("{p}RealmSlotStep::Got"),
             RealmSlotStep::Iterated => format!("{p}RealmSlotStep::Iterated"),
             RealmSlotStep::OwnValues => format!("{p}RealmSlotStep::OwnValues"),
             RealmSlotStep::StrKey => format!("{p}RealmSlotStep::StrKey"),
@@ -2022,6 +2040,31 @@ mod operand_tests {
             items: vec![array].into(),
         };
         assert!(validate_effects("f", &[RealmEffect::Returns(nested)], &|_| true).is_err());
+    }
+
+    /// `got(s)` is what a Get found: `elems(s)` is the store destination.
+    #[test]
+    fn got_is_a_value_and_no_store_destination() {
+        let store = |step| {
+            [RealmEffect::Stores {
+                src: RealmOperand::Slot(RealmSlot {
+                    root: RealmSlotRoot::Arg(0),
+                    steps: Cow::Borrowed(&[]),
+                }),
+                dst: RealmSlot {
+                    root: RealmSlotRoot::This,
+                    steps: vec![step].into(),
+                },
+                interface: None,
+            }]
+        };
+        let names = |_: &str| true;
+        assert_eq!(
+            validate_effects("t", &store(RealmSlotStep::Elems), &names),
+            Ok(())
+        );
+        let refused = validate_effects("t", &store(RealmSlotStep::Got), &names).unwrap_err();
+        assert!(refused.contains("not a store destination"), "{refused}");
     }
 
     #[test]

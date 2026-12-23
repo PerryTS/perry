@@ -1023,6 +1023,7 @@ pub(crate) fn try_lower_optional_method_call(
         callee,
         args,
         byte_offset,
+        callee_text,
         ..
     } = call
     else {
@@ -1040,7 +1041,9 @@ pub(crate) fn try_lower_optional_method_call(
         return Ok(None);
     }
     let lanes = crate::codegen::static_constfn::static_method_lanes(ctx, object, property);
-    lower_split_method_call(
+    // The call is lowered here, not by the `Call` arm that publishes its text.
+    let enclosing = ctx.strings.replace_pending_callee_text(callee_text.clone());
+    let result = lower_split_method_call(
         ctx,
         object,
         property,
@@ -1049,8 +1052,9 @@ pub(crate) fn try_lower_optional_method_call(
         &lanes,
         Some(condition),
         continuation,
-    )
-    .map(Some)
+    );
+    ctx.strings.replace_pending_callee_text(enclosing);
+    result.map(Some)
 }
 
 pub fn try_lower_native_method_str_dispatch(

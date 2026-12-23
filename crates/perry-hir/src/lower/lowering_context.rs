@@ -539,7 +539,7 @@ pub struct LoweringContext {
     /// Function return types: func_name -> return_type
     /// Tracks return types of user-defined functions for call-site type inference
     pub(crate) func_return_types: Vec<(String, Type)>,
-    /// Resolved types from external type checker (tsgo): byte_position -> Type
+    /// Resolved types from external type checker (TypeScript): byte_position -> Type
     /// Populated before lowering when --type-check is enabled
     pub resolved_types: Option<std::collections::HashMap<u32, Type>>,
     /// Module-level variable names pre-registered in the forward-declaration pass.
@@ -601,6 +601,9 @@ pub struct LoweringContext {
     /// `inside_block_scope == 0`; `const captured = i` inside a top-level for
     /// loop must still be per-iteration box, not a shared global slot.
     pub(crate) inside_block_scope: usize,
+    /// A part of a module-level loop that no block scope covers is being
+    /// lowered: the condition of a `while`, a `do` loop.
+    pub(crate) in_module_loop: bool,
     /// The names each namespace's blocks export, by qualified namespace name
     /// (`Outer.Inner`). A block reaches another block's exports as
     /// properties of the shared namespace object.
@@ -1084,6 +1087,11 @@ pub struct LoweringContext {
     /// `ReferenceError`. Unlike `module_class_decl_names` this is NOT limited
     /// to top level and is never used for ClassId (re)allocation.
     pub(crate) class_decl_names_any_depth: std::collections::HashSet<String>,
+    /// Every name under which the module class table may hold a class of the
+    /// program: declarations, class expressions by their own or inferred name,
+    /// and imports from other files (`pre_scan_class_decl_names`). A native
+    /// parent with one of these names is evaluated (`native_parent_is_displaced`).
+    pub(crate) program_class_names: std::collections::HashSet<String>,
     /// Counter for generating anon-class names (`__AnonShape_N`).
     // #854: initialized in `new` but unread — anon-shape classes are now named
     // by content-addressed FNV hash (see `synthesize_anon_shape_class`), not by
@@ -1259,6 +1267,10 @@ pub struct LoweringContext {
     /// separate from `module_strict` because a `"use strict"` CommonJS file is
     /// strict yet still has CommonJS top-level `this`.
     pub(crate) module_goal_is_module: bool,
+    /// This code runs in a CommonJS module, whose function has the parameters
+    /// `__dirname` and `__filename`. Not in a `new Function` body, which sees
+    /// the global scope only.
+    pub(crate) commonjs_locals: bool,
     pub(crate) native_syntactic_module: bool,
     pub(crate) browser_code_type: Option<crate::BrowserCodeType>,
     pub(crate) native_completion_locals: HashMap<String, LocalId>,

@@ -910,6 +910,10 @@ pub struct ModuleBindings {
     /// integer Number at every copy and may lie past the int32 range, with
     /// the hull of its interval; sorted (`element_keys::collect_wide`).
     pub wide_keys: Vec<(u32, (i64, i64))>,
+    /// Check mode only (`value_kinds`): what each located read or call may
+    /// evaluate to (`perry_hir::ValueKinds`), by position and site key
+    /// (`perry_hir::Expr::value_site`), where that is not everything. Sorted.
+    pub value_kinds: Vec<(u32, String, u16)>,
     /// Quiet sites (`quiet_sites`): the named reads (byte offset, key) and
     /// the element sites (`element_offset`: reads, stores, updates) that run
     /// no program code at any copy, and the named reads and element reads
@@ -1321,7 +1325,12 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
 ///   the length is ⊤. A token no length rule touched has its birth length
 ///   (`Model::arr_len` is born from it), or none;
 /// - `fixed`: that interval is one value;
-/// - `dense`: born hole-free with `floor > 0` (Invariant D);
+/// - `dense`: born hole-free with `floor > 0` (Invariant D). A `slice`
+///   birth copies the holes of its receiver (ECMA-262 23.1.3.28 step 15.c
+///   skips an absent index), so it is dense only while none reached it: a
+///   receiver's hole is `undefined` in its hole node or, deleted or left by
+///   unknown code, among its elements (`Model::hole`), and both flow to the
+///   copy's;
 /// - `elem`: `rep_of` of its element node (`all_fields`), I32 for int32
 ///   Numbers with int demand, F64 for Numbers, else Boxed;
 /// - `noptr`: that node holds no pointer kind (R-NOPTR-ELEM,
@@ -1384,10 +1393,16 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
         }
         None => ElemRep::Boxed,
     };
+    let copied_hole = !m.slice_hole_sabotage
+        && m.tmpls[tm as usize].species.is_some()
+        && [m.holes.get(&t), m.all_fields.get(&t)]
+            .into_iter()
+            .flatten()
+            .any(|&n| m.nodes[n as usize].prim & crate::model::prim::UNDEF != 0);
     ArrRep {
         elem,
         floor,
-        dense: hole_free && floor > 0,
+        dense: hole_free && floor > 0 && !copied_hole,
         fixed,
         im: fixed && m.arr_immutable(t),
         at_rest: m.rest_tmpls.contains(&tm),
