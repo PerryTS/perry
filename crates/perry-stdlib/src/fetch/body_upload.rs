@@ -110,6 +110,7 @@ pub(super) fn abort(signal: *mut perry_runtime::ObjectHeader, reason: u64) {
         of_signal.map(|(id, _)| *id).collect()
     });
     for upload in aborted.into_iter().filter_map(take) {
+        crate::streams::discard_body(crate::streams::RsRef::from_bits(upload.stream));
         queue_promise_resolution(upload.promise, false, reason);
     }
 }
@@ -126,6 +127,17 @@ mod tests {
         let scope = RuntimeHandleScope::new();
         let signals =
             [0, 1].map(|_| scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0)));
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let stream = scope.root_nanbox_f64(unsafe {
+            crate::streams::js_readable_stream_new(undefined, undefined, undefined, 1.0)
+        });
+        let source = || crate::streams::RsRef::from_value(stream.get_nanbox_f64());
+        let read = scope.root_raw_mut_ptr(perry_runtime::js_promise_new());
+        read.with_mut_ptr(|read| unsafe {
+            crate::streams::collect_body(source(), read, String::new(), send);
+            crate::streams::native_enqueue(source(), b"before");
+        });
+        assert_eq!(crate::streams::collected_len(source()), Some(6));
         let ids = [(1 << 40, &signals[0]), ((1 << 40) + 1, &signals[1])];
         for (id, signal) in ids {
             let upload = Upload {
@@ -137,7 +149,7 @@ mod tests {
                     custom_headers: Vec::new(),
                     redirect: FetchRedirectMode::Follow,
                 },
-                stream: TAG_UNDEFINED,
+                stream: stream.get_nanbox_u64(),
                 signal: signal.with_mut_ptr(|signal: *mut u8| JSValue::pointer(signal).bits()),
                 promise: perry_runtime::js_promise_new_cross_thread() as usize,
             };
@@ -152,5 +164,11 @@ mod tests {
         abort(signals[0].get_raw_mut_ptr(), TAG_UNDEFINED);
         assert!(take(ids[0].0).is_none(), "the aborted fetch is gone");
         assert!(take(ids[1].0).is_some(), "another signal's fetch goes on");
+        unsafe { crate::streams::native_enqueue(source(), b"after") };
+        assert_eq!(
+            crate::streams::collected_len(source()),
+            Some(0),
+            "an aborted fetch keeps no bytes of its body"
+        );
     }
 }
