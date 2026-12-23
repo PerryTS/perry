@@ -698,13 +698,22 @@ fn key_changes_with_imported_class_codegen_surface() {
     assert_ne!(base_key, key_for(changed));
 
     // A computed or private field the parent gains moves the fields after it.
-    let unlisted = [(0, None), (1, None), (0, Some("#p".to_string()))].map(|field| {
+    // A symbol key and one known only at run time admit different accesses.
+    use perry_codegen::UnlistedField::{Computed, Private, WellKnownSymbol};
+    let unlisted = [
+        (0, Computed),
+        (1, Computed),
+        (0, Private("#p".to_string())),
+        (0, WellKnownSymbol("toStringTag")),
+    ]
+    .map(|field| {
         let mut changed = base.clone();
         changed.unlisted_fields = vec![field];
         key_for(changed)
     });
     assert!(!unlisted.contains(&base_key));
-    assert!(unlisted[0] != unlisted[1] && unlisted[0] != unlisted[2]);
+    let distinct: std::collections::HashSet<_> = unlisted.iter().collect();
+    assert_eq!(distinct.len(), unlisted.len());
 
     let mut changed = base.clone();
     changed.getter_names = vec!["other".into()];

@@ -4,7 +4,7 @@
 //! class brand is in the shape's brand list, so construction moves every
 //! instance of such a class off its birth ShapeId: each field initializer
 //! claims its entry (appended after the birth keys, into an inline slot the
-//! layout reserves for it, `private_field_slot_count_in`), and a class with
+//! layout reserves for it, `unlisted_field_slot_count_in`), and a class with
 //! private methods or accessors adds its brand. When the construction is
 //! deterministic, every completed instance carries the same facts:
 //!

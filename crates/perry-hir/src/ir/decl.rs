@@ -704,6 +704,16 @@ pub struct ClassField {
     pub byte_offset: u32,
 }
 
+impl ClassField {
+    /// Can this field's computed key be a string? Then it can define any
+    /// named member; a key known to be a symbol never does.
+    pub fn may_define_any_name(&self) -> bool {
+        self.key_expr
+            .as_ref()
+            .is_some_and(|key| key.known_symbol().is_none())
+    }
+}
+
 /// A global variable
 #[derive(Debug, Clone)]
 pub struct Global {
