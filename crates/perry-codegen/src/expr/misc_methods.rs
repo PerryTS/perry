@@ -144,6 +144,12 @@ fn iter_result_payload_is_int32(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     if std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("asyncint") {
         return true;
     }
+    chain_value_is_int32(ctx, value)
+}
+
+/// For an `e` with an i32 chain: its Number is an int32 and never -0, so the
+/// chain's result is the value and not only ToInt32 of it.
+pub(super) fn chain_value_is_int32(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     super::i32_temps::exact(ctx, value)
         && (matches!(
             value,
