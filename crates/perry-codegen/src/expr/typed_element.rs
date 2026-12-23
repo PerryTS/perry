@@ -627,7 +627,7 @@ fn int_value(ctx: &FnCtx<'_>, kind: u8, value: &Expr) -> bool {
 }
 
 /// `e`'s Number is never -0 (syntactic; `false` is the safe answer).
-fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+pub(super) fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
         Expr::Integer(_) => true,
         // A canonical i32 local, or a local whose every read is `sitofp` of
