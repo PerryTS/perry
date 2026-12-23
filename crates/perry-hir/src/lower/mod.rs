@@ -185,6 +185,7 @@ pub(crate) use typed_parse::{extract_typed_parse_source_order, resolve_typed_par
 mod array_fold;
 pub(crate) use array_fold::{is_known_array_prototype_method, try_fold_array_method_call};
 
+mod class_forward_capture;
 pub mod class_tdz;
 mod lower_module_fn;
 mod module_assigned_bindings;

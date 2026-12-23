@@ -678,6 +678,8 @@ pub fn lower_module_full_with_browser_context(
             ast_module,
         );
     let ast_module = private_statics.as_ref().unwrap_or(ast_module);
+    let forward_captures = super::class_forward_capture::rewrite(ast_module);
+    let ast_module = forward_captures.as_ref().unwrap_or(ast_module);
     // #7177: salt on the module NAME (checkout-invariant), not the absolute
     // source path, so the same source compiled from two directories emits the
     // same `__perry_cap_*` symbols.
