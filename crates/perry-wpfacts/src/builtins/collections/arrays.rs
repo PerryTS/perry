@@ -670,13 +670,31 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
         // `forEach` is declared, kept here: its declaration passes the
         // callback a Map/Set receiver's key as the second argument
         // (`prim(num) | elems(this)`), an array's is a number. `map` and
-        // `filter` run their declarations (`species(this, ...)`).
-        Some("forEach" | "findIndex" | "findLast" | "findLastIndex" | "flatMap") => {
+        // `filter` run their declarations (`species(this, ...)`). `find` is
+        // kept here for the absent indices its declaration does not name.
+        Some("forEach" | "find" | "findIndex" | "findLast" | "findLastIndex" | "flatMap") => {
             let Some(&cb) = c.arg(0) else {
                 return;
             };
             let this = this_arg(m, 1);
-            let r = cb_call(m, call, cb, this, vec![elems, num, recv], ArgList::Complete);
+            // FindViaPredicate (23.1.3.12.1) reads every index below `length`
+            // with no HasProperty test, so the callback gets `undefined` for a
+            // hole and for any index an array-like lacks. `forEach` and
+            // `flatMap` skip those.
+            let value = if matches!(name, Some("forEach" | "flatMap")) {
+                elems
+            } else {
+                let v = m.node_l("find-value");
+                m.edge(elems, v);
+                if m.is_arr(t) {
+                    let holes = m.hole(t);
+                    m.edge(holes, v);
+                } else {
+                    m.add_prim(v, prim::UNDEF);
+                }
+                v
+            };
+            let r = cb_call(m, call, cb, this, vec![value, num, recv], ArgList::Complete);
             match name {
                 Some("flatMap") => {
                     let out = site_tmpl(m, call, "Array");
@@ -696,7 +714,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     );
                     ret_tok(m, call, out);
                 }
-                Some("findLast") => {
+                Some("find" | "findLast") => {
                     m.edge(elems, c.ret);
                     ret_prim(m, call, prim::UNDEF);
                 }
