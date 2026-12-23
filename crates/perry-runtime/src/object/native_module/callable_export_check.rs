@@ -188,7 +188,10 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
                 "readline/promises",
                 "createInterface" | "Interface" | "Readline",
             )
-            | ("inspector", "open" | "close" | "url" | "waitForDebugger" | "Session")
+            | (
+                "inspector" | "inspector/promises",
+                "open" | "close" | "url" | "waitForDebugger" | "Session",
+            )
             | (
                 "inspector.Network",
                 "requestWillBeSent"
@@ -210,7 +213,6 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
                     | "domStorageItemsCleared"
                     | "registerStorage",
             )
-            | ("inspector/promises", "Session")
             | (
                 "inspector.Session" | "inspector/promises.Session",
                 "connect" | "connectToMainThread" | "disconnect" | "post" | "on" | "once",
@@ -1036,7 +1038,6 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("https", "Agent")
             | ("http2", "createServer")
             | ("http2", "createSecureServer")
-            | ("http2", "Server")
             | ("http2", "getDefaultSettings")
             | ("http2", "getPackedSettings")
             | ("http2", "getUnpackedSettings")
