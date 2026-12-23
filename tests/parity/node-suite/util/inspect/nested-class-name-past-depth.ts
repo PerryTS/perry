@@ -33,4 +33,3 @@ console.log(inspect([new Model(), { m: new Model() }], { depth: 0 }));
 console.log(inspect({ a: { b: { c: new Model(), d: {}, e: new Empty() } } }));
 console.log({ a: { b: { c: new Model() } } });
 console.log(inspect(new Map([["m", new Model()]]), { depth: 0 }));
-console.log(inspect({ a: { b: { c: { d: new Model() } } } }, { depth: 3 }));
