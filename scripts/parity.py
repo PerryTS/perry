@@ -48,6 +48,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -91,6 +92,14 @@ SERIAL_MODULES = (
 )
 SERIAL_IMPORT = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(%s)(/[\w/]+)?["']""" % "|".join(SERIAL_MODULES))
+
+
+# `port: 18993`, `PORT = Number(argv[2] || "18993")`, `listen(18993`, `127.0.0.1:18993`.
+# A port under another name (`const P = 18993; listen(P)`) is not seen.
+# The ports of COMPANIONS count too: those servers answer one client at a time.
+FIXED_PORT = re.compile(
+    r"""(?i)(?:port\w*["']?\s*[:=][^;,\n]*?|\b(?:listen|bind|connect|createConnection)\(\s*"""
+    r"""|(?:\d|\]|localhost):)\b(\d{4,5})\b""")
 
 
 def runs_serially(cid: str, text: str) -> bool:
@@ -244,16 +253,18 @@ def run(cmd, timeout, cwd, env, out_path) -> int:
             code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             code = 124
-        # Reaps the whole group: forked workers outlive their parent otherwise.
-        if WINDOWS:
-            subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
-                           capture_output=True, check=False)
-        else:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-        proc.wait()
+        finally:
+            # Reaps the whole group, also when the run is interrupted here: forked
+            # workers outlive their parent otherwise.
+            if WINDOWS:
+                subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, check=False)
+            else:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            proc.wait()
     return 128 - code if code < 0 else code
 
 
@@ -376,7 +387,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
 
 
 def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
-    """Compile a serial-lane case in the pool; `run_case` takes the result as `built`."""
+    """Compile a case ahead of its run; `run_case` takes the result as `built`."""
     text = path.read_text(encoding="utf-8", errors="replace")
     hdr = parse_headers(text)
     if hdr["skip"] or re.sub(r"\.(m|c)?ts$", "", path.name) in SKIP_TESTS:
@@ -389,7 +400,20 @@ def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
 def run_shared(ctx: dict, cid: str, path: Path) -> tuple[tuple[str, str], tuple | None]:
     """The verdict beside other cases, and the build, which the caller owns."""
     built = precompile(ctx, cid, path)
-    return run_case(ctx, cid, path, built, keep=True), built
+    return run_apart(ctx, cid, path, built, keep=True), built
+
+
+def run_apart(ctx: dict, cid: str, path: Path, built: tuple | None = None,
+              keep: bool = False) -> tuple[str, str]:
+    """`run_case`, never beside a case on the same fixed port: a client could
+    reach the server of the other one and still pass."""
+    locks = ctx["ports"][cid]
+    if locks and not built:  # A long compile must not hold the port.
+        built = precompile(ctx, cid, path)
+    with ExitStack() as held:
+        for lock in locks:
+            held.enter_context(lock)
+        return run_case(ctx, cid, path, built, keep)
 
 
 def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
@@ -681,6 +705,10 @@ def cmd_run(args, root: Path) -> int:
                  for subject in {subject_of(cid) for cid, _ in serial}}
     expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
                 for cid, _ in serial}
+    # Sorted, so that two cases with two common ports cannot wait for each other.
+    ports = {cid: sorted(set(FIXED_PORT.findall(text))) for cid, text in texts.items()}
+    locks = {port: threading.Lock() for named in ports.values() for port in named}
+    ctx["ports"] = {cid: [locks[port] for port in named] for cid, named in ports.items()}
     repeated, held = {}, {}
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
@@ -699,7 +727,7 @@ def cmd_run(args, root: Path) -> int:
         with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \
                 CasePool(max_workers=args.jobs) as pool:
             ctx["scratch"] = scratch
-            futures = {pool.submit(run_case, ctx, cid, path): cid for cid, path in parallel}
+            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
             futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial}
@@ -801,5 +829,11 @@ def main(argv=None, root: Path = ROOT) -> int:
         return 2
 
 
+def stop_on_sigterm() -> None:
+    """SIGTERM ends the run like Ctrl-C: running cases finish, their processes and builds go."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
+
 if __name__ == "__main__":
+    stop_on_sigterm()
     sys.exit(main())

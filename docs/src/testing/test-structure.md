@@ -120,6 +120,9 @@ Cases that bind ports, spawn processes or order timers share the machine like
 any other. When such a case gets a verdict other than the one its snapshot
 expects, it runs again alone after the others, and only that run counts. The
 summary names the cases that passed only alone, with their first verdict.
+Two cases that name the same fixed port never run together, because the client
+of one could reach the server of the other and still pass. Prefer `listen(0)`; a
+constant that holds a fixed port needs `port` in its name to be recognized.
 
 | Replaced | By |
 |---|---|
