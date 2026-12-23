@@ -146,6 +146,11 @@ fn realmval_every_host_member_has_a_value() {
         // The union of the declared members is no answer where the declaration
         // states none: that read is unknown.
         let entry = crate::builtins::members::realm_entry(md).expect("declared");
+        // Nor where the module is declared by name alone, with no own key and
+        // no [[Prototype]] (tests/unstated.rs).
+        if entry.own.is_empty() && entry.proto.is_none() {
+            continue;
+        }
         if crate::builtins::members::members_unstated(entry) {
             skipped.push(md);
         } else {
