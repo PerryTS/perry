@@ -42,11 +42,11 @@ for (const [Base, base] of [[String, "abc"], [Number, 7], [Boolean, true], [BigI
   Object.defineProperty(prototype, "accessor", setter);
   Object.defineProperty(prototype, symbol, setter);
   Object.defineProperty(prototype, "getter", { configurable: true, get() { return 1; } });
-  Object.defineProperty(prototype, "fixed", { configurable: true, value: 1 });
-  Object.defineProperty(prototype, "plain", { configurable: true, writable: true, value: 1 });
-  for (const key of ["accessor", symbol, "getter", "fixed", "plain"]) attempt(`${typeof base} ${String(key)}`, () => put(base, key, "v"));
+  Object.defineProperty(prototype, "solid", { configurable: true, value: 1 });
+  Object.defineProperty(prototype, "simple", { configurable: true, writable: true, value: 1 });
+  for (const key of ["accessor", symbol, "getter", "solid", "simple"]) attempt(`${typeof base} ${String(key)}`, () => put(base, key, "v"));
   attempt(`${typeof base} dot accessor`, () => { base.accessor = "d"; });
-  for (const key of ["accessor", symbol, "getter", "fixed", "plain"]) delete prototype[key];
+  for (const key of ["accessor", symbol, "getter", "solid", "simple"]) delete prototype[key];
 }
 console.log(seen.join("\n"));
 attempt("symbol description", () => put(symbol, "description", "z"));
