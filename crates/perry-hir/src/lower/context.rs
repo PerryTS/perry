@@ -646,6 +646,7 @@ impl LoweringContext {
     /// with its local, an import of the same name is the binding again.
     /// `perry/ui` enums are themselves imports.
     pub(crate) fn enum_in_scope(&self, name: &str) -> Option<(EnumId, &[(String, EnumValue)])> {
+        let found = self.lookup_enum(name)?;
         let is_the_binding = match self.lookup_local(name) {
             Some(id) => self.enum_locals.contains(&id),
             None => {
@@ -653,7 +654,7 @@ impl LoweringContext {
                     || matches!(self.lookup_native_module(name), Some(("perry/ui", _)))
             }
         };
-        is_the_binding.then(|| self.lookup_enum(name)).flatten()
+        is_the_binding.then_some(found)
     }
 
     pub(crate) fn lookup_enum_member(
@@ -1341,11 +1342,9 @@ impl LoweringContext {
     }
 
     pub(crate) fn lookup_imported_func(&self, name: &str) -> Option<&str> {
-        if self.import_is_shadowed(name) {
-            return None;
-        }
         self.imported_functions_index
             .get(name)
+            .filter(|_| !self.import_is_shadowed(name))
             .map(|&idx| self.imported_functions[idx].1.as_str())
     }
 
@@ -1371,12 +1370,10 @@ impl LoweringContext {
     }
 
     pub(crate) fn lookup_builtin_named_import(&self, name: &str) -> Option<(&str, &str)> {
-        if self.import_is_shadowed(name) {
-            return None;
-        }
         self.builtin_named_imports
             .iter()
             .find(|(local, _, _)| local == name)
+            .filter(|_| !self.import_is_shadowed(name))
             .map(|(_, module, exported)| (module.as_str(), exported.as_str()))
     }
 
@@ -1452,10 +1449,12 @@ impl LoweringContext {
         // unimplemented-API gate fires (Next.js app-page-turbo: 88× `url.push`,
         // 84× `util.destroy`, the `url.o` render throw). Mirrors the scope-aware
         // `native_instances` shadowing (shadow_native_instance / truncate).
-        if self.import_is_shadowed(name) || self.module_shadow_stack.iter().any(|n| n == name) {
+        if self.module_shadow_stack.iter().any(|n| n == name) {
             return None;
         }
-        self.native_modules_index.get(name).map(|&idx| {
+        let index = self.native_modules_index.get(name);
+        let visible = index.filter(|_| !self.import_is_shadowed(name));
+        visible.map(|&idx| {
             let (_, m, method) = &self.native_modules[idx];
             (m.as_str(), method.as_ref().map(|s| s.as_str()))
         })
@@ -1520,11 +1519,9 @@ impl LoweringContext {
     }
 
     pub(crate) fn lookup_builtin_module_alias(&self, name: &str) -> Option<&str> {
-        if self.import_is_shadowed(name) {
-            return None;
-        }
         self.builtin_module_aliases_index
             .get(name)
+            .filter(|_| !self.import_is_shadowed(name))
             .map(|&idx| self.builtin_module_aliases[idx].1.as_str())
     }
 

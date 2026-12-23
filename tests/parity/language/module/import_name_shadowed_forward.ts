@@ -30,14 +30,12 @@ const attempt = (name: string, make: () => any) => {
   attempt("source import", make);
 }
 {
-  attempt("hoisted function", make);
+  const make = () => new Outer();
+  attempt("outer class", make);
   class Outer {
     inner = 1;
   }
-  attempt("hoisted function", make);
-  function make() {
-    return new Outer();
-  }
+  attempt("outer class", make);
 }
 {
   // The nearest class is not the one in its dead zone.
