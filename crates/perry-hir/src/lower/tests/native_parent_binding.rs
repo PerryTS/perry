@@ -90,6 +90,49 @@ fn the_events_default_import_is_the_native_event_emitter() {
     assert!(!init.contains("named_esm_export_value"), "{init}");
 }
 
+/// Codegen finds the native parent by its export's name, which a class of the
+/// program may hold: the parent is then the evaluated binding.
+#[test]
+fn a_program_class_with_the_export_name_leaves_the_parent_to_its_binding() {
+    let imports = [
+        ("import E from \"node:events\";", "EventEmitter"),
+        (
+            "import { EventEmitter as E } from \"events\";",
+            "EventEmitter",
+        ),
+        (
+            "import { AsyncResource as E } from \"async_hooks\";",
+            "AsyncResource",
+        ),
+        ("import { Readable as E } from \"node:stream\";", "Readable"),
+    ];
+    for (import, export) in imports {
+        for own in [
+            format!("class {export} {{}}"),
+            format!("const {export} = class {{}};"),
+            format!("const table = {{ {export}: class {{}} }};"),
+            format!("function f() {{ class {export} {{}} return {export}; }}"),
+            format!("import {{ {export} }} from \"./own\";"),
+            format!("import {{ {export} as Own }} from \"./own\";"),
+        ] {
+            for form in forms("E") {
+                for body in [format!("{own}\n{form}"), format!("{form}\n{own}")] {
+                    let program = format!("{import}\n{body}");
+                    let c = q(&program);
+                    assert!(c.native_extends.is_none(), "{program}: {c:#?}");
+                    assert_ne!(c.extends_name.as_deref(), Some(export), "{program}: {c:#?}");
+                    assert!(c.extends_expr.is_some(), "{program}: {c:#?}");
+                }
+            }
+        }
+        for form in forms("E") {
+            let other = format!("import type {{ {export} }} from \"./own\";");
+            let program = format!("{import}\n{other}\nclass Other {{}}\n{form}");
+            assert!(q(&program).native_extends.is_some(), "{program}");
+        }
+    }
+}
+
 #[test]
 fn a_default_import_is_an_evaluated_parent() {
     for name in [
