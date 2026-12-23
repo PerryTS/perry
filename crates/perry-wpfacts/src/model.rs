@@ -4640,6 +4640,10 @@ pub struct Model {
     /// a key the model does not name on a builtin object makes no property
     /// write record (rule ASSIGN-KEY off: `Model::note_copied_key`).
     pub assign_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sharedcapture`): a store of a
+    /// shared closure body stays off the creating frame's binding
+    /// (`gen::shared_closures`).
+    pub shared_capture_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,

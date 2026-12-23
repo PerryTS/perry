@@ -675,6 +675,7 @@ impl<'a> Gen<'a> {
             true,
             Some(kind),
         );
+        self.feed_capture_writes(mi, e, canonical, f);
         self.m.funcs[f as usize].ret_param =
             crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();
