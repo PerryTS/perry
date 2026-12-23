@@ -580,6 +580,14 @@ fn compute_object_cache_key_with_env(
         "imported_const_owners",
         &format!("{:?}", opts.app_metadata.imported_const_owners),
     );
+    h.field(
+        "may_take_uncaught",
+        if opts.app_metadata.may_take_uncaught {
+            "1"
+        } else {
+            "0"
+        },
+    );
 
     // Ordered lists (order is significant — topological init, FFI index,
     // bundled extension order, etc.)

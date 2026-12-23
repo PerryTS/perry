@@ -986,6 +986,12 @@ fn detect_optional_feature_usage_with_capabilities(
         if process_ipc::needed(hir_module) {
             ctx.uses_proc_ipc = true;
         }
+        // `uncaughtException`, its monitor event, and the names of both capture
+        // setters. A name put together at run time is not seen: a throw of the
+        // top level then ends the program without asking the listener.
+        if hir_debug.contains("ncaughtException") {
+            ctx.may_take_uncaught = true;
+        }
         // `Intl.Locale`, `Intl.getCanonicalLocales(...)`, and
         // `Intl.*.supportedLocalesOf(...)` gate `perry-runtime/intl-locale`
         // (ICU4X BCP-47 canonicalization + likely-subtag expansion). These lower

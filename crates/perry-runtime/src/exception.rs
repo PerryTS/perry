@@ -223,6 +223,27 @@ pub(crate) fn with_uncaught_trap<F: FnOnce()>(f: F) {
     }
 }
 
+/// Evaluate the program's modules, for a program that may take an uncaught
+/// error (codegen's `may_take_uncaught`). A throw out of them abandons the
+/// evaluation. When a listener takes it `main` goes on to the event loop, as
+/// Node does; otherwise the process ends. A CommonJS entry reports at once, an
+/// ES module entry through promise jobs (`async_module::report_entry_error`).
+///
+/// # Safety
+/// `evaluate` is codegen's `ptrtoint` of an `extern "C-unwind" fn()`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_run_entry(evaluate: i64, esm: i32) {
+    let evaluate: extern "C-unwind" fn() =
+        unsafe { std::mem::transmute::<usize, _>(evaluate as usize) };
+    if esm == 0 {
+        with_uncaught_trap(|| evaluate());
+    } else if trap(|| evaluate()).is_none() {
+        let error = js_get_exception();
+        js_clear_exception();
+        crate::async_module::report_entry_error(error, 4);
+    }
+}
+
 fn trap_with<const BASE: bool, R, F: FnOnce() -> R>(f: F) -> Option<R> {
     struct Ctx<F, R> {
         f: Option<F>,

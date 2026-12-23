@@ -420,6 +420,7 @@ js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
 js_async_module_configure	void	i64,i64,i64,i64,i64,i64
 js_async_module_entry	void	i64
+js_async_module_entry_reporting	void	i64
 js_async_module_import	f64	i64
 js_async_module_require	void	i64
 js_async_module_visit	void	i64,i64,i64
@@ -3809,6 +3810,7 @@ js_response_static_redirect	f64	ptr,f64
 js_response_subclass_init	f64	f64,f64,f64
 js_response_text_stream	f64	f64
 js_run_agent_pumps	i32s	
+js_run_entry	void	i64,i32s
 js_run_module_init_catching	void	i64
 js_run_module_init_guarded	void	i64,i64
 js_run_stdlib_pump	void	

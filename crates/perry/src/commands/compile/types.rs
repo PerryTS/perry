@@ -1267,6 +1267,9 @@ pub struct CompilationContext {
     /// the same feature and degrade gracefully when it's off, so they're absent
     /// from size-optimized binaries unless one of these APIs is also used.
     pub uses_diagnostics: bool,
+    /// A module names an uncaught-error event or capture setter of `process`
+    /// (`AppMetadata::may_take_uncaught`).
+    pub may_take_uncaught: bool,
     /// Whether any TS module imports `node:dgram` (UDP sockets). Installs
     /// `perry-runtime/mod-dgram` (`crate::dgram` + `crate::dgram_reactor`,
     /// ~43 KB, incl. the `js_dgram_*` externs codegen emits direct calls to).
@@ -1853,6 +1856,7 @@ impl CompilationContext {
             uses_intl_locale: false,
             uses_intl_datetime: false,
             uses_diagnostics: false,
+            may_take_uncaught: false,
             uses_dgram: false,
             uses_child_process: false,
             uses_node_test: false,
