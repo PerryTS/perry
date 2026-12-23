@@ -295,7 +295,7 @@ let received = "";
 let wake = () => {};
 socket.on("data", (data) => {
   received += data;
-  if (received.split("<").length > batch) wake();
+  if (received.split(">").length > batch) wake();
 });
 let wrong = 0;
 let early = 0;
@@ -344,10 +344,24 @@ const server = serve({
 const get = (path: string) => `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`;
 function client() {
   const socket = connect(server.port, "127.0.0.1");
-  const c: any = { socket, n: 0, tail: "" };
+  // `n` and `tail` cover the body alone.
+  const c: any = { socket, head: "", body: false, n: 0, tail: "" };
   socket.on("error", () => {});
-  socket.on("data", (d: any) => { c.n += d.length; c.tail = (c.tail + d).slice(-200); });
+  socket.on("data", (d: any) => {
+    let text = String(d);
+    if (!c.body) {
+      c.head += text;
+      const end = c.head.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      c.body = true;
+      text = c.head.slice(end + 4);
+    }
+    c.n += text.length;
+    c.tail = (c.tail + text).slice(-5);
+  });
   c.ask = async (path: string, until: number) => {
+    c.head = "";
+    c.body = false;
     c.n = 0;
     c.tail = "";
     socket.write(get(path));
