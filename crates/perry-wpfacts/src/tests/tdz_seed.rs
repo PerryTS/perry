@@ -58,11 +58,10 @@ fn hoisted_declaration_reads_a_string_let() {
 }
 
 #[test]
-fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
-    // The class is evaluated and constructed while `x` is in its dead zone:
-    // the capture snapshot takes `undefined` (no ReferenceError), and the
-    // refresh after the initializer republishes the string. A read through
-    // the snapshot sees both.
+fn a_class_member_of_a_later_let_reads_only_its_value() {
+    // The class is constructed while `x` is in its dead zone. Its members read
+    // the shared binding (`lower/class_forward_capture.rs`), which throws a
+    // ReferenceError until `x` is initialized, so `undefined` never flows out.
     let pf = facts(
         "function run() {
            class C { n() { return x.length } static s() { return x.length } }
@@ -70,6 +69,32 @@ fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
            let x = \"abc\";
            return c.n() + C.s(); }
         run();",
+    );
+    for s in sites_of(&pf, "length") {
+        assert!(
+            s.verdict == Verdict::OwnLength && s.receivers == ["primitive:string"],
+            "{:?} {:?}\n{}",
+            s.verdict,
+            s.receivers,
+            pf.dump_text()
+        );
+    }
+}
+
+#[test]
+fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
+    // A `switch` keeps the capture snapshot: it takes `undefined` from the
+    // dead zone (no ReferenceError), and the refresh after the initializer
+    // republishes the string. A read through the snapshot sees both.
+    let pf = facts(
+        "function run(k: number) {
+           switch (k) { case 1:
+             class C { n() { return x.length } static s() { return x.length } }
+             const c = new C();
+             let x = \"abc\";
+             return c.n() + C.s(); }
+           return 0; }
+        run(1);",
     );
     // Both reads run after `x` is initialised (the methods are called after
     // the `let`, node prints 6): a String, plus the dead-zone `undefined` as
