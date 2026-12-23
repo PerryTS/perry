@@ -45,7 +45,7 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
     let mut ended = None;
     if let Some(state) = get_handle_mut::<ServerResponse>(response) {
         state.h2_stream = stream_handle;
-        ended = state.held_end.map(|_| state.held_data);
+        ended = state.held_end.as_ref().map(|_| state.held_data);
     }
     if let Some(has_data) = ended {
         // By the `'request'` listener, before the stream had its pair.
@@ -384,10 +384,11 @@ fn end(handle: i64, response: i64, args: &[f64]) {
             return;
         }
         _ if has_data => return write_after_end(handle, callback.get(), false),
-        // It runs with the callbacks of the first `end()`.
+        // It runs after the callback of the first `end()`.
         Writable::Ending | Writable::Flushing => {
-            if callback.get() != 0 {
-                crate::server::response::push_write_callback(response, callback.get());
+            let held = get_handle_mut::<ServerResponse>(response);
+            if let Some(callbacks) = held.and_then(|response| response.held_end.as_mut()) {
+                callbacks.push(callback.get());
             }
             return;
         }
@@ -404,6 +405,10 @@ fn end(handle: i64, response: i64, args: &[f64]) {
         let error = scope.root_nanbox(stream_error(message, code));
         unsafe { js_queue_next_tick_args(callback.get(), &error.get(), 1) };
     }
+}
+
+pub(crate) fn writable_ended(handle: i64) -> bool {
+    state_of(handle).is_some_and(|state| state.writable() != Writable::Open)
 }
 
 /// The writable side ends: its tail runs on the next tick, or once the
@@ -495,8 +500,10 @@ fn finish(handle: i64, response: i64) {
     if transition(handle, StreamState::finish) != Some(true) {
         return;
     }
-    crate::server::response_end::run_held_callbacks(response);
-    emit_own(handle, "finish");
+    // As in Node, a callback that throws takes the place of `'finish'`.
+    if crate::server::response_end::run_held_callbacks(response) {
+        emit_own(handle, "finish");
+    }
 }
 
 /// Take the stream as far as its transport allows. Node does this from the

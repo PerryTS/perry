@@ -266,7 +266,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         for cb in sr
             .pending_write_callbacks
             .iter_mut()
-            .chain(&mut sr.held_end)
+            .chain(sr.held_end.iter_mut().flatten())
         {
             visitor.visit_i64_slot(cb);
         }
@@ -684,7 +684,7 @@ mod tests {
         response.once_listeners = listener_map("close", response_once_listener);
         response.pending_write_callbacks = vec![response_write_cb];
         let response_end_cb = young_gc_root();
-        response.held_end = Some(response_end_cb);
+        response.held_end = Some(vec![response_end_cb]);
         let response_handle = register_handle(response);
 
         let _ = perry_runtime::gc::gc_collect_minor();
@@ -711,7 +711,10 @@ mod tests {
             assert_rewritten(response_listener, response.listeners["finish"][0]);
             assert_rewritten(response_once_listener, response.once_listeners["close"][0]);
             assert_rewritten(response_write_cb, response.pending_write_callbacks[0]);
-            assert_rewritten(response_end_cb, response.held_end.expect("held end"));
+            assert_rewritten(
+                response_end_cb,
+                response.held_end.as_ref().expect("held end")[0],
+            );
         }
 
         drop_handle(http_handle);
