@@ -194,9 +194,10 @@ fn is_row_object(value: f64) -> bool {
 }
 
 /// Node's walk of a table of rows: one line per own key of `data`, one column
-/// per key of its rows (or per name in `properties`), and a `Values` column for
-/// the rows that are primitives. Reading or formatting a cell can run a getter
-/// or an inspect hook that moves `data` and its rows.
+/// per key of its rows (or per name in `properties`), and, without
+/// `properties`, a `Values` column for the rows that are primitives. Reading or
+/// formatting a cell can run a getter or an inspect hook that moves `data` and
+/// its rows.
 fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<String>>) {
     let indices = own_key_names(data.get_nanbox_f64());
     let mut columns: Vec<(String, Vec<(usize, String)>)> = Vec::new();
@@ -227,7 +228,7 @@ fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<Str
     crate::cold_sort::sort_by_key(&mut columns, |(name, _)| {
         crate::object::canonical_array_index(name).map_or(u64::MAX, u64::from)
     });
-    if !values.is_empty() {
+    if properties.is_none() && !values.is_empty() {
         columns.push(("Values".to_string(), values));
     }
 
