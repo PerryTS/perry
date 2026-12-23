@@ -609,3 +609,46 @@ fn a_group_root_outlives_the_last_reference_to_any_member() {
          representative does"
     );
 }
+
+/// R-INT-CELL: two frames create one closure whose emitted body names the
+/// first frame's binding. The slot is read and written under both ids, so
+/// both are int cells or neither is.
+#[test]
+fn a_binding_shared_through_one_closure_body_is_an_int_cell_under_every_id() {
+    let frame = |id: u32| {
+        vec![
+            let_num(id, 0.0),
+            let_num(id + 1, 0.0),
+            Stmt::Return(Some(mutating_closure(100, &[id, id + 1])), 0),
+        ]
+    };
+    let mut module = module_with(frame(10));
+    module.functions.push(function(2, frame(20)));
+    group_scope_boxes(&mut module);
+    assert_eq!(
+        perry_hir::shared_capture_bindings(&module),
+        vec![(20, 10), (21, 11)]
+    );
+    let boxed = crate::codegen::boxed_locals::collect_module_boxed_vars(&module);
+    let map = ScopeMap::build(&module, &boxed, &Default::default());
+    let none = Default::default();
+    let admitted = |ids: &[u32]| {
+        let mut facts = crate::codegen::ElisionFacts::default();
+        facts.int32_inputs.extend(ids.iter().copied());
+        let cells = super::int_cell::admit(&module, &map, &facts, &none, &none, &none, &|_| false);
+        let mut ids: Vec<u32> = cells.into_keys().collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(admitted(&[10, 11, 20, 21]), vec![10, 11, 20, 21]);
+    assert_eq!(
+        admitted(&[11, 20, 21]),
+        vec![11, 21],
+        "the body's id is none"
+    );
+    assert_eq!(
+        admitted(&[10, 11, 20]),
+        vec![10, 20],
+        "a frame's id is none"
+    );
+}

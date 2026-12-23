@@ -15,7 +15,7 @@ pub(crate) mod destructuring;
 pub mod dynamic_import;
 pub mod egress;
 pub mod emitted_closures;
-pub use emitted_closures::emitted_closures;
+pub use emitted_closures::{emitted_closures, shared_capture_bindings};
 pub(crate) mod enums;
 pub mod error;
 pub mod eval_classifier;
