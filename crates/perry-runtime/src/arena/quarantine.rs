@@ -144,7 +144,7 @@ pub(crate) fn parse_protection_mode(raw: Option<&str>) -> FromSpaceProtection {
 }
 
 #[cfg(any(test, feature = "gc-test-hooks"))]
-thread_local! {
+crate::perry_thread_local! {
     /// Test-only override. Thread-local, so one test enabling the instrument
     /// cannot change the collector's behaviour for any other test.
     static MODE_OVERRIDE: Cell<Option<FromSpaceProtection>> = const { Cell::new(None) };
