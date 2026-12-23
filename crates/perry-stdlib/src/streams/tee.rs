@@ -9,9 +9,8 @@
 
 use super::state::{alloc_rs, rs_rec, with_rs, RsRef};
 use super::{
-    build_iter_result, byob, close_pending, error_pending, js_promise_resolve,
-    readable_clear_algorithms, stream_id, stream_value, throw_type_error, ReadableState,
-    ReadableStreamData,
+    build_iter_result, byob, close_pending, js_promise_resolve, readable_clear_algorithms,
+    stream_id, stream_value, throw_type_error, ReadableState, ReadableStreamData,
 };
 use perry_runtime::array::{js_array_alloc, js_array_push};
 use perry_runtime::closure::ClosureHeader;
@@ -96,6 +95,16 @@ fn tee_branch_demand(a: usize, b: usize) -> bool {
 pub(super) fn tee_source_read_waits(source: usize) -> bool {
     tee_branches_of(source).is_some_and(|(a, b)| {
         with_rs(RsRef(source), |s| s.chunks_empty()) == Some(true) && tee_branch_demand(a, b)
+    })
+}
+
+/// `source`, or a branch of it that is itself a tee's source, holds a chunk
+/// that its waiting branches have not received yet.
+pub(super) fn tee_delivery_pending(source: usize) -> bool {
+    tee_branches_of(source).is_some_and(|(a, b)| {
+        with_rs(RsRef(source), |s| !s.chunks_empty()) == Some(true) && tee_branch_demand(a, b)
+            || tee_delivery_pending(a)
+            || tee_delivery_pending(b)
     })
 }
 
@@ -353,6 +362,13 @@ extern "C" fn tee_pull_microtask(
         // pre-filled queue. A fast consumer parks before the next cycle runs,
         // keeping Node's one-chunk-per-tick cadence.
         if !tee_branch_demand(a, b) {
+            // The outermost source may hold an error that waited for the chunk
+            // just delivered here.
+            let mut outer = source;
+            while let Some(next) = tee_source_of(outer) {
+                outer = next;
+            }
+            super::pull::raise_error_after_chunks(outer);
             return undef;
         }
         // The delivery below allocates and settles reads: the source and its

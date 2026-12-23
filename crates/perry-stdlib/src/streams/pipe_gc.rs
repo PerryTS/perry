@@ -871,6 +871,46 @@ fn abort_of_transform_keeps_the_reason_for_waiting_writes() {
     });
 }
 
+/// An abort that waits for a running transform(): its answer and its reason
+/// survive a collection during the wait and one at the first settle.
+#[test]
+fn abort_waiting_for_a_transform_keeps_its_answer_and_reason() {
+    moving_test(|scope| unsafe {
+        let running = scope.root_raw_mut_ptr(js_promise_new());
+        let transform = js_transform_stream_new(
+            UNDEFINED,
+            perry_runtime::value::js_nanbox_pointer(returning(box_promise(
+                running.get_raw_mut_ptr(),
+            ))),
+            UNDEFINED,
+            UNDEFINED,
+            UNDEFINED,
+        );
+        let readable = js_transform_stream_readable(transform);
+        let reader = scope.root_nanbox_f64(js_readable_stream_get_reader(readable));
+        let read = scope.root_raw_mut_ptr(js_reader_read(reader.get_nanbox_f64()));
+        js_promise_mark_internally_handled(read.get_raw_mut_ptr());
+        let writer = js_writable_stream_get_writer(js_transform_stream_writable(transform));
+        let closed = scope.root_raw_mut_ptr(js_writer_closed(writer));
+        js_promise_mark_internally_handled(closed.get_raw_mut_ptr());
+        let write = scope.root_raw_mut_ptr(js_writer_write(writer, 1.0));
+        js_promise_run_microtasks();
+        let reason = moving_value(scope);
+        let answer = scope.root_raw_mut_ptr(js_writer_abort(writer, reason.get_nanbox_f64()));
+        perry_runtime::arena::gc_collect_minor_poisoning_from_space();
+        for promise in [&answer, &closed, &read, &write] {
+            assert_eq!(js_promise_state(promise.get_raw_mut_ptr()), 0);
+        }
+        js_promise_resolve(running.get_raw_mut_ptr(), UNDEFINED);
+        POINT.set(Some(Point::Rejection));
+        js_promise_run_microtasks();
+        assert_resolved(&write, "the write");
+        assert_resolved(&answer, "the abort");
+        assert_rejected(&read, &reason, "the read");
+        assert_rejected(&closed, &reason, "closed");
+    });
+}
+
 /// A flush() that fails, with a collection at the first rejection: the root
 /// scan takes the writable registry's lock, so none may be held there.
 #[test]

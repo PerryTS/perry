@@ -744,6 +744,10 @@ pub(super) struct WritableStreamData {
     pub(super) transform_pending_writes: usize,
     /// #6607: the close-request promise deferred until those jobs drain.
     pub(super) transform_pending_close: Option<*mut Promise>,
+    /// A transform() or flush() of the owner began and has not settled.
+    pub(super) transform_running: bool,
+    /// The answer of an `abort()` that waits for it (`transform_abort_waits`).
+    pub(super) transform_pending_abort: Option<*mut Promise>,
     /// `controller.error(e)` while a write is in flight: the stream errors
     /// with `e` once that write settles (WritableStreamStartErroring, then
     /// WritableStreamFinishErroring when nothing is in flight). The writable
@@ -788,6 +792,8 @@ impl WritableStreamData {
             owner_transform: None,
             transform_pending_writes: 0,
             transform_pending_close: None,
+            transform_running: false,
+            transform_pending_abort: None,
             pending_error: None,
             abort_controller: 0,
             aborted: false,
@@ -823,8 +829,13 @@ impl WritableStreamData {
         if self.state == WritableState::Errored {
             visit_stream_value_slot(visitor, &mut self.error_value);
         }
-        if let Some(promise) = self.transform_pending_close.as_mut() {
-            visitor.visit_raw_mut_ptr_slot(promise);
+        for promise in [
+            &mut self.transform_pending_close,
+            &mut self.transform_pending_abort,
+        ] {
+            if let Some(promise) = promise {
+                visitor.visit_raw_mut_ptr_slot(promise);
+            }
         }
         if let Some(error) = self.pending_error.as_mut() {
             visit_stream_value_slot(visitor, error);
@@ -854,6 +865,7 @@ impl WritableStreamData {
             || promise(self.closed_promise)
             || promise(self.close_request_promise)
             || self.transform_pending_close.is_some_and(promise)
+            || self.transform_pending_abort.is_some_and(promise)
     }
 }
 
@@ -1613,6 +1625,7 @@ pub(crate) fn transform_side_tables_hold_for_test(id: usize) -> bool {
             s.owner_transform.is_some()
                 || s.transform_pending_writes != 0
                 || s.transform_pending_close.is_some()
+                || s.transform_pending_abort.is_some()
         })
         .unwrap_or(false)
         || ts_exists(TsRef(id))

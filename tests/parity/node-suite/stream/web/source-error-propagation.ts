@@ -57,4 +57,12 @@ for (const type of [undefined, "bytes"] as any[]) {
   const all = async (s: any) => { const r = s.getReader(); const got: any[] = []; for (;;) { const x = await r.read(); if (x.done) break; got.push(x.value[0]); } await r.closed; return got; };
   console.log(type ?? "default", "tee of a branch:", JSON.stringify(await Promise.all([...a.tee(), b].map(all))));
 }
+{
+  // The chunk before an iterable's error reaches every branch that waits.
+  const [a, b] = kinds.iterable().tee();
+  const [a1, a2] = a.tee();
+  const readers = [...a1.tee(), a2, b].map((s: any) => s.getReader());
+  const read = () => Promise.all(readers.map((r: any) => r.read().then((x: any) => x.value, (e: any) => e.message)));
+  console.log("nested branches:", await read(), await read());
+}
 process.exit(0);

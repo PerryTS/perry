@@ -198,14 +198,7 @@ pub(crate) unsafe fn maybe_pull(stream_id: usize) {
         tee::tee_schedule_pull_demand(source);
         return;
     }
-    // The iterable behind the stream threw after the chunks just read.
-    let error = with_rs(RsRef(stream_id), |s| {
-        (s.state == ReadableState::Readable && s.chunks_empty())
-            .then(|| s.take_pending_error_after_chunks())
-            .flatten()
-    });
-    if let Some(error) = error.flatten() {
-        error_readable_stream(stream_id, error);
+    if raise_error_after_chunks(stream_id) {
         return;
     }
     if native::pull_native(stream_id) || !begin_pull(stream_id) {
@@ -218,6 +211,30 @@ pub(crate) unsafe fn maybe_pull(stream_id: usize) {
         &held,
     );
     perry_runtime::builtins::js_queue_microtask(pull as i64);
+}
+
+/// The stream's iterable threw, or its transform was aborted, after the chunks
+/// just read: the stream errors once each of them reached the branches that
+/// wait for it. True when there is such an error, raised or not.
+pub(super) unsafe fn raise_error_after_chunks(stream_id: usize) -> bool {
+    let waits = tee::tee_delivery_pending(stream_id);
+    let error = with_rs(RsRef(stream_id), |s| {
+        if s.state != ReadableState::Readable || !s.chunks_empty() {
+            return None;
+        }
+        if waits {
+            return s.pending_error_after_chunks().map(|_| None);
+        }
+        s.take_pending_error_after_chunks().map(Some)
+    });
+    match error.flatten() {
+        Some(Some(error)) => {
+            error_readable_stream(stream_id, error);
+            true
+        }
+        Some(None) => true,
+        None => false,
+    }
 }
 
 /// ReadableStreamDefaultControllerShouldCallPull: a waiting read justifies a

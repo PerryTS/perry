@@ -204,6 +204,7 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     let reason_bits = reason.to_bits();
     let mut locked_reject = false;
     let mut already_terminal = false;
+    let mut waiting_abort = None;
     let mut abort_controller = 0u64;
     let (cb, closed_p, close_request) = {
         match ws_rec(WsRef(id)).as_deref_mut() {
@@ -216,6 +217,7 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
                     // keeps its state and stored error; its sink (whose
                     // algorithms the close/abort cleared) is not consulted.
                     already_terminal = true;
+                    waiting_abort = s.transform_pending_abort;
                     (0, std::ptr::null_mut(), std::ptr::null_mut())
                 } else {
                     s.state = WritableState::Errored;
@@ -236,6 +238,9 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     };
     if locked_reject {
         return rejected_type_error("Invalid state: WritableStream is locked");
+    }
+    if let Some(answer) = waiting_abort {
+        return answer;
     }
     let held_closed = scope.root_raw_mut_ptr(closed_p);
     let held_close_request = scope.root_raw_mut_ptr(close_request);
@@ -258,6 +263,13 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
             js_nanbox_get_pointer(held_controller.get_nanbox_f64()) as *mut ObjectHeader,
             held_reason.get_nanbox_f64(),
         );
+    }
+    if transform::transform_abort_waits(id) {
+        with_ws(WsRef(id), |s| {
+            s.pending_error = Some(held_reason.get_nanbox_u64());
+            s.transform_pending_abort = Some(held_promise.get_raw_mut_ptr());
+        });
+        return held_promise.get_raw_mut_ptr();
     }
     let reason = held_reason.get_nanbox_f64();
     let cb = held_cb.get_raw_mut_ptr::<ClosureHeader>() as i64;
