@@ -61,6 +61,11 @@ fn compile(stmts: Vec<Stmt>) -> String {
 
 /// [`compile`] with R-TA-KEY-MISS published for the sites `key_miss`.
 fn compile_with(stmts: Vec<Stmt>, key_miss: &[usize]) -> String {
+    compile_facts(stmts, key_miss, &[])
+}
+
+/// [`compile_with`], the facts proving each of `numbers` a Number.
+fn compile_facts(stmts: Vec<Stmt>, key_miss: &[usize], numbers: &[u32]) -> String {
     let f = function(
         10,
         "f",
@@ -85,6 +90,7 @@ fn compile_with(stmts: Vec<Stmt>, key_miss: &[usize]) -> String {
     for &n in key_miss {
         elision.ta_key_miss.insert(SITES[n]);
     }
+    elision.number_inputs.extend(numbers);
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
         elision: std::sync::Arc::new(elision),
@@ -150,7 +156,8 @@ fn mixed(result: Expr) -> Vec<Stmt> {
 #[test]
 fn a_local_of_both_miss_kinds_is_refused_where_it_is_read_as_a_value() {
     let as_value = compile(mixed(Expr::LocalGet(5)));
-    assert_eq!(labels(&as_value, "tael.iom."), 0, "{as_value}");
+    // The one pair is the read in `a[1] + 1` (R-ADD-NUMBER), not the local's.
+    assert_eq!(labels(&as_value, "tael.iom.slow"), 1, "{as_value}");
     let compared = compile(mixed(compare(
         CompareOp::Lt,
         Expr::LocalGet(5),
@@ -294,7 +301,9 @@ fn a_wide_sum_and_an_unproven_operand_keep_their_lowering() {
         wide,
         read(1, B, Expr::Integer(1)),
     ))]);
-    assert_eq!(labels(&f, "tael.iom.slow"), 0, "{f}");
+    assert_eq!(count(&f, "mul i64"), 0, "{f}");
+    assert_eq!(count(&f, " fmul "), 2, "{f}");
+    assert_eq!(count(&f, " fadd "), 1, "{f}");
     let f = compile(vec![or_zero(binary(
         BinaryOp::Add,
         read(0, A, Expr::Integer(0)),
@@ -468,4 +477,90 @@ fn a_number_key_ignores_the_key_miss_fact() {
     let with = compile_with(vec![or_zero(a_plus_b())], &[0, 1]);
     let without = compile(vec![or_zero(a_plus_b())]);
     assert_eq!(with, without);
+}
+
+const DYNAMIC_ADD: &str = "call double @js_dynamic_string_or_number_add";
+
+/// `const x = b[0]; return <result>` with `i` a proven Number or not.
+fn add_to_read(result: Expr, i_is_number: bool) -> String {
+    let numbers: &[u32] = if i_is_number { &[I] } else { &[] };
+    compile_facts(
+        vec![
+            declare(5, "x", true, read(1, B, Expr::Integer(0))),
+            Stmt::Return(Some(result), 0),
+        ],
+        &[],
+        numbers,
+    )
+}
+
+/// R-ADD-NUMBER: a Number plus a local with a pair, on either side, is one
+/// `fadd` of the integer's double, NaN where the bit is set.
+#[test]
+fn a_number_plus_a_read_local_is_one_float_add() {
+    for (l, r) in [(I, 5), (5, I)] {
+        let f = add_to_read(
+            binary(BinaryOp::Add, Expr::LocalGet(l), Expr::LocalGet(r)),
+            true,
+        );
+        assert_eq!(count(&f, DYNAMIC_ADD), 0, "{f}");
+        assert_eq!(labels(&f, "guarded_add."), 0, "{f}");
+        assert_eq!(count(&f, "fadd double"), 1, "{f}");
+        assert_eq!(count(&f, "double 0x7FF8000000000000, double"), 1, "{f}");
+    }
+}
+
+/// The same for the read in place, and for a tree of pairs beside the Number:
+/// the tree is summed as integers and converts once.
+#[test]
+fn a_number_plus_a_read_or_a_tree_of_pairs_is_one_float_add() {
+    let direct = add_to_read(
+        binary(
+            BinaryOp::Add,
+            Expr::LocalGet(I),
+            read(3, B, Expr::Integer(2)),
+        ),
+        true,
+    );
+    let tree = add_to_read(
+        binary(
+            BinaryOp::Add,
+            Expr::LocalGet(I),
+            binary(
+                BinaryOp::Add,
+                binary(BinaryOp::Mul, Expr::LocalGet(5), Expr::Integer(3)),
+                Expr::LocalGet(5),
+            ),
+        ),
+        true,
+    );
+    for f in [&direct, &tree] {
+        assert_eq!(count(f, DYNAMIC_ADD), 0, "{f}");
+        assert_eq!(count(f, "fadd double"), 1, "{f}");
+    }
+    assert!(count(&tree, "mul i64") >= 1, "{tree}");
+}
+
+/// The other operand may be a string: `+` keeps its dynamic arm.
+#[test]
+fn an_unproven_operand_keeps_the_dynamic_add() {
+    let f = add_to_read(
+        binary(BinaryOp::Add, Expr::LocalGet(I), Expr::LocalGet(5)),
+        false,
+    );
+    assert!(count(&f, DYNAMIC_ADD) >= 1, "{f}");
+}
+
+/// An element read at a site with no proof may hold anything.
+#[test]
+fn a_read_of_an_unproven_site_keeps_the_dynamic_add() {
+    let unproven = Expr::IndexGet {
+        element_offset: 41,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(J)),
+        index: Box::new(Expr::Integer(0)),
+    };
+    let f = add_to_read(binary(BinaryOp::Add, Expr::LocalGet(I), unproven), true);
+    assert!(count(&f, "js_dynamic_string_or_number_add") >= 1, "{f}");
 }
