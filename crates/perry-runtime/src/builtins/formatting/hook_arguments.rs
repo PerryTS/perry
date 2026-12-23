@@ -37,7 +37,7 @@ fn new_object() -> f64 {
 pub(super) fn overlay_user_options(forced: &[(&str, f64)]) -> f64 {
     let scope = RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(user_options());
-    if !JSValue::from_bits(options.get_nanbox_u64()).is_pointer() {
+    if !JSValue::from_bits(options.get_nanbox_u64()).is_reference() {
         return undefined();
     }
     let merged = scope.root_nanbox_f64(new_object());
@@ -56,7 +56,7 @@ pub(super) fn overlay_user_options(forced: &[(&str, f64)]) -> f64 {
 pub(crate) fn primitive_options(options: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    if !JSValue::from_bits(options.get_nanbox_u64()).is_pointer() {
+    if !JSValue::from_bits(options.get_nanbox_u64()).is_reference() {
         return undefined();
     }
     let copy = scope.root_nanbox_f64(new_object());
@@ -118,7 +118,7 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
         set(&options, "breakLength", f64::INFINITY);
     }
     let own = user_options();
-    if JSValue::from_bits(own.to_bits()).is_pointer() {
+    if JSValue::from_bits(own.to_bits()).is_reference() {
         // SAFETY: as above.
         unsafe { crate::object::js_object_assign_one(options.get_nanbox_f64(), own) };
     }
@@ -186,7 +186,7 @@ extern "C" fn stylize(
     }
     let color = entry(crate::object::util_inspect_colors(), style.get_nanbox_f64());
     let color = scope.root_nanbox_f64(color);
-    if !JSValue::from_bits(color.get_nanbox_u64()).is_pointer() {
+    if !JSValue::from_bits(color.get_nanbox_u64()).is_reference() {
         return text.get_nanbox_f64();
     }
     let code = |index: &str| super::format_jsvalue(get(color.get_nanbox_f64(), index), 0);
@@ -197,10 +197,11 @@ extern "C" fn stylize(
     crate::value::boxed_text::create_string_f64(&format!("\x1b[{open}m{shown}\x1b[{close}m"))
 }
 
-/// The hook's third argument: `util.inspect` itself, once the program has read
-/// it as a value (a direct call `inspect(x)` compiles without the function
-/// object). Before that it is another function that does the same, so only a
-/// comparison with `util.inspect` can tell.
+/// The hook's third argument: `util.inspect` itself, once the program has made
+/// that function object (a direct call `inspect(x)` compiles without it, and
+/// `const own = inspect` makes it at its first use). Before that it is another
+/// function that does the same, so only a comparison with `util.inspect` can
+/// tell.
 pub(super) fn inspect_function() -> f64 {
     if crate::object::nm_util_installed() {
         return crate::object::bound_native_callable_export_value("util", "inspect");

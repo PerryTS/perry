@@ -728,7 +728,7 @@ impl Model {
     /// The arguments of `[util.inspect.custom](depth, options, inspect)`
     /// (perry-runtime builtins/formatting.rs `run_inspect_custom_hook`): a
     /// primitive, then two values the runtime makes. Those are unknown here,
-    /// but only for a hook there is: [`Self::inspect_hook_found`].
+    /// but only for a hook that takes them: [`Self::inspect_hook_found`].
     pub(super) fn inspect_hook_args(&mut self, home: u32) -> Vec<NodeId> {
         let depth = self.node_l("implicit-arg");
         self.nodes[depth as usize].frame = home;
@@ -738,13 +738,18 @@ impl Model {
         vec![depth, made, made, depth]
     }
 
-    /// `callee` can run `call`: an inspect hook then gets its objects.
+    /// `callee` can run `call`: an inspect hook that takes more than the
+    /// depth then gets its objects.
     pub(super) fn inspect_hook_found(&mut self, call: CallId, callee: Tok) {
-        if matches!(
-            self.toks[callee as usize],
-            TokKind::Func(..) | TokKind::Bound(_) | TokKind::Proxy(_)
-        ) && self.inspect_hook_calls.remove(&call)
-        {
+        let takes_them = match self.toks[callee as usize] {
+            TokKind::Func(f, _) => {
+                let f = &self.funcs[f as usize];
+                f.params.len() > 1 || f.rest.is_some() || f.has_arguments || f.foreign_params
+            }
+            TokKind::Bound(_) | TokKind::Proxy(_) => true,
+            _ => false,
+        };
+        if takes_them && self.inspect_hook_calls.remove(&call) {
             let made = self.calls[call as usize].args[1];
             self.add_tok(made, TOP);
         }

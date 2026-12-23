@@ -3,7 +3,7 @@
 // A hook can format its parts with `inspect(value, options)`.
 import util, { inspect } from "node:util";
 
-const ownInspect = inspect;
+const ownInspect = Reflect.get(util, "inspect");
 let seen: any;
 const spy: any = {
   [inspect.custom](depth: any, options: any, third: any) {
