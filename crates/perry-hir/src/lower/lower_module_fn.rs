@@ -1155,6 +1155,7 @@ pub fn lower_module_full_with_browser_context(
     // `var_hoisted_ids` so the nested `Stmt::Let` reuses them (see the
     // `is_var_decl` reuse path in destructuring/var_decl.rs) and block-scope
     // pops preserve them.
+    let mut nested_vars = Vec::new();
     for item in &ast_module.body {
         let stmt = match item {
             ast::ModuleItem::Stmt(stmt) => stmt,
@@ -1174,6 +1175,7 @@ pub fn lower_module_full_with_browser_context(
             if ctx.lookup_local(&name).is_none() {
                 let id = ctx.define_local(name.clone(), Type::Any);
                 ctx.var_hoisted_ids.insert(id);
+                nested_vars.push(id);
                 // Emit an explicit undefined-initialised slot at the top of
                 // module init. Codegen creates local storage at the first
                 // `Stmt::Let` it sees for an id; without this, a read
@@ -1879,6 +1881,7 @@ pub fn lower_module_full_with_browser_context(
             lexical_ids: &ctx.module_lexical_ids,
             class_positions: &ctx.class_def_positions,
             exports_may_run_early,
+            nested_vars: &nested_vars,
         },
     );
 

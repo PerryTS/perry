@@ -38,6 +38,12 @@
 //! the hoisted `let v = undefined` a function body's `var` has, at the
 //! module's start, so later passes see that value; a `var` read only after
 //! its declarator is left as it was.
+//!
+//! The module's instantiation, not its body, gives a `var` its `undefined`
+//! (16.2.1.7.3.1), and a cycle partner can call a function that stores into
+//! the `var` in between. The hoisted declaration of such a `var` is a `let v;`
+//! without a value: the binding still starts `undefined`, and the body keeps
+//! what was stored (`Hoisted`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -56,6 +62,9 @@ pub(crate) struct ModuleTdzFacts<'a> {
     /// True when an importer of this module can run before its body (the
     /// module takes part in, or may take part in, an import cycle).
     pub exports_may_run_early: bool,
+    /// The `var`s declared inside a top-level block, loop, `try` or `switch`
+    /// that lowering already gave a hoisted `let v = undefined`.
+    pub nested_vars: &'a [LocalId],
 }
 
 pub(crate) fn apply(module: &mut Module, facts: &ModuleTdzFacts<'_>) {
@@ -70,7 +79,9 @@ pub(crate) fn apply(module: &mut Module, facts: &ModuleTdzFacts<'_>) {
     let reach = function_positions(module, facts);
     let early_vars = early_read_vars(module, facts, &reach);
     apply_lexical(module, facts, decl, &reach);
-    hoist_vars(module, early_vars);
+    let hoisted = Hoisted::of(module, facts);
+    hoisted.release_nested(module, facts.nested_vars);
+    hoist_vars(module, early_vars, &hoisted);
 }
 
 fn apply_lexical(
@@ -261,9 +272,63 @@ fn early_read_vars(
 /// A function body's `var` gets a hoisted `let v = undefined` before its
 /// declarator; a module-level one a read can reach early gets the same at the
 /// module's start, so every later pass sees the `undefined` it holds.
-fn hoist_vars(module: &mut Module, vars: Vec<(usize, Stmt)>) {
-    for (at, (_, placeholder)) in vars.into_iter().enumerate() {
+fn hoist_vars(module: &mut Module, vars: Vec<(usize, Stmt)>, hoisted: &Hoisted) {
+    for (at, (_, mut placeholder)) in vars.into_iter().enumerate() {
+        hoisted.release(&mut placeholder);
         module.init.insert(at, placeholder);
+    }
+}
+
+/// The bindings that can hold a value before the module's body starts: a
+/// module an importer can run before (an import cycle), and a function or
+/// class body of it that writes the binding. Every such binding is a module
+/// global, whose storage starts `undefined`.
+struct Hoisted {
+    stored_early: HashSet<LocalId>,
+}
+
+impl Hoisted {
+    fn of(module: &Module, facts: &ModuleTdzFacts<'_>) -> Self {
+        let mut accessed = Accessed::default();
+        if facts.exports_may_run_early {
+            for function in &module.functions {
+                accessed.function(function);
+            }
+            for class in &module.classes {
+                accessed.class(class);
+            }
+        }
+        Hoisted {
+            stored_early: accessed.written,
+        }
+    }
+
+    /// Take the value from a hoisted `let v = undefined` whose binding can
+    /// already hold one. The declaration stays: it says that the binding
+    /// can be `undefined`.
+    fn release(&self, placeholder: &mut Stmt) {
+        if let Stmt::Let { id, name, init, .. } = placeholder {
+            // Without a value these two names mean the target's constants.
+            if self.stored_early.contains(id)
+                && !matches!(name.as_str(), "__platform__" | "__plugins__")
+                && matches!(init, Some(Expr::Undefined))
+            {
+                *init = None;
+            }
+        }
+    }
+
+    /// The hoisted declaration is the first one of its binding.
+    fn release_nested(&self, module: &mut Module, nested: &[LocalId]) {
+        for var in nested {
+            let first = module
+                .init
+                .iter_mut()
+                .find(|stmt| matches!(stmt, Stmt::Let { id, .. } if id == var));
+            if let Some(placeholder) = first {
+                self.release(placeholder);
+            }
+        }
     }
 }
 
@@ -272,12 +337,17 @@ fn hoist_vars(module: &mut Module, vars: Vec<(usize, Stmt)>) {
 #[derive(Default)]
 struct Accessed {
     out: Vec<LocalId>,
+    /// The ones an assignment or an update gives a new value.
+    written: HashSet<LocalId>,
 }
 
 impl Accessed {
     fn expr(&mut self, expr: &Expr) {
         if let Some(id) = accessed_binding(expr) {
             self.out.push(id);
+        }
+        if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = expr {
+            self.written.insert(*id);
         }
         if let Expr::Closure { params, body, .. } = expr {
             for param in params {
@@ -946,6 +1016,7 @@ pub fn apply_outside_cycles(module: &mut Module) {
             lexical_ids: &no_lexical,
             class_positions: &class_positions,
             exports_may_run_early: false,
+            nested_vars: &[],
         },
     );
     for function in &mut module.functions {
