@@ -646,6 +646,7 @@ fn lower_object_index_set_put_value(
                 // no raw handle is derived from it before this.
                 |ctx| unbox_str_handle(ctx.block(), &key_box),
             );
+            super::builtin_write_guard::check(ctx, index, &obj_box, &key_box, Some(&val_double));
             let strict_flag = if assignment_strict { "1" } else { "0" };
             // The value the runtime kept across an inherited setter.
             Ok(ctx.block().call(
@@ -777,6 +778,13 @@ fn lower_unguarded(
                     let val_double = lower_expr(ctx, value)?;
                     let key_box = group.reread(ctx, key_idx)?;
                     let global_box = group.reread_emitted(ctx, global_idx);
+                    super::builtin_write_guard::check(
+                        ctx,
+                        index,
+                        &global_box,
+                        &key_box,
+                        Some(&val_double),
+                    );
                     let (obj_handle, key_handle) = {
                         let blk = ctx.block();
                         // #7640 section D: key first — `unbox_str_handle` can

@@ -618,6 +618,16 @@ pub(super) fn compile_module_entry(
                 cross_module.app_metadata.module_source_path.as_deref(),
             );
         }
+        // The members the program calls directly, for the guard `main` arms.
+        let direct_members = perry_hir::builtin_write_flag::direct_members();
+        let direct_members_len = direct_members.len();
+        if direct_members_len > 0 {
+            llmod.add_raw_global(format!(
+                "@__perry_direct_builtin_members = private unnamed_addr constant [{} x i8] {}",
+                direct_members_len + 1,
+                crate::expr::typed_feedback::escape_bytes_for_llvm_ir(direct_members.as_bytes())
+            ));
+        }
         let main = if browser_eval {
             llmod.define_function(
                 "perry_module_eval_v2",
@@ -741,6 +751,15 @@ pub(super) fn compile_module_entry(
             // converted `"__proto__"` key unless the flag is on.
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
+            }
+            if direct_members_len > 0 {
+                blk.call_void(
+                    "js_builtin_write_guard_arm",
+                    &[
+                        (PTR, "@__perry_direct_builtin_members"),
+                        (I64, &direct_members_len.to_string()),
+                    ],
+                );
             }
             if write_barriers_enabled() {
                 blk.call_void("js_gc_write_barriers_emitted", &[(I32, "1")]);

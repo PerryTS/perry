@@ -45,6 +45,7 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
         Some("ts" | "tsx" | "mts" | "cts")
     )
 }
+pub mod builtin_write_flag;
 pub mod namespace_pairs;
 pub mod patched_builtins;
 pub mod private_names;

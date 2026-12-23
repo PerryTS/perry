@@ -630,6 +630,7 @@ pub fn lower_module_full_with_browser_context(
     browser_code_type: Option<crate::BrowserCodeType>,
 ) -> Result<(Module, ClassId)> {
     let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
+    crate::patched_builtins::begin_direct_calls(source_file_path);
     #[cfg(feature = "native-frontend-host")]
     let native_facts = super::native_compiled_module::parse(ast_module, source_file_path);
     if browser_code_type.is_some() && !crate::NATIVE_FRONTEND_HOST {

@@ -1,0 +1,47 @@
+o[k]: TypeError true
+inlined constant: TypeError \x61
+known holder: TypeError false
+inherited static: TypeError 1
+key object: TypeError false
+assign: TypeError function
+defineProperty: TypeError object
+defineProperty value: TypeError object
+Reflect.set: TypeError object
+Reflect.set, read: stored string
+delete: TypeError function
+global: TypeError 7
+global number: TypeError function
+global update: TypeError function
+global assign: TypeError function
+global defineProperty: TypeError a%20b
+global delete: TypeError function
+update: TypeError function
+compound: TypeError function
+logical and: TypeError false
+logical or keeps: stored true
+nullish keeps: stored true
+array pattern: stored string
+object pattern: stored isFinite(1)
+for-of target: stored fromCharCode(1)
+Reflect.defineProperty: stored string
+assign proxy: stored string
+assign getter: stored isSafeInteger(1)
+assign spread: stored number
+defineProperties proxy: stored asIntN(2)
+partly unknown choice: stored string
+super: TypeError object
+super key object: TypeError object
+static super: TypeError undefined
+receiver: stored string
+crypto: TypeError 36
+crypto known: TypeError 3
+crypto.subtle: TypeError object
+crypto new member: stored 3
+performance: stored now(0)
+static not called: stored false
+global constructor: stored false
+new member: stored 1
+new global: stored 2
+same value: stored 2
+program class: stored ownFrom(0)
+program object: stored tableFrom(0)

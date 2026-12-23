@@ -17,10 +17,10 @@ use std::collections::{BTreeSet, HashMap};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
-use super::reach::is_constructor;
+use super::reach::{is_constructor, member_of};
 use super::{
     peel, prop_name_key, static_member_name, str_arg, PatchedBuiltins, ANY_MEMBER,
-    BUILTIN_NAMESPACES, NS_ESCAPED,
+    BUILTIN_NAMESPACES,
 };
 
 /// Pseudo-namespace of a member that a store may write on a builtin
@@ -42,15 +42,26 @@ const WRITERS: &[&str] = &[
     "__defineSetter__",
 ];
 
+/// The builtin functions that hand out a member of their first argument, so
+/// also one of the [`WRITERS`], under a key that is another argument.
+/// `Reflect.get` is told apart from `Map.prototype.get` by its receiver.
+const READERS: &[&str] = &["getOwnPropertyDescriptor", "getOwnPropertyDescriptors"];
+
+/// Is `key` the name of a function that may end in a store once its value is
+/// handed on?
+fn names_writer(key: &str) -> bool {
+    WRITERS.contains(&key) || READERS.contains(&key)
+}
+
 /// May a store of the program write `member` of a builtin constructor?
 pub(super) fn may_store(s: &PatchedBuiltins, member: &str) -> bool {
     let has = |ns: &str, m: &str| s.contains(&(ns.to_string(), m.to_string()));
     has(STORED, member)
         || has(STORED, ANY_MEMBER)
         // `const R = Reflect; R.set(o, k, v)`.
-        || has(NS_ESCAPED, "Reflect")
+        || super::namespace_escaped(s, "Reflect")
         || has(STORED, SYMBOL_KEY)
-            && (has(NS_ESCAPED, "Symbol") || s.iter().any(|(ns, _)| ns == "Symbol"))
+            && (super::namespace_escaped(s, "Symbol") || s.iter().any(|(ns, _)| ns == "Symbol"))
 }
 
 /// Is `member` a name [`may_store`] is asked for?
@@ -230,7 +241,7 @@ impl Bindings {
 
 /// The expression a simple assignment target wraps, if it is no plain name
 /// or member.
-fn wrapped_target(t: &ast::SimpleAssignTarget) -> Option<&ast::Expr> {
+pub(super) fn wrapped_target(t: &ast::SimpleAssignTarget) -> Option<&ast::Expr> {
     Some(match t {
         ast::SimpleAssignTarget::Paren(x) => &x.expr,
         ast::SimpleAssignTarget::TsAs(x) => &x.expr,
@@ -447,8 +458,7 @@ impl StoreScan<'_> {
                 ast::MemberProp::PrivateName(_) => {}
             }
         }
-        m.obj.visit_with(self);
-        m.prop.visit_with(self);
+        self.read_from(m);
     }
 
     /// `super.k = v` writes on `this`.
@@ -518,6 +528,67 @@ impl StoreScan<'_> {
         }
     }
 
+    /// May `key` be the name of one of the [`WRITERS`] or [`READERS`]? A name
+    /// [`asked`] for is none, so a literal is decided by its text.
+    fn may_name_writer(&self, key: &ast::Expr) -> bool {
+        match str_arg(key) {
+            Some(k) => names_writer(&k),
+            None => !self.bindings.is(Prop::Inert, key),
+        }
+    }
+
+    /// May the value of `m` be one of the [`WRITERS`], under a key only known at
+    /// run time: `o[k]`, unless the program made `o`?
+    fn fetches(&self, m: &ast::MemberExpr) -> bool {
+        static_member_name(&m.prop).is_none()
+            && matches!(&m.prop, ast::MemberProp::Computed(k) if self.may_name_writer(&k.expr))
+            && !self.fresh(&m.obj)
+    }
+
+    /// The same for a call that reads the member of its first argument:
+    /// `Object.getOwnPropertyDescriptor(o, k)`, `Reflect.get(o, k)`.
+    fn call_fetches(&self, m: &ast::MemberExpr, args: &[ast::ExprOrSpread]) -> bool {
+        if !Self::is_reader(m) {
+            return false;
+        }
+        let all = static_member_name(&m.prop).as_deref() == Some("getOwnPropertyDescriptors");
+        match args {
+            [o, ..] if o.spread.is_none() && self.fresh(&o.expr) => false,
+            [o, k, ..] if !all && o.spread.is_none() && k.spread.is_none() => {
+                self.may_name_writer(&k.expr)
+            }
+            args => !args.is_empty(),
+        }
+    }
+
+    /// A member that is called at once, or whose value goes nowhere: what is
+    /// written is decided by the call (`visit_call_expr`).
+    fn not_fetched(&mut self, m: &ast::MemberExpr) {
+        let plain = static_member_name(&m.prop).is_none()
+            && !global_name(&m.obj, "Object")
+            && !global_name(&m.obj, "Reflect");
+        if plain {
+            self.read_from(m);
+        } else {
+            m.visit_with(self);
+        }
+    }
+
+    /// Visit what `m` evaluates. `o[k].p` does not hand `o[k]` on, unless `p`
+    /// calls or binds it.
+    fn read_from(&mut self, m: &ast::MemberExpr) {
+        match member_of(&m.obj) {
+            Some(o)
+                if static_member_name(&m.prop)
+                    .is_some_and(|p| !["call", "apply", "bind"].contains(&p.as_str())) =>
+            {
+                self.not_fetched(o)
+            }
+            _ => m.obj.visit_with(self),
+        }
+        m.prop.visit_with(self);
+    }
+
     fn is_writer(m: &ast::MemberExpr) -> bool {
         match static_member_name(&m.prop) {
             Some(k) => {
@@ -527,11 +598,34 @@ impl StoreScan<'_> {
         }
     }
 
+    fn is_reader(m: &ast::MemberExpr) -> bool {
+        static_member_name(&m.prop).is_some_and(|k| {
+            READERS.contains(&k.as_str()) || k == "get" && global_name(&m.obj, "Reflect")
+        })
+    }
+
+    /// `const { [k]: f } = source`. A computed key of the pattern itself fetches
+    /// no writer from an object the program made, like `o[k]` ([`Self::fetches`]).
+    fn pattern_of(&mut self, pattern: &ast::ObjectPat, source: &ast::Expr) {
+        let fresh = self.fresh(source);
+        for p in &pattern.props {
+            match p {
+                ast::ObjectPatProp::KeyValue(kv)
+                    if fresh && matches!(kv.key, ast::PropName::Computed(_)) =>
+                {
+                    kv.visit_children_with(self)
+                }
+                p => p.visit_with(self),
+            }
+        }
+    }
+
     /// `e` where its value goes nowhere: `typeof e`, `e === x`.
     fn looked_at(&mut self, e: &ast::Expr) {
-        match peel(e) {
-            ast::Expr::Member(m) if Self::is_writer(m) => m.obj.visit_with(self),
-            _ => e.visit_with(self),
+        match member_of(e) {
+            Some(m) if Self::is_writer(m) || Self::is_reader(m) => m.obj.visit_with(self),
+            Some(m) => self.not_fetched(m),
+            None => e.visit_with(self),
         }
     }
 
@@ -562,9 +656,20 @@ impl Visit for StoreScan<'_> {
                     None => t.visit_children_with(self),
                 },
             },
+            ast::AssignTarget::Pat(ast::AssignTargetPat::Object(p)) => self.pattern_of(p, &a.right),
             ast::AssignTarget::Pat(p) => p.visit_children_with(self),
         }
         a.right.visit_with(self);
+    }
+
+    fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
+        match (&d.name, &d.init) {
+            (ast::Pat::Object(p), Some(init)) => {
+                self.pattern_of(p, init);
+                init.visit_with(self);
+            }
+            _ => d.visit_children_with(self),
+        }
     }
 
     /// An element of a destructuring assignment, or a `for` head.
@@ -597,15 +702,16 @@ impl Visit for StoreScan<'_> {
         }
     }
 
-    /// A writer that is read as a value may be called anywhere.
+    /// A writer, or a function that hands one out, that is read as a value may
+    /// be called anywhere, also one read under a run-time key (`const f = O[k]`).
     fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
         let unknown = static_member_name(&m.prop).is_none()
             && (global_name(&m.obj, "Object") || global_name(&m.obj, "Reflect"))
             && !matches!(&m.prop, ast::MemberProp::Computed(c) if self.bindings.is(Prop::Inert, &c.expr));
-        if Self::is_writer(m) || unknown {
+        if Self::is_writer(m) || Self::is_reader(m) || unknown || self.fetches(m) {
             self.any();
         }
-        m.visit_children_with(self);
+        self.read_from(m);
     }
 
     fn visit_object_pat_prop(&mut self, p: &ast::ObjectPatProp) {
@@ -614,7 +720,10 @@ impl Visit for StoreScan<'_> {
             ast::ObjectPatProp::Assign(a) => Some(a.key.id.sym.to_string()),
             ast::ObjectPatProp::Rest(_) => None,
         };
-        if key.is_some_and(|k| WRITERS.contains(&k.as_str())) {
+        // `const { [k]: f } = o`.
+        let computed = matches!(p, ast::ObjectPatProp::KeyValue(kv)
+            if matches!(&kv.key, ast::PropName::Computed(c) if self.may_name_writer(&c.expr)));
+        if computed || key.is_some_and(|k| names_writer(&k)) {
             self.any();
         }
         p.visit_children_with(self);
@@ -631,11 +740,15 @@ impl Visit for StoreScan<'_> {
         let Some(m) = member else {
             return c.visit_children_with(self);
         };
+        if self.call_fetches(m, &c.args) {
+            self.any();
+        }
         match static_member_name(&m.prop) {
             Some(writer) if Self::is_writer(m) => {
                 self.writer_call(&m.obj, &writer, &c.args);
-                m.obj.visit_with(self);
+                self.read_from(m);
             }
+            Some(_) if Self::is_reader(m) => self.read_from(m),
             // `O[k](o, "p", v)` may be `Object.defineProperty`, which needs
             // two arguments to write.
             None if (c.args.len() > 1 || c.args.iter().any(|a| a.spread.is_some()))
@@ -646,7 +759,7 @@ impl Visit for StoreScan<'_> {
                 self.any();
                 m.visit_with(self);
             }
-            _ => m.visit_with(self),
+            _ => self.not_fetched(m),
         }
         c.args.visit_with(self);
     }

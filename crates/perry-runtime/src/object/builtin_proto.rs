@@ -818,7 +818,7 @@ pub(crate) unsafe fn note_write(
 /// The family a sealed intrinsic's meta flags record (see
 /// `OBJECT_META_FLAG_SEALED_INTRINSIC`).
 #[inline(always)]
-fn sealed_family(flags: u64) -> usize {
+pub(super) fn sealed_family(flags: u64) -> usize {
     ((flags >> super::meta_flags::OBJECT_META_SEALED_FAMILY_SHIFT)
         & super::meta_flags::OBJECT_META_SEALED_FAMILY_MASK) as usize
 }
