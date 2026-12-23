@@ -80,7 +80,6 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
     out.extend(
         [
             req.socket_handle,
-            req.request_create_connection,
             req.response_callback,
             req.response_raw_wrapper,
             req.end_callback,
@@ -92,8 +91,10 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
         req.abort_signal_bits,
         req.abort_listener_bits,
         req.agent_bits,
+        req.pool_agent_bits,
         req.connect_options_bits,
-        req.refused_identity_bits,
+        req.queued_options_bits,
+        req.program_error_bits,
     ]);
     out.extend(
         req.pending_write_callbacks
@@ -139,7 +140,13 @@ pub(crate) fn park_client_exchange(request: Handle) {
     if perry_ffi::handle_lifecycle::is_parked(request) {
         return;
     }
-    let Some(incoming) = perry_ffi::with_handle::<ClientRequestHandle, _, _>(request, |req| {
+    let Some(incoming) = perry_ffi::with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+        // Only opening a connection reads these, and a parked request keeps what
+        // it holds until the next full trace.
+        if req.close_emitted {
+            req.connect_options_bits = 0;
+            req.queued_options_bits = 0;
+        }
         req.close_emitted.then_some(req.incoming_handle)
     })
     .flatten() else {
@@ -162,4 +169,4 @@ pub(crate) fn request_lease(request: Handle) -> Option<perry_ffi::NativeRegistra
 
 #[cfg(test)]
 #[path = "client_payloads_tests.rs"]
-mod tests;
+pub(crate) mod tests;

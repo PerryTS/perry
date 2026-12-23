@@ -608,6 +608,13 @@ pub(crate) fn emitter_target(method: f64, receiver: f64) -> Option<f64> {
     ))
 }
 
+/// Whether calling `method`, read as `emit` from `emitter`, is the built-in
+/// emit on it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_is_emitter_emit(method: f64, emitter: f64) -> i32 {
+    emitter_target(method, emitter).is_some_and(|on| on.to_bits() == emitter.to_bits()) as i32
+}
+
 /// Test witness for argument-list emit dispatch: when `recv`'s shapes
 /// resolve the requested name to an ordinary data property holding
 /// the emitter `emit` body (every emitter prototype and stream table installs

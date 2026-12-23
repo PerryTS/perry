@@ -115,7 +115,7 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     // binary). The one runtime-internal path that reaches a `module` export
     // without an import, `MODULE_CJS` instance `.constructor`, is armed by the
     // instance constructor (`process::node_module::js_module_module_new`).
-    let key = format!("{callable_module_name}\0{property_name}");
+    let key = [callable_module_name, property_name].join("\0");
     if let Some(bits) = NATIVE_CALLABLE_EXPORTS.with(|c| c.borrow().get(&key).copied()) {
         return f64::from_bits(bits);
     }

@@ -227,6 +227,12 @@ unsafe fn set_property_key_resolved(obj_value: f64, key: f64, value: f64) -> f64
         js_object_set_field_by_name(obj_value.to_bits() as *mut ObjectHeader, key_str, value);
         return value;
     }
+    // The read side admits a native handle's id too.
+    let receiver = crate::value::JSValue::from_bits(obj_value.to_bits());
+    if receiver.is_handle() {
+        js_object_set_field_by_name(receiver.as_handle() as *mut ObjectHeader, key_str, value);
+        return value;
+    }
     let obj = extract_obj_ptr(obj_value);
     if !obj.is_null() {
         // §3.3: a key the layout does not name is appended to the overflow.
