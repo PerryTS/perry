@@ -1734,6 +1734,8 @@ fn process_pending(mut pending: HttpPendingRequest) {
 /// Finish a fully supplied Bun Response (or its explicit error response).
 /// Node handlers are parked separately until they actually call res.end().
 pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
+    let roots = perry_ffi::TransientRootScope::enter();
+    let response = roots.root_addr(response_handle);
     if let Some(sr) = crate::server::response::response_state_mut(response_handle) {
         if !sr.writable_ended {
             sr.writable_ended = true;
@@ -1771,6 +1773,10 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
                 let conn = conn.root(crate::server::response::response_socket(response_handle));
                 crate::server::turnloop_route::send_response(&conn, seq, shape);
             }
+            // The exchange is over: with `'close'` latched it leaves the
+            // server's in-flight list now, not when its connection closes.
+            // The program never sees this response, so nothing listens.
+            crate::server::response_payload::mark_closed(response.get());
         }
     }
 }

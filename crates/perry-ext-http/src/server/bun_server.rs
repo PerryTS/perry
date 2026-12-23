@@ -585,6 +585,8 @@ fn queue_promise(
     match with_base_server_mut(context.server_handle, move |s| s.bun_promises.push(entry)) {
         Some(()) => {}
         None => {
+            let roots = TransientRootScope::enter();
+            let response = roots.root_nanbox(context.response);
             let reason = f64::from_bits(
                 perry_ffi::error_value_with_code(
                     "Bun.serve promise queue is unavailable",
@@ -593,7 +595,7 @@ fn queue_promise(
                 )
                 .bits(),
             );
-            apply_default_error(context.response_handle(), reason);
+            apply_default_error(object_handle(response.get()), reason);
             remove_request_ip(fetch_request);
         }
     }
@@ -646,6 +648,8 @@ fn settle_value(
             )
             .bits(),
         );
+        context.request = request.get();
+        context.response = response.get();
         settle_failure(context, fetch_request, reason, stage);
     }
 }

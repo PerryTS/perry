@@ -148,18 +148,22 @@ pub(crate) fn abort_disconnected_requests() {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+        let entries: Vec<_> = entries
+            .into_iter()
+            .map(|(request, response)| (roots.root_nanbox(request), roots.root_nanbox(response)))
+            .collect();
         for (request, response) in entries {
-            let handle = object_handle(response);
-            if response_writable_ended(handle)
-                || !crate::server::response::stream_receiver_gone(handle)
+            let handle = || object_handle(response.get());
+            if response_writable_ended(handle())
+                || !crate::server::response::stream_receiver_gone(handle())
             {
                 continue;
             }
-            if crate::server::request_payload::is_request(object_handle(request)) {
-                aborted.push(roots.root_nanbox(request));
+            if !crate::server::response::response_close_emitted(handle()) {
+                to_close.push(roots.root_nanbox(response.get()));
             }
-            if !crate::server::response::response_close_emitted(handle) {
-                to_close.push(roots.root_nanbox(response));
+            if crate::server::request_payload::is_request(object_handle(request.get())) {
+                aborted.push(request);
             }
         }
     }
@@ -200,6 +204,8 @@ pub(crate) fn reap_in_flight_requests() {
             else {
                 break;
             };
+            // Reading a response's fields below can allocate, or run a getter.
+            let request = roots.root_nanbox(request);
             let response = roots.root_nanbox(response);
             let handle = object_handle(response.get());
             let ended = response_writable_ended(handle);
@@ -228,22 +234,19 @@ pub(crate) fn reap_in_flight_requests() {
             // before its response ended is aborted (once: `req.aborted`).
             if peer_gone
                 && !ended
-                && crate::server::request_payload::is_request(object_handle(request))
+                && crate::server::request_payload::is_request(object_handle(request.get()))
             {
-                aborted.push(roots.root_nanbox(request));
+                aborted.push(roots.root_nanbox(request.get()));
             }
-            let closed = crate::server::response::response_close_emitted(handle);
+            let closed =
+                crate::server::response::response_close_emitted(object_handle(response.get()));
             if closed && (ended || peer_gone) {
                 if let Some(removed) =
                     with_base_server_mut(object_handle(owner.get()), |s| s.in_flight.remove(index))
                 {
                     removed.release(owner.get());
                 }
-                to_finalize.push((
-                    roots.root_nanbox(request),
-                    response,
-                    (!ended).then_some(deadline),
-                ));
+                to_finalize.push((request, response, (!ended).then_some(deadline)));
             } else {
                 if peer_gone && !closed {
                     to_close.push(roots.root_nanbox(response.get()));
@@ -276,28 +279,30 @@ pub(crate) fn reap_in_flight_requests() {
 /// and HTTPS dispatch paths. #4728. `pending.response` must be the caller's
 /// fresh (rooted) word.
 pub(crate) fn finalize_or_park_request(pending: &HttpPendingRequest) {
-    let response = pending.response_handle();
-    if response_writable_ended(response)
-        && crate::server::response::response_close_emitted(response)
+    // Reading the response's fields can allocate, or run a getter.
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(object::value(pending.server_handle));
+    let request = scope.root_nanbox(pending.request);
+    let response = scope.root_nanbox(pending.response);
+    if response_writable_ended(object_handle(response.get()))
+        && crate::server::response::response_close_emitted(object_handle(response.get()))
     {
-        finalize_request_handles(pending.request, pending.response);
+        finalize_request_handles(request.get(), response.get());
         return;
     }
     // Keep the existing late-write retirement grace. Disabled receiving
     // timeouts still use a finite quarantine after explicit teardown.
-    let grace_ms = with_base_server(pending.server_handle, |s| s.request_timeout)
+    let grace_ms = with_base_server(object_handle(owner.get()), |s| s.request_timeout)
         .filter(|t| *t > 0.0)
         .unwrap_or(300_000.0);
     let retire_grace = Duration::from_millis(grace_ms as u64);
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(object::value(pending.server_handle));
     let mut entry = InFlightRequest {
         exchange_slot: None,
-        request: pending.request,
-        response: pending.response,
+        request: request.get(),
+        response: response.get(),
         retire_grace,
     };
-    if object::state(pending.server_handle).is_some() {
+    if object::state(object_handle(owner.get())).is_some() {
         entry.exchange_slot = Some(exchanges::save(owner, entry.request, entry.response));
         entry.request = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
         entry.response = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
@@ -306,14 +311,14 @@ pub(crate) fn finalize_or_park_request(pending: &HttpPendingRequest) {
     {
         // The server is gone: destroy the actual response connection; it
         // must not invent a successful response for an unfinished handler.
-        let connection = response_state(response)
+        let connection = response_state(object_handle(response.get()))
             .and_then(|state| state.turnloop.map(|(connection, _)| connection));
         if let Some(connection) = connection {
-            crate::server::turnloop_route::destroy(
-                &connection.root(crate::server::response::response_socket(response)),
-            );
+            crate::server::turnloop_route::destroy(&connection.root(
+                crate::server::response::response_socket(object_handle(response.get())),
+            ));
         }
         let deadline = Instant::now().checked_add(retire_grace);
-        finalize_request_handles_deferred(pending.request, pending.response, deadline);
+        finalize_request_handles_deferred(request.get(), response.get(), deadline);
     }
 }
