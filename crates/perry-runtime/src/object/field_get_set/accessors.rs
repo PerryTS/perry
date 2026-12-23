@@ -30,6 +30,33 @@ pub(crate) unsafe fn object_key_field_at_with_keys(
     }
 }
 
+/// Write the value of `obj`'s key position `position` of its current key list
+/// `keys` ([`crate::object::object_keys`]): the write half of
+/// [`object_key_field_at_with_keys`]. A layout list's key is stored in its
+/// storage slot, an ordered overflow's entry in the entry (or the slot it
+/// refers to). An entry's position is NOT a slot number: the entries follow
+/// the key order, and a key filled out of the layout's order keeps its slot.
+///
+/// # Safety
+/// `obj` is a live shaped object, `keys` its current list and `position`
+/// below its count. The caller has settled every attribute question.
+pub(crate) unsafe fn store_object_key_field(
+    obj: *mut ObjectHeader,
+    keys: *const ArrayHeader,
+    position: u32,
+    value: JSValue,
+) {
+    match crate::object::key_attrs::list_storage_slot(keys, position) {
+        Some(slot) if slot < crate::object::object_inline_capacity(obj) => {
+            js_object_set_field(obj, slot, value)
+        }
+        Some(slot) => crate::object::overflow_set(obj as usize, slot as usize, value.bits()),
+        None => {
+            crate::object::overflow::store_index(obj, position, value.bits());
+        }
+    }
+}
+
 /// Get a field from an object by index
 ///
 /// #1129/#1136: the small-pointer guard below must not use a high floor such as 16 MB: it
@@ -180,22 +207,15 @@ pub unsafe extern "C" fn js_object_record_set_by_bytes(
     value: JSValue,
 ) -> i32 {
     let key = std::slice::from_raw_parts(key, len);
-    let mut index = 0;
+    let mut found = (std::ptr::null_mut(), 0);
     let Some(OwnSlot::Data(_)) = own_property_slot(obj, |keys, count| {
         let position = crate::object::keys_find_property_slot_by_bytes(keys, count, key)?;
-        index = crate::object::key_attrs::key_storage_slot(keys.arr(), position);
+        found = (keys.arr(), position);
         Some(position)
     }) else {
         return 0;
     };
-    let inline_limit = crate::object::object_inline_capacity(obj);
-    if index < inline_limit {
-        js_object_set_field(obj, index, value);
-    } else {
-        // The ordinary overflow store supplies the corresponding root/slot
-        // barrier. A key index need not be an inline physical field index.
-        crate::object::overflow_set(obj as usize, index as usize, value.bits());
-    }
+    store_object_key_field(obj, found.0, found.1, value);
     1
 }
 

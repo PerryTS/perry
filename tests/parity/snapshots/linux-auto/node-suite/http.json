@@ -281,40 +281,12 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/http/test_issue_4826_array_headers": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "node_fail"
-    },
     "node-suite/http/test_issue_617_inline_await_fetch_with_auth": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
       "reason": "",
       "status": "parity_fail"
-    },
-    "node-suite/http/test_node_http_basic": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "node_fail"
-    },
-    "node-suite/http/test_node_http_post_body": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "node_fail"
-    },
-    "node-suite/http/test_node_http_ws_upgrade": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "node_fail"
     }
   }
 }

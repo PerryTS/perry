@@ -1301,7 +1301,7 @@ pub(crate) extern "C" fn filehandle_read_impl(
 ) -> f64 {
     let fd = filehandle_fd(closure);
     let (actual_buffer, actual_offset, actual_length, actual_position) =
-        if crate::buffer::js_buffer_is_buffer(buffer.to_bits() as i64) == 1 {
+        if crate::fs::is_view(buffer) {
             let buffer_len = buffer_len_from_value(buffer) as f64;
             let actual_offset = if offset.is_finite() { offset } else { 0.0 };
             let actual_length = if length.is_finite() {
@@ -1311,8 +1311,13 @@ pub(crate) extern "C" fn filehandle_read_impl(
             };
             (buffer, actual_offset, actual_length, position)
         } else {
+            let options = crate::value::JSValue::from_bits(buffer.to_bits());
+            if !options.is_undefined() && !options.is_null() {
+                crate::fs::validate::validate_object_options("options", buffer);
+            }
             unsafe {
                 let actual_buffer = options_field_value(buffer, b"buffer")
+                    .filter(|v| !v.is_undefined())
                     .map(|v| f64::from_bits(v.bits()))
                     .unwrap_or_else(|| {
                         crate::buffer::bytes::new_bytes(
@@ -1357,7 +1362,7 @@ pub(crate) extern "C" fn filehandle_write_impl(
     position: f64,
 ) -> f64 {
     let fd = filehandle_fd(closure);
-    let bytes_written = if crate::buffer::js_buffer_is_buffer(data.to_bits() as i64) == 1 {
+    let bytes_written = if crate::fs::is_view(data) {
         let buffer_len = buffer_len_from_value(data) as f64;
         let actual_offset = if offset.is_finite() { offset } else { 0.0 };
         let actual_length = if length.is_finite() {
@@ -1367,6 +1372,7 @@ pub(crate) extern "C" fn filehandle_write_impl(
         };
         crate::fs::write_buffer_sync_inner(fd, data, actual_offset, actual_length, position)
     } else {
+        crate::fs::validate_write_data(data);
         crate::fs::write_string_sync_inner(fd, data, offset)
     };
     unsafe {

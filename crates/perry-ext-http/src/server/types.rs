@@ -14,6 +14,7 @@ pub const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 // Runtime symbols not yet wrapped by perry-ffi — declared locally.
 unsafe extern "C" {
     pub fn js_promise_run_microtasks() -> i32;
+    pub fn js_promise_run_microtasks_await_loop() -> i32;
     /// #6710 — clear every per-handle JS-property side table (string expando +
     /// symbol props/attrs/accessors) for a recycled handle id, so a reused
     /// `IncomingMessage`/`ServerResponse` id does not carry the previous
@@ -331,12 +332,8 @@ pub fn jsvalue_to_body_bytes(value: f64) -> Option<Vec<u8>> {
     // size, so the length was preserved) but indexed the data from
     // `ptr + sizeof(StringHeader)` — past the actual bytes — so the
     // wire body was all zeros (#1124 repro). Probe the runtime's
-    // `BUFFER_REGISTRY` first to pick the correct layout; fall back
-    // to `StringHeader` only for non-buffer pointer-tagged values
-    // (the existing string-body path still has to work via this
-    // branch when the caller already pre-strung a value into the
-    // string-tag slot, e.g. some chunked `res.write(stringValue)`
-    // call sites).
+    // `BUFFER_REGISTRY` first: no other object may be read through a string or
+    // buffer header.
     if v.is_pointer() {
         let bits = value.to_bits();
         let raw = (bits & PTR_MASK) as i64;
@@ -349,15 +346,6 @@ pub fn jsvalue_to_body_bytes(value: f64) -> Option<Vec<u8>> {
                 return perry_ffi::bytes::no_gc(|scope| {
                     perry_ffi::read_buffer_bytes(buf, scope).map(<[u8]>::to_vec)
                 });
-            }
-        }
-        // Non-buffer pointer — try the string-shaped header (shared
-        // layout for runtime strings the codegen NaN-boxed as
-        // POINTER_TAG instead of STRING_TAG).
-        let ptr = raw as *mut StringHeader;
-        if !ptr.is_null() {
-            if let Some(b) = read_string_header_bytes(ptr) {
-                return Some(b);
             }
         }
         // Fallback: stringify (objects → JSON).

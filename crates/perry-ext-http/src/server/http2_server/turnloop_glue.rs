@@ -7,6 +7,7 @@
 //! exactly where the `h2` task's `push_h2_event` put the same events, so the
 //! event-loop phase order does not move.
 
+use super::stream_state::Transport;
 use super::*;
 
 use std::collections::HashMap;
@@ -48,7 +49,6 @@ pub(crate) fn register_turnloop_server_session(
         listeners: HashMap::new(),
         close_callbacks: Vec::new(),
         close_emitted: false,
-        pending_callbacks: Vec::new(),
         ping_sent: Default::default(),
         settings_sent: Default::default(),
         timeout_callback: 0,
@@ -269,9 +269,9 @@ pub(crate) fn register_turnloop_stream_handle(
         listeners: HashMap::new(),
         encoding: None,
         response_status: 200,
-        response_headers: Vec::new(),
         turnloop_conn: conn_id,
-        turnloop_responded: false,
+        exchange: None,
+        state: Some(super::stream_state::StreamState::new()),
         request_started: false,
         close_queued: false,
     })
@@ -326,6 +326,10 @@ pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32) {
         return;
     }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
+        if let Some(state) = &mut stream.state {
+            state.report(Transport::Reset(code));
+            return;
+        }
         stream.rst_code = code as i32;
         stream.aborted = code != 0;
         stream.closed = true;
@@ -335,6 +339,12 @@ pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32) {
 
 pub(crate) fn queue_turnloop_stream_error(stream_handle: i64, message: &str) {
     if stream_handle == 0 {
+        return;
+    }
+    let stream = get_handle_mut::<Http2StreamHandle>(stream_handle);
+    if let Some(state) = stream.and_then(|stream| stream.state.as_mut()) {
+        // In Node a server stream dies with its session without an error.
+        state.report(Transport::Lost);
         return;
     }
     push_h2_event(Http2PendingEvent::ClientError {
@@ -358,25 +368,22 @@ pub(crate) fn queue_turnloop_stream_cancel(stream_handle: i64, cause: &str) {
     mark_turnloop_stream_closed(stream_handle);
 }
 
-/// The stream is over. A client stream's `'close'` is queued here, once, so it
-/// follows the `'end'`, `'error'` or reset already queued for it, as in Node.
+/// The transport let go of the stream. Its `'close'` is queued here, once, so
+/// it follows the `'end'`, `'error'` or reset already queued for it, as in
+/// Node. A server stream decides then what is left to do
+/// (`server_stream::settle`).
 pub(crate) fn mark_turnloop_stream_closed(stream_handle: i64) {
-    let session_handle = match get_handle_mut::<Http2StreamHandle>(stream_handle) {
-        Some(stream) => {
-            stream.closed = true;
-            stream.destroyed = true;
-            stream.turnloop_conn = 0;
-            stream.session_handle
+    let first = get_handle_mut::<Http2StreamHandle>(stream_handle).is_some_and(|stream| {
+        match &mut stream.state {
+            Some(state) => state.report(Transport::Done),
+            None => {
+                stream.closed = true;
+                stream.destroyed = true;
+            }
         }
-        None => return,
-    };
-    let is_client = get_handle::<Http2SessionHandle>(session_handle)
-        .is_some_and(|session| session.session_type == 1);
-    if !is_client {
-        return;
-    }
-    let first = get_handle_mut::<Http2StreamHandle>(stream_handle)
-        .is_some_and(|stream| !std::mem::replace(&mut stream.close_queued, true));
+        stream.turnloop_conn = 0;
+        !std::mem::replace(&mut stream.close_queued, true)
+    });
     if first {
         push_h2_event(Http2PendingEvent::ClientStreamClose { stream_handle });
     }
@@ -401,21 +408,11 @@ pub(crate) fn queue_turnloop_goaway(
 
 /// A PING acknowledgement: fire the `session.ping(cb)` callback that is waiting.
 pub(crate) fn complete_turnloop_ping(session_handle: i64, data: [u8; 8]) {
-    let (callback, duration) = get_handle_mut::<Http2SessionHandle>(session_handle)
-        .map(|session| {
-            let duration = session
-                .ping_sent
-                .pop_front()
-                .map(|sent| sent.elapsed().as_secs_f64() * 1000.0)
-                .unwrap_or(0.0);
-            let callback = if session.pending_callbacks.is_empty() {
-                0
-            } else {
-                session.pending_callbacks.remove(0)
-            };
-            (callback, duration)
-        })
-        .unwrap_or((0, 0.0));
+    let Some((sent, callback)) = get_handle_mut::<Http2SessionHandle>(session_handle)
+        .and_then(|session| session.ping_sent.pop_front())
+    else {
+        return;
+    };
     if callback == 0 {
         return;
     }
@@ -423,7 +420,7 @@ pub(crate) fn complete_turnloop_ping(session_handle: i64, data: [u8; 8]) {
         session_handle,
         callback,
         payload: data.to_vec(),
-        duration,
+        duration: sent.elapsed().as_secs_f64() * 1000.0,
     });
 }
 
@@ -461,34 +458,30 @@ pub(crate) fn complete_turnloop_settings(session_handle: i64) {
     {
         Some(session) => {
             // The oldest frame in flight is the one acknowledged.
-            let duration = match session.settings_sent.pop_front() {
-                Some((sent, acked)) => {
+            let (duration, callback) = match session.settings_sent.pop_front() {
+                Some((sent, acked, callback)) => {
                     session.local_settings = acked;
-                    sent.elapsed().as_secs_f64() * 1000.0
+                    (sent.elapsed().as_secs_f64() * 1000.0, callback)
                 }
-                None => 0.0,
+                None => (0.0, 0),
             };
             session.pending_settings_ack = !session.settings_sent.is_empty();
-            let callback = if session.pending_callbacks.is_empty() {
-                0
-            } else {
-                session.pending_callbacks.remove(0)
-            };
             (callback, session.local_settings.clone(), duration)
         }
         None => return,
     };
-    if callback != 0 {
-        push_h2_event(Http2PendingEvent::SessionSettingsCallback {
+    push_h2_event(if callback != 0 {
+        Http2PendingEvent::SessionSettingsCallback {
             session_handle,
             callback,
-            settings: settings.clone(),
+            settings,
             duration,
-        });
-    }
-    push_h2_event(Http2PendingEvent::SessionSettingsEvent {
-        session_handle,
-        event: "localSettings",
-        settings,
+        }
+    } else {
+        Http2PendingEvent::SessionSettingsEvent {
+            session_handle,
+            event: "localSettings",
+            settings,
+        }
     });
 }

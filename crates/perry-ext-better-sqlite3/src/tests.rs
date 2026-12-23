@@ -1,9 +1,17 @@
 use super::*;
-use perry_ffi::{js_array_get, js_array_length, js_object_get_field};
+use perry_ffi::{drop_handle, js_array_get, js_array_length, js_object_get_field};
 
 fn make_in_memory_db() -> Handle {
-    let path = alloc_string(":memory:");
-    unsafe { js_sqlite_open(path.as_raw() as *const _) }
+    open(":memory:", bits(JsValue::UNDEFINED))
+}
+
+fn js_string(text: &str) -> f64 {
+    bits(JsValue::from_string_ptr(alloc_string(text).as_raw()))
+}
+
+pub(crate) fn open(path: &str, options: f64) -> Handle {
+    perry_ffi::initialize_runtime_fixture();
+    unsafe { js_better_sqlite3_open(js_string(path), options) }
 }
 
 #[test]
@@ -21,16 +29,6 @@ fn exec_create_then_insert() {
     let insert = alloc_string("INSERT INTO t VALUES (1, 'alice')");
     let r = unsafe { js_sqlite_exec(h, insert.as_raw() as *const _) };
     assert_eq!(r, 1);
-}
-
-#[test]
-fn pragma_returns_value() {
-    let h = make_in_memory_db();
-    let pragma = alloc_string("user_version");
-    let result_ptr = unsafe { js_sqlite_pragma(h, pragma.as_raw() as *const _, std::ptr::null()) };
-    assert!(!result_ptr.is_null());
-    let s = read_string(unsafe { JsString::from_raw(result_ptr) }).expect("non-null");
-    assert_eq!(s, "0");
 }
 
 #[test]
@@ -153,7 +151,8 @@ impl PrepareCounter {
             }),
         };
         perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |db| {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.lock();
+            let conn = conn.as_ref().unwrap();
             assert_eq!(
                 unsafe {
                     rusqlite::ffi::sqlite3_set_authorizer(
@@ -179,7 +178,8 @@ impl PrepareCounter {
 impl Drop for PrepareCounter {
     fn drop(&mut self) {
         perry_ffi::with_handle::<SqliteDbHandle, _, _>(self.db, |db| {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.lock();
+            let conn = conn.as_ref().unwrap();
             unsafe {
                 rusqlite::ffi::sqlite3_set_authorizer(conn.handle(), None, std::ptr::null_mut());
             }
@@ -370,8 +370,8 @@ fn sqlite_preparation_early_get_resets_before_all_and_eviction_recompiles() {
     exec(db, "CREATE TABLE t (value INTEGER)");
     exec(db, "INSERT INTO t VALUES (1), (2), (3)");
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |db| {
-        db.conn
-            .lock()
+        let conn = db.lock();
+        conn.as_ref()
             .unwrap()
             .set_prepared_statement_cache_capacity(1);
     })
@@ -393,7 +393,6 @@ fn sqlite_preparation_early_get_resets_before_all_and_eviction_recompiles() {
     assert_eq!(counter.count(), 3, "capacity-one A/B/A must recompile A");
     drop(counter);
     assert_eq!(js_sqlite_close(db), 1);
-    assert_eq!(js_sqlite_is_db_handle(db), 0);
     assert_eq!(js_sqlite_close(db), 0);
     // Statement handles retain owned SQL, not a borrowed connection/statement.
     assert_eq!(js_sqlite_is_stmt_handle(a), 1);
@@ -457,12 +456,12 @@ fn sqlite_preparation_b1_rejects_unicode_boundaries_cold_and_warm() {
         ] {
             // SQLite's original lexer, not Rust's whitespace classification, is the oracle.
             perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |db| {
-                assert!(db.conn.lock().unwrap().prepare(&sql).is_err());
+                assert!(db.lock().as_ref().unwrap().prepare(&sql).is_err());
             })
             .unwrap();
             for warm in [false, true] {
                 perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |db| {
-                    db.conn.lock().unwrap().flush_prepared_statement_cache();
+                    db.lock().as_ref().unwrap().flush_prepared_statement_cache();
                 })
                 .unwrap();
                 if warm {
@@ -508,7 +507,8 @@ fn sqlite_preparation_b1_preserves_unicode_aliases_comments_and_ascii_whitespace
     let mut mismatches = Vec::new();
     for sql in cases {
         let expected_names = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db, |db| {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.lock();
+            let conn = conn.as_ref().unwrap();
             let mut stmt = conn
                 .prepare(&sql)
                 .expect("positive control accepted by SQLite");
@@ -631,4 +631,73 @@ fn a_failed_call_names_its_error() {
     let closed = Failure::Type(DATABASE_NOT_OPEN);
     assert_eq!(query_owned_rows(two, &[], true), Err(closed));
     drop_handle(two);
+}
+
+/// An options object with one property.
+fn option(key: &'static [u8], value: JsValue) -> f64 {
+    let object = bits(perry_ffi::alloc_object());
+    unsafe { perry_ffi::runtime_set(object, key, bits(value)) };
+    object
+}
+
+fn temporary_file(name: &str) -> std::path::PathBuf {
+    let name = format!("perry-better-{}-{name}", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+#[test]
+fn a_readonly_database_is_never_written() {
+    perry_ffi::initialize_runtime_fixture();
+    let path = temporary_file("readonly.db");
+    let file = path.to_str().unwrap();
+    let writable = open(file, bits(JsValue::UNDEFINED));
+    exec(writable, "CREATE TABLE t (a)");
+    assert_eq!(js_sqlite_close(writable), 1);
+    let before = std::fs::read(&path).unwrap();
+
+    let db = open(file, option(b"readonly", JsValue::from_bool(true)));
+    let refused = sqlite_failure("attempt to write a readonly database", 8);
+    for sql in ["INSERT INTO t VALUES (1)", "DROP TABLE t"] {
+        assert_eq!(database::exec(db, sql).as_ref(), Err(&refused));
+    }
+    let insert = prepare(db, "INSERT INTO t VALUES (1)");
+    assert_eq!(run_statement(insert, &[]).as_ref(), Err(&refused));
+    let write = database::pragma_rows(db, js_string("user_version = 3"), bits(JsValue::NULL));
+    assert_eq!(write, Err(refused));
+    assert_eq!(js_sqlite_close(db), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn a_failed_open_creates_no_file_and_names_its_error() {
+    perry_ffi::initialize_runtime_fixture();
+    let path = temporary_file("missing.db");
+    for key in [&b"readonly"[..], b"fileMustExist"] {
+        let options = option(key, JsValue::from_bool(true));
+        let opened = database::open(js_string(path.to_str().unwrap()), options);
+        let failure = sqlite_failure("unable to open database file", 14);
+        assert_eq!(opened, Err(failure));
+        assert!(!path.exists());
+    }
+}
+
+/// A closed database keeps its properties, and its id is not given to another
+/// database while a statement could still write through it.
+#[test]
+fn a_closed_database_is_not_replaced_under_its_statement() {
+    let db = make_in_memory_db();
+    let statement = prepare(db, "SELECT 1");
+    assert_eq!(js_sqlite_close(db), 1);
+    assert_eq!(js_sqlite_close(db), 0);
+    let closed = Failure::Type(DATABASE_NOT_OPEN);
+    assert_eq!(run_statement(statement, &[]), Err(closed));
+    let identity = perry_ffi::handle_registration(db).unwrap();
+    assert!(perry_ffi::release_reclaimed_payload(identity).is_some());
+    perry_ffi::drain_quarantined_handles();
+    let others: Vec<_> = (0..64).map(|_| make_in_memory_db()).collect();
+    assert!(!others.contains(&db));
+    drop_handle(statement);
 }
