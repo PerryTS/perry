@@ -435,6 +435,66 @@ fn map_set_and_weakmap_identity_survive_a_host_epoch_and_array_growth() {
     assert!(truthy(crate::weakref::js_weakmap_has(weak, boxed(grown))));
 }
 
+/// An array that grew has two addresses on a host heap, and the host keeps
+/// both while either is live (`array_growth`'s transfer contract). So a weak
+/// slot written before the growth stays findable while only the grown address
+/// is held, and every one is cleared once neither is.
+#[test]
+#[cfg(feature = "native-host-objects")]
+fn a_weak_slot_follows_an_array_that_grew_on_a_host_heap() {
+    install(3);
+    extern "C" fn cleanup(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+    ) -> f64 {
+        0.0
+    }
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(cleanup, 1), 0);
+    let registry = crate::weakref::js_finreg_new(boxed(callback));
+    let array = crate::array::js_array_alloc(1);
+    let old = boxed(array);
+    let map = boxed(crate::weakref::js_weakmap_new());
+    let set = boxed(crate::weakref::js_weakset_new());
+    crate::weakref::js_weakmap_set(map, old, 4.0);
+    crate::weakref::js_weakset_add(set, old);
+    let weak_ref = crate::weakref::js_weakref_new(old);
+    crate::weakref::js_finreg_register(boxed(registry), old, 7.0, old);
+    let mut grown = array;
+    for i in 0..64 {
+        grown = crate::array::js_array_push_f64(grown, f64::from(i));
+    }
+    assert_ne!(grown, array, "premise: the array has a second address");
+    let address = |value: f64| (value.to_bits() & crate::value::POINTER_MASK) as usize;
+    let jobs = crate::weakref::pending_finalization_jobs_count();
+    let holders = [
+        address(map),
+        address(set),
+        weak_ref as usize,
+        registry as usize,
+    ];
+    let mut roots = holders.to_vec();
+    roots.push(grown as usize);
+    for _ in 0..2 {
+        assert_eq!(collect_from(&roots), 0, "the grown array is held");
+        assert_eq!(crate::weakref::js_weakmap_get(map, boxed(grown)), 4.0);
+        assert!(truthy(crate::weakref::js_weakset_has(set, boxed(grown))));
+        let target = crate::weakref::js_weakref_deref(boxed(weak_ref));
+        assert_eq!(
+            crate::value::resolve_forwarding(address(target)),
+            grown as usize
+        );
+    }
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), jobs);
+    // The map's key, the set's key, the WeakRef, the record's target and token.
+    assert_eq!(collect_from(&holders), 5);
+    assert_eq!(
+        crate::weakref::js_weakref_deref(boxed(weak_ref)).to_bits(),
+        crate::value::TAG_UNDEFINED
+    );
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), jobs + 1);
+}
+
 /// CanBeHeldWeakly on a host heap: a host cell and the immortal runtime and
 /// well-known symbols may be weak keys; Symbol.for symbols and primitives
 /// may not.

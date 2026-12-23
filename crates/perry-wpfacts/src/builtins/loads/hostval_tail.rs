@@ -321,7 +321,7 @@ pub(super) fn hostval_load(
     let shapeless = m.native_shape(t).is_none();
     match key {
         Key::Named(a) => hostval_member(m, t, e, a, name.expect("named"), shapeless, dst),
-        Key::Any(_) if shapeless => {
+        Key::Any(_) if shapeless && members::states_layout(e) => {
             let mut keys = Vec::new();
             let mut at = Some(e);
             while let Some(d) = at {
@@ -359,7 +359,7 @@ pub(super) fn hostval_member(
     use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
     let (o, holder) = match members::realm_chain_find(e, n) {
         members::RealmFind::Absent if absent_ok => (None, None),
-        members::RealmFind::Absent => return false,
+        members::RealmFind::Absent | members::RealmFind::Unstated => return false,
         members::RealmFind::Own(o, at) => (Some(o), Some(at)),
     };
     // `__proto__` reached on the chain at `Object.prototype` is its

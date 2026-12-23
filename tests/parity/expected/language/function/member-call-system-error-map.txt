@@ -1,0 +1,4 @@
+has: true ENOENT
+missing: map.nope is not a function
+inherited: [object Map] false
+getter: map.size is not a function

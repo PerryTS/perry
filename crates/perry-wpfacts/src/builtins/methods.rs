@@ -475,6 +475,7 @@ pub(super) fn realm_born_method(
         NativeMiss::Call(t, call),
     );
     match members::realm_chain_find(born, name) {
+        members::RealmFind::Unstated => unknown_method(m, call, why),
         members::RealmFind::Absent => {
             if written {
                 unknown_method(m, call, why);
@@ -733,6 +734,15 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         },
         _ => false,
     };
+    // 10.4.4.6 CreateUnmappedArgumentsObject step 7, 10.4.4.7 step 20: an
+    // arguments object's own `@@iterator` is `%Array.prototype.values%`.
+    if !m.args_iterator_sabotage
+        && name.as_deref() == Some(super::WK_ITERATOR)
+        && matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(m.tmpls[tm as usize].kind, TmplKind::Args { .. }))
+    {
+        return collections::array_method_on(m, t, "values", call);
+    }
     let name = match name {
         Some(n) if n.starts_with(WK_PREFIX) && !described => None,
         n => n,
@@ -746,6 +756,19 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
             && !super::intrinsic_miss_for(m, Some(t), holder, a, NativeMiss::Call(t, call))
         {
             unknown_method(m, call, &format!("argument of a written method {n}"));
+        }
+    }
+    // Rule EE-KEY: a computed key on an emitter may name any of its emitter
+    // methods (ECMA-262 13.3.6.1: the call runs what [[Get]](t, key) gives),
+    // whose effect is on the listeners `t` keeps, not on what the call's
+    // own arguments reach: each one the key can spell runs as its named
+    // call, beside the computed call below.
+    if matches!(key, Key::Any(_)) {
+        for n in emitter_methods(m, t) {
+            if m.key_may_name_str(key, n) {
+                let a = m.atom(n);
+                own_method_inner(m, t, Key::Named(a), call);
+            }
         }
     }
     match m.toks[t as usize].clone() {
@@ -840,7 +863,8 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         // no other rule calls what the prototype itself holds. A computed or
         // well-known-symbol key names no member here: the call runs the
         // values its read gives.
-        TokKind::NativeProto(..) => match name {
+        TokKind::NativeProto(native, _) => match name {
+            Some(n) if object_proto_holds(m, t, &native, &n, call) => {}
             Some(_) => proto_method_inner(m, t, t, key, call),
             None => {
                 let member = m.node_l("realm prototype member");
@@ -859,6 +883,77 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         },
         _ => {}
     }
+}
+
+/// Is `name`, called on realm prototype `t` as the receiver, a member
+/// `Object.prototype` holds and no link below it (ECMA-262 10.1.8.1
+/// OrdinaryGet steps 2-3: an object without the own property asks its
+/// [[Prototype]], with the same Receiver)? The realm declares the own keys of
+/// `t` and of every link of its chain; the first that declares `name` is
+/// `Object.prototype`, and no write may have added the key to `t`. The
+/// receiver then holds no member of that name to run: the chain walk, which
+/// starts past the receiver, runs `Object.prototype`'s on it
+/// (`Map.prototype.valueOf()` is `Object.prototype.valueOf`, 20.1.3.7: the
+/// receiver itself). Parked: a later write of the key onto `t` replays the
+/// call as the written member.
+fn object_proto_holds(m: &mut Model, t: Tok, native: &str, name: &str, call: CallId) -> bool {
+    let declared = loads::exact_realm_proto(m, t).or_else(|| {
+        members::realm_entry(&format!("{native}.prototype"))
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype)
+    });
+    let Some(declared) = declared else {
+        return false;
+    };
+    let holder_is_object_proto = match members::realm_chain_find(declared, name) {
+        members::RealmFind::Own(_, holder) => {
+            holder.name == "Object.prototype" || m.proto_recv_sabotage
+        }
+        members::RealmFind::Absent | members::RealmFind::Unstated => false,
+    };
+    if !holder_is_object_proto {
+        return false;
+    }
+    let a = m.atom(name);
+    if native_protocol::native_written(m, t, a) {
+        return false;
+    }
+    m.native_missing.push((t, a, NativeMiss::Call(t, call)));
+    true
+}
+
+/// Rule EE-KEY: the methods of node's `EventEmitter.prototype` the realm
+/// declares as functions of `t`, a host object (`process`, `node:cluster`'s
+/// default export) or an object a realm declaration made (an HTTP server):
+/// none unless `emit` is one, which makes `t` an emitter.
+fn emitter_methods(m: &Model, t: Tok) -> Vec<&'static str> {
+    if m.unit_mode {
+        return Vec::new();
+    }
+    let holds = |n: &str| match &m.toks[t as usize] {
+        TokKind::Builtin(ns) => m
+            .namespace_property(*ns, n)
+            .is_some_and(|p| p.native.is_some()),
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
+            TmplKind::BObj { what, .. } => members::realm_born(what).is_some_and(|born| {
+                matches!(
+                    members::realm_chain_find(born, n),
+                    members::RealmFind::Own(p, _)
+                        if matches!(p.value, perry_hir::realm_manifest::RealmOwnValue::Reference(_))
+                )
+            }),
+            _ => false,
+        },
+        _ => false,
+    };
+    if !holds("emit") {
+        return Vec::new();
+    }
+    members::realm_entry(EE_PROTO)
+        .map_or(&[][..], |e| e.own)
+        .iter()
+        .filter(|p| !p.symbol && p.key != "constructor" && holds(p.key))
+        .map(|p| p.key)
+        .collect()
 }
 
 /// Builtin methods found on the prototype chain (`Object.prototype` and

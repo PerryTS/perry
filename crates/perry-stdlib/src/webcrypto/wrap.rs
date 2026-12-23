@@ -105,15 +105,19 @@ pub(super) fn aes_kw_unwrap(wrapping_key: &[u8], wrapped_key: &[u8]) -> Option<V
 /// Resolve the AES-GCM IV / AAD pair from a wrap-algorithm object.
 /// Returns `None` if the IV is missing (the only mandatory field).
 pub(super) unsafe fn resolve_aes_gcm_iv_aad(algo_bits: u64) -> Option<(Vec<u8>, Vec<u8>)> {
-    let iv = object_field_bytes(algo_bits, b"iv")?;
-    let aad = object_field_bytes(algo_bits, b"additionalData").unwrap_or_default();
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
     Some((iv, aad))
 }
 
 pub(super) unsafe fn resolve_aes_ocb_params(algo_bits: u64) -> Option<(Vec<u8>, Vec<u8>, u32)> {
-    let iv = object_field_bytes(algo_bits, b"iv")?;
-    let aad = object_field_bytes(algo_bits, b"additionalData").unwrap_or_default();
-    let tag_len = object_field_number(algo_bits, b"tagLength").unwrap_or(128);
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
+    let tag_len = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength").unwrap_or(128);
     aes_ocb_tag_len_bytes(tag_len)?;
     Some((iv, aad, tag_len))
 }
@@ -142,6 +146,10 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
     wrapping_key_bits: f64,
     wrap_algo_bits: f64,
 ) -> *mut Promise {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let key_bits = arguments.root_nanbox_f64(key_bits);
+    let wrapping_key_bits = arguments.root_nanbox_f64(wrapping_key_bits);
+    let wrap_algo_bits = arguments.root_nanbox_f64(wrap_algo_bits);
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
         None => {
@@ -155,7 +163,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
     if format_lower != "raw" && format_lower != "jwk" {
         return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
     }
-    let key_addr = strip_ptr(key_bits.to_bits());
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let key_mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
@@ -165,7 +173,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
     if !key_mat.extractable {
         return reject_with_dom_exception("InvalidAccessError", "key is not extractable");
     }
-    let raw_key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+    let raw_key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
     let key_bytes = if format_lower == "jwk" {
         match secret_jwk_bytes(key_mat, &raw_key_bytes) {
             Some(bytes) => bytes,
@@ -176,7 +184,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
     } else {
         raw_key_bytes
     };
-    let wrapping_key_addr = strip_ptr(wrapping_key_bits.to_bits());
+    let wrapping_key_addr = strip_ptr(wrapping_key_bits.get_nanbox_u64());
     let wrapping_mat = match lookup_crypto_key(wrapping_key_addr) {
         Some(m) => m,
         None => {
@@ -186,9 +194,9 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
             )
         }
     };
-    let wrapping_key_bytes = bytes_from_jsvalue(wrapping_key_bits.to_bits());
+    let wrapping_key_bytes = bytes_from_jsvalue(wrapping_key_bits.get_nanbox_u64());
 
-    let upper = match wrap_algo_name(wrap_algo_bits.to_bits()) {
+    let upper = match wrap_algo_name(wrap_algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception(
@@ -229,7 +237,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (iv, aad) = match resolve_aes_gcm_iv_aad(wrap_algo_bits.to_bits()) {
+        let (iv, aad) = match resolve_aes_gcm_iv_aad(wrap_algo_bits.get_nanbox_u64()) {
             Some(t) => t,
             None => {
                 return reject_with_dom_exception(
@@ -256,7 +264,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (iv, aad, tag_len) = match resolve_aes_ocb_params(wrap_algo_bits.to_bits()) {
+        let (iv, aad, tag_len) = match resolve_aes_ocb_params(wrap_algo_bits.get_nanbox_u64()) {
             Some(t) => t,
             None => {
                 return reject_with_dom_exception(
@@ -283,7 +291,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let iv = match object_field_bytes(wrap_algo_bits.to_bits(), b"iv") {
+        let iv = match object_field_bytes(wrap_algo_bits.get_nanbox_u64(), b"iv") {
             Some(v) => v,
             None => {
                 return reject_with_dom_exception(
@@ -310,7 +318,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let counter = match object_field_bytes(wrap_algo_bits.to_bits(), b"counter") {
+        let counter = match object_field_bytes(wrap_algo_bits.get_nanbox_u64(), b"counter") {
             Some(v) => v,
             None => {
                 return reject_with_dom_exception(
@@ -319,7 +327,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
                 )
             }
         };
-        let length = match object_field_number(wrap_algo_bits.to_bits(), b"length") {
+        let length = match object_field_number(wrap_algo_bits.get_nanbox_u64(), b"length") {
             Some(v) => v,
             None => {
                 return reject_with_dom_exception(
@@ -378,6 +386,12 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let wrapped_key_bits = arguments.root_nanbox_f64(wrapped_key_bits);
+    let unwrapping_key_bits = arguments.root_nanbox_f64(unwrapping_key_bits);
+    let unwrap_algo_bits = arguments.root_nanbox_f64(unwrap_algo_bits);
+    let unwrapped_algo_bits = arguments.root_nanbox_f64(unwrapped_algo_bits);
+    let usages_bits = arguments.root_nanbox_f64(usages_bits);
     let extractable = bool_from_jsvalue(extractable_bits.to_bits());
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
@@ -392,8 +406,8 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     if format_lower != "raw" && format_lower != "jwk" {
         return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
     }
-    let wrapped_bytes = bytes_from_jsvalue(wrapped_key_bits.to_bits());
-    let unwrapping_key_addr = strip_ptr(unwrapping_key_bits.to_bits());
+    let wrapped_bytes = bytes_from_jsvalue(wrapped_key_bits.get_nanbox_u64());
+    let unwrapping_key_addr = strip_ptr(unwrapping_key_bits.get_nanbox_u64());
     let unwrapping_mat = match lookup_crypto_key(unwrapping_key_addr) {
         Some(m) => m,
         None => {
@@ -403,9 +417,9 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
             )
         }
     };
-    let unwrapping_key_bytes = bytes_from_jsvalue(unwrapping_key_bits.to_bits());
+    let unwrapping_key_bytes = bytes_from_jsvalue(unwrapping_key_bits.get_nanbox_u64());
 
-    let upper = match wrap_algo_name(unwrap_algo_bits.to_bits()) {
+    let upper = match wrap_algo_name(unwrap_algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception(
@@ -446,7 +460,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (iv, aad) = match resolve_aes_gcm_iv_aad(unwrap_algo_bits.to_bits()) {
+        let (iv, aad) = match resolve_aes_gcm_iv_aad(unwrap_algo_bits.get_nanbox_u64()) {
             Some(t) => t,
             None => {
                 return reject_with_dom_exception(
@@ -473,7 +487,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (iv, aad, tag_len) = match resolve_aes_ocb_params(unwrap_algo_bits.to_bits()) {
+        let (iv, aad, tag_len) = match resolve_aes_ocb_params(unwrap_algo_bits.get_nanbox_u64()) {
             Some(t) => t,
             None => {
                 return reject_with_dom_exception(
@@ -500,7 +514,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let iv = match object_field_bytes(unwrap_algo_bits.to_bits(), b"iv") {
+        let iv = match object_field_bytes(unwrap_algo_bits.get_nanbox_u64(), b"iv") {
             Some(v) => v,
             None => {
                 return reject_with_dom_exception(
@@ -527,7 +541,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let counter = match object_field_bytes(unwrap_algo_bits.to_bits(), b"counter") {
+        let counter = match object_field_bytes(unwrap_algo_bits.get_nanbox_u64(), b"counter") {
             Some(v) => v,
             None => {
                 return reject_with_dom_exception(
@@ -536,7 +550,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
                 )
             }
         };
-        let length = match object_field_number(unwrap_algo_bits.to_bits(), b"length") {
+        let length = match object_field_number(unwrap_algo_bits.get_nanbox_u64(), b"length") {
             Some(v) => v,
             None => {
                 return reject_with_dom_exception(
@@ -589,7 +603,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
 
     // Register the recovered bytes as a CryptoKey under the requested
     // unwrappedKeyAlgorithm.
-    let unwrapped_name = match wrap_algo_name(unwrapped_algo_bits.to_bits()) {
+    let unwrapped_name = match wrap_algo_name(unwrapped_algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception(
@@ -600,7 +614,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     };
     let (key_algo, hash) = match unwrapped_name.as_str() {
         "HMAC" => {
-            let hash = match extract_hmac_hash(unwrapped_algo_bits.to_bits()) {
+            let hash = match extract_hmac_hash(unwrapped_algo_bits.get_nanbox_u64()) {
                 Some(h) => h,
                 None => return reject_with_dom_exception("OperationError", "The operation failed"),
             };
@@ -616,7 +630,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     let usages = match validate_key_usages(
         key_algo,
         KeyKind::Secret,
-        usages_bits.to_bits(),
+        usages_bits.get_nanbox_u64(),
         false,
         "Usages cannot be empty when importing a secret key.",
         "Unsupported key usage for the requested algorithm",

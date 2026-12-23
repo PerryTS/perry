@@ -15,19 +15,9 @@ unsafe extern "C" fn call_deferred_callbacks(data: *mut std::ffi::c_void) -> f64
     unsafe {
         let call = &*(data as *const DeferredCallbacksCall);
         let callbacks = std::slice::from_raw_parts(call.callbacks, call.len);
-        let mut fired = 0;
-        for callback in callbacks {
-            let callback = callback.get();
-            if callback == 0 {
-                continue;
-            }
-            let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
-            if !closure.is_null() {
-                let _ = closure.call0(perry_ffi::JsThis::from_f64((*call.this_value).get()));
-                fired += 1;
-            }
-        }
-        fired as f64
+        let listeners: Vec<i64> = callbacks.iter().map(|callback| callback.get()).collect();
+        crate::server::http2_server::emit((*call.this_value).get(), &listeners, || []);
+        listeners.len() as f64
     }
 }
 
@@ -309,20 +299,10 @@ unsafe extern "C" fn call_deferred_error_callbacks(data: *mut std::ffi::c_void) 
         if callbacks.is_empty() {
             perry_ext_net::native_transport::uncaught(error.get());
         }
-        let mut fired = 0;
-        for callback in callbacks {
-            let callback = callback.get();
-            if callback == 0 {
-                continue;
-            }
-            let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
-            if !closure.is_null() {
-                let this = perry_ffi::JsThis::from_f64((*call.this_value).get());
-                let _ = closure.call1(this, error.get());
-                fired += 1;
-            }
-        }
-        fired as f64
+        let listeners: Vec<i64> = callbacks.iter().map(|callback| callback.get()).collect();
+        let this = (*call.this_value).get();
+        crate::server::http2_server::emit(this, &listeners, || [error.get()]);
+        listeners.len() as f64
     }
 }
 

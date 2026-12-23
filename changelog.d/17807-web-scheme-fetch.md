@@ -1,0 +1,1 @@
+- In a `--target web` program the page answers a `fetch` of a scheme Perry does not hold itself, as documented: a refused one rejects with the cause code `ERR_WEB_FETCH` again.

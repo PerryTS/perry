@@ -1056,6 +1056,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             .iter()
             .any(|s| matches!(s, ast::Stmt::Decl(ast::Decl::Fn(_))));
         if body_has_fn_decl {
+            let early = crate::lower_decl::early_reached_decls(&block.stmts);
+            ctx.early_reached_decls.extend(early);
             for stmt in &block.stmts {
                 if let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt {
                     if matches!(
@@ -1078,12 +1080,10 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                                     // created before the init must see the
                                     // post-init value through the box, not a
                                     // snapshot of the empty slot.
-                                    ctx.var_hoisted_ids.insert(id);
+                                    let span_lo = ident.id.span.lo.0;
+                                    ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                                     hoisted_id_set.insert(id);
-                                    // Lexical let/const forward-decl: TDZ-eligible.
-                                    // A read before the declaration runs throws.
-                                    ctx.tdz_forward_ids.insert(id);
-                                    ctx.lexical_forward_decls.insert(ident.id.span.lo.0, id);
+                                    ctx.lexical_forward_decls.insert(span_lo, id);
                                 }
                             }
                         }

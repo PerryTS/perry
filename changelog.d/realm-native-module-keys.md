@@ -1,0 +1,3 @@
+fix(realm): `node:sqlite`, `node:punycode` and `node:ffi` declare exactly the keys their live objects have
+
+Their exports were declared by module name alone, so the whole-program analysis knew neither which keys exist nor which do not. Each key is now declared, with an unknown value, for the module namespace and for the object `require` returns; a test compares both with the live objects in both directions. `require("node:sqlite")`, the default import and `process.getBuiltinModule("node:sqlite")` are now one object, as in Node, without a `default` key of its own. The `node:ffi` namespace lists its `default` export.

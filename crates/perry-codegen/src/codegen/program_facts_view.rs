@@ -432,6 +432,11 @@ pub struct ElisionFacts {
     /// object its callee holds at every copy, nothing else (wpfacts
     /// `ModuleBindings::new_classes`): the construct is that class's.
     pub new_classes: std::collections::BTreeMap<u32, u32>,
+    /// HIR function ids of this module some `new f(..)` of the program, in
+    /// any module, may construct (wpfacts `ModuleBindings::constructed`). It
+    /// chooses which bodies arm a function constructor's run
+    /// (`layout_desc::function_families`), whose run-time check is the proof.
+    pub constructed: std::collections::BTreeSet<u32>,
     pub indexed_owners: std::collections::BTreeMap<u32, FactsIndexedOwner>,
     pub number_inputs: std::collections::BTreeSet<u32>,
     /// Locals that hold only Numbers and `undefined` (at least a Number):
@@ -892,6 +897,7 @@ impl ElisionFacts {
             && self.local_bodies.is_empty()
             && self.local_classes.is_empty()
             && self.new_classes.is_empty()
+            && self.constructed.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
             && self.function_member_calls.is_empty()

@@ -1483,7 +1483,7 @@ pub(crate) fn install_session_prototype(prototype: f64, promise_mode: bool) {
                 ),
                 (
                     "post",
-                    crate::fn_info!(#[realm("node:inspector.Session.prototype.post", constructible = true, effects = { coerce(arg(1), Json); calls(arg(1), this = prim(undefined), args = [fresh(Error.prototype) | prim(null), json | prim(undefined)]); calls(arg(2), this = prim(undefined), args = [fresh(Error.prototype) | prim(null), json | prim(undefined)]); stores(fresh); returns(prim(undefined)) })] export crate::node_inspector::session_post_thunk, 3; with_declared(3)),
+                    crate::fn_info!(#[realm("node:inspector.Session.prototype.post", constructible = true, effects = { coerce(arg(1), Json); calls(arg(1), this = this, args = [fresh(Error.prototype) | prim(null), json | prim(undefined)]); calls(arg(2), this = this, args = [fresh(Error.prototype) | prim(null), json | prim(undefined)]); calls(field(this, emit), this = this, args = [prim(str), fresh(Object.prototype, fields = {method: prim(str), params: unknown})]); stores(fresh); returns(prim(undefined)) })] export crate::node_inspector::session_post_thunk, 3; with_declared(3)),
                 ),
                 (
                     "disconnect",

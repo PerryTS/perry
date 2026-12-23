@@ -373,7 +373,7 @@ runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013
     CP_ATOM_GET_OR_INSERT_COMPUTED => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
     ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
-], realm = ["Map.prototype"], chain_image = MAP_PROTOTYPE);
+], realm = ["Map.prototype", "node:sys.getSystemErrorMap"], chain_image = MAP_PROTOTYPE);
 
 // `%Set.prototype%` (ECMA-262 §24.2.4 and the set-methods proposal), in the
 // realm's own-key order. `values` and `@@iterator` are `keys` itself.

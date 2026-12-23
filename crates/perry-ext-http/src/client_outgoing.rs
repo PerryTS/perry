@@ -9,10 +9,10 @@
 
 use super::*;
 
-/// Node's default `highWaterMark` for an HTTP `OutgoingMessage` (16 KiB).
-/// `req.write()` returns `false` once the buffered body grows past this,
-/// signalling backpressure so producer loops terminate.
-const DEFAULT_HIGH_WATER_MARK: usize = 16 * 1024;
+/// Node's default `highWaterMark` for an HTTP `OutgoingMessage`.
+/// `req.write()` returns `false` once this many bytes were written since the
+/// last `'drain'`.
+pub(crate) const DEFAULT_HIGH_WATER_MARK: usize = 64 * 1024;
 
 unsafe extern "C" {
     fn js_value_is_closure(value_bits: i64) -> i32;
@@ -67,10 +67,12 @@ pub(crate) unsafe fn chunk_to_bytes(value: f64) -> Option<Vec<u8>> {
 }
 
 /// `req.write(chunk[, encoding][, callback])` — the full Node surface
-/// routed from the static native dispatch table. The callback is queued
-/// (it fires in order when the body flushes at `end()`); returns a
-/// NaN-boxed boolean: `false` once the buffered body passes the 16 KiB
-/// high-water mark (Node's backpressure signal), else `true`.
+/// routed from the static native dispatch table. Returns a NaN-boxed boolean:
+/// `false` once the high-water mark is reached, else `true`.
+///
+/// The body is sent at `end()` and held here until then, so a written chunk is
+/// taken over at once. A producer that waits for its callback or for `'drain'`
+/// before it writes on gets both from the next `PendingHttpEvent::Written`.
 ///
 /// # Safety
 ///
@@ -86,17 +88,27 @@ pub unsafe extern "C" fn js_http_client_request_write_full(
         let callback = pick_trailing_callback(arg2, arg3);
         let bytes = chunk_to_bytes(chunk);
         let mut below_hwm = true;
+        let mut announce = false;
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             if !req.ended {
                 if let Some(b) = &bytes {
                     req.body.extend_from_slice(b);
+                    req.undrained += b.len();
                 }
                 if callback != 0 {
                     req.pending_write_callbacks.push(callback);
                 }
-                below_hwm = req.body.len() <= DEFAULT_HIGH_WATER_MARK;
+                below_hwm = req.undrained < DEFAULT_HIGH_WATER_MARK;
+                req.need_drain |= !below_hwm;
+                announce = (callback != 0 || !below_hwm) && !req.written_queued;
+                req.written_queued |= announce;
             }
         });
+        if announce {
+            push_event(PendingHttpEvent::Written {
+                request_handle: handle,
+            });
+        }
         f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE })
     }
 }

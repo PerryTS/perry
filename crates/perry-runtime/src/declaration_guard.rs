@@ -47,6 +47,41 @@ pub(crate) fn own_string_keys(proto: f64) -> std::collections::BTreeSet<String> 
         .collect()
 }
 
+/// Own keys of `obj` that are well-known symbols (ECMA-262 6.1.5.1 and the
+/// two Node adds), by identity, spelled as the realm spells them (`@@iterator`).
+pub(crate) fn own_well_known_symbols(obj: f64) -> std::collections::BTreeSet<String> {
+    let syms = unsafe { crate::symbol::js_object_get_own_property_symbols(obj) };
+    let syms = syms as *const crate::array::ArrayHeader;
+    if syms.is_null() {
+        return Default::default();
+    }
+    (0..crate::array::js_array_length(syms))
+        .filter_map(|i| {
+            let s = crate::value::js_nanbox_get_pointer(crate::array::js_array_get_f64(syms, i));
+            perry_abi::WELL_KNOWN_SYMBOLS
+                .iter()
+                .find(|name| crate::symbol::well_known_symbol(name) as i64 == s)
+                .map(|name| format!("@@{name}"))
+        })
+        .collect()
+}
+
+/// The well-known symbols a declaration lists as own keys.
+fn declared_well_known_symbols(decl: &serde_json::Value) -> std::collections::BTreeSet<String> {
+    decl["properties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["symbol"].as_bool() == Some(true))
+        .filter_map(|p| p["key"].as_str())
+        .filter(|k| {
+            k.strip_prefix("@@")
+                .is_some_and(|name| perry_abi::WELL_KNOWN_SYMBOLS.contains(&name))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
 pub(crate) fn js_key(key: &str) -> f64 {
     let s = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
     crate::value::js_nanbox_string(s as i64)
@@ -287,6 +322,22 @@ pub(crate) fn compare_prototype(
     if !runtime_only.is_empty() || !declared_only.is_empty() {
         mismatches.push(format!(
             "{name}: runtime-only {runtime_only:?}, declared-only {declared_only:?}"
+        ));
+    }
+    // Well-known symbol keys, as the string keys above: one the declaration
+    // omits reads `undefined` in the compiler, one it adds reads a function
+    // that is not there. The second is not asked with `live_side_only` (the
+    // provider that installs the member is not linked).
+    let live_symbols = own_well_known_symbols(proto);
+    let declared_symbols = declared_well_known_symbols(decl);
+    let runtime_only: Vec<&String> = live_symbols.difference(&declared_symbols).collect();
+    let declared_only: Vec<&String> = declared_symbols
+        .difference(&live_symbols)
+        .filter(|_| !live_side_only)
+        .collect();
+    if !runtime_only.is_empty() || !declared_only.is_empty() {
+        mismatches.push(format!(
+            "{name}: symbol keys: runtime-only {runtime_only:?}, declared-only {declared_only:?}"
         ));
     }
     for p in decl["properties"].as_array().into_iter().flatten() {

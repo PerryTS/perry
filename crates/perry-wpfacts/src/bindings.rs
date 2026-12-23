@@ -839,6 +839,10 @@ pub struct ModuleBindings {
     /// at most once): the class id, sorted by offset. The construct is that
     /// class's, with new.target = it.
     pub new_classes: Vec<(u32, u32)>,
+    /// The functions of this module (HIR function ids, sorted) that some
+    /// `new f(..)` of the program, in any module, may construct: a function
+    /// its callee value holds. A site whose callee is unknown adds none.
+    pub constructed: Vec<u32>,
     /// Element reads by `IndexGet::element_offset` whose receiver is proven
     /// (`ElementRead`), joined over every copy of the read the program holds.
     pub element_reads: Vec<(u32, ElementRead)>,
@@ -1317,7 +1321,12 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
 ///   the length is ⊤. A token no length rule touched has its birth length
 ///   (`Model::arr_len` is born from it), or none;
 /// - `fixed`: that interval is one value;
-/// - `dense`: born hole-free with `floor > 0` (Invariant D);
+/// - `dense`: born hole-free with `floor > 0` (Invariant D). A `slice`
+///   birth copies the holes of its receiver (ECMA-262 23.1.3.28 step 15.c
+///   skips an absent index), so it is dense only while none reached it: a
+///   receiver's hole is `undefined` in its hole node or, deleted or left by
+///   unknown code, among its elements (`Model::hole`), and both flow to the
+///   copy's;
 /// - `elem`: `rep_of` of its element node (`all_fields`), I32 for int32
 ///   Numbers with int demand, F64 for Numbers, else Boxed;
 /// - `noptr`: that node holds no pointer kind (R-NOPTR-ELEM,
@@ -1380,10 +1389,16 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
         }
         None => ElemRep::Boxed,
     };
+    let copied_hole = !m.slice_hole_sabotage
+        && m.tmpls[tm as usize].species.is_some()
+        && [m.holes.get(&t), m.all_fields.get(&t)]
+            .into_iter()
+            .flatten()
+            .any(|&n| m.nodes[n as usize].prim & crate::model::prim::UNDEF != 0);
     ArrRep {
         elem,
         floor,
-        dense: hole_free && floor > 0,
+        dense: hole_free && floor > 0 && !copied_hole,
         fixed,
         im: fixed && m.arr_immutable(t),
         at_rest: m.rest_tmpls.contains(&tm),
@@ -1690,7 +1705,25 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
     }
     let mut news: Vec<Vec<(u32, Option<u32>)>> = vec![Vec::new(); out.len()];
     for &(mi, offset, c) in &g.new_callees_at {
-        news[mi as usize].push((offset, class_object_of(&g.m, &nodes.of(c))));
+        let callee = nodes.of(c);
+        for t in tokens_of(&g.m, &callee) {
+            if t == TOP {
+                continue;
+            }
+            if let TokKind::Func(f, _) = g.m.toks[t as usize] {
+                let f = &g.m.funcs[f as usize];
+                if f.func_id != u32::MAX {
+                    out[f.module as usize].constructed.push(f.func_id);
+                }
+            }
+        }
+        if offset != 0 {
+            news[mi as usize].push((offset, class_object_of(&g.m, &callee)));
+        }
+    }
+    for mb in &mut out {
+        mb.constructed.sort_unstable();
+        mb.constructed.dedup();
     }
     for (mb, mut ns) in out.iter_mut().zip(news) {
         ns.sort_unstable();

@@ -1101,13 +1101,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             0.0
         }
     };
-    let arg_or_undefined = |i: usize| -> f64 {
-        if i < args.len() {
-            args.at(i)
-        } else {
-            f64::from_bits(crate::value::TAG_UNDEFINED)
-        }
-    };
     let i32_bool = |b: i32| f64::from_bits(JSValue::bool(b != 0).bits());
     let i32_num = |n: i32| n as f64;
     // The numeric accessors take at most three operands and root them before
@@ -1151,7 +1144,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         // TC39 Uint8Array base64/hex conversion APIs (#2901). Perry aliases
         // Uint8Array → Buffer, so these instance methods reach buffer dispatch.
         "toBase64" => {
-            let opts = arg_or_undefined(0);
+            let opts = args.at(0);
             let s = crate::buffer::js_u8_to_base64(addr as i64, opts);
             f64::from_bits(JSValue::string_ptr(s).bits())
         }
@@ -1160,12 +1153,12 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             f64::from_bits(JSValue::string_ptr(s).bits())
         }
         "setFromBase64" => {
-            let str_handle = arg_or_undefined(0).to_bits() as i64;
-            let opts = arg_or_undefined(1);
+            let str_handle = args.at(0).to_bits() as i64;
+            let opts = args.at(1);
             crate::buffer::js_u8_set_from_base64(addr as i64, str_handle, opts)
         }
         "setFromHex" => {
-            let str_handle = arg_or_undefined(0).to_bits() as i64;
+            let str_handle = args.at(0).to_bits() as i64;
             crate::buffer::js_u8_set_from_hex(addr as i64, str_handle)
         }
         "inspect" => {

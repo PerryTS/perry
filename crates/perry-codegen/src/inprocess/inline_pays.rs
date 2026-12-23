@@ -488,7 +488,9 @@ pub(super) fn admit(
             candidates.push((iteration.unwrap_or(0), copy, site.call as usize));
         }
     }
-    candidates.sort();
+    // Equal sites in program order: the budget may not reach all of them, and
+    // the address of a call differs from one compile to the next.
+    candidates.sort_by_key(|&(iteration, copy, _)| (iteration, copy));
     for &(_, copy, call) in &candidates {
         if copy <= budget {
             budget -= copy;
@@ -651,5 +653,51 @@ define void @user() {
         assert!(copy_replaces_body(body("once")));
         assert!(!copy_replaces_body(body("twice")));
         assert!(!copy_replaces_body(body("public")));
+    }
+
+    /// Two sites that weigh the same and a budget for one: the first in the
+    /// order given is inlined, wherever the calls lie in memory.
+    #[test]
+    fn equal_sites_are_admitted_in_program_order() {
+        let ctx = Context::create();
+        let ir = r#"
+declare void @g()
+define void @body() {
+  call void @g()
+  ret void
+}
+define void @user(i1 %c) {
+entry:
+  br label %one
+one:
+  call void @body()
+  br i1 %c, label %one, label %two
+two:
+  call void @body()
+  br i1 %c, label %two, label %done
+done:
+  ret void
+}
+"#;
+        let module = parse_ir_text(&ctx, ir, "inline_pays_order").unwrap();
+        let function = |n: &str| module.get_function(n).unwrap().as_value_ref();
+        let (body, user) = (function("body"), function("user"));
+        let limits = Limits {
+            permille: 0,
+            floor: instruction_count(body),
+            ..Limits::from_env()
+        };
+        let calls = calls(user);
+        for order in [[0, 1], [1, 0]] {
+            let sites = order.map(|i| Site {
+                caller: user,
+                call: calls[i],
+                callee: body,
+                recursive: false,
+            });
+            let llvm = unsafe { LLVMGetModuleContext(module.as_mut_ptr()) };
+            let (admitted, _) = admit(llvm, &[body, user], &sites, &HashMap::new(), &limits, false);
+            assert_eq!(admitted, HashSet::from([calls[order[0]] as usize]));
+        }
     }
 }

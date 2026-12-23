@@ -905,7 +905,8 @@ fn count_decl_sites(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
         // does not surface (it owns no statement LIST). Count it explicitly, or
         // every for-init binding would look like it has zero declaration sites
         // and be rejected by the `decl_sites == 1` block-scoped test.
-        if let Stmt::For { init: Some(i), .. } = s {
+        // `as_loop`: a labelled loop's init is surfaced no more than a bare one's.
+        if let Some(Stmt::For { init: Some(i), .. }) = as_loop(s) {
             if let Stmt::Let { id, .. } = i.as_ref() {
                 *out.entry(*id).or_insert(0) += 1;
             }
@@ -1020,7 +1021,10 @@ fn collect_cell_unsafe_ids_expr(e: &Expr, out: &mut HashSet<LocalId>) {
             out.insert(*set_id);
         }
         Expr::WithSet { fallback, .. } => {
-            if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+            if let WithSetFallback::Local(id)
+            | WithSetFallback::SloppyImplicit(id)
+            | WithSetFallback::ThrowConstAssignment(id) = fallback
+            {
                 out.insert(*id);
             }
         }
@@ -1429,6 +1433,26 @@ fn rewrite_capture_operand(e: &mut Expr, cells: &HashSet<LocalId>, hoisted: &Hoi
 }
 
 fn rewrite_cells_in_expr(e: &mut Expr, cells: &HashSet<LocalId>, hoisted: &HoistedCells) {
+    // A dead-zone check tests the slot of the binding it names, which holds
+    // the cell now. Around `check_then(id, v)` stands a store into the binding,
+    // or into the array it holds when a class captures it too; that access
+    // tests the cell's own flag, so the check is its value. `check(id)` stands
+    // alone and becomes the test.
+    if let Some(id) = perry_hir::tdz_check::checked_binding(e).filter(|id| cells.contains(id)) {
+        let (Expr::Call { args, .. } | Expr::RegionCall { args, .. }) = e else {
+            unreachable!("a check is a call");
+        };
+        let stored = args.drain(..).nth(2);
+        *e = match (stored, hoisted.checked.get(&id)) {
+            (Some(mut value), _) => {
+                rewrite_cells_in_expr(&mut value, cells, hoisted);
+                value
+            }
+            (None, Some(name)) => cell_checked(id, name, Expr::Undefined, None),
+            (None, None) => Expr::Undefined,
+        };
+        return;
+    }
     match e {
         Expr::LocalGet(id) if cells.contains(id) => {
             let id = *id;
@@ -1651,6 +1675,30 @@ mod tests {
         }];
 
         assert!(!collect_per_iteration_ids(&body).contains(&id));
+    }
+
+    #[test]
+    fn a_labelled_loop_head_keeps_one_binding_per_iteration() {
+        let id = 1;
+        let body = vec![Stmt::Labeled {
+            label: "outer".into(),
+            body: Box::new(Stmt::For {
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
+                    byte_offset: 0,
+                    id,
+                    name: "i".into(),
+                    ty: Type::Any,
+                    mutable: true,
+                    init: Some(Expr::Integer(0)),
+                })),
+                condition: Some(Expr::LocalGet(id)),
+                update: None,
+                body: Vec::new(),
+            }),
+        }];
+
+        assert!(collect_per_iteration_ids(&body).contains(&id));
     }
 
     /// `catch (e) { <closure reading e>; <between> }` with `body` as the try
@@ -2096,6 +2144,60 @@ mod tests {
         assert!(format!("{throwing:?}").contains(perry_hir::tdz_check::TDZ_THROW));
         // the declaration alone raises the flag
         assert_eq!(count_slot_stores(&stmts, 1), 1, "{stmts:?}");
+    }
+
+    // A class that captures `x` too makes it an array ahead of this pass, so
+    // the checked store is `x[0] = check_then(x, 9)`. No check may keep an
+    // operand that is no binding.
+    #[test]
+    fn a_checked_store_into_a_class_captured_binding_loses_the_check() {
+        let check = perry_hir::tdz_check::check_then(X, "x", Expr::Integer(9), 0);
+        let store = Expr::IndexSet {
+            object: Box::new(Expr::LocalGet(X)),
+            index: Box::new(Expr::Integer(0)),
+            value: Box::new(check),
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        };
+        for prealloc in [
+            Stmt::PreallocateTdzBoxes(vec![X]),
+            Stmt::PreallocateBoxes(vec![X]),
+        ] {
+            let tdz = matches!(prealloc, Stmt::PreallocateTdzBoxes(_));
+            let stmts = forward_cell_loop(prealloc, writes_closure(store.clone()), vec![]);
+            let [Stmt::Expr(Expr::IndexSet { object, value, .. })] = closure_body(&stmts) else {
+                panic!("{:?}", closure_body(&stmts));
+            };
+            assert!(matches!(value.as_ref(), Expr::Integer(9)), "{value:?}");
+            // The array is read through the cell's flag.
+            match object.as_ref() {
+                Expr::Conditional { then_expr, .. } if tdz => {
+                    assert!(is_cell_value_read(then_expr), "{then_expr:?}")
+                }
+                object => assert!(!tdz && is_cell_value_read(object), "{object:?}"),
+            }
+        }
+    }
+
+    // A check that stands alone tests the cell's flag.
+    #[test]
+    fn a_lone_check_of_a_dead_zone_cell_tests_its_flag() {
+        let stmts = forward_cell_loop(
+            Stmt::PreallocateTdzBoxes(vec![X]),
+            writes_closure(perry_hir::tdz_check::check(X, "x", 0)),
+            vec![],
+        );
+        let [Stmt::Expr(Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        })] = closure_body(&stmts)
+        else {
+            panic!("{:?}", closure_body(&stmts));
+        };
+        assert!(matches!(then_expr.as_ref(), Expr::Undefined));
+        assert!(format!("{else_expr:?}").contains(perry_hir::tdz_check::TDZ_THROW));
     }
 
     // `x++` reads `x` first, so it throws in the dead zone before it changes

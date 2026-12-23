@@ -11,6 +11,7 @@ mod bool_value;
 mod compare;
 mod define_keys;
 mod export;
+mod heritage;
 pub(crate) use export::UNDESCRIBED;
 mod exports_key;
 mod for_in;
@@ -428,9 +429,10 @@ pub struct Gen<'a> {
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
-    /// R-NEW-CLASS: `(module, byte offset, callee node)` of each `new f(..)`
-    /// whose callee is a value (`Expr::NewDynamic`;
-    /// `bindings::ModuleBindings::new_classes`).
+    /// `(module, byte offset, callee node)` of each `new f(..)` whose callee
+    /// is a value (`bindings::ModuleBindings::constructed`). R-NEW-CLASS
+    /// (`new_classes`) takes the `Expr::NewDynamic` sites, whose offset is
+    /// not 0.
     pub(crate) new_callees_at: Vec<(u32, u32, NodeId)>,
     /// Rule R-OWNER-CV (`gen/owner_cv.rs`), per module, computed on first use.
     pub(crate) owner_facts: FxHashMap<u32, owner_cv::OwnerFacts>,
@@ -531,6 +533,15 @@ pub struct Gen<'a> {
     /// sources (module path → source → module path). A re-export declares
     /// no import of its source, so the module's imports cannot resolve it.
     pub export_sources: crate::ExportSources,
+    /// Sabotage `defaultns`: an `import x from` a module without `default`
+    /// binds the empty export node.
+    pub(crate) default_ns_sabotage: bool,
+    /// Negative control `importparentwritten`: an assigned class declaration
+    /// counts as never assigned (R-IMPORT-PARENT, `gen/heritage.rs`).
+    pub import_parent_written_sabotage: bool,
+    /// Negative control `importparentstar`: the first `export *` source that
+    /// names a class wins, whatever the other sources export under the name.
+    pub import_parent_star_sabotage: bool,
     /// The negative control (`PERRY_FACTS_SABOTAGE=dynimport`): `import()`
     /// sites skip their module mapping (DECISIONS 226).
     pub dynimport_sabotage: bool,
@@ -1204,6 +1215,8 @@ impl<'a> Gen<'a> {
             class_contracts: Vec::new(),
             fn_store_top: Default::default(),
             unit_in: None,
+            import_parent_written_sabotage: false,
+            import_parent_star_sabotage: false,
             view: None,
             stand_ins: FxHashMap::default(),
             ctor_phase: FxHashMap::default(),
@@ -1220,6 +1233,7 @@ impl<'a> Gen<'a> {
             shared_closures: Default::default(),
             class_envs: FxHashMap::default(),
             export_sources: Default::default(),
+            default_ns_sabotage: false,
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             native_export_sabotage: false,
@@ -1460,6 +1474,18 @@ impl<'a> Gen<'a> {
                             }
                             let a = self.m.atom(imported);
                             (local.clone(), self.export_node(t, a))
+                        }
+                        // No `default` export: the namespace, as the
+                        // compiler binds it (`require` of an ES module).
+                        (ImportSpecifier::Default { local }, Some(t))
+                            if self.default_binds_namespace(t) =>
+                        {
+                            let tok = self.mods[t as usize].ns_tok;
+                            let n = self
+                                .m
+                                .node_named("ns-import", || format!("ns-import({local})"));
+                            self.m.add_tok(n, tok);
+                            (local.clone(), n)
                         }
                         (ImportSpecifier::Default { local }, Some(t)) => {
                             let a = self.m.atom("default");
@@ -2617,16 +2643,20 @@ impl<'a> Gen<'a> {
         self.m.atom(field_name)
     }
 
-    /// A class name visible in module `mi`: its own classes, then imported
-    /// bindings that hold exactly one class value.
+    /// A class name visible in module `mi`: its own classes, then an import
+    /// binding that resolves to one class declaration nothing assigns (rule
+    /// R-IMPORT-PARENT, `gen/heritage.rs`).
     pub(crate) fn resolve_class_name(&mut self, mi: u32, name: &str) -> Option<TmplId> {
         if let Some(&tm) = self.mods[mi as usize].classes.get(name) {
             return Some(tm);
         }
-        let imp = self.import_value(mi, name)?;
-        // Import bindings are filled during solving; peek through the
-        // export chain statically: an export of a class name.
-        self.static_class_of_node(imp)
+        if self.m.unit_mode || self.unit_in.is_some() {
+            // A unit sees another unit's export as its contract stand-in:
+            // the class is the one token that binding holds.
+            let imp = self.import_value(mi, name)?;
+            return self.static_class_of_node(imp);
+        }
+        self.binding_class(mi, name)
     }
 
     fn static_class_of_node(&self, n: NodeId) -> Option<TmplId> {

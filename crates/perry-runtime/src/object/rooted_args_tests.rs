@@ -37,6 +37,9 @@ fn moving_gc() -> MovingGc {
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    // The realm's memoized intrinsics (`%TypedArray%` among them): a realm that is
+    // built between two collections of a test keeps their addresses here.
+    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     guards
 }
 
@@ -566,4 +569,166 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
             "the raw value must be stale here"
         );
     }
+}
+
+thread_local! {
+    static GETTER_RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A getter: one moving minor, then the closure's captured value.
+extern "C" fn collecting_getter(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
+    GETTER_RUNS.with(|runs| runs.set(runs.get() + 1));
+    crate::gc::gc_collect_minor();
+    value.get_nanbox_f64()
+}
+
+/// A method: `this.k * 10 + Number(operand)`.
+extern "C" fn reads_this_and_operand(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    operand: f64,
+) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let operand = scope.root_nanbox_f64(operand);
+    let this = scope.root_nanbox_f64(this.as_f64());
+    let key = crate::string::js_string_from_bytes(b"k".as_ptr(), 1);
+    let k = crate::object::js_object_get_field_by_name(
+        crate::value::js_nanbox_get_pointer(this.get_nanbox_f64()) as *const _,
+        key,
+    );
+    f64::from_bits(k.bits()) * 10.0 + crate::builtins::js_number_coerce(operand.get_nanbox_f64())
+}
+
+fn text(name: &[u8]) -> f64 {
+    let string = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    crate::value::js_nanbox_string(string as i64)
+}
+
+/// `{ k: 7, get [name]() { collect; return value } }`; no `value` is the
+/// method [`reads_this_and_operand`].
+fn with_collecting_getter<'s>(
+    scope: &'s RuntimeHandleScope,
+    name: &[u8],
+    value: Option<f64>,
+) -> RuntimeHandle<'s> {
+    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    let value = scope.root_nanbox_f64(value.unwrap_or_else(|| {
+        let method = crate::closure::js_closure_alloc(
+            crate::fn_info!(reads_this_and_operand, 1; with_declared(1)),
+            0,
+        );
+        pointer(method as usize)
+    }));
+    let getter = crate::closure::js_closure_alloc(
+        crate::fn_info!(collecting_getter, 0; with_declared(0)),
+        1,
+    );
+    crate::closure::js_closure_set_capture_f64(getter, 0, value.get_nanbox_f64());
+    let getter = scope.root_nanbox_f64(pointer(getter as usize));
+    let object = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
+    let key = crate::string::js_string_from_bytes(b"k".as_ptr(), 1);
+    crate::object::js_object_set_field_by_name(
+        crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as *mut _,
+        key,
+        7.0,
+    );
+    let key = scope.root_nanbox_f64(text(name));
+    crate::object::object_ops::js_object_define_get_accessor(
+        object.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        getter.get_nanbox_f64(),
+    );
+    object
+}
+
+/// The getter of a by-name call runs before the call: the receiver and the
+/// arguments the method gets are read from their roots after it.
+#[test]
+fn a_named_member_call_reads_its_operands_after_the_getter() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let object = with_collecting_getter(&scope, b"m", None);
+    let operand = operand(&scope, 5.0);
+    let (before, args) = (
+        object.get_nanbox_f64().to_bits(),
+        [operand.get_nanbox_f64()],
+    );
+    let answer = unsafe {
+        crate::object::js_native_call_method(
+            object.get_nanbox_f64(),
+            b"m".as_ptr() as *const i8,
+            1,
+            args.as_ptr(),
+            1,
+        )
+    };
+    assert_ne!(object.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert_eq!(answer, 75.0);
+}
+
+/// As above for `object[3](operand)`, whose element read runs the getter.
+#[test]
+fn an_index_member_call_reads_its_operands_after_the_getter() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let object = with_collecting_getter(&scope, b"3", None);
+    let operand = operand(&scope, 5.0);
+    let (before, args) = (
+        object.get_nanbox_f64().to_bits(),
+        [operand.get_nanbox_f64()],
+    );
+    let answer = unsafe {
+        crate::object::js_native_call_method_value(object.get_nanbox_f64(), 3.0, args.as_ptr(), 1)
+    };
+    assert_ne!(object.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert_eq!(answer, 75.0);
+}
+
+/// An index getter that answers `undefined` is asked for on the receiver as it
+/// is after the collection: the call throws, and the getter ran once.
+#[test]
+fn an_index_member_call_of_undefined_throws_after_the_getter() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let object = with_collecting_getter(&scope, b"3", Some(UNDEFINED));
+    GETTER_RUNS.with(|runs| runs.set(0));
+    let call = crate::exception::catch_js_throw(|| unsafe {
+        crate::object::js_native_call_method_value(
+            object.get_nanbox_f64(),
+            3.0,
+            std::ptr::null(),
+            0,
+        )
+    });
+    assert!(call.is_err(), "undefined was called");
+    assert_eq!(GETTER_RUNS.with(std::cell::Cell::get), 1);
+}
+
+/// `setFromBase64(text, options)`: a getter of the options collects after the
+/// text and the receiver were taken.
+#[test]
+fn set_from_base64_reads_its_receiver_after_the_options_getter() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let options = with_collecting_getter(&scope, b"alphabet", Some(UNDEFINED));
+    let view = scope.root_nanbox_f64(uint8());
+    let input = scope.root_nanbox_f64(text(b"CQkJCQkJCQk="));
+    let args = [input.get_nanbox_f64(), options.get_nanbox_f64()];
+    let before = options.get_nanbox_f64().to_bits();
+    unsafe {
+        crate::object::js_native_call_method(
+            view.get_nanbox_f64(),
+            b"setFromBase64".as_ptr() as *const i8,
+            13,
+            args.as_ptr(),
+            2,
+        );
+    }
+    assert_ne!(options.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert_eq!(join(view.get_nanbox_f64()), "9,9,9,9,9,9,9,9");
 }

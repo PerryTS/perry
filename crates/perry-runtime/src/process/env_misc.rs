@@ -1085,7 +1085,7 @@ pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
         }
 
         let scope = crate::gc::RuntimeHandleScope::new();
-        let rooted_value = scope.root_string_ptr(value_str_hdr);
+        let mut rooted_value = scope.root_string_ptr(value_str_hdr);
 
         // Read the string bytes back into a Rust &str directly off the
         // StringHeader payload — same layout as `js_getenv` uses for the
@@ -1097,12 +1097,24 @@ pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
             Ok(s) => s,
             Err(_) => return,
         };
+        // The process environment holds C strings, so node keeps the text
+        // before a NUL.
+        let before_nul = match super::environment::current() {
+            super::environment::Environment::Os => v_str.split_once('\0'),
+            _ => None,
+        }
+        .map(|(kept, _)| kept.to_owned());
+        let v_str = before_nul.as_deref().unwrap_or(v_str);
         // Windows treats names case-insensitively but preserves one spelling
         // in the environment block. Keep the materialized object's first-seen
         // spelling instead of appending an enumerable alias such as both
         // `Path` and `PATH`.
         let cache_name = env_cache_name_for_set(&name);
         super::environment::set(&name, v_str);
+        if let Some(kept) = &before_nul {
+            rooted_value =
+                scope.root_string_ptr(js_string_from_bytes(kept.as_ptr(), kept.len() as u32));
+        }
         let cached = CACHED_ENV.with(|c| c.get());
         if cached != 0.0 {
             let object = scope.root_nanbox_f64(cached);

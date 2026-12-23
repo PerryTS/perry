@@ -1095,7 +1095,12 @@ pub(super) fn emit_string_pool(
                 continue;
             }
             let llvm_name = scoped_static_method_name(module_prefix, cid, class_name, &sm.name);
-            let has_rest = sm.params.last().map(|p| p.is_rest).unwrap_or(false);
+            // Either array: beside a user rest parameter the synthesized
+            // `arguments` slot comes last and is no rest itself.
+            let has_rest = sm
+                .params
+                .iter()
+                .any(|p| p.is_rest || p.arguments_object.is_some());
             // Spec `.length`: leading formal params before the first default/rest
             // (and excluding the synthesized `arguments` slot). For static
             // generator/async methods the raw param_count over-counts (`static

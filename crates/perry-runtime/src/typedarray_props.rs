@@ -1400,17 +1400,17 @@ pub(crate) unsafe fn typed_array_own_property_names(
     let owner = ta as usize;
     let len = typed_array_owner_length(owner);
     let names = typed_array_non_index_keys(owner, enumerable_only);
-    let mut result = crate::array::js_array_alloc(len.saturating_add(names.len() as u32));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(
+        len.saturating_add(names.len() as u32),
+    ));
     for i in 0..len {
-        let name = i.to_string();
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        result = crate::array::js_array_push(result, crate::JSValue::string_ptr(key));
+        crate::object::push_name(result, i.to_string().as_bytes());
     }
     for name in names {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        result = crate::array::js_array_push(result, crate::JSValue::string_ptr(key));
+        crate::object::push_name(result, name.as_bytes());
     }
-    result
+    crate::value::js_nanbox_get_pointer(crate::object::names_value(result)) as *mut ArrayHeader
 }
 
 pub(crate) unsafe fn typed_array_own_enumerable_values(

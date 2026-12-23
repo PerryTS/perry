@@ -43,3 +43,22 @@ fn an_array_like_may_lack_an_index() {
     let src = format!("P.forEach.call(like, {CB});");
     assert!(!gets_undefined(&src), "forEach skips it");
 }
+
+#[test]
+fn a_callback_that_shrinks_the_array_reads_past_its_end() {
+    for shrink in ["a.pop()", "a.shift()", "a.splice(1, 2)"] {
+        for m in ["find", "findIndex", "findLast", "findLastIndex"] {
+            let cb = format!("(x: any) => {{ h.v = x; {shrink}; return false; }}");
+            let src = format!("const a: any[] = [1, 2, 3]; a.{m}({cb});");
+            assert!(gets_undefined(&src), "{m} {shrink}");
+        }
+    }
+}
+
+#[test]
+fn an_appending_callback_reads_no_absent_element() {
+    let cb = "(x: any) => { h.v = x; a.push(4); return false; }";
+    assert!(!gets_undefined(&format!(
+        "const a: any[] = [1, 2, 3]; a.find({cb});"
+    )));
+}

@@ -98,14 +98,17 @@ unsafe fn buffer_from_addr(addr: usize) -> *mut BufferHeader {
     unbox_ptr(addr as u64) as *mut BufferHeader
 }
 
-/// The bytes of the `string` argument, or a TypeError when `value` is not a
-/// String (heap or inline). Every other value is refused by its tag, before
-/// anything it names is read. The copy keeps the bytes valid while an option
-/// getter runs and while the result is allocated. Payloads up to 64 bytes are
-/// copied without allocating.
-fn string_argument(value: f64) -> crate::string::OwnedStringBytes {
-    crate::string::with_string_value_bytes(value, crate::string::OwnedStringBytes::copy_from_slice)
-        .unwrap_or_else(|| throw_type(b"input argument must be a string"))
+/// The bytes of the text argument, a NaN-boxed value: a primitive String (heap
+/// or inline, #11519), else a TypeError (ECMA-262 23.3.1.1 step 1; it is never
+/// converted). The copy keeps the bytes valid across the option reads and the
+/// result's allocation, which can move a heap string. Payloads up to 64 bytes
+/// are copied without allocating.
+unsafe fn string_bytes(value_bits: i64) -> crate::string::OwnedStringBytes {
+    crate::string::with_string_value_bytes(
+        f64::from_bits(value_bits as u64),
+        crate::string::OwnedStringBytes::copy_from_slice,
+    )
+    .unwrap_or_else(|| throw_type(b"input argument must be a string"))
 }
 
 fn throw_syntax(message: &[u8]) -> ! {
@@ -133,71 +136,65 @@ unsafe fn read_written_object(read: usize, written: usize) -> f64 {
     })
 }
 
-/// The options object of a codec call, rooted across the getters it runs.
-struct CodecOptions<'s>(Option<crate::gc::RuntimeHandle<'s>>);
-
-impl<'s> CodecOptions<'s> {
-    /// GetOptionsObject: `undefined` is an empty bag, an Object is itself, any
-    /// other value is a TypeError.
-    fn new(scope: &'s crate::gc::RuntimeHandleScope, options: f64) -> Self {
-        if JSValue::from_bits(options.to_bits()).is_undefined() {
-            return Self(None);
-        }
-        if !crate::builtins::arithmetic::js_value_is_object(options) {
-            throw_type(b"options argument must be an object");
-        }
-        Self(Some(scope.root_nanbox_f64(options)))
+/// GetOptionsObject: `undefined` stands for an empty object, an Object is
+/// itself, anything else is a TypeError.
+unsafe fn options_object(options: f64) -> Option<f64> {
+    if options.to_bits() == crate::value::TAG_UNDEFINED {
+        return None;
     }
-
-    /// `Get(options, name)`.
-    fn get(&self, name: &'static [u8]) -> f64 {
-        match &self.0 {
-            Some(options) => unsafe {
-                crate::iterator_helpers::get(options.get_nanbox_f64(), name)
-            },
-            None => f64::from_bits(crate::value::TAG_UNDEFINED),
-        }
+    if !crate::builtins::arithmetic::js_value_is_object(options) {
+        throw_type(b"The \"options\" argument must be of type object");
     }
+    Some(options)
+}
 
-    /// `alphabet`: "base64" (the default) or "base64url". True for the latter.
-    fn is_base64url(&self) -> bool {
-        let value = self.get(b"alphabet");
-        if JSValue::from_bits(value.to_bits()).is_undefined() {
-            return false;
-        }
-        crate::string::with_string_value_bytes(value, |name| match name {
-            b"base64" => Some(false),
-            b"base64url" => Some(true),
-            _ => None,
-        })
-        .flatten()
-        .unwrap_or_else(|| throw_type(b"alphabet option must be \"base64\" or \"base64url\""))
+/// The option `name`: one [[Get]] on the options object, which can run a
+/// getter or a Proxy trap and collect.
+unsafe fn option_value(options: Option<&crate::gc::RuntimeHandle>, name: &[u8]) -> f64 {
+    match options {
+        Some(options) => crate::object::method_call::spec_get_value(options.get_nanbox_f64(), name),
+        None => f64::from_bits(crate::value::TAG_UNDEFINED),
     }
+}
 
-    /// `lastChunkHandling`: 0 = loose (default), 1 = strict,
-    /// 2 = stop-before-partial.
-    fn last_chunk_handling(&self) -> u8 {
-        let value = self.get(b"lastChunkHandling");
-        if JSValue::from_bits(value.to_bits()).is_undefined() {
-            return 0;
-        }
-        crate::string::with_string_value_bytes(value, |name| match name {
-            b"loose" => Some(0),
-            b"strict" => Some(1),
-            b"stop-before-partial" => Some(2),
-            _ => None,
-        })
-        .flatten()
-        .unwrap_or_else(|| {
-            throw_type(
-                b"lastChunkHandling option must be \"loose\", \"strict\" or \"stop-before-partial\"",
-            )
-        })
+/// An option that is one of `allowed` (its index) or absent (0, the default).
+/// Any other value, a String object included, is a TypeError: the value is
+/// compared, never converted.
+unsafe fn string_option(
+    options: Option<&crate::gc::RuntimeHandle>,
+    name: &[u8],
+    allowed: &[&[u8]],
+    message: &[u8],
+) -> u8 {
+    let value = option_value(options, name);
+    if value.to_bits() == crate::value::TAG_UNDEFINED {
+        return 0;
     }
+    crate::string::with_string_value_bytes(value, |bytes| {
+        allowed.iter().position(|text| *text == bytes)
+    })
+    .flatten()
+    .unwrap_or_else(|| throw_type(message)) as u8
+}
 
-    fn omit_padding(&self) -> bool {
-        crate::value::js_is_truthy(self.get(b"omitPadding")) != 0
-    }
+/// `alphabet`: true for "base64url".
+unsafe fn alphabet_is_url(options: Option<&crate::gc::RuntimeHandle>) -> bool {
+    string_option(
+        options,
+        b"alphabet",
+        &[b"base64", b"base64url"],
+        b"expected alphabet to be either \"base64\" or \"base64url\"",
+    ) == 1
+}
+
+/// `lastChunkHandling`: 0 = loose (default), 1 = strict, 2 = stop-before-partial.
+unsafe fn last_chunk_handling(options: Option<&crate::gc::RuntimeHandle>) -> u8 {
+    string_option(
+        options,
+        b"lastChunkHandling",
+        &[b"loose", b"strict", b"stop-before-partial"],
+        b"expected lastChunkHandling to be either \"loose\", \"strict\", or \"stop-before-partial\"",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -429,9 +426,9 @@ pub extern "C" fn js_u8_to_base64(addr: i64, opts_bits: f64) -> *mut StringHeade
         }
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_u64(JSValue::pointer(buf as *mut u8).bits());
-        let opts = CodecOptions::new(&scope, opts_bits);
-        let url = opts.is_base64url();
-        let omit = opts.omit_padding();
+        let opts = options_object(opts_bits).map(|options| scope.root_nanbox_f64(options));
+        let url = alphabet_is_url(opts.as_ref());
+        let omit = crate::value::js_is_truthy(option_value(opts.as_ref(), b"omitPadding")) != 0;
         let bytes = super::bytes::ReadLease::new(f64::from_bits(receiver.get_nanbox_u64()))
             .unwrap_or_else(|_| throw_type(b"Invalid Uint8Array receiver"));
         super::coding::encode_base64_string(&bytes, url, omit)
@@ -457,12 +454,12 @@ pub extern "C" fn js_u8_to_hex(addr: i64) -> *mut StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut BufferHeader {
     unsafe {
-        let input = string_argument(f64::from_bits(str_handle as u64));
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let opts = CodecOptions::new(&scope, opts_bits);
-        let url = opts.is_base64url();
-        let last_chunk = opts.last_chunk_handling();
+        let opts = options_object(opts_bits).map(|options| scope.root_nanbox_f64(options));
+        let url = alphabet_is_url(opts.as_ref());
+        let last_chunk = last_chunk_handling(opts.as_ref());
         let max = base64_max_bytes(input);
         let buf = codec_output_alloc(max as u32);
         super::store::set_length(buf as usize, max as u32);
@@ -481,7 +478,7 @@ pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut Buf
 #[unsafe(no_mangle)]
 pub extern "C" fn js_u8_from_hex(str_handle: i64) -> *mut BufferHeader {
     unsafe {
-        let input = string_argument(f64::from_bits(str_handle as u64));
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let max = input.len() / 2;
         let buf = codec_output_alloc(max as u32);
@@ -510,12 +507,12 @@ pub extern "C" fn js_u8_set_from_base64(addr: i64, str_handle: i64, opts_bits: f
         }
         let receiver_scope = crate::gc::RuntimeHandleScope::new();
         let receiver = receiver_scope.root_nanbox_u64(JSValue::pointer(buf as *mut u8).bits());
-        let input = string_argument(f64::from_bits(str_handle as u64));
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let opts = CodecOptions::new(&scope, opts_bits);
-        let url = opts.is_base64url();
-        let last_chunk = opts.last_chunk_handling();
+        let opts = options_object(opts_bits).map(|options| scope.root_nanbox_f64(options));
+        let url = alphabet_is_url(opts.as_ref());
+        let last_chunk = last_chunk_handling(opts.as_ref());
         let res = super::bytes::no_gc(|scope| {
             super::bytes::bytes_mut(f64::from_bits(receiver.get_nanbox_u64()), scope)
                 .map(|dst| base64_decode_strict(input, url, last_chunk, dst, true))
@@ -537,7 +534,7 @@ pub extern "C" fn js_u8_set_from_hex(addr: i64, str_handle: i64) -> f64 {
         }
         let receiver_scope = crate::gc::RuntimeHandleScope::new();
         let receiver = receiver_scope.root_nanbox_u64(JSValue::pointer(buf as *mut u8).bits());
-        let input = string_argument(f64::from_bits(str_handle as u64));
+        let input = string_bytes(str_handle);
         let input = input.as_bytes();
         let res = super::bytes::no_gc(|scope| {
             super::bytes::bytes_mut(f64::from_bits(receiver.get_nanbox_u64()), scope)

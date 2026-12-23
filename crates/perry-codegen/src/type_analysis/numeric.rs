@@ -177,6 +177,8 @@ pub(crate) fn local_is_number(ctx: &FnCtx<'_>, id: u32) -> bool {
         // R-U32-LANE: the binding's Number is `sitofp` of its i64 slot.
         || ctx.exact_lane_locals.contains_key(&id)
         || ctx.facts_number_locals.contains(&id)
+        // R-NUM-GLOBAL: a module binding in its own global slot.
+        || crate::codegen::facts_number_locals::global_is_number(ctx, id)
         || ctx.receiver_descriptors.local_is_number_in_scope(id)
 }
 
@@ -294,8 +296,8 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::Uint8ArrayLength(_) | Expr::BufferLength(_) => true,
         // An element of a folded flat-const int table lowers to
         // `sitofp i32 -> double` (issue #50): a raw Number by representation.
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
-            if crate::expr::flat_const_index_get_target(ctx, object, index).is_some() =>
+        Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }
+            if crate::expr::flat_const_index_get_target(ctx, object).is_some() =>
         {
             true
         }

@@ -1,0 +1,54 @@
+Blob true 1 two 3 true extra,other
+Blob indexed 7 y
+Blob getter 5
+Blob exotic source 4 5
+Blob source 5 3 two 3 0,1,extra,other,fromMap
+Blob attributes {"seen":9} {"seen":9}
+Blob nothing own {}
+Blob into handle 9
+File true 1 two 3 true extra,other
+File indexed 7 y
+File getter 5
+File exotic source 4 5
+File source 5 3 two 3 0,1,extra,other,fromMap
+File attributes {"seen":9} {"seen":9}
+File nothing own {}
+File into handle 9
+FormData true 1 two 3 true extra,other
+FormData indexed 7 y
+FormData getter 5
+FormData exotic source 4 5
+FormData source 5 3 two 3 0,1,extra,other,fromMap
+FormData attributes {"seen":9} {"seen":9}
+FormData nothing own {}
+FormData into handle 9
+Request true 1 two 3 true extra,other
+Request indexed 7 y
+Request getter 5
+Request exotic source 4 5
+Request source 5 3 two 3 0,1,extra,other,fromMap
+Request attributes {"seen":9} {"seen":9}
+Request nothing own {}
+Request into handle 9
+Response true 1 two 3 true extra,other
+Response indexed 7 y
+Response getter 5
+Response exotic source 4 5
+Response source 5 3 two 3 0,1,extra,other,fromMap
+Response attributes {"seen":9} {"seen":9}
+Response nothing own {}
+Response into handle 9
+Headers true 1 two 3 true extra,other
+Headers indexed 7 y
+Headers getter 5
+Headers exotic source 4 5
+Headers source 5 3 two 3 0,1,extra,other,fromMap
+Headers attributes {"seen":9} {"seen":9}
+Headers nothing own {}
+Headers into handle 9
+set one
+1 3
+1995 1994 8
+WritableStream true 1 two
+TransformStream true 1 two
+ReadableStream true 1 two

@@ -326,7 +326,9 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
         let mut seg_start = 0usize;
         while i < bytes.len() {
             let b = bytes[i];
-            if b != b'%' || i + 1 >= bytes.len() {
+            // Every specifier is ASCII; a `%` before any other character is
+            // text, and the segments are cut at character boundaries only.
+            if b != b'%' || !bytes.get(i + 1).is_some_and(u8::is_ascii) {
                 i += 1;
                 continue;
             }
@@ -592,6 +594,30 @@ mod s_placeholder_policy_tests {
             assert_eq!(
                 crate::builtins::formatting::jsvalue_string_content(out).as_deref(),
                 Some("3-x")
+            );
+        }
+    }
+
+    /// A `%` before a character that is no specifier is text and takes no
+    /// argument, a character of several bytes included.
+    #[test]
+    fn a_percent_sign_before_a_wide_character_is_text() {
+        let _global = crate::gc::global_side_table_test_lock();
+        for (format, want) in [
+            ("100%日圓", "100%日圓 1"),
+            ("%é", "%é 1"),
+            ("%😀 %d", "%😀 1"),
+            ("%d%日", "1%日"),
+            ("%%日", "%日 1"),
+        ] {
+            let text = crate::string::js_string_from_bytes(format.as_ptr(), format.len() as u32);
+            let args = crate::array::js_array_alloc(2);
+            let args =
+                crate::array::js_array_push_f64(args, crate::value::js_nanbox_string(text as i64));
+            let out = js_util_format(crate::array::js_array_push_f64(args, 1.0));
+            assert_eq!(
+                crate::builtins::formatting::jsvalue_string_content(out).as_deref(),
+                Some(want)
             );
         }
     }

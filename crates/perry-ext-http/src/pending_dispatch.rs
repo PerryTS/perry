@@ -158,6 +158,9 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 PendingHttpEvent::Flushed { request_handle } => {
                     client_events::handle_flushed_event(request_handle);
                 }
+                PendingHttpEvent::Written { request_handle } => {
+                    client_events::handle_written_event(request_handle);
+                }
                 PendingHttpEvent::Continue { request_handle } => {
                     client_events::fire_request_event_listeners(request_handle, "continue");
                 }

@@ -684,19 +684,26 @@ impl Serializer {
 
     /// Walk an object's own enumerable fields allocation-free, mirroring the
     /// JSON stringifier: names live in `keys_array`, values are positional
-    /// (inline slots up to the object's allocation, the rest via overflow).
+    /// (the key's storage slot, or its ordered overflow entry).
     unsafe fn write_object_fields(&mut self, obj: *const ObjectHeader) -> u64 {
+        // A plain object's index keys live in its elements store and come
+        // first; V8 writes them as numbers.
+        let mut count = 0u64;
+        let store = crate::array::plain_elements::store_of(obj);
+        let bound = if store.is_null() { 0 } else { (*store).length };
+        for index in 0..bound {
+            if let Some(bits) = crate::array::plain_elements::get(store, index) {
+                self.write_number(f64::from(index));
+                self.write_value(f64::from_bits(bits));
+                count += 1;
+            }
+        }
         let keys_arr_view = crate::object::object_keys(obj);
         let keys_arr = keys_arr_view.arr();
         if keys_arr.is_null() {
-            return 0;
+            return count;
         }
         let keys_len = keys_arr_view.count();
-        let alloc_limit = crate::object::object_inline_capacity(obj);
-        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
-        let fields_ptr =
-            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *const f64;
-        let mut count = 0u64;
         for f in 0..keys_len {
             let key = crate::array::js_array_get_f64(keys_arr, f);
             // A tombstoned key slot (#9029, flag-gated deletes) reads back as
@@ -716,12 +723,9 @@ impl Serializer {
             let val = if crate::object::key_attrs::key_is_accessor_at(keys_arr, f) {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             } else {
-                let f = crate::object::key_attrs::key_storage_slot(keys_arr, f);
-                if f < alloc_limit {
-                    *fields_ptr.add(f as usize)
-                } else {
-                    f64::from_bits(crate::object::js_object_get_field(obj, f).bits())
-                }
+                // By key position: an ordered overflow's entry position is
+                // not its key's slot.
+                f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, f).bits())
             };
             self.write_value(key);
             self.write_value(val);
@@ -1177,19 +1181,81 @@ pub(crate) fn v8_deserialize(buf: &[u8]) -> f64 {
 //
 // Node's `v8.Serializer` / `v8.Deserializer` (and the `Default*` subclasses)
 // expose a stateful builder around the same structured-clone codec used by
-// `v8.serialize` / `v8.deserialize`. We keep a per-thread registry of live
-// instances keyed by a monotonic id; the JS-visible value is a native-module
-// namespace object that carries that id in field[1] (mirrors the
-// `PerformanceObserver` instance pattern). GC suppression is *not* held across
+// `v8.serialize` / `v8.deserialize`. A per-thread registry keeps the state of
+// each live instance under an id that is never reused; the JS-visible value is
+// a native-module namespace object that carries that id in field[1], and the
+// state goes when that object dies ([`Instances`]). GC suppression is *not* held across
 // calls (each method is a discrete JS call); instead each `write_value` /
 // `read_value` wraps its own suppression window so raw heap pointers held
 // during a single walk are never relocated.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 thread_local! {
-    static SERIALIZERS: RefCell<Vec<Serializer>> = const { RefCell::new(Vec::new()) };
-    static DESERIALIZERS: RefCell<Vec<OwnedDeserializer>> = const { RefCell::new(Vec::new()) };
+    static SERIALIZERS: RefCell<Instances<Serializer>> = const { RefCell::new(Instances::new()) };
+    static DESERIALIZERS: RefCell<Instances<OwnedDeserializer>> =
+        const { RefCell::new(Instances::new()) };
+}
+
+/// Instance states by id, each with the address of the JS object that names it
+/// (`0` until [`v8_class_instance_own`]). The object is held weakly: the scanner
+/// re-keys its address and the dead-owner prune drops its state.
+struct Instances<T> {
+    last_id: usize,
+    live: BTreeMap<usize, (usize, T)>,
+}
+
+impl<T> Instances<T> {
+    const fn new() -> Self {
+        Instances {
+            last_id: 0,
+            live: BTreeMap::new(),
+        }
+    }
+
+    /// Ids start at 1, so the `0` an unrelated receiver reads as names nothing.
+    fn insert(&mut self, state: T) -> usize {
+        self.last_id += 1;
+        self.live.insert(self.last_id, (0, state));
+        self.last_id
+    }
+
+    fn get(&self, id: usize) -> Option<&T> {
+        self.live.get(&id).map(|(_, state)| state)
+    }
+
+    fn get_mut(&mut self, id: usize) -> Option<&mut T> {
+        self.live.get_mut(&id).map(|(_, state)| state)
+    }
+
+    fn states(&mut self) -> impl Iterator<Item = &mut T> {
+        self.live.values_mut().map(|(_, state)| state)
+    }
+
+    fn owners(&mut self) -> impl Iterator<Item = &mut usize> {
+        let owners = self.live.values_mut().map(|(owner, _)| owner);
+        owners.filter(|owner| **owner != 0)
+    }
+
+    fn drop_dead(&mut self, is_dead: &dyn Fn(usize) -> bool) {
+        self.live
+            .retain(|_, (owner, _)| *owner == 0 || !is_dead(*owner));
+    }
+}
+
+/// Tie the state `id` names to its JS object at `owner`.
+pub(crate) fn v8_class_instance_own(serializer: bool, id: usize, owner: usize) {
+    fn own<T>(instances: &RefCell<Instances<T>>, id: usize, owner: usize) {
+        if let Some(entry) = instances.borrow_mut().live.get_mut(&id) {
+            entry.0 = owner;
+        }
+    }
+    if serializer {
+        SERIALIZERS.with(|s| own(s, id, owner));
+    } else {
+        DESERIALIZERS.with(|d| own(d, id, owner));
+    }
 }
 
 /// A `Deserializer` that owns its buffer (the codec's `Deserializer` borrows
@@ -1232,21 +1298,27 @@ impl OwnedDeserializer {
 /// Keeps the transferred buffers and the values a deserializer can still refer
 /// back to alive and current, and the serializers' weak `refs` keys current.
 fn scan_v8_serde_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    let rewrite = visitor.is_metadata_rewrite_phase();
     SERIALIZERS.with(|s| {
-        for ser in s.borrow_mut().iter_mut() {
+        let mut serializers = s.borrow_mut();
+        for ser in serializers.states() {
             for (bits, _) in ser.transfers.iter_mut() {
                 visitor.visit_nanbox_u64_slot(bits);
             }
-            if visitor.is_metadata_rewrite_phase() {
+            if rewrite {
                 ser.rekey_refs(|mut addr| {
                     visitor.visit_metadata_usize_slot(&mut addr);
                     addr
                 });
             }
         }
+        for owner in serializers.owners().filter(|_| rewrite) {
+            visitor.visit_metadata_usize_slot(owner);
+        }
     });
     DESERIALIZERS.with(|d| {
-        for de in d.borrow_mut().iter_mut() {
+        let mut deserializers = d.borrow_mut();
+        for de in deserializers.states() {
             for (_, bits) in de.transfers.iter_mut() {
                 visitor.visit_nanbox_u64_slot(bits);
             }
@@ -1254,13 +1326,20 @@ fn scan_v8_serde_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
                 visitor.visit_nanbox_f64_slot(value);
             }
         }
+        for owner in deserializers.owners().filter(|_| rewrite) {
+            visitor.visit_metadata_usize_slot(owner);
+        }
     });
 }
 
-/// Forget the written objects that died, before their addresses are reused.
-pub(crate) fn prune_dead_v8_serializer_refs(is_dead: &dyn Fn(usize) -> bool) {
+/// Drop the state of dead instances, and forget the written objects that died,
+/// before their addresses are reused.
+pub(crate) fn prune_dead_v8_instances(is_dead: &dyn Fn(usize) -> bool) {
+    DESERIALIZERS.with(|d| d.borrow_mut().drop_dead(is_dead));
     SERIALIZERS.with(|s| {
-        for ser in s.borrow_mut().iter_mut().filter(|s| !s.refs.is_empty()) {
+        let mut serializers = s.borrow_mut();
+        serializers.drop_dead(is_dead);
+        for ser in serializers.states().filter(|s| !s.refs.is_empty()) {
             // A growth stub is never dead itself: judge its live head.
             ser.resolve_grown_refs();
             ser.refs.retain(|&addr, _| !is_dead(addr));
@@ -1310,11 +1389,7 @@ pub(crate) fn v8_class_deserializer_wire_format_version(id: usize) -> u32 {
 /// Allocate a fresh `Serializer` and return its registry id.
 pub(crate) fn v8_class_serializer_new() -> usize {
     register_root_scanner();
-    SERIALIZERS.with(|s| {
-        let mut s = s.borrow_mut();
-        s.push(Serializer::new());
-        s.len() - 1
-    })
+    SERIALIZERS.with(|s| s.borrow_mut().insert(Serializer::new()))
 }
 
 pub(crate) fn v8_class_serializer_write_header(id: usize) {
@@ -1373,14 +1448,13 @@ pub(crate) fn v8_class_serializer_write_raw_bytes(id: usize, bytes: &[u8]) {
     });
 }
 
-/// Take a snapshot of the serializer's accumulated bytes (Node's
-/// `releaseBuffer()` returns the buffer; we clone so further writes still work,
-/// matching Node closely enough for the public contract).
+/// Take the accumulated bytes. As in Node, later writes start a fresh buffer
+/// and still refer back to the objects written before.
 pub(crate) fn v8_class_serializer_release(id: usize) -> Vec<u8> {
     SERIALIZERS.with(|s| {
-        s.borrow()
-            .get(id)
-            .map(|ser| ser.out.clone())
+        s.borrow_mut()
+            .get_mut(id)
+            .map(|ser| std::mem::take(&mut ser.out))
             .unwrap_or_default()
     })
 }
@@ -1389,15 +1463,13 @@ pub(crate) fn v8_class_serializer_release(id: usize) -> Vec<u8> {
 pub(crate) fn v8_class_deserializer_new(bytes: Vec<u8>) -> usize {
     register_root_scanner();
     DESERIALIZERS.with(|d| {
-        let mut d = d.borrow_mut();
-        d.push(OwnedDeserializer {
+        d.borrow_mut().insert(OwnedDeserializer {
             buf: bytes,
             pos: 0,
             id_table: Vec::new(),
             version: 0,
             transfers: Vec::new(),
-        });
-        d.len() - 1
+        })
     })
 }
 

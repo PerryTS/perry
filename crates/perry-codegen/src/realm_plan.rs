@@ -723,6 +723,25 @@ mod tests {
     }
 
     #[test]
+    fn get_system_error_map_reaches_the_prototype_of_its_map() {
+        // The Map comes from the runtime: the program need not name `Map`.
+        for source in [
+            "import { getSystemErrorMap } from 'node:util'; getSystemErrorMap().toString();",
+            "import { getSystemErrorMap as f } from 'util'; f().toString();",
+            "import * as util from 'node:util'; util.getSystemErrorMap().toString();",
+            "import util from 'node:util'; util.getSystemErrorMap().toString();",
+        ] {
+            let plan = RealmPlan::from_reach(&reach(source)).unwrap();
+            assert!(
+                plan.runtime_layouts.contains_key("%Layout:MAP_PROTOTYPE%"),
+                "{source}"
+            );
+        }
+        let plan = RealmPlan::from_reach(&reach("console.log('hi');")).unwrap();
+        assert!(!plan.runtime_layouts.contains_key("%Layout:MAP_PROTOTYPE%"));
+    }
+
+    #[test]
     fn a_filehandle_reaches_the_streams_its_methods_mint() {
         // FileHandle.createReadStream/createWriteStream mint fs.ReadStream and
         // fs.WriteStream, whose constructor chains end at EventEmitter.

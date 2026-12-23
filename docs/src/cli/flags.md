@@ -51,6 +51,12 @@ The nearest `perry.json` above the entry can hold the same expressions:
 }
 ```
 
+A CommonJS `require('./x')` that only a dead branch reaches is not compiled in:
+`--define process.env.FLAG=undefined` drops the files behind
+`if (process.env.FLAG)`. Only defines and the target's `process.platform`
+decide; a variable no define sets keeps both branches. A module that uses
+`require` other than as `require('<literal>')` keeps every file.
+
 Strings in `perry.json` are JavaScript expressions, as in Bun's `define` map.
 Existing `package.json` `perry.define` strings keep their literal-string
 meaning. Precedence is package literals, then `perry.json`, then CLI flags;

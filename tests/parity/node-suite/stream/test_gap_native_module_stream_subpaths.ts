@@ -23,6 +23,8 @@ const source = (...chunks) => stream.Readable.from(chunks);
     console.log("stream/promises", n, typeof sp[n], typeof spPrefixed[n], sp[n] === stream.promises[n]);
   }
   console.log("stream/promises namespace", sp === stream.promises, spPrefixed === sp);
+  const imported = await import("node:stream/promises");
+  console.log("stream/promises default", "default" in sp, imported.default === sp, Object.keys(sp).sort().join());
   await show("finished member", async () => {
     const r = source("x");
     r.resume();

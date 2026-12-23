@@ -20,6 +20,10 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let key_bits = arguments.root_nanbox_f64(key_bits);
+    let algo_bits = arguments.root_nanbox_f64(algo_bits);
+    let usages_bits = arguments.root_nanbox_f64(usages_bits);
     let extractable = bool_from_jsvalue(extractable_bits.to_bits());
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
@@ -43,7 +47,7 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
     }
     // Algorithm name — accepts string shorthand ("AES-GCM") or
     // `{ name: "..." }` object form.
-    let algo_name = match extract_algo_name(algo_bits.to_bits()) {
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
@@ -58,171 +62,174 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
         };
         return reject_with_dom_exception("NotSupportedError", message);
     }
-    let (key_algo, hash, kind) = if algo_upper == "HMAC"
-        && (format_lower == "raw" || format_lower == "jwk")
-    {
-        let hash = match extract_hmac_hash(algo_bits.to_bits()) {
-            Some(h) => h,
-            None => return reject_with_dom_exception("OperationError", "The operation failed"),
-        };
-        (KeyAlgo::Hmac, hash, KeyKind::Secret)
-    } else if algo_upper == "HKDF" && format_lower == "raw" {
-        let hash = extract_algorithm_hash(algo_bits.to_bits(), HashAlgo::Sha256);
-        (KeyAlgo::Hkdf, hash, KeyKind::Secret)
-    } else if algo_upper == "PBKDF2" && format_lower == "raw" {
-        let hash = extract_algorithm_hash(algo_bits.to_bits(), HashAlgo::Sha256);
-        (KeyAlgo::Pbkdf2, hash, KeyKind::Secret)
-    } else if let Some(argon_algo) = argon2_key_algo(&algo_name) {
-        if format_lower != "raw-secret" {
+    let (key_algo, hash, kind) =
+        if algo_upper == "HMAC" && (format_lower == "raw" || format_lower == "jwk") {
+            let hash = match extract_hmac_hash(algo_bits.get_nanbox_u64()) {
+                Some(h) => h,
+                None => return reject_with_dom_exception("OperationError", "The operation failed"),
+            };
+            (KeyAlgo::Hmac, hash, KeyKind::Secret)
+        } else if algo_upper == "HKDF" && format_lower == "raw" {
+            let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), HashAlgo::Sha256);
+            (KeyAlgo::Hkdf, hash, KeyKind::Secret)
+        } else if algo_upper == "PBKDF2" && format_lower == "raw" {
+            let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), HashAlgo::Sha256);
+            (KeyAlgo::Pbkdf2, hash, KeyKind::Secret)
+        } else if let Some(argon_algo) = argon2_key_algo(&algo_name) {
+            if format_lower != "raw-secret" {
+                return reject_with_dom_exception(
+                    "NotSupportedError",
+                    "Unsupported algorithm for the given key format",
+                );
+            }
+            if extractable {
+                let message = match argon_algo {
+                    KeyAlgo::Argon2d => "Argon2d keys are not extractable",
+                    KeyAlgo::Argon2i => "Argon2i keys are not extractable",
+                    KeyAlgo::Argon2id => "Argon2id keys are not extractable",
+                    _ => unreachable!(),
+                };
+                return reject_with_dom_exception("SyntaxError", message);
+            }
+            (argon_algo, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "KMAC128" && format_lower == "jwk" {
+            (KeyAlgo::Kmac128, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "KMAC256" && format_lower == "jwk" {
+            (KeyAlgo::Kmac256, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "AES-GCM" && (format_lower == "raw" || format_lower == "jwk") {
+            // AES-GCM: 128, 192, or 256-bit keys. We accept any length
+            // here and let encrypt/decrypt fail loudly on mismatch.
+            (KeyAlgo::AesGcm, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "AES-KW" && (format_lower == "raw" || format_lower == "jwk") {
+            // AES-KW: RFC 3394 key wrapping key. The wrap/unwrap path only
+            // needs the raw bytes plus a registered CryptoKey marker; key
+            // length is validated by the AES-KW helper itself.
+            (KeyAlgo::AesKw, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "AES-CBC" && (format_lower == "raw" || format_lower == "jwk") {
+            (KeyAlgo::AesCbc, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "AES-CTR" && (format_lower == "raw" || format_lower == "jwk") {
+            (KeyAlgo::AesCtr, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "CHACHA20-POLY1305" && format_lower == "jwk" {
+            (KeyAlgo::ChaCha20Poly1305, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "AES-OCB" && format_lower == "raw" {
             return reject_with_dom_exception(
                 "NotSupportedError",
-                "Unsupported algorithm for the given key format",
+                "Unable to import AES-OCB using raw format",
             );
-        }
-        if extractable {
-            let message = match argon_algo {
-                KeyAlgo::Argon2d => "Argon2d keys are not extractable",
-                KeyAlgo::Argon2i => "Argon2i keys are not extractable",
-                KeyAlgo::Argon2id => "Argon2id keys are not extractable",
-                _ => unreachable!(),
+        } else if algo_upper == "AES-OCB" && format_lower == "jwk" {
+            (KeyAlgo::AesOcb, HashAlgo::Sha256, KeyKind::Secret)
+        } else if algo_upper == "ECDSA" && (format_lower == "raw" || format_lower == "jwk") {
+            let curve = match object_field_string(algo_bits.get_nanbox_u64(), b"namedCurve")
+                .and_then(|c| parse_ec_named_curve(&c))
+            {
+                Some(curve) => curve,
+                None => return reject_with_dom_exception("OperationError", "The operation failed"),
             };
-            return reject_with_dom_exception("SyntaxError", message);
-        }
-        (argon_algo, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "KMAC128" && format_lower == "jwk" {
-        (KeyAlgo::Kmac128, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "KMAC256" && format_lower == "jwk" {
-        (KeyAlgo::Kmac256, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "AES-GCM" && (format_lower == "raw" || format_lower == "jwk") {
-        // AES-GCM: 128, 192, or 256-bit keys. We accept any length
-        // here and let encrypt/decrypt fail loudly on mismatch.
-        (KeyAlgo::AesGcm, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "AES-KW" && (format_lower == "raw" || format_lower == "jwk") {
-        // AES-KW: RFC 3394 key wrapping key. The wrap/unwrap path only
-        // needs the raw bytes plus a registered CryptoKey marker; key
-        // length is validated by the AES-KW helper itself.
-        (KeyAlgo::AesKw, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "AES-CBC" && (format_lower == "raw" || format_lower == "jwk") {
-        (KeyAlgo::AesCbc, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "AES-CTR" && (format_lower == "raw" || format_lower == "jwk") {
-        (KeyAlgo::AesCtr, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "CHACHA20-POLY1305" && format_lower == "jwk" {
-        (KeyAlgo::ChaCha20Poly1305, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "AES-OCB" && format_lower == "raw" {
-        return reject_with_dom_exception(
-            "NotSupportedError",
-            "Unable to import AES-OCB using raw format",
-        );
-    } else if algo_upper == "AES-OCB" && format_lower == "jwk" {
-        (KeyAlgo::AesOcb, HashAlgo::Sha256, KeyKind::Secret)
-    } else if algo_upper == "ECDSA" && (format_lower == "raw" || format_lower == "jwk") {
-        let curve = match object_field_string(algo_bits.to_bits(), b"namedCurve")
-            .and_then(|c| parse_ec_named_curve(&c))
+            let kind = if format_lower == "jwk"
+                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
+            {
+                KeyKind::Private
+            } else {
+                KeyKind::Public
+            };
+            (ecdsa_key_algo_for_curve(curve), ec_curve_hash(curve), kind)
+        } else if algo_upper == "ECDH" && (format_lower == "raw" || format_lower == "jwk") {
+            let curve = match object_field_string(algo_bits.get_nanbox_u64(), b"namedCurve")
+                .and_then(|c| parse_ec_named_curve(&c))
+            {
+                Some(curve) => curve,
+                None => return reject_with_dom_exception("OperationError", "The operation failed"),
+            };
+            let kind = if format_lower == "jwk"
+                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
+            {
+                KeyKind::Private
+            } else {
+                KeyKind::Public
+            };
+            (ecdh_key_algo_for_curve(curve), HashAlgo::Sha256, kind)
+        } else if (algo_upper == "ED25519" || algo_upper == "ED448")
+            && (format_lower == "raw" || format_lower == "jwk")
         {
-            Some(curve) => curve,
-            None => return reject_with_dom_exception("OperationError", "The operation failed"),
-        };
-        let kind =
-            if format_lower == "jwk" && object_field_string(key_bits.to_bits(), b"d").is_some() {
+            let kind = if format_lower == "jwk"
+                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
+            {
                 KeyKind::Private
             } else {
                 KeyKind::Public
             };
-        (ecdsa_key_algo_for_curve(curve), ec_curve_hash(curve), kind)
-    } else if algo_upper == "ECDH" && (format_lower == "raw" || format_lower == "jwk") {
-        let curve = match object_field_string(algo_bits.to_bits(), b"namedCurve")
-            .and_then(|c| parse_ec_named_curve(&c))
-        {
-            Some(curve) => curve,
-            None => return reject_with_dom_exception("OperationError", "The operation failed"),
-        };
-        let kind =
-            if format_lower == "jwk" && object_field_string(key_bits.to_bits(), b"d").is_some() {
-                KeyKind::Private
+            let key_algo = if algo_upper == "ED448" {
+                KeyAlgo::Ed448
             } else {
-                KeyKind::Public
-            };
-        (ecdh_key_algo_for_curve(curve), HashAlgo::Sha256, kind)
-    } else if (algo_upper == "ED25519" || algo_upper == "ED448")
-        && (format_lower == "raw" || format_lower == "jwk")
-    {
-        let kind =
-            if format_lower == "jwk" && object_field_string(key_bits.to_bits(), b"d").is_some() {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
-        let key_algo = if algo_upper == "ED448" {
-            KeyAlgo::Ed448
-        } else {
-            KeyAlgo::Ed25519
-        };
-        (key_algo, HashAlgo::Sha256, kind)
-    } else if (algo_upper == "X25519" || algo_upper == "X448")
-        && (format_lower == "raw" || format_lower == "jwk")
-    {
-        let kind =
-            if format_lower == "jwk" && object_field_string(key_bits.to_bits(), b"d").is_some() {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
-        let key_algo = if algo_upper == "X448" {
-            KeyAlgo::X448
-        } else {
-            KeyAlgo::X25519
-        };
-        (key_algo, HashAlgo::Sha256, kind)
-    } else if let Some(key_algo) = akp_key_algo_from_name(&algo_upper) {
-        if format_lower == "spki" || format_lower == "raw-public" {
-            (key_algo, HashAlgo::Sha256, KeyKind::Public)
-        } else if format_lower == "pkcs8" || format_lower == "raw-seed" {
-            (key_algo, HashAlgo::Sha256, KeyKind::Private)
-        } else if format_lower == "raw" || format_lower == "raw-secret" {
-            let name = akp_algorithm_name(key_algo).unwrap_or("");
-            let message = format!("Unable to import {name} using {format_lower} format");
-            return reject_with_dom_exception("NotSupportedError", &message);
-        } else if format_lower == "jwk" {
-            let kind = if object_field_string(key_bits.to_bits(), b"priv").is_some() {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
+                KeyAlgo::Ed25519
             };
             (key_algo, HashAlgo::Sha256, kind)
+        } else if (algo_upper == "X25519" || algo_upper == "X448")
+            && (format_lower == "raw" || format_lower == "jwk")
+        {
+            let kind = if format_lower == "jwk"
+                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
+            {
+                KeyKind::Private
+            } else {
+                KeyKind::Public
+            };
+            let key_algo = if algo_upper == "X448" {
+                KeyAlgo::X448
+            } else {
+                KeyAlgo::X25519
+            };
+            (key_algo, HashAlgo::Sha256, kind)
+        } else if let Some(key_algo) = akp_key_algo_from_name(&algo_upper) {
+            if format_lower == "spki" || format_lower == "raw-public" {
+                (key_algo, HashAlgo::Sha256, KeyKind::Public)
+            } else if format_lower == "pkcs8" || format_lower == "raw-seed" {
+                (key_algo, HashAlgo::Sha256, KeyKind::Private)
+            } else if format_lower == "raw" || format_lower == "raw-secret" {
+                let name = akp_algorithm_name(key_algo).unwrap_or("");
+                let message = format!("Unable to import {name} using {format_lower} format");
+                return reject_with_dom_exception("NotSupportedError", &message);
+            } else if format_lower == "jwk" {
+                let kind = if object_field_string(key_bits.get_nanbox_u64(), b"priv").is_some() {
+                    KeyKind::Private
+                } else {
+                    KeyKind::Public
+                };
+                (key_algo, HashAlgo::Sha256, kind)
+            } else {
+                return reject_with_dom_exception(
+                    "NotSupportedError",
+                    "Unsupported algorithm for the given key format",
+                );
+            }
+        } else if (algo_upper == "RSA-OAEP"
+            || algo_upper == "RSASSA-PKCS1-V1_5"
+            || algo_upper == "RSA-PSS")
+            && (format_lower == "spki" || format_lower == "pkcs8" || format_lower == "jwk")
+        {
+            let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), HashAlgo::Sha1);
+            let kind = if format_lower == "spki" {
+                KeyKind::Public
+            } else if format_lower == "pkcs8" {
+                KeyKind::Private
+            } else if object_field_string(key_bits.get_nanbox_u64(), b"d").is_some() {
+                KeyKind::Private
+            } else {
+                KeyKind::Public
+            };
+            let key_algo = match algo_upper.as_str() {
+                "RSA-OAEP" => KeyAlgo::RsaOaep,
+                "RSASSA-PKCS1-V1_5" => KeyAlgo::RsassaPkcs1,
+                "RSA-PSS" => KeyAlgo::RsaPss,
+                _ => unreachable!(),
+            };
+            (key_algo, hash, kind)
         } else {
             return reject_with_dom_exception(
                 "NotSupportedError",
                 "Unsupported algorithm for the given key format",
             );
-        }
-    } else if (algo_upper == "RSA-OAEP"
-        || algo_upper == "RSASSA-PKCS1-V1_5"
-        || algo_upper == "RSA-PSS")
-        && (format_lower == "spki" || format_lower == "pkcs8" || format_lower == "jwk")
-    {
-        let hash = extract_algorithm_hash(algo_bits.to_bits(), HashAlgo::Sha1);
-        let kind = if format_lower == "spki" {
-            KeyKind::Public
-        } else if format_lower == "pkcs8" {
-            KeyKind::Private
-        } else if object_field_string(key_bits.to_bits(), b"d").is_some() {
-            KeyKind::Private
-        } else {
-            KeyKind::Public
         };
-        let key_algo = match algo_upper.as_str() {
-            "RSA-OAEP" => KeyAlgo::RsaOaep,
-            "RSASSA-PKCS1-V1_5" => KeyAlgo::RsassaPkcs1,
-            "RSA-PSS" => KeyAlgo::RsaPss,
-            _ => unreachable!(),
-        };
-        (key_algo, hash, kind)
-    } else {
-        return reject_with_dom_exception(
-            "NotSupportedError",
-            "Unsupported algorithm for the given key format",
-        );
-    };
 
     let empty_allowed = kind == KeyKind::Public;
     let empty_message = if kind == KeyKind::Secret {
@@ -248,7 +255,7 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
     let usages = match validate_key_usages(
         key_algo,
         kind,
-        usages_bits.to_bits(),
+        usages_bits.get_nanbox_u64(),
         empty_allowed,
         empty_message,
         bad_message,
@@ -257,10 +264,10 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
         Err((name, message)) => return reject_with_dom_exception(name, message),
     };
     if format_lower == "jwk" && is_akp_key_algo(key_algo) {
-        if !jwk_key_ops_match(key_bits.to_bits(), key_algo, kind, usages) {
+        if !jwk_key_ops_match(key_bits.get_nanbox_u64(), key_algo, kind, usages) {
             return reject_with_dom_exception("DataError", "Key operations and usage mismatch");
         }
-        let alg = object_field_string(key_bits.to_bits(), b"alg");
+        let alg = object_field_string(key_bits.get_nanbox_u64(), b"alg");
         if alg.is_some() && alg.as_deref() != akp_algorithm_name(key_algo) {
             return reject_with_dom_exception(
                 "DataError",
@@ -270,7 +277,7 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
     }
 
     let key_bytes = if format_lower == "jwk" {
-        match jwk_import_key_bytes(key_bits.to_bits(), key_algo, kind) {
+        match jwk_import_key_bytes(key_bits.get_nanbox_u64(), key_algo, kind) {
             Some(bytes) => bytes,
             None if matches!(key_algo, KeyAlgo::Kmac128 | KeyAlgo::Kmac256) => {
                 return reject_with_dom_exception("DataError", "Invalid keyData");
@@ -279,14 +286,14 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
         }
     } else if is_akp_key_algo(key_algo) && format_lower == "raw-public" {
         // The encoded public key; stored as SPKI like every ML-KEM / ML-DSA key.
-        akp_public_der_from_bytes(key_algo, &bytes_from_jsvalue(key_bits.to_bits()))
+        akp_public_der_from_bytes(key_algo, &bytes_from_jsvalue(key_bits.get_nanbox_u64()))
             .unwrap_or_default()
     } else if is_akp_key_algo(key_algo) && format_lower == "raw-seed" {
-        akp_der_pair_from_seed(key_algo, &bytes_from_jsvalue(key_bits.to_bits()))
+        akp_der_pair_from_seed(key_algo, &bytes_from_jsvalue(key_bits.get_nanbox_u64()))
             .map(|(private_der, _)| private_der)
             .unwrap_or_default()
     } else {
-        bytes_from_jsvalue(key_bits.to_bits())
+        bytes_from_jsvalue(key_bits.get_nanbox_u64())
     };
     if is_akp_key_algo(key_algo) && key_bytes.is_empty() {
         return reject_with_dom_exception("DataError", "Invalid keyData");
@@ -665,15 +672,17 @@ pub(super) unsafe fn jwk_ec_bytes(
     key_algo: KeyAlgo,
     kind: KeyKind,
 ) -> Option<Vec<u8>> {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj_bits = arguments.root_nanbox_u64(obj_bits);
     let curve = ec_curve_for_key_algo(key_algo)?;
-    let kty = object_field_string(obj_bits, b"kty")?;
-    let crv = object_field_string(obj_bits, b"crv")?;
+    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
+    let crv = object_field_string(obj_bits.get_nanbox_u64(), b"crv")?;
     if kty != "EC" || crv != ec_curve_name(curve) {
         return None;
     }
     let coord_len = ec_curve_private_len(curve);
     if kind == KeyKind::Private {
-        let d = object_field_string(obj_bits, b"d")?;
+        let d = object_field_string(obj_bits.get_nanbox_u64(), b"d")?;
         let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(d.as_bytes())
             .ok()?;
@@ -683,8 +692,8 @@ pub(super) unsafe fn jwk_ec_bytes(
             None
         };
     }
-    let x = object_field_string(obj_bits, b"x")?;
-    let y = object_field_string(obj_bits, b"y")?;
+    let x = object_field_string(obj_bits.get_nanbox_u64(), b"x")?;
+    let y = object_field_string(obj_bits.get_nanbox_u64(), b"y")?;
     let x_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(x.as_bytes())
         .ok()?;
@@ -706,8 +715,10 @@ pub(super) unsafe fn jwk_okp_bytes(
     key_algo: KeyAlgo,
     kind: KeyKind,
 ) -> Option<Vec<u8>> {
-    let kty = object_field_string(obj_bits, b"kty")?;
-    let crv = object_field_string(obj_bits, b"crv")?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj_bits = arguments.root_nanbox_u64(obj_bits);
+    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
+    let crv = object_field_string(obj_bits.get_nanbox_u64(), b"crv")?;
     let expected_crv = match key_algo {
         KeyAlgo::Ed25519 => "Ed25519",
         KeyAlgo::Ed448 => "Ed448",
@@ -719,7 +730,7 @@ pub(super) unsafe fn jwk_okp_bytes(
         return None;
     }
     let field = if kind == KeyKind::Private { b"d" } else { b"x" };
-    let value = object_field_string(obj_bits, field)?;
+    let value = object_field_string(obj_bits.get_nanbox_u64(), field)?;
     let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(value.as_bytes())
         .ok()?;
@@ -773,15 +784,17 @@ pub(super) unsafe fn jwk_akp_bytes(
     key_algo: KeyAlgo,
     kind: KeyKind,
 ) -> Option<Vec<u8>> {
-    let kty = object_field_string(obj_bits, b"kty")?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj_bits = arguments.root_nanbox_u64(obj_bits);
+    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
     if kty != "AKP" {
         return None;
     }
-    let alg = object_field_string(obj_bits, b"alg")?;
+    let alg = object_field_string(obj_bits.get_nanbox_u64(), b"alg")?;
     if alg != akp_algorithm_name(key_algo)? {
         return None;
     }
-    let public_value = object_field_string(obj_bits, b"pub")?;
+    let public_value = object_field_string(obj_bits.get_nanbox_u64(), b"pub")?;
     let public_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(public_value.as_bytes())
         .ok()?;
@@ -789,7 +802,7 @@ pub(super) unsafe fn jwk_akp_bytes(
         return akp_public_der_from_bytes(key_algo, &public_bytes);
     }
 
-    let private_value = object_field_string(obj_bits, b"priv")?;
+    let private_value = object_field_string(obj_bits.get_nanbox_u64(), b"priv")?;
     let seed_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(private_value.as_bytes())
         .ok()?;
@@ -807,18 +820,20 @@ pub(super) unsafe fn jwk_import_key_bytes(
     key_algo: KeyAlgo,
     kind: KeyKind,
 ) -> Option<Vec<u8>> {
-    let kty = object_field_string(obj_bits, b"kty")?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj_bits = arguments.root_nanbox_u64(obj_bits);
+    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
     if is_ec_key_algo(key_algo) {
-        return jwk_ec_bytes(obj_bits, key_algo, kind);
+        return jwk_ec_bytes(obj_bits.get_nanbox_u64(), key_algo, kind);
     }
     if matches!(
         key_algo,
         KeyAlgo::Ed25519 | KeyAlgo::Ed448 | KeyAlgo::X25519 | KeyAlgo::X448
     ) {
-        return jwk_okp_bytes(obj_bits, key_algo, kind);
+        return jwk_okp_bytes(obj_bits.get_nanbox_u64(), key_algo, kind);
     }
     if is_akp_key_algo(key_algo) {
-        return jwk_akp_bytes(obj_bits, key_algo, kind);
+        return jwk_akp_bytes(obj_bits.get_nanbox_u64(), key_algo, kind);
     }
     if matches!(
         key_algo,
@@ -835,7 +850,7 @@ pub(super) unsafe fn jwk_import_key_bytes(
         if kty != "oct" {
             return None;
         }
-        if let Some(alg) = object_field_string(obj_bits, b"alg") {
+        if let Some(alg) = object_field_string(obj_bits.get_nanbox_u64(), b"alg") {
             let expected_alg = match key_algo {
                 KeyAlgo::Kmac128 => Some("K128"),
                 KeyAlgo::Kmac256 => Some("K256"),
@@ -847,7 +862,7 @@ pub(super) unsafe fn jwk_import_key_bytes(
                 }
             }
         }
-        let k = object_field_string(obj_bits, b"k")?;
+        let k = object_field_string(obj_bits.get_nanbox_u64(), b"k")?;
         let decoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(k.as_bytes());
         let bytes = if matches!(key_algo, KeyAlgo::Kmac128 | KeyAlgo::Kmac256) {
             decoded.unwrap_or_default()
@@ -855,7 +870,7 @@ pub(super) unsafe fn jwk_import_key_bytes(
             decoded.ok()?
         };
         if key_algo == KeyAlgo::AesOcb {
-            if let Some(alg) = object_field_string(obj_bits, b"alg") {
+            if let Some(alg) = object_field_string(obj_bits.get_nanbox_u64(), b"alg") {
                 if let Some(expected) = aes_ocb_jwk_alg(bytes.len()) {
                     if alg != expected {
                         return None;
@@ -872,12 +887,12 @@ pub(super) unsafe fn jwk_import_key_bytes(
     {
         return None;
     }
-    let n = jwk_uint_field(obj_bits, b"n")?;
-    let e = jwk_uint_field(obj_bits, b"e")?;
+    let n = jwk_uint_field(obj_bits.get_nanbox_u64(), b"n")?;
+    let e = jwk_uint_field(obj_bits.get_nanbox_u64(), b"e")?;
     if kind == KeyKind::Private {
-        let d = jwk_uint_field(obj_bits, b"d")?;
-        let p = jwk_uint_field(obj_bits, b"p")?;
-        let q = jwk_uint_field(obj_bits, b"q")?;
+        let d = jwk_uint_field(obj_bits.get_nanbox_u64(), b"d")?;
+        let p = jwk_uint_field(obj_bits.get_nanbox_u64(), b"p")?;
+        let q = jwk_uint_field(obj_bits.get_nanbox_u64(), b"q")?;
         let private_key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
         let der = private_key.to_pkcs8_der().ok()?;
         Some(der.as_bytes().to_vec())
@@ -1035,12 +1050,7 @@ pub(super) unsafe fn extract_algo_name(bits: u64) -> Option<String> {
     if let Some(s) = string_from_jsvalue(bits) {
         return Some(s);
     }
-    let obj_ptr = strip_ptr(bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = perry_runtime::js_string_from_bytes(b"name".as_ptr(), 4);
-    let name_val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let name_val = object_field_value(bits, b"name");
     string_from_jsvalue(name_val.bits())
 }
 

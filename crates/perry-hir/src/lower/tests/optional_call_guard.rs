@@ -1,8 +1,6 @@
 //! The guard of `recv.m?.(args)`: ECMA-262 13.3.9.1 tests the member read, for
 //! every receiver, and evaluates a computed key once.
 
-use super::*;
-
 fn lower(source: &str) -> String {
     let module = perry_parser::parse_typescript(source, "optcall.ts").expect("source parses");
     let hir = super::lower_module(&module, "optcall", "optcall.ts").expect("source lowers");

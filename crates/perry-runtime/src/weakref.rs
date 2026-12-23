@@ -393,6 +393,112 @@ pub(crate) fn weak_target_is_immortal(ptr: usize) -> bool {
     crate::gc::image_cells::is_image_cell(ptr) || crate::symbol::in_symbol_space(ptr)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test twin: a weak target that is a growth stub is judged at the stub
+    /// and its slot keeps naming it, as before the rule.
+    pub(crate) static GROWTH_STUB_JUDGED_AT_ITSELF: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[inline]
+pub(crate) fn growth_stub_judged_at_itself() -> bool {
+    #[cfg(test)]
+    {
+        GROWTH_STUB_JUDGED_AT_ITSELF.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
+/// The array a weak target is now, for a full or fallback cycle. An array that
+/// grew left a stub at its old address, and a weak slot written before the
+/// growth still names the stub; once every strong holder names the array, no
+/// trace reaches the stub and the cycle reclaims it. So the target is judged
+/// at the end of the stub chain, and a kept slot is rewritten to it
+/// ([`weak_target_current`]). A stub the trace reached is live at its own
+/// address (it marked its array) and is the answer; so is a stub whose word
+/// names nothing this heap holds, which is dead where it stands.
+fn weak_target_array(ptr: usize, valid_ptrs: &crate::gc::ValidPointerSet) -> usize {
+    if growth_stub_judged_at_itself() {
+        return ptr;
+    }
+    let mut current = ptr;
+    for _ in 0..64 {
+        unsafe {
+            let header = header_from_user_addr(current);
+            if crate::gc_type_is_not_array!((*header).obj_type)
+                || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+                || header_is_live(header)
+            {
+                break;
+            }
+            let next = crate::gc::forwarding_address(header) as usize;
+            if next == 0 || next == current || !valid_ptrs.contains(&next) {
+                break;
+            }
+            current = next;
+        }
+    }
+    current
+}
+
+/// `target_bits` with a growth stub replaced by the array it leads to
+/// ([`weak_target_array`]): the word a kept weak slot holds after the cycle.
+pub(crate) fn weak_target_current(
+    target_bits: u64,
+    valid_ptrs: &crate::gc::ValidPointerSet,
+) -> u64 {
+    if target_bits == TAG_UNDEFINED
+        || crate::gc::pool_handle_key_is_dead(target_bits).is_some()
+        || crate::value::is_js_handle(f64::from_bits(target_bits))
+    {
+        return target_bits;
+    }
+    match heap_ptr_from_tagged_bits(target_bits) {
+        Some(ptr) if valid_ptrs.contains(&ptr) => {
+            (target_bits & !POINTER_MASK) | weak_target_array(ptr, valid_ptrs) as u64
+        }
+        _ => target_bits,
+    }
+}
+
+/// [`weak_target_array`] for a copying minor: the end of `ptr`'s forwarding
+/// chain (`CopyingPointerSet::classify_current`).
+#[inline]
+fn weak_target_array_copied<T>(
+    ptr: usize,
+    ptrs: &crate::gc::CopyingPointerSet,
+    judge: impl FnOnce(usize, bool) -> T,
+) -> Option<T> {
+    if growth_stub_judged_at_itself() {
+        let cp = ptrs.classify(ptr)?;
+        return Some(judge(ptr, ptrs.weak_target_died(cp)));
+    }
+    let (current, cp) = ptrs.classify_current(ptr)?;
+    // A chain that ends at a stub names no array any more: dead, the full's
+    // answer (`died_in_this_minor` is "not dead" for every stub).
+    let lost = unsafe { (*cp.header).gc_flags } & crate::gc::GC_FLAG_FORWARDED != 0;
+    Some(judge(current, lost || ptrs.weak_target_died(cp)))
+}
+
+/// Copied-minor twin of [`weak_target_current`].
+pub(crate) fn weak_target_current_copied(
+    target_bits: u64,
+    ptrs: &crate::gc::CopyingPointerSet,
+) -> u64 {
+    if target_bits == TAG_UNDEFINED || crate::value::is_js_handle(f64::from_bits(target_bits)) {
+        return target_bits;
+    }
+    heap_ptr_from_tagged_bits(target_bits)
+        .and_then(|ptr| weak_target_array_copied(ptr, ptrs, |current, _| current))
+        .map_or(target_bits, |current| {
+            (target_bits & !POINTER_MASK) | current as u64
+        })
+}
+
 pub(crate) fn weak_target_should_clear(
     target_bits: u64,
     valid_ptrs: &crate::gc::ValidPointerSet,
@@ -416,6 +522,8 @@ pub(crate) fn weak_target_should_clear(
     if !valid_ptrs.contains(&ptr) {
         return !weak_target_is_immortal(ptr);
     }
+    // An array that grew is judged where it is now.
+    let ptr = weak_target_array(ptr, valid_ptrs);
     let header = unsafe { header_from_user_addr(ptr) };
     // Old / longlived target in a minor: unmarked != dead, keep. A malloc
     // target is judged by the malloc sweep's rule when this minor sweeps
@@ -914,6 +1022,9 @@ trait WeakLiveness {
     /// True when the weak target denoted by `target_bits` was collected and
     /// its slot must be tombstoned to `undefined`.
     fn target_should_clear(&self, target_bits: u64) -> bool;
+    /// `target_bits` as a kept slot must hold it after this cycle: an array
+    /// that grew is named at its current address, not at its stub.
+    fn current_target(&self, target_bits: u64) -> u64;
     /// Resolve `bits` to a LIVE `GC_TYPE_ARRAY` header (a FinalizationRegistry
     /// entries array), or `None` if dead/not-an-array.
     ///
@@ -943,6 +1054,9 @@ impl WeakLiveness for FullCycleLiveness<'_> {
     fn target_should_clear(&self, target_bits: u64) -> bool {
         weak_target_should_clear(target_bits, self.valid_ptrs, self.minor_only)
     }
+    fn current_target(&self, target_bits: u64) -> u64 {
+        weak_target_current(target_bits, self.valid_ptrs)
+    }
     unsafe fn as_live_array(&self, bits: u64) -> Option<*mut ArrayHeader> {
         object_value_to_array(bits, self.valid_ptrs)
     }
@@ -966,6 +1080,9 @@ struct CopiedMinorLiveness<'a> {
 impl WeakLiveness for CopiedMinorLiveness<'_> {
     fn target_should_clear(&self, target_bits: u64) -> bool {
         weak_target_should_clear_copied(target_bits, self.ptrs)
+    }
+    fn current_target(&self, target_bits: u64) -> u64 {
+        weak_target_current_copied(target_bits, self.ptrs)
     }
     unsafe fn as_live_array(&self, bits: u64) -> Option<*mut ArrayHeader> {
         classify_gc_type_child(bits, self.ptrs, crate::gc_array_type_pat!())
@@ -1011,20 +1128,10 @@ pub(crate) fn weak_target_should_clear_copied(
     let Some(ptr) = heap_ptr_from_tagged_bits(target_bits) else {
         return false;
     };
-    match ptrs.classify(ptr) {
-        // Band-id handle / non-heap pointer → not collectible → keep.
-        None => false,
-        Some(cp) => {
-            // A malloc target is judged by the malloc sweep's rule when this
-            // minor sweeps malloc: the sweep frees it (WEAKKEY2).
-            ptrs.died_in_this_minor(cp)
-                || ptrs.sweeps_malloc()
-                    && unsafe {
-                        (*cp.header).gc_flags & crate::gc::GC_FLAG_ARENA == 0
-                            && crate::gc::malloc_sweep_frees(cp.header)
-                    }
-        }
-    }
+    // An array that grew is judged where it is now: its stub is never marked,
+    // and `died_in_this_minor` answers "not dead" for every stub.
+    // Band-id handle / non-heap pointer: not collectible, keep.
+    weak_target_array_copied(ptr, ptrs, |_, died| died).unwrap_or(false)
 }
 
 /// Resolve `bits` to a heap object of `obj_type` using the copied-minor
@@ -1272,8 +1379,26 @@ pub(crate) fn prune_dead_weak_holders(is_dead: &dyn Fn(usize) -> bool) {
     });
 }
 
+/// The weak slot `field` of `obj`, made current: a slot that names the stub
+/// of an array that grew is rewritten to the array, because the cycle that
+/// keeps the array reclaims the stub. A weak slot owes no remembered entry
+/// (every barrier skips it): each cycle reaches it through its holder in the
+/// registry, whatever the generations of holder and target.
+unsafe fn current_weak_slot(
+    obj: *mut ObjectHeader,
+    field: usize,
+    liveness: &dyn WeakLiveness,
+) -> u64 {
+    let bits = object_field_bits(obj, field);
+    let current = liveness.current_target(bits);
+    if current != bits {
+        write_object_field_bits_raw(obj, field, current);
+    }
+    current
+}
+
 unsafe fn process_weakref_after_mark(obj: *mut ObjectHeader, liveness: &dyn WeakLiveness) {
-    let target_bits = object_field_bits(obj, WEAKREF_TARGET_FIELD);
+    let target_bits = current_weak_slot(obj, WEAKREF_TARGET_FIELD, liveness);
     if liveness.target_should_clear(target_bits) {
         write_object_field_bits_raw(obj, WEAKREF_TARGET_FIELD, TAG_UNDEFINED);
     }
@@ -1362,7 +1487,7 @@ unsafe fn process_finreg_record_after_mark(
     if state == FinregCellState::Removed {
         return;
     }
-    let target_bits = object_field_bits(record, FINREG_RECORD_TARGET_FIELD);
+    let target_bits = current_weak_slot(record, FINREG_RECORD_TARGET_FIELD, liveness);
     if liveness.target_should_clear(target_bits) {
         write_object_field_bits_raw(record, FINREG_RECORD_TARGET_FIELD, TAG_UNDEFINED);
         state = FinregCellState::Collected;
@@ -1372,7 +1497,7 @@ unsafe fn process_finreg_record_after_mark(
     // tombstone it when its referent died so `unregister(deadToken)` misses and
     // the record can't resurrect the token graph. Independent of the target —
     // spec: clearing [[UnregisterToken]] does not cancel the registration.
-    let token_bits = object_field_bits(record, FINREG_RECORD_TOKEN_FIELD);
+    let token_bits = current_weak_slot(record, FINREG_RECORD_TOKEN_FIELD, liveness);
     if liveness.target_should_clear(token_bits) {
         write_object_field_bits_raw(record, FINREG_RECORD_TOKEN_FIELD, TAG_UNDEFINED);
     }

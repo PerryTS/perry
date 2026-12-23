@@ -105,6 +105,66 @@ pub(crate) fn detect_kept_generic_calls(
     ctx.native_modules = modules;
 }
 
+/// The modules that hand a program Buffers it need not name.
+const BYTE_MODULES: &[&str] = &[
+    "buffer",
+    "fs",
+    "fs/promises",
+    "crypto",
+    "v8",
+    "http",
+    "http2",
+    "https",
+    "net",
+    "tls",
+    "dgram",
+    "worker_threads",
+    "child_process",
+    "process",
+    "os",
+    "bun",
+    "bun:jsc",
+    "bun:ffi",
+    "sqlite",
+    "perry/thread",
+    // Compressed output, byte-mode stream chunks, StringDecoder lastChar,
+    // WebSocket messages, BLOB columns.
+    "zlib",
+    "stream",
+    "stream/consumers",
+    "string_decoder",
+    "ws",
+    "better-sqlite3",
+    "bun:sqlite",
+    // Well-known providers whose code is not in this repo.
+    "pg",
+    "mysql2",
+    "mysql2/promise",
+    "tursodb",
+    "iroh",
+    // tty.ReadStream reads.
+    "tty",
+];
+
+fn imports_create_require(hir_module: &perry_hir::Module) -> bool {
+    hir_module.imports.iter().any(|import| {
+        !import.type_only
+            && !import.runtime_erased
+            && import
+                .source
+                .strip_prefix("node:")
+                .unwrap_or(&import.source)
+                == "module"
+            && import.specifiers.iter().any(|specifier| {
+                matches!(
+                    specifier,
+                    perry_hir::ImportSpecifier::Named { imported, .. }
+                        if imported == "createRequire"
+                )
+            })
+    })
+}
+
 /// Inspect one lowered module using the producers already collected in ctx.
 #[cfg(test)]
 pub(super) fn detect_optional_feature_usage(
@@ -257,51 +317,19 @@ fn detect_optional_feature_usage_with_capabilities(
         .any(|name| hir_debug.contains(name))
         || hir_module.imports.iter().any(|import| {
             !import.type_only
-                && matches!(
-                    import
+                && BYTE_MODULES.contains(
+                    &import
                         .source
                         .strip_prefix("node:")
                         .unwrap_or(&import.source),
-                    "buffer"
-                        | "fs"
-                        | "fs/promises"
-                        | "crypto"
-                        | "v8"
-                        | "http"
-                        | "http2"
-                        | "https"
-                        | "net"
-                        | "tls"
-                        | "dgram"
-                        | "worker_threads"
-                        | "child_process"
-                        | "process"
-                        | "os"
-                        | "bun"
-                        | "bun:jsc"
-                        | "bun:ffi"
-                        | "sqlite"
-                        | "perry/thread"
-                        // Modules whose results are Buffers without the program
-                        // naming one: compressed output, byte-mode stream chunks,
-                        // StringDecoder lastChar, WebSocket messages, BLOB columns.
-                        | "zlib"
-                        | "stream"
-                        | "stream/consumers"
-                        | "string_decoder"
-                        | "ws"
-                        | "better-sqlite3"
-                        | "bun:sqlite"
-                        // Well-known providers whose code is not in this repo.
-                        | "pg"
-                        | "mysql2"
-                        | "mysql2/promise"
-                        | "tursodb"
-                        | "iroh"
-                        // tty.ReadStream reads hand out Buffers.
-                        | "tty"
                 )
-        });
+        })
+        // `createRequire(..)("child_process")` names the module in the call.
+        || (imports_create_require(hir_module)
+            && BYTE_MODULES.iter().any(|name| {
+                hir_debug.contains(&format!("String(\"{name}\")"))
+                    || hir_debug.contains(&format!("String(\"node:{name}\")"))
+            }));
     ctx.uses_event_target |= global_object::may_escape(hir_module)
         || [
             "Event",

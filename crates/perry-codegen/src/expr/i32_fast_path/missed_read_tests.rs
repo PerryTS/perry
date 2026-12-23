@@ -6,6 +6,8 @@
 use crate::codegen::{ElisionFacts, FactsRep, ProgramFactsView};
 use perry_hir::{Module, Stmt};
 
+const INT32_ARRAY: u8 = 4;
+
 fn let_named(stmts: &[Stmt], wanted: &str) -> Option<u32> {
     stmts.iter().find_map(|s| match s {
         Stmt::Let { id, name, .. } if name == wanted => Some(*id),
@@ -13,7 +15,8 @@ fn let_named(stmts: &[Stmt], wanted: &str) -> Option<u32> {
     })
 }
 
-/// The body of `f` in `source`, compiled with its local `e` in a double slot.
+/// The body of `f` in `source`, compiled with its local `e` in a double slot
+/// and every element read site proven an `Int32Array`.
 fn body(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "miss.ts").unwrap();
     let m: Module = perry_hir::lower_module(&ast, "miss", "miss.ts").unwrap();
@@ -21,6 +24,12 @@ fn body(source: &str) -> String {
     let e = let_named(&f.body, "e").expect("let e");
     let mut elision = ElisionFacts::default();
     elision.local_reps.insert(e, FactsRep::F64);
+    crate::collectors::for_each_expr_in_stmts(&f.body, &mut |e| {
+        let site = crate::expr::ta_element_read::element_offset_of(e);
+        if site != 0 && matches!(e, perry_hir::Expr::IndexGet { .. }) {
+            elision.ta_elements.insert(site, INT32_ARRAY);
+        }
+    });
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     // The assertions read x86-64 IR: Apple arm64 converts to int32 in one
     // instruction.
@@ -75,9 +84,9 @@ fn a_slotless_read_that_may_miss_is_converted_with_toint32() {
         "Math.imul(e | 0, 3)",
     ] {
         let f = body(&format!(
-            "export function f(a: Int32Array, o: Uint32Array, i: number, j: number): void {{
-               let e = a[i];
-               if (j > 1) e = a[j];
+            "export function f(a: Int32Array, o: Uint32Array, j: number): void {{
+               let e = a[9];
+               if (j > 1) e = a[11];
                o[0] = {value};
              }}"
         ));

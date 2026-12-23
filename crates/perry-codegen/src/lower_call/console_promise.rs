@@ -619,10 +619,8 @@ fn emit_native_method_str_dispatch_lanes(
     )
 }
 
-/// The dispatcher alone, for the non-builtin arm of a guarded BUILTIN call
-/// (kind guard, own-override guard, folded-builtin override): a user method of
-/// a builtin's name is the rare case there, and the site's `this` save would
-/// cost those arms a temporary root they otherwise do not pay.
+/// The dispatcher alone, for the non-string arm of a tag-guarded String
+/// method no other builtin family holds.
 pub(crate) fn emit_native_method_str_dispatch_plain(
     ctx: &mut FnCtx<'_>,
     property: &str,
@@ -1025,6 +1023,7 @@ pub(crate) fn try_lower_optional_method_call(
         callee,
         args,
         byte_offset,
+        callee_text,
         ..
     } = call
     else {
@@ -1042,7 +1041,9 @@ pub(crate) fn try_lower_optional_method_call(
         return Ok(None);
     }
     let lanes = crate::codegen::static_constfn::static_method_lanes(ctx, object, property);
-    lower_split_method_call(
+    // The call is lowered here, not by the `Call` arm that publishes its text.
+    let enclosing = ctx.strings.replace_pending_callee_text(callee_text.clone());
+    let result = lower_split_method_call(
         ctx,
         object,
         property,
@@ -1051,8 +1052,9 @@ pub(crate) fn try_lower_optional_method_call(
         &lanes,
         Some(condition),
         continuation,
-    )
-    .map(Some)
+    );
+    ctx.strings.replace_pending_callee_text(enclosing);
+    result.map(Some)
 }
 
 pub fn try_lower_native_method_str_dispatch(

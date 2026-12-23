@@ -95,7 +95,7 @@ pub unsafe extern "C" fn js_crypto_chain_hmac_init(
     alg_ptr: i64,
     key_ptr: i64,
 ) -> f64 {
-    let state = new_hmac_state_or_throw(alg_ptr, key_ptr);
+    let state = new_hmac_state_or_throw(alg_ptr, secret_bytes_from_ptr(key_ptr));
     // GC_STORE_AUDIT(POINTER_FREE): the chain state is plain digest words in a
     // codegen-owned frame slot; it holds no GC reference.
     std::ptr::write(

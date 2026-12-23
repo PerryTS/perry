@@ -1345,6 +1345,40 @@ impl Model {
         n
     }
 
+    /// Rule R-GET-ABSENT: what a builtin reads from `t` by Get(O, k) for an
+    /// index `k` below the length it read at its entry, with no HasProperty
+    /// test before it (ECMA-262 23.1.3.9-12 FindViaPredicate, 23.1.3.33/35/39
+    /// toReversed/toSpliced/with, 23.1.3.34 toSorted): the elements, and
+    /// `undefined` where the index is absent when the Get runs. An Array of
+    /// this unit lacks an index below that length only at a hole (`hole`)
+    /// or once it was shortened after the length was read
+    /// (`arr_grow_only`; a later shrink adds it, `arr_len_top`), the facts a
+    /// program read `a[i]` below a tested length uses (`kept_reads`). An
+    /// integer-indexed exotic object has every index below its length
+    /// (10.4.5.15). Any other receiver may lack any index.
+    pub(crate) fn index_get(&mut self, t: Tok) -> NodeId {
+        if let Some(&n) = self.index_gets.get(&t) {
+            return n;
+        }
+        let elems = self.array_like_elems(t);
+        let n = self.per_token_nodes(|m| m.node_l("index-get"));
+        self.index_gets.insert(t, n);
+        self.edge(elems, n);
+        if self.no_absent_sabotage {
+            return n;
+        }
+        if t != TOP && self.is_arr(t) {
+            let h = self.hole(t);
+            self.edge(h, n);
+            if !self.arr_grow_only(t) {
+                self.add_prim(n, prim::UNDEF);
+            }
+        } else if !self.typed_array_elements(t) {
+            self.add_prim(n, prim::UNDEF);
+        }
+        n
+    }
+
     /// Rule W10-IDX: the values an Array.prototype method run on `t` (as in
     /// `array_like_elems`) writes. ECMA-262 23.1.3 writes `this` at index
     /// keys only (Set(O, ! ToString(𝔽(k)), v, true), CreateDataPropertyOrThrow

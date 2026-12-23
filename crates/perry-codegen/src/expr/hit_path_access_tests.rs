@@ -449,3 +449,47 @@ fn class_field_read_is_the_shape_site_read() {
         "neither the per-access latch nor a poisonable expectation may come back:\n{ir}"
     );
 }
+
+/// `const u: K = ["12"]` with the literal's elements in locals: `u`'s own slot
+/// is never written, so no declaration-selected read may test it as an array.
+#[test]
+fn an_annotated_array_literal_is_read_from_its_element_slots() {
+    for class in ["Int32Array", "Uint8Array", "Float64Array"] {
+        for op in [perry_hir::BinaryOp::BitXor, perry_hir::BinaryOp::Sub] {
+            let ir = probe_ir(&module(
+                "ta_literal",
+                vec![param(1, Type::Any)],
+                vec![
+                    Stmt::Let {
+                        lexical: true,
+                        byte_offset: 0,
+                        id: 2,
+                        name: "u".into(),
+                        ty: named(class),
+                        mutable: false,
+                        init: Some(Expr::Array(vec![Expr::String("12".into())], None)),
+                    },
+                    Stmt::Return(
+                        Some(Expr::Binary {
+                            byte_offset: 0,
+                            op,
+                            left: Box::new(Expr::LocalGet(1)),
+                            right: Box::new(Expr::IndexGet {
+                                object: Box::new(Expr::LocalGet(2)),
+                                index: Box::new(Expr::Integer(0)),
+                                element_offset: 0,
+                                byte_offset: 0,
+                                byte_end: 0,
+                            }),
+                        }),
+                        0,
+                    ),
+                ],
+            ));
+            assert!(
+                !ir.contains("cta.get") && !ir.contains("bytes.header"),
+                "{class} {op:?} reads an array through the unwritten slot:\n{ir}"
+            );
+        }
+    }
+}

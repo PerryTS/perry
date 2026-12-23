@@ -521,7 +521,7 @@ pub(crate) fn build_and_run_link(
                 },
                 prepare_well_known,
             );
-            // ld64 can satisfy js_sqlite_open/prepare from the full stdlib even
+            // ld64 can satisfy js_sqlite_prepare from the full stdlib even
             // with the chosen wrapper first. Root a wrapper-exclusive entry so
             // those handles and their registered property getter have one owner.
             if is_macos

@@ -63,6 +63,13 @@ fn int32_array_param(id: u32) -> Param {
     }
 }
 
+fn typed_param(id: u32, class: &str) -> Param {
+    Param {
+        ty: HirType::Named(class.to_string()),
+        ..int32_array_param(id)
+    }
+}
+
 fn number_param(id: u32) -> Param {
     Param {
         byte_offset: 0,
@@ -98,14 +105,51 @@ fn collect(
     ta_lens: &HashMap<u32, i64>,
     guarded: &HashSet<u32>,
 ) -> HashSet<u32> {
+    // Every typed-array parameter is one a specialized entry proved.
+    let mut types = binding_types.clone();
+    for p in params {
+        types.entry(p.id).or_insert_with(|| p.ty.clone());
+    }
+    let spec_ta_params = types
+        .iter()
+        .filter(|(_, ty)| crate::expr::typed_element::type_kind(ty).is_some())
+        .map(|(id, _)| *id)
+        .collect();
     let not_bigint = NotBigIntFacts::collect(stmts, params, binding_types, &HashSet::new());
     collect_int_valued_ta_locals(
         stmts,
         params,
-        binding_types,
+        &types,
         ta_lens,
         guarded,
         &Default::default(),
+        &spec_ta_params,
+        &HashMap::new(),
+        &HashSet::new(),
+        &Default::default(),
+        &not_bigint,
+    )
+}
+
+/// The same with nothing proven but the element sites in `sites`.
+fn collect_unproven(
+    stmts: &[Stmt],
+    params: &[Param],
+    sites: &std::collections::BTreeMap<u32, u8>,
+) -> HashSet<u32> {
+    let none = HashMap::new();
+    let not_bigint = NotBigIntFacts::collect(stmts, params, &none, &HashSet::new());
+    collect_int_valued_ta_locals(
+        stmts,
+        params,
+        &none,
+        &HashMap::new(),
+        &HashSet::new(),
+        &Default::default(),
+        &HashSet::new(),
+        &HashMap::new(),
+        &HashSet::new(),
+        sites,
         &not_bigint,
     )
 }
@@ -269,7 +313,7 @@ fn assert_byte_read_uses_observation_constrained_i32_proof(read: Expr) {
         "an OOB-capable byte read must not enter the unconditional proof: {ordinary:?}"
     );
     assert!(
-        !run(&bare_push, &[]).contains(&5),
+        !run(&bare_push, &[typed_param(0, "Uint8Array")]).contains(&5),
         "a bare push observes undefined-vs-zero"
     );
 
@@ -281,7 +325,7 @@ fn assert_byte_read_uses_observation_constrained_i32_proof(read: Expr) {
         ),
     ];
     assert!(
-        run(&coerced, &[]).contains(&5),
+        run(&coerced, &[typed_param(0, "Uint8Array")]).contains(&5),
         "a ToInt32-only observation should retain the byte-read i32 image"
     );
 }
@@ -756,4 +800,132 @@ fn unsigned_normalization_does_not_license_a_bare_read() {
     };
     assert!(!run(&program(0), &params).contains(&5));
     assert!(run(&program(1), &params).contains(&5));
+}
+
+/// `const b = p0[9]` (site 11), used as `use_of(o[0] = b)` (site 12) with `o`
+/// = parameter 1 of class `store`.
+fn stored(store: &str, use_of: impl Fn(Expr) -> Stmt) -> (Vec<Stmt>, [Param; 2]) {
+    let mut read = idx_get(0, Expr::Integer(9));
+    if let Expr::IndexGet { element_offset, .. } = &mut read {
+        *element_offset = 11;
+    }
+    let store_expr = Expr::PutValueSet {
+        target: Box::new(Expr::LocalGet(1)),
+        key: Box::new(Expr::Integer(0)),
+        value: Box::new(Expr::LocalGet(9)),
+        receiver: Box::new(Expr::LocalGet(1)),
+        strict: true,
+        element_offset: 12,
+        byte_offset: 0,
+        byte_end: 0,
+    };
+    let stmts = vec![let_stmt(9, HirType::Any, Some(read)), use_of(store_expr)];
+    (stmts, [int32_array_param(0), typed_param(1, store)])
+}
+
+#[test]
+fn only_a_discarded_store_is_a_toint32_use() {
+    let admitted = |use_of: &dyn Fn(Expr) -> Stmt| {
+        let (stmts, params) = stored("Uint8Array", use_of);
+        run(&stmts, &params).contains(&9)
+    };
+    let for_update = |update: Expr| Stmt::For {
+        init: None,
+        condition: None,
+        update: Some(update),
+        body: vec![],
+    };
+    assert!(admitted(&Stmt::Expr));
+    assert!(admitted(&for_update));
+    assert!(admitted(&|e| Stmt::Return(
+        Some(Expr::Sequence(vec![e, Expr::Integer(1)])),
+        0
+    )));
+    // The value of `o[0] = b` is `b`: `undefined` past the end.
+    assert!(!admitted(&|e| Stmt::Return(Some(e), 0)));
+    assert!(!admitted(&|e| let_stmt(7, HirType::Any, Some(e))));
+    assert!(!admitted(&|e| Stmt::Throw(e)));
+    assert!(!admitted(&|e| set(7, e)));
+    assert!(!admitted(&|e| Stmt::Return(
+        Some(Expr::Sequence(vec![Expr::Integer(1), e])),
+        0
+    )));
+    assert!(!admitted(&|e| Stmt::While {
+        condition: e,
+        body: vec![]
+    }));
+    // `p[0] = o[0] = b`: the inner store's value is stored.
+    assert!(!admitted(&|e| Stmt::Expr(Expr::PutValueSet {
+        target: Box::new(Expr::LocalGet(1)),
+        key: Box::new(Expr::Integer(0)),
+        value: Box::new(e),
+        receiver: Box::new(Expr::LocalGet(1)),
+        strict: true,
+        element_offset: 13,
+        byte_offset: 0,
+        byte_end: 0,
+    })));
+}
+
+#[test]
+fn only_a_wrapping_integer_store_is_a_toint32_use() {
+    for (class, admitted) in [
+        ("Int8Array", true),
+        ("Uint8Array", true),
+        ("Int16Array", true),
+        ("Uint16Array", true),
+        ("Int32Array", true),
+        ("Uint8ClampedArray", false),
+        ("Float32Array", false),
+        ("Float64Array", false),
+        ("BigInt64Array", false),
+    ] {
+        let (stmts, params) = stored(class, Stmt::Expr);
+        assert_eq!(run(&stmts, &params).contains(&9), admitted, "{class}");
+    }
+}
+
+#[test]
+fn an_annotation_proves_neither_the_source_nor_the_target() {
+    let (stmts, params) = stored("Uint8Array", Stmt::Expr);
+    let admitted = |sites: &[(u32, u8)]| {
+        collect_unproven(&stmts, &params, &sites.iter().copied().collect()).contains(&9)
+    };
+    assert!(admitted(&[(11, 4), (12, 1)]), "both sites are proven");
+    assert!(!admitted(&[]));
+    assert!(!admitted(&[(11, 4)]), "the target is only declared");
+    assert!(!admitted(&[(12, 1)]), "the source is only declared");
+    assert!(!admitted(&[(11, 4), (12, 7)]), "a Float64Array target");
+    assert!(!admitted(&[(11, 7), (12, 1)]), "a Float64Array source");
+}
+
+#[test]
+fn a_construction_proves_a_receiver_unless_another_write_does_not() {
+    let int32 = |mutable_to: Option<Expr>| {
+        let construct = Expr::TypedArrayNew {
+            kind: perry_hir::TYPED_ARRAY_KIND_INT32,
+            arg: Some(Box::new(Expr::Integer(4))),
+        };
+        let mut stmts = vec![let_stmt(
+            3,
+            HirType::Named("Int32Array".into()),
+            Some(construct),
+        )];
+        stmts.extend(mutable_to.map(|e| set(3, e)));
+        constructed_kinds(
+            &stmts,
+            &HashMap::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+            &HashSet::new(),
+        )
+        .get(&3)
+        .copied()
+    };
+    assert_eq!(int32(None), Some(4));
+    assert_eq!(int32(Some(Expr::LocalGet(8))), None);
+    assert_eq!(
+        int32(Some(Expr::Uint8ArrayNew(Some(Box::new(Expr::Integer(4)))))),
+        None
+    );
 }

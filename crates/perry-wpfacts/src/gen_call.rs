@@ -768,7 +768,8 @@ impl<'a> Gen<'a> {
         let passed = self.entry_args.get(&(mi, v.id)).copied();
         // The driver's first call is `step(undefined, false)`
         // (`Expr::AsyncFirstCall`, the HIR's definition).
-        self.m.add_prim(passed.unwrap_or(n), crate::model::prim::UNDEF);
+        self.m
+            .add_prim(passed.unwrap_or(n), crate::model::prim::UNDEF);
         if !self.step_reason_sabotage {
             self.m.edge(err, n);
         }
@@ -919,10 +920,13 @@ impl<'a> Gen<'a> {
                 self.m.add_tok(c, o);
             }
             Some(c)
-        } else if let Some(n) = self.import_value(mi, name) {
-            Some(n)
         } else {
-            self.mods[mi as usize].scope.get(name).copied()
+            let value = self
+                .import_value(mi, name)
+                .or_else(|| self.mods[mi as usize].scope.get(name).copied());
+            // `new Name(..)` of an imported or a bound function.
+            self.new_callees_at.extend(value.map(|c| (mi, 0, c)));
+            value
         };
         match callee {
             Some(c) => {

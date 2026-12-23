@@ -126,6 +126,7 @@ impl Held {
             match step {
                 RealmSlotStep::FieldArg(i) => self.arg(*i),
                 RealmSlotStep::Elems
+                | RealmSlotStep::Got
                 | RealmSlotStep::Iterated
                 | RealmSlotStep::OwnValues
                 | RealmSlotStep::StrKey

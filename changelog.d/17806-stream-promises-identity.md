@@ -1,0 +1,1 @@
+- `require("node:stream/promises")` returns the same object as `require("node:stream").promises` again, and that object has no `default` key.

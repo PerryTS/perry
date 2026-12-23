@@ -49,10 +49,16 @@ fn constructor_prototype_of(obj: &crate::gc::RuntimeHandle<'_>) -> Option<f64> {
 }
 
 pub(crate) fn error_kind_prototype_value(kind: u32) -> Option<f64> {
-    use crate::object::BuiltinConstructorIdentity as B;
     // The realm's intrinsic `%<Kind>.prototype%`, never the writable
     // `globalThis.<Kind>` binding.
-    let identity = match kind {
+    let addr = crate::array::intrinsic_prototype_addr(error_kind_identity(kind));
+    (addr != 0).then(|| crate::value::js_nanbox_pointer(addr as i64))
+}
+
+/// The builtin family of an error cell of `error_kind`.
+pub(crate) fn error_kind_identity(kind: u32) -> crate::object::BuiltinConstructorIdentity {
+    use crate::object::BuiltinConstructorIdentity as B;
+    match kind {
         crate::error::ERROR_KIND_TYPE_ERROR => B::TypeError,
         crate::error::ERROR_KIND_RANGE_ERROR => B::RangeError,
         crate::error::ERROR_KIND_REFERENCE_ERROR => B::ReferenceError,
@@ -61,7 +67,5 @@ pub(crate) fn error_kind_prototype_value(kind: u32) -> Option<f64> {
         crate::error::ERROR_KIND_URI_ERROR => B::URIError,
         crate::error::ERROR_KIND_AGGREGATE_ERROR => B::AggregateError,
         _ => B::Error,
-    };
-    let addr = crate::array::intrinsic_prototype_addr(identity);
-    (addr != 0).then(|| crate::value::js_nanbox_pointer(addr as i64))
+    }
 }

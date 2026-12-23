@@ -1248,6 +1248,30 @@ fn real_array_receiver(value: f64) -> bool {
         .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
 }
 
+/// A names array over `names`.
+pub(crate) fn names_array<N: AsRef<[u8]>>(names: &[N]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(names.len() as u32));
+    for name in names {
+        push_name(out, name.as_ref());
+    }
+    names_value(out)
+}
+
+/// Append the string `name` to the rooted array `out`: the string is one more
+/// allocation, and it can move the array.
+pub(crate) fn push_name(out: crate::gc::RuntimeHandle<'_>, name: &[u8]) {
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let grown = out.with_mut_ptr::<ArrayHeader, _>(|out| {
+        crate::array::js_array_push(out, JSValue::string_ptr(key))
+    });
+    out.set_raw_mut_ptr(grown);
+}
+
+pub(crate) fn names_value(out: crate::gc::RuntimeHandle<'_>) -> f64 {
+    out.with_mut_ptr::<ArrayHeader, _>(|out| crate::value::js_nanbox_pointer(out as i64))
+}
+
 fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
     // A Number has no own property names, whichever Number it is: one with
     // clear top 16 bits must not reach the raw-pointer decodes below.
@@ -1320,12 +1344,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
             let addr = crate::value::js_nanbox_get_pointer(obj_value) as usize;
             if let Some(keys) = super::field_get_set::enumeration::registered_buffer_own_keys(addr)
             {
-                let mut out = crate::array::js_array_alloc(keys.len().max(1) as u32);
-                for name in keys {
-                    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                    out = crate::array::js_array_push(out, crate::value::JSValue::string_ptr(key));
-                }
-                return f64::from_bits((out as u64) | 0x7FFD_0000_0000_0000);
+                return names_array(&keys);
             }
         }
         // Date / RegExp / Error exotic instances: expando keys (including
@@ -1361,13 +1380,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     names.push(key);
                 }
             }
-            let arr = crate::array::js_array_alloc(names.len().max(1) as u32);
-            let mut out = arr;
-            for name in names {
-                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                out = crate::array::js_array_push(out, crate::value::JSValue::string_ptr(key));
-            }
-            return f64::from_bits((out as u64) | 0x7FFD_0000_0000_0000);
+            return names_array(&names);
         }
         if let Some(class_id) = class_ref_id(obj_value) {
             // The class function object's own keys, in its bag's creation
@@ -1402,13 +1415,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     push_unique_name_bytes(&mut out, name);
                 }
                 sort_property_name_bytes_ecma(&mut out);
-                let result = crate::array::js_array_alloc(out.len() as u32);
-                for name in out {
-                    let str_ptr =
-                        crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                    crate::array::js_array_push(result, JSValue::string_ptr(str_ptr));
-                }
-                return f64::from_bits((result as u64) | 0x7FFD_0000_0000_0000);
+                return names_array(&out);
             }
             let mut names: Vec<Vec<u8>> =
                 vec![b"length".to_vec(), b"name".to_vec(), b"prototype".to_vec()];
@@ -1431,12 +1438,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                         && super::class_registry::class_static_key_deleted_bytes(class_id, n))
             });
             sort_property_name_bytes_ecma(&mut names);
-            let result = crate::array::js_array_alloc(names.len() as u32);
-            for name in names {
-                let str_ptr = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                crate::array::js_array_push(result, JSValue::string_ptr(str_ptr));
-            }
-            return f64::from_bits((result as u64) | 0x7FFD_0000_0000_0000);
+            return names_array(&names);
         }
 
         // String / array values have no `ObjectHeader.keys_array`; their own
@@ -1459,53 +1461,60 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                 None
             };
             if let Some(n) = n {
-                let result = crate::array::js_array_alloc(n + 1);
-                if real_array_receiver(obj_value) {
-                    let ap = extract_obj_ptr(obj_value) as *const crate::array::ArrayHeader;
-                    for i in 0..n {
-                        if super::has_own_helpers::array_own_key_present(ap, {
-                            let s = i.to_string();
-                            crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32)
-                        }) {
-                            let s = i.to_string();
-                            let k = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-                            crate::array::js_array_push(result, JSValue::string_ptr(k));
-                        }
-                    }
-                    let lk = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
-                    crate::array::js_array_push(result, JSValue::string_ptr(lk));
-                    let named = crate::array::array_named_property_enumeration_names(ap, false, n);
-                    for name in &named {
-                        let k =
-                            crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                        crate::array::js_array_push(result, JSValue::string_ptr(k));
-                    }
-                    // Accessor-only named properties (defineProperty {get/set})
-                    // are own keys too (gOPN includes non-enumerable).
-                    {
-                        for name in super::accessor_descriptor_keys_for_obj(ap as usize) {
-                            if super::canonical_array_index(&name).is_some()
-                                || named.contains(&name)
-                            {
-                                continue;
-                            }
-                            let k = crate::string::js_string_from_bytes(
-                                name.as_ptr(),
-                                name.len() as u32,
-                            );
-                            crate::array::js_array_push(result, JSValue::string_ptr(k));
-                        }
-                    }
+                let is_array = real_array_receiver(obj_value);
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let receiver = scope.root_nanbox_f64(obj_value);
+                let array = || {
+                    extract_obj_ptr(receiver.get_nanbox_f64()) as *const crate::array::ArrayHeader
+                };
+                // An array keeps the elements past its store by name, however
+                // far `length` reaches.
+                let stored = if is_array {
+                    n.min((*crate::array::clean_arr_ptr(array())).capacity)
                 } else {
-                    for i in 0..n {
-                        let s = i.to_string();
-                        let k = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-                        crate::array::js_array_push(result, JSValue::string_ptr(k));
+                    n
+                };
+                let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(stored + 1));
+                for i in 0..stored {
+                    let s = i.to_string();
+                    if is_array {
+                        let key = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+                        if !super::has_own_helpers::array_own_key_present(array(), key) {
+                            continue;
+                        }
                     }
-                    let lk = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
-                    crate::array::js_array_push(result, JSValue::string_ptr(lk));
+                    push_name(out, s.as_bytes());
                 }
-                return f64::from_bits((result as u64) | 0x7FFD_0000_0000_0000);
+                let mut named: Vec<String> = Vec::new();
+                if is_array {
+                    named = crate::array::array_named_property_enumeration_names(
+                        array(),
+                        false,
+                        stored,
+                    );
+                    // Accessor-only properties (defineProperty {get/set}) are
+                    // own keys too (gOPN includes non-enumerable).
+                    for name in super::accessor_descriptor_keys_for_obj(array() as usize) {
+                        let index = super::canonical_array_index(&name);
+                        if index.is_none_or(|i| i >= stored) && !named.contains(&name) {
+                            named.push(name);
+                        }
+                    }
+                }
+                let (mut far, named): (Vec<String>, Vec<String>) = named
+                    .into_iter()
+                    .partition(|name| super::canonical_array_index(name).is_some());
+                crate::cold_sort::sort_by_dyn(&mut far, &mut |a, b| {
+                    super::canonical_array_index(a).cmp(&super::canonical_array_index(b))
+                });
+                for name in &far {
+                    push_name(out, name.as_bytes());
+                }
+                push_name(out, b"length");
+                for name in &named {
+                    push_name(out, name.as_bytes());
+                }
+                return names_value(out);
             }
         }
 
@@ -1577,12 +1586,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     push_unique_name(&mut names, name);
                 }
                 sort_property_names_ecma(&mut names);
-                let result = crate::array::js_array_alloc(names.len() as u32);
-                for name in names {
-                    let s = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                    crate::array::js_array_push(result, JSValue::string_ptr(s));
-                }
-                return f64::from_bits((result as u64) | 0x7FFD_0000_0000_0000);
+                return names_array(&names);
             }
         }
 
@@ -1679,12 +1683,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                 push_unique_name_bytes(&mut names, name);
             }
             sort_property_name_bytes_ecma(&mut names);
-            let result = crate::array::js_array_alloc(names.len() as u32);
-            for name in names {
-                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                crate::array::js_array_push(result, JSValue::string_ptr(key));
-            }
-            return f64::from_bits((result as u64) | 0x7FFD_0000_0000_0000);
+            return names_array(&names);
         }
 
         // The one allocation of the copy: its pushes fit the capacity.

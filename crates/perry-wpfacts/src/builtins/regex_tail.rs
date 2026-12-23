@@ -453,6 +453,13 @@ impl Model {
         }
     }
 
+    /// May the regexp object `t` have the `d` flag (22.2.7.2 step 7
+    /// hasIndices)? A regex literal has it only when its flags say so; any
+    /// other object (`new RegExp(p, f)`, an unknown source) may.
+    pub(crate) fn regexp_may_have_indices(&self, t: Tok) -> bool {
+        !matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.regexp_no_indices.contains(&tm))
+    }
+
     /// Rule M7: the pattern node `n` of the `new RegExp(n)` that made `t`.
     /// While `n` holds one String constant P and nothing else, `t`'s
     /// [[OriginalSource]] is P and its flags "" (22.2.3.2): its tail is

@@ -393,6 +393,9 @@ fn count_expr(expr: &Expr, c: &mut Counter) {
                 c.write(*id);
                 c.other_stores.insert(*id);
             }
+            if let perry_hir::WithSetFallback::ThrowConstAssignment(id) = fallback {
+                c.any(*id);
+            }
         }
         Expr::ClassExprFresh {
             evaluation_owner: Some(id),

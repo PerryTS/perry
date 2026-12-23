@@ -565,6 +565,45 @@ fn computed_store_keeps_the_declared_fresh_array_operand() {
         assert_eq!(reached, expected);
     }
 }
+
+/// A provider's manifest spells a realm prototype `perry-realm:X`: a new view
+/// over the `.buffer` of a view it declares owns no bytes either.
+#[test]
+fn a_view_over_a_provider_declared_views_buffer_is_no_owner() {
+    let source = r#"
+        const target: any = {};
+        console.error(target, 1, 2, 'list');
+        const all = new Uint8Array(target.list.buffer);
+        console.log(all[0]);
+    "#;
+    for proto in ["Uint8Array", "BigInt64Array", "Buffer", "DataView"] {
+        let effects = r#"[{"stores":{"src":{"fresh":{"proto":"perry-realm:PROTO.prototype"}},"dst":{"root":{"arg":0},"steps":[{"field_arg":3}]}}},{"returns":{"prim":["undefined"]}}]"#
+            .replace("PROTO", proto);
+        let manifest = T_DOM.replace(
+            r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+            &effects,
+        );
+        let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+        let facts = facts_with(
+            source,
+            FactsConfig {
+                host: Some(host),
+                diagnostics: true,
+                ..Default::default()
+            },
+        );
+        let head = format!("offset={} ", source.find("all[0]").unwrap() + 1);
+        let line = facts
+            .rep_probe
+            .iter()
+            .find(|l| l.starts_with("# ta_element ") && l.contains(&head));
+        let line = line.unwrap_or_else(|| panic!("{proto}: no site"));
+        assert!(
+            line.ends_with("refused=receiver:not-owner"),
+            "{proto}: {line}"
+        );
+    }
+}
 mod clone_value;
 mod legacy_props;
 

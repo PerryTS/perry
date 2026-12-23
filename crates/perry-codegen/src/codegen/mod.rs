@@ -149,6 +149,7 @@ mod method;
 mod method_registry;
 mod method_trampolines;
 mod module_globals_emit;
+pub(crate) use module_globals_emit::module_global_runtime_type;
 pub(crate) mod namespace_value_getters;
 mod native_browser_entry;
 mod native_class_image;
@@ -1308,78 +1309,36 @@ fn lower_module(
             // Issue #50: fold module-level `const X: number[][] = [[int, ...], ...]`
             // into a flat `[N x i32]` LLVM constant so `X[i][j]` / `krow[j]` can
             // load directly from `.rodata` instead of chasing the arena array
-            // header. Qualifying locals are `Let { mutable: false }`, have a
-            // rectangular int-literal 2D init, and are used only by direct
-            // element reads or read-only row aliases. Any observable row value
-            // or write keeps the normal heap representation authoritative.
+            // header. Admitted only when every use in the module is an element
+            // read with both keys proven in range (`flat_const_tables`); any
+            // other use keeps the heap array authoritative for every read.
+            let facts = |id: u32| opts.program_facts.elision.int32_ranges.get(&id).copied();
             let mut map: std::collections::HashMap<u32, crate::expr::FlatConstInfo> =
                 std::collections::HashMap::new();
-            for s in logical_entry_stmts.iter().copied() {
-                if let perry_hir::Stmt::Let {
-                    id,
-                    init: Some(init),
-                    mutable: false,
-                    ..
-                } = s
-                {
-                    if let Some((rows, cols, vals)) = crate::expr::try_flat_const_2d_int(init) {
-                        let mut safe =
-                            crate::collectors::flat_const_array_uses_are_read_only(&hir.init, *id);
-                        if safe {
-                            for f in &hir.functions {
-                                if !crate::collectors::flat_const_array_uses_are_read_only(
-                                    &f.body, *id,
-                                ) {
-                                    safe = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if safe {
-                            'outer: for c in &hir.classes {
-                                for m in &c.methods {
-                                    if !crate::collectors::flat_const_array_uses_are_read_only(
-                                        &m.body, *id,
-                                    ) {
-                                        safe = false;
-                                        break 'outer;
-                                    }
-                                }
-                                if let Some(ctor) = &c.constructor {
-                                    if !crate::collectors::flat_const_array_uses_are_read_only(
-                                        &ctor.body, *id,
-                                    ) {
-                                        safe = false;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if safe {
-                            let gname = format!("perry_flat_{}__{}", module_prefix, id);
-                            let init_str = format!(
-                                "[{}]",
-                                vals.iter()
-                                    .map(|v| format!("i32 {}", v))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            );
-                            let ty = format!("[{} x i32]", rows * cols);
-                            llmod.add_raw_global(format!(
-                                "@{} = private unnamed_addr constant {} {}",
-                                gname, ty, init_str
-                            ));
-                            map.insert(
-                                *id,
-                                crate::expr::FlatConstInfo {
-                                    global_name: gname,
-                                    rows,
-                                    cols,
-                                },
-                            );
-                        }
-                    }
-                }
+            for table in crate::collectors::flat_const_tables(hir, &logical_entry_stmts, &facts) {
+                let gname = format!("perry_flat_{}__{}", module_prefix, table.id);
+                let init_str = format!(
+                    "[{}]",
+                    table
+                        .vals
+                        .iter()
+                        .map(|v| format!("i32 {}", v))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                let ty = format!("[{} x i32]", table.rows * table.cols);
+                llmod.add_raw_global(format!(
+                    "@{} = private unnamed_addr constant {} {}",
+                    gname, ty, init_str
+                ));
+                map.insert(
+                    table.id,
+                    crate::expr::FlatConstInfo {
+                        global_name: gname,
+                        rows: table.rows,
+                        cols: table.cols,
+                    },
+                );
             }
             map
         },
@@ -1658,6 +1617,8 @@ fn lower_module(
 
     crate::layout_desc::function_families::collect(
         hir,
+        &cross_module.wpfacts.constructed,
+        &func_names,
         &module_prefix,
         &module_globals,
         &closures,

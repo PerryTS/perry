@@ -242,6 +242,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         scan_listener_roots(&mut im.listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut im.signal_controller);
         visitor.visit_nanbox_f64_slot(&mut im.signal);
+        visitor.visit_nanbox_f64_slot(&mut im.error);
         if im.owner_agent == perry_ffi::agent_post::current_agent() {
             visitor.visit_nanbox_f64_slot(&mut im.socket_value);
         }
@@ -257,13 +258,17 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         // #8163: `res.once(event, cb)` stores into a SECOND table that
         // `take_event_listeners` merges into every emit. It was never scanned,
         // so a `once('close')` closure that a moving minor relocated (or, with
-        // no other referent, freed) reached `emit_no_arg_to_listeners` as a
+        // no other referent, freed) reached the emit as a
         // pre-move address — Next's `pipeToNodeResponse` registers exactly
         // that, and the production App Route fixture faulted on it under
         // forced evacuation.
         scan_listener_roots(&mut sr.once_listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut sr.standalone_socket);
-        for cb in sr.pending_write_callbacks.iter_mut() {
+        for cb in sr
+            .pending_write_callbacks
+            .iter_mut()
+            .chain(sr.held_end.iter_mut().flatten().map(|(_, cb)| cb))
+        {
             visitor.visit_i64_slot(cb);
         }
     });
@@ -275,13 +280,19 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         for cb in session.close_callbacks.iter_mut() {
             visitor.visit_i64_slot(cb);
         }
-        for cb in session.pending_callbacks.iter_mut() {
+        for (_, cb) in session.ping_sent.iter_mut() {
+            visitor.visit_i64_slot(cb);
+        }
+        for (_, _, cb) in session.settings_sent.iter_mut() {
             visitor.visit_i64_slot(cb);
         }
         visitor.visit_i64_slot(&mut session.timeout_callback);
     });
     iter_handles_of_mut::<Http2StreamHandle, _>(|stream| {
         scan_listener_roots(&mut stream.listeners, visitor);
+        if let Some(exchange) = stream.exchange.as_mut() {
+            visitor.visit_nanbox_f64_slot(&mut exchange.error);
+        }
     });
 
     // Closures parked in the HTTP/2 pending-event queue between a JS-side
@@ -665,6 +676,8 @@ mod tests {
         let incoming_signal = young_gc_value();
         incoming.signal_controller = incoming_signal_controller;
         incoming.signal = incoming_signal;
+        let incoming_error = young_gc_value();
+        incoming.error = incoming_error;
         let incoming_handle = register_handle(incoming);
 
         let response_listener = young_gc_root();
@@ -676,11 +689,22 @@ mod tests {
         // too, or `res.once('close', cb)` hands a pre-move closure to the emit.
         response.once_listeners = listener_map("close", response_once_listener);
         response.pending_write_callbacks = vec![response_write_cb];
+        let response_end_cb = young_gc_root();
+        response.held_end = Some(vec![(response::EndOf::Response, response_end_cb)]);
         let response_handle = register_handle(response);
+
+        let stream_handle =
+            super::http2_server::register_turnloop_stream_handle(0, 0, 0, Vec::new());
+        super::http2_server::server_stream::attach_exchange(stream_handle, 0, 0, false);
+        let stream_error = young_gc_value();
+        super::http2_server::server_stream::set_error(stream_handle, Some(stream_error));
 
         let _ = perry_runtime::gc::gc_collect_minor();
 
         {
+            let stored = super::http2_server::server_stream::errored(stream_handle);
+            assert_nanbox_rewritten(stream_error, stored);
+
             let http = get_handle::<HttpServer>(http_handle).expect("http server");
             assert_rewritten(http_handler, http.handler);
             assert_rewritten(http_listener, http.listeners["request"][0]);
@@ -697,17 +721,23 @@ mod tests {
             assert_rewritten(incoming_listener, incoming.listeners["data"][0]);
             assert_nanbox_rewritten(incoming_signal_controller, incoming.signal_controller);
             assert_nanbox_rewritten(incoming_signal, incoming.signal);
+            assert_nanbox_rewritten(incoming_error, incoming.error);
 
             let response = get_handle::<ServerResponse>(response_handle).expect("response");
             assert_rewritten(response_listener, response.listeners["finish"][0]);
             assert_rewritten(response_once_listener, response.once_listeners["close"][0]);
             assert_rewritten(response_write_cb, response.pending_write_callbacks[0]);
+            assert_rewritten(
+                response_end_cb,
+                response.held_end.as_ref().expect("held end")[0].1,
+            );
         }
 
         drop_handle(http_handle);
         drop_handle(h2_handle);
         drop_handle(incoming_handle);
         drop_handle(response_handle);
+        drop_handle(stream_handle);
     }
 
     /// CodeRabbit (flagged on #5663) — `requestTimeout` was stored as a
@@ -819,7 +849,6 @@ mod tests {
             request: req,
             response: res,
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,
@@ -849,7 +878,6 @@ mod tests {
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response: pending_response,
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,

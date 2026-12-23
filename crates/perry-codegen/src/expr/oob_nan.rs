@@ -101,7 +101,7 @@ pub(crate) fn element_read_may_be_undefined(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             !(crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, e)
                 || super::rest_elems::number_read(ctx, e)
-                || super::flat_const_index_get_target(ctx, object, index).is_some()
+                || super::flat_const_index_get_target(ctx, object).is_some()
                 || element_index_in_bounds(ctx, object, index))
         }
         Expr::Logical { left, right, .. } => {

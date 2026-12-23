@@ -1,0 +1,1 @@
+The entry of a loop region over a typed array that is proven to be a plain owner reads its length and data pointer the way an element access does (R-REGION-HEADER), so an access in front of the loop and the entry share the loads. `PERRY_REGION_HEADER=0` turns it off.

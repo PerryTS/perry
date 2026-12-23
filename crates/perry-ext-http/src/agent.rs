@@ -252,7 +252,7 @@ pub(crate) fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
 /// `perry_runtime::validators::format_range_received` for a crate that links
 /// `perry-ffi` rather than the runtime: Node's `ERR_OUT_OF_RANGE` clause groups
 /// an integer beyond 2^32 with `_` and keeps the sign of `-0`.
-fn format_received_number(n: f64) -> String {
+pub(crate) fn format_received_number(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
     }

@@ -159,8 +159,10 @@ pub(super) fn write_back_integer(ctx: &mut FnCtx<'_>, id: u32, lane: Lane, value
     }
 }
 
-/// Store the scalar `id`'s last value `v` in its ordinary slot.
+/// Store the scalar `id`'s last value `v` in its ordinary slot, and in the
+/// integer pair a local may have beside it (R-INT-OR-MISS).
 pub(super) fn write_back(ctx: &mut FnCtx<'_>, id: u32, v: &str) {
+    crate::expr::int_or_miss::written_back(ctx, id, v);
     if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(&id).cloned() {
         ctx.block().store(DOUBLE, v, &slot);
         return;

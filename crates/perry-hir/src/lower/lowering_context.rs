@@ -702,6 +702,14 @@ pub struct LoweringContext {
     /// (non-var) bindings. Populated by pre_register_forward_captured_lets
     /// and drained when the body's prealloc set is assembled.
     pub(crate) tdz_forward_ids: HashSet<LocalId>,
+    /// The ones a `switch` case declares and a later case names: code of the
+    /// same function can run without the declaration having run.
+    pub(crate) switch_case_tdz_ids: HashSet<LocalId>,
+    /// Offsets of the declared identifiers `block::early_reach` found, and the
+    /// `tdz_forward_ids` they belong to: a closure can store into one of these
+    /// before its declaration runs.
+    pub(crate) early_reached_decls: HashSet<u32>,
+    pub(crate) early_store_ids: HashSet<LocalId>,
     /// #11826: ids of the module-level `let`/`const` bindings (pre-registered
     /// before the main pass). `module_tdz` gives them their dead zone.
     pub(crate) module_lexical_ids: HashSet<LocalId>,
@@ -1076,6 +1084,11 @@ pub struct LoweringContext {
     /// `ReferenceError`. Unlike `module_class_decl_names` this is NOT limited
     /// to top level and is never used for ClassId (re)allocation.
     pub(crate) class_decl_names_any_depth: std::collections::HashSet<String>,
+    /// Every name under which the module class table may hold a class of the
+    /// program: declarations, class expressions by their own or inferred name,
+    /// and imports from other files (`pre_scan_class_decl_names`). A native
+    /// parent with one of these names is evaluated (`native_parent_is_displaced`).
+    pub(crate) program_class_names: std::collections::HashSet<String>,
     /// Counter for generating anon-class names (`__AnonShape_N`).
     // #854: initialized in `new` but unread — anon-shape classes are now named
     // by content-addressed FNV hash (see `synthesize_anon_shape_class`), not by

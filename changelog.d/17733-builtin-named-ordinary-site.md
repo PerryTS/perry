@@ -1,0 +1,1 @@
+A method named like a `Date`, `Number` or `Array` builtin (`toISOString`, `getTime`, `toFixed`, `toSorted`) on a receiver of another kind is called through the ordinary method site instead of the by-name dispatcher, so it costs what the same method costs under any other name (#10594).

@@ -141,6 +141,60 @@ the last certificate when `ca` is not set.
 
 Not supported: certificates with a P-521 or Ed448 key are never authorized.
 
+### Client certificates a server accepts
+
+`https.createServer`, `http2.createSecureServer` and `tls.createServer` ask a
+client for a certificate with `requestCert: true`, and judge it as Node does:
+
+- A client without a certificate, or with one that does not lead to `ca`, is
+  refused with `'tlsClientError'`. With `rejectUnauthorized: false` it is let
+  in: check `authorized` and `authorizationError` on its socket.
+- Without `requestCert`, `authorized` is always `false`.
+- `ca` follows the rules above, and without it a client certificate must lead to
+  the operating system's roots.
+- `server.setSecureContext()` and `server.addContext()` replace the certificate
+  and the `ca` for the connections after them. A resumed session is judged again.
+- `requestCert` and `rejectUnauthorized` do not count in `setSecureContext` or
+  `addContext`. `https` and `http2` servers take only own options; `tls` servers
+  also take inherited ones.
+- A context given to `addContext` serves the certificate of its last `key` and
+  judges with its own `ca`, or with the default roots. Without a certificate for
+  that key it is ignored: the server's certificate and `ca` stay.
+- `setSecureContext` takes options. As in Node, a `SecureContext` has none, and
+  after it every handshake fails.
+- In a name given to `addContext`, `*` stands for any characters but a dot, and
+  the last name that matches wins. A name with `(`, `)` or `|` throws
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+
+`key` and `cert` may be arrays with a pair of each type (RSA, ECDSA, Ed25519):
+each client gets the certificate that it can check. A key in an array may be
+`{ pem }`.
+
+`getPeerCertificate(true)` follows the rules above. Its trusted issuers are those
+of the context that judged the client, also after `addContext`, where Node looks
+in the server's first context.
+
+`minVersion`, `maxVersion` and `secureProtocol` limit the versions. Options that
+allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
+starts such a server, which refuses every modern client.
+
+Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
+a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
+that Node refuses. These options are ignored, so a server that uses them to
+restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
+`secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
+`handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
+`ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
+`key` with a `passphrase` throws.
+
+Without `requestCert`, the `SNICallback` and `ALPNCallback` of a `tls` server run
+only for clients of the same process that connect directly. They run when the
+client starts, and what they choose, `socket.setKeyCert()` included, is for that
+client only. Node holds the handshake until `SNICallback` answers. Perry ignores an
+answer or an error that comes after the client's first message arrived: the
+client gets the certificate of the last matching `addContext()` name, or else the
+server's. So do not rely on `SNICallback` to refuse clients.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test

@@ -1,0 +1,1 @@
+The value of `bytes[i] = v` on a `Uint8Array` or `Buffer` was the low 32 bits of `v` when `v` was a sum or difference of int32 values past int32, and lost the sign of a -0 product. A used result is now `v` itself.

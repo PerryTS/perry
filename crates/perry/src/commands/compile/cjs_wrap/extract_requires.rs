@@ -327,7 +327,7 @@ pub fn function_local_specs(source: &str) -> std::collections::HashSet<String> {
     // if/else guard (either branch, e.g. node-pty's `./windowsTerminal` / `./unixTerminal`
     // split) must NOT be downgraded to lazy by the broader control-flow classification
     // below. The platform is a build TARGET resolved at compile time, not a runtime
-    // unknown: `wrap_commonjs_for_target`'s `inactive_platform_guarded_requires` prunes
+    // unknown: `wrap_commonjs_for_target`'s `dead_branches` prunes
     // the dead branch's spec for a known target, and the live branch's spec keeps the
     // eager `_req_N` classification. Treating it as conditional would only add needless
     // deferral; #10437 is about conditions Perry cannot resolve at compile time.
@@ -559,11 +559,10 @@ fn site_is_conditionally_guarded(
 
 /// Every `require('<spec>')` specifier textually inside EITHER branch of a
 /// `if (process.platform === /!== '<literal>') { … } else { … }` guard.
-/// Mirrors the pattern `wrap.rs`'s `inactive_platform_guarded_requires`
-/// matches to prune the DEAD branch's spec for a known build target — this
-/// helper is target-independent and returns BOTH branches' specs, so the
-/// LIVE branch's spec (which `inactive_platform_guarded_requires` keeps) can
-/// be exempted from the general conditional-require classification above.
+/// `dead_branches` prunes the DEAD branch's spec for a known build target;
+/// this helper is target-independent and returns BOTH branches' specs, so the
+/// LIVE branch's spec can be exempted from the general conditional-require
+/// classification above.
 fn process_platform_guarded_specs(source: &str) -> std::collections::HashSet<String> {
     let re = perry_perex::tooling::Regex::new(
         r#"(?s)if\s*\(\s*process\.platform\s*(?:===|!==)\s*['"][^'"]+['"]\s*\)\s*\{(?P<then>.*?)\}\s*else\s*\{(?P<else>.*?)\}"#,

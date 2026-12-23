@@ -1183,8 +1183,8 @@ pub(crate) fn guarded_falsy_field_default_method_candidate(
                 .filter(|field| field.key_expr.is_none() && !field.is_private)
                 .enumerate()
                 .find(|(_, field)| field.decorators.is_empty() && field.name == field_name)?;
-            // A private entry before it moves it off its packed index (#8969).
-            if perry_hir::private_names::private_entry_precedes([class.fields.as_slice()], field) {
+            // A private or computed-key entry before it moves it off its packed index (#8969).
+            if perry_hir::private_names::unlisted_entry_precedes([class.fields.as_slice()], field) {
                 return None;
             }
             let prologue_stmt_index = method

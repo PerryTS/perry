@@ -2,6 +2,7 @@
 //! The receiver word proves the response layout; the attached payload proves
 //! the native owner. Other receivers keep the ordinary method dispatch.
 use super::handle_dispatch::*;
+use super::response::checked_chunk;
 use super::types::TAG_UNDEFINED;
 use perry_ffi::TransientRootScope;
 use perry_ffi::{JsFunctionInfo, JsThis, RawClosureHeader};
@@ -236,22 +237,32 @@ pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
 
     // `write(chunk[, encoding][, callback])` — the callback is the
     // last closure-valued arg (#4904).
-    let cb = args[1..]
+    let cb = args
+        .get(1..)
+        .unwrap_or(&[])
         .iter()
         .rev()
         .map(|a| closure_arg(Some(*a)))
         .find(|c| *c != 0)
         .unwrap_or(0);
+    let cb = response_scope.root_addr(cb);
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let encoding = args.get(1).copied().unwrap_or(undef);
+    let chunk = args.first().copied().unwrap_or(undef);
+    let chunk = checked_chunk(response_root.get(), chunk, encoding, false);
     if let Some(encoding) = args.get(1) {
         crate::server::response_cork::throw_unknown_chunked_encoding(
             response_root.get(),
-            args[0],
+            chunk,
             encoding.to_bits() as i64,
         );
     }
     bool_value(
-        crate::server::response::js_node_http_res_write_with_cb(response_root.get(), args[0], cb)
-            != 0,
+        crate::server::response::js_node_http_res_write_with_cb(
+            response_root.get(),
+            chunk,
+            cb.get(),
+        ) != 0,
     )
 }
 
@@ -278,7 +289,14 @@ pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
                 .unwrap_or(0);
             (first, cb)
         };
-        crate::server::response_end::js_node_http_res_end_with_cb(response_root.get(), chunk, cb);
+        let cb = response_scope.root_addr(cb);
+        let encoding = args.get(1).copied().unwrap_or(undef);
+        let chunk = checked_chunk(response_root.get(), chunk, encoding, true);
+        crate::server::response_end::js_node_http_res_end_with_cb(
+            response_root.get(),
+            chunk,
+            cb.get(),
+        );
         handle_to_pointer_f64(response_root.get())
     }
 }
