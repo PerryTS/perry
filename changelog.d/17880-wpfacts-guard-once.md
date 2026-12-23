@@ -1,0 +1,1 @@
+Whole-program analysis decides a guard test once for all the guards of a value that share it, and does not apply again a guard that already fired. Results are unchanged; a value that thousands of runs test costs far less analysis work.

@@ -59,7 +59,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub enable_wasm_runtime: bool,
 
-    /// Enable type checking via tsgo
+    /// Enable type checking via TypeScript
     #[arg(long)]
     pub type_check: bool,
 

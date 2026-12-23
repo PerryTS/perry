@@ -460,7 +460,15 @@ fn an_agent_with_keep_alive_reuses_one_connection() {
         .iter()
         .all(|h| h.starts_with("GET /pooled HTTP/1.1\r\n")));
     // Close the parked connection so the binary exits with no open handle.
-    client_turnloop::purge_agent(agent);
+    unsafe {
+        perry_ext_http::js_ext_http_agent_dispatch_method(
+            agent,
+            b"destroy".as_ptr(),
+            7,
+            std::ptr::null(),
+            0,
+        )
+    };
     settle();
 }
 

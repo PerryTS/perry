@@ -716,6 +716,7 @@
                     "has_instance",
                     "own_keys",
                     "shallow_inspect",
+                    "inspect",
                     "clone"
                   ]
                 }

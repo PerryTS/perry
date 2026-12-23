@@ -136,6 +136,38 @@ pub(crate) fn dead_site(ctx: &mut FnCtx<'_>, e: &Expr) {
     );
 }
 
+/// The value of a located read or call is one the facts describe
+/// (`ElisionFacts::value_kinds`): the witness of every fact drawn from the
+/// node the value flows into. A site whose node holds nothing says that it
+/// never completes normally, so it reports when reached, whatever the value.
+/// A discarded value (`used` false) may be lowered to a placeholder: only
+/// that last claim is tested.
+pub(crate) fn value_kinds(ctx: &mut FnCtx<'_>, e: &Expr, value: &str, used: bool) {
+    if !enabled() || ctx.wpfacts.value_kinds.is_empty() {
+        return;
+    }
+    let Some(at) = e.value_site() else {
+        return;
+    };
+    let Some(&kinds) = ctx.wpfacts.value_kinds.get(&at) else {
+        return;
+    };
+    if kinds != 0 && !used {
+        return;
+    }
+    let expectation = format!("the value is one of the kinds {kinds:#x}");
+    let site = raw_site(ctx, "ValueKinds", Some(&at.1), &[], &expectation);
+    ctx.block().call_void(
+        "perry_verify_facts_value",
+        &[
+            (DOUBLE, value),
+            (I64, &kinds.to_string()),
+            (I64, &site.pointer),
+            (I64, site.len.as_deref().unwrap()),
+        ],
+    );
+}
+
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;

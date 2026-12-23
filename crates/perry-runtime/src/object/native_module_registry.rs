@@ -572,6 +572,14 @@ pub extern "C" fn js_nm_install_url() {
         Ordering::Relaxed,
     );
 }
+/// Whether the program has read an export of `node:util` as a value, so the
+/// function objects of its exports can be called.
+pub(crate) fn nm_util_installed() -> bool {
+    !NM_DISPATCH_REGISTRY[NmBucket::Util as usize]
+        .load(Ordering::Relaxed)
+        .is_null()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_util() {
     super::native_module::constant_getters::util();

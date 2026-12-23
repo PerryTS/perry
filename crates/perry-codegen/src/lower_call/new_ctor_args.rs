@@ -30,7 +30,7 @@ pub(crate) struct InlineConstructorScope {
 }
 
 pub(crate) fn restore_inline_constructor_scope(ctx: &mut FnCtx<'_>, saved: InlineConstructorScope) {
-    ctx.locals = saved.locals;
+    crate::expr::restore_locals(ctx, saved.locals);
     ctx.local_types = saved.local_types;
     ctx.proven_local_types = saved.proven_local_types;
     ctx.guarded_discriminant_aliases = saved.guarded_discriminant_aliases;

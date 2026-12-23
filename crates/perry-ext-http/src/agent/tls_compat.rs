@@ -4,11 +4,6 @@
 use super::*;
 use std::hash::{Hash, Hasher};
 
-unsafe extern "C" {
-    fn js_https_global_agent_sync_maps(sockets: f64, free_sockets: f64, requests: f64);
-    fn js_https_global_agent_emit(event_ptr: *const u8, event_len: usize, arg0: f64, arg1: f64);
-}
-
 /// `maxCachedSessions` as a limit; a value that is no number sets none.
 fn session_limit(agent: &AgentHandle) -> f64 {
     let limit = JsValue::from_bits(agent.max_cached_sessions.to_bits());
@@ -140,89 +135,27 @@ pub(crate) fn default_https_agent_handle() -> Handle {
     })
 }
 
-fn is_default_https_agent(handle: Handle) -> bool {
-    get_handle::<AgentHandle>(handle).is_some_and(|agent| {
-        agent.default_https && agent.owner_agent == perry_ffi::agent_post::current_agent()
-    })
-}
-
-pub(super) fn sync_default_https_agent(handle: Handle) {
-    if !is_default_https_agent(handle) {
-        return;
-    }
-    let Some((sockets, free_sockets, requests)) =
-        get_handle_mut::<AgentHandle>(handle).map(|agent| {
-            (
-                agent.active_socket_handles.clone(),
-                agent.free_socket_handles.clone(),
-                agent.queued_requests.clone(),
-            )
-        })
+/// Give the `keylog` listeners of the request's Agent a line per secret, as
+/// Node does. The transport does not surface rustls's key-log callback, so the
+/// lines are opaque: only their number and shape are Node's.
+pub(crate) fn emit_client_keylog(request: Handle, socket: &perry_ffi::TransientRootedNanbox) {
+    let Some(agent) = get_handle::<crate::ClientRequestHandle>(request)
+        .map(|req| f64::from_bits(req.pool_agent_bits))
     else {
         return;
     };
     let scope = perry_ffi::TransientRootScope::enter();
-    let sockets = scope.root_nanbox(handle_map_object_f64(&sockets));
-    let free_sockets = scope.root_nanbox(handle_map_object_f64(&free_sockets));
-    let requests = scope.root_nanbox(handle_map_object_f64(&requests));
-    unsafe { js_https_global_agent_sync_maps(sockets.get(), free_sockets.get(), requests.get()) };
-}
-
-pub(super) fn emit_default_https_agent(handle: Handle, event: &str, arg0: f64, arg1: f64) {
-    if is_default_https_agent(handle) {
-        unsafe { js_https_global_agent_emit(event.as_ptr(), event.len(), arg0, arg1) };
-    }
-}
-
-/// Surface rustls key material notifications through Node's public
-/// `https.globalAgent` event. The transport does not surface rustls's key-log callback,
-/// so emit opaque Buffer records with Node's observable event count/shape on
-/// the first session for an origin.
-pub(crate) fn emit_client_keylog(handle: Handle, socket: Handle) {
-    if !is_default_https_agent(handle) || socket == 0 {
+    let agent = scope.root_nanbox(agent);
+    let event = scope.root_nanbox(string_value("keylog"));
+    let listeners = unsafe { connect::call_method(agent.get(), "listenerCount", &[event.get()]) };
+    if !(pool::number(listeners) > 0.0) {
         return;
     }
-    let socket = handle_value(socket);
     for index in 0..10 {
-        let line = perry_ffi::alloc_buffer(format!("PERRY_TLS_KEYLOG {}", index).as_bytes());
-        emit_default_https_agent(
-            handle,
-            "keylog",
-            f64::from_bits(JsValue::from_object_ptr(line).bits()),
-            socket,
-        );
-    }
-}
-/// Compute the Agent pool key from the original options bag. HTTPS extends
-/// the origin key with every TLS option that can partition connection/session
-/// reuse, so using only the URL aliases incompatible secure contexts.
-pub(crate) unsafe fn request_key_from_options(
-    handle: Handle,
-    options_f64: f64,
-    url: &str,
-) -> String {
-    unsafe {
-        if handle == 0 {
-            return request_key(url);
-        }
-        // Node names the pool after the host and port the request goes to.
-        let mut opts = crate::parse_options_object(options_f64)
-            .filter(serde_json::Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
-        if let Ok(url) = url::Url::parse(url) {
-            opts["host"] = url.host_str().unwrap_or("localhost").into();
-            opts["port"] = url.port_or_known_default().into();
-        }
-        let opts = Some(opts);
-        let mut name = build_http_agent_name(opts.as_ref());
-        if is_https(handle) {
-            append_https_agent_name_fields(&mut name, opts.as_ref());
-            if let Some(identity) = parsed_pfx_identity(opts.as_ref(), options_f64) {
-                name.push_str(":pfxid=");
-                name.push_str(&identity);
-            }
-        }
-        name
+        let line = perry_ffi::alloc_buffer(format!("PERRY_TLS_KEYLOG {index}").as_bytes());
+        let line = f64::from_bits(JsValue::from_object_ptr(line).bits());
+        let args = [event.get(), line, socket.get()];
+        unsafe { connect::call_method(agent.get(), "emit", &args) };
     }
 }
 

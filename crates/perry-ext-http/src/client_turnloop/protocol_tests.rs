@@ -12,7 +12,8 @@ fn request(mode: Mode) -> Outbound {
         body: Vec::new(),
         timeout_ms: None,
         mode,
-        reuse: None,
+        reuse: false,
+        program: false,
         key: PoolKey {
             agent: 7,
             https: false,
@@ -23,6 +24,7 @@ fn request(mode: Mode) -> Outbound {
         },
         tls: None,
         proxy: None,
+        tunnel: None,
         extra: Vec::new(),
         _request_lease: None,
     }
@@ -55,7 +57,7 @@ fn kinds(effects: &[Effect]) -> Vec<&'static str> {
         .collect()
 }
 fn connected(out: Outbound) -> Conn {
-    let mut conn = Conn::new(out, false, None);
+    let mut conn = Conn::new(out, false);
     let sent = on_connect(&mut conn);
     assert!(writes(&sent).starts_with(b"GET /path HTTP/1.1\r\n"));
     conn
@@ -88,7 +90,7 @@ fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {
     let mut out = request(Mode::Upgrade);
     out.key.https = true;
     // A user-supplied TLS socket already owns its session.
-    let mut conn = Conn::new(out, true, None);
+    let mut conn = Conn::new(out, true);
     on_connect(&mut conn);
     let effects = on_data(&mut conn,
         b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n\0HEAD\xff");
@@ -105,7 +107,7 @@ fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {
 fn continue_waits_for_interim_then_sends_the_supplied_body() {
     let mut out = request(Mode::Continue);
     out.body = b"held".to_vec();
-    let mut conn = Conn::new(out, false, None);
+    let mut conn = Conn::new(out, false);
     let initial = on_connect(&mut conn);
     assert!(!writes(&initial).ends_with(b"held"));
     let mut supplied = Vec::new();
@@ -127,35 +129,16 @@ fn close_delimited_body_finishes_on_eof() {
     assert!(on_closed(&mut conn).is_empty());
 }
 #[test]
-fn reused_socket_without_response_bytes_retries_once() {
+fn a_reused_socket_without_response_bytes_hangs_up() {
     let mut out = request(Mode::Normal);
-    out.reuse = Some(Reuse {
-        max_free: 4,
-        idle_ms: 1000,
-    });
+    out.reuse = true;
     let mut conn = connected(out);
     let effects = on_data(&mut conn, b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\na");
-    assert!(effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Park(_))));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Park)));
     assert!(conn.reusable());
     let effects = conn.restart(request(Mode::Normal));
     assert!(!writes(&effects).is_empty());
     let effects = on_eof(&mut conn);
-    let out = effects
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Redispatch(out) => Some(*out),
-            _ => None,
-        })
-        .expect("a pooled connection that received no bytes retries");
-    assert_eq!(out.request_handle, 123);
-    let mut retry = Conn::retry(out);
-    on_connect(&mut retry);
-    let effects = on_eof(&mut retry);
-    assert!(!effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Redispatch(_))));
     assert!(effects.iter().any(|effect| matches!(effect,
         Effect::Push(PendingHttpEvent::CodedError { code, .. }) if code == "ECONNRESET")));
 }
@@ -169,7 +152,7 @@ fn deadline_retires_the_request_and_discards_later_response_bytes() {
 }
 #[test]
 fn connect_error_preserves_node_peer_and_transport_fields() {
-    let mut conn = Conn::new(request(Mode::Normal), false, None);
+    let mut conn = Conn::new(request(Mode::Normal), false);
     let effects = on_error(&mut conn, "ECONNREFUSED", "connect", -111);
     assert!(effects.iter().any(|effect| matches!(effect,
         Effect::Push(PendingHttpEvent::TransportError { message, code, syscall, errno, .. })
@@ -189,17 +172,14 @@ fn a_cancelled_request_is_closed_without_a_late_event() {
 #[test]
 fn a_response_that_closes_is_never_pooled() {
     let mut out = request(Mode::Normal);
-    out.reuse = Some(Reuse {
-        max_free: 4,
-        idle_ms: 1000,
-    });
+    out.reuse = true;
     let mut conn = connected(out);
     let fx = on_data(
         &mut conn,
         b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 1\r\n\r\na",
     );
     assert!(fx.iter().any(|e| matches!(e, Effect::Close)));
-    assert!(!fx.iter().any(|e| matches!(e, Effect::Park(_))));
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Park)));
     assert!(!conn.reusable());
 }
 #[test]

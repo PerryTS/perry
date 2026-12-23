@@ -52,6 +52,8 @@ pub(crate) mod indexed_owner_loop;
 mod let_buffer_views;
 mod let_object_facts;
 mod let_scalar_new;
+#[cfg(test)]
+mod let_scalar_new_locals_tests;
 mod let_stmt;
 mod let_stmt_facts;
 #[cfg(test)]

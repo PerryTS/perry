@@ -756,6 +756,35 @@ unsafe fn copy_enumerated_source(
     }
 }
 
+/// `Object.assign(target, source)` for a native handle, which has no heap
+/// header: the source's own enumerable properties, each stored with [[Set]].
+unsafe fn object_assign_to_handle(target_f64: f64, source_f64: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target_f64);
+    let source = JSValue::from_bits(source_f64.to_bits());
+    if source.is_undefined() || source.is_null() {
+        return target_f64;
+    }
+    let source = scope.root_nanbox_f64(js_object_coerce(source_f64));
+    let keys = crate::proxy::js_reflect_own_keys(source.get_nanbox_f64());
+    let keys = scope.root_nanbox_f64(keys);
+    let array =
+        |keys: f64| JSValue::from_bits(keys.to_bits()).as_pointer::<crate::array::ArrayHeader>();
+    for index in 0..crate::array::js_array_length(array(keys.get_nanbox_f64())) {
+        let step = crate::gc::RuntimeHandleScope::new();
+        let key = crate::array::js_array_get(array(keys.get_nanbox_f64()), index);
+        let key = step.root_nanbox_u64(key.bits());
+        if !own_property_is_enumerable(source.get_nanbox_f64(), key.get_nanbox_f64()) {
+            continue;
+        }
+        let from = source.get_nanbox_f64();
+        let value = crate::proxy::js_reflect_get(from, key.get_nanbox_f64(), from);
+        let to = target.get_nanbox_f64();
+        crate::proxy::js_put_value_set(to, key.get_nanbox_f64(), value, to, 1);
+    }
+    target.get_nanbox_f64()
+}
+
 /// Per spec, undefined/null target throws TypeError. Non-object sources
 /// are skipped except string primitives, which expose enumerable index
 /// properties (`Object.assign({}, "ab") -> {0:"a",1:"b"}`).
@@ -836,6 +865,9 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             );
         }
         return target.get_nanbox_f64();
+    }
+    if target_value.is_handle() {
+        return object_assign_to_handle(target_f64, source_f64);
     }
     let tgt_raw = target_value.as_pointer::<u8>() as usize;
     // A real `ObjectHeader` is heap-allocated and #[repr(C)] with u64 /

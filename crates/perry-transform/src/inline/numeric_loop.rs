@@ -1,8 +1,9 @@
 //! Keep numeric field loops available for guarded region versioning.
 //!
-//! Codegen cannot lower a closure creation twice under the same function ID.
-//! Moving one into a loop by inlining therefore prevents the entire loop from
-//! being versioned. Leave that callee behind a normal call instead: region
+//! Codegen versions no loop whose body creates a closure, except one that captures
+//! nothing around it (`Expr::is_standalone_function_literal`). Moving any other
+//! into a loop by inlining would prevent the entire loop from being versioned.
+//! Leave that callee behind a normal call instead: region
 //! planning already treats the call as an effect boundary and rechecks its
 //! receiver facts before subsequent field operations.
 
@@ -45,7 +46,7 @@ pub(super) fn contains_field_arithmetic(stmts: &[Stmt]) -> bool {
 
 pub(super) fn introduces_closure(function: &Function) -> bool {
     fn closure(expr: &Expr) -> bool {
-        matches!(expr, Expr::Closure { .. })
+        matches!(expr, Expr::Closure { .. }) && !expr.is_standalone_function_literal()
     }
     function
         .body
@@ -89,6 +90,10 @@ mod tests {
     }
 
     fn closure() -> Expr {
+        closure_over(vec![7])
+    }
+
+    fn closure_over(captures: Vec<perry_hir::types::LocalId>) -> Expr {
         Expr::Closure {
             type_params: Vec::new(),
             byte_offset: 0,
@@ -96,7 +101,7 @@ mod tests {
             params: Vec::new(),
             return_type: Type::Number,
             body: vec![Stmt::Return(Some(Expr::Integer(3)), 0)],
-            captures: Vec::new(),
+            captures,
             mutable_captures: Vec::new(),
             captures_this: false,
             captures_new_target: false,
@@ -163,6 +168,7 @@ mod tests {
                 ),
             ),
             (3, function(3, vec![call(1)])),
+            (4, function(4, vec![Stmt::Expr(closure_over(Vec::new()))])),
         ]);
         inline_calls_in_stmts(
             stmts,
@@ -219,6 +225,17 @@ mod tests {
             assert!(!has_call(&stmts, 2));
             assert!(!introduces_closure(&function(5, stmts)));
         }
+    }
+
+    #[test]
+    fn field_loop_inlines_a_callee_whose_method_captures_nothing() {
+        let mut stmts = vec![Stmt::While {
+            condition: Expr::Bool(true),
+            body: vec![arithmetic(true), call(4)],
+        }];
+        run(&mut stmts);
+        assert!(!has_call(&stmts, 4));
+        assert!(!introduces_closure(&function(5, stmts)));
     }
 
     #[test]

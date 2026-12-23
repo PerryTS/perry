@@ -54,6 +54,10 @@ pub struct ReadState {
     /// Node's client-installed `'end'` listener is still registered
     /// (`client_incoming_emitter`).
     pub response_on_end: bool,
+    /// The exchange ends with the message's `'end'`, as that listener does it.
+    pub finish_due: bool,
+    /// Nobody listened for the response, so nobody will read it.
+    pub unheard: bool,
     /// That listener as a function value once something read it; 0 before.
     pub response_on_end_fn: i64,
 }
@@ -250,6 +254,31 @@ pub(crate) unsafe fn deliver_to_consumers(incoming: Handle, bytes: &[u8], end: b
     }
 }
 
+/// The transport has the whole response. The connection serves another request
+/// only after the program read it, as in Node.
+pub(crate) unsafe fn complete(incoming: Handle, request: Handle) {
+    unsafe {
+        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.finish_due = true);
+        on_body_complete(incoming);
+        let unread = get_handle::<IncomingMessageHandle>(incoming)
+            .is_some_and(|im| !im.read.unheard && !im.read.destroyed);
+        // A response destroyed unread ends the request after its own events.
+        if (!unread || !crate::keeps_socket(request))
+            && take_finish(incoming)
+            && !crate::client_request_surface::close_is_owed(request)
+        {
+            crate::finish_exchange(request);
+        }
+    }
+}
+
+fn take_finish(incoming: Handle) -> bool {
+    with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+        std::mem::take(&mut im.read.finish_due)
+    })
+    .unwrap_or(false)
+}
+
 /// Emit `'end'`, end pipe destinations, then auto-destroy with `'close'`.
 unsafe fn emit_end(incoming: Handle) {
     unsafe {
@@ -276,6 +305,12 @@ unsafe fn emit_end(incoming: Handle) {
             .collect::<Vec<_>>();
         for dest in pipes {
             crate::client_events::forward_pipe_end(dest.get().to_bits());
+        }
+        if take_finish(incoming) {
+            let request =
+                get_handle::<IncomingMessageHandle>(incoming).map_or(0, |im| im.request_handle);
+            crate::finish_exchange(request);
+            crate::client_payloads::park_client_exchange(request);
         }
         // Read after the pipe loop: a destination's `end()` can destroy us too.
         let destroyed_by_listener =
@@ -341,7 +376,7 @@ unsafe fn advance(incoming: Handle) {
 
 /// The whole body has been received (streaming end edge, or the buffered
 /// single-event response after the user callbacks ran).
-pub(crate) unsafe fn on_body_complete(incoming: Handle) {
+unsafe fn on_body_complete(incoming: Handle) {
     unsafe {
         let (readable, end_now) = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             im.read.eof_seen = true;
@@ -547,22 +582,6 @@ pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
         }
     }
     self_value(handle)
-}
-
-/// Whether the request's `'close'` waits for the one of `incoming`, which an
-/// `'end'` listener destroyed. With a connection that ends after the exchange
-/// it does: the request closes with its socket.
-pub(crate) fn owes_request_close(incoming: Handle, request: Handle) -> bool {
-    let connection_ends = !crate::client_request_surface::keeps_connection(request);
-    with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
-        let closes = |(name, value): &(String, String)| {
-            name.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close")
-        };
-        im.read.request_close |=
-            im.read.close_pending && (connection_ends || im.headers.iter().any(closes));
-        im.read.request_close
-    })
-    .unwrap_or(false)
 }
 
 /// `res.removeListener(event, cb)` / `res.off(event, cb)`.

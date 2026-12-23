@@ -1870,6 +1870,7 @@ js_globalthis_seed_async_local_storage	void
 js_gt	i64	i64,i64
 js_handle_array_get	f64	f64,i32s
 js_handle_array_length	i32s	f64
+js_handle_bag_holds_only_listeners	i32s	ptr
 js_handle_clear_side_tables	void	i64
 js_handle_count	i64	
 js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
@@ -1894,13 +1895,9 @@ js_headers_new	f64
 js_headers_set	f64	f64,f64,f64
 js_headers_setheaders_entries_json	ptr	f64
 js_headers_values	f64	f64
-js_http_agent_create_connection	i64	i64
-js_http_agent_create_socket	i64	i64
 js_http_agent_default_port	f64	i64
-js_http_agent_destroy	i64	i64
 js_http_agent_destroyed	f64	i64
 js_http_agent_free_sockets	f64	i64
-js_http_agent_get_name	ptr	i64,f64
 js_http_agent_keep_alive	f64	i64
 js_http_agent_keep_alive_msecs	f64	i64
 js_http_agent_keep_alive_timeout_buffer	f64	i64
@@ -1908,11 +1905,8 @@ js_http_agent_max_free_sockets	f64	i64
 js_http_agent_max_sockets	f64	i64
 js_http_agent_max_total_sockets	f64	i64
 js_http_agent_new	i64	f64
-js_http_agent_noop_self	i64	i64
 js_http_agent_protocol	f64	i64
 js_http_agent_requests	f64	i64
-js_http_agent_set_create_connection	void	i64,i64
-js_http_agent_set_create_socket	void	i64,i64
 js_http_agent_set_keep_alive	void	i64,f64
 js_http_agent_set_keep_alive_msecs	void	i64,f64
 js_http_agent_set_keep_alive_timeout_buffer	void	i64,f64
@@ -2026,8 +2020,6 @@ js_http_validate_header_value	f64	f64,f64
 js_https_agent_new	i64	f64
 js_https_get	i64	f64,i64
 js_https_get_overload	i64	i64
-js_https_global_agent_emit	void	ptr,usize,f64,f64
-js_https_global_agent_sync_maps	void	f64,f64,f64
 js_https_request	i64	f64,i64
 js_https_request_overload	i64	i64
 js_https_server_construct_with_this	f64	f64,f64,f64
@@ -2051,6 +2043,7 @@ js_instanceof_noncallable_rhs	f64
 js_interval_timer_has_pending	i32s	
 js_interval_timer_next_deadline	f64	
 js_interval_timer_tick	i32s	
+js_is_emitter_emit	i32s	f64,f64
 js_is_finite	f64	f64
 js_is_nan	f64	f64
 js_is_promise	i32s	ptr
@@ -3880,6 +3873,7 @@ js_runtime_set_component_host_ops	void	ptr
 js_runtime_set_wasm_host_ops	void	ptr
 js_runtime_state_key_call	f64	f64,ptr,usize,ptr,usize
 js_runtime_state_key_get	f64	f64,ptr,usize
+js_runtime_state_key_get_for	f64	f64,ptr,usize,f64
 js_runtime_state_key_set	void	f64,ptr,usize,f64
 js_runtime_validate_crypto_key_arg	void	f64,ptr,i32u
 js_runtime_validate_integer_arg	void	f64,ptr,i32u,f64,f64
@@ -5966,6 +5960,7 @@ perry_verify_facts_record_array	i32s	f64,i64,i64
 perry_verify_facts_record_claim	void	f64
 perry_verify_facts_record_identity	i32s	f64,f64,i64,i64
 perry_verify_facts_tick	void	
+perry_verify_facts_value	void	f64,i64,i64,i64
 perry_vfs_read_file_v1	i32s	ptr,usize,ptr,ptr
 perry_watchos_classes_registered	void	
 perry_web_callback_invoke	i32s	i32s

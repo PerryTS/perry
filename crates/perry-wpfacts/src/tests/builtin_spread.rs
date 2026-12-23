@@ -184,12 +184,11 @@ fn a_computed_key_write_into_json_data_is_copied() {
     assert!(!verdicts_unseen(&source, "Object.assign({ a: obj }, src)").1);
 }
 
-/// Sabotage twin: a primitive method's container (the result of a Date
-/// method the model does not describe, `toLocaleDateString`) is born with
-/// an empty any key; its strings come from the load rule, not its fields.
-/// A copy through its fields would hold nothing under `o[0]` and prove
-/// `(o[0] || obj).len()` a call of `V::len` alone; the container stays
-/// unknown, so the call is not proven.
+/// Sabotage twin: a copy of a String holds its characters
+/// (`toLocaleDateString` returns one, ECMA-402 20.4.2). A copy without them
+/// would hold nothing under `o[0]` and take `(o[0] || obj).len()` for a call
+/// of `V::len` alone; the String stays among the receivers, where the call
+/// throws its TypeError.
 #[test]
 fn a_spread_of_a_primitive_method_result_keeps_its_strings() {
     let src = r#"
@@ -201,7 +200,11 @@ const v = o[0] || obj;
 console.log(v.len());
 "#;
     let pf = facts(src);
-    assert!(!proven(&call_of(&pf, "len").verdict));
+    let r = &call_of(&pf, "len").receivers;
+    assert!(
+        r.iter().any(|x| x == "primitive:string (TypeError)"),
+        "{r:?}"
+    );
 }
 
 /// A namespace or constructor of the realm has no enumerable own property
