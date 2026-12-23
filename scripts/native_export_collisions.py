@@ -468,7 +468,9 @@ class Workspace:
             for macro in macros:
                 if "no_mangle" in macro.body or "export_name" in macro.body:
                     pending.append(macro)
-                if any(macro.body[i] == "$" and macro.body[i + 2] == "!" for i in range(len(macro.body) - 2)):
+                if any(macro.body[i] == "!" and macro.body[i + 1] in ENDS and
+                       (macro.body[i - 2] == "$" or macro.body[i - 2] == ")" and macro.body[i - 1] in ("*", "+", "?"))
+                       for i in range(2, len(macro.body) - 1)):
                     self.callbacks.add(macro)
                 for i, segments in invocations(macro.body):
                     if macro.body[i - 1] != "$":
@@ -512,9 +514,24 @@ class Workspace:
                 return local
         return [m for m in macros if m.shared]
 
+    def refuse_renames(self, sources):
+        """Fail on an export macro invoked through `use name as other`."""
+        rename = re.compile(r"\buse\s[^;]*?\b(?:%s)\s+as\s" % "|".join(sorted(self.exporting_names) or ["(?!)"]))
+        for path, source in sources.items():
+            if " as " not in source or not rename.search(source):
+                continue
+            ts, in_use = tokens(source), False
+            for i, token in enumerate(ts):
+                in_use = token == "use" or in_use and token != ";"
+                if in_use and token == "as" and ts[i - 1] in self.exporting_names:
+                    called = re.compile(r"\b%s\s*!\s*[(\[{]" % re.escape(ts[i + 1]))
+                    if any(called.search(text) for text in sources.values()):
+                        raise ValueError(f"{path}: export macro {ts[i - 1]} is renamed to {ts[i + 1]}")
+
     def exports(self, crate):
         """The crate's exported symbols, each with the paths declaring it."""
         sources, parsed, excluded = self.crates[crate], {}, set()
+        self.refuse_renames(sources)
         for path, source in sources.items():
             exporting = EXPORT.search(source) or self.names.search(source)
             if not exporting and not ("test" in source and re.search(r"\bmod\s+\w+\s*;", source)):
@@ -647,13 +664,14 @@ def source_exports(sources):
 
 def inventory(root=ROOT):
     owners = defaultdict(set)
-    crates = {}
+    crates, scanned = {}, []
     for crate in sorted((root / "crates").iterdir()):
-        scanned = crate.name in ("perry-runtime", "perry-stdlib", "perry-ffi") or crate.name.startswith("perry-ext-")
         sources = {str(p.relative_to(root)): p.read_text() for p in sorted((crate / "src").rglob("*.rs"))}
-        # Other crates contribute only the macros they share.
-        crates[crate.name] = sources if scanned else {p: s for p, s in sources.items() if "macro_export" in s}
-    scanned = [c for c in crates if c in ("perry-runtime", "perry-stdlib", "perry-ffi") or c.startswith("perry-ext-")]
+        if crate.name in ("perry-runtime", "perry-stdlib", "perry-ffi") or crate.name.startswith("perry-ext-"):
+            scanned.append(crate.name)
+        else:  # contributes only the macros it shares
+            sources = {p: s for p, s in sources.items() if "macro_export" in s}
+        crates[crate.name] = sources
     workspace = Workspace(crates)
     count = 0
     for crate in scanned:
@@ -740,6 +758,8 @@ def self_test():
         "expr, path, vis, item, lifetime, stmt and pat fragments": (
             'macro_rules! all { ($e:expr, $x:expr_2021, $p:path; $v:vis $l:lifetime $s:stmt; $m:pat => $i:item) => { #[no_mangle] $i }; }'
             " all!(|a, b| a + b, f::<A, B>(1), a::B<C>; pub(crate) 'a let x = 1; Some(1) | None => pub static JS_A: u8 = { 1 };);", ["JS_A"]),
+        "macro name passed in a repetition": (
+            macro + 'macro_rules! call { ($($c:ident)*) => { $($c)*!(js_a); }; } call!(entry);', ["js_a", "js_collision"]),
         "tt recursion": (
             'macro_rules! munch { () => {}; ($n:ident $op:tt $($rest:tt)*) => { ' + export + ' $n() {} munch!($($rest)*); }; } munch!(js_a && js_b << );', ["js_a", "js_b"]),
         "computed name": (
@@ -765,7 +785,7 @@ def self_test():
         pass
     else:
         raise AssertionError("an export macro without a visible definition went unnoticed")
-    for form in ("entry!(a, b);", "entry!(1);",
+    for form in ("use entry as e; e!(a);", "use crate::{x, entry as e}; e! { a }", "entry!(a, b);", "entry!(1);",
                  'macro_rules! def { ($m:ident) => { macro_rules! $m { () => { #[no_mangle] fn x() {} }; } }; } def!(m);',
                  '#[export_name = some_const] fn x() {}', '#[wrap(no_mangle)] fn x() {}', "macro_rules! loops { ($n:ident) => { loops!($n); #[no_mangle] fn $n() {} }; } loops!(a);"):
         try:
@@ -777,6 +797,7 @@ def self_test():
     renamed = {"src/a.rs": '#[cfg(test)] #[path = "a_tests.rs"] mod tests; #[path = "b_tests.rs"] #[cfg(test)] mod more;',
                "src/a_tests.rs": plain, "src/b_tests.rs": plain}
     assert not source_exports(renamed)
+    assert not source_exports({"x": macro.replace(" entry!(js_collision);", " use m::entry as e; fn f() { e(1); }")})
     assert not source_exports({"x": '#![allow(a)] #[cfg(test)] impl S<A, B> { #[no_mangle] fn js_a() {} }'})
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
