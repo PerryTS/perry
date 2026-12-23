@@ -441,6 +441,7 @@ fn key_stable_for_nested_type_hashmap_order() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["row".into()],
+        unlisted_fields: vec![],
         field_types: vec![field_type],
         static_field_names: vec![],
         source_class_id: Some(7),
@@ -514,6 +515,7 @@ fn key_changes_with_imported_class_signature() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["x".into()],
+        unlisted_fields: vec![],
         field_types: vec![],
         static_field_names: vec![],
         source_class_id: Some(42),
@@ -549,6 +551,7 @@ fn key_changes_with_imported_class_signature() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["x".into()],
+        unlisted_fields: vec![],
         field_types: vec![],
         static_field_names: vec![],
         source_class_id: Some(42),
@@ -592,6 +595,7 @@ fn key_changes_with_imported_class_codegen_surface() {
         setter_names: vec![],
         parent_name: None,
         field_names: vec!["x".into()],
+        unlisted_fields: vec![],
         field_types: vec![perry_hir::types::Type::Number],
         static_field_names: vec![],
         source_class_id: Some(42),
@@ -692,6 +696,15 @@ fn key_changes_with_imported_class_codegen_surface() {
     let mut changed = base.clone();
     changed.static_field_names = vec!["VERSION".into()];
     assert_ne!(base_key, key_for(changed));
+
+    // A computed or private field the parent gains moves the fields after it.
+    let unlisted = [(0, None), (1, None), (0, Some("#p".to_string()))].map(|field| {
+        let mut changed = base.clone();
+        changed.unlisted_fields = vec![field];
+        key_for(changed)
+    });
+    assert!(!unlisted.contains(&base_key));
+    assert!(unlisted[0] != unlisted[1] && unlisted[0] != unlisted[2]);
 
     let mut changed = base.clone();
     changed.getter_names = vec!["other".into()];

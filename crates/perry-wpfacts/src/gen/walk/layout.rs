@@ -159,6 +159,8 @@ impl<'a> Gen<'a> {
                 {
                     push_unique(&mut reserved, a)
                 }
+                // Stubs are codegen's; the facts read each class itself.
+                perry_hir::ClassFieldOrigin::ImportedEntry => {}
                 perry_hir::ClassFieldOrigin::Definition | perry_hir::ClassFieldOrigin::Capture => {
                     push_unique(&mut definite, a)
                 }

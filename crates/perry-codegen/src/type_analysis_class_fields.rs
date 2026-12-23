@@ -68,6 +68,42 @@ pub(crate) fn class_declared_field_type(
     None
 }
 
+fn count_keyable(fields: &[perry_hir::ClassField]) -> u32 {
+    fields
+        .iter()
+        .filter(|f| f.key_expr.is_none() && !f.is_private)
+        .count() as u32
+}
+
+/// The slot of `property` in the packed layout of `chain` (root → leaf,
+/// `FnCtx::class_init_chains`): the chain's keyable fields in order. The
+/// most-derived declaration wins (TS shadowing), so the search is leaf → root.
+/// `Err` for a field an instance does not hold at that index: one defined
+/// after a private or computed-key entry of any class of the chain, imported
+/// ones included. Every reader of a class slot relies on this refusal.
+fn chain_field_slot(
+    chain: &[(String, Vec<perry_hir::ClassField>)],
+    property: &str,
+) -> Result<u32, &'static str> {
+    for (i, (_, fields)) in chain.iter().enumerate().rev() {
+        let Some(at) = fields
+            .iter()
+            .position(|f| f.key_expr.is_none() && !f.is_private && f.name == property)
+        else {
+            continue;
+        };
+        if perry_hir::private_names::unlisted_entry_precedes(
+            chain[..=i].iter().map(|(_, fields)| fields.as_slice()),
+            &fields[at],
+        ) {
+            return Err("a private or computed-key entry precedes the field");
+        }
+        let before = chain[..i].iter().map(|(_, fields)| count_keyable(fields));
+        return Ok(before.sum::<u32>() + count_keyable(&fields[..at]));
+    }
+    Err("the key is not in the class init chain")
+}
+
 pub(crate) fn class_field_global_index(
     ctx: &FnCtx<'_>,
     class_name: &str,
@@ -102,12 +138,6 @@ pub(crate) fn class_field_slot(
     // is defined there, so a public field defined after one is not at its
     // packed index on any instance (#8969,
     // `perry_hir::private_names::unlisted_entry_precedes`): it has no slot here.
-    fn count_keyable(fields: &[perry_hir::ClassField]) -> u32 {
-        fields
-            .iter()
-            .filter(|f| f.key_expr.is_none() && !f.is_private)
-            .count() as u32
-    }
     fn accessor_in_chain(ctx: &FnCtx<'_>, class_name: &str, property: &str) -> bool {
         let mut current = Some(class_name.to_string());
         let mut seen_class_names: std::collections::HashSet<String> =
@@ -169,36 +199,10 @@ pub(crate) fn class_field_slot(
     // instead of 2). The #5654 inline fast path is live, so the index must actually be
     // correct.
     if let Some(chain) = ctx.class_init_chains.get(class_name) {
-        // Slot layout is the chain's keyable fields, root → leaf. The
-        // most-derived declaration wins (TS shadowing), so search leaf → root.
-        let mut prefix_counts: Vec<u32> = Vec::with_capacity(chain.len());
-        let mut acc = 0u32;
-        for (_, fields) in chain {
-            prefix_counts.push(acc);
-            acc += count_keyable(fields);
-        }
-        for (i, (_, fields)) in chain.iter().enumerate().rev() {
-            let mut own_idx = 0u32;
-            for f in fields {
-                if f.key_expr.is_some() || f.is_private {
-                    continue;
-                }
-                if f.name == property {
-                    if perry_hir::private_names::unlisted_entry_precedes(
-                        chain[..=i].iter().map(|(_, fields)| fields.as_slice()),
-                        f,
-                    ) {
-                        return Err("a private or computed-key entry precedes the field");
-                    }
-                    return on_both(prefix_counts[i] + own_idx);
-                }
-                own_idx += 1;
-            }
-        }
         // The chain is authoritative for this class's layout: absent means the
         // property is not an inline slot. Do NOT fall through to the name-keyed
         // walk — it could "find" the field on a wrong same-named stub.
-        return Err("the key is not in the class init chain");
+        return on_both(chain_field_slot(chain, property)?);
     }
     fn walk(
         ctx: &FnCtx<'_>,
@@ -322,3 +326,7 @@ pub(crate) fn class_field_declared_type(
     }
     None
 }
+
+#[cfg(test)]
+#[path = "type_analysis_class_fields_tests.rs"]
+mod chain_slot_tests;

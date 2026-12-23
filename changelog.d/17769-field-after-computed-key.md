@@ -1,1 +1,1 @@
-fix(codegen): a class field declared after a field with a computed key (`[Symbol.toStringTag] = v`, `["k" + i] = v`) reads and writes its own slot; with program facts on it took the slot of the computed field.
+fix(codegen,wpfacts): a class field declared after a field with a computed key (`[Symbol.toStringTag] = v`, `["k" + i] = v`) reads and writes its own slot, in subclasses and across modules too. With program facts on, a read gave the computed field's value, a write overwrote a neighbouring field, and a `push` on an array field after a computed one could crash.

@@ -1,7 +1,7 @@
 //! Constructor super lowering when the live heritage can change.
 #[cfg(test)]
 #[path = "super_constructor_no_heritage_tests.rs"]
-mod no_heritage_tests;
+pub(crate) mod no_heritage_tests;
 #[cfg(test)]
 #[path = "super_constructor_scalar_tests.rs"]
 mod scalar_tests;
