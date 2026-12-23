@@ -3217,9 +3217,10 @@ impl Expr {
 }
 
 impl Expr {
-    /// A closure literal that captures nothing of the code around it, as an
-    /// object literal's method often is. Evaluating it only makes a function
-    /// object, so codegen may lower it at more than one site.
+    /// A closure literal with an empty capture list, as an object literal's
+    /// method often has. Its body can still use module-level bindings.
+    /// Evaluating it only makes a function object, so codegen may lower it at
+    /// more than one site.
     pub fn is_standalone_function_literal(&self) -> bool {
         matches!(self, Expr::Closure {
             captures, captures_this: false, captures_new_target: false,
