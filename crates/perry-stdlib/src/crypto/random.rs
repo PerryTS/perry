@@ -1,6 +1,6 @@
 use super::*;
 
-use perry_runtime::validators::{validate_integer, validate_string};
+use perry_runtime::validators::validate_string;
 
 /// The `crypto.randomBytes` size check (perry-runtime
 /// `random_bytes_size`), shared by the hex form.

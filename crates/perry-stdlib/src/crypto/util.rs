@@ -799,6 +799,7 @@ pub(super) unsafe fn int_option(
     perry_runtime::validators::throw_invalid_arg_value(name, "is invalid", &received)
 }
 
+#[cfg(test)]
 pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<String> {
     string_from_jsvalue(object_field_bits(obj_bits, name)?)
 }
