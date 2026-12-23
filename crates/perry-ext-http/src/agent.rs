@@ -131,10 +131,6 @@ pub struct AgentHandle {
     /// Node's `destroyed` getter can return true. `destroy()` also closes the
     /// agent's idle physical connections (`client_turnloop::purge_agent`).
     pub destroyed: bool,
-    /// `agent.createConnection` as the program assigned it (closure pointer).
-    pub create_connection: i64,
-    /// `agent.createSocket`, likewise.
-    pub create_socket: i64,
     /// Active sockets per host:port key (= `getName(options)`).
     /// Incremented at dispatch, decremented when the response or error
     /// pump fires on the main thread.
@@ -186,8 +182,6 @@ impl Default for AgentHandle {
             scheduling: "lifo".to_string(),
             timeout_ms: None,
             destroyed: false,
-            create_connection: 0,
-            create_socket: 0,
             sockets: HashMap::new(),
             free_sockets: HashMap::new(),
             requests: HashMap::new(),
@@ -888,12 +882,6 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
                 visitor.visit_nanbox_f64_slot(value);
             }
         }
-        if agent.create_connection != 0 {
-            visitor.visit_i64_slot(&mut agent.create_connection);
-        }
-        if agent.create_socket != 0 {
-            visitor.visit_i64_slot(&mut agent.create_socket);
-        }
         if agent.tls_defaults.check_server_identity_callback != 0 {
             visitor.visit_i64_slot(&mut agent.tls_defaults.check_server_identity_callback);
         }
@@ -911,8 +899,6 @@ pub(crate) fn retire_agent_roots(owner: u64) {
         agent.free_sockets.clear();
         agent.queued_requests.clear();
         agent.requests.clear();
-        agent.create_connection = 0;
-        agent.create_socket = 0;
         agent.agent_keep_alive_timeout_buffer = 1000.0;
         agent.default_port = 0.0;
         agent.max_cached_sessions = 0.0;
@@ -948,7 +934,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
         match property.as_ref() {
             "createConnection" | "createSocket" | "addRequest" | "removeSocket"
             | "keepSocketAlive" | "reuseSocket" | "getName" | "destroy" => {
-                method_value(handle, &property)
+                connect::inherited(handle, &property)
             }
             "options" => agent_field(handle, None, |agent| agent.options)
                 .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
@@ -987,24 +973,9 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
     }
 }
 
-/// A method of an Agent handle: the one the program assigned, else the
-/// prototype's.
-unsafe fn method_value(handle: Handle, name: &str) -> f64 {
-    let stored = agent_field(handle, 0, |agent| match name {
-        "createConnection" => agent.create_connection,
-        "createSocket" => agent.create_socket,
-        _ => 0,
-    });
-    if stored != 0 {
-        handle_value(stored)
-    } else {
-        unsafe { connect::inherited(handle, name) }
-    }
-}
-
-/// #4904: property writes on a dynamically-dispatched Agent —
-/// `agent.maxSockets = 4` and the `agent.createConnection = fn`
-/// monkeypatch pattern Node's own tests use. Returns 1 when claimed.
+/// #4904: writes to the settings a dynamically-dispatched Agent keeps in its
+/// native record (`agent.maxSockets = 4`). Returns 1 when claimed; any other
+/// name, a method's included, is an ordinary own property of the handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
     handle: Handle,
@@ -1040,19 +1011,6 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
                     } = plain_number(value);
                 }
             }
-            "createConnection" | "createSocket" => {
-                let bits = value.to_bits();
-                let ptr = if JsValue::from_bits(bits).is_pointer() {
-                    (bits & PTR_MASK) as i64
-                } else {
-                    0
-                };
-                if property.as_ref() == "createConnection" {
-                    js_http_agent_set_create_connection(handle, ptr);
-                } else {
-                    js_http_agent_set_create_socket(handle, ptr);
-                }
-            }
             _ => return 0,
         }
         1
@@ -1083,9 +1041,8 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
             }
         };
         match method.as_ref() {
-            "destroy" => handle_value(js_http_agent_destroy(handle)),
-            "getName" | "keepSocketAlive" | "reuseSocket" | "createConnection" | "createSocket"
-            | "addRequest" | "removeSocket" => {
+            "destroy" | "getName" | "keepSocketAlive" | "reuseSocket" | "createConnection"
+            | "createSocket" | "addRequest" | "removeSocket" => {
                 let args: &[f64] = if args_ptr.is_null() {
                     &[]
                 } else {
@@ -1093,7 +1050,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
                 };
                 let scope = perry_ffi::TransientRootScope::enter();
                 let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
-                let method = method_value(handle, &method);
+                let method = connect::inherited(handle, &method);
                 let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
                 let this = perry_ffi::JsThis::from_f64(handle_value(handle));
                 perry_ffi::call_value(method, this, &args)
@@ -1233,10 +1190,6 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
                 }
                 agent.scheduling = s;
             }
-            let create_connection =
-                scope.root_addr(read_closure_field(options.get(), "createConnection"));
-            agent.create_socket = read_closure_field(options.get(), "createSocket");
-            agent.create_connection = create_connection.get();
             agent.protocol = protocol.map(|protocol| protocol.get());
             if let Some(limit) = limit {
                 agent.max_cached_sessions = limit.get();
@@ -1276,14 +1229,6 @@ pub unsafe extern "C" fn js_https_agent_new(options_f64: f64) -> Handle {
 // truthy/defined coercion matches Node's `lib/_http_agent.js` +
 // `lib/https.js` byte-for-byte (the `test-https-agent-getname.js`
 // 20-colon empty-options string is the load-bearing fixture).
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_agent_get_name(
-    handle: Handle,
-    options_f64: f64,
-) -> *mut StringHeader {
-    unsafe { agent_name(is_https(handle), options_f64) }
-}
 
 unsafe fn agent_name(is_https: bool, options_f64: f64) -> *mut StringHeader {
     unsafe {
@@ -1467,9 +1412,8 @@ fn json_value_to_string(v: &serde_json::Value) -> String {
 
 /// `agent.destroy()` — flag the agent as destroyed (so the `destroyed`
 /// getter returns true) and close its idle physical connections. Returns
-/// the handle for chainability.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_destroy(handle: Handle) -> Handle {
+/// the handle.
+pub(crate) fn destroy_agent(handle: Handle) -> Handle {
     let sockets = get_handle_mut::<AgentHandle>(handle)
         .map(|agent| {
             agent.destroyed = true;
@@ -1666,32 +1610,6 @@ pub extern "C" fn js_http_agent_set_keep_alive(handle: Handle, value: f64) {
     invalidate_agent_client(handle);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_set_create_connection(handle: Handle, closure_ptr: i64) {
-    ensure_gc_scanner_registered();
-    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.create_connection = closure_ptr;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_set_create_socket(handle: Handle, closure_ptr: i64) {
-    ensure_gc_scanner_registered();
-    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.create_socket = closure_ptr;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_create_connection(handle: Handle) -> i64 {
-    unsafe { (method_value(handle, "createConnection").to_bits() & PTR_MASK) as i64 }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_http_agent_create_socket(handle: Handle) -> i64 {
-    unsafe { (method_value(handle, "createSocket").to_bits() & PTR_MASK) as i64 }
-}
-
 // ------------------------------------------------------------------
 // Tests
 // ------------------------------------------------------------------
@@ -1844,7 +1762,7 @@ mod tests {
         crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         assert_js_bool(js_http_agent_destroyed(handle), false);
-        let _ = js_http_agent_destroy(handle);
+        let _ = destroy_agent(handle);
         assert_js_bool(js_http_agent_destroyed(handle), true);
         drop_handle(handle);
     }
@@ -1864,7 +1782,7 @@ mod tests {
         };
         assert_eq!(admit_request(handle, key, 102), PoolAdmission::Queued);
 
-        let _ = js_http_agent_destroy(handle);
+        let _ = destroy_agent(handle);
         let agent = get_handle::<AgentHandle>(handle).unwrap();
         assert_eq!(agent.requests.get(key), Some(&1));
         assert_eq!(agent.queued_requests.get(key), Some(&vec![102]));

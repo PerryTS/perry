@@ -109,8 +109,12 @@ A program can open the connections itself, as in Node:
 
 - `http.Agent.prototype` has `addRequest`, `createSocket`, `createConnection`,
   `removeSocket`, `keepSocketAlive`, `reuseSocket`, `getName` and `destroy`. A
-  request calls whichever a subclass, an instance or a patched prototype
-  overrides. `createConnection` returns the socket or passes it to its callback.
+  request calls the method its Agent answers with, however the program put it
+  there: a subclass, an assignment, `Object.assign`, `Object.setPrototypeOf` or a
+  patched prototype. One that is not a function throws a `TypeError`.
+  `createConnection` returns the socket or passes it to its callback.
+- `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
+  what the program did to that class applies there too.
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
   which answers with `req.onSocket(socket)`. Without one the request throws
   `ERR_INVALID_ARG_TYPE`.

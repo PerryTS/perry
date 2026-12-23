@@ -173,6 +173,14 @@ pub fn handle_expando_has_any(handle: i64) -> bool {
     !bag.is_null() && unsafe { crate::object::object_keys(bag).count() != 0 }
 }
 
+/// [`handle_expando_has_any`] for a value: 0 when it is no native handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_handle_has_own_properties(value: f64) -> i32 {
+    let value = crate::JSValue::from_bits(value.to_bits());
+    let handle = (value.bits() & crate::value::POINTER_MASK) as i64;
+    (value.is_handle() && handle_expando_has_any(handle)) as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::test_support::TestNativeOwner;

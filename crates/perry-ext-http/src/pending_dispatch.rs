@@ -121,8 +121,8 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                     request_handle,
                     error_message,
                 } => client_events::handle_error_event(request_handle, &error_message),
-                PendingHttpEvent::RefusedIdentity { request_handle } => {
-                    client_events::handle_refused_identity_event(request_handle);
+                PendingHttpEvent::ProgramError { request_handle } => {
+                    client_events::handle_program_error_event(request_handle);
                 }
                 PendingHttpEvent::CodedError {
                     request_handle,

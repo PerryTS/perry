@@ -67,7 +67,7 @@ fn request(closed: bool) -> Handle {
         abort_listener_bits: 0,
         connect_options_bits: 0,
         tls: crate::tls_client::TlsOptions::default(),
-        refused_identity_bits: 0,
+        program_error_bits: 0,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
@@ -359,8 +359,7 @@ fn a_request_the_program_connects_never_dials() {
                 .any(|(_, event)| {
                     matches!(
                         event,
-                        PendingHttpEvent::RefusedIdentity { .. }
-                            | PendingHttpEvent::CodedError { .. }
+                        PendingHttpEvent::ProgramError { .. } | PendingHttpEvent::CodedError { .. }
                     )
                 });
             assert_eq!(failed, error.is_some());

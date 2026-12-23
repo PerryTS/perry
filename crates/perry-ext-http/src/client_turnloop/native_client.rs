@@ -193,9 +193,9 @@ unsafe fn close_parser(owner: f64) {
             Effect::Push(PendingHttpEvent::CodedError { request_handle, .. }) if exact => {
                 if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request_handle)
                 {
-                    req.refused_identity_bits = error.get().to_bits();
+                    req.program_error_bits = error.get().to_bits();
                 }
-                push_event(PendingHttpEvent::RefusedIdentity { request_handle });
+                push_event(PendingHttpEvent::ProgramError { request_handle });
             }
             Effect::Push(event) => push_event(event),
             _ => {} // The caller already closes/cancels all transport operations.

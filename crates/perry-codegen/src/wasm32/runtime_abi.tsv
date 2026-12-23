@@ -1865,6 +1865,7 @@ js_handle_array_get	f64	f64,i32s
 js_handle_array_length	i32s	f64
 js_handle_clear_side_tables	void	i64
 js_handle_count	i64	
+js_handle_has_own_properties	i32s	f64
 js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
 js_handle_own_property_names_dispatch	f64	i64
 js_handle_property_dispatch	f64	i64,ptr,usize
@@ -1887,13 +1888,9 @@ js_headers_new	f64
 js_headers_set	f64	f64,f64,f64
 js_headers_setheaders_entries_json	ptr	f64
 js_headers_values	f64	f64
-js_http_agent_create_connection	i64	i64
-js_http_agent_create_socket	i64	i64
 js_http_agent_default_port	f64	i64
-js_http_agent_destroy	i64	i64
 js_http_agent_destroyed	f64	i64
 js_http_agent_free_sockets	f64	i64
-js_http_agent_get_name	ptr	i64,f64
 js_http_agent_keep_alive	f64	i64
 js_http_agent_keep_alive_msecs	f64	i64
 js_http_agent_keep_alive_timeout_buffer	f64	i64
@@ -1903,8 +1900,6 @@ js_http_agent_max_total_sockets	f64	i64
 js_http_agent_new	i64	f64
 js_http_agent_protocol	f64	i64
 js_http_agent_requests	f64	i64
-js_http_agent_set_create_connection	void	i64,i64
-js_http_agent_set_create_socket	void	i64,i64
 js_http_agent_set_keep_alive	void	i64,f64
 js_http_agent_set_keep_alive_msecs	void	i64,f64
 js_http_agent_set_keep_alive_timeout_buffer	void	i64,f64

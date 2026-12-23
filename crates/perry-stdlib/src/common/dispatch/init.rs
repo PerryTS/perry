@@ -602,8 +602,7 @@ unsafe fn set_http_server_status(handle: i64, property_name: &str, value: f64) -
 
 #[cfg(feature = "external-http-client-pump")]
 unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
-    // #4904: Agent tunables (`agent.maxSockets = 4`) and the
-    // `agent.createConnection = fn` monkeypatch pattern Node's tests use.
+    // #4904: Agent settings its native record keeps (`agent.maxSockets = 4`).
     if matches!(
         property_name,
         "maxSockets"
@@ -612,8 +611,6 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
-            | "createConnection"
-            | "createSocket"
     ) {
         if unsafe { js_ext_http_agent_is_handle(handle) } != 0 {
             unsafe {

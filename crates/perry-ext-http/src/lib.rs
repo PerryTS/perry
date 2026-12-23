@@ -186,9 +186,9 @@ pub(crate) enum PendingHttpEvent {
         request_handle: Handle,
         error_message: String,
     },
-    /// `checkServerIdentity` refused the peer: `'error'` with
-    /// the request's `refused_identity_bits`, then `'close'`.
-    RefusedIdentity { request_handle: Handle },
+    /// The program failed the request: `'error'` with the request's
+    /// `program_error_bits`, then `'close'`.
+    ProgramError { request_handle: Handle },
     /// An `Error` carrying only Node's `.code` — `socket hang up` /
     /// `ECONNRESET`, a TLS verification failure, a parser refusal. Unlike
     /// [`PendingHttpEvent::TransportError`] it has no `.syscall`/`.errno`,
@@ -470,9 +470,10 @@ pub struct ClientRequestHandle {
     /// Client-side TLS options (#4906): `rejectUnauthorized` / `ca` /
     /// `checkServerIdentity`. Default = no customization (pooled client).
     tls: tls_client::TlsOptions,
-    /// The value with which `checkServerIdentity` refused the peer (NaN-boxed;
-    /// 0 = not refused, since a refusal is truthy), for the `'error'` listeners.
-    refused_identity_bits: u64,
+    /// The value with which the program failed the request, for the `'error'`
+    /// listeners: from `checkServerIdentity` or from the Agent's method
+    /// (NaN-boxed; 0 = none).
+    program_error_bits: u64,
     /// The IncomingMessage handle created when a streamed `ResponseHead`
     /// arrived; later `ResponseChunk` / `ResponseEnd` events route to it.
     /// `0` until the head is delivered (and always for the full-buffer
@@ -486,8 +487,8 @@ pub struct ClientRequestHandle {
     /// #5080 — set while the continue exchange is waiting for the deferred
     /// body; the first `end()` clears it and hands the body over (once).
     continue_body_pending: bool,
-    /// `options.agent === false` (#11452): the request asks the server to
-    /// close, as Node's throwaway `keepAlive: false` agent does.
+    /// `options.agent === false` made an Agent that keeps no socket (#11452):
+    /// the request asks the server to close.
     agent_false: bool,
     /// `req.agent` as a NaN-boxed value (`request_agent`).
     agent_bits: u64,
@@ -703,7 +704,7 @@ fn make_request_handle(
         abort_listener_bits: 0,
         connect_options_bits: 0,
         tls: tls_client::TlsOptions::default(),
-        refused_identity_bits: 0,
+        program_error_bits: 0,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
@@ -806,7 +807,7 @@ fn pending_request_handle(event: &PendingHttpEvent) -> Handle {
         | PendingHttpEvent::IncomingDrain { request_handle, .. }
         | PendingHttpEvent::Error { request_handle, .. }
         | PendingHttpEvent::CodedError { request_handle, .. }
-        | PendingHttpEvent::RefusedIdentity { request_handle }
+        | PendingHttpEvent::ProgramError { request_handle }
         | PendingHttpEvent::TransportError { request_handle, .. }
         | PendingHttpEvent::Timeout { request_handle }
         | PendingHttpEvent::Abort { request_handle }
@@ -826,7 +827,7 @@ fn terminal_http_event(event: &PendingHttpEvent) -> bool {
             | PendingHttpEvent::ResponseEnd { .. }
             | PendingHttpEvent::Error { .. }
             | PendingHttpEvent::CodedError { .. }
-            | PendingHttpEvent::RefusedIdentity { .. }
+            | PendingHttpEvent::ProgramError { .. }
             | PendingHttpEvent::TransportError { .. }
             | PendingHttpEvent::Abort { .. }
             | PendingHttpEvent::ResponseDestroyed { .. }
@@ -963,13 +964,14 @@ unsafe fn open_request(
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
         let from_url = url.is_some();
-        let (agent, url) = request_agent::settle(options.get(), &target, module, &mut headers);
-        let agent = scope.root_nanbox(agent);
+        let settled = request_agent::settle(options.get(), &target, module, &mut headers);
+        let agent = scope.root_nanbox(settled.agent);
+        let url = settled.url;
         let agent_handle = request_agent::pool(agent.get(), &target.scheme);
         let agent_key = agent::request_key_from_options(agent_handle, options.get(), &url);
         let own_connection = is_nullish(agent.get())
             && agent::request_create_connection_from_options(options.get()) != 0; // #10469
-        let connection = if own_connection || agent::connect::connects(agent.get()) {
+        let connection = if own_connection || settled.connects {
             agent::Connection::Waiting
         } else {
             agent::Connection::Native
@@ -985,7 +987,7 @@ unsafe fn open_request(
             connection,
         );
         client_abort::attach_request_signal(handle, options.get());
-        request_agent::note(handle, agent.get());
+        request_agent::note(handle, agent.get(), settled.single);
         attach_tls_options(handle, options.get()); // #4906
         if connection == agent::Connection::Native {
             note_connect_options(handle, options.get());

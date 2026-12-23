@@ -27,9 +27,6 @@ js_ext_net_create_server	NR_GCPTR	crates/perry-ext-net/src/lib.rs	i64
 js_ext_net_socket_alloc	NR_GCPTR	crates/perry-ext-net/src/lib.rs	i64
 js_ext_net_socket_connect	NR_GCPTR	crates/perry-ext-net/src/lib.rs	i64
 js_ext_tls_connect	NR_GCPTR	crates/perry-ext-net/src/tls.rs	i64
-js_http_agent_create_connection	NR_GCPTR	crates/perry-ext-http/src/agent.rs	i64
-js_http_agent_create_socket	NR_GCPTR	crates/perry-ext-http/src/agent.rs	i64
-js_http_agent_destroy	NR_HANDLE_ID	crates/perry-ext-http/src/agent.rs	Handle
 js_http_agent_new	NR_HANDLE_ID	crates/perry-ext-http/src/agent.rs	Handle
 js_http_client_request_destroy	NR_HANDLE_ID	crates/perry-ext-http/src/client_request_surface.rs	Handle
 js_http_client_request_end_full	NR_HANDLE_ID	crates/perry-ext-http/src/client_outgoing.rs	Handle

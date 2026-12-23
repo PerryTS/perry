@@ -736,17 +736,17 @@ pub(crate) unsafe fn handle_error_event(request_handle: Handle, error_message: &
     }
 }
 
-/// Drain handler for `PendingHttpEvent::RefusedIdentity`: `'error'` listeners
+/// Drain handler for `PendingHttpEvent::ProgramError`: `'error'` listeners
 /// get the very value `checkServerIdentity` returned, or the one the program
 /// or its socket failed with (`agent::connect`), as in Node, then `'close'`. Suppressed once the request already completed.
 ///
 /// # Safety
 ///
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn handle_refused_identity_event(request_handle: Handle) {
+pub(crate) unsafe fn handle_program_error_event(request_handle: Handle) {
     unsafe {
         let refusal = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            let bits = std::mem::take(&mut req.refused_identity_bits);
+            let bits = std::mem::take(&mut req.program_error_bits);
             let incoming = req.incoming_handle;
             (!std::mem::replace(&mut req.completed, true)).then_some((bits, incoming))
         })

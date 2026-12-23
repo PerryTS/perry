@@ -611,7 +611,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| string_value(&req.method))
                 .unwrap_or_else(undefined_value)
         }
-        "agent" => unsafe { crate::request_agent::property(handle)? },
+        "agent" => crate::request_agent::property(handle)?,
         "protocol" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             url::Url::parse(&req.url)
                 .map(|u| string_value(&format!("{}:", u.scheme())))

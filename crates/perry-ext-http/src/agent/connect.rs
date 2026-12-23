@@ -32,27 +32,31 @@ pub(crate) enum Connection {
 unsafe extern "C" {
     fn js_object_delete_dynamic_value(object: f64, key: f64) -> i32;
     fn js_value_is_closure(value_bits: i64) -> i32;
-    fn js_native_module_property_by_name(
-        module: *const u8,
-        module_len: usize,
-        property: *const u8,
-        property_len: usize,
-    ) -> f64;
+    fn js_value_typeof_tag(value: f64) -> u32;
+    fn js_object_get_prototype_of(value: f64) -> f64;
+    fn js_handle_has_own_properties(value: f64) -> i32;
+    fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64;
 }
 
 unsafe extern "C-unwind" {
     fn js_object_assign_one(target: f64, source: f64) -> f64;
+    fn js_throw_type_error_not_a_function(
+        kind: *const u8,
+        kind_len: usize,
+        name: *const u8,
+        name_len: usize,
+    ) -> !;
 }
 
 /// The methods Node's Agent calls on itself for a request. One that is not
-/// built in makes the program responsible for the connection.
-const HOOKS: [&[u8]; 6] = [
-    b"addRequest",
-    b"createSocket",
-    b"createConnection",
-    b"keepSocketAlive",
-    b"reuseSocket",
-    b"getName",
+/// built in makes the program responsible for the connection, as a program's
+/// own `addRequest` does.
+const HOOKS: [&str; 5] = [
+    "createSocket",
+    "createConnection",
+    "keepSocketAlive",
+    "reuseSocket",
+    "getName",
 ];
 
 fn undefined() -> f64 {
@@ -87,12 +91,30 @@ pub(crate) fn request_of(value: f64) -> Handle {
     }
 }
 
+/// `typeof value === "function"`.
 pub(super) fn is_function(value: f64) -> bool {
-    unsafe { js_value_is_closure(value.to_bits() as i64) != 0 }
+    const FUNCTION: u32 = 5;
+    unsafe { js_value_typeof_tag(value) == FUNCTION }
+}
+
+/// `this[name](...args)` on an Agent, as Node's Agent calls its own methods.
+unsafe fn call_method(agent: f64, name: &'static str, args: &[f64]) -> f64 {
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
+    let method = unsafe { runtime_get(agent.get(), name.as_bytes()) };
+    if !is_function(method) {
+        let callee = format!("this.{name}");
+        unsafe {
+            js_throw_type_error_not_a_function(std::ptr::null(), 0, callee.as_ptr(), callee.len())
+        };
+    }
+    let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
+    unsafe { call_value(method, JsThis::from_f64(agent.get()), &args) }
 }
 
 fn is_built_in(value: f64) -> bool {
-    if !is_function(value) {
+    if unsafe { js_value_is_closure(value.to_bits() as i64) } == 0 {
         return false;
     }
     let code = unsafe { (*(*(socket_address(value) as *const RawClosureHeader)).info).code };
@@ -118,50 +140,55 @@ fn set_connection(request: Handle, connection: Connection) {
     }
 }
 
-/// Throw unless `agent` can be asked for a connection, as Node's
-/// `ClientRequest` does. `undefined`, `null` and `false` name no agent.
-pub(crate) unsafe fn validate(agent: f64) {
+/// Whether the program connects for a request on `agent`. Throws unless the
+/// agent can be asked for a connection, as Node's `ClientRequest` does;
+/// `undefined`, `null` and `false` name no agent.
+pub(crate) unsafe fn connects(agent: f64) -> bool {
     let value = JsValue::from_bits(agent.to_bits());
     if value.is_undefined() || value.is_null() || agent.to_bits() == JsValue::FALSE.bits() {
-        return;
+        return false;
     }
-    if !is_function(unsafe { runtime_get(agent, b"addRequest") }) {
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    // An Agent handle without own properties has only what it inherits, so its
+    // prototype is looked up once.
+    let proto = if value.is_handle() && unsafe { js_handle_has_own_properties(agent.get()) } == 0 {
+        unsafe { js_object_get_prototype_of(agent.get()) }
+    } else {
+        undefined()
+    };
+    let inherits = JsValue::from_bits(proto.to_bits()).is_pointer();
+    let proto = scope.root_nanbox(proto);
+    let method = |name: &'static str| unsafe {
+        if inherits {
+            let key = string_value(name);
+            js_reflect_get(proto.get(), key, agent.get())
+        } else {
+            runtime_get(agent.get(), name.as_bytes())
+        }
+    };
+    let add_request = method("addRequest");
+    if !is_function(add_request) {
         perry_ffi::throw_with_code(
             "The \"options.agent\" property must be one of Agent-like Object, undefined, or false.",
             "ERR_INVALID_ARG_TYPE",
             ErrorKind::TypeError,
         );
     }
+    !is_built_in(add_request) || HOOKS.iter().any(|name| !is_built_in(method(name)))
 }
 
-/// Whether the program connects for a request on `agent`.
-pub(crate) unsafe fn connects(agent: f64) -> bool {
-    let value = JsValue::from_bits(agent.to_bits());
-    if !value.is_pointer() && !value.is_handle() {
-        return false;
-    }
-    let scope = TransientRootScope::enter();
-    let agent = scope.root_nanbox(agent);
-    HOOKS
-        .iter()
-        .any(|name| !is_built_in(unsafe { runtime_get(agent.get(), name) }))
-}
-
-/// `http(s).Agent.prototype[name]`, which an Agent handle inherits.
+/// What an Agent handle inherits as `name`, from whatever prototype it has now.
 pub(super) unsafe fn inherited(handle: Handle, name: &str) -> f64 {
-    let module = if is_https(handle) { "https" } else { "http" };
     let scope = TransientRootScope::enter();
     unsafe {
-        let class = js_native_module_property_by_name(
-            module.as_ptr(),
-            module.len(),
-            b"Agent".as_ptr(),
-            b"Agent".len(),
-        );
-        let proto = scope.root_nanbox(runtime_get(class, b"prototype"));
-        f64::from_bits(
-            perry_ffi::object_field_by_name(JsValue::from_bits(proto.get().to_bits()), name).bits(),
-        )
+        let proto = scope.root_nanbox(js_object_get_prototype_of(handle_value(handle)));
+        let value = JsValue::from_bits(proto.get().to_bits());
+        if !value.is_pointer() && !value.is_handle() {
+            return undefined();
+        }
+        let key = string_value(name);
+        js_reflect_get(proto.get(), key, handle_value(handle))
     }
 }
 
@@ -282,7 +309,7 @@ pub(crate) unsafe fn begin(request: Handle, agent: f64, options: f64, from_url: 
         }
         let result = call_catching(|| {
             let args = [request_value(request), options.get()];
-            runtime_call(agent.get(), b"addRequest", &args)
+            call_method(agent.get(), "addRequest", &args)
         });
         if let Some(error) = result.thrown {
             let error = scope.root_nanbox(error);
@@ -328,7 +355,7 @@ unsafe fn acquire(request: Handle, handle: Handle, key: &str) {
             let socket = scope.root_addr(socket);
             if client_turnloop::idle(request, handle_value(socket.get())) {
                 let args = [handle_value(socket.get()), request_value(request)];
-                runtime_call(agent.get(), b"reuseSocket", &args);
+                call_method(agent.get(), "reuseSocket", &args);
                 return settle(request, handle_value(socket.get()), undefined());
             }
             if let Some(req) = get_handle_mut::<ClientRequestHandle>(request) {
@@ -352,7 +379,7 @@ unsafe fn create(request: Handle) {
     let options = scope.root_nanbox(f64::from_bits(options));
     let callback = scope.root_nanbox(socket_callback(request));
     let args = [request_value(request), options.get(), callback.get()];
-    unsafe { runtime_call(agent.get(), b"createSocket", &args) };
+    unsafe { call_method(agent.get(), "createSocket", &args) };
 }
 
 /// A request that waited in the queue got a slot: `socket` is the one the
@@ -386,8 +413,8 @@ pub(crate) unsafe fn resume(request: Handle, socket: Handle) {
 pub(crate) fn fail(request: Handle, error: f64) {
     if let Some(req) = get_handle_mut::<ClientRequestHandle>(request) {
         req.connection = Connection::Started;
-        req.refused_identity_bits = error.to_bits();
-        push_event(PendingHttpEvent::RefusedIdentity {
+        req.program_error_bits = error.to_bits();
+        push_event(PendingHttpEvent::ProgramError {
             request_handle: request,
         });
     }
@@ -501,8 +528,7 @@ pub(crate) unsafe fn keeps_socket(request: Handle) -> bool {
     let agent = scope.root_nanbox(f64::from_bits(agent));
     let socket = scope.root_nanbox(handle_value(socket));
     unsafe {
-        let result =
-            call_catching(|| runtime_call(agent.get(), b"keepSocketAlive", &[socket.get()]));
+        let result = call_catching(|| call_method(agent.get(), "keepSocketAlive", &[socket.get()]));
         if let Some(error) = result.thrown {
             net::uncaught(error);
             return false;
@@ -618,7 +644,7 @@ unsafe extern "C" fn proto_add_request(
             own = record.get();
         }
         let options = scope.root_nanbox(merged(agent.get(), request, own));
-        let name = runtime_call(agent.get(), b"getName", &[options.get()]);
+        let name = call_method(agent.get(), "getName", &[options.get()]);
         let key = JsValue::from_bits(name.to_bits())
             .to_owned_string()
             .unwrap_or_default();
@@ -684,7 +710,7 @@ unsafe extern "C" fn proto_create_socket(
     let request = check_request(req);
     unsafe {
         let options = scope.root_nanbox(merged(agent.get(), request, options.get()));
-        let name = scope.root_nanbox(runtime_call(agent.get(), b"getName", &[options.get()]));
+        let name = scope.root_nanbox(call_method(agent.get(), "getName", &[options.get()]));
         runtime_set(options.get(), b"_agentKey", name.get());
         runtime_set(options.get(), b"encoding", null());
         let timeout = get_handle::<ClientRequestHandle>(request).and_then(|req| req.timeout_ms);
@@ -699,7 +725,7 @@ unsafe extern "C" fn proto_create_socket(
         }
         let callback = scope.root_nanbox(once(callback.get()));
         let args = [options.get(), callback.get()];
-        let socket = runtime_call(agent.get(), b"createConnection", &args);
+        let socket = call_method(agent.get(), "createConnection", &args);
         if truthy(socket) {
             call_value(callback.get(), JsThis::UNDEFINED, &[null(), socket]);
         }
@@ -780,7 +806,7 @@ unsafe extern "C" fn proto_get_name(_: *const RawClosureHeader, _: JsThis, optio
 }
 
 unsafe extern "C" fn proto_destroy(_: *const RawClosureHeader, this: JsThis) -> f64 {
-    js_http_agent_destroy(request_agent::native(this.as_f64()));
+    destroy_agent(request_agent::native(this.as_f64()));
     undefined()
 }
 
