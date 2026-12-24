@@ -334,6 +334,12 @@ pub(super) unsafe fn array_own_enumerable(
     let hidden = |live: *const ArrayHeader, key: &str| {
         super::super::get_property_attrs(live as usize, key).is_some_and(|a| !a.enumerable())
     };
+    // Asked once: the answer can cost a walk over the named keys. Without
+    // element attributes no element is an accessor, so no code runs here that
+    // could add one.
+    let with_attributes = source.with_const_ptr::<ArrayHeader, _>(|source_ptr| {
+        crate::array::array_has_element_descriptors(source_ptr)
+    });
     let mut index = 0u32;
     loop {
         let live = source.with_const_ptr::<ArrayHeader, _>(|source_ptr| clean_arr_ptr(source_ptr));
@@ -343,9 +349,7 @@ pub(super) unsafe fn array_own_enumerable(
         let slot = *(crate::array::array_elements_ptr(live) as *const u64).add(index as usize);
         // A slot holds an element whatever its attributes are; those are with
         // its key in the named layout.
-        if slot != crate::value::TAG_HOLE
-            && !(crate::array::array_has_element_descriptors_resolved(live)
-                && hidden(live, &index.to_string()))
+        if slot != crate::value::TAG_HOLE && !(with_attributes && hidden(live, &index.to_string()))
         {
             // `Get` only when the value is wanted: a getter runs for
             // values / entries, never for keys.

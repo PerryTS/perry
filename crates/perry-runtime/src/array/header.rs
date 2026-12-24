@@ -113,9 +113,18 @@ pub(crate) unsafe fn array_has_element_descriptors_resolved(live: *const ArrayHe
     !named.is_null() && named_layout_holds_element_descriptors(named)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often a named layout was searched for element attributes.
+    pub(super) static ELEMENT_DESCRIPTOR_SEARCHES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 unsafe fn named_layout_holds_element_descriptors(
     named: *const crate::object::ObjectHeader,
 ) -> bool {
+    #[cfg(test)]
+    ELEMENT_DESCRIPTOR_SEARCHES.with(|n| n.set(n.get() + 1));
     // Once the holder has an overflow it is the key-order authority (object
     // model step 4): its keys column lists every own key, fixed or not.
     let table = crate::object::overflow::keys_array(named);

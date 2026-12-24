@@ -519,3 +519,31 @@ fn element_descriptor_fact_reads_the_named_holders_overflow() {
         assert_elements(arr, &[1.0, 2.0, 3.0]);
     }
 }
+
+/// The search can walk every named key, so `Object.keys` must not repeat it for
+/// each element.
+#[test]
+fn object_keys_searches_for_element_attributes_once_whatever_the_length() {
+    let _global = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        // An array with an element attribute anywhere turns the search on.
+        crate::object::set_property_attrs(
+            pushed(&[1.0]) as usize,
+            "0".to_string(),
+            crate::object::PropertyAttrs::new(true, false, true),
+        );
+        let searches = |length: usize| {
+            let arr = set(pushed(&vec![1.0; length]), "name", 1.0);
+            let before = header::ELEMENT_DESCRIPTOR_SEARCHES.with(std::cell::Cell::get);
+            let keys = crate::object::js_object_keys(arr.cast());
+            assert_eq!(js_array_length(keys), length as u32 + 1);
+            header::ELEMENT_DESCRIPTOR_SEARCHES.with(std::cell::Cell::get) - before
+        };
+        // Up to 100,000 elements `Object.keys` takes a path without the search.
+        let short = searches(100_001);
+        assert!(short > 0, "premise: the search is on");
+        assert_eq!(searches(100_101), short);
+    }
+}
