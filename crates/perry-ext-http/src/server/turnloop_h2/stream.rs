@@ -44,6 +44,11 @@
 //!    connection answers `REFUSED_STREAM` to new streams long before its peer's
 //!    `MAX_CONCURRENT_STREAMS` would. [`terminate`] releases the remainder.
 //!
+//! A **client** stream is delivered as it arrives, so its reader is the
+//! downstream consumer: [`on_client_data`] returns the connection's share of
+//! the window at once, which keeps the sibling streams moving, and the
+//! stream's own share only while its reader keeps up ([`grant_stream`]).
+//!
 //! The write side is the mirror image. `send_data` returns the number of bytes
 //! it accepted and **zero** when the peer's window is shut; the remainder stays
 //! in `H2Stream::outbox` and is retried from `Event::WindowUpdate`. That is
@@ -58,11 +63,15 @@ use turnloop_http::http1::Header;
 use turnloop_http::http2::{HeadersKind, Role};
 
 use super::conn::{flush, H2Conn};
+use crate::server::http2_server::Http2PendingEvent;
 use crate::server::response::ResponseShape;
 
 /// Node's `http2.constants.NGHTTP2_*` error codes used here.
+const PROTOCOL_ERROR: u32 = 1;
 const INTERNAL_ERROR: u32 = 2;
+const FLOW_CONTROL_ERROR: u32 = 3;
 const REFUSED_STREAM: u32 = 7;
+const CANCEL: u32 = 8;
 
 /// `res.write()`'s boolean, and Node's default stream high-water mark.
 const HIGH_WATER_MARK: usize = 16 * 1024;
@@ -87,8 +96,10 @@ pub(crate) struct H2Stream {
     /// Server side: the `IncomingMessage` / `ServerResponse` pair.
     pub(crate) request_handle: i64,
     pub(crate) response_handle: i64,
-    /// Request (server) or response (client) headers, lowercase-keyed.
+    /// Request headers, lowercase-keyed.
     pub(crate) headers: HashMap<String, String>,
+    /// The same block as it came, pseudo-headers included.
+    pub(crate) block: Vec<(String, String)>,
     pub(crate) raw_headers: Vec<(String, String)>,
     /// Inbound body, buffered until the message is complete.
     pub(crate) body: Vec<u8>,
@@ -114,18 +125,25 @@ pub(crate) struct H2Stream {
     /// Received-but-unreleased bytes, mirroring the core's own counter so the
     /// remainder can be returned when the stream terminates.
     pub(crate) unreleased: u32,
-    /// Part of `unreleased` deliberately held back by the memory bound.
+    /// Server: part of `unreleased` deliberately held back by the memory bound.
+    /// Client: the stream window its reader has not earned back yet.
     pub(crate) withheld: u32,
+    /// A client stream the peer has not heard of yet: its head, and whether
+    /// that ends it. `h2_id` is a placeholder until it opens.
+    pub(crate) pending_head: Option<(Vec<Header>, bool)>,
+    /// A client write was answered `false`: its `'drain'` is owed.
+    pub(crate) blocked: bool,
 }
 
 impl H2Stream {
-    fn new(h2_id: u32) -> Self {
+    pub(crate) fn new(h2_id: u32) -> Self {
         Self {
             h2_id,
             handle: 0,
             request_handle: 0,
             response_handle: 0,
             headers: HashMap::new(),
+            block: Vec::new(),
             raw_headers: Vec::new(),
             body: Vec::new(),
             trailers: Vec::new(),
@@ -141,21 +159,14 @@ impl H2Stream {
             no_body: false,
             unreleased: 0,
             withheld: 0,
+            pending_head: None,
+            blocked: false,
         }
     }
 }
 
-/// A `session.request()` issued before the transport was ready.
-///
-/// The body travels with it: a `stream.end(body)` that races the TCP connect
-/// must produce HEADERS and DATA in that order on one stream, and holding the
-/// bytes here is the only way to guarantee it — the stream does not exist yet,
-/// so there is nowhere else to put them.
-pub(crate) struct QueuedOpen {
-    pub(crate) stream_handle: i64,
-    pub(crate) headers: Vec<(String, String)>,
-    pub(crate) body: Vec<u8>,
-}
+/// The placeholder ids of streams that are not open: no stream has the top bit.
+const PENDING_ID: u32 = 0x8000_0000;
 
 fn index_of(conn: &H2Conn, h2_id: u32) -> Option<usize> {
     conn.streams.iter().position(|s| s.h2_id == h2_id)
@@ -172,6 +183,8 @@ pub(crate) fn on_peer_settings(conn: &mut H2Conn) {
     // core's `Event::Settings` (see conn.rs's module docs).
     let settings = conn.peer_settings.take().unwrap_or_default();
     crate::server::http2_server::queue_turnloop_remote_settings(session, settings);
+    // The peer may take more streams at once now.
+    open_pending(conn);
 }
 
 /// `kind` comes from the protocol core, which enforces the distinction between
@@ -184,6 +197,9 @@ pub(crate) fn on_headers(
     end_stream: bool,
     kind: HeadersKind,
 ) {
+    if conn.role == Role::Client {
+        return on_client_headers(conn, h2_id, headers, end_stream, kind);
+    }
     let i = match index_of(conn, h2_id) {
         Some(i) => i,
         None => {
@@ -192,9 +208,7 @@ pub(crate) fn on_headers(
         }
     };
     if kind == HeadersKind::Informational {
-        // A 1xx does not open the message; Node surfaces it separately and
-        // Perry has no surface for it yet, so it is dropped rather than
-        // mistaken for the real head.
+        // Only a response has one.
         return;
     }
     if kind == HeadersKind::Trailers {
@@ -212,15 +226,13 @@ pub(crate) fn on_headers(
             conn.streams[i]
                 .headers
                 .insert(h.name.to_ascii_lowercase(), value.clone());
+            conn.streams[i].block.push((h.name.clone(), value.clone()));
             if !h.name.starts_with(':') {
                 conn.streams[i].raw_headers.push((h.name.clone(), value));
             }
         }
         conn.streams[i].head_received = true;
         conn.streams[i].bodyless = end_stream;
-        if conn.role == Role::Client {
-            complete_client_head(conn, i);
-        }
     }
     if end_stream {
         conn.streams[i].remote_end = true;
@@ -237,6 +249,9 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
         return;
     };
     let len = bytes.len() as u32;
+    if conn.role == Role::Client {
+        return on_client_data(conn, i, bytes, end_stream);
+    }
     conn.streams[i].unreleased += len;
     conn.buffered += bytes.len();
     conn.streams[i].body.extend_from_slice(&bytes);
@@ -312,10 +327,7 @@ fn complete_inbound(conn: &mut H2Conn, i: usize) {
     }
     conn.streams[i].dispatched = true;
     let held = conn.streams[i].body.len();
-    match conn.role {
-        Role::Server => dispatch_request(conn, i),
-        Role::Client => complete_client_body(conn, i),
-    }
+    dispatch_request(conn, i);
     conn.buffered = conn.buffered.saturating_sub(held);
     release_withheld(conn);
 }
@@ -364,11 +376,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
         h2_id as u64,
         request_handle,
     );
-    let headers_vec: Vec<(String, String)> = stream
-        .headers
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let headers_vec = std::mem::take(&mut stream.block);
 
     let has_stream_listener =
         crate::server::http2_server::server_has_stream_listener(server_handle);
@@ -377,7 +385,6 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
             session_handle,
             0,
             h2_id as i64,
-            headers_vec.clone(),
         )
     } else {
         0
@@ -400,29 +407,91 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
 
 // ── Client inbound ──────────────────────────────────────────────────────────
 
-fn complete_client_head(conn: &mut H2Conn, i: usize) {
-    let stream = &conn.streams[i];
-    if stream.handle == 0 {
+/// Each block is one event of the stream, by the names of Node's
+/// `onSessionHeaders`.
+fn on_client_headers(
+    conn: &mut H2Conn,
+    h2_id: u32,
+    headers: Vec<Header>,
+    end_stream: bool,
+    kind: HeadersKind,
+) {
+    // A stream this side already let go of.
+    let Some(i) = index_of(conn, h2_id) else {
         return;
+    };
+    let event = match kind {
+        HeadersKind::Informational => "headers",
+        HeadersKind::Trailers => "trailers",
+        _ => "response",
+    };
+    let headers = headers
+        .into_iter()
+        .map(|h| (h.name, String::from_utf8_lossy(&h.value).into_owned()))
+        .collect();
+    crate::server::http2_server::push_h2_event(Http2PendingEvent::ClientHeaders {
+        stream_handle: conn.streams[i].handle,
+        event,
+        headers,
+        // END_HEADERS, and END_STREAM.
+        flags: 4 | u32::from(end_stream),
+    });
+    if end_stream {
+        client_remote_end(conn, i, true);
     }
-    crate::server::http2_server::queue_turnloop_client_response(
-        stream.handle,
-        stream.headers.clone(),
-    );
 }
 
-fn complete_client_body(conn: &mut H2Conn, i: usize) {
+fn on_client_data(conn: &mut H2Conn, i: usize, bytes: Vec<u8>, end_stream: bool) {
+    let len = bytes.len() as u32;
     let stream = &mut conn.streams[i];
-    let handle = stream.handle;
-    if handle == 0 {
-        return;
+    let (h2_id, handle) = (stream.h2_id, stream.handle);
+    stream.withheld = stream.withheld.saturating_add(len);
+    let window = conn.settings.initial_window_size as usize;
+    if stream.withheld as usize > window.max(conn.max_session_memory) {
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.reset(h2_id, FLOW_CONTROL_ERROR);
+        }
+        return on_reset(conn, h2_id, FLOW_CONTROL_ERROR);
     }
-    let body = std::mem::take(&mut stream.body);
-    let trailers = std::mem::take(&mut stream.trailers);
-    crate::server::http2_server::queue_turnloop_client_body(handle, body, trailers);
-    // The response is complete; retire the record so its core slot is reused.
+    super::conn::release_connection_window(conn, h2_id, len);
+    if !bytes.is_empty() {
+        crate::server::http2_server::push_h2_event(Http2PendingEvent::ClientData {
+            stream_handle: handle,
+            body: bytes,
+        });
+    }
+    if end_stream {
+        client_remote_end(conn, i, false);
+    }
+}
+
+fn client_remote_end(conn: &mut H2Conn, i: usize, bodyless: bool) {
+    let stream = &mut conn.streams[i];
+    stream.remote_end = true;
     let h2_id = stream.h2_id;
-    retire(conn, h2_id);
+    crate::server::http2_server::push_h2_event(Http2PendingEvent::ClientEnd {
+        stream_handle: stream.handle,
+        bodyless,
+    });
+    if stream.local_end {
+        retire(conn, h2_id);
+        open_pending(conn);
+    }
+}
+
+/// The reader of a client stream keeps up: the peer may send as much again.
+pub(crate) fn grant_stream(target: Target, h2_id: u32) {
+    super::conn::with_owned(target, |conn| {
+        let Some(i) = index_of(conn, h2_id) else {
+            return;
+        };
+        let stream = &mut conn.streams[i];
+        let n = std::mem::take(&mut stream.withheld);
+        if n == 0 || stream.remote_end {
+            return;
+        }
+        super::conn::write_window_update(conn, h2_id, n);
+    });
 }
 
 // ── Terminal events ─────────────────────────────────────────────────────────
@@ -441,7 +510,7 @@ pub(crate) fn on_reset(conn: &mut H2Conn, h2_id: u32, code: u32) {
     if request_handle != 0 {
         crate::server::server::note_turnloop_request_aborted(request_handle);
     }
-    terminate(conn, h2_id, None);
+    terminate(conn, h2_id, false);
 }
 
 pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: Vec<u8>) {
@@ -454,7 +523,7 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
     let doomed: Vec<u32> = conn
         .streams
         .iter()
-        .filter(|s| conn.role == Role::Client && s.h2_id > last_stream)
+        .filter(|s| conn.role == Role::Client && s.pending_head.is_none() && s.h2_id > last_stream)
         .map(|s| s.h2_id)
         .collect();
     for h2_id in doomed {
@@ -464,8 +533,14 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
                 crate::server::http2_server::queue_turnloop_stream_reset(handle, REFUSED_STREAM);
             }
         }
-        terminate(conn, h2_id, None);
+        // The core counts the stream as active, and never drains, until then.
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.reset(h2_id, CANCEL);
+        }
+        terminate(conn, h2_id, false);
     }
+    // The peer takes no new stream.
+    open_pending(conn);
 }
 
 pub(crate) fn on_ping(conn: &mut H2Conn, ack: bool, data: [u8; 8]) {
@@ -483,7 +558,7 @@ pub(crate) fn on_ping(conn: &mut H2Conn, ack: bool, data: [u8; 8]) {
 ///
 /// Releasing before dropping the record is what keeps the core's stream table
 /// from filling with closed-but-uncollectable slots (see the module docs).
-pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, error: Option<&str>) {
+pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, lost: bool) {
     let Some(i) = index_of(conn, h2_id) else {
         return;
     };
@@ -491,9 +566,9 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, error: Option<&str>) {
     let request_handle = conn.streams[i].request_handle;
     let held = conn.streams[i].body.len();
     conn.buffered = conn.buffered.saturating_sub(held);
-    if let Some(message) = error {
+    if lost {
         if handle != 0 {
-            crate::server::http2_server::queue_turnloop_stream_error(handle, message);
+            crate::server::http2_server::queue_turnloop_stream_error(handle);
         }
         if request_handle != 0 {
             crate::server::server::note_turnloop_request_aborted(request_handle);
@@ -501,6 +576,24 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, error: Option<&str>) {
     }
     retire(conn, h2_id);
     release_withheld(conn);
+}
+
+/// The `Http2Stream` of `h2_id`, made by `make` when it has none. `None` when
+/// the transport let go of the stream.
+pub(crate) fn stream_handle(target: Target, h2_id: u32, make: impl FnOnce() -> i64) -> Option<i64> {
+    let known = super::conn::peek(target, |conn| {
+        index_of(conn, h2_id).map(|i| conn.streams[i].handle)
+    })??;
+    if known != 0 {
+        return Some(known);
+    }
+    let handle = make();
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            conn.streams[i].handle = handle;
+        }
+    });
+    Some(handle)
 }
 
 /// Whether `h2_id` is still open here.
@@ -544,28 +637,15 @@ fn retire(conn: &mut H2Conn, h2_id: u32) {
 /// the connection-specific headers in [`FORBIDDEN`] must be dropped: a handler
 /// that sets `Connection: close` on an HTTP/2 response is legal Node and would
 /// otherwise take the session down with a PROTOCOL_ERROR.
-pub(crate) fn response_headers(
-    status: u16,
-    headers: &[(String, String)],
-    body_len: Option<usize>,
-) -> Vec<Header> {
-    let mut out = Vec::with_capacity(headers.len() + 2);
+pub(crate) fn response_headers(status: u16, headers: &[(String, String)]) -> Vec<Header> {
+    let mut out = Vec::with_capacity(headers.len() + 1);
     out.push(Header::new(":status", status.to_string()));
-    let mut seen_length = false;
     for (name, value) in headers {
         let lower = name.to_ascii_lowercase();
         if lower.starts_with(':') || FORBIDDEN.contains(&lower.as_str()) {
             continue;
         }
-        if lower == "content-length" {
-            seen_length = true;
-        }
         out.push(Header::new(&lower, value.clone()));
-    }
-    if !seen_length {
-        if let Some(len) = body_len {
-            out.push(Header::new("content-length", len.to_string()));
-        }
     }
     out
 }
@@ -585,22 +665,15 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
         let head_request = conn.streams[i].no_body;
         let body = shape.body;
         let forbidden = body_forbidden(shape.status, head_request);
-        // A HEAD response advertises the length it *would* have sent; the core
-        // suppresses the body itself once it knows the request was a HEAD.
-        let advertised = if forbidden && !head_request {
-            None
-        } else {
-            Some(body.len())
-        };
-        let headers = response_headers(shape.status, &shape.headers, advertised);
-        let end_now = (body.is_empty() || forbidden) && shape.trailers.is_empty();
+        let headers = response_headers(shape.status, &shape.headers);
+        let end_now = forbidden || (body.is_empty() && shape.trailers.is_empty());
         if !send_head(conn, i, &headers, end_now) {
             // `send_head` reset the stream; the RST_STREAM is in the core's
             // output and still has to reach the peer.
             flush(conn);
             return;
         }
-        if forbidden || end_now {
+        if end_now {
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
             // The HEADERS frame is the whole response. Without this the frame
@@ -617,11 +690,13 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
     });
 }
 
-/// `res.flushHeaders()` / the first `res.write(...)`: send the head now.
+/// `res.flushHeaders()` / the first `res.write(...)`: send the head now, or
+/// with what the caller flushes next (`defer_head`).
 pub(crate) fn h2_begin_stream(
     conn_id: impl Into<Target>,
     h2_id: u32,
     shape: ResponseShape,
+    defer_head: bool,
 ) -> bool {
     let conn_id = conn_id.into();
     super::conn::with_owned(conn_id, |conn| {
@@ -631,7 +706,7 @@ pub(crate) fn h2_begin_stream(
         let head_request = conn.streams[i].no_body;
         let forbidden = body_forbidden(shape.status, head_request);
         // A streaming response has no known length unless the handler set one.
-        let headers = response_headers(shape.status, &shape.headers, None);
+        let headers = response_headers(shape.status, &shape.headers);
         if !send_head(conn, i, &headers, forbidden) {
             flush(conn);
             return false;
@@ -640,7 +715,10 @@ pub(crate) fn h2_begin_stream(
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
         }
-        flush(conn);
+        // No body follows a head that ended the stream.
+        if forbidden || !defer_head {
+            flush(conn);
+        }
         true
     })
     .unwrap_or(false)
@@ -660,9 +738,28 @@ pub(crate) fn h2_send_body(conn_id: impl Into<Target>, h2_id: u32, bytes: &[u8])
         conn.streams[i].outbox.extend_from_slice(bytes);
         pump_outbox(conn);
         flush(conn);
-        Some(writable_below_watermark(conn, h2_id))
+        let below = writable_below_watermark(conn, h2_id);
+        if let Some(i) = index_of(conn, h2_id).filter(|_| conn.role == Role::Client) {
+            conn.streams[i].blocked |= !below;
+        }
+        Some(below)
     })
     .flatten()
+}
+
+/// The last piece of a body leaves with the end that follows it.
+pub(crate) fn h2_hold_body(conn_id: impl Into<Target>, h2_id: u32, bytes: Vec<u8>) {
+    super::conn::with_owned(conn_id, |conn| {
+        let Some(i) = index_of(conn, h2_id).filter(|i| !conn.streams[*i].no_body) else {
+            return;
+        };
+        let outbox = &mut conn.streams[i].outbox;
+        if outbox.is_empty() {
+            *outbox = bytes;
+        } else {
+            outbox.extend_from_slice(&bytes);
+        }
+    });
 }
 
 /// A streaming `res.end()`: close the body framing and finish the stream.
@@ -679,6 +776,7 @@ pub(crate) fn h2_finish_body(
         conn.streams[i].outbox_end = true;
         conn.streams[i].send_trailers = trailers.to_vec();
         pump_outbox(conn);
+        open_pending(conn);
         flush(conn);
     });
 }
@@ -690,10 +788,12 @@ pub(crate) fn destroy_stream(conn_id: impl Into<Target>, h2_id: u32, code: u32) 
         if index_of(conn, h2_id).is_none() {
             return;
         }
-        if let Some(core) = conn.core.as_mut() {
+        let pending = index_of(conn, h2_id).is_some_and(|i| conn.streams[i].pending_head.is_some());
+        if let Some(core) = conn.core.as_mut().filter(|_| !pending) {
             let _ = core.reset(h2_id, code);
         }
-        terminate(conn, h2_id, None);
+        terminate(conn, h2_id, false);
+        open_pending(conn);
         flush(conn);
     });
     maybe_drain(conn_id);
@@ -720,7 +820,7 @@ fn send_head(conn: &mut H2Conn, i: usize, headers: &[Header], end_stream: bool) 
             if let Some(core) = conn.core.as_mut() {
                 let _ = core.reset(h2_id, INTERNAL_ERROR);
             }
-            terminate(conn, h2_id, Some("ERR_HTTP2_INVALID_HEADERS"));
+            terminate(conn, h2_id, true);
             false
         }
     }
@@ -733,6 +833,7 @@ fn send_head(conn: &mut H2Conn, i: usize, headers: &[Header], end_stream: bool) 
 /// event would move one 16 KiB frame per round trip.
 pub(crate) fn pump_outbox(conn: &mut H2Conn) {
     let mut finished: Vec<u32> = Vec::new();
+    let mut refused: Vec<u32> = Vec::new();
     let ids: Vec<u32> = conn.streams.iter().map(|s| s.h2_id).collect();
     for h2_id in ids {
         let Some(i) = index_of(conn, h2_id) else {
@@ -741,12 +842,13 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
         if !conn.streams[i].headers_sent || conn.streams[i].local_end {
             continue;
         }
+        // Dropped from the outbox at once, not a frame at a time.
+        let mut sent = 0;
         loop {
-            let (offset, end, remaining) = {
+            let (end, remaining) = {
                 let s = &conn.streams[i];
-                (0usize, s.outbox_end, s.outbox.len())
+                (s.outbox_end, s.outbox.len() - sent)
             };
-            let _ = offset;
             if remaining == 0 && !end {
                 break;
             }
@@ -755,18 +857,16 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
             let accepted = {
                 let H2Conn { core, streams, .. } = &mut *conn;
                 let Some(core) = core.as_mut() else { break };
-                match core.send_data(h2_id, &streams[i].outbox, end_with_data) {
+                match core.send_data(h2_id, &streams[i].outbox[sent..], end_with_data) {
                     Ok(n) => n,
                     Err(_) => {
-                        finished.push(h2_id);
+                        refused.push(h2_id);
                         break;
                     }
                 }
             };
-            if accepted > 0 {
-                conn.streams[i].outbox.drain(..accepted);
-            }
-            let drained = conn.streams[i].outbox.is_empty();
+            sent += accepted;
+            let drained = conn.streams[i].outbox.len() == sent;
             if drained && end {
                 if end_with_data {
                     conn.streams[i].local_end = true;
@@ -776,8 +876,12 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                         .iter()
                         .map(|(k, v)| Header::new(&k.to_ascii_lowercase(), v.clone()))
                         .collect();
-                    if let Some(core) = conn.core.as_mut() {
-                        let _ = core.send_headers(h2_id, &trailers, true);
+                    let Some(core) = conn.core.as_mut() else {
+                        break;
+                    };
+                    if core.send_headers(h2_id, &trailers, true).is_err() {
+                        refused.push(h2_id);
+                        break;
                     }
                     conn.streams[i].local_end = true;
                 }
@@ -789,9 +893,21 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                 break;
             }
         }
+        conn.streams[i].outbox.drain(..sent);
     }
     for h2_id in finished {
         finish_stream(conn, h2_id);
+    }
+    // The body contradicts its content-length, which the peer would answer
+    // with this reset, or the trailers are malformed.
+    for h2_id in refused {
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.reset(h2_id, PROTOCOL_ERROR);
+        }
+        match conn.role {
+            Role::Client => on_reset(conn, h2_id, PROTOCOL_ERROR),
+            Role::Server => terminate(conn, h2_id, true),
+        }
     }
 }
 
@@ -803,6 +919,11 @@ fn finish_stream(conn: &mut H2Conn, h2_id: u32) {
     };
     if !conn.streams[i].local_end {
         return;
+    }
+    if conn.role == Role::Client {
+        crate::server::http2_server::push_h2_event(Http2PendingEvent::ClientSent {
+            stream_handle: conn.streams[i].handle,
+        });
     }
     // Only when the peer has finished too. Retiring a half-closed(local)
     // stream would drop the record its inbound DATA has to land on, and the
@@ -843,82 +964,105 @@ fn maybe_drain(conn_id: impl Into<Target>) {
 
 // ── Outbound: the client request path ───────────────────────────────────────
 
-/// Open a client stream now and send its HEADERS.
-pub(crate) fn open_client_stream(conn: &mut H2Conn, open: QueuedOpen) {
-    let headers: Vec<Header> = open
-        .headers
-        .iter()
-        .map(|(k, v)| Header::new(k, v.clone()))
-        .collect();
-    let end_stream = open.body.is_empty();
-    let opened = match conn.core.as_mut() {
-        Some(core) => core.open(&headers, end_stream),
-        None => {
-            crate::server::http2_server::queue_turnloop_stream_error(
-                open.stream_handle,
-                "ERR_HTTP2_INVALID_SESSION",
-            );
+/// `session.request(headers)`: the new stream's id, which is a placeholder
+/// while the transport or the peer's stream limit makes it wait. `None` when
+/// the session has no transport.
+pub(crate) fn request(
+    target: Target,
+    stream_handle: i64,
+    headers: Vec<Header>,
+    end_stream: bool,
+) -> Option<u32> {
+    super::conn::with_owned(target, |conn| {
+        conn.last_pending = conn.last_pending.wrapping_add(1) & !PENDING_ID;
+        let mut stream = H2Stream::new(PENDING_ID | conn.last_pending);
+        stream.handle = stream_handle;
+        stream.pending_head = Some((headers, end_stream));
+        let placeholder = stream.h2_id;
+        conn.streams.push(stream);
+        open_pending(conn);
+        flush(conn);
+        let opened = conn.streams.iter().find(|s| s.handle == stream_handle);
+        opened.map_or(placeholder, |s| s.h2_id)
+    })
+}
+
+/// Open the streams that wait, oldest first, as far as the peer allows, and
+/// then send the GOAWAY of a `session.close()` that waited for them.
+pub(crate) fn open_pending(conn: &mut H2Conn) {
+    if conn.role != Role::Client || !super::conn::transport_ready(conn) {
+        return;
+    }
+    let mut opened = false;
+    while let Some(i) = conn.streams.iter().position(|s| s.pending_head.is_some()) {
+        let H2Conn { core, streams, .. } = &mut *conn;
+        let (Some(core), Some((headers, end_stream))) = (core, &streams[i].pending_head) else {
             return;
-        }
-    };
-    match opened {
-        Ok(h2_id) => {
-            let mut stream = H2Stream::new(h2_id);
-            stream.handle = open.stream_handle;
-            stream.headers_sent = true;
-            stream.local_end = end_stream;
-            stream.no_body = open
-                .headers
-                .iter()
-                .any(|(k, v)| k == ":method" && v.eq_ignore_ascii_case("HEAD"));
-            if !end_stream {
-                stream.outbox = open.body;
-                stream.outbox_end = true;
+        };
+        let end_stream = *end_stream;
+        match core.open(headers, end_stream) {
+            Ok(h2_id) => {
+                let stream = &mut streams[i];
+                stream.h2_id = h2_id;
+                stream.pending_head = None;
+                stream.headers_sent = true;
+                stream.local_end = end_stream;
+                crate::server::http2_server::bind_turnloop_stream_id(stream.handle, conn.id, h2_id);
+                opened = true;
             }
-            conn.streams.push(stream);
-            crate::server::http2_server::bind_turnloop_stream_id(
-                open.stream_handle,
-                conn.id,
-                h2_id as i64,
-            );
-            if !end_stream {
-                pump_outbox(conn);
-            }
+            Err(error) if error.code == "REFUSED_STREAM" => break,
+            // The peer's GOAWAY came first.
+            Err(_) => cancel_pending(conn, i, None),
         }
-        Err(err) => {
-            let code = if err.code == "REFUSED_STREAM" {
-                "ERR_HTTP2_STREAM_ERROR"
-            } else {
-                "ERR_HTTP2_INVALID_HEADERS"
-            };
-            crate::server::http2_server::queue_turnloop_stream_error(open.stream_handle, code);
+    }
+    if opened {
+        pump_outbox(conn);
+    }
+    if conn.shutdown_due && !conn.streams.iter().any(|s| s.pending_head.is_some()) {
+        conn.shutdown_due = false;
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.shutdown();
+        }
+        conn.draining = true;
+    }
+}
+
+/// Drop a stream that never opened: Node's `ERR_HTTP2_STREAM_CANCEL`, naming
+/// what kept it from opening.
+fn cancel_pending(conn: &mut H2Conn, i: usize, cause: Option<&str>) {
+    let stream = conn.streams.remove(i);
+    crate::server::http2_server::push_h2_event(Http2PendingEvent::ClientStreamCancel {
+        stream_handle: stream.handle,
+        cause: cause.map(str::to_string),
+    });
+}
+
+/// The transport is gone before these streams opened.
+pub(crate) fn cancel_all_pending(conn: &mut H2Conn, cause: &str) {
+    while let Some(i) = conn.streams.iter().position(|s| s.pending_head.is_some()) {
+        cancel_pending(conn, i, Some(cause));
+    }
+}
+
+/// Tell each client stream that a write filled whether it may write again.
+pub(crate) fn announce_drains(conn: &mut H2Conn) {
+    for i in 0..conn.streams.len() {
+        let (h2_id, handle) = (conn.streams[i].h2_id, conn.streams[i].handle);
+        if conn.streams[i].blocked && writable_below_watermark(conn, h2_id) {
+            conn.streams[i].blocked = false;
+            crate::server::http2_server::push_h2_event(Http2PendingEvent::ClientDrain {
+                stream_handle: handle,
+            });
         }
     }
 }
 
-/// `session.request(headers)` from JS. Opens immediately when the transport is
-/// ready — which is what Node does — and queues otherwise.
-pub(crate) fn request(
-    conn_id: impl Into<Target>,
-    stream_handle: i64,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-) {
-    let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
-        let open = QueuedOpen {
-            stream_handle,
-            headers,
-            body,
-        };
-        if conn.core.is_some() && !conn.connecting && !conn.handshaking {
-            open_client_stream(conn, open);
-            flush(conn);
-        } else {
-            // Before `NET_CONNECT` — Node lets `session.request()` be called
-            // on a session that is still connecting and opens the stream when
-            // the transport comes up.
-            conn.queued_opens.push(open);
+/// Other streams filled the connection before the program heard of the drain:
+/// the stream waits for the next one.
+pub(crate) fn await_drain(target: Target, h2_id: u32) {
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            conn.streams[i].blocked = true;
         }
     });
 }
@@ -934,10 +1078,15 @@ pub(crate) fn session_close(conn_id: impl Into<Target>) {
                 .push(super::conn::PendingControl::Close);
             return false;
         }
-        if let Some(core) = conn.core.as_mut() {
-            let _ = core.shutdown();
+        if conn.role == Role::Client {
+            conn.shutdown_due = true;
+            open_pending(conn);
+        } else {
+            if let Some(core) = conn.core.as_mut() {
+                let _ = core.shutdown();
+            }
+            conn.draining = true;
         }
-        conn.draining = true;
         flush(conn);
         conn.core.as_ref().is_some_and(|core| core.is_drained())
     });

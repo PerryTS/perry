@@ -441,10 +441,16 @@ impl<'a> EndTail<'a> {
     }
 
     /// The compat layer of HTTP/2 closes the request first, from the stream's
-    /// `'close'`.
+    /// `'close'`. A stream that the program asks for from this tail or after it
+    /// comes here too, and the pair closes once.
     fn run_close(&self) {
         if self.is_h2() {
-            let request = super::response::req_handle_of(self.owner.get());
+            let owner = self.owner.get();
+            let response = perry_ffi::get_handle_mut::<ServerResponse>(owner);
+            if response.is_none_or(|sr| std::mem::replace(&mut sr.pair_closed, true)) {
+                return;
+            }
+            let request = super::response::req_handle_of(owner);
             crate::server::request::close_incoming_message(request);
         }
         self.emit_finish();
