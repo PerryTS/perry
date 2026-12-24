@@ -132,9 +132,13 @@ impl ProducesTickets for Tickets {
 
 /// The methods of `tls.Server` for a program. They throw what Node throws.
 impl ServerTls {
+    pub fn ticket_keys(&self) -> [u8; 48] {
+        self.tickets().keys()
+    }
+
     /// `server.getTicketKeys()`, a new Buffer.
     pub fn ticket_keys_value(&self) -> f64 {
-        let keys = perry_ffi::alloc_buffer(&self.tickets.keys());
+        let keys = perry_ffi::alloc_buffer(&self.ticket_keys());
         f64::from_bits(JsValue::from_object_ptr(keys.cast::<u8>()).bits())
     }
 
@@ -165,12 +169,12 @@ impl ServerTls {
                 ErrorKind::Error,
             );
         };
-        self.tickets.set_keys(keys);
+        self.tickets().set_keys(keys);
     }
 
     /// `server._getServerData()`, what a cluster sends to its workers.
     pub fn server_data_value(&self) -> f64 {
-        let keys = self.tickets.keys();
+        let keys = self.ticket_keys();
         let keys: String = keys.iter().map(|byte| format!("{byte:02x}")).collect();
         let scope = perry_ffi::TransientRootScope::enter();
         let data = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));

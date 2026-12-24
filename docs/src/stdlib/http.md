@@ -283,7 +283,8 @@ The three kinds of server have `getTicketKeys()`, `setTicketKeys()` and the
 options `ticketKeys` and `sessionTimeout`. Two Perry servers with the same 48
 bytes resume each other's sessions; a Perry server and a Node one do not, because
 their tickets have different formats. With `SSL_OP_NO_TICKET` no session is
-resumed.
+resumed. `setSecureContext()` makes new random keys, which ends the sessions of the
+old context, unless the server got `ticketKeys` as an option.
 
 `getConnections(callback)` counts the open connections of every kind of server.
 

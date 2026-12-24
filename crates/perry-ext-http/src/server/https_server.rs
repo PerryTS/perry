@@ -333,7 +333,13 @@ unsafe extern "C" fn set_secure_context(
     this: JsThis,
     options: f64,
 ) -> f64 {
-    unsafe { config_of(this.as_f64()).set_context_value(options) };
+    let config = config_of(this.as_f64());
+    let old = config.ticket_keys();
+    // SAFETY: `options` is a live argument.
+    unsafe { config.set_context_value(options) };
+    if config.ticket_keys() != old {
+        return forget_sessions(this.as_f64());
+    }
     undefined()
 }
 

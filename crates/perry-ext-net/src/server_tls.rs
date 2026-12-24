@@ -8,7 +8,7 @@
 //! remembered.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use rustls::pki_types::{CertificateDer, UnixTime};
@@ -54,7 +54,7 @@ pub struct ServerOptions {
     pub no_tickets: bool,
     /// `None` makes random ones.
     pub ticket_keys: Option<[u8; 48]>,
-    /// Seconds; `None` is OpenSSL's five minutes.
+    /// Seconds, never zero; `None` is OpenSSL's five minutes.
     pub session_timeout: Option<u32>,
     /// Milliseconds; `None` is Node's 120 seconds.
     pub handshake_timeout: Option<f64>,
@@ -196,7 +196,9 @@ impl ServerOptions {
                 client_cipher_order: secure_options & CIPHER_SERVER_PREFERENCE == 0,
                 no_tickets: secure_options & NO_TICKET != 0,
                 ticket_keys: ticket_keys.and_then(|keys| from_hex(keys.as_bytes()).try_into().ok()),
-                session_timeout: number(b"sessionTimeout").map(|seconds| seconds as u32),
+                session_timeout: number(b"sessionTimeout")
+                    .map(|seconds| seconds as u32)
+                    .filter(|seconds| *seconds > 0),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
                 version_mask: tls::context_versions(context.get(), "_client_method"),
                 unsupported: (!tls::is_empty_material(field(b"crl"))).then_some("crl"),
@@ -232,6 +234,8 @@ struct Context {
     tls13: bool,
     /// Those of the server's own context count for every client, as in OpenSSL.
     algorithms: Algorithms,
+    /// As with `algorithms`, a context that a name selects changes nothing.
+    tickets: Arc<Tickets>,
     config: Arc<ServerConfig>,
 }
 
@@ -244,24 +248,23 @@ pub struct ServerTls {
     request_cert: bool,
     accept_unauthorized: bool,
     alpn: Vec<Vec<u8>>,
-    tickets: Arc<Tickets>,
+    /// The last `ticketKeys` and `sessionTimeout` given as options, which
+    /// `setSecureContext` keeps; `setTicketKeys` does not count.
+    ticket_options: Mutex<(Option<[u8; 48]>, Option<u32>)>,
     handshake_timeout: Option<Duration>,
 }
 
 impl ServerTls {
     /// A server without `key` or `cert` starts, and fails every handshake.
     pub fn new(options: ServerOptions) -> Result<Arc<Self>, OptionError> {
-        let tickets = Tickets::new(options.ticket_keys, options.session_timeout.unwrap_or(300))
-            .map_err(|error| ("ERR_CRYPTO_OPERATION_FAILED", error.to_string()))?;
-        let tickets = Arc::new(tickets);
-        let context = Context::new(&options, &tickets)?;
+        let context = Context::new(&options)?;
         Ok(Arc::new(Self {
             default: RwLock::new(Arc::new(context)),
             named: RwLock::default(),
             request_cert: options.request_cert,
             accept_unauthorized: options.accept_unauthorized,
             alpn: options.alpn,
-            tickets,
+            ticket_options: Mutex::new((options.ticket_keys, options.session_timeout)),
             // One of zero or less is none; the cap is that of a Node timer.
             handshake_timeout: Some(options.handshake_timeout.unwrap_or(120_000.0))
                 .filter(|ms| *ms > 0.0)
@@ -275,13 +278,15 @@ impl ServerTls {
     }
 
     /// `server.setSecureContext(options)`, for the connections after it.
-    /// Without `ticketKeys` the old ones stay.
-    pub fn set_context(&self, options: ServerOptions) -> Result<(), OptionError> {
-        let keys = options.ticket_keys;
+    /// Without `ticketKeys`, now or in an earlier call, it makes new random ones,
+    /// so no session of the old context is resumed.
+    pub fn set_context(&self, mut options: ServerOptions) -> Result<(), OptionError> {
+        let mut kept = self.ticket_options.lock().unwrap();
+        options.ticket_keys = options.ticket_keys.or(kept.0);
+        options.session_timeout = options.session_timeout.or(kept.1);
+        let given = (options.ticket_keys, options.session_timeout);
         let context = self.context(options)?;
-        if let Some(keys) = keys {
-            self.tickets.set_keys(keys);
-        }
+        *kept = given;
         *self.default.write().unwrap() = Arc::new(context);
         Ok(())
     }
@@ -360,7 +365,11 @@ impl ServerTls {
             alpn: self.alpn.clone(),
             ..options
         };
-        Context::new(&options, &self.tickets)
+        Context::new(&options)
+    }
+
+    fn tickets(&self) -> Arc<Tickets> {
+        self.default.read().unwrap().tickets.clone()
     }
 
     /// The DER certificate a client that sends no name gets.
@@ -415,7 +424,7 @@ impl ServerOptions {
 }
 
 impl Context {
-    fn new(options: &ServerOptions, tickets: &Arc<Tickets>) -> Result<Self, OptionError> {
+    fn new(options: &ServerOptions) -> Result<Self, OptionError> {
         if let Some(name) = options.unsupported.filter(|_| options.request_cert) {
             return Err((
                 "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
@@ -446,9 +455,13 @@ impl Context {
         let mut config = builder.with_cert_resolver(Arc::new(NoCertificate));
         config.alpn_protocols = options.alpn.clone();
         config.ignore_client_order = !options.client_cipher_order;
-        if options.no_tickets {
-            config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
-        } else {
+        // The storage of rustls knows no `sessionTimeout`. Node has none either:
+        // a TLS 1.2 client without tickets resumes nothing.
+        config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+        let tickets = Tickets::new(options.ticket_keys, options.session_timeout.unwrap_or(300))
+            .map_err(|error| ("ERR_CRYPTO_OPERATION_FAILED", error.to_string()))?;
+        let tickets = Arc::new(tickets);
+        if !options.no_tickets {
             config.ticketer = tickets.clone();
         }
         let (keys, current) = certified_keys(&options.cert, &options.key)?;
@@ -457,6 +470,7 @@ impl Context {
             current,
             tls13: versions.contains(&&rustls::version::TLS13),
             algorithms,
+            tickets,
             clients: options.request_cert.then(|| {
                 let (built_in, ca) = tls::trust(options.ca.as_deref());
                 Arc::new(NodeVerifier::of_clients(built_in, ca))

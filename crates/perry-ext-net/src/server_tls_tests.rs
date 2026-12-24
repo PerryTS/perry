@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::server::ProducesTickets;
 use rustls::{ClientConfig, ClientConnection, HandshakeKind, ServerConnection};
 
 use super::*;
@@ -241,7 +242,12 @@ fn the_context_that_the_name_selects_judges() {
 fn a_resumed_session_is_judged_again() {
     let _serial = crate::test_serial();
     for version in VERSIONS {
-        let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
+        // With keys of its own, a new context would resume nothing.
+        let tls = ServerTls::new(ServerOptions {
+            ticket_keys: Some([4; 48]),
+            ..options(&["cause-ca"])
+        });
+        let tls = tls.unwrap();
         let client = client(&["cause-leaf"], version);
         let connect = || connect(&tls, &client, "localhost").unwrap();
         assert_eq!(connect(), (false, TRUSTED));
@@ -683,11 +689,39 @@ fn servers_with_the_same_ticket_keys_share_sessions() {
         assert_eq!(resumed(&first), (false, TRUSTED));
         // The client of the session is judged again.
         assert_eq!(resumed(&second), (true, TRUSTED));
-        second.tickets.set_keys([6; 48]);
+        second.tickets().set_keys([6; 48]);
         assert!(!resumed(&second).0);
 
         let without = make(true);
         assert!(!resumed(&without).0);
         assert!(!resumed(&without).0);
+    }
+}
+
+#[test]
+fn a_new_context_takes_over_the_ticket_options_given() {
+    let _serial = crate::test_serial();
+    let given = |ticket_keys, session_timeout| ServerOptions {
+        ticket_keys,
+        session_timeout,
+        ..options(&["cause-ca"])
+    };
+    let state = |tls: &ServerTls| (tls.tickets().keys(), tls.tickets().lifetime());
+    for version in VERSIONS {
+        let tls = ServerTls::new(given(None, None)).unwrap();
+        let client = client(&["cause-leaf"], version);
+        let resumed = || connect(&tls, &client, "localhost").unwrap().0;
+        assert_eq!((resumed(), resumed()), (false, true));
+        tls.set_context(given(None, None)).unwrap();
+        assert_eq!((resumed(), resumed()), (false, true));
+
+        tls.set_context(given(Some([1; 48]), Some(60))).unwrap();
+        assert_eq!(state(&tls), ([1; 48], 60));
+        assert_eq!((resumed(), resumed()), (false, true));
+        tls.tickets().set_keys([2; 48]);
+        assert_eq!((resumed(), resumed()), (false, true));
+        tls.set_context(given(None, None)).unwrap();
+        assert_eq!(state(&tls), ([1; 48], 60));
+        assert!(!resumed());
     }
 }
