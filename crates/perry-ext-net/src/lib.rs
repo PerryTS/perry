@@ -20,7 +20,7 @@ pub use server_tls::{
 };
 pub use tls::{
     certificate_common_name, js_ext_tls_connect, js_tls_connect, parse_alpn, AcceptAnyChain,
-    NodeVerifier, PeerIssuers,
+    ClientContext, NodeVerifier, PeerIssuers,
 };
 mod classes;
 pub use classes::*;

@@ -32,7 +32,7 @@
 //! - The certificate rules where Node and webpki differ live in
 //!   `perry_ext_net::NodeVerifier`, which `tls.connect` shares.
 
-use perry_ext_net::{certificate_common_name, NodeVerifier};
+use perry_ext_net::{certificate_common_name, ClientContext, NodeVerifier};
 use perry_ffi::JsValue;
 use rustls::client::danger::ServerCertVerifier;
 
@@ -105,10 +105,10 @@ pub(crate) struct TlsOptions {
     /// `options.rejectUnauthorized`. `None` = unset (Node defaults to
     /// `true` for https).
     pub(crate) reject_unauthorized: Option<bool>,
-    /// PEM byte blobs from `options.ca` (string / Buffer / array of
-    /// either). Each blob may itself be a multi-cert bundle. `None` = the
-    /// default roots; an empty list trusts nothing.
-    pub(crate) ca_pems: Option<Vec<Vec<u8>>>,
+    /// What the secure context decides. A request that names a version, a
+    /// certificate or a context connects through `tls.connect`; behind a proxy
+    /// [`Self::apply_context`] sets them here.
+    pub(crate) context: ClientContext,
     /// Raw, GC-rooted `options.checkServerIdentity` closure pointer. Zero
     /// means the option was not supplied.
     pub(crate) check_server_identity_callback: i64,
@@ -132,9 +132,6 @@ pub(crate) struct TlsOptions {
     /// `options.ALPNProtocols`, in preference order. An Agent's empty list
     /// replaces the request's.
     pub(crate) alpn_protocols: Option<Vec<Vec<u8>>>,
-    /// `options.allowPartialTrustChain`: a certificate of `ca` that another one
-    /// issued also ends a chain.
-    pub(crate) allow_partial_trust_chain: Option<bool>,
 }
 
 impl TlsOptions {
@@ -142,7 +139,7 @@ impl TlsOptions {
     /// when an HTTPS request upgrades to another protocol.
     pub(crate) fn client_certificate_pem(&self) -> Result<Vec<u8>, String> {
         let Some((der, passphrase)) = self.client_pfx.first() else {
-            return Ok(Vec::new());
+            return Ok(self.context.cert.clone());
         };
         let (certificates, _) = pfx_certificate_and_key(der, passphrase)?;
         use perry_base64::Engine;
@@ -155,6 +152,24 @@ impl TlsOptions {
         pem.extend_from_slice(b"-----END CERTIFICATE-----\n");
         Ok(pem)
     }
+    /// Takes from `options`, those of the connection, what their secure context
+    /// decides. A given one replaces the `pfx` too.
+    ///
+    /// # Safety
+    /// `options` is a live JS value.
+    pub(crate) unsafe fn apply_context(&mut self, options: f64) {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(options);
+        // SAFETY: `options` is rooted.
+        unsafe {
+            if ClientContext::given(options.get()).is_some() {
+                self.client_pfx.clear();
+                self.peer_certificate_cn = None;
+            }
+            self.context = ClientContext::read(options.get());
+        }
+    }
+
     /// Whether these options require a dedicated TLS config instead of the
     /// shared default. `NODE_TLS_REJECT_UNAUTHORIZED=0` alone counts (it
     /// disables verification process-wide).
@@ -163,10 +178,12 @@ impl TlsOptions {
         self.reject_unauthorized == Some(false)
             || self.check_server_identity_callback != 0
             || self.servername.is_some()
-            || self.ca_pems.is_some()
+            || self.context.ca.is_some()
             || !self.client_pfx.is_empty()
             || self.alpn_protocols.is_some()
-            || self.allow_partial_trust_chain == Some(true)
+            || self.context.allow_partial_trust_chain == Some(true)
+            || !self.context.cert.is_empty()
+            || !matches!(self.context.version_mask, 0 | 0b11)
             || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
@@ -203,7 +220,7 @@ impl TlsOptions {
         } else {
             verifier
         };
-        let mut config = build_node_tls_config(verifier, self.client_pfx.first())?;
+        let mut config = build_node_tls_config(&self.context, verifier, self.client_pfx.first())?;
         config.alpn_protocols = self.alpn_protocols.clone().unwrap_or_default();
         Ok(config)
     }
@@ -211,9 +228,9 @@ impl TlsOptions {
     /// The verifier a rejecting request with these options runs.
     pub(crate) fn node_verifier(&self) -> NodeVerifier {
         let skip_hostname = self.check_server_identity_callback != 0;
-        if let Some(ca) = &self.ca_pems {
+        if let Some(ca) = &self.context.ca {
             return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname)
-                .allow_partial_chain(self.allow_partial_trust_chain == Some(true));
+                .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true));
         }
         let public = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
         let environment = perry_ffi::node_tls_client_environment();
@@ -222,28 +239,21 @@ impl TlsOptions {
             environment.ca_pems(),
             skip_hostname,
         )
-        .allow_partial_chain(self.allow_partial_trust_chain == Some(true))
+        .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true))
     }
 }
 
 fn build_node_tls_config(
+    context: &ClientContext,
     verifier: std::sync::Arc<dyn ServerCertVerifier>,
     client_pfx: Option<&(Vec<u8>, String)>,
 ) -> Result<rustls::ClientConfig, String> {
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|error| format!("https: build TLS config: {error}"))
-        .map(|builder| {
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(verifier)
-        })?;
+    let mut config = context.config(verifier)?;
     let Some((der, passphrase)) = client_pfx else {
-        return Ok(builder.with_no_client_auth());
+        return Ok(config);
     };
     let (certificates, private_key) = pfx_certificate_and_key(der, passphrase)?;
-    let signing_key = provider
+    let signing_key = rustls::crypto::ring::default_provider()
         .key_provider
         .load_private_key(rustls::pki_types::PrivateKeyDer::Pkcs8(
             rustls::pki_types::PrivatePkcs8KeyDer::from(private_key),
@@ -256,9 +266,9 @@ fn build_node_tls_config(
             .collect(),
         signing_key,
     );
-    Ok(builder.with_client_cert_resolver(std::sync::Arc::new(
-        rustls::sign::SingleCertAndKey::from(certified_key),
-    )))
+    config.client_auth_cert_resolver =
+        std::sync::Arc::new(rustls::sign::SingleCertAndKey::from(certified_key));
+    Ok(config)
 }
 
 /// Parse the client TLS options off a NaN-boxed request options object.
@@ -280,8 +290,9 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
             if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
                 tls.reject_unauthorized = Some(b);
             }
-            tls.ca_pems = opts.get("ca").and_then(explicit_ca);
-            tls.allow_partial_trust_chain = opts.get("allowPartialTrustChain").map(is_truthy);
+            tls.context.ca = opts.get("ca").and_then(explicit_ca);
+            tls.context.allow_partial_trust_chain =
+                opts.get("allowPartialTrustChain").map(is_truthy);
             let default_passphrase = opts
                 .get("passphrase")
                 .and_then(|value| value.as_str())
@@ -440,11 +451,11 @@ pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
     if agent.reject_unauthorized.is_some() {
         request.reject_unauthorized = agent.reject_unauthorized;
     }
-    if agent.ca_pems.is_some() {
-        request.ca_pems = agent.ca_pems.clone();
+    if agent.context.ca.is_some() {
+        request.context.ca = agent.context.ca.clone();
     }
-    if agent.allow_partial_trust_chain.is_some() {
-        request.allow_partial_trust_chain = agent.allow_partial_trust_chain;
+    if agent.context.allow_partial_trust_chain.is_some() {
+        request.context.allow_partial_trust_chain = agent.context.allow_partial_trust_chain;
     }
     if !agent.client_pfx.is_empty() {
         request.client_pfx = agent.client_pfx.clone();
@@ -784,7 +795,7 @@ mod tests {
         assert!(!t.accept_invalid_certs());
 
         let mut t = TlsOptions::default();
-        t.ca_pems = Some(vec![b"pem".to_vec()]);
+        t.context.ca = Some(vec![b"pem".to_vec()]);
         assert!(t.needs_custom_client());
         // ca alone does NOT bypass verification — it replaces the trust roots.
         assert!(!t.accept_invalid_certs());
@@ -845,7 +856,10 @@ mod tests {
     fn the_agent_wins_over_the_request() {
         let options = |name: &str, callback, reject| TlsOptions {
             reject_unauthorized: Some(reject),
-            ca_pems: Some(vec![name.into()]),
+            context: ClientContext {
+                ca: Some(vec![name.into()]),
+                ..ClientContext::default()
+            },
             check_server_identity_callback: callback,
             servername: Some(name.to_string()),
             session_identity: vec![("ciphers".to_string(), name.to_string())],
@@ -873,7 +887,10 @@ mod tests {
         let ca2 = fixture(include_str!("../tests/fixtures/ca2-cert.pem.b64"));
         let verify = |ca: Vec<Vec<u8>>, name: &'static str| {
             let options = TlsOptions {
-                ca_pems: Some(ca),
+                context: ClientContext {
+                    ca: Some(ca),
+                    ..ClientContext::default()
+                },
                 ..TlsOptions::default()
             };
             options.node_verifier().verify_server_cert(
