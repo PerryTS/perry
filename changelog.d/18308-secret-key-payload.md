@@ -1,0 +1,1 @@
+Secret `KeyObject`s and `CryptoKey`s are ordinary objects with a prototype chain and properties of their own, and can be cloned; `toCryptoKey` applies its algorithm, extractable and usages arguments as in Node.
