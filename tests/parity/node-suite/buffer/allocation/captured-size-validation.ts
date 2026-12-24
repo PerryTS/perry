@@ -31,3 +31,13 @@ const concat: any = Buffer.concat;
 for (const v of ["ab", 1, undefined, {}, new Uint8Array(2)]) show("concat", v, () => concat(v));
 show("concat length", 2, () => concat({}, 2));
 show("concat list", 3, () => concat([Buffer.from("ab"), Buffer.from("c")]));
+
+// `Buffer(size)` is `Buffer.alloc(size)`: it never shows what the memory held before.
+let dirty = 0;
+for (let i = 0; i < 200; i++) {
+  for (let k = 0; k < 100; k++) allocUnsafe(100).fill(170);
+  for (const buf of [Ctor(100), new Ctor(100), Reflect.construct(Ctor, [100])]) {
+    if (buf.some((byte: number) => byte !== 0)) dirty++;
+  }
+}
+console.log("buffers with old bytes", dirty);
