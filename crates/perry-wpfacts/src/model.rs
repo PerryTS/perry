@@ -3398,7 +3398,7 @@ pub struct Model {
     pub sets: crate::pts::SetTable,
     /// Set by `add_tokens` when it leaves a delivered token out of the node
     /// (a marker that crossed into the node's own marker, a member that is
-    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-MEMO)
+    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-EDGE)
     /// clears it before its delivery.
     pub(crate) left_out: bool,
     /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
@@ -5626,6 +5626,9 @@ pub enum CopyEdgeSabotage {
     /// `copyedge-woken`: a node of a body activated since the last
     /// `Model::wake_activated` is popped before its edges are registered.
     Woken,
+    /// `submemo-dropped`: a target that left a member out earlier counts as
+    /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
+    Dropped,
 }
 
 /// The order nodes leave the worklist (test-only; FIFO by default).
