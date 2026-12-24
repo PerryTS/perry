@@ -23,6 +23,7 @@ use crate::types::LlvmType;
 mod inline_copies;
 mod linkage;
 mod native_records;
+mod runtime_table;
 mod spooled_text;
 mod unit_graph;
 mod unit_locality;
@@ -65,7 +66,10 @@ pub struct LlModule {
     /// Per-compile module-state ownership, copied from CompileOptions.
     pub(crate) program_has_worker: bool,
     pub target_triple: String,
-    declarations: Vec<(String, String)>, // (name, full "declare …" line)
+    /// The runtime's functions, declared for every module (`runtime_table`).
+    runtime_declarations: Arc<runtime_table::RuntimeDeclarations>,
+    /// What this module declares besides: (name, full "declare …" line).
+    declarations: Vec<(String, String)>,
     declared_names: HashSet<String>,
     functions: Vec<LlFunction>,
     defined_names: HashSet<String>,
@@ -164,8 +168,10 @@ pub(crate) const MODULE_SOURCE_NAME: &str = "perry_module";
 
 impl LlModule {
     pub(crate) fn declaration_lines(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.declarations
+        self.runtime_declarations
+            .lines
             .iter()
+            .chain(&self.declarations)
             .map(|(name, line)| (name.as_str(), line.as_str()))
     }
 
@@ -205,6 +211,7 @@ impl LlModule {
             target_triple: target_triple.into(),
             program_has_worker: false,
             declarations: Vec::new(),
+            runtime_declarations: Default::default(),
             declared_names: HashSet::new(),
             functions: Vec::new(),
             defined_names: HashSet::new(),
@@ -410,7 +417,7 @@ impl LlModule {
         return_type: LlvmType,
         param_types: &[LlvmType],
     ) {
-        if self.declared_names.contains(name) {
+        if self.is_declared(name) {
             return;
         }
         self.declared_names.insert(name.to_string());
@@ -441,7 +448,8 @@ impl LlModule {
         } else {
             "perry_eh_personality"
         };
-        if self.declared_names.insert(name.to_string()) {
+        if !self.is_declared(name) {
+            self.declared_names.insert(name.to_string());
             self.declarations
                 .push((name.to_string(), format!("declare i32 @{name}(...)")));
         }
@@ -462,7 +470,7 @@ impl LlModule {
         param_types: &[LlvmType],
         ret_attrs: &str,
     ) {
-        if self.declared_names.contains(name) {
+        if self.is_declared(name) {
             return;
         }
         self.declared_names.insert(name.to_string());
@@ -478,7 +486,7 @@ impl LlModule {
     }
 
     pub fn is_declared(&self, name: &str) -> bool {
-        self.declared_names.contains(name)
+        self.declared_names.contains(name) || self.runtime_declarations.position(name).is_some()
     }
 
     /// Define (add) a function. Returns a mutable reference for block
@@ -1374,8 +1382,8 @@ impl LlModule {
         ir.push('\n');
         let funcs = self.deduped_function_refs();
         let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
-        for (name, decl) in &self.declarations {
-            if defined.contains(name.as_str()) {
+        for (name, decl) in self.declaration_lines() {
+            if defined.contains(name) {
                 continue;
             }
             ir.push_str(decl);
@@ -1459,10 +1467,25 @@ impl LlModule {
     fn referenced_declares(&self, referenced: &HashSet<String>, funcs: &[&LlFunction]) -> String {
         let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
         let mut declares = String::new();
-        for (name, decl) in &self.declarations {
-            if !defined.contains(name.as_str()) && referenced.contains(&format!("@{name}")) {
+        let mut push = |name: &str, decl: &str| {
+            if !defined.contains(name) {
                 declares.push_str(decl);
                 declares.push('\n');
+            }
+        };
+        // The runtime's in table order, found from the names the text holds.
+        let mut runtime: Vec<usize> = referenced
+            .iter()
+            .filter_map(|symbol| self.runtime_declarations.position(symbol.strip_prefix('@')?))
+            .collect();
+        runtime.sort_unstable();
+        for i in runtime {
+            let (name, decl) = &self.runtime_declarations.lines[i];
+            push(name, decl);
+        }
+        for (name, decl) in &self.declarations {
+            if referenced.contains(&format!("@{name}")) {
+                push(name, decl);
             }
         }
         declares
@@ -1677,7 +1700,8 @@ impl LlModule {
         // can contain an earlier, less precise signature; the definition is what
         // the whole-module renderer and LLVM see, so split units must agree with
         // it too. Deduped by name so no unit emits a duplicate declaration.
-        // BTreeMap keeps unit output deterministic.
+        // BTreeMap keeps unit output deterministic. The runtime's own table is
+        // consulted after this map, so an entry here replaces its line.
         let mut decl_by_name: BTreeMap<String, String> = BTreeMap::new();
         for (name, decl) in &self.declarations {
             decl_by_name.insert(name.clone(), decl.clone());
@@ -1714,6 +1738,8 @@ impl LlModule {
             };
             if let Some(slot) = decl_by_name.get_mut(name) {
                 *slot = decl;
+            } else if self.runtime_declarations.position(name).is_some() {
+                decl_by_name.insert(name.to_string(), decl);
             }
         }
 
@@ -2054,7 +2080,8 @@ impl LlModule {
             // emits, so the closure computed above feeds this filter too.
             // `collect_symbol_refs` yields `@name`; `decl_by_name` is keyed on
             // the bare name, so strip the sigil or nothing ever matches.
-            let mut needed: HashSet<&str> = bucket_refs[bi]
+            // Sorted: the declarations print by name.
+            let mut needed: BTreeSet<&str> = bucket_refs[bi]
                 .iter()
                 .map(|nm| nm.trim_start_matches('@'))
                 .collect();
@@ -2079,9 +2106,15 @@ impl LlModule {
                     needed.insert(nm.trim_start_matches('@'));
                 }
             }
-            for (name, decl) in &decl_by_name {
-                if defined.contains(name.as_str())
-                    || !needed.contains(name.as_str())
+            for name in needed {
+                let Some(decl) = decl_by_name
+                    .get(name)
+                    .map(String::as_str)
+                    .or_else(|| self.runtime_declarations.line(name))
+                else {
+                    continue;
+                };
+                if defined.contains(name)
                     || global_index.contains_key(format!("@{name}").as_str())
                 {
                     continue;
