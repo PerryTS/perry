@@ -60,6 +60,14 @@ fn report_uncaught(error: f64, source: UncaughtSource) {
         crate::exception::exit_on_uncaught(error.get_nanbox_f64());
     }
 }
+static UNHANDLED_REJECTION_ERROR: Hook<fn(f64) -> f64> = Hook::empty();
+/// See `os_process_emitter::unhandled_rejection_error`. A program without
+/// process listeners has nobody to show the error to.
+pub(crate) fn unhandled_rejection_error(reason: f64) -> f64 {
+    UNHANDLED_REJECTION_ERROR
+        .get()
+        .map_or_else(|| reason, |run| run(reason))
+}
 static ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS: Hook<fn(i64) -> ()> = Hook::empty();
 pub(crate) fn enable_process_stdin_keypress_events(callback: i64) -> () {
     ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS
@@ -344,6 +352,7 @@ pub(crate) fn install() {
             .set(crate::os::os_process_emitter::add_internal_process_listener);
         EMIT_PROCESS_EVENT.set(crate::os::os_process_emitter::emit_process_event);
         TAKE_UNCAUGHT_EXCEPTION.set(crate::os::os_process_emitter::take_uncaught_exception);
+        UNHANDLED_REJECTION_ERROR.set(crate::os::os_process_emitter::unhandled_rejection_error);
         JS_PROCESS_ADD_LISTENER.set(crate::os::os_process_emitter::js_process_add_listener);
         JS_PROCESS_EMIT.set(crate::os::os_process_emitter::js_process_emit);
         JS_PROCESS_EMIT_EXIT.set(crate::os::os_process_emitter::js_process_emit_exit);

@@ -135,8 +135,62 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
         && !(stripped.contains("await") && has_top_level_await(source, path))
 }
 
+/// The format Node detects from the syntax of the file at `path`: an ES module
+/// when its JavaScript holds an `import` or `export` declaration, `import.meta`
+/// or a top-level `await`. Declarations that TypeScript erases do not count.
+/// `None` when the file does not parse.
+pub(in crate::commands::compile) fn module_syntax_is_esm(path: &std::path::Path) -> Option<bool> {
+    use swc_ecma_ast as ast;
+    use swc_ecma_visit::{Visit, VisitWith};
+
+    struct ImportMeta(bool);
+    impl Visit for ImportMeta {
+        fn visit_meta_prop_expr(&mut self, node: &ast::MetaPropExpr) {
+            self.0 |= node.kind == ast::MetaPropKind::ImportMeta;
+        }
+    }
+    let erased = |decl: &ast::Decl| match decl {
+        ast::Decl::TsInterface(_) | ast::Decl::TsTypeAlias(_) => true,
+        ast::Decl::Class(class) => class.declare,
+        ast::Decl::Fn(function) => function.declare,
+        ast::Decl::Var(var) => var.declare,
+        ast::Decl::TsEnum(decl) => decl.declare,
+        ast::Decl::TsModule(module) => module.declare,
+        ast::Decl::Using(_) => false,
+    };
+    let declares = |item: &ast::ModuleItem| match item {
+        ast::ModuleItem::Stmt(_) => false,
+        ast::ModuleItem::ModuleDecl(decl) => match decl {
+            ast::ModuleDecl::Import(import) => !import.type_only,
+            ast::ModuleDecl::ExportDecl(export) => !erased(&export.decl),
+            ast::ModuleDecl::ExportNamed(export) => !export.type_only,
+            ast::ModuleDecl::ExportAll(export) => !export.type_only,
+            ast::ModuleDecl::ExportDefaultDecl(export) => {
+                !matches!(export.decl, ast::DefaultDecl::TsInterfaceDecl(_))
+            }
+            ast::ModuleDecl::TsImportEquals(import) => !import.is_type_only,
+            _ => true,
+        },
+    };
+
+    let source = std::fs::read_to_string(path).ok()?;
+    // The compilation proper prints the warnings.
+    let mut warnings = Vec::new();
+    let name = path.to_string_lossy();
+    let module =
+        perry_parser::parse_typescript_with_warnings(&source, &name, &mut warnings).ok()?;
+    let mut meta = ImportMeta(false);
+    module.visit_with(&mut meta);
+    Some(meta.0 || module.body.iter().any(declares) || awaits_at_top_level(&module))
+}
+
 /// Does `source` `await` outside every function (ES module syntax)?
 fn has_top_level_await(source: &str, path: &std::path::Path) -> bool {
+    perry_parser::parse_typescript(source, &path.to_string_lossy())
+        .is_ok_and(|module| awaits_at_top_level(&module))
+}
+
+fn awaits_at_top_level(module: &swc_ecma_ast::Module) -> bool {
     use swc_ecma_ast as ast;
     use swc_ecma_visit::{Visit, VisitWith};
 
@@ -156,11 +210,9 @@ fn has_top_level_await(source: &str, path: &std::path::Path) -> bool {
         fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
     }
 
-    perry_parser::parse_typescript(source, &path.to_string_lossy()).is_ok_and(|module| {
-        let mut found = TopLevelAwait(false);
-        module.visit_with(&mut found);
-        found.0
-    })
+    let mut found = TopLevelAwait(false);
+    module.visit_with(&mut found);
+    found.0
 }
 
 /// Does the comment/string-masked `source` read `exports` or `module` as an
@@ -833,7 +885,35 @@ mod import_meta_tests {
 
 #[cfg(test)]
 mod declared_format_tests {
-    use super::declared_module_format_is_esm;
+    use super::{declared_module_format_is_esm, module_syntax_is_esm};
+
+    #[test]
+    fn syntax_that_typescript_erases_is_no_es_module_syntax() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.ts");
+        for (source, esm) in [
+            ("export {};", Some(true)),
+            ("console.log(import.meta.url);", Some(true)),
+            ("function f() { return import.meta; }", Some(true)),
+            ("import \"node:fs\";", Some(true)),
+            ("import { type A } from \"./a\";", Some(true)),
+            ("export { type A }; type A = 1;", Some(true)),
+            ("export const a = 1;", Some(true)),
+            ("await 1;", Some(true)),
+            ("console.log(1);", Some(false)),
+            ("import type { A } from \"./a\";", Some(false)),
+            ("export type A = 1; export interface B {}", Some(false)),
+            ("export declare const a: number;", Some(false)),
+            ("export default interface A {}", Some(false)),
+            ("export default class {}", Some(true)),
+            ("import(\"node:fs\");", Some(false)),
+            ("async () => { await 1; };", Some(false)),
+            ("let = = 1", None),
+        ] {
+            std::fs::write(&path, source).expect("source");
+            assert_eq!(module_syntax_is_esm(&path), esm, "{source}");
+        }
+    }
 
     #[test]
     fn extension_then_nearest_package_type_declares_the_format() {

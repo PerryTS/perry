@@ -459,7 +459,7 @@ fn string_header_owned(sp: *const crate::string::StringHeader) -> String {
 /// `Name: message`. node prints a function receiver's SOURCE — perry keeps no
 /// source, so the native-code form is the closest stable rendering.
 /// Unclassifiable heap values fall back to `#<Object>`.
-fn render_incompatible_receiver(bits: u64) -> String {
+pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
     use crate::value::JSValue;
     let value = f64::from_bits(bits);
     let jv = JSValue::from_bits(bits);
