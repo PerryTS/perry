@@ -171,36 +171,32 @@ struct FrozenUnit {
 }
 
 impl FrozenUnit {
-    /// Guard against unit-layout or lowering-order changes even when the
-    /// driver's full module cache identity matches. Hash the exact input, not
-    /// just the function names. Reuse one line buffer rather than materializing
-    /// a second whole-unit text representation.
-    fn fingerprint(&self, target: &str, args: &[String], native_roots: bool) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        target.hash(&mut hash);
-        args.hash(&mut hash);
-        native_roots.hash(&mut hash);
-        self.skeleton.hash(&mut hash);
+    /// Feed the exact input of the unit into its store key: every item as the
+    /// line the text transport would write. One line buffer is reused rather
+    /// than materializing a second whole-unit text representation.
+    fn feed(&self, key: &mut crate::unit_cache::UnitKey) {
+        key.field(b"native");
+        key.field(self.skeleton.as_bytes());
         let mut line = String::new();
         for function in &self.functions {
-            function.name.hash(&mut hash);
-            function.header.hash(&mut hash);
-            function.items.len().hash(&mut hash);
+            key.field(function.name.as_bytes());
+            key.field(function.header.as_bytes());
+            key.field(&(function.items.len() as u64).to_le_bytes());
             for item in &function.items {
-                std::mem::discriminant(item).hash(&mut hash);
-                match item {
-                    FrozenItem::Label(text) | FrozenItem::Text(text) => text.hash(&mut hash),
-                    FrozenItem::Blank => {}
+                let (kind, text) = match item {
+                    FrozenItem::Label(text) => ("l", text.as_str()),
+                    FrozenItem::Text(text) => ("t", text.as_str()),
+                    FrozenItem::Blank => ("b", ""),
                     FrozenItem::Inst(inst) => {
                         line.clear();
                         inst.render_into(&mut line);
-                        line.hash(&mut hash);
+                        ("i", line.as_str())
                     }
-                }
+                };
+                key.field(kind.as_bytes());
+                key.field(text.as_bytes());
             }
         }
-        hash.finish()
     }
 }
 
@@ -530,29 +526,30 @@ fn compile_module_units_native_with_workers(
     // `LlModule::skeleton_ir`; cross-unit declarations with their actual
     // signatures already live in each part's filtered `pre`.
     let llvm_started = std::time::Instant::now();
-    let unit_cache = crate::unit_cache::UnitCache::current();
+    let unit_store = crate::unit_cache::current();
     #[cfg(test)]
     let test_budget = crate::inprocess::test_rs4gc_budget_cap();
     let compile_one = |i: usize, unit: FrozenUnit| -> Result<Vec<u8>> {
         let started = std::time::Instant::now();
         let (effective_target, args) = crate::linker::native_plan_args(target, native_roots);
-        let checkpoint = unit_cache.as_ref().map(|cache| {
-            (
-                cache,
-                unit.fingerprint(&effective_target, &args, native_roots),
-            )
+        let stored = unit_store.as_ref().map(|store| {
+            let mut key = store.key(
+                &effective_target,
+                args.iter().map(String::as_str),
+                native_roots,
+            );
+            unit.feed(&mut key);
+            store.entry(key)
         });
-        if let Some((cache, key)) = checkpoint {
-            if let Some(bytes) = cache.load(i, unit_total, key) {
-                if show_progress {
-                    eprintln!(
-                        "[perry] codegen: {module_prefix}: reused checkpoint for LLVM unit {}/{}",
-                        i + 1,
-                        unit_total
-                    );
-                }
-                return Ok(bytes);
+        if let Some(bytes) = stored.as_ref().and_then(|entry| entry.reuse()) {
+            if show_progress {
+                eprintln!(
+                    "[perry] codegen: {module_prefix}: reused object for LLVM unit {}/{}",
+                    i + 1,
+                    unit_total
+                );
             }
+            return Ok(bytes);
         }
         let FrozenUnit {
             skeleton,
@@ -615,10 +612,8 @@ fn compile_module_units_native_with_workers(
         }
         let obj = crate::linker::finish_native_pieces(unit_bytes, &effective_target, &args)
             .with_context(|| format!("unit {i}"))?;
-        if let Some((cache, key)) =
-            checkpoint.filter(|_| !crate::debug_units::names_retained_unit(&obj))
-        {
-            cache.store(i, unit_total, key, &obj);
+        if let Some(entry) = &stored {
+            entry.publish(&format!("{}/{unit_total}", i + 1), &obj)?;
         }
         log::debug!(
             "perry-codegen: native unit {i}: {} fns, {t} typed + {r} raw insts, {:.3}s",
@@ -887,6 +882,8 @@ pub fn compile_module_units_diff(
 ) -> Result<Vec<u8>> {
     let units = llmod.render_codegen_units(n);
     let text_unit_count = units.len();
+    // The point is to run both arms.
+    let _no_reuse = crate::unit_cache::enter(None);
     let bytes_text = crate::linker::compile_units_to_object(&units, target)?;
     match compile_module_units_native(llmod, n, target, module_prefix) {
         Err(e) => {

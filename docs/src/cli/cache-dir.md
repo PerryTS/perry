@@ -5,7 +5,9 @@ Where Perry writes its on-disk caches for a project. Defaults to
 used by babel-loader, eslint, and most of the JS toolchain.
 
 Everything Perry caches lands directly under this directory: per-module
-object files (`objects/<target>/`), the build-cache manifest (`build/`),
+object files (`objects/<target>/`), finished LLVM units by the content of
+their IR (`ir-objects/<target>/`, at most 2 GiB per target, or
+`PERRY_UNIT_CACHE_MAX_MB` megabytes, least recently used first out), the build-cache manifest (`build/`),
 the link-cache manifest (`link/`), the behavioral SBOM (`audit.json`),
 sandbox-exec profiles (`buildrs-<pkg>.sandbox`), and HIR miss dumps
 (`debug/`) when `PERRY_CACHE_DEBUG_HIR=1`.
@@ -13,6 +15,14 @@ sandbox-exec profiles (`buildrs-<pkg>.sandbox`), and HIR miss dumps
 The object and build caches key on the `PERRY_*` switches the compiler
 reads, so changing one (including setting it to `0`) rebuilds instead of
 reusing cached results.
+
+An edit can change what a module's cached object is keyed on without
+changing the code the module compiles to. `ir-objects` covers that case:
+the module is lowered again, and LLVM is skipped for every unit whose IR
+is unchanged. `--no-cache` and `PERRY_NO_CACHE=1` turn it off with the
+other caches. `PERRY_CHECK_UNIT_CACHE=1` is a diagnostic: it compiles
+every unit anyway and fails the build if an object differs from the
+stored one.
 
 ## Four ways to set it
 
