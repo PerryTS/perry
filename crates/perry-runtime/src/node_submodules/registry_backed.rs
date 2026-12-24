@@ -30,6 +30,33 @@ pub(crate) fn stream_promises_export_callable(name: &str) -> f64 {
     }
 }
 
+/// The `node:timers/promises` function that `util.promisify` gives for the
+/// callback form `fn_value` (`setTimeout`, `setImmediate`), whether it was read
+/// from the global object or from `node:timers`.
+pub(crate) fn promisified_timer(fn_value: f64) -> Option<f64> {
+    use crate::object::global_this::array_error::{
+        global_this_set_immediate_thunk, global_this_set_timeout_thunk,
+    };
+    let closure = crate::value::js_nanbox_get_pointer(fn_value) as *const crate::ClosureHeader;
+    let code = crate::closure::closure_info(closure)?.code as usize;
+    let is = |thunks: [usize; 2]| thunks.contains(&code);
+    let name = if is([
+        global_this_set_timeout_thunk as usize,
+        super::timers::timers_ns_set_timeout as usize,
+    ]) {
+        "setTimeout"
+    } else if is([
+        global_this_set_immediate_thunk as usize,
+        super::timers::timers_ns_set_immediate as usize,
+    ]) {
+        "setImmediate"
+    } else {
+        return None;
+    };
+    super::js_node_submod_install_timers_promises();
+    registry_backed_module_export("timers/promises", name)
+}
+
 /// The submodule registry key of a Node module id that has no method-dispatch
 /// bucket because the registry implements it (`timers/promises`,
 /// `stream/web`, ...). `module` may carry the `node:` prefix. `None` for every

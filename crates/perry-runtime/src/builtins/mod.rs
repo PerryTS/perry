@@ -176,7 +176,7 @@ pub(crate) use fn_metadata::{
     target_vendor = "apple",
     all(target_os = "linux", target_arch = "aarch64")
 ))]
-pub(crate) use fn_metadata_owner::named_code_bounds;
+pub(crate) use fn_metadata_owner::NamedCode;
 pub(crate) use fn_metadata_owner::{with_bundle_function_names, BundleFunctionNames};
 
 pub(crate) use fn_metadata::{

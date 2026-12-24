@@ -119,8 +119,13 @@ pub extern "C" fn js_class_capture_value_for_receiver(
     ];
     for candidate in candidates.into_iter().flatten() {
         if let Some(owner) = capture_owner_for_template(candidate, class_id) {
-            return class_object_capture_slot(owner, index)
-                .unwrap_or_else(|| js_class_capture_value(class_id, index));
+            // The first evaluation is no class object: its captures are the
+            // declaration snapshot.
+            return (owner.to_bits() == candidate.to_bits()
+                || super::class_registry::is_class_object_value(owner))
+            .then(|| class_object_capture_slot(owner, index))
+            .flatten()
+            .unwrap_or_else(|| js_class_capture_value(class_id, index));
         }
     }
     js_class_capture_value(class_id, index)
@@ -130,11 +135,13 @@ pub extern "C" fn js_class_capture_value_for_receiver(
 /// a declaration ClassRef) is, or inherits from. Each hop prefers the
 /// per-evaluation pinned parent and falls back to the template-keyed dynamic
 /// heritage, the same order `instanceof`'s `class_chain_reaches_dynamic` walks.
-/// A ClassRef of `class_id` itself answers `None`: a declaration's captures
-/// live in its decl-site snapshot, not on an object.
+/// A ClassRef of `class_id` as `start` answers `None`: a declaration's captures
+/// live in its decl-site snapshot, not on an object. As an ancestor it is the
+/// evaluation the heritage names when it is the declaration's first one; `None`
+/// would let the caller go on to a parent of another evaluation.
 pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f64> {
     let mut current = start;
-    for _ in 0..64 {
+    for hop in 0..64 {
         let cid = if super::class_registry::is_class_object_value(current) {
             let object =
                 crate::value::JSValue::from_bits(current.to_bits()).as_pointer::<ObjectHeader>();
@@ -153,7 +160,8 @@ pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f6
         } else {
             let cid = super::class_ref_id(current)?;
             if cid == class_id {
-                return None;
+                return (hop > 0 && super::class_value::class_value_is_first_evaluation(cid))
+                    .then(|| super::class_value::class_value(cid));
             }
             cid
         };

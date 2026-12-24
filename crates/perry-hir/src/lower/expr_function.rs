@@ -1260,7 +1260,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         }
     }
     // Plain function expressions lower their statement list directly rather
-    // than through lower_block_stmt, so establish the same type scope here.
+    // than through lower_block_stmt_scoped, so establish the same type scope here.
     let interfaces = crate::lower_decl::enter_interface_scope(
         ctx,
         fn_expr.function.body.iter().flat_map(|block| &block.stmts),

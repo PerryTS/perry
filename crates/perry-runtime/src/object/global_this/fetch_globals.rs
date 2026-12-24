@@ -1508,6 +1508,9 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                 ("assert" | "assert/strict", "AssertionError") => {
                     super::super::assert::js_assert_assertion_error_init_receiver(this_box, options)
                 }
+                ("assert" | "assert/strict", "Assert") => {
+                    super::super::assert::js_assert_assert_init_receiver(this_box, options)
+                }
                 _ => {
                     let ptr = crate::value::JS_NATIVE_SUBCLASS_INIT
                         .load(std::sync::atomic::Ordering::SeqCst);

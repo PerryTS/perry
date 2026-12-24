@@ -85,6 +85,7 @@ pub(crate) fn lower(
         }
         _ => None,
     };
+    let mut static_heritage = None;
     // A declaration extending a shared-first declaration of the same body
     // shares its first evaluation only while that parent's binding holds the
     // parent's first evaluation (the template's static heritage). A runtime
@@ -107,6 +108,7 @@ pub(crate) fn lower(
             let parent_bits = ctx.block().bitcast_double_to_i64(&parent_value);
             let parent_is_first = ctx.block().icmp_eq(I64, &parent_bits, &parent_first);
             first = ctx.block().and(crate::types::I1, &first, &parent_is_first);
+            static_heritage = Some(parent_first);
         }
     }
     let first_idx = ctx.new_block("classeval.first");
@@ -134,6 +136,15 @@ pub(crate) fn lower(
                 parent_expr: parent,
             },
         )?;
+    }
+    // A re-entered body can evaluate the declaration on a later evaluation of
+    // the parent first, which records that parent on the template.
+    if let Some(parent_first) = static_heritage {
+        let parent = ctx.block().bitcast_i64_to_double(&parent_first);
+        ctx.block().call_void(
+            "js_register_class_parent_dynamic",
+            &[(I32, &cid.to_string()), (DOUBLE, &parent)],
+        );
     }
     // The class function object is pinned for the agent's life, so the value
     // stays valid across every collection the initializers may run.
