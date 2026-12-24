@@ -588,6 +588,25 @@ pub(crate) fn gc_register_mutable_root_scanner_named_once(
     }
 }
 
+/// Leave this thread without a mutable root scanner. Only for a thread of its
+/// own that ends with the test.
+#[cfg(test)]
+pub(crate) fn drop_mutable_root_scanners_for_test() {
+    MUTABLE_ROOT_SCANNERS.with(|scanners| *scanners.borrow_mut() = MutableRootScannerList::new());
+}
+
+/// The names of the scanners registered on this thread.
+#[cfg(test)]
+pub(crate) fn mutable_root_scanner_names_for_test() -> Vec<&'static str> {
+    MUTABLE_ROOT_SCANNERS.with(|scanners| {
+        scanners
+            .borrow()
+            .entries_unordered()
+            .map(|entry| entry.name)
+            .collect()
+    })
+}
+
 pub(super) fn gc_register_mutable_root_scanner_with_source(
     scanner: MutableRootScanner,
     source: MutableRootScannerSource,
