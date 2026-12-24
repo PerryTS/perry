@@ -278,6 +278,8 @@ fn turn() {
     unsafe {
         perry_ext_http::js_http_process_pending();
     }
+    // A write completes, and an Agent gets its socket back, in a tick.
+    perry_runtime::promise::js_promise_run_microtasks();
     std::thread::sleep(Duration::from_millis(1));
 }
 
@@ -780,18 +782,20 @@ fn a_create_connection_socket_is_read_when_net_says_it_is_ready() {
 /// An unended request's timeout is an ordinary JS Timeout. Drive the same
 /// timers phase as the compiled event loop, in addition to transport I/O.
 fn a_deferred_event_fires_from_a_loop_deadline() {
+    // A request dials before its `end()`, so somebody has to listen.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().expect("a bound address").port();
     let fired_before = client_turnloop::deferred_fired_total();
     let started = Instant::now();
     let options = request_options(
         "GET",
-        "http://127.0.0.1:9/unended",
+        &format!("http://127.0.0.1:{port}/unended"),
         &no_headers(),
-        None,
+        Some(40),
         0,
         Vec::new(),
     );
-    let request = unsafe { perry_ext_http::js_http_request(options, 0) };
-    client_turnloop::schedule_timeout_for_test(request, 40);
+    unsafe { perry_ext_http::js_http_request(options, 0) };
     let deadline = Instant::now() + Duration::from_secs(10);
     while client_turnloop::deferred_fired_total() == fired_before {
         turn();

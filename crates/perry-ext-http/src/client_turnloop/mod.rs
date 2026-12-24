@@ -558,11 +558,5 @@ unsafe extern "C" fn deferred_timeout(
     }
 }
 
-/// Queue a `'timeout'` for `request_handle` in `ms`. For
-/// `tests/turnloop_client_exchange.rs`.
-pub fn schedule_timeout_for_test(request_handle: Handle, ms: u64) {
-    arm_request_timeout(request_handle, ms);
-}
-
 #[cfg(test)]
 mod tests;
