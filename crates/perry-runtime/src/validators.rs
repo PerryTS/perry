@@ -172,10 +172,8 @@ pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value:
     crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
 }
 
-/// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
-/// string that holds its key, and is an object to one.
 pub(crate) fn is_string(value: f64) -> bool {
-    jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
+    jv(value).is_any_string()
 }
 
 /// node `validateString(value, name)`.
@@ -297,7 +295,7 @@ pub fn is_buffer_like(value: f64) -> bool {
 /// The `type` of a KeyObject or CryptoKey; `None` for any other value. Both
 /// share the storage of strings and buffers, and are neither to a program.
 fn key_type(value: f64) -> Option<&'static str> {
-    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
+    if let Some((kind, _)) = crate::key_object::asymmetric_key_meta(value) {
         return Some(if kind == 1 { "public" } else { "private" });
     }
     if !jv(value).is_pointer() {

@@ -46,7 +46,7 @@ pub(crate) use v8_serde::{
     v8_class_serializer_transfer_array_buffer, v8_class_serializer_write_double,
     v8_class_serializer_write_header, v8_class_serializer_write_raw_bytes,
     v8_class_serializer_write_uint32, v8_class_serializer_write_uint64,
-    v8_class_serializer_write_value, v8_deserialize, v8_serialize,
+    v8_class_serializer_write_value, v8_deserialize, v8_serialize, v8_serialize_or_throw,
 };
 
 use std::process::Command;

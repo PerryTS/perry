@@ -219,10 +219,8 @@ mod openssl_backend {
 /// A `KeyObject` of type `private` for `pem` (or a surrogate), as
 /// `createPrivateKey` makes it.
 unsafe fn private_key_value(pem: &str) -> f64 {
-    nanbox_str(match classify_private_key_surrogate(pem) {
-        Some(asym_type) => new_key_object(pem, KeyKind::Private, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    })
+    let asym_type = classify_private_key_surrogate(pem).unwrap_or(0);
+    new_key_object(pem, KeyKind::Private, asym_type)
 }
 
 /// An `X509Certificate` for `der`.

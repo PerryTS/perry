@@ -41,6 +41,7 @@ pub(super) use sha2::{Digest as Sha256Digest, Sha224, Sha256, Sha384, Sha512, Sh
 // SHAKE128/256 moved out of `sha3`'s root into the separate `shake` crate
 // as of sha3 0.12 (RustCrypto/hashes#869).
 pub(super) use shake::{ExtendableOutput, Shake128, Shake256, XofReader};
+use perry_runtime::key_object::AsymmetricKey;
 pub(crate) use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -706,9 +707,7 @@ pub(super) unsafe fn string_argument_encoding(
 /// when it is no string, as the encoding applies to a string only. An unknown
 /// one throws, so this runs before the caller copies a secret.
 pub(super) unsafe fn string_encoding(value: f64, encoding: f64) -> Option<EncodingTag> {
-    if !JSValue::from_bits(value.to_bits()).is_any_string()
-        || perry_runtime::string::asymmetric_key_meta(value).is_some()
-    {
+    if !JSValue::from_bits(value.to_bits()).is_any_string() {
         return None;
     }
     match string_argument_encoding(encoding) {
@@ -784,14 +783,14 @@ pub(super) fn nanbox_str(ptr: *mut StringHeader) -> f64 {
 }
 
 /// An asymmetric KeyObject of the key `text`, the PEM or surrogate of a key of
-/// type `asym_type`. The only place that makes one.
-pub(crate) fn new_key_object(text: &str, kind: KeyKind, asym_type: u8) -> *mut StringHeader {
-    let kind = match kind {
-        KeyKind::Public => 1,
-        KeyKind::Private => 2,
-    };
+/// type `asym_type`; 0 is a type Perry cannot use. The only place that makes one.
+pub(crate) fn new_key_object(text: &str, kind: KeyKind, asym_type: u8) -> f64 {
     crate::crypto::install_at_birth();
-    perry_runtime::string::new_asymmetric_key(text, kind, asym_type)
+    perry_runtime::key_object::new_key_object(AsymmetricKey {
+        text: Zeroizing::new(text.to_owned()),
+        private: matches!(kind, KeyKind::Private),
+        asym_type,
+    })
 }
 
 /// What an asymmetric KeyObject holds.
@@ -802,18 +801,21 @@ pub(crate) struct KeyObject {
 }
 
 /// The key of an asymmetric KeyObject, `None` for every other value. The only
-/// place that reads one: the string and byte readers of this file are not for
-/// a KeyObject.
+/// place that reads one.
 pub(crate) fn key_object(value: f64) -> Option<KeyObject> {
-    let (kind, asym_type) = perry_runtime::string::asymmetric_key_meta(value)?;
-    let text = perry_runtime::string::with_asymmetric_key(value, <[u8]>::to_vec)?;
+    let AsymmetricKey {
+        text,
+        private,
+        asym_type,
+    } = perry_runtime::key_object::asymmetric_key(value)?;
+    let kind = if private {
+        KeyKind::Private
+    } else {
+        KeyKind::Public
+    };
     Some(KeyObject {
-        text: secret_utf8(text)?,
-        kind: if kind == 2 {
-            KeyKind::Private
-        } else {
-            KeyKind::Public
-        },
+        text,
+        kind,
         asym_type,
     })
 }
@@ -837,12 +839,7 @@ pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
 }
 
 /// The stored bytes of a string that names something, such as an encoding.
-/// `None` for an asymmetric KeyObject, which is an object to a program: its text
-/// is its key, and an error message repeats a name.
 pub(super) unsafe fn name_bytes(value: f64) -> Option<Vec<u8>> {
-    if perry_runtime::string::asymmetric_key_meta(value).is_some() {
-        return None;
-    }
     js_string_bytes(value.to_bits())
 }
 
@@ -1467,7 +1464,7 @@ unsafe fn check_key_object(value: f64, private: bool) {
     let secret =
         js.is_pointer() && perry_runtime::buffer::is_secret_key(js.as_pointer::<u8>() as usize);
     let public = matches!(
-        perry_runtime::string::asymmetric_key_meta(value),
+        perry_runtime::key_object::asymmetric_key_meta(value),
         Some((1, _))
     );
     let message = match (secret, private) {
@@ -1500,7 +1497,7 @@ pub(super) unsafe fn key_input_pem_after(
     check: impl FnOnce(),
 ) -> Zeroizing<String> {
     check_key_object(value, private);
-    let pem = if perry_runtime::string::asymmetric_key_meta(value).is_some() {
+    let pem = if perry_runtime::key_object::asymmetric_key_meta(value).is_some() {
         check();
         Ok(key_object(value).map(|key| key.text))
     } else if is_byte_source(value) {
@@ -1536,7 +1533,7 @@ unsafe fn key_options_pem(
     let encoding = read(b"encoding");
     let format = read(b"format");
     let given = key.get_nanbox_f64();
-    if perry_runtime::string::asymmetric_key_meta(given).is_some() {
+    if perry_runtime::key_object::asymmetric_key_meta(given).is_some() {
         // Its encoding options are not read, as in node.
         check_key_object(given, private);
         check();

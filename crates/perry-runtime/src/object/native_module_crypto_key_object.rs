@@ -25,14 +25,14 @@ fn conversion_failed(detail: &str) -> ! {
 ///
 /// * **secret** — the key bytes in a `BufferHeader` born as a SecretKey, which is what the KeyObject property/method surface
 ///   keys off (`type`, `symmetricKeySize`, `export`).
-/// * **asymmetric** — a PEM (RSA/EC) or internal Ed/X surrogate *string*
-///   flagged by `mark_as_asymmetric_key`.
+/// * **asymmetric** — an ordinary object that holds the key as its native payload
+///   (`key_object.rs`).
 ///
 /// The secret conversion is a buffer copy and happens here; the asymmetric one
 /// needs the key encoders (RSA PKCS#8/SPKI, P-256/384/521, Ed25519, X25519)
 /// that live in perry-stdlib, so it is routed through the WebCrypto dispatch
 /// hook — the same bridge `keyObject.toCryptoKey()` uses in the other
-/// direction (`native_call_method/string_methods.rs`).
+/// direction (`key_object.rs`).
 ///
 /// A public/private CryptoKey of a type that bridge models (not Ed448/X448), and a
 /// secret CryptoKey whose backing buffer is not in this thread's buffer registry, also
@@ -67,7 +67,7 @@ unsafe fn secret_key_object(addr: usize) -> f64 {
     f64::from_bits(JSValue::pointer(out as *const u8).bits())
 }
 
-/// Public/private CryptoKey → PEM/surrogate-string KeyObject, encoded by
+/// Public/private CryptoKey → asymmetric KeyObject, encoded by
 /// perry-stdlib's WebCrypto bridge (it owns the RSA/EC/Ed/X key writers and
 /// the CryptoKey material registry).
 unsafe fn asymmetric_key_object(addr: usize) -> f64 {

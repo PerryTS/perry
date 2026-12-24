@@ -221,17 +221,13 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
             f64::from_bits(TAG_FALSE)
         };
     }
-    // Asymmetric KeyObjects use marked heap strings, not ObjectHeader values.
-    // Recognize only this native constructor before ordinary primitive checks;
+    // A secret KeyObject is a byte cell. Recognize only this native constructor;
     // user-defined @@hasInstance above still has first refusal.
     if matches!(rhs.kind, RhsKind::Native) {
         if let Some((module, method)) = unsafe { bound_native_callable_module_and_method(type_ref) }
         {
             if module == "crypto" && method == "KeyObject" {
-                let matched = crate::string::asymmetric_key_meta(value).is_some() || {
-                    let addr = value_addr(value);
-                    addr != 0 && crate::buffer::is_secret_key(addr)
-                };
+                let matched = crate::key_object::is_key_object(value);
                 return f64::from_bits(if matched {
                     crate::value::TAG_TRUE
                 } else {

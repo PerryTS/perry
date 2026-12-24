@@ -483,9 +483,7 @@ pub unsafe extern "C" fn js_crypto_create_public_key(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
-    key_bits: f64,
-) -> *mut StringHeader {
+pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_private_pem(key_bits, KeyArg::CREATE_PRIVATE);
     let pem = match curve25519_surrogate_from_pem(&pem) {
         Some((surrogate, true)) => Zeroizing::new(surrogate),
@@ -511,16 +509,11 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
         drop(pem);
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    match asym_type {
-        Some(asym_type) => new_key_object(&pem, KeyKind::Private, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    }
+    new_key_object(&pem, KeyKind::Private, asym_type.unwrap_or(0))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
-    key_bits: f64,
-) -> *mut StringHeader {
+pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_public_pem(key_bits, KeyArg::PUBLIC);
     let asym_type = classify_public_key_surrogate(&pem);
     // Mirror `createPrivateKey`: Node throws on non-key material rather than
@@ -533,10 +526,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
     if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    match asym_type {
-        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    }
+    new_key_object(&pem, KeyKind::Public, asym_type.unwrap_or(0))
 }
 
 /// `crypto.generateKeyPairSync("rsa", options)`.
@@ -668,7 +658,7 @@ unsafe fn generate_key_pair(
     ] {
         let key = match encoding {
             Some(encoding) => encoding.encode(text, kind, asym_type),
-            None => nanbox_str(new_key_object(text, kind, asym_type)),
+            None => new_key_object(text, kind, asym_type),
         };
         set_object_value_field(pair.get_raw_mut_ptr(), name, key);
     }

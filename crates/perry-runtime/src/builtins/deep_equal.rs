@@ -249,11 +249,8 @@ impl Walk<'_> {
     /// Node's `innerDeepEqual`.
     fn equal_values(self, left: f64, right: f64) -> bool {
         if identical(left, right) {
-            // `0 === -0`, but only `Loose` takes them for equal. A KeyObject
-            // is a branded string: the brand tells it from its text.
-            return (left != 0.0 || left.to_bits() == right.to_bits() || self.mode == Mode::Loose)
-                && crate::string::asymmetric_key_meta(left)
-                    == crate::string::asymmetric_key_meta(right);
+            // `0 === -0`, but only `Loose` takes them for equal.
+            return left != 0.0 || left.to_bits() == right.to_bits() || self.mode == Mode::Loose;
         }
         match (is_object(left), is_object(right)) {
             (true, true) => self.objects(left, right),
@@ -273,13 +270,8 @@ impl Walk<'_> {
     /// Node's `objectComparisonStart`, for two different objects.
     fn objects(self, left: f64, right: f64) -> bool {
         crate::stack_guard::check_native_stack();
-        let key = |value| {
-            (crate::string::asymmetric_key_meta(value).is_some()
-                || crate::buffer::is_secret_key(address(value)))
-            .then_some(value)
-        };
+        let key = |value| crate::key_object::is_key_object(value).then_some(value);
         match (key(left), key(right)) {
-            // Asymmetric keys with one text were identical.
             (Some(_), Some(_)) => return same_secret(left, right),
             (None, None) => {}
             _ => return false,
@@ -725,8 +717,11 @@ fn element(array: &RuntimeHandle<'_>, i: u32) -> f64 {
 }
 
 fn same_secret(left: f64, right: f64) -> bool {
+    if let Some(same) = crate::key_object::same_asymmetric_key(left, right) {
+        return same;
+    }
     let secret = |value| {
-        crate::string::asymmetric_key_meta(value)
+        crate::key_object::asymmetric_key_meta(value)
             .is_none()
             .then(|| address(value) as *const crate::buffer::BufferHeader)
     };

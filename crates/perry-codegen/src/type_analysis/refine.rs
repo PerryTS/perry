@@ -862,12 +862,6 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
                         "getHashes" | "getCiphers" | "getCurves" => {
                             return Some(HirType::Array(Box::new(HirType::String)));
                         }
-                        // `generateKeyPairSync` returns a `{ publicKey,
-                        // privateKey }` object; tagging it lets callers
-                        // refine the field types downstream.
-                        "generateKeyPairSync" => {
-                            return Some(HirType::Named("CryptoKeyPair".into()));
-                        }
                         _ => {}
                     }
                 }

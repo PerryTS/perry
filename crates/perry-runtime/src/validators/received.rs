@@ -51,8 +51,7 @@ pub(crate) fn describe_received_js(value: f64) -> *mut StringHeader {
         };
         return received_text(&format!("type number ({number})"));
     }
-    // Before the string arm: the text of a KeyObject is its key.
-    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
+    if let Some((kind, _)) = crate::key_object::asymmetric_key_meta(value) {
         return received_text(if kind == 1 {
             "an instance of PublicKeyObject"
         } else {

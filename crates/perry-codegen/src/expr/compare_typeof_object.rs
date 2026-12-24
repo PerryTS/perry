@@ -6,8 +6,7 @@ use crate::types::{I1, I32, I64};
 
 /// Heap object/function comparisons read the GC kind and [[Call]] fact in
 /// one word. Primitives and native handles answer from the tag; a V8 handle,
-/// a heap string (it may be a `KeyObject`), a pointer below the handle floor
-/// and the raw-pointer window keep the shared
+/// a pointer below the handle floor and the raw-pointer window keep the shared
 /// classifier, and so does the legacy STRING-kind symbol (it needs its proof).
 pub(super) fn lower_typeof_object_inline(
     ctx: &mut FnCtx<'_>,
@@ -78,9 +77,8 @@ pub(super) fn lower_typeof_object_inline(
     ctx.block().br(&merge_label);
 
     // Not a heap word above the handle floor: the tag decides, as in the
-    // classifier, except for a V8 handle (object or function), a heap string
-    // (a `KeyObject` is one), a pointer word below the floor and the raw-pointer
-    // window, which keep the call.
+    // classifier, except for a V8 handle (object or function), a pointer word below
+    // the floor and the raw-pointer window, which keep the call.
     ctx.current_block = other_idx;
     let call_idx = ctx.new_block("typeof.obj.call");
     let imm_idx = ctx.new_block("typeof.obj.imm");
@@ -94,11 +92,8 @@ pub(super) fn lower_typeof_object_inline(
         let top_zero = blk.icmp_eq(I64, &top, "0");
         let above_floor = blk.icmp_uge(I64, &bits, "65536");
         let raw = blk.and(I1, &top_zero, &above_floor);
-        // A heap string may be a branded asymmetric `KeyObject`, an object.
-        let heap_string = blk.icmp_eq(I64, &top, &(crate::nanbox::STRING_TAG >> 48).to_string());
         let a = blk.or(I1, &js_handle, &pointer);
-        let b = blk.or(I1, &a, &heap_string);
-        let slow = blk.or(I1, &b, &raw);
+        let slow = blk.or(I1, &a, &raw);
         blk.cond_br(&slow, &call_label, &imm_label);
     }
     ctx.current_block = imm_idx;
