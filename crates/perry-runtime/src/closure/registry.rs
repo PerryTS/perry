@@ -609,6 +609,13 @@ crate::realm_decl! { "node:module.flushCompileCache", provider = bound_method, r
 // SAFETY: this is the same routed sentinel, never a callable code address.
 crate::fn_info!(export static pub BOUND_NATIVE_CONSTRUCTOR_INFO = sentinel crate::closure::BOUND_METHOD_FUNC_PTR, 2);
 
+// A native module's bound export: the three export captures, then the member's
+// resolved target: the module's dispatch bucket (a code address, 0 when it was
+// not installed at the mint) and the name it is dispatched under (pointer,
+// length). A call runs that member, whatever the namespace holds by then.
+// SAFETY: this is the same routed sentinel, never a callable code address.
+crate::fn_info!(export static pub BOUND_NATIVE_EXPORT_INFO = sentinel crate::closure::BOUND_METHOD_FUNC_PTR, 0; with_length(0));
+
 // The info every `Function.prototype.bind` result points to (its "code" is
 // the [`BOUND_FUNCTION_FUNC_PTR`] sentinel).
 // SAFETY: the dispatchers route this sentinel by value; it is never called.

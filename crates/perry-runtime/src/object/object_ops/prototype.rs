@@ -963,6 +963,18 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                         return proto;
                     }
                 }
+                // A native-module namespace object (`require("path")` etc.) is an
+                // ordinary object whose [[Prototype]] is %Object.prototype% (or
+                // null, for the constant tables): NOT itself, so turbopack's
+                // `interopEsm` proto-chain walk ends. A link the program set was
+                // returned above. The `constructor` guess below asked every
+                // export table of the module for a name none of them has, on
+                // each by-name call through a namespace.
+                if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
+                    return super::super::native_module::native_module_namespace_initial_prototype(
+                        obj,
+                    );
+                }
                 // Both reads can collect: everything below reads the receiver
                 // at its reloaded address.
                 let mut obj = obj;
@@ -1025,22 +1037,6 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                             crate::value::js_nanbox_pointer(synth_proto as i64).to_bits(),
                         );
                     }
-                }
-                // A native-module namespace object (`require("path")` etc.,
-                // class_id NATIVE_MODULE_CLASS_ID, the `__module__`-tagged
-                // object) is an ordinary object whose [[Prototype]] is
-                // %Object.prototype% — NOT itself. The `return obj_value` self-
-                // prototype fallback below makes turbopack's `interopEsm`
-                // proto-chain walk (`for(cur=raw; !LEAF.includes(cur);
-                // cur=getProto(cur))`) never terminate — getProto keeps
-                // returning the same object, so it creates export getters
-                // forever (the Next.js standalone startup runaway: unbounded
-                // memory growth, no `✓ Ready`). Return Object.prototype so the
-                // walk reaches a LEAF_PROTOTYPE and stops.
-                if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
-                    return super::super::native_module::native_module_namespace_initial_prototype(
-                        obj,
-                    );
                 }
                 if let Some(proto) = super::host_prototype::native_host_prototype((*obj).class_id) {
                     return proto;
