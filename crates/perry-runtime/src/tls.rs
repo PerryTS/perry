@@ -1205,8 +1205,9 @@ pub extern "C" fn js_tls_prepare_connect() {
     }
 }
 
-fn object_has_own(obj: *mut ObjectHeader, name: &str) -> bool {
-    unsafe { crate::object::own_key_present(obj, key(name)) }
+fn object_has_own(obj: &crate::gc::RuntimeHandle<'_>, name: &str) -> bool {
+    let property = key(name);
+    obj.with_mut_ptr(|obj| unsafe { crate::object::own_key_present(obj, property) })
 }
 
 fn validate_alpn_option(value: f64) {
@@ -1249,11 +1250,13 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     let Some(obj) = object_ptr(options) else {
         return;
     };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(obj);
     // TLS over the caller's own socket opens no connection.
-    let socket = JSValue::from_bits(get_field(obj, "socket").to_bits());
+    let socket = JSValue::from_bits(rooted_field(&obj, "socket").to_bits());
     let dials = socket.is_undefined() || socket.is_null();
-    let port = get_field(obj, "port");
-    if dials && object_has_own(obj, "port") {
+    let port = rooted_field(&obj, "port");
+    if dials && object_has_own(&obj, "port") {
         let port_js = JSValue::from_bits(port.to_bits());
         if !port_js.is_number() {
             crate::fs::validate::throw_type_error_with_code(
@@ -1269,8 +1272,8 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
         );
     }
 
-    if object_has_own(obj, "checkServerIdentity") {
-        let callback = get_field(obj, "checkServerIdentity");
+    if object_has_own(&obj, "checkServerIdentity") {
+        let callback = rooted_field(&obj, "checkServerIdentity");
         let callback_js = JSValue::from_bits(callback.to_bits());
         if !callback_js.is_pointer()
             || !crate::closure::is_closure_ptr(callback_js.as_pointer::<u8>() as usize)
@@ -1282,7 +1285,7 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
         }
     }
 
-    let servername = get_field(obj, "servername");
+    let servername = rooted_field(&obj, "servername");
     if let Some(servername) = value_to_string(servername) {
         if servername.parse::<std::net::IpAddr>().is_ok() {
             crate::fs::validate::throw_type_error_with_code(
@@ -1291,7 +1294,7 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
             );
         }
     }
-    validate_alpn_option(get_field(obj, "ALPNProtocols"));
+    validate_alpn_option(rooted_field(&obj, "ALPNProtocols"));
 }
 
 #[unsafe(no_mangle)]
