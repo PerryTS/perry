@@ -331,12 +331,16 @@ pub(super) unsafe fn settle_read_requests(stream_id: usize) {
         with_rs(RsRef(held.id()), |s| s.take_read_requests())
             .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
     );
-    for k in 0..objects::array_len(promises.get_nanbox_f64()) {
+    let count = objects::array_len(promises.get_nanbox_f64());
+    for k in 0..count {
         #[cfg(test)]
         super::pipe_gc::collect_at(super::pipe_gc::Point::IterResult);
         let result = build_iter_result(TAG_UNDEFINED, true);
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_resolve(p, f64::from_bits(result));
+    }
+    if count != 0 {
+        super::reader::release_ended_iterator(&held);
     }
 }
 
@@ -345,7 +349,9 @@ pub(super) unsafe fn error_pending(stream_id: usize, reason_bits: u64) {
     let reason = scope.root_nanbox_u64(reason_bits);
     let held = state::Held::new(&scope, stream_id);
     native::advance_body(stream_id);
-    super::reader::reject_read_requests(&held, &reason);
+    if super::reader::reject_read_requests(&held, &reason) {
+        super::reader::release_ended_iterator(&held);
+    }
     byob::error_pending_byob(held.id(), reason.get_nanbox_u64());
     // ReadableStreamDefaultControllerError / ReadableByteStreamControllerError
     // clear the source algorithms.

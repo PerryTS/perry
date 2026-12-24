@@ -55,6 +55,16 @@ function* endless() { let n = 0; try { while (true) { console.log("next", n); yi
   console.log("locked", kept.locked, await kept.getReader().read());
   const thrown = make();
   try { for await (const v of thrown) throw new Error("body " + v); } catch (e: any) { console.log(e.message); }
+  // The end and an error release the lock, and next() then says done.
+  let c: any;
+  const ended = new ReadableStream({ start(k) { c = k; } });
+  const it = (ended as any).values(), last = it.next();
+  c.close();
+  console.log(await last, ended.locked, await it.next());
+  const failed = new ReadableStream({ start(k) { c = k; } }), it2 = (failed as any).values();
+  const bad = it2.next().catch((e: any) => console.log(e.message, failed.locked));
+  c.error(new Error("failed"));
+  console.log(await bad, await it2.next());
   const returned = async () => { for await (const v of make()) return v; };
   console.log(await returned());
 }

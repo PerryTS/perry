@@ -92,7 +92,9 @@ pub(super) mod reader {
     pub(crate) const CLOSED_PROMISE: u32 = 1;
     /// `true` while the reader holds its stream's lock.
     pub(crate) const LOCKED: u32 = 2;
-    pub(crate) const LEN: u32 = 3;
+    /// `true` when an async iterator owns the reader.
+    pub(crate) const ITERATOR: u32 = 3;
+    pub(crate) const LEN: u32 = 4;
 }
 
 fn install_nothing(_: &mut PayloadPrototype) {}

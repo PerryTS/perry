@@ -116,15 +116,58 @@ pub(super) fn closure_capture_value_get(closure: *const ClosureHeader) -> f64 {
     f64::from_bits(bits)
 }
 
+/// `next()` of the iterator. The read that ends the stream, or fails, releases
+/// the lock before the caller sees it: here when it settled at once, and in
+/// [`release_ended_iterator`] when it waited.
 pub(super) extern "C" fn readable_stream_iterator_next(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let reader = closure_capture_value_get(closure);
-    if reader.to_bits() == TAG_UNDEFINED {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reader = scope.root_nanbox_f64(closure_capture_value_get(closure));
+    if !iterator_holds_lock(reader.get_nanbox_f64()) {
         return resolved_done_promise();
     }
-    unsafe { box_promise(js_reader_read(reader)) }
+    unsafe {
+        let read = scope.root_raw_mut_ptr(js_reader_read(reader.get_nanbox_f64()));
+        let promise = read.get_raw_mut_ptr::<Promise>();
+        let ended = match js_promise_state(promise) {
+            0 => false,
+            1 => is_done(
+                reader.get_nanbox_f64(),
+                perry_runtime::promise::js_promise_value(promise),
+            ),
+            _ => true,
+        };
+        if ended {
+            js_reader_release_lock(reader.get_nanbox_f64());
+        }
+        box_promise(read.get_raw_mut_ptr())
+    }
+}
+
+/// The parked reads of `stream` settled because it ended: an iterator's reader
+/// lets go of it.
+pub(super) unsafe fn release_ended_iterator(stream: &state::Held<'_>) {
+    let reader = rs_rec(RsRef(stream.id())).and_then(|s| s.reader_handle());
+    if let Some(reader) = reader.filter(|&r| state::reader_is_iterator(ReaderRef(r))) {
+        js_reader_release_lock(stream_value(reader));
+    }
+}
+
+fn iterator_holds_lock(reader: f64) -> bool {
+    reader_rec(ReaderRef(stream_id(reader))).is_some_and(|r| r.locked)
+}
+
+unsafe fn is_done(reader: f64, result: f64) -> bool {
+    // A stream that is still readable has more to give.
+    let readable = reader_rec(ReaderRef(stream_id(reader)))
+        .and_then(|r| rs_rec(RsRef(r.stream_handle)))
+        .is_some_and(|s| s.state == ReadableState::Readable);
+    !readable && {
+        let done = perry_runtime::value::js_get_property(result, b"done".as_ptr() as i64, 4);
+        perry_runtime::value::js_is_truthy(done) != 0
+    }
 }
 
 /// `return()` of the iterator, which a `break` calls: the source is cancelled
@@ -136,9 +179,7 @@ extern "C" fn readable_stream_iterator_return(
 ) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reader = scope.root_nanbox_f64(closure_capture_value_get(closure));
-    let locked =
-        reader_rec(ReaderRef(stream_id(reader.get_nanbox_f64()))).is_some_and(|r| r.locked);
-    if !locked {
+    if !iterator_holds_lock(reader.get_nanbox_f64()) {
         return resolved_done_promise();
     }
     unsafe {
@@ -185,6 +226,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
     prevent_cancel: bool,
 ) -> f64 {
     let reader = js_readable_stream_get_reader(stream_handle);
+    state::mark_iterator(ReaderRef(stream_id(reader)));
     // Every allocation and store below can collect: the iterator object, its
     // key list and the key strings live in root slots and are re-read from
     // them after each such call.
@@ -192,6 +234,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
     let root = |bits: u64| provider_call!(provider_js_ffi_root_push_nanbox(bits));
     let read = |slot: usize| provider_call!(provider_js_ffi_root_get_nanbox(slot));
     let ptr = |slot: usize| (read(slot) & POINTER_MASK) as usize;
+    let reader_slot = root(reader.to_bits());
     let obj = js_object_alloc(0, 2);
     let obj_slot = root(JSValue::object_ptr(obj as *mut u8).bits());
     let keys = js_array_alloc(2);
@@ -206,24 +249,28 @@ pub(super) unsafe fn build_readable_stream_iterator(
             JSValue::from_bits(read(key_slot)),
         );
     }
-    for (index, info) in [
-        perry_runtime::fn_info!(readable_stream_iterator_next, 0; with_declared(0)),
-        if prevent_cancel {
+    let set_method = |index, closure: *mut ClosureHeader| {
+        js_object_set_field(
+            ptr(obj_slot) as *mut ObjectHeader,
+            index,
+            JSValue::pointer(closure as *const u8),
+        )
+    };
+    let capturing_reader = |info| closure_capture_value(info, f64::from_bits(read(reader_slot)));
+    set_method(
+        0,
+        capturing_reader(
+            perry_runtime::fn_info!(readable_stream_iterator_next, 0; with_declared(0)),
+        ),
+    );
+    set_method(
+        1,
+        capturing_reader(if prevent_cancel {
             perry_runtime::fn_info!(readable_stream_iterator_release, 0; with_declared(0))
         } else {
             perry_runtime::fn_info!(readable_stream_iterator_return, 1; with_declared(0))
-        },
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let closure = closure_capture_value(info, reader);
-        js_object_set_field(
-            ptr(obj_slot) as *mut ObjectHeader,
-            index as u32,
-            JSValue::pointer(closure as *const u8),
-        );
-    }
+        }),
+    );
     js_object_set_keys(
         ptr(obj_slot) as *mut ObjectHeader,
         ptr(keys_slot) as *mut ArrayHeader,
@@ -312,21 +359,23 @@ unsafe fn reject_released_closed(reader: &state::Held<'_>) {
     state::set_reader_closed(ReaderRef(reader.id()), released);
 }
 
-/// Reject the parked default reads of `stream`, in order.
+/// Reject the parked default reads of `stream`, in order. False without one.
 pub(super) unsafe fn reject_read_requests(
     stream: &state::Held<'_>,
     error: &perry_runtime::gc::RuntimeHandle<'_>,
-) {
+) -> bool {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     // The detached batch keeps its promises alive while each one settles.
     let promises = scope.root_nanbox_f64(
         with_rs(RsRef(stream.id()), |s| s.take_read_requests())
             .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
     );
-    for k in 0..objects::array_len(promises.get_nanbox_f64()) {
+    let count = objects::array_len(promises.get_nanbox_f64());
+    for k in 0..count {
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_reject(p, error.get_nanbox_f64());
     }
+    count != 0
 }
 
 #[unsafe(no_mangle)]

@@ -1437,6 +1437,18 @@ pub(super) fn detach_reader(r: ReaderRef) {
     }
 }
 
+/// The reader `r` belongs to an async iterator.
+pub(super) fn mark_iterator(r: ReaderRef) {
+    if let Some((obj, _)) = reader_object(r) {
+        objects::set_slot(obj, reader_slot::ITERATOR, f64::from_bits(TAG_TRUE));
+    }
+}
+
+pub(super) fn reader_is_iterator(r: ReaderRef) -> bool {
+    reader_object(r)
+        .is_some_and(|(obj, _)| objects::slot(obj, reader_slot::ITERATOR).to_bits() == TAG_TRUE)
+}
+
 /// Give the reader `r` another `closed` promise.
 pub(super) fn set_reader_closed(r: ReaderRef, closed: *mut Promise) {
     if let Some((obj, _)) = reader_object(r) {
