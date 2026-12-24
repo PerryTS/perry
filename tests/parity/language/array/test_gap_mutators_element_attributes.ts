@@ -104,4 +104,13 @@ for (const o of ["splice", "reverse", "copyWithin"]) for (const k of ["readonly"
   a.fill({ value: "kept" });
   console.log(JSON.stringify(a));
 }
+// The `constructor` empties the array: an index of its prototype is still there.
+{
+  const a: any = [1, 2, 3];
+  Object.defineProperty(a, 0, { enumerable: false });
+  Object.setPrototypeOf(a, { 1: "inherited" });
+  Object.defineProperty(a, "constructor", { get() { a.length = 0; } });
+  const removed = Array.prototype.splice.call(a, 1, 1);
+  console.log(Object.keys(removed).join(), JSON.stringify(removed), a.length);
+}
 export {};
