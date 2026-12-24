@@ -1076,6 +1076,16 @@ extern "C" fn from_read(_: *const ClosureHeader, this: crate::closure::JsThis, _
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// Whether [`read_from`] gave `stream` its source.
+pub(crate) fn reads_a_source(stream: f64) -> bool {
+    get_hidden_value(stream, hidden_read_key())
+        .filter(|read| JSValue::from_bits(read.to_bits()).is_pointer())
+        .and_then(|read| {
+            crate::closure::closure_info(raw_ptr_from_value(read) as *const ClosureHeader)
+        })
+        .is_some_and(|info| info.code == from_read as *const u8)
+}
+
 extern "C" fn from_destroy(
     _: *const ClosureHeader,
     this: crate::closure::JsThis,
