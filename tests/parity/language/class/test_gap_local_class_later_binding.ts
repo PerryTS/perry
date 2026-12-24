@@ -119,5 +119,6 @@ run("numbers in a loop", (n) => { class C { sum() { let s = 0; for (let i = 0; i
 run("typeof later function", (n) => { class C { get() { return [typeof g, g(n)]; } } const g = function (x: number) { return x * 2; }; return new C().get(); });
 run("new later function", (n) => { class C { get() { return new (F as any)(n).v; } } const F = function (this: any, v: number) { this.v = v; }; return new C().get(); });
 run("eval order of a dead write", (n) => { const log: string[] = []; class C { set() { a = (log.push("rhs"), 5); } } try { new C().set(); } catch (e) { log.push((e as Error).name); } let a = n; new C().set(); return [log, a]; });
+run("loop variable and later const", (n) => { const seen: any[] = []; for (let i = 1; i < 3; i++) { class C { read() { return i + ":" + late; } } seen.push(C); } const late = "late" + n; return seen.map((C) => new C().read()); });
 async function* ag(n: number) { class C { get() { return a; } } yield 0; const a = [n]; await null; yield new C().get(); }
 (async () => { for (let n = 1; n <= 3; n++) { const r: any[] = []; try { for await (const v of ag(n)) r.push(v); } catch (e) { r.push((e as Error).name); } console.log("async generator |", show(r)); } })();
