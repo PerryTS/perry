@@ -395,6 +395,7 @@ mod private_field;
 mod private_method_flow;
 mod private_method_read;
 mod private_set_no_chain;
+mod private_static_evaluated;
 mod procchdir;
 mod process_argv;
 mod process_listeners;

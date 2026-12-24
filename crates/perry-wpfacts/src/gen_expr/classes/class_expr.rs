@@ -156,7 +156,9 @@ impl<'a> Gen<'a> {
                 }
                 for (name, v) in named_statics {
                     let vn = self.expr(fx, v);
-                    let a = self.m.atom(name);
+                    // A `#x` is stored under the class's private key, which its
+                    // reads use (ECMA-262 DefineField: PrivateFieldAdd).
+                    let a = self.static_field_atom(mi, template, name);
                     self.store(
                         fx,
                         cv,
