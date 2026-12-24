@@ -787,7 +787,6 @@ fn append_readable_output_chunk(stream: f64, chunk: f64) -> f64 {
     };
     let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let total = prev + added;
-    set_hidden_value(stream, hidden_buffered_key(), total);
     set_hidden_value(stream, StateData::ReadableBuffered, total);
     if added > 0.0 {
         push_readable_buffered_chunk(stream, chunk);
@@ -1031,7 +1030,6 @@ fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
     let added = chunk_byte_len(chunk) as f64;
     let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let total = prev + added;
-    set_hidden_value(stream, hidden_buffered_key(), total);
     set_hidden_value(stream, StateData::ReadableBuffered, total);
     if added > 0.0 {
         unshift_readable_buffered_chunk(stream, chunk);

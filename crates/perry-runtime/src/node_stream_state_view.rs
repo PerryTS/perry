@@ -751,10 +751,10 @@ fn new_state_view(stream: f64, kind: usize) -> f64 {
     let view = allocate_state_view(&scope, &stream, kind);
     if kind == READABLE_KIND {
         let buffer = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
-        set_hidden_value(
+        super::state_record::initialize_slots(
             stream.get_nanbox_f64(),
-            StateData::ReadableChunks,
-            buffer.get_nanbox_f64(),
+            &[(Slot::HeldReadableState, view.get_nanbox_f64())],
+            &[(StateData::ReadableChunks, buffer.get_nanbox_f64())],
         );
         let hwm =
             super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::ReadableHwm)
@@ -763,7 +763,6 @@ fn new_state_view(stream: f64, kind: usize) -> f64 {
             super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::Pipes)
                 .unwrap_or(f64::from_bits(TAG_UNDEFINED));
         fill_readable_view(&view, hwm, pipes, buffer.get_nanbox_f64());
-        super::state_record::hold_readable_state(stream.get_nanbox_f64(), view.get_nanbox_f64());
     } else {
         let callback =
             scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(state_onwrite, 1), 1));

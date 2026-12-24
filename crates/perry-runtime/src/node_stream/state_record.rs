@@ -509,7 +509,7 @@ const SHARED_STATE_SLOTS: [Slot; 6] = [
 
 /// Name the `_readableState` made for `stream` in its record.
 pub(super) fn hold_readable_state(stream: f64, state: f64) {
-    initialize_slots(stream, &[(Slot::HeldReadableState, state)], &[]);
+    write_slot(stream, Slot::HeldReadableState, state);
 }
 
 /// A program can give a stream the `_readableState` of another one (Next puts
