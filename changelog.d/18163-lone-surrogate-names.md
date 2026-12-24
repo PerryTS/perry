@@ -1,0 +1,1 @@
+- A property name with an unpaired surrogate (`"k\uD800"`) keeps its attributes and accessors on ordinary objects: `defineProperty`, getters in literals, `freeze`, `delete`, `Object.assign`, rest, spread and `JSON.stringify` treat it as any other name.

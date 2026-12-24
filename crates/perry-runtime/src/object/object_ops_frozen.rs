@@ -744,12 +744,9 @@ unsafe fn object_integrity_level(obj: *mut ObjectHeader, frozen: bool) -> bool {
         }
         let name_ptr = (stored_key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
         let name_len = (*stored_key).byte_len as usize;
-        let name = match std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
+        let name = std::slice::from_raw_parts(name_ptr, name_len);
         // No side-table entry ⇒ default {w,e,c}=true ⇒ configurable ⇒ fails.
-        let Some(attrs) = get_property_attrs(obj as usize, name) else {
+        let Some(attrs) = super::get_property_attrs_bytes(obj as usize, name) else {
             return false;
         };
         if attrs.configurable() {
@@ -758,7 +755,7 @@ unsafe fn object_integrity_level(obj: *mut ObjectHeader, frozen: bool) -> bool {
         if frozen {
             // Data properties must be non-writable; accessor properties have no
             // writability constraint.
-            let is_accessor = get_accessor_descriptor(obj as usize, name).is_some();
+            let is_accessor = super::get_accessor_descriptor_bytes(obj as usize, name).is_some();
             if !is_accessor && attrs.writable() {
                 return false;
             }

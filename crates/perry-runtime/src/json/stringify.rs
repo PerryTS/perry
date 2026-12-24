@@ -1017,10 +1017,8 @@ pub(crate) unsafe fn json_key_non_enumerable(
     if let Some(kb) =
         crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_f64.to_bits()), &mut sso)
     {
-        if let Ok(ks) = std::str::from_utf8(kb) {
-            if let Some(attrs) = crate::object::get_property_attrs(obj as usize, ks) {
-                return !attrs.enumerable();
-            }
+        if let Some(attrs) = crate::object::get_property_attrs_bytes(obj as usize, kb) {
+            return !attrs.enumerable();
         }
     }
     false

@@ -1088,7 +1088,8 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
             ordinary_own_property(obj, key_rust.as_deref()?.as_bytes())?;
             return OwnProperty::public(module_namespace_own_property_descriptor(obj, key_str));
         }
-        ordinary_own_property(obj, key_rust.as_deref()?.as_bytes())
+        let name = crate::string::OwnedStringBytes::copy_of_key(key_str);
+        ordinary_own_property(obj, name.as_bytes())
     }
 }
 
