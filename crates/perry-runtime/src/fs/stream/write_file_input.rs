@@ -65,6 +65,9 @@ fn check_write_file_aborted(signal: Option<*mut ObjectHeader>) -> Result<(), f64
 use crate::buffer::bytes::ReadLease;
 
 fn write_file_chunk_bytes(value: f64, encoding_tag: i32) -> Result<ReadLease, f64> {
+    if crate::validators::is_key(value) {
+        return Err(write_file_data_type_error(value));
+    }
     let js = JSValue::from_bits(value.to_bits());
     if js.is_any_string() {
         return Ok(ReadLease::Snapshot(bytes_from_string_value(
@@ -198,7 +201,7 @@ fn write_file_data_has_source(value: f64) -> bool {
     if is_direct_write_data(value) || fs_read_stream_id(value).is_some() {
         return true;
     }
-    if write_file_raw_ptr_from_value(value) == 0 {
+    if write_file_raw_ptr_from_value(value) == 0 || crate::validators::is_key(value) {
         return false;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -338,7 +341,10 @@ pub(crate) fn is_write_file_iterable_source(data: f64) -> bool {
     if fs_read_stream_id(data).is_some() {
         return true;
     }
-    if is_direct_write_data(data) || write_file_raw_ptr_from_value(data) == 0 {
+    if is_direct_write_data(data)
+        || write_file_raw_ptr_from_value(data) == 0
+        || crate::validators::is_key(data)
+    {
         return false;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

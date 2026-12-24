@@ -672,7 +672,9 @@ pub(crate) fn validate_read_buffer(value: f64) {
 
 /// What is written must be a string or a view.
 pub(crate) fn validate_write_data(value: f64) {
-    if !is_view(value) && !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+    let is_bytes =
+        is_view(value) || crate::value::JSValue::from_bits(value.to_bits()).is_any_string();
+    if !is_bytes || crate::validators::is_key(value) {
         crate::validators::throw_invalid_arg_type(
             "buffer",
             "of type string or an instance of Buffer, TypedArray, or DataView",

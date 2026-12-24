@@ -317,6 +317,17 @@ pub fn is_key(value: f64) -> bool {
     key_type(value).is_some()
 }
 
+/// `String(value)` of a KeyObject or CryptoKey, for a body that takes the
+/// string of any object. `None` for any other value.
+pub fn key_string(value: f64) -> Option<&'static str> {
+    let addr = jv(value).is_pointer().then(|| jv(value).as_pointer::<u8>());
+    let crypto = addr.and_then(|addr| crate::buffer::crypto_key_meta(addr as usize));
+    is_key(value).then_some(match crypto {
+        Some(_) => "[object CryptoKey]",
+        None => "[object KeyObject]",
+    })
+}
+
 /// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A
 /// stream that decodes its chunk itself calls this first, or it would write
 /// the key as its text or bytes.
