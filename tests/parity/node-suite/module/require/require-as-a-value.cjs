@@ -11,3 +11,6 @@ console.log(again("crypto").createHash("md5").update("a").digest("hex"));
 console.log(typeof holder.load("http").createServer().listen);
 const [net, path] = ["net", "path"].map((id) => load(id));
 console.log(typeof net.createServer().listen, path.basename("a/b"));
+const record = module;
+const fromRecord = record.require.bind(record);
+console.log(typeof fromRecord("tls").createServer({}).listen);

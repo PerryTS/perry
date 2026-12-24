@@ -144,7 +144,8 @@ fn harmless_reads(expr: &Expr) -> usize {
 pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext) {
     let require_is_a_value = |module: &Module| {
         module.imports.iter().any(|i| i.source == CJS_SUPPORT)
-            && require_uses(module).is_some_and(|uses| uses.as_value)
+            && (require_uses(module).is_some_and(|uses| uses.as_value)
+                || reads_module_require(module))
     };
     if !ctx.loads_builtins_by_value
         && (ctx.cjs_closed || !ctx.native_modules.values().any(require_is_a_value))
@@ -169,6 +170,15 @@ pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext)
     names.retain(|name| perry_hir::requires_stdlib(name));
     ctx.needs_stdlib |= !names.is_empty();
     ctx.native_module_imports.extend(names);
+}
+
+/// `module.require` and `require.main.require`: the wrapper only writes them.
+fn reads_module_require(module: &Module) -> bool {
+    let mut found = false;
+    for_each_module_expr(module, &mut |expr| {
+        found |= matches!(expr, Expr::PropertyGet { property, .. } if property == "require");
+    });
+    found
 }
 
 /// A wrapped CommonJS module calls its `require` with a literal, and nothing
@@ -372,6 +382,8 @@ mod tests {
             "const o = { r: require }; o.r('node:zlib');",
             "function f(r) { return r('zlib'); } f(require);",
             "['zlib', 'pg', 'path'].map(require);",
+            "const m = module; m.require('zlib');",
+            "const load = (n) => require.main.require(n); load('zlib');",
         ] {
             assert_eq!(linked(false, &[source]), ["zlib"], "{source}");
         }
