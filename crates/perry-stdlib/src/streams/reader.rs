@@ -386,6 +386,7 @@ pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
         "Invalid state: Releasing reader",
         "ERR_INVALID_STATE",
     ));
+    byob::park_auto_allocated_if_it_fits(stream.id());
     reject_read_requests(&stream, &error);
     byob::release_pending_byob(stream.id(), &error);
     state::detach_reader(ReaderRef(reader.id()));
