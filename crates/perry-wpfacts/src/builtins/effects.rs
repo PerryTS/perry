@@ -836,7 +836,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                         "Array.prototype"
                         | "perry-realm:Array.prototype"
                         | "Set.prototype"
-                        | "perry-realm:Set.prototype",
+                        | "perry-realm:Set.prototype"
+                        | "%ArrayIteratorPrototype%",
                         _,
                         true,
                     ) => elems.iter().all(operand),
@@ -1756,6 +1757,8 @@ impl Run {
             Cow::Borrowed("null") => "nullrecord",
             Cow::Owned(p) if p == "Object.prototype" => "hostrecord",
             Cow::Borrowed("Array.prototype") => "Array",
+            // The array iterator `Array.prototype.values` makes (23.1.5.1).
+            Cow::Borrowed("%ArrayIteratorPrototype%") => super::members::ARRAY_ITERATOR,
             Cow::Borrowed("Set.prototype") => "Set",
             Cow::Owned(p) if p == "Set.prototype" || p == "perry-realm:Set.prototype" => "Set",
             // The Date object `new Date(t)` makes (constructors.rs).
@@ -1821,7 +1824,10 @@ impl Run {
             m.add_tok(f, pool);
         }
         if !elems.is_empty() {
-            let ofa = m.field_any(out);
+            let ofa = match what {
+                super::members::ARRAY_ITERATOR => super::collections::iter_elems(m, out),
+                _ => m.field_any(out),
+            };
             for e in elems {
                 let v = self.operand(m, e);
                 m.edge(v, ofa);
@@ -2229,7 +2235,11 @@ pub(crate) fn internal_atom(m: &mut Model, name: &str) -> Atom {
 fn fresh_field_atom(m: &mut Model, f: &RealmFreshField) -> Atom {
     match f.data().and_then(|d| d.unique_symbol) {
         Some(i) => m.runtime_symbol_atom(i),
-        None => m.atom(f.key()),
+        // `"@@name"`: the well-known symbol, spelled as in a member's name.
+        None => match f.key().strip_prefix("@@") {
+            Some(name) => m.atom(&format!("{}{name}", super::WK_PREFIX)),
+            None => m.atom(f.key()),
+        },
     }
 }
 
