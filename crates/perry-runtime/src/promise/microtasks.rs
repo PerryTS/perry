@@ -464,8 +464,10 @@ pub extern "C" fn js_promise_run_before_exit_checkpoint() -> i32 {
         // A rejection listener can queue more jobs after the ordinary job
         // drain. Finish those here too; microtasks alone must not re-emit
         // beforeExit as if a new timer/I/O turn had occurred.
-        if !super::job_queue::eligible_task_pending()
-            && !crate::builtins::queued_microtasks_pending()
+        // The jobs behind a thrown tick wait for that turn.
+        if checkpoint_held()
+            || !super::job_queue::eligible_task_pending()
+                && !crate::builtins::queued_microtasks_pending()
         {
             return ran;
         }

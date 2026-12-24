@@ -124,11 +124,13 @@ fn a_tick_error_after_before_exit_keeps_the_loop_alive() {
     crate::test_support::isolated_test(|| {
         let log = logged(|| {
             crate::builtins::js_queue_next_tick(job(1, true));
+            crate::builtins::js_queue_next_tick(job(2, false));
             js_promise_run_before_exit_checkpoint();
+            LOG.with(|log| log.borrow_mut().push(100));
             assert_eq!(js_microtasks_pending(), 1);
             crate::timer::js_event_loop_check_phase();
             assert_eq!(js_microtasks_pending(), 0);
         });
-        assert_eq!(log, [-1]);
+        assert_eq!(log, [-1, 100, 2]);
     });
 }
