@@ -318,6 +318,14 @@ class CategoryRoutingTests(unittest.TestCase):
             self.assertIn(key, savers, f"{job} restores {key}, which no job saves")
             self.assertEqual(signature, savers[key][0][1], f"{job} cannot hit {key} saved by {savers[key][0][0]}")
 
+    def test_every_dated_nightly_is_the_pinned_toolchain(self):
+        root = Path(__file__).resolve().parents[3]
+        pinned = re.search(r'^channel = "(.+)"', (root / "rust-toolchain.toml").read_text(), re.M)[1]
+        used = {(path.name, date) for path in (root / ".github/workflows").glob("*.yml")
+                for date in re.findall(r"nightly-\d{4}-\d\d-\d\d", path.read_text())}
+        self.assertTrue(used)
+        self.assertEqual({(name, date) for name, date in used if date != pinned}, set())
+
     def test_rust_cache_key_carries_the_weekly_epoch(self):
         # cache-on-failure can save a near-empty entry that rust-cache never
         # replaces; the epoch in the key bounds its life to a week.
