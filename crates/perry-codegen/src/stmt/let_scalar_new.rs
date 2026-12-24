@@ -185,6 +185,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                 // Push scalar ctor target so PropertySet on `this` routes to allocas
                 ctx.scalar_ctor_target.push(id);
                 ctx.class_stack.push(class_name.clone());
+                let outer_static_member = std::mem::replace(&mut ctx.in_static_member, false);
                 // A dummy this_stack entry — the ctor body references Expr::This
                 // but scalar-replaced PropertySet intercepts it before loading
                 let dummy_this = ctx.func.alloca_entry(DOUBLE);
@@ -351,6 +352,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                 ctx.new_target_stack.pop();
                 ctx.this_stack.pop();
                 ctx.class_stack.pop();
+                ctx.in_static_member = outer_static_member;
                 ctx.scalar_ctor_target.pop();
 
                 return Ok(true);

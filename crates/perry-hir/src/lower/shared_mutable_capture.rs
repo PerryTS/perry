@@ -1256,6 +1256,16 @@ pub(super) fn find_regs_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>)
     walk_expr_children(expr, &mut |e| find_regs_expr(e, out));
 }
 
+/// Does a class of `body` capture `id`?
+pub(super) fn class_captures(body: &[Stmt], id: LocalId) -> bool {
+    let mut captures = Vec::new();
+    for stmt in body {
+        find_regs_stmt(stmt, &mut captures);
+        find_cap_arg_news_stmt(stmt, &mut captures);
+    }
+    captures.iter().any(|(_, ids)| ids.contains(&id))
+}
+
 /// Call `f` on each nested statement body of `stmt` (NOT `stmt` itself).
 pub(super) fn for_each_child_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Stmt)) {
     match stmt {

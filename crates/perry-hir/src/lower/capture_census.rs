@@ -224,7 +224,22 @@ impl<'a> CensusWalker<'a> {
             } => {
                 self.stmts(body, scope, loop_depth, false);
                 if let Some(c) = catch {
-                    self.stmts(&c.body, scope, loop_depth, false);
+                    let mut body = c.body.as_slice();
+                    // The declaration of the parameter: a `var` of its name can
+                    // only stand in the rest of the body.
+                    if let [Stmt::Let {
+                        id,
+                        name,
+                        init: Some(Expr::LocalGet(caught)),
+                        ..
+                    }, rest @ ..] = body
+                    {
+                        if c.param.as_ref().is_some_and(|(param, _)| param == caught) {
+                            self.declare(*id, name, scope, true);
+                            body = rest;
+                        }
+                    }
+                    self.stmts(body, scope, loop_depth, false);
                 }
                 if let Some(fin) = finally {
                     self.stmts(fin, scope, loop_depth, false);

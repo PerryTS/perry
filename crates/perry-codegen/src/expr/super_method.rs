@@ -21,20 +21,37 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             class_name,
             is_static,
         } => {
-            let owner = if let Some(slot) = ctx.current_closure_slot.clone() {
-                let callee = ctx.block().load(I64, &slot);
-                super::nanbox_pointer_inline(ctx.block(), &callee)
-            } else if let Some(callee) = ctx.current_closure_ptr.clone() {
-                super::nanbox_pointer_inline(ctx.block(), &callee)
+            // Inside an inlined constructor the running closure is the
+            // function around the `new`, not a member of this class.
+            let inlined = !ctx.inline_new_leaf.is_empty() || !ctx.scalar_ctor_target.is_empty();
+            let callee = if inlined {
+                None
             } else {
+                super::shadow_slot::try_current_closure_ptr_value(ctx)
+            };
+            let Some(callee) = callee else {
                 let cid =
                     ctx.class_ids.get(class_name).copied().ok_or_else(|| {
                         anyhow!("missing lexical class identity for {class_name}")
                     })?;
-                // A direct declaration body has one lexical constructor.
-                // Read it through the shared holder operation; no site cache.
-                super::emit_class_value(ctx.block(), cid)
+                // A class with a static prototype image is evaluated once.
+                let evaluated_once =
+                    crate::codegen::static_shape_ids::static_prototype_layout(cid).is_some();
+                if !*is_static && !evaluated_once {
+                    return Ok(ctx.block().call(
+                        DOUBLE,
+                        "js_class_constructor_home",
+                        &[(I32, &cid.to_string())],
+                    ));
+                }
+                let owner = super::emit_class_value(ctx.block(), cid);
+                return Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_class_method_home",
+                    &[(DOUBLE, &owner), (I32, &(*is_static as u32).to_string())],
+                ));
             };
+            let owner = super::nanbox_pointer_inline(ctx.block(), &callee);
             Ok(ctx.block().call(
                 DOUBLE,
                 "js_class_method_home",

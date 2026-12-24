@@ -875,6 +875,7 @@ js_class_capture_value_for_receiver	f64	f64,i32u,i32u
 js_class_capture_value_or	f64	i32u,i32u,f64
 js_class_computed_field_key	f64	f64,i32u,ptr,usize
 js_class_constructor_called	f64	ptr,i64
+js_class_constructor_home	f64	i32u
 js_class_direct_method_owner	f64	f64,i32u
 js_class_env_current	f64	f64,i32u
 js_class_env_evaluate	void	i32u,f64,f64
@@ -4419,6 +4420,8 @@ js_text_encoding_stream_new	f64
 js_this_coerce_sloppy	f64	f64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
+js_thread_global_read_refused	void	f64,ptr,i32u
+js_thread_global_write_refused	void	ptr,i32u
 js_thread_has_pending	i32s	
 js_thread_parallel_filter	f64	f64,f64
 js_thread_parallel_filter_with_literals	f64	f64,f64,i64
@@ -5404,6 +5407,7 @@ perry_component_frame_task_ready	i32s	ptr
 perry_component_frame_task_resume	i32s	ptr,ptr,ptr
 perry_component_frame_u64	i32u	ptr,i64
 perry_create_family	f64	ptr,f64
+perry_current_agent	i64	
 perry_date_install_host_timezone_v1	i32u	ptr
 perry_date_timezone_changed_v1	void	
 perry_debug_trace_init	void	i64,ptr,i64
