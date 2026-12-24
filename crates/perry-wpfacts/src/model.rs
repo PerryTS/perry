@@ -2836,6 +2836,10 @@ pub struct Model {
     /// (`Model::this_acts_on`) and the method node lists none
     /// (`Model::this_callable`): a method's `this` holds no receiver.
     pub thiscallable_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=gencallee`: a call site's
+    /// callee set takes a generator object for the body of its step
+    /// closure (`derive::callee::callee_set`).
+    pub gencallee_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=effectread`: a declared
     /// effect's read of one key on a node gets the read node of another.
     pub effectread_sabotage: bool,

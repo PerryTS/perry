@@ -275,6 +275,12 @@ pub(super) fn callee_set(
     let mut out = FxHashMap::default();
     for &t in toks {
         let why = match &m.toks[t as usize] {
+            // A generator object (the model's step closure token) is an
+            // ordinary object without [[Call]] (ECMA-262 27.5, 7.3.13 Call
+            // step 2): the call of one throws a TypeError, it runs no body.
+            TokKind::Func(f, _) if m.funcs[*f as usize].gen_step() && !m.gencallee_sabotage => {
+                "callee set holds a non-function value".into()
+            }
             TokKind::Func(f, _) if !runtime.contains(f) => {
                 out.insert(*f, body_name(m, *f));
                 continue;
