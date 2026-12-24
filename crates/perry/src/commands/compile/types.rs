@@ -1303,10 +1303,11 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
-    /// The modules whose source loads a module by a name that is no constant,
-    /// or uses a loader as a value (`RealmTop::DynamicModule`). Every CommonJS
+    /// The modules whose source loads `events` by a constant name, any module
+    /// by a name that is no constant, or uses a loader as a value
+    /// (`RealmTop::DynamicModule`). Every CommonJS
     /// wrapper is one, so a reader also looks at the lowered module.
-    pub computed_module_loads: std::collections::BTreeSet<PathBuf>,
+    pub possible_events_loads: std::collections::BTreeSet<PathBuf>,
     /// A module uses the global object as a value (`globalThis[k]`, `show(
     /// globalThis)`), which reaches every global by a run-time key. Like a
     /// dynamic-code site, this is reach the source never names:
@@ -1884,7 +1885,7 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
-            computed_module_loads: Default::default(),
+            possible_events_loads: Default::default(),
             global_object_escapes: false,
             reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,

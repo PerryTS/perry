@@ -1,8 +1,9 @@
 //! Loads of a builtin by a run-time string.
 //!
 //! The helpers of `events` (`once`, `on`, `listenerCount`, ..) live in
-//! perry-stdlib. A load with a literal name selects them by that name; a
-//! computed one names nothing, and the helpers returned `undefined`.
+//! perry-stdlib. An import, a `require` and a quoted `node:events` select them
+//! by that name. A computed name names nothing, and `events` without the
+//! prefix can be any string.
 use super::module_scans::{module_any_expr, stmts_any_expr};
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{Expr, Module};
@@ -55,7 +56,7 @@ mod tests {
         let mut ctx = CompilationContext::new(PathBuf::from("/tmp"));
         ctx.native_modules.insert(path.clone(), module);
         if computed {
-            ctx.computed_module_loads.insert(path);
+            ctx.possible_events_loads.insert(path);
         }
         super::super::detect_program_optional_feature_usage(&mut ctx);
         let links = ctx.native_module_imports.contains("events");

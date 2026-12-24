@@ -819,11 +819,12 @@ fn collect_module_one(
         .as_ref()
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
-    if reach
-        .top
-        .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
+    if reach.names.contains("node:events")
+        || reach
+            .top
+            .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
     {
-        ctx.computed_module_loads.insert(canonical.clone());
+        ctx.possible_events_loads.insert(canonical.clone());
     }
     ctx.realm_reach.merge(&reach);
     let patched_before = ctx.patched_builtins.len_without_statics();

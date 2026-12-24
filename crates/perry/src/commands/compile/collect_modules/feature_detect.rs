@@ -56,7 +56,7 @@ pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext
     let modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &modules {
         // A native-browser program links no perry-stdlib.
-        if ctx.computed_module_loads.contains(path)
+        if ctx.possible_events_loads.contains(path)
             && ctx.native_browser_code_type.is_none()
             && run_time_loads::has_loader(module)
         {
