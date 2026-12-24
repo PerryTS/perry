@@ -100,6 +100,7 @@ extern "C" fn next_fulfilled(
         destroy_stream(stream.get_nanbox_f64(), box_pointer(error.cast()));
         return f64::from_bits(TAG_UNDEFINED);
     };
+    read_more::note_push(stream.get_nanbox_f64());
     if done {
         mark_stream_ended(stream.get_nanbox_f64());
     } else {
@@ -125,10 +126,16 @@ extern "C" fn next_fulfilled(
             chunks.with_const_ptr(box_pointer),
         );
     }
+    let flowing = readable_is_flowing(stream.get_nanbox_f64());
+    if done && !flowing {
+        queue_readable_event(stream.get_nanbox_f64());
+    }
     if done && !readable_chunks_nonempty(stream.get_nanbox_f64()) {
         schedule_readable_end(stream.get_nanbox_f64());
-    } else if readable_is_flowing(stream.get_nanbox_f64()) {
+    } else if flowing {
         schedule_readable_from_drain(stream.get_nanbox_f64());
+    } else {
+        schedule_readable_event(stream.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
 }

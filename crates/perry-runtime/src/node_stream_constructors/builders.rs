@@ -1049,6 +1049,11 @@ extern "C" fn transform_prefinish(_: *const ClosureHeader, this: crate::closure:
 extern "C" fn from_read(_: *const ClosureHeader, this: crate::closure::JsThis, _: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(this.as_f64());
+    if readable_chunks_nonempty(stream.get_nanbox_f64()) {
+        // The buffered items answer this read; the read after the last one
+        // asks for more or finds the end.
+        super::super::read_more::note_push(stream.get_nanbox_f64());
+    }
     if get_hidden_value(stream.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY).is_some() {
         if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
             super::super::readable_from_iterator::pull(stream.get_nanbox_f64());
@@ -1078,7 +1083,11 @@ extern "C" fn from_destroy(
     let stream = scope.root_nanbox_f64(this.as_f64());
     let err = scope.root_nanbox_f64(err);
     let callback = scope.root_nanbox_f64(callback);
-    super::super::async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
+    // The iterator of a destroyed source rejects by itself; `return()` would
+    // settle the read that waits for it as the end.
+    if !super::pipeline::destroy_duplex_source(stream.get_nanbox_f64(), err.get_nanbox_f64()) {
+        super::super::async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
+    }
     set_hidden_value(
         stream.get_nanbox_f64(),
         READABLE_SOURCE_ITERATOR_KEY,

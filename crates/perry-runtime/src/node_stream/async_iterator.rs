@@ -75,7 +75,9 @@ extern "C" fn ns_readable_source_iterator_fulfilled(
             iterator(),
             crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
         ) {
-            mark_stream_ended(stream);
+            let stream = scope.root_nanbox_f64(stream);
+            mark_stream_ended(stream.get_nanbox_f64());
+            schedule_readable_end(stream.get_nanbox_f64());
         }
         release_error_listener(iterator());
     } else {

@@ -21,6 +21,38 @@ fn duplex_from_sides(readable: bool, writable: bool) -> f64 {
     js_node_stream_duplex_new(options.get_nanbox_f64())
 }
 
+/// The stream a `Duplex.from` reads.
+const DUPLEX_SOURCE_KEY: &[u8] = b"duplexSourceReadable";
+
+/// The source failed: so does the Duplex, read or not.
+extern "C" fn duplex_source_failed(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    err: f64,
+) -> f64 {
+    destroy_stream(js_closure_get_capture_f64(closure, 0), err);
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// node's `destroyer(source, err)`: a source the Duplex did not read to its end
+/// is aborted. `false` when the Duplex does not read a stream.
+pub(super) fn destroy_duplex_source(duplex: f64, err: f64) -> bool {
+    let Some(source) = get_hidden_value(duplex, crate::runtime_state_key!(DUPLEX_SOURCE_KEY))
+    else {
+        return false;
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(source);
+    let unfinished = !has_truthy_hidden(duplex, hidden_end_emitted_key());
+    let err = if unfinished && matches!(err.to_bits(), TAG_NULL | TAG_UNDEFINED) {
+        abort_error()
+    } else {
+        err
+    };
+    destroy_stream(source.get_nanbox_f64(), err);
+    true
+}
+
 fn attach_duplex_readable_source(duplex: f64, source: f64) {
     // The source's iterator and `_read` are user code, which can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -35,7 +67,19 @@ fn attach_duplex_readable_source(duplex: f64, source: f64) {
         if let Some(iterator) =
             held.or_else(|| crate::array::call_symbol_async_iterator(source.get_nanbox_f64()))
         {
-            source.set_nanbox_f64(iterator);
+            let iterator = scope.root_nanbox_f64(iterator);
+            let failed = rooted_closure(
+                &scope,
+                crate::fn_info!(duplex_source_failed, 1; with_declared(1)),
+                &[&duplex],
+            );
+            add_rooted_listener(&source, b"error", &failed);
+            set_hidden_value(
+                duplex.get_nanbox_f64(),
+                crate::runtime_state_key!(DUPLEX_SOURCE_KEY),
+                source.get_nanbox_f64(),
+            );
+            source.set_nanbox_f64(iterator.get_nanbox_f64());
         }
     }
     if is_invalid_readable_from_input(source.get_nanbox_f64()) {
@@ -137,6 +181,22 @@ fn install_duplex_from_writable(duplex: f64, writable: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f64 {
+    if crate::object::js_instanceof(body, crate::node_submodules::blob::CLASS_ID_BLOB).to_bits()
+        == TAG_TRUE
+    {
+        // Its bytes are the one chunk.
+        let bytes = unsafe {
+            crate::runtime_state_key!(b"arrayBuffer").call_value(body, std::ptr::null(), 0)
+        };
+        return node_stream_duplex_from_source_chunks(bytes);
+    }
+    if is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let writable = scope.root_nanbox_f64(body);
+        let duplex = scope.root_nanbox_f64(duplex_from_sides(false, true));
+        install_duplex_from_writable(duplex.get_nanbox_f64(), writable.get_nanbox_f64());
+        return duplex.get_nanbox_f64();
+    }
     if object_ptr_from_value(body).is_some() && !is_classic_stream_instance_value(body) {
         // Collecting the readable side runs user code that can collect.
         let scope = crate::gc::RuntimeHandleScope::new();
