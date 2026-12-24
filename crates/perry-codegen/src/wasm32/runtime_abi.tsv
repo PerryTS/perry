@@ -2346,9 +2346,11 @@ js_native_language_call	f64	f64,f64,ptr,usize
 js_native_memory_copy	void	i64,i64
 js_native_memory_fill_u32	void	i64,f64
 js_native_module_bind_method	f64	f64,ptr,usize
+js_native_module_default_namespace	f64	ptr,usize
 js_native_module_esm_export_value	f64	f64,f64
 js_native_module_named_esm_export_value	f64	f64,f64
 js_native_module_property_by_name	f64	ptr,usize,ptr,usize
+js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
 js_native_pod_view_length	f64	f64
 js_native_this_alias	f64	f64

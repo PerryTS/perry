@@ -172,6 +172,18 @@ pub(crate) fn prepare(
     })
 }
 
+/// The namespace name of the default object of `module`, for the modules whose
+/// default export is that object. The others export a function (`assert`,
+/// `events`, `stream`, `module`), the namespace itself (`process`) or an
+/// object of their own (`cluster`).
+pub(crate) fn default_namespace(module: &str) -> Option<&'static str> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    if matches!(module, "cluster" | "module" | "process") {
+        return None;
+    }
+    perry_dispatch::cjs_default_namespace_name(module)
+}
+
 /// Import metadata for registry-backed modules carries the declaration key.
 pub(crate) fn prepare_submodule(
     strings: &mut StringPool,

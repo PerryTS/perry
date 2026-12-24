@@ -1092,3 +1092,66 @@ fn typeof_of_a_member_read_classifies_the_value_the_read_gives() {
         );
     }
 }
+
+/// A call of a member the program writes reads the member before the
+/// arguments and calls the value: never by name after them.
+#[test]
+fn a_written_native_member_is_read_once_before_the_arguments() {
+    let ir_of = |object: Expr, property: &str| {
+        let mut module = Module::new("written_native_member.ts");
+        module.init = vec![Stmt::Return(
+            Some(Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::PropertyGet {
+                    byte_end: 0,
+                    object: Box::new(object),
+                    property: property.to_string(),
+                    byte_offset: 0,
+                }),
+                args: vec![Expr::Integer(1)],
+                type_args: Vec::new(),
+                byte_offset: 0,
+                callee_text: None,
+            }),
+            0,
+        )];
+        String::from_utf8(compile_module(&module, ir_opts(false, None)).unwrap()).unwrap()
+    };
+    let marked = |path: Expr| Expr::Sequence(vec![Expr::Number(0.0), path]);
+    let default = |module: &str| Expr::PropertyGet {
+        byte_end: 0,
+        object: Box::new(Expr::NativeModuleRef(module.to_string())),
+        property: "default".to_string(),
+        byte_offset: 0,
+    };
+    let global = |name: &str| Expr::PropertyGet {
+        byte_end: 0,
+        object: Box::new(Expr::GlobalThisExpr),
+        property: name.to_string(),
+        byte_offset: 0,
+    };
+    for (object, property, read) in [
+        (
+            marked(Expr::NativeModuleRef("process".into())),
+            "cwd",
+            "js_native_namespace_member",
+        ),
+        (
+            marked(default("os")),
+            "platform",
+            "js_native_namespace_member",
+        ),
+        (global("console"), "assert", "js_native_namespace_member"),
+        (global("Buffer"), "concat", "js_method_lookup"),
+    ] {
+        let ir = ir_of(object, property);
+        assert!(
+            ir.contains(&format!("call double @{read}(")),
+            "{property}:\n{ir}"
+        );
+        assert!(
+            !ir.contains("call double @js_method_call_slow"),
+            "{property}:\n{ir}"
+        );
+    }
+}
