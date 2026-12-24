@@ -930,6 +930,30 @@ pub(crate) fn head_is_sent(handle: i64) -> bool {
     )
 }
 
+/// `stream.sentHeaders`. The head of a compat response, and the one a first
+/// `write()` sends, is in the response.
+pub(crate) fn sent_headers(handle: i64) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let known = get_handle::<Http2StreamHandle>(handle).map_or(undefined, |s| s.sent_headers);
+    if !is_undefined(known) || !head_is_sent(handle) {
+        return known;
+    }
+    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    let Some(head) = response_state(response).map(|response| {
+        let mut head = vec![(":status".to_string(), response.status_code.to_string())];
+        let fields = response.snapshot_headers().into_iter();
+        head.extend(fields.map(|(name, value)| (name.to_ascii_lowercase(), value)));
+        head
+    }) else {
+        return known;
+    };
+    let headers = super::headers::headers_object(&head);
+    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
+        stream.sent_headers = headers;
+    }
+    headers
+}
+
 /// `stream` of a compat request or response, or `None` for another object. A
 /// server without a `'stream'` listener makes it when the program asks.
 pub(crate) fn of_compat(handle: i64) -> Option<f64> {

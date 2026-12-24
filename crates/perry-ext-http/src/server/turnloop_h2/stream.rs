@@ -67,6 +67,7 @@ use crate::server::http2_server::Http2PendingEvent;
 use crate::server::response::ResponseShape;
 
 /// Node's `http2.constants.NGHTTP2_*` error codes used here.
+const PROTOCOL_ERROR: u32 = 1;
 const INTERNAL_ERROR: u32 = 2;
 const FLOW_CONTROL_ERROR: u32 = 3;
 const REFUSED_STREAM: u32 = 7;
@@ -807,6 +808,7 @@ fn send_head(conn: &mut H2Conn, i: usize, headers: &[Header], end_stream: bool) 
 /// event would move one 16 KiB frame per round trip.
 pub(crate) fn pump_outbox(conn: &mut H2Conn) {
     let mut finished: Vec<u32> = Vec::new();
+    let mut refused: Vec<u32> = Vec::new();
     let ids: Vec<u32> = conn.streams.iter().map(|s| s.h2_id).collect();
     for h2_id in ids {
         let Some(i) = index_of(conn, h2_id) else {
@@ -832,7 +834,7 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                 match core.send_data(h2_id, &streams[i].outbox, end_with_data) {
                     Ok(n) => n,
                     Err(_) => {
-                        finished.push(h2_id);
+                        refused.push(h2_id);
                         break;
                     }
                 }
@@ -866,6 +868,16 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
     }
     for h2_id in finished {
         finish_stream(conn, h2_id);
+    }
+    // The body contradicts its content-length, which the peer would answer
+    // with this reset.
+    for h2_id in refused {
+        if conn.role == Role::Client {
+            if let Some(core) = conn.core.as_mut() {
+                let _ = core.reset(h2_id, PROTOCOL_ERROR);
+            }
+            on_reset(conn, h2_id, PROTOCOL_ERROR);
+        }
     }
 }
 

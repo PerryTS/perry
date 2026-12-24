@@ -70,6 +70,8 @@ pub struct IncomingMessage {
     undecoded: Vec<u8>,
     /// How many bytes of `text`, or else of `body_bytes`, were read.
     read_at: usize,
+    /// The most that a `read(size)` waits for.
+    wanted: usize,
     /// `read()` ran. Node's compat request takes nothing from its stream
     /// before that; `waiting` is what came until then.
     pulled: bool,
@@ -162,6 +164,7 @@ impl IncomingMessage {
             text: None,
             undecoded: Vec::new(),
             read_at: 0,
+            wanted: 0,
             pulled: false,
             waiting: Vec::new(),
             flowing: None,
@@ -269,7 +272,13 @@ impl IncomingMessage {
         }
     }
 
-    pub(crate) fn unread_bytes(&self) -> usize {
+    /// Whether a stream with a window goes on receiving: its reader has less
+    /// than `ahead` bytes, or less than a `read(size)` asked for.
+    pub(crate) fn wants_more(&self, ahead: usize) -> bool {
+        self.unread_bytes() < ahead || self.unread() < self.wanted
+    }
+
+    fn unread_bytes(&self) -> usize {
         self.buffer().0.len() - self.read_at
     }
 
@@ -1227,6 +1236,10 @@ fn read(handle: i64, size: f64) -> f64 {
     if units == 0 {
         if !im.ended {
             im.need_readable = true;
+            im.wanted = im.wanted.max(size.max(0.0) as usize);
+            if im.h2_stream != 0 {
+                crate::server::http2_server::client_stream::grant(im.h2_stream);
+            }
         } else if length == 0 {
             schedule_end(handle);
         }
@@ -1234,6 +1247,7 @@ fn read(handle: i64, size: f64) -> f64 {
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let chunk = scope.root_nanbox(im.take(units));
+    im.wanted = 0;
     let stream = im.h2_stream;
     if units == length {
         if !im.ended {

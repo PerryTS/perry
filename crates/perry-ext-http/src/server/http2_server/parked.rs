@@ -35,7 +35,18 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                 .values()
                 .flatten()
                 .for_each(|cb| closure(*cb));
-            closure(session.timeout_callback);
+            let pings = session.ping_sent.iter().map(|(_, callback)| callback);
+            let settings = session
+                .settings_sent
+                .iter()
+                .map(|(_, _, callback)| callback);
+            session
+                .close_callbacks
+                .iter()
+                .chain(pings)
+                .chain(settings)
+                .chain([&session.timeout_callback])
+                .for_each(|cb| closure(*cb));
         });
         let _ = perry_ffi::with_handle::<Http2StreamHandle, _, _>(id, |stream| {
             stream
@@ -99,4 +110,33 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         // The id is not reissued while the stream has it.
         visitor.visit_nanbox_f64_slot(&mut handle_to_pointer_f64(stream.session_handle));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perry_ffi::handle_lifecycle::ParkedPayloadOwner;
+
+    #[test]
+    fn a_parked_session_names_every_callback_the_scanner_visits() {
+        let session = register_turnloop_server_session(
+            0,
+            f64::from_bits(TAG_UNDEFINED),
+            0,
+            false,
+            "h2c",
+            Default::default(),
+        );
+        let record = perry_ffi::get_handle_mut::<Http2SessionHandle>(session).unwrap();
+        record.close_callbacks.push(0x1000);
+        record.ping_sent.push_back((std::time::Instant::now(), 0x2000));
+        record.timeout_callback = 0x3000;
+        let mut edges = Vec::new();
+        H2_PAYLOADS.edges(session, &mut edges);
+        for callback in [0x1000, 0x2000, 0x3000] {
+            assert!(edges.contains(&handle_to_pointer_f64(callback).to_bits()));
+        }
+        record.timeout_callback = 0;
+        perry_ffi::drop_handle(session);
+    }
 }

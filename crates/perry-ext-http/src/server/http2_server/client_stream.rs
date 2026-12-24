@@ -161,8 +161,7 @@ pub(crate) fn grant(handle: i64) {
     else {
         return;
     };
-    let unread = request::message(exchange.request).map_or(0, IncomingMessage::unread_bytes);
-    if unread < READ_AHEAD {
+    if request::message(exchange.request).is_none_or(|reader| reader.wants_more(READ_AHEAD)) {
         if let Some((target, id)) = turnloop_target_of_stream(handle) {
             wire::grant_stream(target, id);
         }

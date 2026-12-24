@@ -85,9 +85,7 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
                 .map(|s| f64::from(s.rst_code as u32))
                 .unwrap_or(0.0),
             "headersSent" => bool_value(server_stream::head_is_sent(handle)),
-            "sentHeaders" => {
-                get_handle::<Http2StreamHandle>(handle).map_or(undef, |s| s.sent_headers)
-            }
+            "sentHeaders" => server_stream::sent_headers(handle),
             "session" => get_handle::<Http2StreamHandle>(handle)
                 .map(|s| handle_to_pointer_f64(s.session_handle))
                 .unwrap_or(undef),
