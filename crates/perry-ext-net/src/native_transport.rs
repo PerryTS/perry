@@ -606,6 +606,13 @@ pub fn queued_bytes(owner: f64) -> usize {
             .map_or(0, |core| tl::link_queued_bytes(&mut *core, link))
     }
 }
+/// What was written and the socket did not take yet, as the program wrote it.
+pub fn pending_bytes(owner: f64) -> usize {
+    match crate::payload_tls::queued(socket::link(owner)) {
+        0 => queued_bytes(owner),
+        plain => plain,
+    }
+}
 /// Whether the peer sent something, or ended, that nobody has read yet.
 pub fn has_pending_read(owner: f64) -> bool {
     unsafe {

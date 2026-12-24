@@ -137,9 +137,8 @@ pub(super) fn usable(request: Handle, owner: f64, options: f64) -> bool {
 pub(super) fn kept(request: Handle, owner: f64) -> bool {
     with_conn(&RootedSocket::new(owner), |conn| !conn.closing()).unwrap_or_else(|| {
         perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| {
-            !req.headers.iter().any(|(name, value)| {
-                name.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close")
-            })
+            let connection = req.headers.text("connection");
+            !connection.is_some_and(|value| value.eq_ignore_ascii_case("close"))
         })
     })
 }
@@ -418,18 +417,41 @@ fn remember_capability(request: Handle, socket: &RootedSocket) {
     }
 }
 
-pub(super) fn continue_body(_owner: f64, request: Handle, body: Vec<u8>) {
-    let Some(socket) = crate::current_request_socket(request) else {
-        return;
-    };
-    let effects = with_conn(&socket, |conn| {
-        let mut effects = Vec::new();
-        protocol::continue_body(conn, request, body, &mut effects);
-        effects
-    })
-    .unwrap_or_default();
-    run(&socket, effects);
+pub(super) fn takes(socket: &RootedSocket, request: Handle) -> bool {
+    with_conn(socket, |conn| conn.takes(request)).unwrap_or(false)
 }
+
+pub(super) fn waits_for(socket: &RootedSocket, request: Handle) -> bool {
+    with_conn(socket, |conn| conn.waits_for(request)).unwrap_or(false)
+}
+
+pub(super) fn send_head(
+    socket: &RootedSocket,
+    head: Vec<u8>,
+    upgrade: bool,
+    closes: bool,
+) -> Vec<u8> {
+    with_conn(socket, |conn| {
+        protocol::send_head(conn, head, upgrade, closes)
+    })
+    .unwrap_or_default()
+}
+
+pub(super) fn write(socket: &RootedSocket, bytes: &[u8], sent: f64) {
+    let token = net::write_callback(socket.value(), sent);
+    if let Err(error) = net::write(socket.value(), bytes, token) {
+        let effects = with_conn(socket, |conn| {
+            protocol::on_error(conn, &error.code, &error.syscall, error.errno as i64)
+        });
+        run(socket, effects.unwrap_or_default());
+    }
+}
+
+pub(super) fn request_sent(socket: &RootedSocket, request: Handle) {
+    let effects = with_conn(socket, |conn| protocol::request_sent(conn, request));
+    run(socket, effects.unwrap_or_default());
+}
+
 pub(super) fn cancel(_owner: f64, request: Handle) {
     let Some(socket) = crate::current_request_socket(request) else {
         return;
@@ -446,67 +468,21 @@ fn answered(socket: &RootedSocket) -> bool {
 }
 
 fn run(socket: &RootedSocket, effects: Vec<Effect>) {
+    if effects.is_empty() {
+        return;
+    }
     let supplied = JsValue::from_bits(
         net::record_get(net::state(socket.value()), "httpClientSupplied").to_bits(),
     )
     .to_bool();
     let mut effects = VecDeque::from(effects);
-    while !effects.is_empty() {
-        // Native effects cannot run JS. Keep one proven socket through the
-        // batch, then end it before close, TLS hooks or upgrade.
-        let failure = if matches!(
-            effects.front(),
-            Some(Effect::Write(_) | Effect::Deadline(_))
-        ) {
-            unsafe {
-                socket
-                    .with_native_io(|io| {
-                        loop {
-                            match effects.front() {
-                                Some(Effect::Write(_)) if io.can_write_without_js() => {
-                                    let Some(Effect::Write(bytes)) = effects.pop_front() else {
-                                        unreachable!()
-                                    };
-                                    if let Err(error) = io.write(&bytes, 0) {
-                                        return Some(error);
-                                    }
-                                }
-                                Some(Effect::Deadline(_)) => {
-                                    let Some(Effect::Deadline(ms)) = effects.pop_front() else {
-                                        unreachable!()
-                                    };
-                                    io.deadline(ms);
-                                }
-                                _ => break,
-                            }
-                        }
-                        None
-                    })
-                    .flatten()
-            }
-        } else {
-            None
-        };
-        if let Some(error) = failure {
-            effects.extend(
-                with_conn(socket, |conn| {
-                    protocol::on_error(conn, &error.code, &error.syscall, error.errno as i64)
-                })
-                .unwrap_or_default(),
-            );
-        }
-        let Some(effect) = effects.pop_front() else {
-            break;
-        };
-
+    while let Some(effect) = effects.pop_front() {
         // App outcomes still settle the original request if a Socket listener
         // closed/reopened it; the generational check forbids I/O on its new use.
         match effect {
             Effect::RetireRequest(request) => retire_request(request),
             Effect::Push(event) => {
-                if let PendingHttpEvent::ResponseEnd { request_handle }
-                | PendingHttpEvent::Response { request_handle, .. } = &event
-                {
+                if let PendingHttpEvent::ResponseEnd { request_handle, .. } = &event {
                     if let Some(req) =
                         perry_ffi::get_handle_mut::<ClientRequestHandle>(*request_handle)
                     {
@@ -519,9 +495,6 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     if supplied {
                         super::RAW_COMPLETED.fetch_add(1, Ordering::Relaxed);
                     }
-                }
-                if matches!(event, PendingHttpEvent::Timeout { .. }) {
-                    super::TIMED_OUT.fetch_add(1, Ordering::Relaxed);
                 }
                 push_event(event);
             }
@@ -543,6 +516,7 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     );
                 }
             }
+            Effect::Ready(request) => crate::client_stream::flush(request),
             Effect::InstallTls(plan) => {
                 arm_identity_check(socket, &plan);
                 let scope = TransientRootScope::enter();
@@ -591,7 +565,6 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     net::deadline_park(socket.value());
                 }
             }
-            Effect::IdleTimeout => _ = net::emit(socket.value(), "timeout", &[]),
             Effect::Upgrade {
                 request,
                 status,
@@ -832,6 +805,14 @@ fn replace_socket(previous: &RootedSocket, outbound: Outbound) -> Result<(), Str
     start_on_socket(owner.get(), outbound)
 }
 
+/// A request with a timeout counts it from here.
+pub(super) fn note_activity(request: Option<Handle>) {
+    let request = request.and_then(perry_ffi::get_handle_mut::<ClientRequestHandle>);
+    if let Some(req) = request.filter(|req| req.timeout_ms.is_some()) {
+        req.active_at = Some(std::time::Instant::now());
+    }
+}
+
 extern "C" fn sink(completion: *const tl::NetCompletion) {
     if completion.is_null() {
         return;
@@ -853,7 +834,10 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                     let parser = net::record_get(state, PARSER_EDGE);
                     np::payload_mut::<Conn>(parser, &PARSER)
                         .ok()
-                        .map(|conn| protocol::on_data(conn, bytes))
+                        .map(|conn| {
+                            note_activity(conn.request());
+                            protocol::on_data(conn, bytes)
+                        })
                         .unwrap_or_default()
                 },
             )
@@ -894,8 +878,9 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             run(&socket, effects);
         }
         tl::NET_TIMER => {
-            let effects = with_conn(&socket, protocol::on_timer).unwrap_or_default();
-            run(&socket, effects);
+            if with_conn(&socket, |_| ()).is_some() {
+                net::emit(socket.value(), "timeout", &[]);
+            }
         }
         // The program's socket reports its own failure: `close_parser` hands
         // the same error to the request.

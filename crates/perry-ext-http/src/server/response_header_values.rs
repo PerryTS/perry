@@ -119,6 +119,17 @@ fn array(values: &[f64]) -> f64 {
     }
     a.get()
 }
+/// The list a header becomes when `value` is appended to `old`.
+pub(crate) fn appended(old: f64, value: f64) -> f64 {
+    let items: Vec<f64> = [old, value]
+        .into_iter()
+        .flat_map(|value| match is_array(value) {
+            true => (0..array_len(value)).map(|i| array_get(value, i)).collect(),
+            false => vec![value],
+        })
+        .collect();
+    array(&items)
+}
 fn object() -> f64 {
     boxed(unsafe { js_object_alloc_null_proto(0, 0) })
 }
@@ -402,7 +413,7 @@ pub(crate) fn append(handle: i64, name: &str, value: f64) {
         set(owner.get(), &spelling, target.get());
     }
 }
-fn key_array(names: &[String]) -> f64 {
+pub(crate) fn key_array(names: &[String]) -> f64 {
     let scope = TransientRootScope::enter();
     let mut keys = scope.root_nanbox(array(&[]));
     for name in names {
@@ -446,11 +457,18 @@ pub(crate) fn get_headers(handle: i64) -> f64 {
     }
     let values = records(owner.get());
     let start = offset(owner.get());
-    let keys: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
-    let lengths: Vec<_> = names.iter().map(String::len).collect();
     let fields: Vec<_> = (0..names.len() as u32)
         .map(|i| array_get(values, start + i))
         .collect();
+    header_object(&names, &fields)
+}
+/// `{ [name]: value }` without a prototype.
+pub(crate) fn header_object(names: &[String], fields: &[f64]) -> f64 {
+    if names.is_empty() {
+        return object();
+    }
+    let keys: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
+    let lengths: Vec<_> = names.iter().map(String::len).collect();
     // No GC allocation occurs while gathering these native spans and bits.
     // The runtime's callback-free birth retains them under its construction
     // guard, then publishes the whole final layout once.
@@ -542,7 +560,7 @@ pub(crate) fn snapshot(handle: i64) -> Vec<(String, String)> {
     result
 }
 /// The program's form of a list of header fields.
-enum Fields {
+pub(crate) enum Fields {
     /// An object, by its own keys.
     Object(perry_ffi::TransientRootedNanbox),
     /// `[name, value, name, value]`
@@ -551,7 +569,7 @@ enum Fields {
     Pairs,
 }
 impl Fields {
-    fn of(scope: &TransientRootScope, fields: f64) -> Self {
+    pub(crate) fn of(scope: &TransientRootScope, fields: f64) -> Self {
         if !is_array(fields) {
             Self::Object(scope.root_nanbox(names(fields)))
         } else if array_len(fields) > 0 && is_array(array_get(fields, 0)) {
@@ -560,14 +578,14 @@ impl Fields {
             Self::Flat
         }
     }
-    fn len(&self, fields: f64) -> u32 {
+    pub(crate) fn len(&self, fields: f64) -> u32 {
         match self {
             Self::Object(keys) => array_len(keys.get()),
             Self::Flat => array_len(fields) / 2,
             Self::Pairs => array_len(fields),
         }
     }
-    fn get(
+    pub(crate) fn get(
         &self,
         scope: &TransientRootScope,
         fields: &perry_ffi::TransientRootedNanbox,
@@ -601,8 +619,26 @@ impl Fields {
         (name, scope.root_nanbox(value))
     }
 }
-/// `addTrailers(fields)`: the checked trailers.
-pub(crate) fn trailers(fields: f64) -> Vec<(String, String)> {
+/// The lines of a head whose fields are given as a raw array, checked.
+pub(crate) fn raw_fields(fields: f64) -> Vec<(String, String)> {
+    let scope = TransientRootScope::enter();
+    let fields = scope.root_nanbox(fields);
+    let form = Fields::of(&scope, fields.get());
+    if matches!(form, Fields::Flat) && array_len(fields.get()) % 2 != 0 {
+        throw_invalid_argument("The argument 'headers' is invalid.", fields.get());
+    }
+    let mut out = Vec::new();
+    for i in 0..form.len(fields.get()) {
+        let (name, value) = form.get(&scope, &fields, i);
+        validate(&name, value.get());
+        render_value(&name, value.get(), &mut out);
+    }
+    out
+}
+
+/// `addTrailers(fields)`: the checked trailers, a list as one value or as one
+/// field each.
+pub(crate) fn trailers(fields: f64, split: bool) -> Vec<(String, String)> {
     let scope = TransientRootScope::enter();
     let fields = scope.root_nanbox(fields);
     // Node reads every element of an array as a pair.
@@ -614,11 +650,18 @@ pub(crate) fn trailers(fields: f64) -> Vec<(String, String)> {
     for i in 0..form.len(fields.get()) {
         let (name, value) = form.get(&scope, &fields, i);
         check_name("Trailer name", &name);
-        let value = joined(value.get(), ", ");
-        if !header_value_bytes_valid(value.as_bytes()) {
-            throw_invalid_char("trailer content", &name);
+        let values: Vec<String> = match split && is_array(value.get()) {
+            true => (0..array_len(value.get()))
+                .map(|i| string(array_get(value.get(), i)))
+                .collect(),
+            false => vec![joined(value.get(), ", ")],
+        };
+        for value in values {
+            if !header_value_bytes_valid(value.as_bytes()) {
+                throw_invalid_char("trailer content", &name);
+            }
+            out.push((name.clone(), value));
         }
-        out.push((name, value));
     }
     out
 }
@@ -679,7 +722,7 @@ pub(crate) fn apply_write_head(handle: i64, headers: f64) -> Option<Vec<(String,
         Some(direct)
     }
 }
-fn render_value(name: &str, value: f64, out: &mut Vec<(String, String)>) {
+pub(crate) fn render_value(name: &str, value: f64, out: &mut Vec<(String, String)>) {
     let scope = TransientRootScope::enter();
     let value = scope.root_nanbox(value);
     if is_array(value.get()) {

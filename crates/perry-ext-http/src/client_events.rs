@@ -390,6 +390,7 @@ pub(crate) fn fire_request_close_once(request_handle: Handle) {
     })
     .unwrap_or(false);
     if fire {
+        client_stream::drop_unsent(request_handle);
         unsafe {
             fire_request_event_listeners(request_handle, "close");
         }
@@ -421,110 +422,6 @@ pub(crate) fn error_event_arg(error_message: &str) -> f64 {
             let s = alloc_string(error_message);
             f64::from_bits(STRING_TAG | (s.as_raw() as u64 & PTR_MASK))
         }
-    }
-}
-
-/// Drain handler for `PendingHttpEvent::Response`: build the
-/// IncomingMessage handle, call the factory callback and `'response'`
-/// listeners, deliver `'data'`/`'end'`, then `'close'` on the request.
-///
-/// # Safety
-///
-/// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn handle_response_event(
-    request_handle: Handle,
-    status: u16,
-    status_message: String,
-    headers: Vec<(String, String)>,
-    trailers: Vec<(String, String)>,
-    body: Vec<u8>,
-    http_version: (u8, u8),
-) {
-    unsafe {
-        // #4909 — a destroyed request delivers nothing (Node tears the
-        // exchange down); `completed` also suppresses any late timeout timer.
-        let already_done = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            let was = req.completed;
-            req.completed = true;
-            was
-        })
-        .unwrap_or(false);
-        if already_done {
-            return;
-        }
-        client_abort::cleanup_request_signal(request_handle);
-
-        let mut trailers_map = HashMap::new();
-        for (k, v) in trailers {
-            trailers_map.insert(k, v);
-        }
-
-        let socket_handle = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| request.socket_handle)
-            .unwrap_or(0);
-        let incoming = register_handle(IncomingMessageHandle {
-            owner_agent: perry_ffi::agent_post::current_agent(),
-            status_code: status,
-            status_message,
-            headers,
-            trailers: trailers_map,
-            body: Vec::new(),
-            listeners: HashMap::new(),
-            encoding: None,
-            decoder_pending: Vec::new(),
-            pipes: Vec::new(),
-            socket_handle,
-            request_handle,
-            http_version,
-            // Whole body already fully received by construction time (this is
-            // the synchronous single-event path).
-            complete: true,
-            read: Default::default(),
-        });
-        crate::client_incoming_emitter::install_response_on_end(incoming);
-
-        // Hand the IncomingMessage handle to the user's `(res) => { ... }`
-        // callback. POINTER_TAG so the closure-arg unboxer extracts the i64.
-        let arg = f64::from_bits(
-            perry_ffi::JsValue::from_object_ptr(incoming as usize as *mut u8).bits(),
-        );
-        let (response_callback, response_listeners) =
-            get_handle_mut::<ClientRequestHandle>(request_handle)
-                .map(|request| {
-                    // The pair names each other on every path (`res.req`, and
-                    // the request's edge to its response once both are parked).
-                    request.incoming_handle = incoming;
-                    let callback = std::mem::take(&mut request.response_callback);
-                    request.response_raw_wrapper = 0;
-                    (callback, take_request_event_listeners(request, "response"))
-                })
-                .unwrap_or_default();
-        let scope = perry_ffi::TransientRootScope::enter();
-        let unheard = response_callback == 0 && response_listeners.is_empty();
-        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.unheard = unheard);
-        let response_callback = scope.root_addr(response_callback);
-        let response_listeners = scope.root_addrs(&response_listeners);
-        if response_callback.get() != 0 {
-            let closure = JsClosure::from_raw(response_callback.get() as *const RawClosureHeader);
-            let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, arg);
-        }
-        // #4909 — `.on('response', cb)` listeners fire too (the factory
-        // callback is just Node's pre-registered once-listener).
-        for cb in response_listeners {
-            if cb.get() != 0 {
-                let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
-                let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, arg);
-            }
-        }
-
-        // The whole body is handed over once the callbacks have attached their
-        // listeners: `'data'` listeners and pipes get it as one chunk (a Buffer,
-        // or a string after `res.setEncoding(enc)`, #1124), a `'readable'`
-        // listener reads it with `res.read()`.
-        if let Some(im) = get_handle_mut::<IncomingMessageHandle>(incoming) {
-            im.body = body;
-        }
-        client_incoming_read::complete(incoming, request_handle);
     }
 }
 
@@ -743,7 +640,10 @@ pub(crate) unsafe fn handle_response_chunk_event(request_handle: Handle, chunk: 
 /// # Safety
 ///
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn handle_response_end_event(request_handle: Handle) {
+pub(crate) unsafe fn handle_response_end_event(
+    request_handle: Handle,
+    trailers: Vec<(String, String)>,
+) {
     unsafe {
         let (incoming, was_done) =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
@@ -758,6 +658,9 @@ pub(crate) unsafe fn handle_response_end_event(request_handle: Handle) {
             return;
         }
         client_abort::cleanup_request_signal(request_handle);
+        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+            im.trailers = trailers.into_iter().collect();
+        });
         // #10467 — `res.complete` flips before any `'end'` listener observes it.
         client_incoming_read::complete(incoming, request_handle);
     }
@@ -923,84 +826,66 @@ pub(crate) unsafe fn handle_transport_error_event(
     }
 }
 
-/// #4905 / #4909 — drain handler for `PendingHttpEvent::Timeout`.
-///
-/// `'timeout'` fires at most once per request and never after the
-/// response/error completed it. For an in-flight exchange our transport
-/// deadline has already aborted the request, so when nobody listens the
-/// legacy error surface (+ `'close'`) keeps existing waiters finishing;
-/// a request that was never dispatched just gets the event (Node doesn't
-/// tear anything down on `'timeout'` — the canonical handler calls
-/// `req.destroy()`, which emits its own coded ECONNRESET + `'close'`).
+/// Drain handler for `PendingHttpEvent::Timeout`: `'timeout'`, once per request
+/// and never after the response or an error completed it. As in Node it ends
+/// nothing: the canonical handler calls `req.destroy()`.
 ///
 /// # Safety
 ///
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
 pub(crate) unsafe fn handle_timeout_event(request_handle: Handle) {
-    unsafe {
-        let (fire, ended) = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            if req.completed || req.timeout_fired {
-                (false, req.ended)
-            } else {
-                req.timeout_fired = true;
-                (true, req.ended)
-            }
-        })
-        .unwrap_or((false, false));
-        if !fire {
-            return;
-        }
-
-        let timeout_listeners = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| take_request_event_listeners(request, "timeout"))
-            .unwrap_or_default();
-        if timeout_listeners.is_empty() {
-            if ended {
-                // In-flight exchange aborted by the transport deadline with no
-                // `'timeout'` listener — keep the legacy error surface.
-                fire_request_error_listeners(request_handle, error_event_arg("request timed out"));
-                end_request(request_handle);
-            }
-            return;
-        }
-        let scope = perry_ffi::TransientRootScope::enter();
-        let timeout_listeners = scope.root_addrs(&timeout_listeners);
-        for cb in timeout_listeners {
-            if cb.get() != 0 {
-                let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
-                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-        // The transport deadline killed an in-flight exchange; if the handler
-        // didn't destroy the request (destroy emits its own error + close),
-        // fire `'close'` so waiters still finish — nothing else will arrive.
-        if ended && !client_request_surface::request_destroyed(request_handle) {
-            end_request(request_handle);
-        }
+    let fire = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+        !req.completed && !std::mem::replace(&mut req.timeout_fired, true)
+    });
+    if fire == Some(true) {
+        unsafe { fire_request_event_listeners(request_handle, "timeout") };
     }
 }
 
-/// #4909 — drain handler for `PendingHttpEvent::Flushed`: the body was
-/// handed to the transport at `end()`. Node's flush ordering: queued
-/// `write(chunk, cb)` callbacks (in order) → `'finish'` listeners → the
-/// `end(..., cb)` callback.
+/// Drain handler for `PendingHttpEvent::Informational`.
 ///
 /// # Safety
 ///
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn handle_flushed_event(request_handle: Handle) {
+pub(crate) unsafe fn handle_informational_event(
+    request_handle: Handle,
+    status: u16,
+    status_message: &str,
+    headers: &[(String, String)],
+    (major, minor): (u8, u8),
+) {
     unsafe {
-        let end_cb = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            std::mem::replace(&mut req.end_callback, 0)
-        })
-        .unwrap_or_default();
+        if status == 100 {
+            fire_request_event_listeners(request_handle, "continue");
+        }
+        let listeners = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .filter(|request| !request.completed)
+            .map(|request| take_request_event_listeners(request, "information"))
+            .unwrap_or_default();
+        if listeners.is_empty() {
+            return;
+        }
         let scope = perry_ffi::TransientRootScope::enter();
-        let end_cb = scope.root_addr(end_cb);
-        run_write_callbacks(request_handle);
-        fire_request_event_listeners(request_handle, "finish");
-        if end_cb.get() != 0 {
-            let closure = JsClosure::from_raw(end_cb.get() as *const RawClosureHeader);
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+        let listeners = scope.root_addrs(&listeners);
+        let info = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        let text = |text: &str| {
+            f64::from_bits(JsValue::from_string_ptr(alloc_string(text).as_raw()).bits())
+        };
+        set_own(info.get(), "statusCode", f64::from(status));
+        set_own(info.get(), "statusMessage", text(status_message));
+        set_own(info.get(), "httpVersion", text(&format!("{major}.{minor}")));
+        set_own(info.get(), "httpVersionMajor", f64::from(major));
+        set_own(info.get(), "httpVersionMinor", f64::from(minor));
+        set_own(
+            info.get(),
+            "headers",
+            build_response_headers_object(headers),
+        );
+        let raw = response_headers::build_raw_headers_array(headers);
+        set_own(info.get(), "rawHeaders", raw);
+        for cb in listeners {
+            let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
+            let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, info.get());
         }
     }
 }
@@ -1011,64 +896,4 @@ pub(crate) fn request_gone(request_handle: Handle) -> bool {
     client_request_surface::request_destroyed(request_handle)
         || with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.close_emitted)
             .unwrap_or(true)
-}
-
-/// Run the queued `write(chunk, cb)` callbacks in order. A request that can no
-/// longer send dropped their chunks: they get `ERR_STREAM_DESTROYED`.
-unsafe fn run_write_callbacks(request_handle: Handle) {
-    unsafe {
-        let write_cbs = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            std::mem::take(&mut req.pending_write_callbacks)
-        })
-        .unwrap_or_default();
-        if write_cbs.is_empty() {
-            return;
-        }
-        let scope = perry_ffi::TransientRootScope::enter();
-        let write_cbs = scope.root_addrs(&write_cbs);
-        let error = request_gone(request_handle).then(|| {
-            scope.root_nanbox(f64::from_bits(
-                perry_ffi::error_value_with_code(
-                    "Cannot call write after a stream was destroyed",
-                    "ERR_STREAM_DESTROYED",
-                    perry_ffi::ErrorKind::Error,
-                )
-                .bits(),
-            ))
-        });
-        for cb in &write_cbs {
-            let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
-            let _ = match &error {
-                Some(error) => closure.call1(perry_ffi::JsThis::UNDEFINED, error.get()),
-                None => closure.call0(perry_ffi::JsThis::UNDEFINED),
-            };
-        }
-    }
-}
-
-/// Drain handler for `PendingHttpEvent::Written`: the callbacks of the chunks
-/// `write()` took over, then `'drain'` if a `write()` returned `false`. A
-/// request that has ended or can no longer send emits no `'drain'`, as in Node.
-///
-/// # Safety
-///
-/// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn handle_written_event(request_handle: Handle) {
-    unsafe {
-        with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            req.written_queued = false;
-        });
-        run_write_callbacks(request_handle);
-        let gone = request_gone(request_handle);
-        let drained = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-            let drained = !gone && !req.ended && std::mem::take(&mut req.need_drain);
-            if drained {
-                req.undrained = 0;
-            }
-            drained
-        });
-        if drained == Some(true) {
-            fire_request_event_listeners(request_handle, "drain");
-        }
-    }
 }

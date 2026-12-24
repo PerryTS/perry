@@ -43,6 +43,19 @@ response from that class. The `IncomingMessage` option is not supported yet.
 (`HPE_*`), `ERR_HTTP_REQUEST_TIMEOUT` and socket errors, and owns the socket.
 Without a listener the server answers 400, 408 or 431 and closes.
 
+### Client requests (`http.request`)
+
+A request opens its connection when it is created. Its head and what each
+`write()` gives leave as Node sends them: one chunk per `write()`, one for all
+that a `cork()` holds, and a `Content-Length` when `end(chunk)` is the whole
+body. The body is never kept once the socket has it, so `write()` returning
+`false`, `'drain'`, `writableLength` and the callback of a `write()` pace a large
+upload. `req` also has `appendHeader`, `setHeaders`, `addTrailers`,
+`clearTimeout`, `setNoDelay`, `setSocketKeepAlive`, `headersSent`,
+`writableCorked`, `writableNeedDrain` and `writableFinished`, and emits
+`'continue'`, `'information'`, `'finish'` and `'drain'`. `'timeout'` only tells
+that the socket was quiet for that long; the program decides what ends.
+
 ### Client responses (`http.get` / `http.request`)
 
 The `IncomingMessage` a client request's callback receives carries the Readable
@@ -60,10 +73,7 @@ response that is cut throws `ECONNRESET` there.
 
 Two members are absent (`typeof` reads `undefined`):
 
-- `res.setTimeout(ms[, cb])`. In Node it arms the socket's idle timer. On a
-  Perry client socket that timer is the exchange's deadline, and expiry ends
-  the exchange and discards the rest of the body, so `res.socket.setTimeout`
-  has the same effect.
+- `res.setTimeout(ms[, cb])`: use `req.setTimeout` or `res.socket.setTimeout`.
 - `res.wrap(stream)`. It would feed a second, old-style source into a response
   whose body already comes from its socket.
 
@@ -135,16 +145,12 @@ A program can open the connections itself, as in Node:
 - A request that takes a kept socket just as the server closes it fails with
   `ECONNRESET`; it is not sent again. `req.reusedSocket` tells the program that
   it may retry.
-- Perry differs in when it dials: when the request has something to send, not
-  when it is created. `globalAgent`'s `options.timeout` does not make a request
-  emit `'timeout'`.
+- Perry differs in one thing here: `globalAgent`'s `options.timeout` does not make
+  a request emit `'timeout'`.
 - An object that inherits from an Agent (`Object.create(agent)`), at any depth, is
   an Agent and shares its pool.
-- An Agent's `options.timeout` is a deadline of each of its requests: when it
-  passes, the request emits `'timeout'` and ends. It applies to a request whose
-  Agent opens the socket itself, too. Node only watches the socket, so there the
-  request can still be answered, and a `createConnection` that leaves `timeout`
-  out of `net.connect` turns it off.
+- An Agent's `options.timeout` is the one of each of its requests, also where a
+  `createConnection` leaves it out of `net.connect`, which in Node turns it off.
 - `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
   what the program did to that class applies there too.
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,

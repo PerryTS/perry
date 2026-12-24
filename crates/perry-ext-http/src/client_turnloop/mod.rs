@@ -13,12 +13,13 @@ mod wire;
 use crate::agent::{env_proxy, Connection};
 use crate::tls_client::TlsOptions;
 use crate::{push_event, ClientRequestHandle, PendingHttpEvent};
+use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{Handle, JsValue, TransientRootScope};
 pub(crate) use pool::PoolKey;
 pub(crate) use protocol::dial_host;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+pub(crate) use wire::{render, HeadOf};
 pub(crate) const SUBSYSTEM: u8 = 6;
 const NO_LOOP_CODE: &str = "ENOTSUP";
 
@@ -36,7 +37,6 @@ thread_local! {
 }
 static REUSED: AtomicU64 = AtomicU64::new(0);
 static HANDSHAKES: AtomicU64 = AtomicU64::new(0);
-static TIMED_OUT: AtomicU64 = AtomicU64::new(0);
 static RAW_COMPLETED: AtomicU64 = AtomicU64::new(0);
 static DEFERRED_FIRED: AtomicU64 = AtomicU64::new(0);
 
@@ -74,11 +74,6 @@ pub fn tls_handshakes_total() -> u64 {
     HANDSHAKES.load(Ordering::Relaxed)
 }
 
-/// Exchanges torn down by their deadline.
-pub fn timed_out_total() -> u64 {
-    TIMED_OUT.load(Ordering::Relaxed)
-}
-
 /// Exchanges on caller-supplied Sockets that
 /// delivered a response or an upgrade.
 pub fn raw_completed_total() -> u64 {
@@ -92,33 +87,16 @@ pub fn deferred_fired_total() -> u64 {
 
 // ── The request ─────────────────────────────────────────────────────────────
 
-/// Which of the four exchange shapes a request is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mode {
-    /// Streamed response, keep-alive eligible.
-    Normal,
-    /// `TE: trailers`: the response is buffered so its trailers can be
-    /// delivered with it; the connection is closed afterwards.
-    Trailers,
-    /// `Connection: Upgrade`: a `101` hands the socket to `net`.
-    Upgrade,
-    /// `Expect: 100-continue`: the head goes out now, the body after the
-    /// interim `100`, and `end()` supplies it through [`continue_body`].
-    Continue,
-}
-
-/// One request, owned, ready to cross to the loop thread.
+/// What the transport has to know of a request, owned, ready to cross to the loop
+/// thread. Its bytes stay on the request (`client_stream`).
 pub(crate) struct Outbound {
     pub(crate) request_handle: Handle,
     pub(crate) method: String,
     pub(crate) url: url::Url,
-    /// The request-target where it is not the path of `url`.
-    pub(crate) target: Option<String>,
-    pub(crate) headers: HashMap<String, String>,
-    pub(crate) body: Vec<u8>,
+    /// The request-target is not the path of `url`.
+    pub(crate) written: bool,
     pub(crate) timeout_ms: Option<u64>,
-    pub(crate) mode: Mode,
-    /// The connection may serve another request after this one.
+    /// The Agent takes the connection back for another request.
     pub(crate) reuse: bool,
     /// The program opened the connection (`agent::connect`): the exchange runs
     /// on its socket or fails. It never dials and never retries.
@@ -199,41 +177,14 @@ fn report_no_loop(request_handle: Handle) {
 
 // ── Submission (JS thread) ──────────────────────────────────────────────────
 
-/// Everything `dispatch_request_snapshot` knows about a request.
+/// What the program's request says about its exchange.
 pub(crate) struct Request<'a> {
     pub(crate) request_handle: Handle,
     pub(crate) method: &'a str,
     pub(crate) url: &'a str,
-    pub(crate) headers: HashMap<String, String>,
-    pub(crate) body: Vec<u8>,
     pub(crate) timeout_ms: Option<u64>,
     pub(crate) agent_handle: Handle,
     pub(crate) tls: &'a TlsOptions,
-    pub(crate) continue_mode: bool,
-}
-
-/// The shape a request's headers select, using the predicates the three
-/// retired bypass modules triggered on.
-fn mode_for(headers: &HashMap<String, String>, continue_mode: bool) -> Mode {
-    if continue_mode {
-        Mode::Continue
-    } else if crate::client_upgrade::wants_upgrade(headers) {
-        Mode::Upgrade
-    } else if wants_trailers(headers) {
-        Mode::Trailers
-    } else {
-        Mode::Normal
-    }
-}
-
-/// `TE: trailers` as one token of a comma list.
-fn wants_trailers(headers: &HashMap<String, String>) -> bool {
-    headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("te")
-            && value
-                .split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case("trailers"))
-    })
 }
 
 /// What a connection must match to carry a request to `url`.
@@ -262,7 +213,7 @@ fn pool_key(
 
 /// Build the owned request. `Err` is the message for a request that cannot be
 /// sent at all (an unparseable URL, bad TLS material, an unusable proxy).
-fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
+fn prepare(request: Request<'_>) -> Result<Outbound, String> {
     // The program may have changed the request since its constructor.
     let url = match perry_ffi::get_handle_mut::<ClientRequestHandle>(request.request_handle)
         .and_then(|req| req.surface.parsed_url.take())
@@ -279,8 +230,8 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
                     .then(|| f64::from_bits(req.pool_agent_bits)),
             )
         });
-    let target = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
-        .and_then(|req| req.surface.written_target.clone());
+    let written = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
+        .is_some_and(|req| req.surface.written_target.is_some());
     let scope = TransientRootScope::enter();
     let (proxy, asked) = if program {
         socket_owner(request.request_handle)
@@ -317,15 +268,6 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
     } else {
         None
     };
-    let mode = mode_for(&request.headers, request.continue_mode);
-    let keeps = pooled.is_some_and(crate::agent::connect::keeps_alive);
-    let names = |name: &str| name.eq_ignore_ascii_case("connection");
-    if !keeps && !request.headers.keys().any(|name| names(name)) {
-        request
-            .headers
-            .insert("Connection".to_string(), "close".to_string());
-    }
-
     // The in-process HTTPS server's forwarding headers, exactly as the reqwest
     // path attached them (`tls_client::register_internal_https_server`).
     let mut extra = Vec::new();
@@ -349,14 +291,11 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         request_handle: request.request_handle,
         method: request.method.to_string(),
         url,
-        target,
-        headers: request.headers,
-        body: request.body,
+        written,
         // Node treats a zero timeout as "no timeout"; reqwest's zero-length
         // deadline timed the request out immediately.
         timeout_ms: request.timeout_ms.filter(|ms| *ms > 0),
-        mode,
-        reuse: keeps && mode == Mode::Normal,
+        reuse: pooled.is_some_and(crate::agent::connect::keeps_alive),
         program,
         key,
         tls,
@@ -447,13 +386,52 @@ fn start(outbound: Outbound) {
     }
 }
 
-pub(crate) fn continue_body(request: Handle, body: Vec<u8>) {
+/// The socket of `request`, once it takes what the request writes.
+pub(crate) fn writable(request: Handle) -> Option<RootedSocket> {
+    let socket = crate::current_request_socket(request)?;
+    native_client::takes(&socket, request).then_some(socket)
+}
+
+/// The bytes a rendered head has on this connection.
+pub(crate) fn send_head(
+    socket: &RootedSocket,
+    head: Vec<u8>,
+    upgrade: bool,
+    closes: bool,
+) -> Vec<u8> {
+    native_client::send_head(socket, head, upgrade, closes)
+}
+
+/// Write to the socket of a request. `sent` runs once it took the bytes, or
+/// with the error that kept it from it.
+pub(crate) fn write(socket: &RootedSocket, bytes: &[u8], sent: f64) {
+    native_client::write(socket, bytes, sent);
+}
+
+/// The socket took the whole request.
+pub(crate) fn request_sent(request: Handle) {
+    if let Some(socket) = crate::current_request_socket(request) {
+        native_client::request_sent(&socket, request);
+    }
+}
+
+/// The socket of `request` was busy.
+pub(crate) fn note_activity(request: Handle) {
+    native_client::note_activity(Some(request));
+}
+
+/// Whether the connection answered `request` and is free once it has all of it.
+pub(crate) fn waits_for(request: Handle) -> bool {
+    crate::current_request_socket(request)
+        .is_some_and(|socket| native_client::waits_for(&socket, request))
+}
+
+/// Run `op` for `request` where its connection lives.
+pub(crate) fn on_loop_of(request: Handle, op: fn(Handle)) {
     let lease = crate::client_payloads::request_lease(request);
     let _ = on_loop(move || {
         let _lease = lease;
-        if let Some(owner) = socket_owner(request) {
-            native_client::continue_body(owner, request, body);
-        }
+        op(request);
     });
 }
 /// Whether the `'close'` of `socket` is still to come.
@@ -520,8 +498,14 @@ pub(crate) fn cancel(request: Handle) {
 }
 
 /// A deferred request timeout is an ordinary runtime Timeout callback. It
-/// owns its callback on the current JS heap; no HTTP timer identity map.
+/// owns its callback on the current JS heap; no HTTP timer identity map. It
+/// counts for as long as `req.timeout_ms` is the `ms` it was armed for.
 pub(crate) fn arm_request_timeout(request: Handle, ms: u64) {
+    arm(request, ms, ms);
+}
+
+/// Run the timeout `armed_for` milliseconds in `ms`.
+fn arm(request: Handle, armed_for: u64, ms: u64) {
     unsafe extern "C" {
         fn js_perry_schedule_native_timeout(callback: i64, delay: f64) -> i64;
         fn js_timer_unref(timer: i64);
@@ -529,13 +513,18 @@ pub(crate) fn arm_request_timeout(request: Handle, ms: u64) {
     let scope = TransientRootScope::enter();
     let callback = scope.root_addr(perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(deferred_timeout, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        1,
+        2,
     ) as i64);
     unsafe {
         perry_ffi::set_closure_capture_f64(
             callback.get() as *mut perry_ffi::RawClosureHeader,
             0,
             crate::client_payloads::handle_capture(request),
+        );
+        perry_ffi::set_closure_capture_f64(
+            callback.get() as *mut perry_ffi::RawClosureHeader,
+            1,
+            armed_for as f64,
         );
         let timer = js_perry_schedule_native_timeout(callback.get(), ms as f64);
         js_timer_unref(timer);
@@ -547,11 +536,23 @@ unsafe extern "C" fn deferred_timeout(
 ) -> f64 {
     unsafe {
         let request = crate::client_payloads::capture_handle_at(closure, 0);
-        if perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| !req.completed) {
-            DEFERRED_FIRED.fetch_add(1, Ordering::Relaxed);
-            push_event(PendingHttpEvent::Timeout {
-                request_handle: request,
+        let armed_for = perry_ffi::closure_capture_f64(closure, 1) as u64;
+        let quiet = perry_ffi::get_handle::<ClientRequestHandle>(request)
+            .filter(|req| !req.completed && req.timeout_ms == Some(armed_for))
+            .map(|req| {
+                req.active_at
+                    .map_or(armed_for, |at| at.elapsed().as_millis() as u64)
             });
+        match quiet {
+            // The socket was busy meanwhile.
+            Some(quiet) if quiet < armed_for => arm(request, armed_for, armed_for - quiet),
+            Some(_) => {
+                DEFERRED_FIRED.fetch_add(1, Ordering::Relaxed);
+                push_event(PendingHttpEvent::Timeout {
+                    request_handle: request,
+                });
+            }
+            None => {}
         }
         f64::from_bits(JsValue::UNDEFINED.bits())
     }

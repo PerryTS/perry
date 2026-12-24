@@ -192,11 +192,32 @@ pub(crate) unsafe fn accept_chunk(incoming: Handle, chunk: &[u8]) -> Option<Vec<
                 }
             })
             .unwrap_or((None, false));
-        if fire_readable {
+        if fire_readable && !more_follows(incoming) {
             signal_readable(incoming);
         }
         deliver
     }
+}
+
+/// Whether the event behind this chunk emits its `'readable'` too. As in Node,
+/// chunks that came together share one, and so does the end of the body while
+/// nothing was read.
+fn more_follows(incoming: Handle) -> bool {
+    let Some((request, read)) = get_handle_mut::<IncomingMessageHandle>(incoming)
+        .map(|im| (im.request_handle, im.read.read_called))
+    else {
+        return false;
+    };
+    HTTP_PENDING_EVENTS.lock().is_ok_and(|queue| {
+        let next = queue
+            .iter()
+            .find(|(_, event)| pending_request_handle(event) == request);
+        match next {
+            Some((_, PendingHttpEvent::ResponseChunk { .. })) => true,
+            Some((_, PendingHttpEvent::ResponseEnd { .. })) => !read,
+            _ => false,
+        }
+    })
 }
 
 unsafe fn signal_readable(incoming: Handle) {
@@ -797,6 +818,13 @@ pub(crate) fn unshift_bytes(chunk: f64, encoding: f64) -> Option<Vec<u8>> {
     }
     let value = perry_ffi::JsValue::from_bits(chunk.to_bits());
     if value.is_any_string() {
+        // Text is its own UTF-8, but a lone surrogate takes the long way.
+        let utf8 = perry_ffi::JsValue::from_bits(encoding.to_bits()).is_undefined();
+        if let Some(text) = utf8.then(|| value.to_owned_string()).flatten()
+            && !text.contains(char::REPLACEMENT_CHARACTER)
+        {
+            return Some(text.into_bytes());
+        }
         let scope = perry_ffi::TransientRootScope::enter();
         let chunk = scope.root_nanbox(chunk);
         let tag = unsafe { js_encoding_tag_from_value(encoding) };

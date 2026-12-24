@@ -105,18 +105,4 @@ pub(crate) fn validate_client_options(opts: &serde_json::Value) {
             );
         }
     }
-
-    // The `Host` header may not be an array (Node computes a single Host line
-    // from it). `headers_from_options` checks the names and the values.
-    if let Some(headers) = obj.get("headers").and_then(|v| v.as_object()) {
-        for (name, value) in headers {
-            if name.eq_ignore_ascii_case("host") && value.is_array() {
-                throw_with_code(
-                    "The \"options.headers.host\" property must be of type string.",
-                    "ERR_INVALID_ARG_TYPE",
-                    ErrorKind::TypeError,
-                );
-            }
-        }
-    }
 }

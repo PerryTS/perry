@@ -11,7 +11,7 @@ pub(crate) struct Target {
     /// The port the request names. A URL that writes its scheme's own port
     /// names none, as in `new URL()`; `options.port` names any but a falsy one.
     pub(crate) port: Option<String>,
-    path: String,
+    pub(crate) path: String,
     /// `options.path` where it is no path of the host: the authority a CONNECT
     /// names, the URL a proxy is asked for, `*`. It is sent as written.
     pub(crate) written: Option<String>,
@@ -105,10 +105,14 @@ pub(crate) fn path(request: &ClientRequestHandle) -> String {
     if let Some(written) = &request.surface.written_target {
         return written.clone();
     }
-    url::Url::parse(&request.url)
-        .map(|url| url[url::Position::BeforePath..url::Position::AfterQuery].to_string())
-        .map(|path| if path.is_empty() { "/".into() } else { path })
-        .unwrap_or_default()
+    let path = |url: &url::Url| match &url[url::Position::BeforePath..url::Position::AfterQuery] {
+        "" => "/".to_string(),
+        path => path.to_string(),
+    };
+    match &request.surface.parsed_url {
+        Some(url) if url.as_str() == request.url => path(url),
+        _ => url::Url::parse(&request.url).map_or(String::new(), |url| path(&url)),
+    }
 }
 
 fn named_port(port: &Value) -> Option<String> {

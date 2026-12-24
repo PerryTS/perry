@@ -2,8 +2,6 @@
 //! `ClientRequest` constructor takes from it: the protocol it accepts and the
 //! port it defaults to.
 
-use std::collections::HashMap;
-
 use super::*;
 use crate::agent::AgentHandle;
 
@@ -26,7 +24,7 @@ unsafe extern "C-unwind" {
     fn js_new_function_construct(function: f64, args: *const f64, args_len: usize) -> f64;
 }
 
-fn option(options: f64, name: &'static str) -> f64 {
+pub(crate) fn option(options: f64, name: &'static str) -> f64 {
     if is_string_value(options) {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -73,6 +71,8 @@ pub(crate) struct Settled {
     /// The agent serves this request alone and keeps no socket.
     pub(crate) single: bool,
     pub(crate) url: String,
+    /// The host the `Host` header names.
+    pub(crate) host: String,
 }
 
 /// Resolve the request's agent, check that it speaks the target's protocol and
@@ -82,7 +82,6 @@ pub(crate) unsafe fn settle(
     target: &Target,
     module: &'static str,
     scheme: &str,
-    headers: &mut HashMap<String, String>,
 ) -> Settled {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -102,11 +101,12 @@ pub(crate) unsafe fn settle(
             check_protocol(speaks, target, own, scheme);
             default_port(&agent, &options)
         };
-        let url = settle_port(target, default, headers);
+        let (url, host) = settle_port(target, default);
         Settled {
             agent: agent.get(),
             single,
             url,
+            host,
         }
     }
 }
@@ -259,31 +259,22 @@ unsafe fn default_port(
     }
 }
 
-/// The URL with its port. Node's Host header leaves out the default port and
-/// the transport's leaves out the scheme's, so where they differ it is set here.
-fn settle_port(
-    target: &Target,
-    default: Option<u16>,
-    headers: &mut HashMap<String, String>,
-) -> String {
+/// The URL with its port, and the `Host` header, which leaves out the default
+/// port of the agent rather than that of the scheme.
+fn settle_port(target: &Target, default: Option<u16>) -> (String, String) {
     let scheme_port = if target.scheme == "https" { 443 } else { 80 };
     let port = target
         .port
         .clone()
         .or_else(|| Some(default?.to_string()).filter(|_| default != Some(scheme_port)));
-    if let Some(default) = default.filter(|default| *default != scheme_port) {
-        let is = |other: u16| port.as_deref().and_then(|port| port.parse().ok()) == Some(other);
-        let explicit = headers.keys().any(|name| name.eq_ignore_ascii_case("host"));
-        if !explicit && is(default) {
-            headers.insert("Host".to_string(), target.authority());
-        } else if !explicit && is(scheme_port) {
-            headers.insert(
-                "Host".to_string(),
-                format!("{}:{scheme_port}", target.authority()),
-            );
-        }
+    let used = port
+        .as_deref()
+        .map_or(Some(scheme_port), |port| port.parse().ok());
+    let mut host = target.authority();
+    if let Some(used) = used.filter(|used| *used != default.unwrap_or(scheme_port)) {
+        host = format!("{host}:{used}");
     }
-    target.url(port.as_deref())
+    (target.url(port.as_deref()), host)
 }
 
 /// Record `req.agent` on the new request.
@@ -317,26 +308,28 @@ mod tests {
     #[test]
     fn the_host_header_leaves_out_only_the_default_port() {
         let settled = |options: serde_json::Value, default| {
-            let mut headers = HashMap::new();
-            let target = Target::new(None, &options, "http");
-            let url = settle_port(&target, default, &mut headers);
-            (url, headers.remove("Host"))
+            settle_port(&Target::new(None, &options, "http"), default)
         };
         let explicit = serde_json::json!({"host": "h", "port": 80});
         let absent = serde_json::json!({"host": "h"});
+        let is = |url: &str, host: &str| (url.to_string(), host.to_string());
         assert_eq!(
             settled(explicit.clone(), Some(8080)),
-            ("http://h:80/".into(), Some("h:80".into()))
+            is("http://h:80/", "h:80")
         );
         assert_eq!(
             settled(absent.clone(), Some(8080)),
-            ("http://h:8080/".into(), Some("h".into()))
+            is("http://h:8080/", "h")
         );
         assert_eq!(
             settled(serde_json::json!({"host": "h", "port": 8080}), Some(8080)),
-            ("http://h:8080/".into(), Some("h".into()))
+            is("http://h:8080/", "h")
         );
-        assert_eq!(settled(explicit, Some(80)), ("http://h:80/".into(), None));
-        assert_eq!(settled(absent, None), ("http://h/".into(), None));
+        assert_eq!(settled(explicit, Some(80)), is("http://h:80/", "h"));
+        assert_eq!(settled(absent, None), is("http://h/", "h"));
+        assert_eq!(
+            settled(serde_json::json!({"host": "::1", "port": 81}), Some(80)),
+            is("http://[::1]:81/", "[::1]:81")
+        );
     }
 }

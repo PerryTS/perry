@@ -1,59 +1,153 @@
-//! Client-side `options.headers` normalization.
+//! The headers of a client request: what the program set, in its order and with
+//! its own values. Their text is made once, when the head is rendered.
 //!
-//! Node accepts an object and a raw array, `[[name, value], ...]` or
-//! `[name, value, ...]`. The raw form preserves duplicate fields and deliberately suppresses implicit
-//! `Authorization`/`Host` generation. Perry's transport uses a map, so duplicate
-//! values are combined with the separators Node exposes through
-//! `IncomingMessage.headers` (`; ` for cookies, `, ` otherwise).
+//! `options.headers` is an object, or a raw array, `[[name, value], ...]` or
+//! `[name, value, ...]`. The raw form is sent as it is: it keeps duplicate
+//! fields and gets no implicit `Host` or `Authorization`.
 
-use std::collections::HashMap;
-
-use crate::server::response::header_values;
+use crate::server::response::header_values::{self as values, Fields};
 
 use perry_base64::{engine::general_purpose, Engine as _};
-use perry_ffi::{alloc_string, JsValue, StringHeader};
+use perry_ffi::{alloc_string, JsValue, StringHeader, TransientRootScope, TransientRootedNanbox};
 
-fn header_value_string(name: &str, value: &serde_json::Value) -> String {
-    if let Some(values) = value.as_array() {
-        let separator = if name.eq_ignore_ascii_case("cookie") {
-            "; "
-        } else {
-            ", "
-        };
-        return values
+/// Name and value of each field; the values are NaN-boxed roots of the request.
+#[derive(Default)]
+pub(crate) struct Headers(Vec<(String, u64)>);
+
+impl Headers {
+    fn position(&self, name: &str) -> Option<usize> {
+        self.0
             .iter()
-            .map(|value| header_value_string(name, value))
-            .collect::<Vec<_>>()
-            .join(separator);
+            .position(|(key, _)| key.eq_ignore_ascii_case(name))
     }
 
-    match value {
-        serde_json::Value::String(value) => value.clone(),
-        serde_json::Value::Null => "null".to_string(),
-        other => other.to_string(),
+    pub(crate) fn get(&self, name: &str) -> Option<f64> {
+        let index = self.position(name)?;
+        Some(f64::from_bits(self.0[index].1))
+    }
+
+    /// The value where it is text: reading any other one could run JS.
+    pub(crate) fn text(&self, name: &str) -> Option<String> {
+        JsValue::from_bits(self.get(name)?.to_bits()).to_owned_string()
+    }
+
+    pub(crate) fn set(&mut self, name: &str, value: f64) {
+        let field = (name.to_string(), value.to_bits());
+        match self.position(name) {
+            Some(index) => self.0[index] = field,
+            None => self.0.push(field),
+        }
+    }
+
+    /// Like [`Headers::set`], but a field keeps the spelling of its name.
+    pub(crate) fn replace(&mut self, name: &str, value: f64) {
+        if let Some(index) = self.position(name) {
+            self.0[index].1 = value.to_bits();
+        }
+    }
+
+    pub(crate) fn remove(&mut self, name: &str) {
+        self.0.retain(|(key, _)| !key.eq_ignore_ascii_case(name));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|(name, _)| name.as_str())
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0.iter().map(|(_, value)| *value)
+    }
+
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut u64> {
+        self.0.iter_mut().map(|(_, value)| value)
     }
 }
 
-/// Add a checked field. Nothing of a refused request has been set up yet.
-fn append_header(out: &mut HashMap<String, String>, name: &str, value: &serde_json::Value) {
-    header_values::check_name("Header name", name);
-    if !header_values::json_is_valid(value) {
-        header_values::throw_invalid_char("header content", name);
+/// The headers of a request that does not exist yet.
+#[derive(Default)]
+pub(crate) struct Given {
+    fields: Vec<(String, TransientRootedNanbox)>,
+    /// `options.headers` as a raw array: the lines to send.
+    pub(crate) raw: Option<Vec<(String, String)>>,
+}
+
+impl Given {
+    /// Read and check `options.headers`. Nothing of a refused request has been
+    /// set up yet.
+    pub(crate) fn read(scope: &TransientRootScope, options: f64) -> Self {
+        let mut out = Self::default();
+        let given = scope.root_nanbox(crate::request_agent::option(options, "headers"));
+        if values::is_array(given.get()) {
+            out.raw = Some(values::raw_fields(given.get()));
+        } else if JsValue::from_bits(given.get().to_bits()).is_pointer() {
+            let form = Fields::of(scope, given.get());
+            for index in 0..form.len(given.get()) {
+                let (name, value) = form.get(scope, &given, index);
+                if name.eq_ignore_ascii_case("host") && values::is_array(value.get()) {
+                    perry_ffi::throw_with_code(
+                        "The \"options.headers.host\" property must be of type string.",
+                        "ERR_INVALID_ARG_TYPE",
+                        perry_ffi::ErrorKind::TypeError,
+                    );
+                }
+                values::validate(&name, value.get());
+                let same = |(key, _): &(String, _)| key.eq_ignore_ascii_case(&name);
+                match out.fields.iter().position(same) {
+                    Some(own) => out.fields[own] = (name, value),
+                    None => out.fields.push((name, value)),
+                }
+            }
+        }
+        out
     }
-    let value = header_value_string(name, value);
-    if let Some(existing) = out
-        .iter_mut()
-        .find_map(|(key, current)| key.eq_ignore_ascii_case(name).then_some(current))
-    {
-        existing.push_str(if name.eq_ignore_ascii_case("cookie") {
-            "; "
-        } else {
-            ", "
-        });
-        existing.push_str(&value);
-    } else {
-        out.insert(name.to_string(), value);
+
+    pub(crate) fn text(&self, name: &str) -> Option<String> {
+        let (_, value) = self
+            .fields
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))?;
+        JsValue::from_bits(value.get().to_bits()).to_owned_string()
     }
+
+    /// Add a field of Node's own. As in Node, an empty one of the program
+    /// counts as none.
+    pub(crate) fn add(&mut self, scope: &TransientRootScope, name: &str, value: &str) {
+        let falsy = |value: f64| !crate::server::response_payload::truthy(value);
+        let own = self
+            .fields
+            .iter()
+            .position(|(key, _)| key.eq_ignore_ascii_case(name));
+        if self.raw.is_some() || own.is_some_and(|own| !falsy(self.fields[own].1.get())) {
+            return;
+        }
+        let value = JsValue::from_string_ptr(alloc_string(value).as_raw());
+        let field = (
+            name.to_string(),
+            scope.root_nanbox(f64::from_bits(value.bits())),
+        );
+        match own {
+            Some(own) => self.fields[own] = field,
+            None => self.fields.push(field),
+        }
+    }
+
+    pub(crate) fn headers(&self) -> Headers {
+        let field =
+            |(name, value): &(String, TransientRootedNanbox)| (name.clone(), value.get().to_bits());
+        Headers(self.fields.iter().map(field).collect())
+    }
+}
+
+/// The `Authorization` header `user:password` makes.
+pub(crate) fn basic(auth: &str) -> String {
+    format!(
+        "Basic {}",
+        general_purpose::STANDARD.encode(auth.as_bytes())
+    )
 }
 
 unsafe extern "C-unwind" {
@@ -99,73 +193,4 @@ pub(crate) unsafe fn url_auth(url: f64, options: f64) -> Option<String> {
             .unwrap_or_default()
     });
     Some(format!("{user}:{password}"))
-}
-
-pub(crate) fn headers_from_options(
-    opts: &serde_json::Value,
-    url_auth: Option<String>,
-) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let headers = opts.get("headers");
-    let headers_are_array = headers.is_some_and(serde_json::Value::is_array);
-
-    match headers {
-        Some(serde_json::Value::Object(headers)) => {
-            for (name, value) in headers {
-                append_header(&mut out, name, value);
-            }
-        }
-        Some(serde_json::Value::Array(headers))
-            if headers.first().is_some_and(|h| !h.is_array()) =>
-        {
-            if headers.len() % 2 != 0 {
-                let shown: Vec<_> = headers
-                    .iter()
-                    .map(|item| item.as_str().map_or(item.to_string(), |s| format!("'{s}'")))
-                    .collect();
-                perry_ffi::throw_with_code(
-                    &format!(
-                        "The argument 'headers' is invalid. Received [ {} ]",
-                        shown.join(", ")
-                    ),
-                    "ERR_INVALID_ARG_VALUE",
-                    perry_ffi::ErrorKind::TypeError,
-                );
-            }
-            for field in headers.chunks_exact(2) {
-                append_header(&mut out, &header_value_string("", &field[0]), &field[1]);
-            }
-        }
-        Some(serde_json::Value::Array(headers)) => {
-            for pair in headers {
-                let Some(pair) = pair.as_array() else {
-                    continue;
-                };
-                let (Some(name), Some(value)) =
-                    (pair.first().and_then(|v| v.as_str()), pair.get(1))
-                else {
-                    continue;
-                };
-                append_header(&mut out, name, value);
-            }
-        }
-        _ => {}
-    }
-
-    let auth = match opts.get("auth") {
-        Some(auth) => auth.as_str(),
-        None => url_auth.as_deref(),
-    };
-    if let Some(auth) = auth.filter(|auth| !headers_are_array && !auth.is_empty()) {
-        // As in Node, an empty `authorization` header counts as none.
-        out.retain(|name, value| !(value.is_empty() && name.eq_ignore_ascii_case("authorization")));
-        if !out
-            .keys()
-            .any(|name| name.eq_ignore_ascii_case("authorization"))
-        {
-            let encoded = general_purpose::STANDARD.encode(auth.as_bytes());
-            out.insert("Authorization".to_string(), format!("Basic {encoded}"));
-        }
-    }
-    out
 }

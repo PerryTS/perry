@@ -9,7 +9,7 @@ use super::pool::{List, Rooted};
 use super::*;
 use crate::server::call_catching;
 use crate::{
-    client_payloads, client_turnloop, continue_client, is_string_value, push_event, request_agent,
+    client_payloads, client_turnloop, is_string_value, push_event, request_agent,
     ClientRequestHandle, PendingHttpEvent,
 };
 use perry_ext_net::native_transport as net;
@@ -402,12 +402,8 @@ unsafe fn merged(agent: f64, request: Handle, options: f64) -> f64 {
         }
         let name = JsValue::from_bits(runtime_get(record.get(), b"servername").to_bits());
         if name.to_owned_string().is_none() {
-            let explicit = get_handle::<ClientRequestHandle>(request).and_then(|req| {
-                req.headers
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("host"))
-                    .map(|(_, value)| value.clone())
-            });
+            let explicit =
+                get_handle::<ClientRequestHandle>(request).and_then(|req| req.headers.text("host"));
             let host = explicit.or_else(|| read_string_field(record.get(), "host"));
             let name = host.and_then(|host| crate::tls_servername_from_host_header(&host));
             let name = scope.root_nanbox(string_value(name.as_deref().unwrap_or("")));
@@ -445,13 +441,7 @@ unsafe fn names_alone(agent: &Rooted, request: Handle, stock: bool) -> bool {
 
 /// The options an Agent's methods get: a copy of the program's, with the host
 /// and port the request goes to and what its URL says.
-unsafe fn request_options(
-    request: Handle,
-    url: Option<&url::Url>,
-    agent: f64,
-    options: f64,
-    from_url: bool,
-) -> f64 {
+unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from_url: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let options = scope.root_nanbox(options);
@@ -477,10 +467,13 @@ unsafe fn request_options(
         let host = client_turnloop::dial_host(url).unwrap_or_default();
         if from_url {
             set(b"hostname", &host);
-            let written = get_handle::<ClientRequestHandle>(request)
-                .and_then(|request| request.surface.written_target.clone());
-            let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
-            set(b"path", written.as_deref().unwrap_or(path));
+            // The program's own path stays as it was written.
+            if !truthy(runtime_get(record.get(), b"path")) {
+                set(
+                    b"path",
+                    &url[url::Position::BeforePath..url::Position::AfterQuery],
+                );
+            }
         }
         if from_url || request_agent::derives_protocol(&agent) {
             set(b"protocol", &format!("{}:", url.scheme()));
@@ -506,13 +499,7 @@ pub(crate) unsafe fn begin(
     let agent = scope.root_nanbox(agent);
     let _request = scope.root_nanbox(request_value(request));
     unsafe {
-        let options = scope.root_nanbox(request_options(
-            request,
-            url,
-            agent.get(),
-            options,
-            from_url,
-        ));
+        let options = scope.root_nanbox(request_options(url, agent.get(), options, from_url));
         if crate::is_nullish(agent.get()) {
             let callback =
                 scope.root_nanbox(once(socket_callback(request_value(request), undefined())));
@@ -669,20 +656,9 @@ pub(crate) unsafe fn settle(request: Handle, socket: f64, error: f64) {
     req.socket_handle = socket_address(socket.get());
     req.socket_snapshot = snapshot;
     req.agent_active = owned;
-    let ended = req.ended;
     push_event(PendingHttpEvent::Socket {
         request_handle: request,
     });
-    if completed {
-        return;
-    }
-    unsafe {
-        if ended {
-            crate::dispatch_waiting(request);
-        } else {
-            continue_client::defer_arm(request);
-        }
-    }
 }
 
 /// Close the program's socket of a request that ends before using it.

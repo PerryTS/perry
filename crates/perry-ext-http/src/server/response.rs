@@ -1234,7 +1234,7 @@ pub extern "C" fn js_node_http_res_add_trailers(handle: i64, headers_value: f64)
     if !v.is_pointer() {
         return;
     }
-    let trailers = header_values::trailers(headers_value);
+    let trailers = header_values::trailers(headers_value, false);
     if let Some(sr) = response_state_mut(response_root.get()) {
         if sr.writable_ended {
             return;
