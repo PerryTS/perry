@@ -103,11 +103,12 @@ per_test_global! {
 /// Return addresses captured per construction, and the ceiling on
 /// `Error.stackTraceLimit`. 16 words = 128 bytes of encoded blob. On x86_64
 /// Linux the capture keeps JS frames only (it classifies each frame as it
-/// walks); the frame-pointer targets keep every native frame, which covers
-/// node's default of 10 JS frames plus the runtime frames between them.
+/// walks); the frame-pointer targets keep every native frame while they fit,
+/// and drop the runtime's own from a deeper stack ([`keep_named_code`]).
 pub(crate) const MAX_CAPTURED_FRAMES: usize = 16;
 
-/// Frames a diagnostic report names ([`native_stack`]).
+/// Frames a diagnostic report names ([`native_stack`]), and the depth a capture
+/// on a frame-pointer target looks for JS frames in.
 #[cfg(unix)]
 pub(crate) const MAX_REPORTED_FRAMES: usize = 64;
 
@@ -374,13 +375,26 @@ mod walk {
 
     /// Elsewhere the chain walk is two loads per frame, so it keeps every
     /// frame (`render_frames` drops the runtime ones and applies the limit).
+    /// A callback the runtime calls (a `valueOf`, a getter, a trap) can stand
+    /// on more runtime frames than the capture holds; those give way to the
+    /// JS frames below them.
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
     pub(super) fn capture_js(
         _origin: Origin,
         out: &mut [usize; MAX_CAPTURED_FRAMES],
         _want: usize,
     ) -> usize {
-        capture(out)
+        let mut pcs = [0usize; MAX_REPORTED_FRAMES];
+        let n = capture(&mut pcs);
+        if n > out.len() {
+            let bounds = crate::builtins::with_bundle_function_names(|names| names.bounds());
+            if let Some(bounds) = bounds.flatten() {
+                return super::keep_named_code(&pcs[..n], bounds, out);
+            }
+        }
+        let n = n.min(out.len());
+        out[..n].copy_from_slice(&pcs[..n]);
+        n
     }
 
     /// x86_64 Linux: the runtime keeps no frame-pointer chain there (rustc's
@@ -490,6 +504,30 @@ mod walk {
     pub(super) fn diag_frame_pointer() -> usize {
         0
     }
+}
+
+/// Copies to `out` the return addresses that can lie in a named body.
+#[cfg(any(
+    target_vendor = "apple",
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+fn keep_named_code(
+    pcs: &[usize],
+    code: crate::builtins::NamedCode,
+    out: &mut [usize; MAX_CAPTURED_FRAMES],
+) -> usize {
+    let end = code
+        .end
+        .unwrap_or(code.last.saturating_add(MAX_FUNCTION_SPAN));
+    // Inclusive: a call that does not return can be the last instruction.
+    let named = code.first..=end;
+    let kept = pcs.iter().filter(|pc| named.contains(pc));
+    let mut n = 0;
+    for (slot, pc) in out.iter_mut().zip(kept) {
+        *slot = *pc;
+        n += 1;
+    }
+    n
 }
 
 /// Capture the JS frames above `origin` (at most `want`) and encode them.
@@ -825,9 +863,9 @@ pub(crate) fn describe_chain(pcs: &[usize], max: usize) -> String {
 /// within the span of a registered one resolves to the preceding registered
 /// name. That is the same shape as the collector's own function table
 /// (`stack_maps_index.rs`: "a function with no safepoints is absent … so an
-/// `ip` inside one resolves to the previous mapped function"). Closing it
-/// needs per-function extents, which this registry and Mach-O do not expose;
-/// on ELF the `.eh_frame_hdr` FDE that covers `ip` supplies them.
+/// `ip` inside one resolves to the previous mapped function"). On ELF the
+/// `.eh_frame_hdr` FDE that covers `ip` closes it; on Mach-O the linker's list
+/// of functions closes it for the last body, which the runtime's code follows.
 fn symbol_for_ip(
     names: &crate::builtins::BundleFunctionNames<'_>,
     ip: usize,
@@ -846,6 +884,13 @@ fn symbol_for_ip(
         if fn_start != start as u64 {
             return None;
         }
+    }
+    #[cfg(target_vendor = "apple")]
+    if names
+        .bounds()
+        .is_some_and(|code| code.last == start && code.end.is_some_and(|end| ip >= end))
+    {
+        return None;
     }
     Some((start, name))
 }
@@ -1239,6 +1284,31 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(
+        target_vendor = "apple",
+        all(target_os = "linux", target_arch = "aarch64")
+    ))]
+    fn runtime_frames_give_way_to_the_js_frames_below_them() {
+        let (first, last) = (0x1000_0000, 0x2000_0000);
+        let end = last + 0x100;
+        let runtime = end + 1;
+        let mut pcs = vec![first + 8];
+        pcs.extend(std::iter::repeat_n(runtime, MAX_CAPTURED_FRAMES + 4));
+        pcs.extend([first - 1, last + 8, last + 16]);
+        let mut out = [0usize; MAX_CAPTURED_FRAMES];
+        let n = keep_named_code(
+            &pcs,
+            crate::builtins::NamedCode {
+                first,
+                last,
+                end: Some(end),
+            },
+            &mut out,
+        );
+        assert_eq!(out[..n], [first + 8, last + 8, last + 16]);
+    }
+
+    #[test]
     fn a_malformed_blob_decodes_to_nothing_rather_than_to_addresses() {
         assert!(decode_pcs(b"AAA").is_empty(), "short blob");
         assert!(
@@ -1357,6 +1427,22 @@ mod tests {
             "past the last entry by more than a function's plausible span is \
              a runtime frame, not `second`"
         );
+    }
+
+    /// The function the linker placed right after the last named one keeps its
+    /// own frame out of the trace.
+    #[test]
+    #[cfg(any(
+        target_vendor = "apple",
+        all(target_os = "linux", target_arch = "aarch64")
+    ))]
+    fn the_last_named_function_ends_where_the_next_one_starts() {
+        let last = kept_runtime_symbol_probe as *const () as usize;
+        assert_ne!(std::hint::black_box(kept_runtime_symbol_probe(3)), 0);
+        let end = crate::eh_walker::function_end_for(last).expect("the image lists its functions");
+        let names = crate::builtins::test_bundle_names(&[(last, b"lastCompiled")]);
+        assert_eq!(name_for_ip(&names, end - 1), Some(&b"lastCompiled"[..]));
+        assert_eq!(name_for_ip(&names, end), None);
     }
 
     /// Builtin/getter thunks use the owned name-registration entry point. The

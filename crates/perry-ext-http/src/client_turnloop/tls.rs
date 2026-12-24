@@ -141,7 +141,7 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
                 .unwrap_or_else(|| name.to_string()),
             verify: !options.accept_invalid_certs(),
             verifier,
-            certificate_pem: options.client_certificate_pem()?,
+            certificate_pem: options.context.certificate_pem().to_vec(),
         },
     })
 }
@@ -167,6 +167,21 @@ mod tests {
             ..TlsOptions::default()
         };
         assert_ne!(identity(&a), identity(&custom));
+    }
+
+    /// The identity also decides which idle connection a request may take.
+    #[test]
+    fn a_config_made_under_other_versions_is_not_shared() {
+        let with = |version_mask| TlsOptions {
+            context: perry_ext_net::ClientContext {
+                version_mask,
+                ..Default::default()
+            },
+            ..TlsOptions::default()
+        };
+        assert_eq!(identity(&with(0b11)), identity(&TlsOptions::default()));
+        assert_ne!(identity(&with(0b01)), identity(&with(0b11)));
+        assert_ne!(identity(&with(0b01)), identity(&with(0b10)));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 const SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/parity/node-suite/worker_threads/test_stdin_owned_by_main_thread.ts"
+    "/../../tests/parity/node-suite/worker_threads/stdin-owned-by-main-thread.ts"
 ));
 const WORKER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

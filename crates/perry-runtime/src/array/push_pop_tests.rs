@@ -92,3 +92,38 @@ fn test_array_pop_and_push() {
     assert_eq!(js_array_length(arr), 3);
     assert_eq!(js_array_get_f64(arr, 2), 4.0);
 }
+
+/// The last step of `push` / `shift` / `unshift` on the spec path, after a
+/// getter made the array longer than the length being stored: the slots past
+/// it are holes, and `ek_prefix` does not cover them.
+#[test]
+fn the_spec_path_length_store_clears_what_user_code_appended() {
+    let _global = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
+    let mut arr = js_array_alloc(4);
+    for v in 0..40 {
+        arr = js_array_push_f64(arr, f64::from(v));
+    }
+    unsafe {
+        assert_eq!((*arr).ek_prefix, 40);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let handle = scope.root_raw_mut_ptr(arr);
+        let arr = super::push_pop::finish_spec_length(&handle, 5);
+        assert_eq!((*arr).length, 5);
+        assert!((*arr).ek_prefix <= 5);
+        ek_debug_verify(arr);
+        let elements = array_elements_ptr(arr) as *const u64;
+        for i in 5..40 {
+            assert_eq!(*elements.add(i), crate::value::TAG_HOLE, "slot {i}");
+        }
+        // Longer than the live length: only the length rises.
+        let arr = super::push_pop::finish_spec_length(&handle, 9);
+        assert_eq!((*arr).length, 9);
+        assert!((*arr).ek_prefix <= 5);
+        assert_eq!(js_array_get_f64(arr, 4), 4.0);
+        assert_eq!(
+            js_array_get_f64(arr, 8).to_bits(),
+            crate::value::TAG_UNDEFINED
+        );
+    }
+}

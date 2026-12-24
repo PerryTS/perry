@@ -50,6 +50,7 @@
 use std::sync::Once;
 
 use crate::client_dispatch_ext::name_str;
+use crate::server::http2_server;
 
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
@@ -101,6 +102,10 @@ fn is_http_server_method(name: &str) -> bool {
             | "ref"
             | "unref"
             | "setTicketKeys"
+            | "getTicketKeys"
+            | "_getServerData"
+            | "_setServerData"
+            | "getConnections"
             | "setSecureContext"
             | "addContext"
             | "@@__perry_wk_asyncDispose"
@@ -343,6 +348,15 @@ fn is_h2_stream_member(name: &str) -> bool {
     )
 }
 
+/// Run `name` when it is an emitter member of an HTTP/2 object.
+unsafe fn emitter(handle: i64, name: &str, args_ptr: *const f64, args_len: usize) -> Option<f64> {
+    let args = match args_ptr.is_null() {
+        true => &[][..],
+        false => unsafe { std::slice::from_raw_parts(args_ptr, args_len) },
+    };
+    http2_server::emitter::dispatch(handle, name, args)
+}
+
 /// Method-call extension. Claims (returns 1, sets `*out`) ONLY when `handle`
 /// belongs to one of our registries AND `method` is a native member of that
 /// type. Returns 0 for any other name so user-prototype-augmented methods
@@ -377,6 +391,8 @@ unsafe extern "C" fn http_server_method_dispatch_ext(
                     ),
                 )
             })
+        } else if let Some(value) = emitter(handle, name, args_ptr, args_len) {
+            Some(value)
         } else if crate::server::handle_dispatch::js_ext_http_server_is_handle(handle) != 0
             && (is_http_server_method(name)
                 || (is_bun_server_method(name) && crate::server::bun_server::is_bun_server(handle)))
@@ -458,6 +474,13 @@ unsafe extern "C" fn http_server_property_dispatch_ext(
                     property_len,
                 ),
             )
+        } else if let Some(method) = http2_server::emitter::method(handle, name) {
+            Some(http2_server::bind_handle_method(handle, method))
+        } else if let Some(stream) = Some(handle)
+            .filter(|_| name == "stream")
+            .and_then(http2_server::server_stream::of_compat)
+        {
+            Some(stream)
         } else if is_incoming_message_member(name)
             && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
         {

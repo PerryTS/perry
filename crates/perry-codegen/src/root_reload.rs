@@ -688,7 +688,7 @@ pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {
     // A walk starting at `%r25` never sees the clear, so it re-materialised
     // `load %r14` at the use — reading a slot the program had just nulled, and
     // turning a class object's static read into `undefined`. Caught by an A/B
-    // against the branch point on `test_gap_class_expr_identity`, not by the
+    // against the branch point on `language/class/class-expr-identity`, not by the
     // dominance checker, which cannot see a value-correctness bug.
     //
     // Grouping by root load also puts the cost back at O(blocks × loads).

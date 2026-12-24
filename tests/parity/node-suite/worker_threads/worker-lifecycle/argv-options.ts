@@ -4,7 +4,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 function start(label: string, argv: any) {
   try {
-    const worker = new Worker("./argv-worker.cjs", { argv });
+    const worker = new Worker("./fixtures/argv-worker.cjs", { argv });
     worker.on("message", (message) => console.log(label, message));
     worker.on(
       "error",

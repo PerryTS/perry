@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 try {
-  const worker = new Worker("./natural-exit-worker.cjs", {
+  const worker = new Worker("./fixtures/natural-exit-worker.cjs", {
     env: { NODE_OPTIONS: "--title=worker" },
   });
   console.log("construct: ok");

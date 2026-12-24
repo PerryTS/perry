@@ -341,6 +341,7 @@ fn lower_scalar_method_inline_body(
 
     ctx.scalar_ctor_target.push(receiver_id);
     ctx.class_stack.push(class_name.to_string());
+    let outer_static_member = std::mem::replace(&mut ctx.in_static_member, false);
     let dummy_this = ctx.func.alloca_entry(DOUBLE);
     ctx.this_stack.push(dummy_this);
 
@@ -378,6 +379,7 @@ fn lower_scalar_method_inline_body(
 
     ctx.this_stack.truncate(saved_this_len);
     ctx.class_stack.truncate(saved_class_len);
+    ctx.in_static_member = outer_static_member;
     ctx.scalar_ctor_target.truncate(saved_scalar_ctor_len);
     ctx.locals = saved_locals;
     ctx.local_types = saved_local_types;
@@ -448,6 +450,7 @@ fn lower_scalar_method_int32_inline_body(
 
     ctx.scalar_ctor_target.push(receiver_id);
     ctx.class_stack.push(class_name.to_string());
+    let outer_static_member = std::mem::replace(&mut ctx.in_static_member, false);
     let dummy_this = ctx.func.alloca_entry(DOUBLE);
     ctx.this_stack.push(dummy_this);
 
@@ -479,6 +482,7 @@ fn lower_scalar_method_int32_inline_body(
 
     ctx.this_stack.truncate(saved_this_len);
     ctx.class_stack.truncate(saved_class_len);
+    ctx.in_static_member = outer_static_member;
     ctx.scalar_ctor_target.truncate(saved_scalar_ctor_len);
     ctx.locals = saved_locals;
     ctx.local_types = saved_local_types;

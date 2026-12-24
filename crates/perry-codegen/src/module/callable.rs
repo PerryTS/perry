@@ -17,6 +17,7 @@ pub(crate) struct CallableModuleOutput {
     functions: Vec<OwnedFunction>,
     declarations: Vec<(String, String)>,
     globals: Vec<String>,
+    site_globals: Vec<String>,
     constants: Vec<String>,
     string_count: u32,
     ic_count: u32,
@@ -66,6 +67,7 @@ impl LlModule {
             functions,
             declarations: self.declarations,
             globals: self.globals,
+            site_globals: self.site_globals,
             constants: self.string_constants,
             string_count: self.string_counter,
             ic_count: self.ic_counter,
@@ -92,7 +94,10 @@ impl LlModule {
             self.string_counter,
         );
         for line in output.globals.iter().chain(&output.constants) {
-            reloc.add_definition(line, &mut symbols);
+            reloc.add_literal(line, &mut symbols);
+        }
+        for name in &output.site_globals {
+            reloc.add_site(name, &mut symbols);
         }
         reloc.symbols = symbols;
         for f in output.functions {
@@ -153,6 +158,34 @@ impl LlModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callable_merge_numbers_every_site_global() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        let input = module.callable_input();
+        for _ in 0..2 {
+            let mut local = input.module();
+            local.add_site_global("@any_family_m__0 = private constant [1 x i32] [i32 7]".into());
+            local.add_site_global("@any_family_m__1_role = private global i64 0".into());
+            local.add_raw_global("@fixed_2 = external global i64".into());
+            local.ic_counter = 2;
+            let f = local.define_function(
+                format!("f{}", module.function_count()),
+                crate::types::VOID,
+                vec![],
+            );
+            f.create_block("entry").emit_raw(
+                "; ptrtoint (ptr @any_family_m__0 to i64), @any_family_m__1_role, @fixed_2",
+            );
+            module.merge_callable(local.into_callable_output(), &input, HashMap::new());
+        }
+        let ir = module.to_ir();
+        for name in ["_0", "_1_role", "_2", "_3_role"] {
+            let definition = format!("@any_family_m_{name} = ");
+            assert_eq!(ir.matches(&definition).count(), 1, "{definition}");
+        }
+        assert!(ir.contains("(ptr @any_family_m__2 to i64), @any_family_m__3_role, @fixed_2"));
+    }
 
     #[test]
     fn callable_merge_preserves_alias_ids_and_coalesced_definitions() {

@@ -1,5 +1,5 @@
 //! A built-in static called through parentheses or a TS-only wrapper keeps its receiver.
-//! Behaviour against node lives in the parity case `test_wrapped_builtin_static_calls`.
+//! Behaviour against node lives in the parity case `language/object/wrapped-builtin-static-calls`.
 
 fn hir(src: &str) -> String {
     let src = src.to_string();

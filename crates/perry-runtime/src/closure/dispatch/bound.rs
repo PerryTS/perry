@@ -101,6 +101,7 @@ pub unsafe fn dispatch_bound_method(
     this: crate::closure::JsThis,
     args: &[f64],
 ) -> f64 {
+    crate::stack_guard::check_native_stack();
     let mut namespace_obj = js_closure_get_capture_f64(closure, 0);
     #[cfg(feature = "native-host-objects")]
     if let Some(target) =
@@ -113,24 +114,23 @@ pub unsafe fn dispatch_bound_method(
         };
         return crate::closure::body_call::call_value(target, receiver, args);
     }
-    let method_name_ptr = js_closure_get_capture_ptr(closure, 1) as *const i8;
-    let method_name_len = js_closure_get_capture_ptr(closure, 2) as usize;
-    // Only the constructor info has a fourth class-identity capture. Ordinary
-    // bound methods pay one static info comparison, never object validation or
-    // native namespace/name resolution. Function name/prototype mutations do
-    // not alter a constructor's family.
-    let native_constructor = std::ptr::eq(
-        (*closure).info,
-        &crate::closure::BOUND_NATIVE_CONSTRUCTOR_INFO,
-    );
-    if native_constructor {
+    // A native module's function is a fixed function object: its call neither
+    // reads the namespace member again (`const orig = fs[m]; fs[m] = wrap`)
+    // nor walks the namespace's prototype chain. A constructor's call with an
+    // instance of a subclass initializes that instance.
+    let info = (*closure).info;
+    let constructor = std::ptr::eq(info, &crate::closure::BOUND_NATIVE_CONSTRUCTOR_INFO);
+    if constructor {
         if let Some(result) = init_bound_native_receiver(closure, namespace_obj, this, args) {
             return result;
         }
     }
-    // The constructor capture is a class id, not a private method brand.
-    let private_brand = (!native_constructor
-        && crate::closure::real_capture_count((*closure).capture_count) >= 4)
+    if constructor || std::ptr::eq(info, &crate::closure::BOUND_NATIVE_EXPORT_INFO) {
+        return crate::object::call_bound_native_export(closure, args);
+    }
+    let method_name_ptr = js_closure_get_capture_ptr(closure, 1) as *const i8;
+    let method_name_len = js_closure_get_capture_ptr(closure, 2) as usize;
+    let private_brand = (crate::closure::real_capture_count((*closure).capture_count) >= 4)
         .then(|| js_closure_get_capture_f64(closure, 3));
 
     // #6173: a SYMBOL-keyed class method read as a value — there is no name to
@@ -296,16 +296,6 @@ pub unsafe fn dispatch_bound_method(
     // The same snapshot rule for a native handle's method value: run the
     // handle's native method, not an own replacement of the same name.
     if let Some(result) = crate::object::try_dispatch_handle_method_value(
-        namespace_obj,
-        method_name_ptr,
-        method_name_len,
-        args.as_ptr(),
-        args.len(),
-    ) {
-        return result;
-    }
-    // And for a node module's function (`const orig = fs[m]; fs[m] = wrap`).
-    if let Some(result) = crate::object::try_dispatch_namespace_method_value(
         namespace_obj,
         method_name_ptr,
         method_name_len,

@@ -17,8 +17,7 @@
 //! # The API is blocking, and that is the whole shape
 //!
 //! `js_http_server_accept_v2` blocks until a request arrives, because that is
-//! what the documented surface promises (`docs/native-libraries.md`, "HTTP
-//! Server (Low-Level API)"): a `while (true)` loop that accepts, reads and
+//! what the documented surface promises: a `while (true)` loop that accepts, reads and
 //! responds. Under tokio the block was `RUNTIME.block_on`, with hyper's accept
 //! loop running on the worker pool. Under turnloop nothing else can drive the
 //! completions, so the block *is* the event loop: it pumps and parks through

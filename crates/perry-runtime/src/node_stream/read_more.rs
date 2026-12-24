@@ -99,6 +99,7 @@ pub(super) fn maybe_read_more(stream: f64, answered: bool) {
 extern "C" fn maybe_read_more_tick(c: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 0));
+    follow_replaced_state(stream.get_nanbox_f64());
     let s = &stream;
     // `_read` is user code: re-read every state word after it.
     while !read_in_flight(s.get_nanbox_f64())
@@ -136,6 +137,7 @@ pub(super) fn schedule_read_zero(stream: f64) {
 
 extern "C" fn read_zero_tick(c: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
     let stream = js_closure_get_capture_f64(c, 0);
+    follow_replaced_state(stream);
     let (length, limit) = (buffered(stream), high_water_mark(stream));
     // node's `read(0)` starts no `_read` on a full buffer: one left in flight
     // would keep the consumer's next `read()` from restarting the source.
@@ -167,6 +169,7 @@ pub(super) fn schedule_flow(stream: f64) {
 
 extern "C" fn flow_tick(c: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
     let stream = js_closure_get_capture_f64(c, 0);
+    follow_replaced_state(stream);
     set_hidden_value(
         stream,
         Slot::ReadableFlowScheduled,

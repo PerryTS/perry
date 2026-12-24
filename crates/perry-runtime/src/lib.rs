@@ -282,6 +282,8 @@ pub mod iter_result;
 pub mod iterator_helpers;
 pub mod layout_slot;
 pub mod loop_interrupt;
+#[cfg(target_vendor = "apple")]
+mod macho_function_end;
 pub mod macos_bundle;
 pub mod map;
 pub mod math;

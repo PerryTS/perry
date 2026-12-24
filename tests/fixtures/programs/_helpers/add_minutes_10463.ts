@@ -1,4 +1,4 @@
-// Helper for test_gap_10463_entry_block_allocas.ts: the date-fns 4.4.0
+// Helper for language/date/entry-block-allocas.ts: the date-fns 4.4.0
 // `addMinutes` shape (`addMinutes.js:31-34`). Imported, so that the
 // cross-module inliner copies its `setTime` call into the caller's loop.
 export function addMinutes(date: Date | number, amount: number): Date {

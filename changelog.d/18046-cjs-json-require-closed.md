@@ -1,0 +1,1 @@
+Fixed `require("./file.json")` inside an expression of a CommonJS module, such as `module.exports = require("./data.json")` or `require("./package.json").version`: in a program that needs no module loader at run time it threw `a closed program has no CommonJS loader`.

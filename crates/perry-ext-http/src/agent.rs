@@ -34,9 +34,10 @@ mod tls_compat;
 pub(crate) use connect::{install_http_prototype, Connection};
 pub(crate) use session_cache::install_prototype;
 pub(crate) use tls_compat::{
-    default_https_agent_handle, emit_client_keylog, invalidate_tls_sessions_for_server_port,
-    merge_tls_defaults, parsed_pfx_identity, resumption, set_max_cached_sessions,
-    set_tls_session_authorized, tls_session_authorized, tls_session_for_request, TlsSessionEntry,
+    default_https_agent_handle, emit_client_keylog, has_ca,
+    invalidate_tls_sessions_for_server_port, merge_tls_defaults, parsed_pfx_identity, resumption,
+    set_max_cached_sessions, set_tls_session_authorized, tls_session_authorized,
+    tls_session_for_request, TlsSessionEntry,
 };
 
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -1114,7 +1115,7 @@ pub extern "C" fn js_http_agent_set_keep_alive_timeout_buffer(handle: Handle, va
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive(handle: Handle, value: f64) {
-    let on = value != 0.0 && !value.is_nan();
+    let on = connect::truthy(value);
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
         agent.keep_alive = on;
     }
@@ -1242,6 +1243,10 @@ mod tests {
         js_http_agent_set_max_sockets(handle, 4.0);
         assert_eq!(js_http_agent_max_sockets(handle), 4.0);
         js_http_agent_set_keep_alive(handle, 1.0);
+        assert_js_bool(js_http_agent_keep_alive(handle), true);
+        js_http_agent_set_keep_alive(handle, bool_f64(false));
+        assert_js_bool(js_http_agent_keep_alive(handle), false);
+        js_http_agent_set_keep_alive(handle, bool_f64(true));
         assert_js_bool(js_http_agent_keep_alive(handle), true);
         js_http_agent_set_keep_alive_timeout_buffer(handle, 250.0);
         assert_eq!(js_http_agent_keep_alive_timeout_buffer(handle), 250.0);

@@ -127,8 +127,7 @@ fn a_generic_clone_calls_json_parse_without_reading_the_global_object() {
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path();
     std::fs::copy(
-        workspace_root()
-            .join("tests/parity/language/function/test_generic_clone_namespace_call.ts"),
+        workspace_root().join("tests/parity/language/function/generic-clone-namespace-call.ts"),
         dir.join("main.ts"),
     )
     .expect("copy fixture");

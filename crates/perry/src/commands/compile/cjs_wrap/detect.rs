@@ -109,8 +109,9 @@ pub(in crate::commands::compile) fn is_commonjs(source: &str) -> bool {
 /// and `require` tokens. A file without one can still read the wrapper binding
 /// `exports` or `module` as a value (`var base64 = exports;` in
 /// @protobufjs/base64, `typeof exports` in UMD headers) or redeclare
-/// `__dirname` or `__filename`, and then the format is observable: an ES
-/// module has no such binding. Node decides it by the
+/// `__dirname` or `__filename`, or `return` outside a function, and then the
+/// format is observable: an ES module has no such binding, and there the
+/// `return` is a syntax error. Node decides it by the
 /// declared format, then by syntax: a file that is not declared an ES module
 /// and has no ES module syntax (`import`/`export`, `import.meta`, top-level
 /// `await`) is CommonJS.
@@ -124,7 +125,10 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
             || !declared_module_format_is_esm(path)
                 .unwrap_or_else(|| has_top_level_await(source, path));
     }
-    (reads_free_wrapper_binding(&stripped) || super::flat::redeclares_path_binding(source, path))
+    (reads_free_wrapper_binding(&stripped)
+        || super::flat::redeclares_path_binding(source, path)
+        || (stripped.contains("return")
+            && super::flat::top_level_return(source, path) == Some(true)))
         && !has_top_level_esm(&stripped)
         && !has_import_meta(&stripped)
         && declared_module_format_is_esm(path) != Some(true)

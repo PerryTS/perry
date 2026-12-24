@@ -209,16 +209,39 @@ pub(crate) fn queue_turnloop_session_error(
 /// The client session's TLS handshake failed. Node's `'error'` is an `Error`
 /// whose `.code` is the cause, e.g. `DEPTH_ZERO_SELF_SIGNED_CERT`; `failure` is
 /// the session's `"CODE: text"` failure.
-pub(crate) fn queue_turnloop_session_tls_error(session_handle: i64, failure: &str) {
+pub(crate) fn queue_turnloop_session_tls_error(
+    session_handle: i64,
+    failure: &str,
+    other_host: Option<perry_ext_net::turnloop_tls::OtherHost>,
+) {
     if session_handle == 0 {
         return;
     }
     mark_failed(session_handle);
     let (code, message) = perry_ext_net::turnloop_tls::node_failure(failure);
     push_h2_event(Http2PendingEvent::ClientError {
-        handle: session_handle,
+        session_handle,
         message,
         code: Some(code.to_string()),
+        other_host,
+    });
+}
+
+/// The peer broke the protocol: Node's `NghttpError`.
+pub(crate) fn queue_turnloop_protocol_error(session_handle: i64, code: &str) {
+    if session_handle == 0 {
+        return;
+    }
+    mark_failed(session_handle);
+    let message = match code {
+        "FLOW_CONTROL_ERROR" => "Flow control error",
+        _ => "Protocol error",
+    };
+    push_h2_event(Http2PendingEvent::ClientError {
+        session_handle,
+        message: message.to_string(),
+        code: Some("ERR_HTTP2_ERROR".to_string()),
+        other_host: None,
     });
 }
 
@@ -249,12 +272,7 @@ pub(crate) fn register_turnloop_stream_handle(
     session_handle: i64,
     conn_id: i64,
     h2_id: i64,
-    headers: Vec<(String, String)>,
 ) -> i64 {
-    let mut request_headers = HashMap::new();
-    for (name, value) in &headers {
-        request_headers.insert(name.clone(), value.clone());
-    }
     register_handle(Http2StreamHandle {
         session_handle,
         id: h2_id,
@@ -264,122 +282,46 @@ pub(crate) fn register_turnloop_stream_handle(
         aborted: false,
         rst_code: 0,
         headers_sent: false,
-        sent_headers: Vec::new(),
-        request_headers,
+        sent_headers: f64::from_bits(TAG_UNDEFINED),
+        sent_entries: None,
         listeners: HashMap::new(),
-        encoding: None,
-        response_status: 200,
         turnloop_conn: conn_id,
         exchange: None,
         state: Some(super::stream_state::StreamState::new()),
-        request_started: false,
         close_queued: false,
     })
-}
-
-/// A client stream's real id, once `Connection::open` has assigned it.
-pub(crate) fn bind_turnloop_stream_id(stream_handle: i64, conn_id: i64, h2_id: i64) {
-    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
-        stream.id = h2_id;
-        stream.pending = false;
-        stream.turnloop_conn = conn_id;
-    }
-}
-
-pub(crate) fn queue_turnloop_client_response(stream_handle: i64, headers: HashMap<String, String>) {
-    if stream_handle == 0 {
-        return;
-    }
-    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
-        stream.response_status = headers
-            .get(":status")
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(200);
-    }
-    push_h2_event(Http2PendingEvent::ClientResponse {
-        stream_handle,
-        headers,
-    });
-}
-
-pub(crate) fn queue_turnloop_client_body(
-    stream_handle: i64,
-    body: Vec<u8>,
-    _trailers: Vec<(String, String)>,
-) {
-    if stream_handle == 0 {
-        return;
-    }
-    if !body.is_empty() {
-        push_h2_event(Http2PendingEvent::ClientData {
-            stream_handle,
-            body,
-        });
-    }
-    push_h2_event(Http2PendingEvent::ClientEnd { stream_handle });
 }
 
 /// A peer RST_STREAM on one stream. Its siblings are untouched: this pushes an
 /// event for exactly one handle and nothing else.
 pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32) {
-    if stream_handle == 0 {
-        return;
-    }
-    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
-        if let Some(state) = &mut stream.state {
-            state.report(Transport::Reset(code));
-            return;
-        }
-        stream.rst_code = code as i32;
-        stream.aborted = code != 0;
-        stream.closed = true;
-    }
-    push_h2_event(Http2PendingEvent::ClientEnd { stream_handle });
+    report(stream_handle, Transport::Reset(code));
 }
 
-pub(crate) fn queue_turnloop_stream_error(stream_handle: i64, message: &str) {
-    if stream_handle == 0 {
-        return;
-    }
+/// The session's transport is gone, or going.
+pub(crate) fn queue_turnloop_stream_error(stream_handle: i64) {
+    report(stream_handle, Transport::Lost);
+}
+
+/// A client's stream hears of it after the data that came before.
+fn report(stream_handle: i64, how: Transport) {
     let stream = get_handle_mut::<Http2StreamHandle>(stream_handle);
-    if let Some(state) = stream.and_then(|stream| stream.state.as_mut()) {
-        // In Node a server stream dies with its session without an error.
-        state.report(Transport::Lost);
+    let Some(state) = stream.and_then(|stream| stream.state.as_mut()) else {
         return;
+    };
+    if state.client {
+        push_h2_event(Http2PendingEvent::ClientStreamOver { stream_handle, how });
+    } else {
+        state.report(how);
     }
-    push_h2_event(Http2PendingEvent::ClientError {
-        handle: stream_handle,
-        message: message.to_string(),
-        code: None,
-    });
 }
 
-/// A client stream that never opened because its session failed first: Node's
-/// `ERR_HTTP2_STREAM_CANCEL`, naming the session's failure as the cause.
-pub(crate) fn queue_turnloop_stream_cancel(stream_handle: i64, cause: &str) {
-    if stream_handle == 0 {
-        return;
-    }
-    push_h2_event(Http2PendingEvent::ClientError {
-        handle: stream_handle,
-        message: format!("The pending stream has been canceled (caused by: {cause})"),
-        code: Some("ERR_HTTP2_STREAM_CANCEL".to_string()),
-    });
-    mark_turnloop_stream_closed(stream_handle);
-}
-
-/// The transport let go of the stream. Its `'close'` is queued here, once, so
-/// it follows the `'end'`, `'error'` or reset already queued for it, as in
-/// Node. A server stream decides then what is left to do
-/// (`server_stream::settle`).
+/// The transport let go of the stream. The stream decides then what is left to
+/// do (`server_stream::settle`).
 pub(crate) fn mark_turnloop_stream_closed(stream_handle: i64) {
     let first = get_handle_mut::<Http2StreamHandle>(stream_handle).is_some_and(|stream| {
-        match &mut stream.state {
-            Some(state) => state.report(Transport::Done),
-            None => {
-                stream.closed = true;
-                stream.destroyed = true;
-            }
+        if let Some(state) = stream.state.as_mut().filter(|state| !state.client) {
+            state.report(Transport::Done);
         }
         stream.turnloop_conn = 0;
         !std::mem::replace(&mut stream.close_queued, true)

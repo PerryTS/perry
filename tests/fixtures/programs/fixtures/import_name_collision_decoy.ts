@@ -1,4 +1,4 @@
-// Helper for test_import_name_collision.ts. An unrelated class that happens to
+// Helper for language/class/import-name-collision.ts. An unrelated class that happens to
 // share the name `Shared`, with no instance methods at all. Nothing imports
 // `Shared` from this module — only `helper`, which is enough to make the
 // importer reach this module and register every class it exports.

@@ -108,6 +108,10 @@ pub struct LlModule {
     /// Module-wide counter for inline cache globals (`perry_ic_N`).
     /// Must be unique across all functions in the module.
     pub ic_counter: u32,
+    /// Names of the site globals a callable worker defined
+    /// ([`Self::add_site_global`]). Their numbers count from the worker's
+    /// zero; the merge moves them behind the owning module's.
+    site_globals: Vec<String>,
     /// The module's one numbered-metadata id counter (`!0 = !{}` is fixed;
     /// ids start at 1). Every numbered node the module emits takes its id
     /// from here: buffer alias scopes (three ids each, see
@@ -214,6 +218,7 @@ impl LlModule {
             metadata_lines: Vec::new(),
             module_asm: Vec::new(),
             ic_counter: 0,
+            site_globals: Vec::new(),
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
             native_rep_records: Vec::new(),
@@ -1024,6 +1029,21 @@ impl LlModule {
     /// (e.g. `[N x i32]` flat constant arrays for issue #50's folded
     /// module-level 2D int arrays).
     pub fn add_raw_global(&mut self, line: String) {
+        self.globals.push(line);
+    }
+
+    /// Define a global a lowered function owns: one whose name carries a
+    /// number of `FnCtx::ic_site_counter` as its last digit run (a role may
+    /// follow it). Everything `FnCtx::ic_globals` and
+    /// `FnCtx::typed_parse_rodata` hold comes through here, so a callable
+    /// worker's merge knows each such name from its definition, whatever the
+    /// name's family is.
+    pub(crate) fn add_site_global(&mut self, line: String) {
+        if self.callable_worker {
+            let name = global_symbol_name(&line).expect("a site global is a definition");
+            self.site_globals
+                .push(name.trim_start_matches('@').to_string());
+        }
         self.globals.push(line);
     }
 
@@ -2238,9 +2258,12 @@ mod text_stream_tests;
 
 /// Function-info ownership proves this is a callable operation. Check its
 /// ABI types rather than parameter spelling: class method function objects
-/// use `callee`/`this`, ordinary closures use `this_closure`/`js_this`.
+/// use `callee`/`this`, ordinary closures use `this_closure`/`js_this`. A
+/// specialized entry takes its parameters in registers of its own:
+/// two `i64` ahead of doubles are an array and an integer there.
 fn has_js_call_abi(function: &LlFunction) -> bool {
-    function.return_type == crate::types::DOUBLE
+    !crate::codegen::is_spec_entry(&function.name)
+        && function.return_type == crate::types::DOUBLE
         && function.params.len() >= 2
         && function.params[..2]
             .iter()

@@ -559,6 +559,9 @@ pub struct IndexedOwner {
     /// no `transfer`, transfer list or resize reaches them). Not
     /// `exact_len`: that is the birth length, which a detach drops to 0.
     pub fixed_len: Option<u32>,
+    /// With `fixed_len`: the path of the module whose code gives birth to
+    /// every value; `None` when more than one does.
+    pub birth_module: Option<String>,
     pub allocations: Vec<String>,
     /// Rule R-SEAL-NAME: a value was written under a name no object on its
     /// chain declares (`Model::seal_named`). The seal holds, but a store
@@ -776,6 +779,10 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
         if let Some(k) = birth_interval_sabotage(m, tm) {
             (len, exact_len, fixed_len) = (k, Some(k), Some(k));
         }
+        let birth_module = m
+            .ta_birth_module
+            .get(&tm)
+            .map(|&mi| g.mods[mi as usize].path.clone());
         let d = m.tmpls[tm as usize].display.clone();
         let named = m.seal_named.contains(&tm);
         match &mut out {
@@ -789,6 +796,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     _ => None,
                 };
+                if o.birth_module != birth_module {
+                    o.birth_module = None;
+                }
                 o.allocations.push(d);
             }
             Some(_) => return None,
@@ -798,6 +808,7 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     min_len: len,
                     exact_len,
                     fixed_len,
+                    birth_module,
                     allocations: vec![d],
                     named,
                 })

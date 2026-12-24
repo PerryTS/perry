@@ -3,7 +3,7 @@ import { MessagePort, receiveMessageOnPort, Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 let receivedPort: any;
-const worker = new Worker("./worker-created-port-worker.cjs");
+const worker = new Worker("./fixtures/worker-created-port-worker.cjs");
 worker.on("message", (value: any) => {
   receivedPort = value?.port;
 });

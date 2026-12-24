@@ -253,7 +253,7 @@ pub(crate) unsafe fn dispatch_stream_method(
     if is_readable {
         match method {
             "getReader" => return Some(js_readable_stream_get_reader_with_options(handle, arg0)),
-            "values" | "@@asyncIterator" => return Some(js_readable_stream_values(handle)),
+            "values" | "@@asyncIterator" => return Some(js_readable_stream_values(handle, arg0)),
             "cancel" => return Some(box_promise(js_readable_stream_cancel(handle, arg0))),
             "tee" => return Some(js_readable_stream_tee(handle)),
             "pipeTo" => {
@@ -306,14 +306,10 @@ pub(crate) unsafe fn dispatch_stream_method(
                 return Some(super::controller::program_controller_close(handle));
             }
             "terminate" if kind == 7 => {
-                let result = js_readable_stream_controller_close(handle);
-                if let Some(writable_id) = transform_writable_for_readable(controlled) {
-                    let reason = f64::from_bits(make_type_error_with_message(
-                        "Invalid state: TransformStream has been terminated",
-                    ));
-                    let _ = js_writable_stream_abort_inner(stream_value(writable_id), reason, true);
+                if let Some(t) = state::transform_of_readable(RsRef(controlled)) {
+                    transform::terminate(t);
                 }
-                return Some(result);
+                return Some(f64::from_bits(TAG_UNDEFINED));
             }
             "error" => return Some(js_readable_stream_controller_error(handle, arg0)),
             _ => return None,
@@ -478,8 +474,12 @@ pub unsafe extern "C" fn js_transform_stream_subclass_init(
 }
 
 /// A Fetch body chunk's bytes. Unlike `read_bytes_from_chunk`, a string chunk
-/// (valid in an async-iterable body) is UTF-8 encoded rather than dropped.
+/// (valid in an async-iterable body) is UTF-8 encoded rather than dropped. A
+/// key is dropped: it is neither.
 pub(crate) unsafe fn body_chunk_bytes(chunk_bits: u64) -> Option<Vec<u8>> {
+    if perry_runtime::validators::is_key(f64::from_bits(chunk_bits)) {
+        return None;
+    }
     if JSValue::from_bits(chunk_bits).is_any_string() {
         let mut scratch = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
         let (ptr, len) = perry_runtime::string::str_bytes_from_jsvalue(

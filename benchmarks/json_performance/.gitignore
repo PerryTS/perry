@@ -1,2 +1,4 @@
 .work/
 __pycache__/
+results/*
+!results/fixtures.json

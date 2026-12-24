@@ -21,6 +21,9 @@ use crate::types::DOUBLE;
 /// here is a dispatch table; each module's `lower(ctx, expr)` contains the
 /// original arm bodies verbatim.
 pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    if let Some(hidden) = super::ta_resolve::sabotaged_read(ctx, expr) {
+        return Ok(hidden);
+    }
     // Hoisted byte-access proofs are dirtied by every executed call at the
     // call-emission choke point and revalidated at their next use; no
     // expression boundary refreshes them.

@@ -9,8 +9,8 @@
 /// TAG_UNDEFINED when `func_ptr` failed validation, which let
 /// `obj.missingFn(1, 2)` quietly evaluate to `undefined` and continue —
 /// the single biggest leverage source of cascading parity-test failures
-/// (`test_parity_timers` hung forever waiting on `timers.setTimeout` which
-/// silently no-op'd; `test_parity_os`/`tls`/`perf_hooks`/`http2`
+/// (`node-suite/timers/module-surface` hung forever waiting on `timers.setTimeout` which
+/// silently no-op'd; `node-suite/os/module-surface`/`tls`/`perf_hooks`/`http2`
 /// truncated mid-script when an unimplemented binding silently no-op'd).
 /// Now we throw via the existing `js_throw_type_error_not_a_function`
 /// machinery, which routes through Perry's exception system so a

@@ -1,5 +1,5 @@
 use super::transform::{
-    decode_utf8_lossy_prefix, split_utf8_prefix, transform_write, web_compression_codec,
+    decode_utf8_lossy_prefix, new_native_transform, split_utf8_prefix, web_compression_codec,
 };
 use super::*;
 
@@ -27,6 +27,16 @@ fn alloc_closed_writable() -> usize {
     let id = alloc_writable(0, 0, 0, 1.0);
     with_ws(WsRef(id), |s| s.state = WritableState::Closed).unwrap();
     id
+}
+
+/// A write of a writer that holds the lock of `writable`.
+pub(super) unsafe fn write_chunk(writable: usize, chunk: f64) -> *mut Promise {
+    writable_stream_write(writable, 0, chunk)
+}
+
+/// Run the microtasks that two settled `start()` algorithms queue.
+fn settle_starts() {
+    js_promise_run_microtasks();
 }
 
 #[test]
@@ -289,22 +299,32 @@ fn transform_root_scanner_writes_relocated_pointers_back() {
         }
     }
 
-    // The transform bookkeeping of a writable (deferred close) is traced with
-    // its record, and a moving visitor's rewrite lands in the record (a
-    // readable's lives in its object's slots).
-    let mut writable =
-        WritableStreamData::new(0, 0, 0, 0, 1.0, std::ptr::null_mut(), std::ptr::null_mut());
-    writable.transform_pending_close = Some(0x3100 as *mut Promise);
-    writable.transform_pending_abort = Some(0x5100 as *mut Promise);
+    // Everything a writable's queue holds is traced with its record, and a
+    // moving visitor's rewrite lands in the record (a readable's lives in its
+    // object's slots).
+    let mut writable = WritableStreamData::new(0, 0, 0, 0, 1.0);
+    writable
+        .write_queue
+        .push_back((0x7ffd_0000_0000_1100, 0x2100 as *mut Promise, 1.0));
+    writable.in_flight = 0x3100 as *mut Promise;
+    writable.close_request = 0x4100 as *mut Promise;
+    writable.pending_abort = Some(PendingAbort {
+        promise: 0x5100 as *mut Promise,
+        reason: 0x7ffd_0000_0000_6100,
+        was_already_erroring: false,
+    });
+    writable.write_reactions = [0x7100, 0x8100];
     writable.trace(&mut RelocatingVisitor);
     assert_eq!(
-        writable.transform_pending_close,
-        Some(0x4100 as *mut Promise)
+        writable.write_queue[0],
+        (0x7ffd_0000_0000_2100, 0x3100 as *mut Promise, 1.0)
     );
-    assert_eq!(
-        writable.transform_pending_abort,
-        Some(0x6100 as *mut Promise)
-    );
+    assert_eq!(writable.in_flight, 0x4100 as *mut Promise);
+    assert_eq!(writable.close_request, 0x5100 as *mut Promise);
+    let abort = writable.pending_abort.unwrap();
+    assert_eq!(abort.promise, 0x6100 as *mut Promise);
+    assert_eq!(abort.reason, 0x7ffd_0000_0000_7100);
+    assert_eq!(writable.write_reactions, [0x8100, 0x9100]);
 }
 
 #[test]
@@ -357,6 +377,8 @@ fn transform_terminate_closes_readable_and_errors_writable() {
     assert!(unsafe { dispatch_stream_method(readable, "terminate", &[]) }.is_none());
     let controller = controller_value(stream_id(readable));
     assert!(unsafe { dispatch_stream_method(controller, "terminate", &[]) }.is_some());
+    // The writable errors once its start() has settled.
+    settle_starts();
     assert!(matches!(
         rs_rec(RsRef(stream_id(readable))).as_deref().unwrap().state,
         ReadableState::Closed
@@ -468,12 +490,11 @@ extern "C" fn next_recording_this(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// An async-iterable source's `next()` is a METHOD call: the iterator is its
-/// receiver. The body reads `this` only from its receiver parameter, so this
-/// fails if `call_iterator_next` makes a plain call (the body would see
-/// `undefined`).
+/// `ReadableStream.from()` calls `next()` on a pull, with the iterator as its
+/// receiver.
 #[test]
 fn iterator_next_is_called_with_the_iterator_as_its_receiver() {
+    let _serial = serial_guard();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let next = scope.root_raw_mut_ptr(js_closure_alloc(
         perry_runtime::fn_info!(next_recording_this, 0; with_declared(0)),
@@ -484,7 +505,7 @@ fn iterator_next_is_called_with_the_iterator_as_its_receiver() {
         0,
         NEXT_NOT_CALLED,
     );
-    let iterator_obj = scope.root_raw_mut_ptr(js_object_alloc(0, 1));
+    let iterator_obj = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
     let key = js_string_from_bytes(b"next".as_ptr(), 4);
     let next_value = f64::from_bits(
         JSValue::pointer(next.get_raw_mut_ptr::<ClosureHeader>() as *const u8).bits(),
@@ -498,8 +519,21 @@ fn iterator_next_is_called_with_the_iterator_as_its_receiver() {
         JSValue::object_ptr(iterator_obj.get_raw_mut_ptr::<ObjectHeader>() as *mut u8).bits(),
     ));
 
-    let result = unsafe { call_iterator_next(iterator.get_nanbox_f64()) };
-    assert!(result.is_some());
+    unsafe {
+        let self_iterator = js_closure_alloc(
+            perry_runtime::fn_info!(returns_this, 0; with_declared(0)),
+            0,
+        );
+        let symbol = perry_runtime::symbol::well_known_symbol("asyncIterator");
+        perry_runtime::symbol::js_object_set_symbol_property(
+            iterator.get_nanbox_f64(),
+            f64::from_bits(JSValue::pointer(symbol as *const u8).bits()),
+            f64::from_bits(JSValue::pointer(self_iterator as *const u8).bits()),
+        );
+        let stream = js_readable_stream_from_iterable(iterator.get_nanbox_f64());
+        js_reader_read(js_readable_stream_get_reader(stream));
+    }
+    js_promise_run_microtasks();
     let seen = perry_runtime::closure::js_closure_get_capture_f64(
         next.get_raw_mut_ptr::<ClosureHeader>(),
         0,
@@ -509,6 +543,13 @@ fn iterator_next_is_called_with_the_iterator_as_its_receiver() {
         iterator.get_nanbox_f64().to_bits(),
         "next() must see the iterator as `this`"
     );
+}
+
+extern "C" fn returns_this(
+    _closure: *const ClosureHeader,
+    this: perry_runtime::closure::JsThis,
+) -> f64 {
+    this.as_f64()
 }
 
 extern "C" fn collecting_pair_getter(
@@ -955,6 +996,7 @@ fn writable_close_clears_after_the_close_algorithm_and_abort_keeps_closed() {
         1.0,
         counting_closure1(),
     );
+    with_ws(WsRef(id), |s| s.started = true);
     let calls = algorithm_calls();
     let close = unsafe { js_writable_stream_close(stream_value(id)) };
     assert_eq!(algorithm_calls(), calls + 1, "close algorithm runs once");
@@ -1017,7 +1059,7 @@ fn transform_flush_clears_the_transformer() {
     let transform_id = stream_id(stream);
     let writable = stream_id(unsafe { js_transform_stream_writable(stream) });
     let calls = algorithm_calls();
-    let close = unsafe { transform_close(writable) };
+    let close = unsafe { js_writable_stream_close(stream_value(writable)) };
     js_promise_run_microtasks();
     assert_eq!(algorithm_calls(), calls + 1, "flush runs once");
     assert_eq!(perry_runtime::promise::js_promise_state(close), 1);
@@ -1141,7 +1183,7 @@ extern "C" fn to_string_writing_inner(
     let writable_id = perry_runtime::closure::js_closure_get_capture_f64(closure, 0) as usize;
     let inner = js_string_from_bytes(b"inner".as_ptr(), 5);
     unsafe {
-        transform_write(
+        write_chunk(
             writable_id,
             f64::from_bits(JSValue::string_ptr(inner).bits()),
         )
@@ -1157,15 +1199,8 @@ extern "C" fn to_string_writing_inner(
 fn text_encoder_nested_write_during_coercion_is_encoded() {
     let _serial = serial_guard();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let handle = scope.root_nanbox_f64(unsafe {
-        super::transform::alloc_transform_stream(
-            0,
-            0,
-            0,
-            Some(NativeTransformKind::TextEncoder),
-            1.0,
-        )
-    });
+    let handle =
+        scope.root_nanbox_f64(unsafe { new_native_transform(NativeTransformKind::TextEncoder) });
     let readable_id = stream_id(unsafe { js_transform_stream_readable(handle.get_nanbox_f64()) });
     let writable_id = stream_id(unsafe { js_transform_stream_writable(handle.get_nanbox_f64()) });
     let to_string = scope.root_raw_mut_ptr(js_closure_alloc(
@@ -1189,16 +1224,10 @@ fn text_encoder_nested_write_during_coercion_is_encoded() {
     let chunk = f64::from_bits(
         JSValue::object_ptr(chunk_obj.get_raw_mut_ptr::<ObjectHeader>() as *mut u8).bits(),
     );
-    unsafe { transform_write(writable_id, chunk) };
-    // The nested write queues behind the outer one and runs on read demand.
-    unsafe { super::transform::transform_release_writes(readable_id) };
-    perry_runtime::promise::js_promise_run_microtasks();
-
-    assert_eq!(
-        with_ws(WsRef(writable_id), |s| s.transform_pending_writes),
-        Some(0),
-        "the nested write ran"
-    );
+    with_rs(RsRef(readable_id), |s| s.high_water_mark = 4.0);
+    unsafe { write_chunk(writable_id, chunk) };
+    // The nested write queues behind the outer one.
+    js_promise_run_microtasks();
     let texts = with_rs(RsRef(readable_id), |s| {
         let mut texts = Vec::new();
         while let Some(popped) = s.pop_chunk() {
@@ -1361,5 +1390,54 @@ fn native_close_inside_an_element_errors_without_throwing() {
         assert_eq!(perry_runtime::promise::js_promise_state(read), 2);
         let errored = with_rs(RsRef(id), |s| s.state == ReadableState::Errored);
         assert_eq!(errored, Some(true));
+    }
+}
+
+/// Records how many write() calls run at once: each stays pending until the
+/// test settles its promise, held in capture 0.
+extern "C" fn pending_write(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _chunk: f64,
+    _controller: f64,
+) -> f64 {
+    let calls = perry_runtime::closure::js_closure_get_capture_f64(closure, 1);
+    perry_runtime::closure::js_closure_set_capture_f64(
+        closure as *mut ClosureHeader,
+        1,
+        calls + 1.0,
+    );
+    f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64)
+}
+
+#[test]
+fn one_write_is_in_flight_and_the_rest_wait_in_the_queue() {
+    let _serial = serial_guard();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let gate = scope.root_raw_mut_ptr(js_promise_new());
+    let write = scope.root_raw_mut_ptr(js_closure_alloc(
+        perry_runtime::fn_info!(pending_write, 2; with_declared(2)),
+        2,
+    ));
+    let write_ptr = || write.get_raw_mut_ptr::<ClosureHeader>();
+    js_closure_set_capture_ptr(
+        write_ptr(),
+        0,
+        box_promise(gate.get_raw_mut_ptr()).to_bits() as i64,
+    );
+    perry_runtime::closure::js_closure_set_capture_f64(write_ptr(), 1, 0.0);
+    let calls = || perry_runtime::closure::js_closure_get_capture_f64(write_ptr(), 1);
+    let id = alloc_writable(write_ptr() as i64, 0, 0, 1.0);
+    let writes =
+        [1.0, 2.0, 3.0].map(|chunk| scope.root_raw_mut_ptr(unsafe { write_chunk(id, chunk) }));
+    js_promise_run_microtasks();
+    assert_eq!(calls(), 1.0, "the second write waits for the first");
+    assert_eq!(with_ws(WsRef(id), |s| s.write_queue.len()), Some(2));
+    assert_eq!(js_promise_state(writes[0].get_raw_mut_ptr()), 0);
+    js_promise_resolve(gate.get_raw_mut_ptr(), f64::from_bits(TAG_UNDEFINED));
+    js_promise_run_microtasks();
+    assert_eq!(calls(), 3.0);
+    for write in &writes {
+        assert_eq!(js_promise_state(write.get_raw_mut_ptr()), 1);
     }
 }

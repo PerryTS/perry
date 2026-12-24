@@ -23,7 +23,9 @@ pub(crate) use element_kind::{
 };
 mod element_shape;
 mod exotic_snapshot;
-pub(crate) use exotic_snapshot::{array_for_each_own_element, array_for_each_own_element_at};
+pub(crate) use exotic_snapshot::{
+    array_for_each_own_element, array_for_each_own_element_at, array_for_each_own_slot_at,
+};
 mod fill_birth;
 pub use fill_birth::js_array_fill_birth;
 mod fill_extend;
@@ -67,6 +69,8 @@ mod host_born_tests;
 mod indexing_support;
 mod is_array;
 mod iter_methods;
+mod rooted_iter;
+pub(crate) use rooted_iter::RootedIterArray;
 mod iter_object;
 mod iterator;
 #[cfg(feature = "native-host-objects")]
@@ -411,7 +415,8 @@ pub(crate) use self::alloc::{
     arraylike_has_no_indexed_properties, js_array_from_arraylike, js_array_from_string_codepoints,
 };
 pub(crate) use self::flat_clone::{
-    dense_spread_copy, dense_spread_source, flattenable_array_ptr, plain_call_spread_source,
+    dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
+    plain_call_spread_source,
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,

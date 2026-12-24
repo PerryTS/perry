@@ -11,6 +11,17 @@ fn kinds(src: &str, key: &str) -> u16 {
 }
 
 fn kinds_under(src: &str, key: &str, sabotage: Option<&str>) -> u16 {
+    let at: Vec<u16> = claims(src, sabotage, false)
+        .into_iter()
+        .filter(|(k, _)| k == key)
+        .map(|(_, kinds)| kinds)
+        .collect();
+    at.iter().copied().reduce(|a, b| a | b).unwrap_or(K::ALL)
+}
+
+/// Every claim of `src`, the site's key and its kinds. `cleaned`: after the
+/// post-inline cleanups, which rewrite a hash chain.
+fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)> {
     let cfg = FactsConfig {
         verify_facts: true,
         sabotage: sabotage.map(str::to_owned),
@@ -19,17 +30,17 @@ fn kinds_under(src: &str, key: &str, sabotage: Option<&str>) -> u16 {
     };
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let mut hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+    if cleaned {
+        perry_transform::post_inline_cleanups(&mut hir);
+    }
     // As the compiler hands it over: a generator is its step closure.
     perry_transform::transform_generators(&mut hir);
     let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
-    let at: Vec<u16> = pf
-        .bindings
+    pf.bindings
         .iter()
         .flat_map(|b| &b.value_kinds)
-        .filter(|(_, k, _)| k == key)
-        .map(|(_, _, kinds)| *kinds)
-        .collect();
-    at.iter().copied().reduce(|a, b| a | b).unwrap_or(K::ALL)
+        .map(|(_, key, kinds)| (key.clone(), *kinds))
+        .collect()
 }
 
 /// A method without a declared result may return any object.
@@ -132,4 +143,37 @@ fn two_element_reads_at_one_position_share_the_claim() {
                return s + keep.length + keep[5][1];\n}\nconsole.log(f(20));\n";
     let k = kinds(src, "[]");
     assert_eq!(k & (K::ARRAY | K::NUMBER), K::ARRAY | K::NUMBER, "{k:#x}");
+}
+
+/// The state between the calls of a hash chain (`perry_hir::crypto_chain`) is
+/// a number of the runtime where the facts hold the Hash object: no claim.
+#[test]
+fn the_state_of_a_hash_chain_has_no_claim() {
+    let src = "import { createHash, createHmac } from 'node:crypto';\nconst s: any = 'a,b';\n\
+               console.log(createHash('md5').update('a').digest('hex'));\n\
+               const h = createHmac('md5', 'k');\nh.update('a');\n\
+               console.log(h.digest('hex'), s.split(','));\n";
+    let claims = claims(src, None, true);
+    assert!(claims.iter().any(|(key, _)| key == "split()"), "{claims:?}");
+    for (key, _) in &claims {
+        let name = key.trim_end_matches("()");
+        assert!(
+            !perry_hir::crypto_chain::returns_chain_state(name),
+            "{claims:?}"
+        );
+    }
+}
+
+/// A program's own method with the name of a chain call keeps its claim.
+#[test]
+fn a_method_named_like_a_chain_call_has_a_claim() {
+    let src = "const o: any = { __perryHashChainInit(s: string) { return s.split(','); } };\n\
+               console.log(o.__perryHashChainInit('a,b'));\n";
+    let claims = claims(src, None, true);
+    assert!(
+        claims
+            .iter()
+            .any(|(key, _)| key == "__perryHashChainInit()"),
+        "{claims:?}"
+    );
 }

@@ -1453,6 +1453,43 @@ pub extern "C" fn js_assert_assert_ctor(options: f64) -> f64 {
     instance
 }
 
+/// `super(options)` in a class extending `Assert`: node's constructor on the
+/// derived receiver, whose methods come from its prototype chain. Those take no
+/// notice of `skipPrototype`, which only a direct `Assert` instance honours.
+pub(crate) fn js_assert_assert_init_receiver(receiver: f64, options: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let strict = assert_option_bool(options, "strict").unwrap_or(true);
+    let object = || {
+        crate::value::JSValue::from_bits(receiver.get_nanbox_u64()).as_pointer::<ObjectHeader>()
+            as *mut ObjectHeader
+    };
+    let define = |name: &str, value: f64| {
+        let value = scope.root_nanbox_f64(value);
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        super::define_builtin_data_property(
+            object(),
+            key,
+            value.get_nanbox_f64(),
+            name.to_string(),
+            super::PropertyAttrs::new(true, true, true),
+        );
+    };
+    let error = super::native_module::assert_assertion_error_export(0);
+    define("AssertionError", error);
+    if strict {
+        for (name, strict_name) in [
+            ("equal", "strictEqual"),
+            ("deepEqual", "deepStrictEqual"),
+            ("notEqual", "notStrictEqual"),
+            ("notDeepEqual", "notDeepStrictEqual"),
+        ] {
+            define(name, read_property(receiver.get_nanbox_f64(), strict_name));
+        }
+    }
+    receiver.get_nanbox_f64()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_if_error(value: f64) -> f64 {
     if is_null_or_undefined(value) {

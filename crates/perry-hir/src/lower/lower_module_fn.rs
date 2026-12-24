@@ -800,6 +800,9 @@ pub fn lower_module_full_with_browser_context(
     // Class definitions evaluated at most once keep their captured
     // environment with the class (`synthesize_class_captures`).
     ctx.run_once_class_spans = super::run_once::run_once_class_spans(ast_module);
+    let early = super::early_class_use::spans(ast_module);
+    ctx.run_once_class_spans
+        .retain(|span| !early.contains(span));
     ctx.construct_only_fn_spans = super::pre_scan::construct_only_fn_spans(ast_module);
 
     // Enum IIFEs over a fresh object are born from one image.
@@ -1768,6 +1771,7 @@ pub fn lower_module_full_with_browser_context(
     // runs after the widening above, which would list the cells as written.
     module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
     loop_head_cells::share_written_head_bindings(&mut module, &class_cells);
+    generator_bindings::drain_generator_calls(&mut module);
 
     // Post-pass: widen declared types lied about by later assignments
     // (`var x = 2; … set foo(v){ x = this; }` must not leave `x: Number`,

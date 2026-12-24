@@ -167,6 +167,9 @@ pub struct HttpServer {
     /// A connection's EOF waits for `pending` to drain
     /// (`turnloop_serve::settle_deferred_eofs`).
     pub(crate) deferred_eofs: bool,
+    /// HTTP/2 sessions whose peer ended the connection while `pending` still
+    /// held requests (`turnloop_h2::settle_ended_sessions`).
+    pub(crate) ended_sessions: Vec<i64>,
     /// A connection decoded request body bytes for the pump to push
     /// (`turnloop_serve::flush_bodies`).
     pub(crate) body_ready: bool,
@@ -240,6 +243,7 @@ impl HttpServer {
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
             deferred_eofs: false,
+            ended_sessions: Vec::new(),
             body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
@@ -313,6 +317,14 @@ impl HttpPendingRequest {
     pub(crate) fn response_handle(&self) -> i64 {
         object_handle(self.response)
     }
+
+    fn in_slot(mut self, slot: usize) -> Self {
+        self.exchange_slot = Some(slot);
+        self.request = f64::from_bits(TAG_UNDEFINED);
+        self.response = f64::from_bits(TAG_UNDEFINED);
+        self.server_handle = 0;
+        self
+    }
 }
 
 /// The address (or legacy id) a boxed object word names.
@@ -322,25 +334,38 @@ pub(crate) fn object_handle(value: f64) -> i64 {
 
 /// Queue a decoded exchange on its server for the pump. A server that is
 /// already gone has no pump to answer it.
-pub(crate) fn queue_server_pending(mut request: HttpPendingRequest) {
-    if object::state(request.server_handle).is_some() {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let owner = scope.root_nanbox(object::value(request.server_handle));
-        request.exchange_slot = Some(exchanges::save(owner, request.request, request.response));
-        request.request = f64::from_bits(TAG_UNDEFINED);
-        request.response = f64::from_bits(TAG_UNDEFINED);
-        request.server_handle = 0;
-        with_base_server_mut(object_handle(owner.get()), |s| s.pending.push_back(request));
-    } else {
+pub(crate) fn queue_server_pending(request: HttpPendingRequest) {
+    let Some((server, child)) = object::state_and_child(request.server_handle) else {
         with_base_server_mut(request.server_handle, |s| s.pending.push_back(request));
+        return;
+    };
+    let owner = object::value(request.server_handle);
+    // SAFETY: Reusing a pair cannot collect or enter JS. Growth ends this
+    // borrow and reprojects the server from its rooted owner below.
+    let server = unsafe { &mut *server };
+    if let Some(slot) = exchanges::try_reuse(server, child, request.request, request.response) {
+        exchanges::schedule(owner);
+        server.pending.push_back(request.in_slot(slot));
+        return;
     }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let slot = exchanges::save(owner, request.request, request.response);
+    with_base_server_mut(object_handle(owner.get()), |s| {
+        s.pending.push_back(request.in_slot(slot))
+    });
 }
 
 pub(crate) fn take_server_pending(server_handle: i64) -> Option<HttpPendingRequest> {
-    let mut request = with_base_server_mut(server_handle, |s| s.pending.pop_front())??;
+    let Some((server, child)) = object::state_and_child(server_handle) else {
+        return with_base_server_mut(server_handle, |s| s.pending.pop_front())?;
+    };
+    // SAFETY: Pop, clear both traced words and recycle the slot before
+    // dispatch can allocate or re-enter the server.
+    let server = unsafe { &mut *server };
+    let mut request = server.pending.pop_front()?;
     if let Some(slot) = request.exchange_slot.take() {
-        let owner = object::value(server_handle);
-        (request.request, request.response) = exchanges::take(owner, slot);
+        (request.request, request.response) = exchanges::take_from(server, child, slot);
         request.server_handle = server_handle;
     }
     Some(request)
@@ -398,6 +423,16 @@ pub(crate) fn with_base_server<R>(handle: i64, f: impl FnOnce(&HttpServer) -> R)
     }
     get_handle::<crate::server::http2_server::Http2SecureServer>(handle)
         .map(|server| f(&server.base))
+}
+
+/// `getConnections(callback)` of an `http2` server.
+pub(crate) fn connections(handle: i64, callback: f64) {
+    use perry_ext_net::native_transport as net;
+    let listener = with_base_server(handle, |server| server.transport_listener);
+    match listener.filter(|it| net::server_link(*it).is_ok()) {
+        Some(listener) => drop(net::get_connections(listener, callback)),
+        None => net::report_connections(f64::from_bits(TAG_UNDEFINED), callback, 0.0),
+    }
 }
 
 /// Mutate the same base server used by connection admission. The callback must
@@ -491,6 +526,8 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
         returns(born(HTTP_SERVER, proto = "node:http.Server.prototype"))
@@ -536,6 +573,8 @@ perry_ffi::realm_decl! {
         calls(field(returned(3), end), this = returned(3), args = [], throws = host);
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
@@ -1351,6 +1390,8 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             drain_deferred_close_for::<crate::server::http2_server::Http2SecureServer, _>(h, |s| {
                 &mut s.base
             });
+        // The HTTP/1.1 connections of `allowHTTP1` queue theirs like any other.
+        count += drain_upgrades(h);
         count += crate::server::client_error::drain_client_errors(h);
         count += crate::server::http2_server::process_pending_h2_events();
         while let Some(p) = crate::server::http2_server::try_recv_pending_h2_nonblocking(h) {
@@ -1360,6 +1401,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
         }
         count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
+        crate::server::turnloop_h2::settle_ended_sessions(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();
 
@@ -1435,10 +1477,7 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
 /// A heap request's body reaches its stream once the `'request'` listeners
 /// have run, as node's parser pushes it after `parserOnIncoming` returns.
 pub(crate) fn deliver_heap_body(req: f64, connection: Option<&RootedSocket>) {
-    let handle = object_handle(req);
-    if crate::server::request_payload::is_request(handle) {
-        crate::server::request_payload::deliver_body(handle, connection);
-    }
+    crate::server::request_payload::deliver_body(object_handle(req), connection);
 }
 
 /// The connection of an HTTP/1 request, read before the program can assign

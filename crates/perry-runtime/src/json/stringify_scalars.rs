@@ -112,16 +112,36 @@ pub(crate) use crate::string::quote::escaping::{
 /// scan for payloads borrowed from an unescaped JSON token.
 #[inline]
 pub(crate) unsafe fn write_heap_string(buf: &mut String, ptr: *const StringHeader) -> bool {
+    write_heap_text::<false>(buf, ptr)
+}
+
+/// [`write_heap_string`] for the name of a property, which is always text.
+#[inline]
+pub(super) unsafe fn write_heap_name(buf: &mut String, ptr: *const StringHeader) -> bool {
+    write_heap_text::<true>(buf, ptr)
+}
+
+#[inline(always)]
+unsafe fn write_heap_text<const NAME: bool>(buf: &mut String, ptr: *const StringHeader) -> bool {
+    use crate::string::{KEY_OBJECT_KIND_MASK, STRING_FLAG_JSON_ESCAPE_FREE};
     let Some(bytes) = bytes_from_header(ptr) else {
         return false;
     };
     let flags = (*ptr).flags;
-    if flags & crate::string::STRING_FLAG_JSON_ESCAPE_FREE != 0
-        && crate::string::header_proves_utf8(ptr)
-    {
+    // One test for both, so that an ordinary string pays for no other.
+    const MARKED: u32 = STRING_FLAG_JSON_ESCAPE_FREE | KEY_OBJECT_KIND_MASK;
+    if flags & MARKED != 0 {
+        if !NAME && flags & KEY_OBJECT_KIND_MASK != 0 {
+            // An object to a program, without own properties.
+            buf.push_str("{}");
+            return true;
+        }
         // Parser provenance guarantees valid UTF-8 with no JSON escapes, so
         // `str_from_header` borrows the payload without validating it again.
-        if let Some(text) = str_from_header(ptr) {
+        if flags & STRING_FLAG_JSON_ESCAPE_FREE != 0
+            && crate::string::header_proves_utf8(ptr)
+            && let Some(text) = str_from_header(ptr)
+        {
             buf.reserve(text.len() + 2);
             buf.push('"');
             super::stringify_copy::push_str(buf, text);

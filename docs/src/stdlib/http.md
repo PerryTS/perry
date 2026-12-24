@@ -145,8 +145,8 @@ A program can open the connections itself, as in Node:
 - `options.createConnection` serves a request that names no agent.
 - An Agent's own options win over the request's, as in Node: `lookup`, `family`,
   `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
-  `key`, `cert`, `secureContext`, TLS versions and `ciphers` are the ones it
-  offers.
+  `key`, `cert`, `pfx`, `secureContext`, TLS versions, `ciphers`, `sigalgs` and
+  `ecdhCurve` are the ones it offers.
 
 Such a request runs only on the socket it is given. A thrown error, an error
 passed to the callback or no answer at all never makes Perry connect by itself.
@@ -178,8 +178,45 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
   call it: it always makes the comparison above, so a pin in that option has no
   effect there.
 - With `rejectUnauthorized: false` the connection opens and
-  `socket.authorizationError` holds the code.
+  `socket.authorizationError` holds the code. A certificate that cannot be read
+  ends the connection all the same.
+- The error for another host's certificate, `ERR_TLS_CERT_ALTNAME_INVALID`, has
+  `reason`, `host` and `cert`.
 - TLS options of an `https.Agent` win over the same options of the request.
+- A `secureContext` replaces the options that `tls.createSecureContext` takes, such
+  as `ca`, `cert`, `key` and the versions: the same options beside it do nothing.
+- `minVersion`, `maxVersion`, `secureProtocol`, `tls.DEFAULT_MIN_VERSION` and
+  `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
+  1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
+- `tls.setDefaultCACertificates()`, `tls.DEFAULT_CIPHERS` and
+  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. They do not reach
+  `fetch` and `WebSocket`.
+
+`fetch` and `WebSocket` judge a certificate by the same rules. They trust
+Mozilla's roots and those of `NODE_EXTRA_CA_CERTS`.
+
+A client certificate is given as `cert` and `key`, each one text or an array with
+one of each type, or as `pfx`. A key can be encrypted, with its `passphrase`
+beside it or in `{ pem, passphrase }`, when it is a PKCS#8 file (`BEGIN ENCRYPTED
+PRIVATE KEY`); the older format with a `Proc-Type` line throws
+`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+
+These options choose the algorithms, with OpenSSL's names and errors:
+
+| Option | What Perry has |
+| --- | --- |
+| `ciphers`, TLS 1.3 | `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` |
+| `ciphers`, TLS 1.2 | `ECDHE-ECDSA-` and `ECDHE-RSA-` with `AES256-GCM-SHA384`, `AES128-GCM-SHA256` and `CHACHA20-POLY1305` |
+| `sigalgs` | RSA PKCS#1 and RSA-PSS with SHA-256, SHA-384 or SHA-512, ECDSA with P-256 or P-384, Ed25519 |
+| `ecdhCurve` | X25519, P-256 and P-384 |
+| `secureOptions` | `SSL_OP_NO_TLSv1_2` and `SSL_OP_NO_TLSv1_3`; nothing else in it changes what a client accepts |
+
+Anything else OpenSSL has, such as CBC and DHE ciphers, SHA-1 signatures, P-521
+and ML-KEM, is left out of a list as if the server did not support it. A list with
+nothing left throws. So does a security level above 2 (`@SECLEVEL=3`).
+
+A client with a `crl`, a `pskCallback`, a `clientCertEngine` or a
+`privateKeyEngine` throws: Perry supports none of them.
 
 `socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
 receives have an `issuerCertificate`: the issuer among the certificates the
@@ -220,8 +257,8 @@ client for a certificate with `requestCert: true`, and judge it as Node does:
   `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
 
 `key` and `cert` may be arrays with a pair of each type (RSA, ECDSA, Ed25519):
-each client gets the certificate that it can check. A key in an array may be
-`{ pem }`.
+each client gets the certificate that it can check. A `pfx` and a key with a
+`passphrase` work as in a client.
 
 `getPeerCertificate(true)` follows the rules above. Its trusted issuers are those
 of the context that judged the client, also after `addContext`, where Node looks
@@ -237,14 +274,25 @@ A client that leaves before the TLS handshake is finished is reported with
 `ERR_TLS_HANDSHAKE_TIMEOUT`. The same holds for `tls.createServer`, where Node
 only reports the slow client and leaves its socket open.
 
+`ciphers`, `sigalgs`, `ecdhCurve` and `secureOptions` limit the clients of a
+server as in Node, with the algorithms of the table above. The server's order of
+ciphers counts, unless `honorCipherOrder` is `false`. These options do nothing in a
+context of `addContext()`, as in Node, but `setSecureContext()` replaces them.
+
+The three kinds of server have `getTicketKeys()`, `setTicketKeys()` and the
+options `ticketKeys` and `sessionTimeout`. Two Perry servers with the same 48
+bytes resume each other's sessions; a Perry server and a Node one do not, because
+their tickets have different formats. With `SSL_OP_NO_TICKET` no session is
+resumed. `setSecureContext()` makes new random keys, which ends the sessions of the
+old context, unless the server got `ticketKeys` as an option.
+
+`getConnections(callback)` counts the open connections of every kind of server.
+
 Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
 a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
-that Node refuses. These options are ignored, so a server that uses them to
-restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`
-and `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`).
-`honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
-`ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
-`key` with a `passphrase` throws.
+that Node refuses. A `pskCallback` always throws. `dhparam`, `sessionIdContext`,
+`certificateCompression`, `enableTrace` and the `ALPNCallback` of `https` and
+`http2` servers are ignored.
 
 Without `requestCert`, the `SNICallback` and `ALPNCallback` of a `tls` server run
 only for clients of the same process that connect directly. They run when the
@@ -263,6 +311,19 @@ server's. So do not rely on `SNICallback` to refuse clients.
 Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
+
+### `http2.connect(url)` and `session.request(headers)`
+
+A request stream reads and writes piece by piece, as in Node: each `write()`
+goes out when it is called, `write()` returns `false` and `'drain'` follows when
+the server does not keep up, and each `'data'` arrives as the server sends it. A
+paused reader holds the server back, so an unread response does not fill the
+memory. A reset gives `'aborted'` and, for a code other than `NO_ERROR` and
+`CANCEL`, an `'error'`, after the data that came before it.
+
+`server.close()` lets the open streams and the clients still in the TLS
+handshake finish. Not supported: `setMaxListeners()` keeps no limit, and a
+session `'error'` that nobody listens to does not end the program.
 
 ### WebSocket upgrade — `Server.on('upgrade', (req, wsId, head) => …)`
 

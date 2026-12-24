@@ -52,11 +52,6 @@
                     "full"
                   ],
                   "default": "full"
-                },
-                "update_gap_snapshot": {
-                  "description": "Re-baseline tests/parity/snapshots/linux-fast/test-files.json: run the whole gap suite as ONE shard with --update and upload the resulting snapshot as an artifact (`gap-snapshot-update`) for you to commit. Nothing else about the run changes.",
-                  "type": "boolean",
-                  "default": false
                 }
               }
             }
@@ -71,11 +66,6 @@
                 "full"
               ],
               "default": "full"
-            },
-            "update_gap_snapshot": {
-              "description": "Re-baseline tests/parity/snapshots/linux-fast/test-files.json: run the whole gap suite as ONE shard with --update and upload the resulting snapshot as an artifact (`gap-snapshot-update`) for you to commit. Nothing else about the run changes.",
-              "type": "boolean",
-              "default": "false"
             }
           },
           "parent_input_map": {},
@@ -237,11 +227,6 @@
             "full"
           ],
           "default": "full"
-        },
-        "update_gap_snapshot": {
-          "description": "Re-baseline tests/parity/snapshots/linux-fast/test-files.json: run the whole gap suite as ONE shard with --update and upload the resulting snapshot as an artifact (`gap-snapshot-update`) for you to commit. Nothing else about the run changes.",
-          "type": "boolean",
-          "default": false
         },
         "suite": {
           "description": "Core CI or one auxiliary check.",
@@ -715,7 +700,7 @@
                 "crates/perry-ext-*/**",
                 "crates/perry/**",
                 "crates/perry-codegen/Cargo.toml",
-                "tests/fixtures/programs/test_gap_*.ts",
+                "tests/parity/**/*.ts",
                 ".github/actions/setup-llvm23/**",
                 "Cargo.toml",
                 ".cargo/**",

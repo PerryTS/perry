@@ -1,4 +1,4 @@
-// Helper module for test_default_import_as_value.ts. The shape
+// Helper module for language/module/default-import-as-value.ts. The shape
 // `function NAME(...) {…}; export default NAME` is the canonical npm
 // barrel idiom — every file under `node_modules/ramda/es/*.js`,
 // `node_modules/date-fns/*.js`, etc. uses it.

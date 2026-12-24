@@ -671,11 +671,10 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_random_bytes_async", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_random_uuid", I64, &[DOUBLE]);
     module.declare_function("js_crypto_random_uuidv7", I64, &[]);
-    // crypto.randomInt([min,] max[, cb]) -> number; codegen passes min=0 for the
-    // single-arg form. Returns the integer as a plain double.
-    module.declare_function("js_crypto_random_int", DOUBLE, &[DOUBLE, DOUBLE]);
+    // crypto.randomInt([min,] max[, cb]) -> number, or undefined with a callback;
+    // the arguments as written, undefined where one is missing.
     module.declare_function(
-        "js_crypto_random_int_async",
+        "js_crypto_random_int_call",
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE],
     );

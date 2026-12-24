@@ -4,7 +4,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const filename = path.resolve("url-π-worker.cjs");
+const filename = path.resolve("fixtures/url-π-worker.cjs");
 try {
   const worker = new Worker(pathToFileURL(filename), {
     workerData: "unicode-ok",

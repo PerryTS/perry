@@ -75,7 +75,6 @@ pub(crate) mod response_lean;
 mod response_methods;
 mod response_payload;
 mod server;
-mod tls;
 mod turnloop_h2;
 mod turnloop_route;
 mod turnloop_serve;
@@ -271,29 +270,20 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         {
             visitor.visit_i64_slot(cb);
         }
-    });
-    iter_handles_of_mut::<Http2SessionHandle, _>(|session| {
-        if session.owner_agent == perry_ffi::agent_post::current_agent() {
-            visitor.visit_nanbox_f64_slot(&mut session.socket_value);
-        }
-        scan_listener_roots(&mut session.listeners, visitor);
-        for cb in session.close_callbacks.iter_mut() {
-            visitor.visit_i64_slot(cb);
-        }
-        for (_, cb) in session.ping_sent.iter_mut() {
-            visitor.visit_i64_slot(cb);
-        }
-        for (_, _, cb) in session.settings_sent.iter_mut() {
-            visitor.visit_i64_slot(cb);
-        }
-        visitor.visit_i64_slot(&mut session.timeout_callback);
-    });
-    iter_handles_of_mut::<Http2StreamHandle, _>(|stream| {
-        scan_listener_roots(&mut stream.listeners, visitor);
-        if let Some(exchange) = stream.exchange.as_mut() {
-            visitor.visit_nanbox_f64_slot(&mut exchange.error);
+        // The ids are not reissued while the response has them, which only a
+        // full mark decides.
+        if let Some((turnloop_route::ResponseConnection::H2Session(session), _)) =
+            sr.turnloop.filter(|_| full_mark)
+        {
+            for handle in [session, sr.h2_stream]
+                .into_iter()
+                .filter(|handle| *handle != 0)
+            {
+                visitor.visit_nanbox_f64_slot(&mut request::handle_to_pointer_f64(handle));
+            }
         }
     });
+    http2_server::parked::scan(visitor);
 
     // Closures parked in the HTTP/2 pending-event queue between a JS-side
     // `session.close/settings/ping(cb)` and the main-thread drain.
@@ -694,8 +684,7 @@ mod tests {
         response.held_end = Some(vec![(response::EndOf::Response, response_end_cb)]);
         let response_handle = register_handle(response);
 
-        let stream_handle =
-            super::http2_server::register_turnloop_stream_handle(0, 0, 0, Vec::new());
+        let stream_handle = super::http2_server::register_turnloop_stream_handle(0, 0, 0);
         super::http2_server::server_stream::attach_exchange(stream_handle, 0, 0, false);
         let stream_error = young_gc_value();
         super::http2_server::server_stream::set_error(stream_handle, Some(stream_error));

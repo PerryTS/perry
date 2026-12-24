@@ -131,7 +131,7 @@ Fixed log-log slopes over all five sizes: Perry **1.002**, Node **0.985**.
 - The broader 68-case string sweep on the initial candidate build has 47 passes,
   one parity mismatch, 19 compile failures, and one skip. Every compile failure
   reports the existing Windows RS4GC/WinEH restriction (#7354). The mismatch is
-  `test_gap_tolocalestring_locale_options_9414`: Node's default locale is German
+  `language/intl/tolocalestring-locale-options`: Node's default locale is German
   on this host, while Perry formats default-locale rows as English. All three
   focused native fixtures were recompiled and rechecked on the final build.
 - Test registration, Node-version consistency, GC root-holder/store/address

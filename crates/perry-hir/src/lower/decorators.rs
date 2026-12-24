@@ -135,7 +135,7 @@ fn append_property_decorator_init(
     // runtime metadata store folds prototype targets onto the class key (see
     // `proxy/metadata.rs::normalize_target_bits`), so the historical
     // `getMetadata(..., Class, prop)` reads locked in by
-    // test_decorators_legacy_property_metadata.ts keep resolving too.
+    // typescript/decorators/decorators-legacy-property-metadata.ts keep resolving too.
     let target = member_decorator_target(class, is_static);
     out.push(Stmt::Expr(Expr::ReflectDefineMetadata {
         key: Box::new(Expr::String("design:type".to_string())),
@@ -256,12 +256,31 @@ fn append_decorator_invocations_inner(
     class_name_for_replacement_check: Option<&str>,
 ) {
     let mut callees: Vec<(Expr, String, u32)> = Vec::with_capacity(decorators.len());
-    for dec in decorators {
+    for (index, dec) in decorators.iter().enumerate() {
         if dec.is_reflect_metadata {
             append_reflect_metadata_decorator(out, dec, &invocation_args);
             continue;
         }
         let base = decorator_callee_expr(ctx, &dec.name);
+        // The decorators run after all of them are evaluated, and the arguments
+        // of a later one can assign this binding: keep its value.
+        if matches!(base, Expr::LocalGet(_))
+            && !dec.is_factory
+            && decorators[index + 1..].iter().any(|later| later.is_factory)
+        {
+            let value_id = ctx.fresh_local();
+            out.push(Stmt::Let {
+                lexical: false,
+                byte_offset: 0, /*HPOS*/
+                id: value_id,
+                name: format!("__perry_dec_{value_id}"),
+                ty: Type::Any,
+                mutable: false,
+                init: Some(base),
+            });
+            callees.push((Expr::LocalGet(value_id), dec.name.clone(), dec.byte_offset));
+            continue;
+        }
         if dec.is_factory {
             let temp_id = ctx.fresh_local();
             out.push(Stmt::Let {
@@ -437,6 +456,8 @@ fn decorator_callee_expr(ctx: &LoweringContext, name: &str) -> Expr {
             param_types,
             return_type,
         }
+    } else if let Some(id) = ctx.lookup_local(name) {
+        Expr::LocalGet(id)
     } else {
         Expr::ExternFuncRef {
             name: name.to_string(),
@@ -505,4 +526,44 @@ Anything outside this surface (Symbol-keyed metadata, the full reflect-metadata 
 runtime used by class-validator/TypeORM) is not provided. \
 See docs/src/language/decorators.md."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `@dec @make(dec = other)` calls the `dec` of before the assignment.
+    #[test]
+    fn a_bare_decorator_keeps_its_value_while_later_ones_are_evaluated() {
+        let evaluated = |decorators: &str| -> Vec<String> {
+            let source = format!(
+                "let dec: any = (t: any) => {{}}; const other = dec;
+const make = (x: any) => (t: any) => {{}};
+{decorators} class A {{}}"
+            );
+            let ast = perry_parser::parse_typescript(&source, "dec.ts").unwrap();
+            let module = crate::lower::lower_module(&ast, "dec", "dec.ts").unwrap();
+            module
+                .init
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    Stmt::Let {
+                        name,
+                        init: Some(init),
+                        ..
+                    } if name.starts_with("__perry_dec_") && !name.contains("ret") => {
+                        Some(if matches!(init, Expr::LocalGet(_)) {
+                            "value".to_string()
+                        } else {
+                            "factory".to_string()
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(evaluated("@dec @make(dec = other)"), ["value", "factory"]);
+        assert_eq!(evaluated("@make(dec = other) @dec"), ["factory"]);
+        assert!(evaluated("@dec").is_empty());
+    }
 }

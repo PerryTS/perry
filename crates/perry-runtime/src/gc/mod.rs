@@ -1057,9 +1057,7 @@ fn gc_collect_emergency_full() -> GcCollectOutcome {
 /// It is instead made *measurable* (`ConservativeScanSite::EmergencyReclaim`
 /// + a `PERRY_GC_DIAG` line), so "emergency reclaim never fires in practice"
 /// stops being an assumption. The long-term plan for this site is the
-/// statepoint work (`docs/statepoint-gc-experiment.md` on branch
-/// `exp/stackmap-viability`, not on `main`): with native stack
-/// maps a precise root set exists at *any* mapped PC, so an OOM-time
+/// statepoint work: with native stack maps a precise root set exists at *any* mapped PC, so an OOM-time
 /// collection would not need the scan at all. That is the only mechanism that
 /// removes this site, and it is not a deferral.
 pub(crate) fn gc_try_emergency_reclaim() -> bool {

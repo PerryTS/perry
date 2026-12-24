@@ -875,7 +875,7 @@ fn reflect_reports_a_refused_write_as_false() {
 /// WPLK1: `constructor` of a built-in prototype is an exempt key (owner
 /// ruling 2026-11-03), not an exempt mutation: after its delete, defining it
 /// again is an add of the same key and is admitted
-/// (test_gap_11868_object_constructor_intrinsic, test_gap_anon_descriptor_semantics).
+/// (language/object/object-constructor-intrinsic, language/object/anon-descriptor-semantics).
 #[test]
 fn an_exempt_constructor_is_never_refused_as_an_add() {
     let _lock = crate::gc::global_side_table_test_lock();

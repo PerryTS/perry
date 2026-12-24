@@ -1,0 +1,20 @@
+tls crl ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "crl" option of a TLS client
+https crl ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "crl" option of a TLS client
+tls crl in an array ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "crl" option of a TLS client
+https crl in an array ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "crl" option of a TLS client
+tls no crl ok
+https no crl ok
+tls crl of a context ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "crl" option of a TLS client
+https crl of a context ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "crl" option of a TLS client
+tls pskCallback ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "pskCallback" option of a TLS client
+https pskCallback ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the "pskCallback" option of a TLS client
+tls pskCallback of a wrong type ERR_INVALID_ARG_TYPE The "pskCallback" argument must be of type function. Received type number (1)
+https pskCallback of a wrong type ERR_INVALID_ARG_TYPE The "pskCallback" argument must be of type function. Received type number (1)
+tls clientCertEngine ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED Custom engines not supported by this OpenSSL
+https clientCertEngine ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED Custom engines not supported by this OpenSSL
+tls security level ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the security level 3 of "ciphers"
+https security level ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry does not support the security level 3 of "ciphers"
+tls signature ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry supports nothing of what "options.sigalgs" allows
+https signature ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry supports nothing of what "options.sigalgs" allows
+tls curve ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry supports nothing of what "options.ecdhCurve" allows
+https curve ERR_FEATURE_UNAVAILABLE_ON_PLATFORM Perry supports nothing of what "options.ecdhCurve" allows

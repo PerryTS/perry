@@ -4,8 +4,8 @@
 //! read no value (a live receiver with an empty points-to set), so `f`, or
 //! the step body behind `g[Symbol.iterator].call(g).next()`, was called
 //! inactive while Node ran it (check mode: "inactive body: body entered" on
-//! generator/test_gap_6696_generator_symbol_iterator and
-//! iterator/test_gap_iterator_helpers_2874).
+//! generator/generator-symbol-iterator and
+//! iterator/iterator-helpers).
 //! Each program's marker function `hit` runs only through the member under
 //! test; the control is the same solve without the rules
 //! (`noreachgenmembers`, what `PERRY_FACTS_REACH_GEN_MEMBERS=0` gives).

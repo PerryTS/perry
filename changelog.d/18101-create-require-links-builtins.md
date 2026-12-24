@@ -1,0 +1,1 @@
+- `createRequire(import.meta.url)("node:http")` gives a module with working functions, also through a variable that is not called `require`. The library behind `http`, `https`, `http2`, `net`, `crypto`, `zlib` and `dns` was not linked, and calls such as `createServer()` returned `undefined`.

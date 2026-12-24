@@ -1226,6 +1226,42 @@ fn an_eof_read_behind_data_waits_for_the_next_check_phase() {
     pump_until(|e| e.iter().filter(|e| e.kind == NET_CLOSED).count() == 3);
 }
 
+/// Data read outside the poll phase, then an EOF that a later poll reads.
+#[test]
+fn an_eof_a_later_poll_reads_waits_only_for_a_queued_immediate() {
+    let _fixture = Fixture::start();
+    super::defer_eof::set_enabled_for_test(true);
+    let key = super::defer_eof::Key::Id(-1);
+
+    super::defer_eof::note_data(key);
+    super::poll_phase_begin();
+    assert!(!super::defer_eof::park(key, SUBSYSTEM, None));
+
+    // Another socket's parked EOF is no immediate.
+    let other = super::defer_eof::Key::Id(-2);
+    super::defer_eof::note_data(other);
+    assert!(super::defer_eof::park(other, SUBSYSTEM, None));
+    super::defer_eof::note_data(key);
+    super::poll_phase_begin();
+    assert!(!super::defer_eof::park(key, SUBSYSTEM, None));
+    super::defer_eof::purge(other, None);
+
+    extern "C" fn noop(
+        _closure: *const crate::closure::ClosureHeader,
+        _this: crate::closure::JsThis,
+    ) -> f64 {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    }
+    super::defer_eof::note_data(key);
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(noop, 0), 0);
+    crate::timer::schedule_native_immediate(callback as i64, &[], "Immediate");
+    super::poll_phase_begin();
+    assert!(super::defer_eof::park(key, SUBSYSTEM, None));
+
+    super::defer_eof::purge(key, None);
+    crate::timer::js_event_loop_check_phase();
+}
+
 #[test]
 fn an_eof_with_no_data_before_it_is_delivered_at_once() {
     let _fixture = Fixture::start();

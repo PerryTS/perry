@@ -14,7 +14,7 @@ function restore() {
 }
 
 try {
-  const worker = new Worker("./process-env-option-worker.cjs", {
+  const worker = new Worker("./fixtures/process-env-option-worker.cjs", {
     env: process.env,
   });
 

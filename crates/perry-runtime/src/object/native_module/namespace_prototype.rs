@@ -56,6 +56,19 @@ pub(crate) unsafe fn native_module_namespace_initial_prototype(obj: *const Objec
     }
 }
 
+/// Is `obj` the one namespace object of its module? An instance that shares the
+/// class id (`new assert.Assert()`, a histogram) is not.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn is_module_namespace(obj: *const ObjectHeader) -> bool {
+    (*obj).class_id == NATIVE_MODULE_CLASS_ID
+        && read_native_module_name(obj).is_some_and(|module| {
+            NATIVE_MODULE_NAMESPACES.with(|cache| cache.borrow().get(&module).copied())
+                == Some(crate::value::js_nanbox_pointer(obj as i64).to_bits())
+        })
+}
+
 /// `[[Get]]` of a name outside the namespace's export surface. The resolver
 /// still gets the first word (it knows names the export list does not, such
 /// as sub-namespaces); only its `undefined` falls through to the prototype.

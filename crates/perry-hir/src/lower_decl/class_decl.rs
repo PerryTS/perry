@@ -1111,7 +1111,7 @@ pub fn lower_class_decl(
                         // The dispose family needs no silent-drop fallback: the hidden-field rewrite that lets
                         // `log() { captured.push(...) }` work (issue #212) also lets
                         // `[Symbol.dispose]() { disposed.push(...) }` work. See
-                        // `test_issue_154_using_dispose.ts` for the regression test.
+                        // `language/scope/using-dispose.ts` for the regression test.
                         // `*[Symbol.iterator]()` — install the generator itself
                         // under the computed `Symbol.iterator` key, keeping the
                         // ordinary method receiver (#5128, #11170). See the

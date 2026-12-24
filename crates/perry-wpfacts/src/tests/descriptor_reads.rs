@@ -1,8 +1,8 @@
 //! ToPropertyDescriptor reads `enumerable`, `configurable`, `value`,
 //! `writable`, `get` and `set` of the descriptor with [[Get]]
 //! (`DESCRIPTOR_KEYS`): a getter under any of them runs, not only under the
-//! keys the definition uses (SOUND10 D, test_gap_gc_define_property_
-//! descriptor_rooting arm 3: the `enumerable` and `configurable` getters
+//! keys the definition uses (SOUND10 D, language/object/gc/
+//! define-property-descriptor-rooting arm 3: the `enumerable` and `configurable` getters
 //! were claimed inactive while Node ran them).
 use super::*;
 

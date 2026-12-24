@@ -1,16 +1,8 @@
 //! Higher-order array methods.
+use super::rooted_iter::{array_receiver_value, present_array_element, RootedIterArray};
 use super::search::array_element_get_value;
 use super::*;
 use crate::closure::ClosureHeader;
-
-/// NaN-box an array header pointer as the JS `array` receiver value passed as
-/// the 3rd/4th callback argument (`(element, index, array)` /
-/// `(accumulator, currentValue, currentIndex, array)`). Per spec the callback
-/// observes the original receiver object.
-#[inline(always)]
-fn array_receiver_value(arr: *const ArrayHeader) -> f64 {
-    f64::from_bits(crate::value::JSValue::pointer(arr as *const u8).bits())
-}
 
 #[inline(always)]
 unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
@@ -20,126 +12,6 @@ unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
 #[inline(always)]
 fn undefined_value() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
-}
-
-#[inline(always)]
-unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
-    let element = *elements_ptr.add(index);
-    (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
-}
-
-/// Root the receiver for a user-callback loop and re-derive the (possibly
-/// moved) header + inline element base on every access. A callback can
-/// allocate → trigger a MOVING collection → the array (elements are inline
-/// after the header) relocates, and a hoisted `elements_ptr` then reads
-/// from-space garbage (2026-07-02 audit, GC deep set). The alloc-point
-/// direct minor currently forces a conservative non-moving cycle, which
-/// masks this for allocation-triggered GC — but a manual `gc()` inside the
-/// callback, and any future safepoint-driven copying cycle, do not.
-/// Per-iteration cost is a TLS handle read + an offset add, dwarfed by the
-/// callback dispatch itself.
-struct RootedIterArray<'s> {
-    handle: crate::gc::RuntimeHandle<'s>,
-}
-
-impl<'s> RootedIterArray<'s> {
-    fn new(scope: &'s crate::gc::RuntimeHandleScope, arr: *const ArrayHeader) -> Self {
-        Self {
-            handle: scope.root_nanbox_f64(array_receiver_value(arr)),
-        }
-    }
-
-    /// The live receiver value to pass to the callback (spec: the callback
-    /// observes the original receiver object — at its CURRENT address).
-    #[inline(always)]
-    fn receiver(&self) -> f64 {
-        array_receiver_value(self.arr())
-    }
-
-    #[inline(always)]
-    fn arr(&self) -> *const ArrayHeader {
-        let rooted =
-            (self.handle.get_nanbox_u64() & crate::value::POINTER_MASK) as *const ArrayHeader;
-        // `RootedIterArray` is private and every constructor call receives the
-        // non-null, genuine Array result of `normalize_array_receiver` after
-        // Buffer/TypedArray dispatch.  The handle is then either rewritten by
-        // moving GC to another live Array or still points at an Array-growth
-        // forwarding stub.  Therefore the ordinary (non-forwarded) case can
-        // read its already-proved header directly instead of re-entering
-        // `clean_arr_ptr`'s allocator/registry ownership classifier for every
-        // callback argument and element access.
-        //
-        // Growth is the exceptional case that a GC root cannot heal itself:
-        // `js_array_grow` leaves aliases pointing at the old stub.  Keep the
-        // full resolver there so forwarding-chain validation and compression
-        // retain their existing corruption defenses.
-        let live = unsafe {
-            let header =
-                (rooted as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-            if crate::gc_type_is_array!((*header).obj_type)
-                && (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-            {
-                rooted
-            } else {
-                clean_arr_ptr(rooted)
-            }
-        };
-        if live != rooted {
-            // Array growth and moving GC leave forwarding stubs behind. Keep
-            // the root current so subsequent loop iterations do not inspect
-            // the stub's overwritten length/capacity word as an ArrayHeader.
-            self.handle.set_nanbox_f64(array_receiver_value(live));
-        }
-        live
-    }
-
-    #[inline(always)]
-    unsafe fn present(&self, index: usize) -> Option<f64> {
-        let arr = self.arr();
-        if index >= (*arr).length as usize {
-            return None;
-        }
-        present_array_element(array_elements_ptr(arr), index)
-    }
-
-    #[inline(always)]
-    unsafe fn get_or_undefined(&self, index: usize) -> f64 {
-        let arr = self.arr();
-        if index >= (*arr).length as usize {
-            return undefined_value();
-        }
-        array_element_get_value(array_elements_ptr(arr), index)
-    }
-}
-
-#[cfg(test)]
-mod rooted_iter_array_tests {
-    use super::*;
-
-    #[test]
-    fn forwarded_array_observes_shrunk_length_during_callback_iteration() {
-        unsafe {
-            let mut arr = js_array_alloc(3);
-            arr = js_array_push_f64(arr, 1.0);
-            arr = js_array_push_f64(arr, 2.0);
-            arr = js_array_push_f64(arr, 3.0);
-
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let rooted = RootedIterArray::new(&scope, arr);
-            let mut live_arr = js_array_grow(arr, (*arr).capacity + 1);
-            assert_ne!(live_arr, arr);
-            let _removed = js_array_splice(live_arr, 1, 1, std::ptr::null(), 0, &mut live_arr);
-
-            assert_eq!((*live_arr).length, 2);
-            assert_eq!(rooted.arr(), clean_arr_ptr(live_arr));
-            assert_eq!(rooted.get_or_undefined(1), 3.0);
-            assert_eq!(
-                rooted.get_or_undefined(2).to_bits(),
-                crate::value::TAG_UNDEFINED
-            );
-            assert_eq!(rooted.present(2), None);
-        }
-    }
 }
 
 /// #5989/#8117: `.forEach` on a receiver codegen could not prove is a
@@ -900,13 +772,15 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
     if crate::buffer::is_registered_buffer(addr) {
         return unsafe { crate::buffer::buffer_at(addr, index) };
     }
-    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
+    // An Array's length is read before `index` is converted, which can change
+    // it; the conversion of a plain number runs nothing.
+    let (before, index, arr) = super::immutable::length_then_index(arr, index);
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     unsafe {
-        let length = (*arr).length as i64;
+        let length = i64::from(before.unwrap_or((*arr).length));
         let mut idx = index as i64;
         if idx < 0 {
             idx += length;
@@ -916,7 +790,7 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         }
         // A sparse Array keeps a short store under its length: an index past
         // the store is read by the complete accessor, never as a raw slot.
-        if idx >= i64::from((*arr).capacity) {
+        if idx >= i64::from((*arr).capacity.min((*arr).length)) {
             return crate::array::js_array_get_f64(arr, idx as u32);
         }
         let elements_ptr = array_elements_ptr(arr);

@@ -268,6 +268,19 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     {
         return unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) };
     }
+    // A URLSearchParams whose method is the builtin one: what it would return.
+    {
+        let jsv = crate::value::JSValue::from_bits(val_h.get_nanbox_u64());
+        if jsv.is_pointer() {
+            let params = jsv.as_pointer::<crate::object::ObjectHeader>();
+            if crate::url_hooks::url_search_params_iterates_by_default(params) {
+                return crate::url_hooks::url_search_params_iterator(
+                    params as *mut crate::object::ObjectHeader,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
+            }
+        }
+    }
     // An arguments object is born with an own `@@iterator`,
     // %Array.prototype.values% (10.4.4.6 step 7). While it holds that value
     // the live arguments iterator is what the call returns; a replaced,
@@ -301,11 +314,8 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     }
     // A PLAIN `Map` / `Set`: answer with the builtin iterator directly.
     //
-    // Placed ahead of the URLSearchParams probes below because it is the
-    // overwhelmingly common receiver and those probes are far from free — the
-    // backing probe runs a by-name field lookup. A plain collection is never a
-    // URLSearchParams (that arm needs an ordinary object), so nothing below can
-    // claim a receiver this arm accepts, and the lane disables itself the
+    // First because it is the overwhelmingly common receiver. No arm below can
+    // claim a receiver this one accepts, and the lane disables itself the
     // moment any `@@iterator` write is observed.
     match crate::object::map_set_subclass::plain_collection_default_iteration(
         val_h.get_nanbox_f64(),
@@ -328,41 +338,6 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     // drive `.next()`. Matches the builtins' default iterator. Skipped when the
     // subclass overrides `[Symbol.iterator]`, so we fall through to the generic
     // symbol lookup below (which resolves the user's `@@iterator` method).
-    //
-    // A URLSearchParams object (shape-detected: `_entries` + `_owner` fields)
-    // has no symbol-table `[Symbol.iterator]` entry — its default iterator
-    // yields `[key, value]` pairs (`%URLSearchParamsIteratorPrototype%`).
-    // Without this branch the generic lookup below finds nothing and returns
-    // the params object as its own "iterator"; the lazy for-of then calls
-    // `.next()` on it → "next is not a function" (mysql2's `parseUrl` does
-    // `for (const [key, value] of url.searchParams)`, so `createPool` with a
-    // `uri:` option died on this).
-    {
-        let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
-        if jsv.is_pointer() {
-            let obj =
-                jsv.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader;
-            if crate::url_hooks::shape_is_url_search_params(obj) {
-                return crate::url_hooks::url_search_params_iterator(
-                    obj,
-                    crate::url_hooks::USP_ITER_ENTRIES,
-                );
-            }
-            // #6710: a `class X extends URLSearchParams` instance (Next's
-            // `ReadonlyURLSearchParams`) stores its entries on a hidden native
-            // backing rather than its own `_entries`/`_owner` fields, so the
-            // shape probe above misses. Default `for (const [k, v] of r)` still
-            // yields `[key, value]` pairs from the backing.
-            if let Some(backing) =
-                crate::url_hooks::url_search_params_backing_of(val_h.get_nanbox_f64())
-            {
-                return crate::url_hooks::url_search_params_iterator(
-                    backing,
-                    crate::url_hooks::USP_ITER_ENTRIES,
-                );
-            }
-        }
-    }
     match crate::object::map_set_subclass::subclass_backing_for_default_iteration(
         val_h.get_nanbox_f64(),
     ) {
