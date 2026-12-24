@@ -114,6 +114,33 @@ pub(super) fn prepare_module(
     compile_options::build(env, path, is_entry, init, routes)
 }
 
+/// Whether another module of the program refers to `entry`: an import cycle.
+/// Any edge that is not erased counts, also a dynamic import, a `require` and
+/// a re-export, and one whose target is not known. Without one, no module's
+/// init has a function of the entry before the entry itself runs, and
+/// compile-time evaluation never runs it.
+fn imports(ctx: &CompilationContext, entry: &PathBuf) -> bool {
+    use perry_hir::Export;
+    let others = ctx.native_modules.iter().filter(|(path, _)| *path != entry);
+    others.into_iter().any(|(path, module)| {
+        let imported = module.imports.iter().any(|import| {
+            let erased = import.type_only || import.runtime_erased || import.is_native;
+            let target = import.resolved_path.as_deref();
+            !erased && target.is_none_or(|target| std::path::Path::new(target) == entry)
+        });
+        imported
+            || module.exports.iter().any(|export| match export {
+                Export::ReExport { source, .. }
+                | Export::ExportAll { source }
+                | Export::NamespaceReExport { source, .. } => {
+                    super::super::resolve::resolve_import_with_context(source, path, ctx)
+                        .is_none_or(|(target, _)| target == *entry)
+                }
+                Export::Named { .. } => false,
+            })
+    })
+}
+
 /// Every module's final `CompileOptions`, prepared in parallel while the
 /// complete HIR graph is still available.
 #[allow(clippy::too_many_arguments)]
@@ -136,6 +163,7 @@ pub(super) fn prepare_all(
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     realm_reach: &std::sync::Arc<perry_hir::realm_reach::RealmReach>,
 ) -> Vec<Result<perry_codegen::CompileOptions, String>> {
+    let entry_is_imported = std::sync::OnceLock::new();
     let prepared_options: Vec<_> = module_pool.install(|| {
         codegen_modules
             .par_iter()
@@ -162,6 +190,15 @@ pub(super) fn prepare_all(
                 opts.program_layouts = std::sync::Arc::clone(&program_layouts);
                 if opts.is_entry_module {
                     opts.program_facts.realm_reach = Some(std::sync::Arc::clone(&realm_reach));
+                }
+                // An array that entry code makes is made at run time
+                // (codegen `expr::fixed_owner`), unless a module that may be
+                // evaluated at build time can call entry code.
+                if !opts.is_entry_module || *entry_is_imported.get_or_init(|| imports(ctx, path)) {
+                    let facts = std::sync::Arc::make_mut(&mut opts.program_facts.elision);
+                    for owner in facts.indexed_owners.values_mut() {
+                        owner.entry_born = false;
+                    }
                 }
                 Ok::<_, String>(opts)
             })

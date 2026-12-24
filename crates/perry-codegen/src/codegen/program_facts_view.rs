@@ -134,6 +134,12 @@ pub struct FactsIndexedOwner {
     /// R-TA-INBOUNDS (wpfacts `IndexedOwner::fixed_len`, rule TA-LEN): every
     /// value of the binding keeps at least this length for its whole life.
     pub fixed_len: Option<u32>,
+    /// With `fixed_len`: every value is born by the code of the program's
+    /// entry module (wpfacts `IndexedOwner::birth_module`), and no module
+    /// imports the entry, so that code runs at run time only. Another
+    /// module's may run while the program is compiled (`codegen::cteval`),
+    /// and its values then come from an image.
+    pub entry_born: bool,
     pub allocations: Vec<String>,
     /// R-SEAL-NAME (wpfacts `IndexedOwner::named`): a value was written under
     /// a name its chain does not declare; a store under a primitive key may

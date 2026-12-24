@@ -3584,6 +3584,7 @@ pub(crate) mod booleans;
 mod const_read_binding_tests;
 pub(crate) mod exact_local;
 pub(crate) mod heal_holder;
+pub(crate) mod fixed_owner;
 pub(crate) mod held_extent;
 pub(crate) mod held_len;
 #[cfg(test)]

@@ -49,10 +49,14 @@ console.log(run(50));
 "#;
 
 /// The IR of the typed entry of `name`, compiled with `switch` (if any) off.
-/// The page functions of [`SOURCE`] would go into their callers; the entry
-/// costs are those of a function that stands alone.
+/// The page functions of [`SOURCE`] would go into their callers, and its arrays
+/// keep their birth length; the entry costs are those of a function that stands
+/// alone and of an array whose length can change.
 fn function(name: &str, switch: Option<&str>) -> String {
-    let mut env = vec![("PERRY_INLINE_LOOP_HELPER", "0")];
+    let mut env = vec![
+        ("PERRY_INLINE_LOOP_HELPER", "0"),
+        ("PERRY_TA_LEN_CONST", "0"),
+    ];
     env.extend(switch.map(|s| (s, "0")));
     function_of(SOURCE, name, &env)
 }
@@ -441,4 +445,190 @@ fn a_hold_zeroes_no_cell_at_the_entry() {
     assert!(!clears(&on), "{on}");
     let off = function("lower", Some("PERRY_TA_HOLD_EMPTY"));
     assert!(clears(&off), "{off}");
+}
+
+/// An array that keeps its birth length has a constant length, no attached
+/// test and a known place of its elements (R-TA-LEN-CONST).
+#[test]
+fn a_fixed_length_is_a_constant() {
+    let source = r#"
+function get(a: Uint32Array, i: number): number { return a[i] + 1; }
+function run(n: number): number {
+  const a = new Uint32Array(5000);
+  let s = 0;
+  for (let i = 0; i < n; i += 7) s += get(a, a[i] + i);
+  return s;
+}
+console.log(run(Number(process.argv[2] ?? 90)));
+"#;
+    let on = function_of(source, "get", &[]);
+    assert!(on.contains("i32 5000 to i64"), "{on}");
+    let off = function_of(source, "get", &[("PERRY_TA_LEN_CONST", "0")]);
+    assert!(!off.contains("i32 5000 to i64"), "{off}");
+    let load = "tael.get.load";
+    assert!(!blocks(&on, load).contains("select"), "{on}");
+    let off = function_of(source, "get", &[("PERRY_TA_PLACE_CONST", "0")]);
+    assert!(off.contains("i32 5000 to i64"), "{off}");
+    assert!(blocks(&off, load).contains("select"), "{off}");
+    // A length that can change stays a load.
+    let detached = source.replace(
+        "  return s;",
+        "  structuredClone(a.buffer, { transfer: [a.buffer] }); return s + a.length;",
+    );
+    let gone = function_of(&detached, "get", &[]);
+    assert!(!gone.contains("i32 5000 to i64"), "{gone}");
+}
+
+/// A byte stream detaches an array handed to it, however the call is made: such
+/// an array has no fixed length.
+#[test]
+fn an_array_a_byte_stream_takes_has_no_fixed_length() {
+    let program = |hand: &str| {
+        r#"
+let controller!: ReadableByteStreamController;
+new ReadableStream({ type: "bytes", start(c) { controller = c; } });
+function hand(a: Uint32Array, how: (a: Uint32Array) => void): void { how(a); }
+function reader(): ReadableStreamBYOBReader {
+  const source = new ReadableStream({ type: "bytes", start(c) { c.enqueue(new Uint8Array(6000)); } });
+  return source.getReader({ mode: "byob" });
+}
+async function answer(a: Uint32Array, how: (request: ReadableStreamBYOBRequest, view: Uint8Array) => void): Promise<void> {
+  const source = new ReadableStream({ type: "bytes", pull(c) {
+    const request = (c as ReadableByteStreamController).byobRequest!;
+    how(request, new Uint8Array(request.view!.buffer as ArrayBuffer, 0, 4));
+  } });
+  await source.getReader({ mode: "byob" }).read(a);
+}
+function get(a: Uint32Array, i: number): number { return a[i] + 1; }
+function run(n: number): number {
+  const a = new Uint32Array(5000);
+  let s = 0;
+  for (let i = 0; i < n; i += 7) s += get(a, a[i] + i);
+  const take = async () => { HAND };
+  take();
+  return s;
+}
+console.log(run(Number(process.argv[2] ?? 90)));
+"#
+        .replace("HAND", hand)
+    };
+    // The streams alone take nothing from it, nor does a read in the closure.
+    let kept = function_of(&program("console.log(a[0]);"), "get", &[]);
+    assert!(kept.contains("i32 5000 to i64"), "{kept}");
+    for hand in [
+        r#"controller.enqueue(a);"#,
+        r#"const f = controller.enqueue.bind(controller); f(a);"#,
+        r#"controller.enqueue.apply(controller, [a]);"#,
+        r#"Reflect.apply(controller.enqueue, controller, [a]);"#,
+        r#"[a].forEach(controller.enqueue as (chunk: Uint32Array) => void, controller);"#,
+        r#"const { enqueue } = controller; enqueue.call(controller, a);"#,
+        r#"const list = [(x: Uint32Array) => controller.enqueue(x)]; list[0](a);"#,
+        r#"hand(a, (x) => controller.enqueue(x));"#,
+        r#"controller[["en", "queue"].join("") as "enqueue"](a);"#,
+        r#"new Proxy(controller.enqueue.bind(controller), {})(a);"#,
+        r#"controller.enqueue(...([a] as [Uint32Array]));"#,
+        r#"controller.enqueue(a.subarray(1, 3));"#,
+        r#"new ReadableStream({ type: "bytes", start(c) { c.enqueue(a); } });"#,
+        r#"await new ReadableStream({ type: "bytes", pull(c) { c.enqueue(a); } }).getReader().read();"#,
+        r#"await reader().read(a);"#,
+        r#"const r = reader(); const f = r.read.bind(r); await f(a);"#,
+        r#"const r = reader(); await Reflect.apply(r.read, r, [a]);"#,
+        r#"await answer(a, (request, view) => request.respondWithNewView(view));"#,
+    ] {
+        let gone = function_of(&program(hand), "get", &[]);
+        assert!(!gone.contains("i32 5000 to i64"), "{hand}\n{gone}");
+    }
+}
+
+/// Check mode reads the header of a value only after it proved the value an
+/// owner: a false fact exits with its site and does not read a wild address.
+#[test]
+fn check_mode_proves_an_owner_before_it_reads_the_header() {
+    let source = r#"
+function get(a: Uint32Array, i: number): number { return a[i] + 1; }
+function put(a: Uint32Array, i: number): number { a[i] = i; return i + 1; }
+function run(n: number): number {
+  const a = new Uint32Array(5000);
+  let s = 0;
+  for (let i = 0; i < n; i += 7) { s += put(a, a[i] + i); s += get(a, a[i] + i); }
+  return s;
+}
+console.log(run(Number(process.argv[2] ?? 90)));
+"#;
+    for name in ["get", "put"] {
+        let ir = function_of(source, name, &[("PERRY_VERIFY_FACTS", "1")]);
+        let fixed = ir
+            .find("fixed.owner.verify_miss")
+            .expect("the length check");
+        let owner = ir.find("taheld.verify_miss").expect("the owner check");
+        assert!(owner < fixed, "{name}: {ir}");
+    }
+}
+
+/// The facts take a birth length that is an int32: up to there it is a
+/// constant, from 2^31 on a load. Compiled, not run.
+#[test]
+fn a_fixed_length_is_a_constant_up_to_an_int32() {
+    let source = |n: u32| {
+        format!(
+            r#"
+function get(a: Uint8Array, i: number): number {{ return a[i] + 1; }}
+function run(n: number): string {{
+  if (n === 0) return "none";
+  const a = new Uint8Array({n});
+  let s = 0;
+  for (let i = 0; i < n; i++) {{ s += a[i]; a[n - i] = 2; }}
+  for (let i = 0; i < n; i += 7) s += get(a, a[i] + i);
+  return String(s);
+}}
+console.log(run(Number(process.argv[2] ?? 0)));
+"#
+        )
+    };
+    for (n, constant) in [(i32::MAX as u32, true), (1 << 31, false), (u32::MAX, false)] {
+        for check in ["0", "1"] {
+            let get = function_of(&source(n), "get", &[("PERRY_VERIFY_FACTS", check)]);
+            let has = ["2147483647", "2147483648", "4294967295", "-2147483648"]
+                .iter()
+                .any(|l| get.contains(&format!("i32 {l} to i64")));
+            assert_eq!(has, constant, "{n}: {get}");
+        }
+    }
+}
+
+/// A thread gets a copy of the array, born by the runtime in another heap:
+/// its length and place are what the facts say, on both sides of the cutoff.
+#[test]
+fn a_thread_gets_an_array_of_the_same_length_and_place() {
+    let source = r#"
+import { spawn } from "perry/thread";
+function sum(a: Uint32Array, n: number): number { let s = 0; for (let i = 0; i <= n; i++) { a[i] += 1; s += a[i] || 0; } return s; }
+async function run(): Promise<void> {
+  const small = new Uint32Array(1024), big = new Uint32Array(1025);
+  for (let i = 0; i < 1025; i++) { small[i] = 2; big[i] = 3; }
+  const there = await spawn(() => sum(small, 1024) + "," + sum(big, 1025) + "," + small.length + "," + big.length);
+  console.log(there, sum(small, 1024), sum(big, 1025));
+}
+await run();
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (entry, bin) = (dir.path().join("thread.ts"), dir.path().join("thread"));
+    std::fs::write(&entry, source).expect("write entry");
+    for check in ["0", "1"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_perry"))
+            .arg("compile")
+            .arg(&entry)
+            .args(["--no-cache", "-o"])
+            .arg(&bin)
+            .env("PERRY_VERIFY_FACTS", check)
+            .output()
+            .expect("run perry compile");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "compile failed\n{text}");
+        let ran = Command::new(&bin).output().expect("run the program");
+        let text = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "check={check}: {text}");
+        let line = String::from_utf8_lossy(&ran.stdout).into_owned();
+        assert_eq!(line, "3072,4100,1024,1025 3072 4100\n", "check={check}");
+    }
 }
