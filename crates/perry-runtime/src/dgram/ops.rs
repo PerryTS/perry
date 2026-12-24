@@ -204,7 +204,7 @@ pub(crate) fn bind_impl(socket: f64, args: &[f64]) -> f64 {
             emit_event(socket, "listening", &[]);
             if let Some(callback) = callback_from_args(args) {
                 crate::async_hook_slots::run_resource_scope(socket_async_ids(socket), || {
-                    call_function(callback, socket, &[]);
+                    crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
                 });
             }
         }

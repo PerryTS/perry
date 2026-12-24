@@ -252,7 +252,12 @@ pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut perry_ru
     arr.get_raw_mut_ptr()
 }
 
-pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
+/// Call the listeners of an event, in order; whether there was one.
+///
+/// `by_host`: an event of the server or socket itself. A listener's throw is
+/// then an uncaught exception; out of a program's own `emit` it reaches the
+/// caller.
+pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64], by_host: bool) -> bool {
     let scope = RuntimeHandleScope::new();
     // Snapshot before invoking JS. A reentrant emit must not see the same
     // once registration, and removing it must not remove a persistent copy.
@@ -279,7 +284,15 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
     let this = JsThis::from_f64(nanbox_handle(handle));
     for cb in callbacks {
         let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
-        call_value(cb.get_nanbox_f64(), this, &values);
+        if !by_host {
+            call_value(cb.get_nanbox_f64(), this, &values);
+        } else if perry_runtime::exception::run_host_callback(|| {
+            call_value(cb.get_nanbox_f64(), this, &values)
+        })
+        .is_none()
+        {
+            break;
+        }
     }
     true
 }
@@ -306,7 +319,7 @@ pub(super) unsafe fn dispatch_event(handle: i64, method: &str, args: &[f64]) -> 
             let rest = scope.root_nanbox_f64_slice(args.get(1..).unwrap_or_default());
             let name = event_name(key);
             let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&rest);
-            let handled = emit(handle, &name, &values);
+            let handled = emit(handle, &name, &values, false);
             if !handled && name == "error".into() {
                 let error = values.first().copied().unwrap_or_else(undefined);
                 if JSValue::from_bits(perry_runtime::error::js_error_is_error(error).to_bits())

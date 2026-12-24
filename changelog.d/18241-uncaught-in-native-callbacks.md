@@ -1,0 +1,1 @@
+An error thrown in a callback of an HTTP client request or response, a TLS server, a UDP socket, a `Worker`, a signal, an IPC message or `beforeExit` is an uncaught exception, as in Node: the `uncaughtException` listener gets it and the program goes on. It ended the process even with a listener set.

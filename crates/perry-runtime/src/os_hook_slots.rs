@@ -416,7 +416,7 @@ pub extern "C" fn js_process_emit_before_exit_pending() {
         drained();
     }
     let code = crate::process::js_process_pending_exit_code();
-    let _ = crate::os_hook_slots::emit_process_event("beforeExit", &[code as f64]);
+    crate::exception::run_host_callback(|| emit_process_event("beforeExit", &[code as f64]));
 }
 
 /// Runs each time the event loop drains, before `beforeExit` (`--mcp-server`).

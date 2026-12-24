@@ -8,6 +8,7 @@
 //! keeps resolving.
 
 use super::*;
+use perry_runtime::exception::run_host_callback;
 
 /// Put the transport payload through the common MessagePort dispatch. The
 /// port consumes once listeners before calling JS and folds that into ref state.
@@ -124,7 +125,7 @@ pub extern "C" fn js_worker_threads_process_pending() -> i32 {
                 // Like an EventEmitter 'error' with no listener: the worker's
                 // error becomes an uncaught exception of the parent.
                 if !dispatch_worker_event(worker_id, "error", Some(error)) {
-                    perry_runtime::exception::throw_open(error);
+                    run_host_callback(|| perry_runtime::exception::throw_open(error));
                 }
                 processed += 1;
             }
@@ -335,11 +336,17 @@ fn dispatch_worker_event_with_ports(
             } else {
                 call_callback1
             };
-            call(
-                callback_h.get_nanbox_f64().to_bits(),
-                object_h.get_nanbox_f64().to_bits(),
-                event_h.get_nanbox_f64(),
-            );
+            if run_host_callback(|| {
+                call(
+                    callback_h.get_nanbox_f64().to_bits(),
+                    object_h.get_nanbox_f64().to_bits(),
+                    event_h.get_nanbox_f64(),
+                )
+            })
+            .is_none()
+            {
+                return js_undefined();
+            }
         }
 
         for (callback_h, web_event) in callbacks {
@@ -354,25 +361,30 @@ fn dispatch_worker_event_with_ports(
             } else {
                 arg_handle.as_ref().map(|h| h.get_nanbox_f64())
             };
-            if let Some(arg) = call_arg {
-                if web_event && event == "message" {
-                    call_message_callback1(
-                        callback_h.get_nanbox_f64().to_bits(),
-                        object_h.get_nanbox_f64().to_bits(),
-                        arg,
-                    );
+            let returned = run_host_callback(|| {
+                if let Some(arg) = call_arg {
+                    if web_event && event == "message" {
+                        call_message_callback1(
+                            callback_h.get_nanbox_f64().to_bits(),
+                            object_h.get_nanbox_f64().to_bits(),
+                            arg,
+                        );
+                    } else {
+                        perry_runtime::closure::js_closure_call1(
+                            closure,
+                            perry_runtime::closure::plain_call_receiver(),
+                            arg,
+                        );
+                    }
                 } else {
-                    perry_runtime::closure::js_closure_call1(
+                    perry_runtime::closure::js_closure_call0(
                         closure,
                         perry_runtime::closure::plain_call_receiver(),
-                        arg,
                     );
                 }
-            } else {
-                perry_runtime::closure::js_closure_call0(
-                    closure,
-                    perry_runtime::closure::plain_call_receiver(),
-                );
+            });
+            if returned.is_none() {
+                break;
             }
         }
         js_undefined()

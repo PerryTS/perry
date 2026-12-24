@@ -534,7 +534,8 @@ pub extern "C" fn js_process_signal_drain() -> i32 {
         let name = js_string_from_bytes(event.as_ptr(), event.len() as u32);
         let name = crate::value::js_nanbox_string(name as i64);
         let number = f64::from(super::signal::process_signal_number(event));
-        if emit_process_event(event, &[name, number]) {
+        let emit = || emit_process_event(event, &[name, number]);
+        if crate::exception::run_host_callback(emit) != Some(false) {
             count += 1;
         }
         sync_process_signal_listener(event);

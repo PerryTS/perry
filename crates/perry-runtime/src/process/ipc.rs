@@ -619,18 +619,24 @@ pub(crate) extern "C" fn js_process_ipc_drain_impl() -> i32 {
             IpcEvent::Message(json) => {
                 let sh = js_string_from_bytes(json.as_ptr(), json.len() as u32);
                 let msg = f64::from_bits(unsafe { crate::json_hooks::parse(sh) }.bits());
-                crate::os_hook_slots::emit_process_event("message", &[msg]);
+                crate::exception::run_host_callback(|| {
+                    crate::os_hook_slots::emit_process_event("message", &[msg])
+                });
                 count = count.saturating_add(1);
             }
             IpcEvent::MessageAdvanced(bytes) => {
                 let msg = crate::child_process::v8_deserialize(&bytes);
-                crate::os_hook_slots::emit_process_event("message", &[msg]);
+                crate::exception::run_host_callback(|| {
+                    crate::os_hook_slots::emit_process_event("message", &[msg])
+                });
                 count = count.saturating_add(1);
             }
             IpcEvent::Closed => {
                 let unexpected = mark_closed_from_event();
                 if unexpected {
-                    crate::os_hook_slots::emit_process_event("disconnect", &[]);
+                    crate::exception::run_host_callback(|| {
+                        crate::os_hook_slots::emit_process_event("disconnect", &[])
+                    });
                 }
                 crate::cluster::exit_worker_on_unexpected_primary_disconnect(unexpected);
                 count = count.saturating_add(1);

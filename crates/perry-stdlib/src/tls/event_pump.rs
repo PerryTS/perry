@@ -40,22 +40,22 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
     for event in events.drain(..) {
         match event {
             PendingTlsEvent::ServerListening(id) => {
-                emit(id, &"listening".into(), &[]);
+                emit(id, &"listening".into(), &[], true);
             }
             PendingTlsEvent::ServerSecureConnection(server_id, socket_id) => {
                 for name in ["secureConnection", "connection"] {
-                    emit(server_id, &name.into(), &[nanbox_handle(socket_id)]);
+                    emit(server_id, &name.into(), &[nanbox_handle(socket_id)], true);
                 }
             }
             PendingTlsEvent::ServerClose(server_id) => {
-                emit(server_id, &"close".into(), &[]);
+                emit(server_id, &"close".into(), &[], true);
                 if let Some(server) = servers().lock().unwrap().remove(&server_id) {
                     liveness::step(liveness::server_keeps_alive(&server), false);
                 }
                 clear_listeners(server_id);
             }
             PendingTlsEvent::ServerError(id, msg) | PendingTlsEvent::SocketError(id, msg) => {
-                emit(id, &"error".into(), &[build_error_object(&msg)]);
+                emit(id, &"error".into(), &[build_error_object(&msg)], true);
             }
             PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
                 let err = build_error_object_with_code(&msg, code.as_deref());
@@ -63,13 +63,14 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                     server_id,
                     &"tlsClientError".into(),
                     &[err, nanbox_handle(socket_id)],
+                    true,
                 );
             }
             PendingTlsEvent::SocketData(id, bytes) => {
-                emit(id, &"data".into(), &[buffer_from_bytes(&bytes)]);
+                emit(id, &"data".into(), &[buffer_from_bytes(&bytes)], true);
             }
             PendingTlsEvent::SocketEnd(id) => {
-                emit(id, &"end".into(), &[]);
+                emit(id, &"end".into(), &[], true);
                 // What a tick or a microtask of a listener writes is sent too.
                 run_poll_callback_checkpoint();
                 turnloop_server::after_end(id);
@@ -77,7 +78,7 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
             event @ (PendingTlsEvent::SocketClose(socket_id)
             | PendingTlsEvent::SocketGone(socket_id)) => {
                 if matches!(event, PendingTlsEvent::SocketClose(_)) {
-                    emit(socket_id, &"close".into(), &[]);
+                    emit(socket_id, &"close".into(), &[], true);
                 }
                 if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
                     liveness::step(liveness::socket_keeps_alive(&socket), false);

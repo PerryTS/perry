@@ -207,19 +207,21 @@ pub(crate) fn remove_listener(socket: f64, event: f64, listener: f64) -> bool {
 
 pub(crate) fn emit_event_value(socket: f64, event: f64, args: &[f64]) -> bool {
     match event_atom(event) {
-        Some(atom) => emit_atom(socket, atom, args),
+        Some(atom) => emit_atom(socket, atom, args, false),
         None => false,
     }
 }
 
 pub(crate) fn emit_event(socket: f64, event: &str, args: &[f64]) -> bool {
     match name_atom(event) {
-        Some(atom) => emit_atom(socket, atom, args),
+        Some(atom) => emit_atom(socket, atom, args, true),
         None => false,
     }
 }
 
-fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64]) -> bool {
+/// `by_host`: an event of the socket itself. A listener's throw is then an
+/// uncaught exception; out of a program's own `emit` it reaches the caller.
+fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool) -> bool {
     let Some(pairs) = pairs_of(socket, atom) else {
         return false;
     };
@@ -245,7 +247,15 @@ fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64]) -> bool {
                 listener,
             );
         }
-        call_function(listener, socket.get_nanbox_f64(), args);
+        if !by_host {
+            call_function(listener, socket.get_nanbox_f64(), args);
+        } else if crate::exception::run_host_callback(|| {
+            call_function(listener, socket.get_nanbox_f64(), args)
+        })
+        .is_none()
+        {
+            break;
+        }
     }
     crate::async_hook_slots::leave_resource_scope(async_ids.async_id);
     true
