@@ -684,8 +684,10 @@ pub(crate) fn throw_bad_socket_type(value: f64) -> ! {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_SOCKET_BAD_TYPE")
 }
 
-pub(crate) fn throw_invalid_message(value: f64) -> ! {
-    let list = crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE;
+/// `send` names a wrong list; `sendto` takes no list and does not.
+pub(crate) fn throw_invalid_message(value: f64, takes_list: bool) -> ! {
+    let list =
+        takes_list && crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE;
     crate::validators::throw_invalid_arg_type(
         if list {
             "buffer list arguments"

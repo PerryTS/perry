@@ -399,7 +399,7 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
 pub(crate) fn sendto_impl(socket: f64, args: &[f64]) -> f64 {
     let message = args.first().copied().unwrap_or_else(undefined_value);
     if message_bytes(message).is_none() {
-        throw_invalid_message(message);
+        throw_invalid_message(message, false);
     }
     for (index, name) in [(1, "offset"), (2, "length")] {
         let value = args.get(index).copied().unwrap_or_else(undefined_value);
@@ -448,7 +448,7 @@ fn send_uses_offset_length(socket: f64, args: &[f64]) -> bool {
 
 fn send_message(socket: f64, args: &[f64]) -> (f64, usize, Vec<u8>) {
     let value = args.first().copied().unwrap_or_else(undefined_value);
-    let mut bytes = message_bytes(value).unwrap_or_else(|| throw_invalid_message(value));
+    let mut bytes = message_bytes(value).unwrap_or_else(|| throw_invalid_message(value, true));
     if send_uses_offset_length(socket, args) {
         let offset_value = args.get(1).copied().unwrap_or_else(undefined_value);
         let length_value = args.get(2).copied().unwrap_or_else(undefined_value);
