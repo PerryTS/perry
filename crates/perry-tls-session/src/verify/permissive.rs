@@ -1,13 +1,14 @@
 //! `rejectUnauthorized: false`: the handshake accepts any chain, and the
 //! verifier a rejecting client would run decides `socket.authorized` after it.
 
-use super::signature_algorithms;
+use super::{openssl_chain::RawCertificate, signature_algorithms};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureAlgorithm, SignatureScheme};
+use turnloop_tls::rustls;
 use x509_cert::der::{asn1::AnyRef, Decode, Encode};
 
-/// Accepts any chain and any name. The peer must still prove it holds the
+/// Accepts any chain it can read and any name. The peer must still prove it holds the
 /// leaf's key, or `authorized` would vouch for a replayed certificate.
 #[derive(Debug)]
 pub struct AcceptAnyChain;
@@ -23,7 +24,7 @@ const UNCHECKED_SCHEMES: [SignatureScheme; 2] = [
 /// build checks signatures made with it. Read without webpki, which refuses
 /// pre-v3 certificates.
 fn checkable_key(leaf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    let certificate = super::openssl_chain::RawCertificate::from_der(leaf).ok()?;
+    let certificate = RawCertificate::from_der(leaf).ok()?;
     let info = certificate.tbs_certificate().subject_public_key_info();
     // rustls algorithm identifiers contain the SEQUENCE contents, not its TLV.
     let algorithm = info.algorithm.to_der().ok()?;
@@ -37,8 +38,8 @@ fn checkable_key(leaf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 /// The type of the leaf's key; `Unknown` for one that OpenSSL alone supports.
-pub(crate) fn key_algorithm(leaf: &[u8]) -> Option<SignatureAlgorithm> {
-    let certificate = super::openssl_chain::RawCertificate::from_der(leaf).ok()?;
+pub fn key_algorithm(leaf: &[u8]) -> Option<SignatureAlgorithm> {
+    let certificate = RawCertificate::from_der(leaf).ok()?;
     let info = certificate.tbs_certificate().subject_public_key_info();
     Some(match info.algorithm.oid.to_string().as_str() {
         "1.2.840.113549.1.1.1" => SignatureAlgorithm::RSA,
@@ -70,7 +71,7 @@ pub(super) fn proves_possession(
     Some(proven)
 }
 
-pub(crate) fn verify_possession(
+pub fn verify_possession(
     message: &[u8],
     leaf: &CertificateDer<'_>,
     signed: &DigitallySignedStruct,
@@ -86,12 +87,19 @@ pub(crate) fn verify_possession(
 impl ServerCertVerifier for AcceptAnyChain {
     fn verify_server_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
         _server_name: &ServerName<'_>,
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
+        // OpenSSL ends the handshake at one it cannot read.
+        let unreadable = |der: &CertificateDer<'_>| RawCertificate::from_der(der).is_err();
+        if unreadable(end_entity) || intermediates.iter().any(unreadable) {
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
+        }
         Ok(ServerCertVerified::assertion())
     }
 
@@ -118,7 +126,7 @@ impl ServerCertVerifier for AcceptAnyChain {
     }
 }
 
-pub(crate) fn offered_schemes() -> Vec<SignatureScheme> {
+pub fn offered_schemes() -> Vec<SignatureScheme> {
     let mut schemes = signature_algorithms().supported_schemes();
     schemes.extend(UNCHECKED_SCHEMES);
     schemes
@@ -126,7 +134,7 @@ pub(crate) fn offered_schemes() -> Vec<SignatureScheme> {
 
 /// What a rejecting client's `verifier` says of the accepted `chain`; `Err` is
 /// Node's `authorizationError`.
-pub(super) fn verdict(
+pub fn verdict(
     verifier: Option<&dyn ServerCertVerifier>,
     chain: &[Vec<u8>],
     server_name: &ServerName<'_>,
@@ -143,7 +151,7 @@ pub(super) fn verdict(
 
 /// What a server that trusts `verifier` says of a client's `chain`; `Err` is
 /// Node's `authorizationError`.
-pub(crate) fn client_verdict<T: AsRef<[u8]>>(
+pub fn client_verdict<T: AsRef<[u8]>>(
     verifier: &super::NodeVerifier,
     chain: &[T],
     now: UnixTime,
@@ -169,6 +177,6 @@ fn judged<T: AsRef<[u8]>>(
     match verify(leaf, intermediates) {
         Ok(()) if checkable_key(leaf).is_some() => Ok(()),
         Ok(()) => UNVERIFIED,
-        Err(error) => Err(crate::turnloop_tls::node_code(&error)),
+        Err(error) => Err(super::node_code(&error)),
     }
 }

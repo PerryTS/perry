@@ -19,6 +19,7 @@ use rustls::{
     CipherSuite, DigitallySignedStruct, ServerConfig, SignatureAlgorithm, SignatureScheme,
 };
 
+use crate::tls::identity::{certified_keys, Current, Identity};
 use crate::tls::{self, permissive, NodeVerifier, PeerIssuers};
 
 mod choice;
@@ -144,9 +145,11 @@ impl ServerOptions {
         unsafe {
             let context = scope.root_nanbox(js_tls_secure_context_fields(context));
             let field = |name| perry_ffi::runtime_get(context.get(), name);
+            let Identity { key, cert } =
+                Identity::read(context.get()).unwrap_or_else(|error| throw_option_error(error));
             Self {
-                key: tls::material_list(field(b"key")).unwrap_or_default(),
-                cert: tls::material_list(field(b"cert")).unwrap_or_default(),
+                key,
+                cert,
                 ca: tls::trusted_ca(Some(field(b"ca"))),
                 version_mask: tls::context_versions(context.get(), "_client_method"),
                 unsupported: (!tls::is_empty_material(field(b"crl"))).then_some("crl"),
@@ -333,7 +336,7 @@ impl ServerOptions {
     /// The DER certificate that `socket.setKeyCert(context)` changes to; `None`
     /// for a client, where it does nothing. Fails as in Node.
     pub fn key_cert(&self, server_side: bool) -> Result<Option<Vec<u8>>, OptionError> {
-        match self.certified_keys()?.1 {
+        match certified_keys(&self.cert, &self.key)?.1 {
             _ if !server_side => Ok(None),
             Current::Pair(key) => Ok(Some(leaf(&key))),
             Current::OnlyCertificate => Err((
@@ -343,71 +346,6 @@ impl ServerOptions {
             Current::Nothing => Err(("", "SetKeyCert".into())),
         }
     }
-
-    /// As OpenSSL keeps them: a certificate of each type, and the keys that fit.
-    /// A key without a certificate of its type is ignored. The second result is
-    /// what the last key, or without keys the last certificate, points to.
-    fn certified_keys(&self) -> Result<(Vec<Arc<CertifiedKey>>, Current), OptionError> {
-        let invalid = |text: &str| ("ERR_SSL_CTX_USE_CERTIFICATE_CHAIN", text.to_owned());
-        let mut chains = Vec::new();
-        for pem in &self.cert {
-            let chain: Vec<_> = rustls_pemfile::certs(&mut pem.as_slice())
-                .flatten()
-                .collect();
-            let Some(leaf) = chain.first() else {
-                return Err(invalid("empty certificate chain"));
-            };
-            let algorithm = permissive::key_algorithm(leaf);
-            chains.push((algorithm.ok_or_else(|| invalid("bad certificate"))?, chain));
-        }
-        let mut current = match chains.is_empty() {
-            true => Current::Nothing,
-            false => Current::OnlyCertificate,
-        };
-        let mut keys = Vec::new();
-        for pem in &self.key {
-            let key = rustls_pemfile::private_key(&mut pem.as_slice());
-            let Some(key) = key.ok().flatten() else {
-                return Err(("ERR_OSSL_UNSUPPORTED", "Invalid private key".into()));
-            };
-            // `with_single_cert` would refuse the version 1 certificates that
-            // Node serves.
-            let key = rustls::crypto::ring::default_provider()
-                .key_provider
-                .load_private_key(key)
-                .map_err(|error| invalid(&error.to_string()))?;
-            let algorithm = key.algorithm();
-            let Some((_, chain)) = chains.iter().rev().find(|(it, _)| *it == algorithm) else {
-                current = Current::Nothing;
-                continue;
-            };
-            let certified = CertifiedKey::new(chain.clone(), key);
-            let mismatch = rustls::InconsistentKeys::KeyMismatch;
-            if certified.keys_match() == Err(rustls::Error::InconsistentKeys(mismatch)) {
-                return Err((
-                    "ERR_OSSL_X509_KEY_VALUES_MISMATCH",
-                    "error:05800074:x509 certificate routines::key values mismatch".into(),
-                ));
-            }
-            keys.push(Arc::new(certified));
-            current = Current::Pair(keys[keys.len() - 1].clone());
-        }
-        keys.sort_by_key(|it| match it.key.algorithm() {
-            SignatureAlgorithm::ECDSA => 0,
-            SignatureAlgorithm::RSA => 2,
-            _ => 1,
-        });
-        Ok((keys, current))
-    }
-}
-
-/// OpenSSL's current certificate, the only one that Node takes of a context
-/// which a name selects.
-#[derive(Debug)]
-enum Current {
-    Nothing,
-    OnlyCertificate,
-    Pair(Arc<CertifiedKey>),
 }
 
 impl Context {
@@ -442,14 +380,15 @@ impl Context {
         if let Some(ticketer) = &options.ticketer {
             config.ticketer = ticketer.clone();
         }
-        let (keys, current) = options.certified_keys()?;
+        let (keys, current) = certified_keys(&options.cert, &options.key)?;
         Ok(Self {
             keys,
             current,
             tls13: versions.contains(&&rustls::version::TLS13),
-            clients: options
-                .request_cert
-                .then(|| Arc::new(NodeVerifier::of_clients(options.ca.as_deref()))),
+            clients: options.request_cert.then(|| {
+                let (built_in, ca) = tls::trust(options.ca.as_deref());
+                Arc::new(NodeVerifier::of_clients(built_in, ca))
+            }),
             config: Arc::new(config),
         })
     }

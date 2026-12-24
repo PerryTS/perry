@@ -4414,6 +4414,8 @@ js_text_encoding_stream_new	f64
 js_this_coerce_sloppy	f64	f64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
+js_thread_global_read_refused	void	f64,ptr,i32u
+js_thread_global_write_refused	void	ptr,i32u
 js_thread_has_pending	i32s	
 js_thread_parallel_filter	f64	f64,f64
 js_thread_parallel_filter_with_literals	f64	f64,f64,i64
@@ -4471,12 +4473,14 @@ js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
 js_tls_create_server	i64	i64,i64
 js_tls_default_ca_is_configured	i32s	
+js_tls_defaults_are_changed	i32s	
 js_tls_effective_version_mask	i32s	f64
 js_tls_get_ca_certificates	f64	f64
 js_tls_get_certificate_compression_algorithms	f64	
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
@@ -5399,6 +5403,7 @@ perry_component_frame_task_ready	i32s	ptr
 perry_component_frame_task_resume	i32s	ptr,ptr,ptr
 perry_component_frame_u64	i32u	ptr,i64
 perry_create_family	f64	ptr,f64
+perry_current_agent	i64	
 perry_date_install_host_timezone_v1	i32u	ptr
 perry_date_timezone_changed_v1	void	
 perry_debug_trace_init	void	i64,ptr,i64

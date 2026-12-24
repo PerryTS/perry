@@ -403,6 +403,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             handle,
             message,
             code,
+            other_host,
         } => {
             let listeners = if get_handle::<Http2SessionHandle>(handle).is_some() {
                 session_listeners(handle, "error")
@@ -410,6 +411,9 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 stream_listeners(handle, "error")
             };
             emit(handle_to_pointer_f64(handle), &listeners, || {
+                if let Some(error) = other_host.and_then(|it| it.error()) {
+                    return [error];
+                }
                 [match code {
                     Some(code) => f64::from_bits(
                         perry_ffi::error_value_with_code(

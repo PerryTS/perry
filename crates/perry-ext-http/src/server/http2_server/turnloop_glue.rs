@@ -209,7 +209,11 @@ pub(crate) fn queue_turnloop_session_error(
 /// The client session's TLS handshake failed. Node's `'error'` is an `Error`
 /// whose `.code` is the cause, e.g. `DEPTH_ZERO_SELF_SIGNED_CERT`; `failure` is
 /// the session's `"CODE: text"` failure.
-pub(crate) fn queue_turnloop_session_tls_error(session_handle: i64, failure: &str) {
+pub(crate) fn queue_turnloop_session_tls_error(
+    session_handle: i64,
+    failure: &str,
+    other_host: Option<perry_ext_net::turnloop_tls::OtherHost>,
+) {
     if session_handle == 0 {
         return;
     }
@@ -219,6 +223,7 @@ pub(crate) fn queue_turnloop_session_tls_error(session_handle: i64, failure: &st
         handle: session_handle,
         message,
         code: Some(code.to_string()),
+        other_host,
     });
 }
 
@@ -351,6 +356,7 @@ pub(crate) fn queue_turnloop_stream_error(stream_handle: i64, message: &str) {
         handle: stream_handle,
         message: message.to_string(),
         code: None,
+        other_host: None,
     });
 }
 
@@ -364,6 +370,7 @@ pub(crate) fn queue_turnloop_stream_cancel(stream_handle: i64, cause: &str) {
         handle: stream_handle,
         message: format!("The pending stream has been canceled (caused by: {cause})"),
         code: Some("ERR_HTTP2_STREAM_CANCEL".to_string()),
+        other_host: None,
     });
     mark_turnloop_stream_closed(stream_handle);
 }

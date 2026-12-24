@@ -349,9 +349,9 @@ fn failure_of(error: &rustls::Error) -> Failure {
                 | rustls::PeerIncompatible::Tls12NotOfferedOrEnabled
                 | rustls::PeerIncompatible::SupportedVersionsExtensionRequired,
             ) => "ERR_SSL_UNSUPPORTED_PROTOCOL",
-            _ => turnloop_tls::node_error_code(error),
+            _ => crate::verify::node_code(error),
         },
-        message: error.to_string(),
+        message: crate::verify::node_text(error),
     }
 }
 

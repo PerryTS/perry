@@ -289,6 +289,8 @@ pub(crate) enum Http2PendingEvent {
         /// Node's `err.code`. With one, `'error'` gets an `Error` carrying it;
         /// without one, the bare message string.
         code: Option<String>,
+        /// The server is another host: `'error'` gets Node's error for it.
+        other_host: Option<perry_ext_net::turnloop_tls::OtherHost>,
     },
     /// A socket failure on a session, as `net` reports it: an `Error` reading
     /// `connect ECONNREFUSED 127.0.0.1:1`, with `.code`, `.errno`, `.syscall`
