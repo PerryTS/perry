@@ -737,6 +737,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Stops before object emission; the build-cache probe rejects diagnostic/no-link modes.",
     ),
     (
+        "PERRY_DEBUG_BUILD",
+        "Resolved into `PERRY_LL_OPT_LEVEL` before the keys are computed; that variable keys both caches.",
+    ),
+    (
         "PERRY_DEBUG_CJS_WRAP",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),

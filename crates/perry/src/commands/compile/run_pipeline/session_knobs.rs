@@ -203,6 +203,7 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     // one var. Unset means the target triple's fixed baseline (x86-64-v3 on
     // x86-64), never the build box's CPU; `native` is an explicit opt-in.
     bootstrap::promote_cpu_baseline_env(&args);
+    bootstrap::promote_debug_build_env(&args);
 
     // `--trace <stages>` consolidates the scattered debug-dump knobs into one
     // flag. Parse it up-front (single-threaded, before codegen spawns rayon
