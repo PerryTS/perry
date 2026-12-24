@@ -61,3 +61,24 @@ fn a_super_reference_is_updated_through_one_key() {
     // named property holds no key.
     assert_eq!(count(class, "ScopedTemp { id"), 4);
 }
+
+#[test]
+fn parentheses_keep_the_receiver_of_a_chain() {
+    let reads = |call: &str| {
+        count(
+            &format!("declare const o: any; const r = {call};"),
+            "ReflectApply",
+        )
+    };
+    for call in [
+        "(o?.m)(1)",
+        "(o?.a.m)(1)",
+        "((o?.[1]) as any)(1)",
+        "(o?.m)`x`",
+    ] {
+        assert_eq!(reads(call), 1, "{call}");
+    }
+    for call in ["o?.m(1)", "(0, o?.m)(1)", "(o.m)(1)"] {
+        assert_eq!(reads(call), 0, "{call}");
+    }
+}
