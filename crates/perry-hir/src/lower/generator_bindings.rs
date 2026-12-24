@@ -4,9 +4,11 @@
 //! Such a call returns a generator, which is its own iterator, so it is drained
 //! without asking for one, as a call of a top-level `function*` is. That needs
 //! every write of the local, and one can stand after the call or in a closure:
-//! the calls are rewritten when the whole module is lowered.
+//! the calls are rewritten when the whole module is lowered. A local that is
+//! read for anything but a call does not qualify: through the value the program
+//! can reach the generators' prototype and give it another `@@iterator`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::loop_head_cells::{each_part_mut, Part};
 use crate::ir::*;
@@ -43,9 +45,13 @@ pub(super) fn drain_generator_calls(module: &mut Module) {
         bindings.other.extend(f.params.iter().map(|p| p.id));
     }
     let Bindings {
-        generator, other, ..
+        mut generator,
+        other,
+        escapes,
+        ..
     } = bindings;
-    let generators: HashSet<LocalId> = generator.difference(&other).copied().collect();
+    generator.retain(|id| !other.contains(id) && escapes.get(id).is_none_or(|&n| n == 0));
+    let generators = generator;
     if generators.is_empty() {
         return;
     }
@@ -66,6 +72,8 @@ struct Bindings {
     generator: HashSet<LocalId>,
     /// Locals some write gives anything else.
     other: HashSet<LocalId>,
+    /// How often a local is read, less how often it is called.
+    escapes: HashMap<LocalId, i32>,
 }
 
 impl Bindings {
@@ -86,12 +94,16 @@ impl Bindings {
             Node::Expr(Expr::Closure { params, .. }) => {
                 self.other.extend(params.iter().map(|p| p.id));
             }
-            // The program can give its generators another `@@iterator` there.
-            Node::Expr(Expr::PropertyGet {
-                object, property, ..
-            }) if property == "prototype" => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    self.other.insert(*id);
+            Node::Expr(Expr::WithSet {
+                fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+                ..
+            }) => {
+                self.other.insert(*id);
+            }
+            Node::Expr(Expr::LocalGet(id)) => *self.escapes.entry(*id).or_default() += 1,
+            Node::Expr(Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) => {
+                if let Expr::LocalGet(id) = callee.as_ref() {
+                    *self.escapes.entry(*id).or_default() -= 1;
                 }
             }
             _ => {}
@@ -151,6 +163,17 @@ enum Node<'a> {
 fn stmts(list: &mut [Stmt], f: &mut dyn FnMut(Node<'_>)) {
     for stmt in list {
         f(Node::Stmt(stmt));
+        let mut inner = &*stmt;
+        while let Stmt::Labeled { body, .. } = inner {
+            inner = body;
+            f(Node::Stmt(inner));
+        }
+        if let Stmt::For {
+            init: Some(init), ..
+        } = inner
+        {
+            f(Node::Stmt(init));
+        }
         each_part_mut(stmt, &mut |part| match part {
             Part::List(list) => stmts(list, f),
             Part::Expr(e) => expr(e, f),

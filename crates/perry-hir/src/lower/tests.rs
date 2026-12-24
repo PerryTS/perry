@@ -1412,6 +1412,10 @@ fn a_local_that_only_holds_generators_needs_no_iterator() {
         "let g = function* () { yield 1; }; for (g of p) break;",
         "async function* g() { yield 1; }",
         "var g = p; var g = function* () { yield 1; };",
+        "const g = function* () { yield 1; }; const h = g; h.prototype[Symbol.iterator] = p;",
+        "const g = function* () { yield 1; }; p(g);",
+        "var g = function* () { yield 1; }; for (var g = p; ;) break;",
+        "var g = function* () { yield 1; }; l: for (var g = p; ;) break l;",
     ] {
         assert_eq!(drains(body), 0, "{body}");
     }

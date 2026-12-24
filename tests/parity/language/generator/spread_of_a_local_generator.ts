@@ -87,3 +87,19 @@ show("one per iteration", () => {
   }
   return all.map((x) => (typeof x === "function" ? x() : x));
 });
+
+function loopHeadInitializer() {
+  for (let g: any = () => [2]; ; ) {
+    const result = [[...g()], Array.from(g())];
+    g = function* () { yield 1; };
+    return [result, [...g()]];
+  }
+}
+console.log("loop head initializer", JSON.stringify(loopHeadInitializer()));
+function iteratorThroughAnAlias() {
+  const g: any = function* () { yield 1; };
+  const h = g;
+  h.prototype[Symbol.iterator] = () => [2][Symbol.iterator]();
+  return [[...g()], Array.from(g())];
+}
+console.log("iterator through an alias", JSON.stringify(iteratorThroughAnAlias()));
