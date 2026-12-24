@@ -39,6 +39,7 @@ unsafe extern "C" {
     fn js_node_http_incoming_message_abort_signal(this: f64);
     fn js_node_http_incoming_message_init(this: f64, socket: f64);
     fn js_node_http_incoming_message_dump_unread(this: f64);
+    fn js_run_native_callback_checkpoint() -> i32;
     fn js_node_http_incoming_message_parser_fields(
         this: f64,
         raw_headers: f64,
@@ -420,7 +421,14 @@ pub(crate) fn push_body(
         // `kOnMessageComplete`), and each callback ends with the tick and
         // microtask drain: what the handler scheduled (`resume_` -> `read(0)`
         // -> `_read`) runs on the buffered body before the message completes.
-        unsafe { super::types::js_promise_run_microtasks() };
+        // A tick that throws, such as the one a `'data'` listener of a body
+        // that came with its head runs in, fails the callback like the push.
+        if unsafe { js_run_native_callback_checkpoint() } != 0 {
+            if let Some(id) = connection {
+                super::turnloop_serve::callback_threw(id, super::turnloop_serve::BODY_THREW);
+            }
+            return true;
+        }
     }
     if end {
         unsafe {
