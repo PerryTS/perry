@@ -141,6 +141,19 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
     }
 }
 
+/// Native `t` constructs with its `this`: `%TypedArray%.from` / `.of`
+/// (ECMA-262 23.2.2.1, 23.2.2.2), which throw a TypeError first when `this`
+/// is no constructor (step 2).
+pub(crate) fn constructs_this(m: &Model, t: Tok) -> bool {
+    matches!(
+        m.native_coordinates(t).and_then(|c| c.namespace),
+        Some((
+            BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_),
+            "from" | "of"
+        ))
+    )
+}
+
 /// The function value carries its canonical namespace call coordinates.
 /// It runs on the receiver token `this_tok` the call is made for (a method
 /// call binds one per receiver value), else on the call's own `this`: what
@@ -169,9 +182,7 @@ pub(crate) fn native_namespace_call(
         // (`Cons::NativeThis`), as a method call does; a primitive is no
         // constructor (step 2 throws).
         if let (None, ThisArg::Node(n)) = (this_tok, m.calls[call as usize].this.clone()) {
-            if matches!(ns, BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_))
-                && matches!(name, "from" | "of")
-            {
+            if constructs_this(m, t) {
                 m.diagnostic_callee(call, t);
                 m.cons(n, Cons::NativeThis { call, f: t });
                 return true;
