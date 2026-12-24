@@ -76,6 +76,9 @@ fn is_canonical_numeric_index_string(name: &str) -> bool {
 /// and every other primitive via its natural string coercion. We must special-
 /// case Symbols because `js_jsvalue_to_string` on a Symbol itself throws.
 pub(super) unsafe fn describe_in_operand(value: f64) -> String {
+    if let Some(text) = crate::string::key_object_inspected(value) {
+        return text.to_string();
+    }
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_undefined() {
         return "undefined".to_string();

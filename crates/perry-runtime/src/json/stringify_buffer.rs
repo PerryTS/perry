@@ -35,7 +35,9 @@ pub(crate) unsafe fn stringify_buffer(ptr: *const u8, buf: &mut String) {
         // that needs the generic object serializer, and this arm exists to stop the
         // byte leak. `{}` is node's answer for every `DataView`/`ArrayBuffer` that
         // carries none, which is all of them in practice.
-        if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
+        if crate::buffer::is_non_indexed_buffer_view(ptr as usize)
+            || crate::buffer::is_key_cell(ptr as usize)
+        {
             buf.push_str("{}");
             return;
         }
@@ -156,7 +158,9 @@ pub(crate) unsafe fn stringify_buffer_pretty(
         // #8149: see `stringify_buffer` — an `ArrayBuffer` / `SharedArrayBuffer` /
         // `DataView` is neither a `Buffer` nor a `Uint8Array`, and node serializes
         // all three as `{}`.
-        if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
+        if crate::buffer::is_non_indexed_buffer_view(ptr as usize)
+            || crate::buffer::is_key_cell(ptr as usize)
+        {
             buf.push_str("{}");
             return;
         }
