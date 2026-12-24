@@ -78,6 +78,13 @@ const roles: Record<string, () => void> = {
       process.nextTick(fail("t1"));
     });
   },
+  "rejection behind the last tick": () => {
+    process.on("uncaughtException", (e: any) => log("listener", e.message));
+    process.on("unhandledRejection", (e: any) => log("rejection", e.message));
+    const rejected = Promise.reject(new Error("rejected"));
+    process.on("beforeExit", () => { log("beforeExit"); rejected.catch(() => log("too late")); });
+    process.nextTick(fail("t1"));
+  },
   "exit listener": () => {
     process.on("uncaughtException", (e: any) => log("listener", e.message));
     exits(() => log("never"));
@@ -96,6 +103,10 @@ const roles: Record<string, () => void> = {
   "exit listener after an uncaught error": () => { exits(); setTimeout(fail("first"), 1); },
   "exit listener sets the code": () => {
     process.on("exit", () => { process.exitCode = 9; throw new Error("in exit"); });
+    setTimeout(fail("first"), 1);
+  },
+  "exit listener clears the code": () => {
+    process.on("exit", () => { process.exitCode = undefined; });
     setTimeout(fail("first"), 1);
   },
   "process.exit throws": () => {
