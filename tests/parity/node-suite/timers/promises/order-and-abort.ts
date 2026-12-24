@@ -72,6 +72,15 @@ for (const [name, start] of Object.entries({
   for (let i = 0; i < 3; i++) { await wait(1, undefined, { signal }); await immediate(undefined, { signal }); }
   console.log("listeners left:", getEventListeners(signal, "abort").length);
 }
+{
+  const controller = new AbortController();
+  const { signal } = controller;
+  const pending = [wait(4000, "v", { signal }), immediate("v", { signal }), scheduler.wait(4000, { signal })];
+  controller.abort();
+  await Promise.allSettled(pending);
+  await settle();
+  console.log("listeners left by an abort:", getEventListeners(signal, "abort").length);
+}
 
 // The program ends now, not when the aborted timers would have run.
 {

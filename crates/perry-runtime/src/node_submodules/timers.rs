@@ -104,9 +104,10 @@ fn promise_timer(delay: Option<f64>, value: f64, has_ref: bool, signal: Option<f
         crate::timer::js_timer_unref(id);
     }
     if super::stream_promises::object_ptr_from_value(signal.get_nanbox_f64()).is_some() {
-        let listener = js_closure_alloc(crate::fn_info!(promise_timer_aborted, 0), 2);
+        let listener = js_closure_alloc(crate::fn_info!(promise_timer_aborted, 0), 3);
         js_closure_set_capture_f64(listener, 0, promise.get_nanbox_f64());
         js_closure_set_capture_f64(listener, 1, id as f64);
+        js_closure_set_capture_f64(listener, 2, signal.get_nanbox_f64());
         let listener = scope.root_nanbox_f64(boxed_ptr(listener));
         let fired = boxed_value_to_ptr(fired.get_nanbox_f64());
         js_closure_set_capture_f64(fired, 3, listener.get_nanbox_f64());
@@ -127,6 +128,20 @@ fn boxed_abort_event() -> f64 {
     f64::from_bits(JSValue::string_ptr(string_key(b"abort")).bits())
 }
 
+fn remove_abort_listener(
+    signal: &crate::gc::RuntimeHandle<'_>,
+    listener: &crate::gc::RuntimeHandle<'_>,
+) {
+    let event = boxed_abort_event();
+    if let Some(signal) = super::stream_promises::object_ptr_from_value(signal.get_nanbox_f64()) {
+        crate::event_target_hook_slots::js_abort_signal_remove_listener(
+            signal,
+            event,
+            listener.get_nanbox_f64(),
+        );
+    }
+}
+
 extern "C" fn promise_timer_fired(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -135,15 +150,7 @@ extern "C" fn promise_timer_fired(
     let [promise, value, signal, listener] =
         [0, 1, 2, 3].map(|i| scope.root_nanbox_f64(js_closure_get_capture_f64(closure, i)));
     if !JSValue::from_bits(listener.get_nanbox_u64()).is_undefined() {
-        let event = boxed_abort_event();
-        if let Some(signal) = super::stream_promises::object_ptr_from_value(signal.get_nanbox_f64())
-        {
-            crate::event_target_hook_slots::js_abort_signal_remove_listener(
-                signal,
-                event,
-                listener.get_nanbox_f64(),
-            );
-        }
+        remove_abort_listener(&signal, &listener);
     }
     let promise = boxed_value_to_ptr(promise.get_nanbox_f64());
     let value = value.get_nanbox_f64();
@@ -163,10 +170,28 @@ extern "C" fn promise_timer_aborted(
     let scope = crate::gc::RuntimeHandleScope::new();
     let promise = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let id = js_closure_get_capture_f64(closure, 1) as i64;
+    let signal = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
+    let listener = scope.root_nanbox_f64(boxed_ptr(closure));
     crate::timer::clearTimeout(id);
     crate::timer::clearImmediate(id);
     let error = super::stream_promises::abort_error_value();
     crate::promise::js_promise_reject(boxed_value_to_ptr(promise.get_nanbox_f64()), error);
+    // The listener leaves the signal once the wait has settled, not during the abort.
+    let settled = js_closure_alloc(crate::fn_info!(promise_timer_abort_settled, 0), 2);
+    js_closure_set_capture_f64(settled, 0, signal.get_nanbox_f64());
+    js_closure_set_capture_f64(settled, 1, listener.get_nanbox_f64());
+    crate::builtins::js_queue_microtask(settled as i64);
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+extern "C" fn promise_timer_abort_settled(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [signal, listener] =
+        [0, 1].map(|i| scope.root_nanbox_f64(js_closure_get_capture_f64(closure, i)));
+    remove_abort_listener(&signal, &listener);
     f64::from_bits(TAG_UNDEFINED)
 }
 
