@@ -447,7 +447,13 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
         )) as *mut crate::array::ArrayHeader
     };
     let chunk = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
-    while readable_is_flowing(s.get_nanbox_f64()) && !stream_destroyed(s.get_nanbox_f64()) {
+    // A `data` listener can give the stream another state. node's `flow()` asks
+    // the state it began with whether it flows, so it reads the new one to its
+    // end.
+    let mut replaced = false;
+    while (replaced || readable_is_flowing(s.get_nanbox_f64()))
+        && !stream_destroyed(s.get_nanbox_f64())
+    {
         if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
             // node's `read()` never calls `_read` after EOF: an ended stream
             // does not even look its hook up.
@@ -472,7 +478,9 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
                 s.get_nanbox_f64(),
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
-            if !readable_is_flowing(s.get_nanbox_f64()) || stream_destroyed(s.get_nanbox_f64()) {
+            if !(replaced || readable_is_flowing(s.get_nanbox_f64()))
+                || stream_destroyed(s.get_nanbox_f64())
+            {
                 break;
             }
         }
@@ -482,6 +490,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             chunk.get_nanbox_f64(),
         );
         emit_readable_data_unchecked(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+        replaced |= super::follow_replaced_state(s.get_nanbox_f64());
     }
     if stream_hidden_ended(s.get_nanbox_f64())
         && pending_readable_chunk_count(s.get_nanbox_f64()) == 0

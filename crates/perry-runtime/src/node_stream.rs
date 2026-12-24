@@ -319,6 +319,7 @@ extern "C" fn ns_readable_event_microtask(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
+    follow_replaced_state(stream);
     if !has_truthy_hidden(stream, hidden_readable_scheduled_key()) {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -339,6 +340,7 @@ extern "C" fn ns_readable_end_microtask(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
+    follow_replaced_state(stream);
     set_hidden_value(
         stream,
         hidden_end_scheduled_key(),
@@ -361,6 +363,7 @@ extern "C" fn ns_readable_resume_tick(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream =
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
+    follow_replaced_state(stream.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_readable_resume_scheduled_key(),
@@ -981,6 +984,7 @@ extern "C" fn ns_push1(
     chunk: f64,
 ) -> f64 {
     let stream = readable_push_receiver(this, closure);
+    follow_replaced_state(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
         return push_chunk(stream, chunk);
     }
@@ -1644,7 +1648,9 @@ fn stream_value_from_handle(stream_handle: i64) -> f64 {
         f64::from_bits(TAG_UNDEFINED)
     } else {
         // A stream handle may be an id: the unknown-word constructor routes it.
-        crate::value::js_nanbox_pointer(stream_handle)
+        let stream = crate::value::js_nanbox_pointer(stream_handle);
+        follow_replaced_state(stream);
+        stream
     }
 }
 

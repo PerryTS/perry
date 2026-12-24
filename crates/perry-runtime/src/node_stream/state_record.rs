@@ -147,6 +147,8 @@ stream_slots! {
     NativeParked,
     NativeScheduled,
     NativeRunning,
+    /// The `_readableState` object whose flags the record holds.
+    HeldReadableState,
 }
 
 /// `stream`'s record, when it has one. Never allocates.
@@ -465,6 +467,105 @@ pub(crate) fn initialize_slots(stream: f64, slots: &[(Slot, f64)], data: &[(Stat
             }
         }
     }
+}
+
+/// The private words of the state node keeps in `_readableState`. A queued
+/// tick is not one of them: it runs for the stream it was queued for.
+const READABLE_STATE_SLOTS: [Slot; 13] = [
+    Slot::ReadableFlowing,
+    Slot::Readable,
+    Slot::ReadableEnded,
+    Slot::ReadableEncoding,
+    Slot::ReadableObjectMode,
+    Slot::ReadablePending,
+    Slot::ReadableBase64Remainder,
+    Slot::ReadableUtf8Remainder,
+    Slot::ReadableLivePush,
+    Slot::ReadableAborted,
+    Slot::Ended,
+    Slot::EndEmitted,
+    Slot::Disturbed,
+];
+/// Those a stream with a writable side shares with it.
+const SHARED_STATE_SLOTS: [Slot; 6] = [
+    Slot::Destroyed,
+    Slot::Closed,
+    Slot::CloseEmitted,
+    Slot::ReadableError,
+    Slot::AutoDestroy,
+    Slot::EmitClose,
+];
+
+/// Name the `_readableState` made for `stream` in its record.
+pub(super) fn hold_readable_state(stream: f64, state: f64) {
+    write_slot(stream, Slot::HeldReadableState, state);
+}
+
+/// A program can give a stream the `_readableState` of another one (Next puts
+/// a buffered copy of a request's body back this way), swap two, or put one
+/// back. In node the flags are in the state object. Here each state's flags
+/// are in the record of one stream, its owner, so the first use of a stream
+/// that has another state now exchanges the flags with that state's owner.
+/// Allocates nothing. Answers whether an exchange took place.
+#[inline]
+pub(crate) fn follow_replaced_state(stream: f64) -> bool {
+    // An emitter that is no stream has no record: it pays one load.
+    let Some(state) = record_of(stream).and_then(|_| state_data_object(stream, true)) else {
+        return false;
+    };
+    if let Some(owner) = super::state_view::state_owner(state)
+        && !same_object(owner, stream)
+    {
+        return exchange_states(stream, state, owner);
+    }
+    false
+}
+
+#[inline]
+fn same_object(a: f64, b: f64) -> bool {
+    (a.to_bits() ^ b.to_bits()) & crate::value::POINTER_MASK == 0
+}
+
+#[cold]
+#[inline(never)]
+fn exchange_states(stream: f64, state: *mut ObjectHeader, owner: f64) -> bool {
+    // A `_writableState` is held by no record.
+    let Some(held) = read_slot(owner, Slot::HeldReadableState)
+        .filter(|held| same_object(*held, f64::from_bits(state as u64)))
+    else {
+        return false;
+    };
+    if read_slot(stream, Slot::ReadableFlag).is_none() {
+        return false;
+    }
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let word = |of, slot| read_slot(of, slot).unwrap_or(undefined);
+    let exchange = |slot| {
+        let (own, given) = (word(stream, slot), word(owner, slot));
+        write_slot(stream, slot, given);
+        write_slot(owner, slot, own);
+    };
+    READABLE_STATE_SLOTS.into_iter().for_each(exchange);
+    if read_slot(stream, Slot::WritableFlag).is_none() {
+        if read_slot(owner, Slot::WritableFlag).is_none() {
+            SHARED_STATE_SLOTS.into_iter().for_each(exchange);
+        } else {
+            // The owner's writable side keeps them.
+            for slot in SHARED_STATE_SLOTS {
+                write_slot(stream, slot, word(owner, slot));
+            }
+        }
+    }
+    let displaced = word(stream, Slot::HeldReadableState);
+    write_slot(stream, Slot::HeldReadableState, held);
+    super::state_view::set_state_owner(state, stream);
+    write_slot(owner, Slot::HeldReadableState, displaced);
+    if let Some(displaced) =
+        crate::object::field_get_set::runtime_read_site::object_receiver(displaced)
+    {
+        super::state_view::set_state_owner(displaced, owner);
+    }
+    true
 }
 
 /// The normalized value of `data` the constructor stored before publishing
