@@ -134,6 +134,10 @@ fn a_define_of_an_absent_key_keeps_the_fields_of_an_instance() {
         "Object.defineProperty(o, 'k', { get: () => 0 });",
         "Reflect.defineProperty(o, 1, { get: () => 0 });",
         "Object.defineProperties(o, { 1: { get: () => 0 } });",
+        "Object.defineProperties(o, { k: { get: () => 0 } });",
+        "Object.defineProperties(o, { k: { set: (v: any) => {} } });",
+        "Object.defineProperties(o, { 1: { get: () => 0 }, k: { value: 2 } });",
+        "const d = { get: () => 0 }; Object.defineProperties(o, { 1: d, k: d });",
     ] {
         let v = on_instance(define);
         assert!(!matches!(v, Verdict::No(_)), "{define}: {v:?}");
