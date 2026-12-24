@@ -635,11 +635,34 @@ fn ctor_body_arrow_calls_super(body: &[perry_hir::Stmt]) -> bool {
     ctor_body_any(body, &in_arrow, NO_STMT_PRED)
 }
 
+/// Does a `super(...)` statement stand in this list with only declarations and
+/// expression statements before it?
+fn completes_after_super(body: &[perry_hir::Stmt]) -> bool {
+    use perry_hir::Stmt;
+    fn starts_with_super(expr: &Expr) -> bool {
+        match expr {
+            Expr::SuperCall(..) | Expr::SuperCallSpread(_) => true,
+            Expr::Sequence(steps) => steps.first().is_some_and(starts_with_super),
+            _ => false,
+        }
+    }
+    for stmt in body {
+        match stmt {
+            Stmt::Expr(e) | Stmt::Let { init: Some(e), .. } if starts_with_super(e) => return true,
+            Stmt::Expr(_)
+            | Stmt::Let { .. }
+            | Stmt::PreallocateBoxes(_)
+            | Stmt::PreallocateTdzBoxes(_) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// A derived constructor that completes without an object returns its `this`,
 /// which nothing has initialized when no `super()` ran. `binding` is the cell
-/// `super()` sets, `raw` the completion value. A constructor that calls
-/// `super()` itself keeps its unchecked return; without one only an arrow can
-/// have called it.
+/// `super()` sets, `raw` the completion value. A constructor that cannot
+/// complete before its `super()` keeps its unchecked return.
 pub(crate) fn check_derived_completion(
     ctx: &mut FnCtx<'_>,
     class: &perry_hir::Class,
@@ -649,7 +672,7 @@ pub(crate) fn check_derived_completion(
     let (Some(binding), Some(ctor)) = (binding, &class.constructor) else {
         return;
     };
-    if ctor_body_calls_super(&ctor.body) {
+    if completes_after_super(&ctor.body) {
         return;
     }
     let throw_idx = ctx.new_block("derived.return.uninitialized");

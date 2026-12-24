@@ -2,3 +2,4 @@
 - Fixed: `super()` used as a value is `this`. It was `undefined`.
 - Fixed: a derived constructor that completes without calling `super()` in any of its arrows, and without returning an object, throws a `ReferenceError`.
 - Fixed: `this[key] = value` before `super()` throws even when the key or the value calls `super()`.
+- Fixed: a derived constructor that can call `super()` in an arrow or, on another path, in its own body binds `this` on both paths, and throws a `ReferenceError` when it completes on a path without either.
