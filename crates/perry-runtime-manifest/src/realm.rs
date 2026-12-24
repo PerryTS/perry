@@ -390,6 +390,13 @@ impl RealmProperty {
             {
                 "Any".into()
             }
+            // A runtime value of one declared type is a primitive of that kind.
+            (None, None, Some(RealmValue::Dynamic(_))) => match self.value_type.as_deref() {
+                Some("string") => "String".into(),
+                Some("number") => "Number".into(),
+                Some("boolean") => "Boolean".into(),
+                _ => "Other".into(),
+            },
             (None, None, Some(v)) => v.emit_own_value(),
             (None, None, None) => "Undefined".into(),
             (get, set, _) => format!("Accessor {{ get: {get:?}, set: {set:?} }}"),

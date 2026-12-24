@@ -203,6 +203,7 @@ all-codegen-backends = [
 
 [dev-dependencies]
 tempfile.workspace = true
+perry-realm-table.workspace = true
 # Only the layout contract tests read the runtime's own definitions
 # (src/shadow_layout_contract.rs). The CLI must not link perry-runtime: the
 # object cache keys on a hash of this binary, so a linked runtime would make
