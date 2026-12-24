@@ -28,6 +28,7 @@ const inners: Record<string, () => any> = {
   "throw ends": () => iterator({ async throw(e: any) { return { value: "T", done: true }; } }),
   "throw rejects": () => iterator({ async throw(e: any) { throw new Error("no throw"); } }),
   "next rejects later": () => iterator({ async next() { if ((this as any).n++) throw new Error("late"); return { value: 1, done: false }; } }),
+  "value throws": () => iterator({ next() { return { done: false, get value() { throw new Error("value"); } }; } }),
   "yields a promise": () => iterator({ async next() { return { value: Promise.resolve(1), done: false }; }, async return() { return { value: Promise.resolve(2), done: true }; } }),
 };
 const outers: Record<string, (inner: any) => any> = {

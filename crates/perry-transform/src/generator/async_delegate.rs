@@ -215,24 +215,35 @@ pub(super) fn emit(
 }
 
 impl AsyncDelegation {
-    /// `if (state === resume && op) { kind = op; op = next; }`: the request
-    /// that resumes the delegation is a completion the loop hands on. Codegen
+    /// `if (state === resume && op && !done) { kind = op; op = next; }`: the
+    /// request that resumes the delegation is a completion the loop hands on.
+    /// A generator that ended while it read the delegated value keeps the
+    /// resume state, and its requests settle as on any ended generator. Codegen
     /// tests `op` as the boolean `next` and `throw` send, so `return`, a
     /// number, has a test of its own.
-    pub(super) fn receive(&self, state_id: LocalId, op_id: LocalId) -> Stmt {
+    pub(super) fn receive(&self, state_id: LocalId, op_id: LocalId, done_id: LocalId) -> Stmt {
         let offset = self.byte_offset;
+        let and = |left: Expr, right: Expr| Expr::Logical {
+            byte_offset: offset,
+            op: LogicalOp::And,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let is_completion = Expr::Logical {
+            byte_offset: offset,
+            op: LogicalOp::Or,
+            left: Box::new(is_number(op_id, RETURN, offset)),
+            right: Box::new(Expr::LocalGet(op_id)),
+        };
+        let not_done = Expr::Unary {
+            op: UnaryOp::Not,
+            operand: Box::new(Expr::LocalGet(done_id)),
+        };
         Stmt::If {
-            condition: Expr::Logical {
-                byte_offset: offset,
-                op: LogicalOp::And,
-                left: Box::new(is_number(state_id, self.resume_state as f64, offset)),
-                right: Box::new(Expr::Logical {
-                    byte_offset: offset,
-                    op: LogicalOp::Or,
-                    left: Box::new(is_number(op_id, RETURN, offset)),
-                    right: Box::new(Expr::LocalGet(op_id)),
-                }),
-            },
+            condition: and(
+                is_number(state_id, self.resume_state as f64, offset),
+                and(is_completion, not_done),
+            ),
             then_branch: vec![
                 Stmt::Expr(Expr::LocalSet(
                     self.kind_id,
