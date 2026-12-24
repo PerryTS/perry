@@ -190,3 +190,13 @@ fn a_dead_zone_check_is_no_call_site() {
     let k = kinds(src, "()");
     assert_eq!(k & (K::OBJECTS | K::STRING), 0, "{k:#x}");
 }
+
+/// The `next` a for-of over a builtin iterator keeps is a function
+/// (7.4.2 GetIteratorDirect), which no claim denies.
+#[test]
+fn a_builtin_iterators_kept_next_is_not_claimed_absent() {
+    let src = "async function f(p: any[]) {\n  for (const [i, q] of p.entries()) console.log(i, await q);\n}\n\
+               f([Promise.resolve(1)]);\n";
+    let k = kinds(src, "iteratorNextMethod()");
+    assert_ne!(k & K::FUNCTION, 0, "{k:#x}");
+}
