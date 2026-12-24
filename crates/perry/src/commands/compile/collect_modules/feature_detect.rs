@@ -9,6 +9,7 @@
 
 mod crypto_names;
 mod global_object;
+mod module_loads;
 mod module_scans;
 mod native_constants;
 mod process_ipc;
@@ -459,6 +460,7 @@ fn detect_optional_feature_usage_with_capabilities(
         .any(|name| hir_debug.contains(name));
     ctx.uses_json_format |= module_uses_json_format(hir_module);
     ctx.uses_dynamic_native_constants |= native_constants::may_escape(hir_module);
+    ctx.loads_builtins_by_value |= module_loads::by_value(hir_module);
     // A global object used as a value reaches every global by a runtime key
     // (`globalThis[k]`), so every namespace and web member table the realm
     // holds must be complete: the same reach as a dynamic-code site. Without
