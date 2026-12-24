@@ -192,8 +192,8 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
   `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
   1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
 - `tls.setDefaultCACertificates()`, `tls.DEFAULT_CIPHERS` and
-  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. They do not reach
-  `fetch` and `WebSocket`.
+  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. The last two do not
+  reach `fetch` and `WebSocket`.
 
 `fetch` and `WebSocket` judge a certificate by the same rules. They trust
 Mozilla's roots and those of `NODE_EXTRA_CA_CERTS`.
