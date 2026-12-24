@@ -138,10 +138,76 @@ fn harmless_reads(expr: &Expr) -> usize {
     }
 }
 
+/// Links the builtins that a loader used as a value can load. Their names are
+/// run-time strings, so every literal of the program that is a builtin's name
+/// counts, in any module: one module can hand its loader to another.
+pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext) {
+    let require_is_a_value = |module: &Module| {
+        module.imports.iter().any(|i| i.source == CJS_SUPPORT)
+            && (require_uses(module).is_some_and(|uses| uses.as_value)
+                || reads_module_require(module))
+    };
+    if !ctx.loads_builtins_by_value
+        && (ctx.cjs_closed || !ctx.native_modules.values().any(require_is_a_value))
+    {
+        return;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for module in ctx.native_modules.values() {
+        for_each_module_expr(module, &mut |expr| {
+            if let Expr::String(text) = expr {
+                let bare = text.strip_prefix("node:").unwrap_or(text);
+                if perry_hir::is_node_builtin_module(bare) {
+                    names.insert(bare.to_string());
+                }
+            }
+        });
+    }
+    // Runtime-only builtins with a part that is linked on demand.
+    ctx.uses_dns |= names.contains("dns") || names.contains("dns/promises");
+    ctx.uses_dgram |= names.contains("dgram");
+    ctx.uses_child_process |= names.contains("child_process");
+    names.retain(|name| perry_hir::requires_stdlib(name));
+    ctx.needs_stdlib |= !names.is_empty();
+    ctx.native_module_imports.extend(names);
+}
+
+/// `module.require` and `require.main.require`: the wrapper only writes them.
+fn reads_module_require(module: &Module) -> bool {
+    let mut found = false;
+    for_each_module_expr(module, &mut |expr| {
+        found |= matches!(expr, Expr::PropertyGet { property, .. } if property == "require");
+    });
+    found
+}
+
 /// A wrapped CommonJS module calls its `require` with a literal, and nothing
-/// else reads it. The wrapper stores the loader's own properties on it
-/// (`require.resolve`, `require.cache`) and calls it in `module.require`.
+/// else reads it.
 fn wrapped_require(module: &Module) -> Option<&'static str> {
+    let uses = require_uses(module)?;
+    if uses.loader_builtin {
+        Some("a builtin module with a loader")
+    } else if uses.computed {
+        Some("a computed `require`")
+    } else {
+        uses.as_value.then_some("`require` as a value")
+    }
+}
+
+/// What a wrapped CommonJS module does with its `require`.
+struct RequireUses {
+    /// It loads a builtin that has a loader.
+    loader_builtin: bool,
+    /// It names a module by a run-time value.
+    computed: bool,
+    /// It is read other than to call it.
+    as_value: bool,
+}
+
+/// The wrapper stores the loader's own properties on `require`
+/// (`require.resolve`, `require.cache`) and calls it in `module.require`.
+/// `None` for a module of a closed program.
+fn require_uses(module: &Module) -> Option<RequireUses> {
     let mut require: Option<LocalId> = None;
     for_each_module_stmt_list(module, &mut |list| {
         for stmt in list {
@@ -187,14 +253,12 @@ fn wrapped_require(module: &Module) -> Option<&'static str> {
             _ => {}
         }
     });
-    if builtin {
-        Some("a builtin module with a loader")
-    } else if computed > 1 {
+    Some(RequireUses {
+        loader_builtin: builtin,
         // One is the wrapper's own `module.require`.
-        Some("a computed `require`")
-    } else {
-        (reads > accounted).then_some("`require` as a value")
-    }
+        computed: computed > 1,
+        as_value: reads > accounted,
+    })
 }
 
 fn calls_require_computed(stmt: &Stmt) -> bool {
@@ -289,11 +353,45 @@ mod tests {
 
     /// A CommonJS module through the wrapper, in a program that is not closed.
     fn wrapped(source: &str) -> Option<&'static str> {
+        visible_loader(&wrapped_module(source))
+    }
+
+    fn wrapped_module(source: &str) -> Module {
         let text = super::super::cjs_wrap::wrap_commonjs(source, std::path::Path::new("/p/m.cjs"));
         let ast = perry_parser::parse_typescript(&text, "/p/m.cjs").unwrap();
         let mut module = perry_hir::lower_module(&ast, "m", "/p/m.cjs").unwrap();
         super::super::cjs_link::resolve_open_sites(&mut module, false).unwrap();
-        visible_loader(&module)
+        module
+    }
+
+    #[test]
+    fn a_loader_used_as_a_value_links_the_builtins_the_program_names() {
+        let linked = |by_value: bool, sources: &[&str]| {
+            let mut ctx = super::super::CompilationContext::new("/p".into());
+            ctx.loads_builtins_by_value = by_value;
+            for (i, source) in sources.iter().enumerate() {
+                let path = std::path::PathBuf::from(format!("/p/{i}.cjs"));
+                ctx.native_modules.insert(path, wrapped_module(source));
+            }
+            link_builtins_loaded_by_value(&mut ctx);
+            assert_eq!(ctx.needs_stdlib, !ctx.native_module_imports.is_empty());
+            ctx.native_module_imports.into_iter().collect::<Vec<_>>()
+        };
+        for source in [
+            "const load = require; load('zlib');",
+            "const o = { r: require }; o.r('node:zlib');",
+            "function f(r) { return r('zlib'); } f(require);",
+            "['zlib', 'pg', 'path'].map(require);",
+            "const m = module; m.require('zlib');",
+            "const load = (n) => require.main.require(n); load('zlib');",
+        ] {
+            assert_eq!(linked(false, &[source]), ["zlib"], "{source}");
+        }
+        let names = "exports.f = (load) => load('zlib');";
+        assert_eq!(linked(false, &["exports.r = require;", names]), ["zlib"]);
+        assert_eq!(linked(true, &[names]), ["zlib"]);
+        assert!(linked(false, &[names]).is_empty());
+        assert!(linked(false, &["require('./zlib.cjs'); module.exports = 'zlib';"]).is_empty());
     }
 
     #[test]
