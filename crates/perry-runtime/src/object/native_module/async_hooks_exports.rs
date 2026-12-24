@@ -65,7 +65,7 @@ fn attach_prototype(constructor_value: f64, methods: &[(&str, u32)]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let constructor_handle =
         scope.root_raw_mut_ptr(constructor as *mut crate::closure::ClosureHeader);
-    let prototype = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:async_hooks.AsyncLocalStorage.prototype", members = { constructor; run; getStore; enterWith; exit; disable; }; "node:async_hooks.AsyncResource.prototype", members = { constructor; runInAsyncScope; emitDestroy; asyncId; triggerAsyncId; bind; }; } };
+    let prototype = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:async_hooks.AsyncLocalStorage.prototype", members = { constructor; run; getStore; enterWith; exit; disable; withScope = runtime(async_hooks.AsyncLocalStorage.withScope, any); name = runtime(async_hooks.AsyncLocalStorage.name, any), attrs = configurable; }; "node:async_hooks.AsyncResource.prototype", members = { constructor; runInAsyncScope; emitDestroy; asyncId; triggerAsyncId; bind; }; } };
     if prototype.is_null() {
         return crate::value::js_nanbox_pointer(
             constructor_handle.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64,
