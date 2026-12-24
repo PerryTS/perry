@@ -1444,7 +1444,8 @@ fn pem_line_label<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 /// The DER of the lines between the first and the last of a PEM block. Headers
-/// end at an empty line.
+/// end at an empty line; the lines after it have 64 characters, and only the
+/// last can have fewer.
 fn pem_block_der<'a>(block: impl Iterator<Item = &'a str> + Clone) -> Option<Zeroizing<Vec<u8>>> {
     let headers = block.clone().position(|line| line.trim().is_empty());
     if headers.is_some_and(|headers| headers > 0)
@@ -1454,16 +1455,21 @@ fn pem_block_der<'a>(block: impl Iterator<Item = &'a str> + Clone) -> Option<Zer
     }
     let data = block.skip(headers.map_or(0, |headers| headers + 1));
     let mut base64 = Zeroizing::new(String::with_capacity(data.clone().map(str::len).sum()));
+    let mut width = 64;
     for line in data {
-        if line.trim().is_empty() {
+        let after_full_line = width == 64;
+        width = line.trim_end().len();
+        if width == 0 || (headers.is_some() && (!after_full_line || width > 64)) {
             return None;
         }
         base64.extend(line.split_ascii_whitespace());
     }
-    let der = perry_base64::engine::general_purpose::STANDARD.decode(base64.as_bytes());
-    der.ok()
-        .map(Zeroizing::new)
-        .filter(|der| der.first() == Some(&0x30))
+    // Also wiped when the end of the text is no base64.
+    let mut der = Zeroizing::new(Vec::new());
+    perry_base64::engine::general_purpose::STANDARD
+        .decode_vec(base64.as_bytes(), &mut der)
+        .ok()?;
+    (der.first() == Some(&0x30)).then_some(der)
 }
 
 /// The text of a PEM key, decrypted when it is encrypted. Of a `private` key,

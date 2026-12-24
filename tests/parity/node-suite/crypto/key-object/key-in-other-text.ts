@@ -25,6 +25,7 @@ function forms(key: string, publicPem: string): Record<string, string> {
   const end = lines[lines.length - 1];
   const body = lines.slice(1, -1);
   const block = (data: string[]) => [begin, ...data, end, ""].join("\n");
+  const wide = body.join("").match(/.{1,76}/g)!;
   return {
     plain: key,
     "EC PARAMETERS before": parameters + key,
@@ -34,11 +35,15 @@ function forms(key: string, publicPem: string): Record<string, string> {
     "Bag Attributes": `Bag Attributes\n    friendlyName: a\nKey Attributes: <No Attributes>\n${key}`,
     "text after": `${key}text\n`,
     "one line": block([body.join("")]),
-    "76 columns": block(body.join("").match(/.{1,76}/g)!),
+    "76 columns": block(wide),
     "CR LF": key.replaceAll("\n", "\r\n"),
     "spaces around lines": block(body.map((line) => `  ${line}  `)),
     "byte order mark": `\ufeff${key}`,
     "a header": block(["Name: a", "", ...body]),
+    // After a header only full lines of 64 characters and a shorter last one.
+    "a header, 76 columns": block(["Name: a", "", ...wide]),
+    "a header, 76 columns, a key after": block(["Name: a", "", ...wide]) + key,
+    "a header, a short line": block(["Name: a", "", body[0].slice(0, 32), body[0].slice(32), ...body.slice(1)]),
     "an unreadable key before": block(["zzzz"]) + key,
     "an empty line inside": block([body[0].slice(0, 8), "", body[0].slice(8), ...body.slice(1)]),
     "text in the first line": key.replace(begin, `${begin} text`),
