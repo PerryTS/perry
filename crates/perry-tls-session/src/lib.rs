@@ -425,6 +425,22 @@ fn node_failure(error: &rustls::Error) -> (&'static str, String) {
     (verify::node_code(error), verify::node_text(error))
 }
 
+/// OpenSSL's name of a cipher suite and the standard one.
+pub fn cipher_names(suite: rustls::CipherSuite) -> (String, String) {
+    let standard = format!("{:?}", suite).replace("TLS13_", "TLS_");
+    let openssl = match standard.as_str() {
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" => "ECDHE-RSA-AES128-GCM-SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" => "ECDHE-RSA-AES256-GCM-SHA384",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" => "ECDHE-ECDSA-AES128-GCM-SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384" => "ECDHE-ECDSA-AES256-GCM-SHA384",
+        "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-RSA-CHACHA20-POLY1305",
+        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-ECDSA-CHACHA20-POLY1305",
+        other => other,
+    }
+    .to_owned();
+    (openssl, standard)
+}
+
 /// Parse a host into the rustls type, keeping Node's error text. An IP literal
 /// is a valid `ServerName`; rustls declines to send it as SNI itself.
 pub fn server_name(name: &str) -> Result<rustls::pki_types::ServerName<'static>, String> {

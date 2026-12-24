@@ -57,6 +57,15 @@ impl Algorithms {
         provider
     }
 
+    /// Those of a server: its order counts, so without `ciphers` it is Node's.
+    pub(crate) fn of_server(mut self) -> Self {
+        const DEFAULT: [u16; 9] = [
+            0x1302, 0x1303, 0x1301, 0xC02F, 0xC02B, 0xC030, 0xC02C, 0xCCA8, 0xCCA9,
+        ];
+        self.ciphers.get_or_insert_with(|| DEFAULT.to_vec());
+        self
+    }
+
     /// `offered`, without what `sigalgs` leaves out and in its order.
     pub(crate) fn allowed(&self, offered: Vec<SignatureScheme>) -> Vec<SignatureScheme> {
         match &self.schemes {
@@ -90,18 +99,18 @@ impl Algorithms {
 
     /// The same keys, which sign with nothing that `sigalgs` leaves out.
     pub(crate) fn limit_keys(&self, keys: Vec<Arc<CertifiedKey>>) -> Vec<Arc<CertifiedKey>> {
+        keys.into_iter().map(|it| self.limit_key(it)).collect()
+    }
+
+    pub(crate) fn limit_key(&self, given: Arc<CertifiedKey>) -> Arc<CertifiedKey> {
         let Some(schemes) = &self.schemes else {
-            return keys;
+            return given;
         };
-        keys.into_iter()
-            .map(|it| {
-                let key = LimitedKey {
-                    key: it.key.clone(),
-                    schemes: schemes.iter().map(|it| (*it).into()).collect(),
-                };
-                Arc::new(CertifiedKey::new(it.cert.clone(), Arc::new(key)))
-            })
-            .collect()
+        let key = LimitedKey {
+            key: given.key.clone(),
+            schemes: schemes.iter().map(|it| (*it).into()).collect(),
+        };
+        Arc::new(CertifiedKey::new(given.cert.clone(), Arc::new(key)))
     }
 }
 

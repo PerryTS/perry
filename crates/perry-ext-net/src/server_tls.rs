@@ -8,21 +8,23 @@
 //! remembered.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::server::{ClientHello, ProducesTickets, ResolvesServerCert};
+use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{
     CipherSuite, DigitallySignedStruct, ServerConfig, SignatureAlgorithm, SignatureScheme,
 };
 
-use crate::tls::identity::{certified_keys, Current, Identity};
-use crate::tls::{self, permissive, NodeVerifier, PeerIssuers};
+use crate::tls::identity::{certified_keys, from_hex, Current, Identity};
+use crate::tls::{self, permissive, Algorithms, NodeVerifier, PeerIssuers};
+use tickets::Tickets;
 
 mod choice;
+mod tickets;
 pub use choice::Choice;
 
 /// An option that cannot be used: Node's `err.code`, empty for none, and a text.
@@ -45,7 +47,15 @@ pub struct ServerOptions {
     /// The first option given that would restrict clients and is not supported.
     pub unsupported: Option<&'static str>,
     pub alpn: Vec<Vec<u8>>,
-    pub ticketer: Option<Arc<dyn ProducesTickets>>,
+    pub algorithms: Algorithms,
+    /// `honorCipherOrder: false`.
+    pub client_cipher_order: bool,
+    /// `SSL_OP_NO_TICKET`: as in Node, no session is resumed.
+    pub no_tickets: bool,
+    /// `None` makes random ones.
+    pub ticket_keys: Option<[u8; 48]>,
+    /// Seconds, never zero; `None` is OpenSSL's five minutes.
+    pub session_timeout: Option<u32>,
     /// Milliseconds; `None` is Node's 120 seconds.
     pub handshake_timeout: Option<f64>,
 }
@@ -54,27 +64,45 @@ pub struct ServerOptions {
 fn handshake_timeout(value: f64) -> Option<f64> {
     unsafe extern "C" {
         fn js_is_truthy(value: f64) -> i32;
-        fn js_runtime_describe_received(value: f64) -> f64;
     }
-    // SAFETY: both take any live JS value.
-    unsafe {
-        if js_is_truthy(value) == 0 {
-            return None;
-        }
-        if !perry_ffi::JsValue::from_bits(value.to_bits()).is_number() {
-            let received = js_runtime_describe_received(value);
-            let received = crate::jsvalue_to_owned_string(received).unwrap_or_default();
-            perry_ffi::throw_with_code(
-                &format!(
-                    "The \"options.handshakeTimeout\" property must be of type number. \
-                     Received {received}"
-                ),
-                "ERR_INVALID_ARG_TYPE",
-                perry_ffi::ErrorKind::TypeError,
-            );
-        }
+    // SAFETY: it takes any live JS value.
+    if unsafe { js_is_truthy(value) } == 0 {
+        return None;
+    }
+    if !perry_ffi::JsValue::from_bits(value.to_bits()).is_number() {
+        throw_received(
+            "The \"options.handshakeTimeout\" property must be of type number.",
+            value,
+        );
     }
     Some(value)
+}
+
+/// Throws Node's error for the live `value` of a wrong type.
+pub(crate) fn throw_received(expected: &str, value: f64) -> ! {
+    unsafe extern "C" {
+        fn js_runtime_describe_received(value: f64) -> f64;
+    }
+    // SAFETY: the text is copied before the next allocation.
+    let received = unsafe { crate::jsvalue_to_owned_string(js_runtime_describe_received(value)) };
+    perry_ffi::throw_with_code(
+        &format!("{expected} Received {}", received.unwrap_or_default()),
+        "ERR_INVALID_ARG_TYPE",
+        perry_ffi::ErrorKind::TypeError,
+    )
+}
+
+/// `SSL_OP_NO_TICKET` and `SSL_OP_CIPHER_SERVER_PREFERENCE` of OpenSSL.
+const NO_TICKET: i64 = 1 << 14;
+const CIPHER_SERVER_PREFERENCE: i64 = 1 << 22;
+
+/// Whether `honorCipherOrder` leaves the choice of a cipher to the client.
+unsafe fn client_cipher_order(option: f64) -> bool {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    let given = option.to_bits() != perry_ffi::JsValue::UNDEFINED.bits();
+    given && unsafe { js_is_truthy(option) } == 0
 }
 
 unsafe extern "C" {
@@ -94,7 +122,7 @@ pub unsafe fn own_options(options: f64) -> f64 {
 }
 
 impl ServerOptions {
-    /// Reads all but `alpn` and `ticketer`, each option once. Throws what Node
+    /// Reads all but `alpn`, each option once. Throws what Node
     /// throws for an option of a wrong type.
     ///
     /// # Safety
@@ -110,12 +138,20 @@ impl ServerOptions {
         let is = |name, constant: perry_ffi::JsValue| field(name).to_bits() == constant.bits();
         // SAFETY: every value read is used before the next allocation.
         let context = unsafe { Self::of_context(js_tls_create_secure_context(options.get())) };
+        if !unsafe { tls::is_empty_material(field(b"pskCallback")) } {
+            throw_option_error((
+                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+                "Perry does not support the \"pskCallback\" option of a TLS server".into(),
+            ));
+        }
         let sni = !unsafe { tls::is_empty_material(field(b"SNICallback")) };
         Self {
             request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
             accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
             unsupported: context.unsupported.or(sni.then_some("SNICallback")),
             handshake_timeout: handshake_timeout(field(b"handshakeTimeout")),
+            client_cipher_order: unsafe { client_cipher_order(field(b"honorCipherOrder")) }
+                && context.client_cipher_order,
             ..context
         }
     }
@@ -147,9 +183,22 @@ impl ServerOptions {
             let field = |name| perry_ffi::runtime_get(context.get(), name);
             let Identity { key, cert } =
                 Identity::read(context.get()).unwrap_or_else(|error| throw_option_error(error));
+            let number = |name| {
+                let value = perry_ffi::JsValue::from_bits(field(name).to_bits());
+                value.is_number().then(|| value.to_number())
+            };
+            let secure_options = number(b"secureOptions").unwrap_or(0.0) as i64;
+            let ticket_keys = crate::jsvalue_to_owned_string(field(b"ticketKeys"));
             Self {
                 key,
                 cert,
+                algorithms: Algorithms::read(context.get()),
+                client_cipher_order: secure_options & CIPHER_SERVER_PREFERENCE == 0,
+                no_tickets: secure_options & NO_TICKET != 0,
+                ticket_keys: ticket_keys.and_then(|keys| from_hex(keys.as_bytes()).try_into().ok()),
+                session_timeout: number(b"sessionTimeout")
+                    .map(|seconds| seconds as u32)
+                    .filter(|seconds| *seconds > 0),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
                 version_mask: tls::context_versions(context.get(), "_client_method"),
                 unsupported: (!tls::is_empty_material(field(b"crl"))).then_some("crl"),
@@ -183,6 +232,10 @@ struct Context {
     /// Set when the server asks clients for a certificate.
     clients: Option<Arc<NodeVerifier>>,
     tls13: bool,
+    /// Those of the server's own context count for every client, as in OpenSSL.
+    algorithms: Algorithms,
+    /// As with `algorithms`, a context that a name selects changes nothing.
+    tickets: Arc<Tickets>,
     config: Arc<ServerConfig>,
 }
 
@@ -195,7 +248,9 @@ pub struct ServerTls {
     request_cert: bool,
     accept_unauthorized: bool,
     alpn: Vec<Vec<u8>>,
-    ticketer: Option<Arc<dyn ProducesTickets>>,
+    /// The last `ticketKeys` and `sessionTimeout` given as options, which
+    /// `setSecureContext` keeps; `setTicketKeys` does not count.
+    ticket_options: Mutex<(Option<[u8; 48]>, Option<u32>)>,
     handshake_timeout: Option<Duration>,
 }
 
@@ -209,7 +264,7 @@ impl ServerTls {
             request_cert: options.request_cert,
             accept_unauthorized: options.accept_unauthorized,
             alpn: options.alpn,
-            ticketer: options.ticketer,
+            ticket_options: Mutex::new((options.ticket_keys, options.session_timeout)),
             // One of zero or less is none; the cap is that of a Node timer.
             handshake_timeout: Some(options.handshake_timeout.unwrap_or(120_000.0))
                 .filter(|ms| *ms > 0.0)
@@ -223,8 +278,15 @@ impl ServerTls {
     }
 
     /// `server.setSecureContext(options)`, for the connections after it.
-    pub fn set_context(&self, options: ServerOptions) -> Result<(), OptionError> {
+    /// Without `ticketKeys`, now or in an earlier call, it makes new random ones,
+    /// so no session of the old context is resumed.
+    pub fn set_context(&self, mut options: ServerOptions) -> Result<(), OptionError> {
+        let mut kept = self.ticket_options.lock().unwrap();
+        options.ticket_keys = options.ticket_keys.or(kept.0);
+        options.session_timeout = options.session_timeout.or(kept.1);
+        let given = (options.ticket_keys, options.session_timeout);
         let context = self.context(options)?;
+        *kept = given;
         *self.default.write().unwrap() = Arc::new(context);
         Ok(())
     }
@@ -254,10 +316,19 @@ impl ServerTls {
     pub unsafe fn set_context_value(&self, options: f64) {
         require_object(options, "options");
         // SAFETY: the context is read before the next allocation.
-        self.set_context(unsafe {
-            ServerOptions::of_context(js_tls_create_secure_context(options))
-        })
-        .unwrap_or_else(|error| throw_option_error(error));
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(options);
+        let context = unsafe {
+            let order = perry_ffi::runtime_get(options.get(), b"honorCipherOrder");
+            let client_order = client_cipher_order(order);
+            let context = ServerOptions::of_context(js_tls_create_secure_context(options.get()));
+            ServerOptions {
+                client_cipher_order: client_order && context.client_cipher_order,
+                ..context
+            }
+        };
+        self.set_context(context)
+            .unwrap_or_else(|error| throw_option_error(error));
     }
 
     /// `server.addContext(name, context)` of a program; throws as Node does.
@@ -288,13 +359,17 @@ impl ServerTls {
 
     /// Whom to ask for a certificate belongs to the server, not to a context.
     fn context(&self, options: ServerOptions) -> Result<Context, OptionError> {
-        Context::new(&ServerOptions {
+        let options = ServerOptions {
             request_cert: self.request_cert,
             accept_unauthorized: self.accept_unauthorized,
             alpn: self.alpn.clone(),
-            ticketer: self.ticketer.clone(),
             ..options
-        })
+        };
+        Context::new(&options)
+    }
+
+    fn tickets(&self) -> Arc<Tickets> {
+        self.default.read().unwrap().tickets.clone()
     }
 
     /// The DER certificate a client that sends no name gets.
@@ -363,13 +438,15 @@ impl Context {
                 "Perry serves TLS 1.2 and 1.3, and these options allow neither".into(),
             ));
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let algorithms = options.algorithms.clone().of_server();
+        let provider = Arc::new(algorithms.provider(&versions));
         let builder = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&versions)
             .map_err(|error| ("ERR_SSL_NO_PROTOCOLS_AVAILABLE", error.to_string()))?;
         let builder = if options.request_cert {
             builder.with_client_cert_verifier(Arc::new(AnyClient {
                 mandatory: !options.accept_unauthorized,
+                algorithms: algorithms.clone(),
             }))
         } else {
             builder.with_no_client_auth()
@@ -377,14 +454,23 @@ impl Context {
         // Each connection resolves with its own `Accepted`.
         let mut config = builder.with_cert_resolver(Arc::new(NoCertificate));
         config.alpn_protocols = options.alpn.clone();
-        if let Some(ticketer) = &options.ticketer {
-            config.ticketer = ticketer.clone();
+        config.ignore_client_order = !options.client_cipher_order;
+        // The storage of rustls knows no `sessionTimeout`. Node has none either:
+        // a TLS 1.2 client without tickets resumes nothing.
+        config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+        let tickets = Tickets::new(options.ticket_keys, options.session_timeout.unwrap_or(300))
+            .map_err(|error| ("ERR_CRYPTO_OPERATION_FAILED", error.to_string()))?;
+        let tickets = Arc::new(tickets);
+        if !options.no_tickets {
+            config.ticketer = tickets.clone();
         }
         let (keys, current) = certified_keys(&options.cert, &options.key)?;
         Ok(Self {
             keys,
             current,
             tls13: versions.contains(&&rustls::version::TLS13),
+            algorithms,
+            tickets,
             clients: options.request_cert.then(|| {
                 let (built_in, ca) = tls::trust(options.ca.as_deref());
                 Arc::new(NodeVerifier::of_clients(built_in, ca))
@@ -513,8 +599,10 @@ impl ResolvesServerCert for Accepted {
         let offered = |it: &CipherSuite| u16::from(*it) >> 8 == 0x13;
         let tls13 = self.default.tls13 && hello.cipher_suites().iter().any(offered);
         let context = self.selected.get_or_init(|| context);
-        let key = context.key_for(hello.signature_schemes(), tls13)?;
-        Some(self.served.get_or_init(|| key).clone())
+        let algorithms = &self.default.algorithms;
+        let schemes = algorithms.allowed(hello.signature_schemes().to_vec());
+        let key = context.key_for(&schemes, tls13)?;
+        Some(algorithms.limit_key(self.served.get_or_init(|| key).clone()))
     }
 }
 
@@ -564,6 +652,7 @@ impl ResolvesServerCert for NoCertificate {
 #[derive(Debug)]
 struct AnyClient {
     mandatory: bool,
+    algorithms: Algorithms,
 }
 
 impl ClientCertVerifier for AnyClient {
@@ -592,6 +681,7 @@ impl ClientCertVerifier for AnyClient {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.algorithms.check(dss)?;
         permissive::verify_possession(message, cert, dss)
     }
 
@@ -601,11 +691,12 @@ impl ClientCertVerifier for AnyClient {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.algorithms.check(dss)?;
         permissive::verify_possession(message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        permissive::offered_schemes()
+        self.algorithms.allowed(permissive::offered_schemes())
     }
 }
 
