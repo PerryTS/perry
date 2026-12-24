@@ -15,6 +15,8 @@ const offers: Record<string, any> = {
   "one cipher": { maxVersion: "TLSv1.2", ciphers: "ECDHE-RSA-AES256-GCM-SHA384" },
   "a cipher of TLS 1.2 keeps TLS 1.3": { ciphers: "ECDHE-RSA-AES256-GCM-SHA384" },
   "a cipher of TLS 1.3": { ciphers: "TLS_CHACHA20_POLY1305_SHA256" },
+  "a cipher of TLS 1.3 and one that not every build has": { ciphers: "TLS_AES_128_GCM_SHA256:DHE-RSA-AES128-GCM-SHA256" },
+  "FIPS": { maxVersion: "TLSv1.2", ciphers: "FIPS:!aECDSA:!AES128" },
   "an alias": { maxVersion: "TLSv1.2", ciphers: "ECDHE+CHACHA20:!aECDSA" },
   "an unknown name between": { maxVersion: "TLSv1.2", ciphers: "FOO:ECDHE-ECDSA-AES128-GCM-SHA256:BAR" },
   "sigalgs of ECDSA": { sigalgs: "ecdsa_secp256r1_sha256" },
@@ -59,10 +61,27 @@ server.listen(0, "127.0.0.1", async () => {
     const shown = (text: any) => (chooses ? text : text.replace(/ TLS_\S+| ECDHE-\S+/, ""));
     console.log(`${name}:`, shown(own), "|", shown(request));
   }
+  const agent = new https.Agent({ ca: cert });
+  const ca: any = 123;
+  const status = await new Promise((done) => {
+    https.get({ host: "127.0.0.1", port, agent, ca, checkServerIdentity: () => undefined }, (response) => {
+      response.resume();
+      done(response.statusCode);
+    }).on("error", (error: any) => done(error.code));
+  });
+  console.log("the ca of the agent wins:", status);
+  agent.destroy();
   server.close();
   tls.DEFAULT_CIPHERS = "NOT_A_CIPHER";
   attempt({});
+  attempt(undefined);
+  attempt(null);
   attempt({ ciphers: "DEFAULT" });
+  try {
+    https.get(`https://127.0.0.1:${port}/`).on("error", (error: any) => console.log("url", error.code));
+  } catch (error: any) {
+    console.log("url throws", error.code);
+  }
 });
 
 for (const ciphers of ["", null, "NOT_A_CIPHER", "!ALL", "TLS_FOO", "ALL@SECLEVEL=9", "DEFAULT@SECLEVEL=1", ":", 1]) {

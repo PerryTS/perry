@@ -267,3 +267,14 @@ fn a_malformed_extra_ca_trusts_nothing_more() {
     let (failure, _) = handshake(&config, "localhost", server(&[&TLS13], None));
     assert!(failure.is_some());
 }
+
+#[test]
+fn a_ca_replaces_the_extra_ones() {
+    let none = turnloop_tls::ClientOptions {
+        ca: Some(Vec::new()),
+        ..options(false, true, true)
+    };
+    let config = client_config(none, now()).unwrap();
+    let (failure, _) = handshake(&config, "localhost", server(&[&TLS13], None));
+    assert!(failure.is_some());
+}
