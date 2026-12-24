@@ -221,7 +221,11 @@ pub(crate) fn process_pending_h2_events() -> i32 {
 /// Dispatch the events queued for `session_handle`, ahead of every other
 /// session's, which keep their place in the queue.
 fn process_session_h2_events(session_handle: i64) {
-    for _ in 0..session_events_first(session_handle) {
+    let count = match H2_PENDING_EVENTS.lock() {
+        Ok(mut pending) => session_events_first(session_handle, &mut pending),
+        Err(_) => return,
+    };
+    for _ in 0..count {
         let Some(event) = super::H2_DRAINED_EVENTS.with(|d| d.borrow_mut().pop_front()) else {
             break;
         };
@@ -232,11 +236,8 @@ fn process_session_h2_events(session_handle: i64) {
 /// Move the events of `session_handle` to the front of the scanned queue and
 /// count them. A listener the pump called can close the session while its later
 /// events wait there, ahead of those still pending.
-fn session_events_first(session_handle: i64) -> usize {
+fn session_events_first(session_handle: i64, pending: &mut Vec<Http2PendingEvent>) -> usize {
     let own = |event: &Http2PendingEvent| event_session(event) == Some(session_handle);
-    let Ok(mut pending) = H2_PENDING_EVENTS.lock() else {
-        return 0;
-    };
     super::H2_DRAINED_EVENTS.with(|d| {
         let mut d = d.borrow_mut();
         let (mut first, rest): (VecDeque<_>, VecDeque<_>) = d.drain(..).partition(own);
@@ -532,9 +533,10 @@ mod tests {
             d.clear();
             d.extend([event(other, "other"), event(closing, "drained")]);
         });
-        push_h2_event(event(closing, "pending"));
+        let mut pending = vec![event(other, "waiting"), event(closing, "pending")];
 
-        assert_eq!(session_events_first(closing), 2);
+        assert_eq!(session_events_first(closing, &mut pending), 2);
+        assert_eq!(pending.len(), 1);
         let order: Vec<String> = crate::server::http2_server::H2_DRAINED_EVENTS.with(|d| {
             d.borrow_mut()
                 .drain(..)

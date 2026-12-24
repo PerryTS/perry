@@ -1237,6 +1237,15 @@ fn an_eof_a_later_poll_reads_waits_only_for_a_queued_immediate() {
     super::poll_phase_begin();
     assert!(!super::defer_eof::park(key, SUBSYSTEM, None));
 
+    // Another socket's parked EOF is no immediate.
+    let other = super::defer_eof::Key::Id(-2);
+    super::defer_eof::note_data(other);
+    assert!(super::defer_eof::park(other, SUBSYSTEM, None));
+    super::defer_eof::note_data(key);
+    super::poll_phase_begin();
+    assert!(!super::defer_eof::park(key, SUBSYSTEM, None));
+    super::defer_eof::purge(other, None);
+
     extern "C" fn noop(
         _closure: *const crate::closure::ClosureHeader,
         _this: crate::closure::JsThis,

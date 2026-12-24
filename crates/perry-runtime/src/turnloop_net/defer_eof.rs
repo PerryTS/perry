@@ -136,7 +136,7 @@ pub(crate) fn pending() -> bool {
 /// between its handlers and an EOF this poll reads, which is delivered at once.
 /// A child's last output and its pipe's end, milliseconds apart, are that case.
 pub(crate) fn poll_phase_begin() {
-    if crate::timer::js_immediate_has_pending() == 0 {
+    if !crate::timer::immediate_queued() {
         DEFER.with(|d| d.borrow_mut().fed.clear());
     }
 }
