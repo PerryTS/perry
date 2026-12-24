@@ -312,6 +312,33 @@ fn the_default_roots_a_program_sets_are_the_only_ones() {
     assert!(!trusts(TEST_CERT));
 }
 
+#[test]
+fn a_shared_configuration_follows_the_default_roots() {
+    let shared = SharedConfig::new();
+    let mut built = 0;
+    let mut connects = |version: u64, pem: &str| {
+        let config = shared.get(
+            &[],
+            |known| {
+                let text = if known == Some(version) { "" } else { pem };
+                (version != 0).then(|| (version, text.into()))
+            },
+            || {
+                built += 1;
+                (&[], true)
+            },
+        );
+        handshake(&config.unwrap(), "localhost", server(&[&TLS13], None))
+            .0
+            .is_none()
+    };
+    assert!(!connects(0, ""));
+    assert!(connects(1, TEST_CA));
+    assert!(connects(1, TEST_CA), "the text comes only once");
+    assert!(!connects(2, ""));
+    assert_eq!(built, 3);
+}
+
 /// Self-signed for `localhost`, with a P-521 key and with an Ed448 one.
 const P521_CERT: &str =
     "MIIB/DCCAV2gAwIBAgIUZ8ExCxVLLWnwJS7iociMoKyZcZEwCgYIKoZIzj0EAwIwFDESMBAGA1UE\

@@ -25,7 +25,7 @@
 //! algorithms are ring's and the ECDSA ones it lacks. The tests pin every copied part to
 //! ring's provider, so a rustls upgrade that changes one fails them.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use turnloop_tls::rustls::{
     self,
@@ -239,6 +239,52 @@ pub fn client_config_trusting(
 ) -> Result<turnloop_tls::ClientConfig, Error> {
     let verifier = NodeVerifier::new(RootCertStore::empty().into(), &[pem], false);
     config_with(verifier, options, unix_seconds)
+}
+
+/// The one configuration of every connection of a client such as `fetch`. It is
+/// built again each time `tls.setDefaultCACertificates` replaces the roots.
+pub struct SharedConfig(Mutex<Option<(u64, Result<turnloop_tls::ClientConfig, String>)>>);
+
+impl SharedConfig {
+    #[allow(clippy::new_without_default, reason = "only statics hold one")]
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// `replaced` is `perry_ffi::replaced_default_ca`. `environment` gives the
+    /// extra PEM texts to trust, and whether to refuse an unauthorized server.
+    pub fn get<'a>(
+        &self,
+        alpn: &[&[u8]],
+        replaced: impl FnOnce(Option<u64>) -> Option<(u64, Vec<u8>)>,
+        environment: impl FnOnce() -> (&'a [Vec<u8>], bool),
+    ) -> Result<turnloop_tls::ClientConfig, String> {
+        let mut built = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let known = built.as_ref().map(|(version, _)| *version);
+        let replaced = replaced(known);
+        let version = replaced.as_ref().map_or(0, |(version, _)| *version);
+        if let Some((_, config)) = built.as_ref().filter(|(it, _)| *it == version) {
+            return config.clone();
+        }
+        let (extra, reject_unauthorized) = environment();
+        let options = turnloop_tls::ClientOptions {
+            alpn: alpn.iter().map(|name| name.to_vec()).collect(),
+            ca: None,
+            extra_ca_pem: extra.join(&b'\n'),
+            reject_unauthorized,
+            enable_sni: true,
+            provider: None,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs());
+        let config = match replaced {
+            Some((_, pem)) => client_config_trusting(pem, options, now),
+            None => client_config(options, now),
+        }
+        .map_err(|e| e.to_string());
+        built.insert((version, config)).1.clone()
+    }
 }
 
 fn config_with(
