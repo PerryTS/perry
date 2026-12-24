@@ -101,7 +101,8 @@ both caches. Unit-split and `emit_ir_only` paths fall through to transport.
 
 Companion artifacts:
 
-- `experiments/llvm-inprocess-spike/` — the Phase 0 spike binary (see below).
+- `crates/perry-codegen/tests/fixtures/llvm-corpus/` — the IR corpora the reader
+  tests use. The Phase 0 spike binary (see below) lives in git history.
 - `crates/perry-codegen/src/inprocess.rs` — the integrated backend
   (`llvm-inprocess` cargo feature).
 - Tracking issue: PerryTS/perry#7241 (Phase 0 answers in the opening post).
@@ -164,7 +165,7 @@ Notably, `main`'s generated IR needs *less* than the brief feared: no
 
 ## What was built
 
-### 1. Spike binary (`experiments/llvm-inprocess-spike/`, standalone workspace)
+### 1. Spike binary (standalone workspace, in git history)
 
 - `demo` mode: builds the table above through the builder API, verifies, runs
   `default<O3>`, emits a `.o`, links with `cc`, executes, and checks the
@@ -365,24 +366,11 @@ on the table.
 ## Reproducing
 
 ```bash
-# Spike (standalone, no Perry workspace impact)
-cd experiments/llvm-inprocess-spike
-LLVM_SYS_221_PREFIX=/opt/homebrew/opt/llvm cargo build --release
-./target/release/perry-llvmc-spike demo demo-out
-
-# A/B through unmodified perry (shim as PERRY_LLVM_CLANG)
-PERRY_LLVM_CLANG=$PWD/target/release/perry-llvmc-spike \
-PERRY_LLVMC_SPIKE_LOG=/tmp/live.log \
-  perry spike.ts -o spike_inproc
-
 # Integrated backend (one binary, flag-gated A/B)
 LLVM_SYS_221_PREFIX=/opt/homebrew/opt/llvm \
   cargo build --profile perry-dev -p perry -p perry-runtime-static \
   -p perry-stdlib-static --features perry/llvm-inprocess
 PERRY_LLVM_INPROCESS=1 perry file.ts -o out   # stderr must show the liveness line
-
-# Corpus A/B (resumable; re-running skips tests already in results.txt)
-experiments/llvm-inprocess-spike/batch_ab.sh /tmp/batch-ab
 ```
 
 ### Linux: getting LLVM 22 where the distro has none
@@ -413,7 +401,7 @@ forwards everything else, including every path query (the real binary answers
 those relative to its own prefix, so the shim needs no `lib/` or `include/`):
 
 ```bash
-experiments/llvm-inprocess-spike/mk_llvm_sys_shim.sh \
+scripts/mk_llvm_sys_shim.sh \
   ~/opt/LLVM-22.1.8-Linux-X64 ~/opt/llvm22-shim
 export LLVM_SYS_221_PREFIX=~/opt/llvm22-shim
 ```
