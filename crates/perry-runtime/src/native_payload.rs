@@ -271,7 +271,7 @@ pub enum PayloadMiss {
 /// `class_id - WEB_BUILTIN_BLOCK_START`; a slot is a GC root (scanned by
 /// [`scan_payload_prototype_roots_mut`]) because every instance's
 /// `[[Prototype]]` points there.
-const PROTOTYPE_SLOTS: usize = 72;
+const PROTOTYPE_SLOTS: usize = 80;
 
 crate::perry_thread_local! {
     static PAYLOAD_PROTOTYPES: [AtomicI64; PROTOTYPE_SLOTS] =

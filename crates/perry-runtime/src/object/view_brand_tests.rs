@@ -128,12 +128,10 @@ fn data_view_is_a_view_but_not_a_typed_array_or_buffer() {
 }
 
 #[test]
-fn backing_stores_and_key_material_are_not_views() {
+fn backing_stores_are_not_views() {
     for (label, brand) in [
         ("ArrayBuffer", buffer::bytes::Brand::ArrayBuffer),
         ("SharedArrayBuffer", buffer::bytes::Brand::SharedArrayBuffer),
-        ("secret key", buffer::bytes::Brand::SecretKey),
-        ("CryptoKey", buffer::bytes::Brand::CryptoKey),
     ] {
         let value = buffer::bytes::from_slice(brand, &[0; 4]);
         assert_eq!(view_brand(value), None, "{label}");
@@ -163,7 +161,6 @@ fn uint8_view_shortcut_agrees_with_the_full_brand() {
         buffer::bytes::Brand::DataView,
         buffer::bytes::Brand::ArrayBuffer,
         buffer::bytes::Brand::SharedArrayBuffer,
-        buffer::bytes::Brand::SecretKey,
     ] {
         let value = buffer::bytes::from_slice(brand, &[0; 4]);
         let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;

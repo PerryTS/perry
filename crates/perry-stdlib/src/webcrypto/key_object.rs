@@ -4,8 +4,9 @@ use crate::crypto::util::{
     ed25519_private_surrogate, ed25519_public_surrogate, key_object, new_key_object,
     parse_ed25519_private_surrogate, parse_ed25519_public_surrogate, parse_p256_signing_key_pem,
     parse_p256_verifying_key_pem, parse_rsa_private_key_pem, parse_rsa_public_key_pem,
-    parse_x25519_private_surrogate, parse_x25519_public_surrogate, x25519_private_surrogate,
-    x25519_public_surrogate, KeyKind as KeyObjectKind, KeyObject, Zeroizing,
+    parse_x25519_private_surrogate, parse_x25519_public_surrogate, with_key,
+    x25519_private_surrogate, x25519_public_surrogate, KeyKind as KeyObjectKind, KeyObject,
+    Zeroizing,
 };
 
 unsafe fn throw_type_error(message: &str) -> ! {
@@ -177,15 +178,12 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
 /// `asymmetricKeyObject.export({ format: "jwk" })`. A private key throws when
 /// `options` has a `passphrase`, because a JWK cannot be encrypted.
 pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64, options: f64) -> f64 {
-    let KeyObject {
-        text,
-        kind,
-        asym_type,
-    } = key_object_receiver(key_bits, "KeyObject.export");
-    if matches!(kind, KeyObjectKind::Private) {
-        crate::crypto::util::refuse_jwk_export_encryption(options.to_bits());
-    }
-    key_object_jwk(&text, kind, asym_type)
+    with_key(key_object_receiver(key_bits, "KeyObject.export"), |key| {
+        if matches!(key.kind, KeyObjectKind::Private) {
+            crate::crypto::util::refuse_jwk_export_encryption(options.to_bits());
+        }
+        key_object_jwk(&key.text, key.kind, key.asym_type)
+    })
 }
 
 /// The asymmetric KeyObject a method of the name `method` is called on.
@@ -267,21 +265,9 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
         crate::crypto::key_encoding::parse_key_encoding(options, "options", kind, key_type);
     // Reading the options can move the key.
     let text = key_object_receiver(key.get_nanbox_f64(), "KeyObject.export").text;
-    encoding.encode(&text, kind, asym_type)
-}
-
-/// Read a registered CryptoKey's raw material straight out of its BufferHeader.
-///
-/// SAFETY: callers must have resolved `addr` through `lookup_crypto_key` first,
-/// which only succeeds for an address the WebCrypto key factories registered —
-/// i.e. a live `BufferHeader` holding the key material.
-///
-/// `bytes_from_jsvalue` cannot be used here: it gates on `is_registered_buffer`,
-/// which is exactly the thread-local check #6302 is about — a CryptoKey whose
-/// metadata resolves through the process-global registry still has readable
-/// bytes at `addr`.
-unsafe fn crypto_key_bytes(addr: usize) -> Vec<u8> {
-    buffer_payload_copy(addr)
+    with_key((text, encoding), |(text, encoding)| {
+        encoding.encode(text, kind, asym_type)
+    })
 }
 
 /// Re-encode an asymmetric CryptoKey's WebCrypto key material (SPKI/PKCS#8 DER
@@ -356,8 +342,7 @@ fn asymmetric_key_surrogate(mat: CryptoKeyMaterial, bytes: &[u8]) -> Option<(Str
 
 /// `crypto.KeyObject.from(cryptoKey)` for **asymmetric** CryptoKeys (#6302).
 ///
-/// The runtime handles the secret-key shape itself (a Buffer flagged as a
-/// secret key); public/private keys need the encoders above, so
+/// The runtime converts a secret key itself; public/private keys need the encoders above, so
 /// `native_module_crypto_key_object::key_object_from` routes them here through
 /// the WebCrypto dispatch hook. The result is what `createPublicKey()` and
 /// `createPrivateKey()` hand back.
@@ -373,8 +358,9 @@ pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f
             throw_type_error("KeyObject.from() received a secret key on the asymmetric path")
         }
     };
-    let bytes = crypto_key_bytes(addr);
-    let (surrogate, asym_type) = asymmetric_key_surrogate(mat, &bytes).unwrap_or_else(|| {
+    // The bytes are gone before the throw, which skips destructors.
+    let surrogate = asymmetric_key_surrogate(mat, &crypto_key_bytes(key_bits.to_bits()));
+    let (surrogate, asym_type) = surrogate.unwrap_or_else(|| {
         let message = format!(
             "KeyObject.from() does not support {:?} {} keys",
             mat.algo,
@@ -390,7 +376,7 @@ pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f
     } else {
         KeyObjectKind::Public
     };
-    new_key_object(&surrogate, kind, asym_type)
+    new_key_object(&Zeroizing::new(surrogate), kind, asym_type)
 }
 
 /// Modulus bit length and big-endian public exponent of an RSA CryptoKey's
@@ -423,9 +409,9 @@ pub(super) unsafe fn js_webcrypto_set_rsa_key_algorithm_fields(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let algorithm = scope.root_nanbox_f64(algorithm_bits);
     let addr = strip_ptr(key_bits.to_bits());
-    let Some((bits, exponent)) = lookup_crypto_key(addr)
-        .and_then(|mat| rsa_modulus_bits_and_exponent(mat.kind, &crypto_key_bytes(addr)))
-    else {
+    let Some((bits, exponent)) = lookup_crypto_key(addr).and_then(|mat| {
+        rsa_modulus_bits_and_exponent(mat.kind, &crypto_key_bytes(key_bits.to_bits()))
+    }) else {
         return undefined;
     };
     let set = |name: &[u8], value: JSValue| {

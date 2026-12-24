@@ -35,11 +35,11 @@ pub(crate) fn fs_thread_codec() -> Option<&'static FsThreadCodec> {
     }
 }
 
-/// Reads and builds asymmetric `KeyObject`s for the serializer. Set where the
+/// Reads and builds `KeyObject`s and `CryptoKey`s for the serializer. Set where the
 /// first one is made, so a program without keys does not link `key_object`.
 pub(crate) struct KeyThreadCodec {
-    pub read: fn(f64) -> Option<crate::key_object::AsymmetricKey>,
-    pub build: fn(crate::key_object::AsymmetricKey) -> f64,
+    pub read: fn(f64) -> Option<crate::key_object::KeyCopy>,
+    pub build: fn(crate::key_object::KeyCopy) -> f64,
 }
 
 static KEY_THREAD_CODEC: Hook<&'static KeyThreadCodec> = Hook::empty();

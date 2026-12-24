@@ -1367,6 +1367,9 @@ unsafe fn format_object_as_json(
             crate::native_class_ids::CRYPTO_PRIVATE_KEY => {
                 Some("PrivateKeyObject [KeyObject]".to_string())
             }
+            crate::native_class_ids::CRYPTO_SECRET_KEY => {
+                Some("SecretKeyObject [KeyObject]".to_string())
+            }
             _ => crate::object::class_name_for_id(class_id).filter(|name| !name.is_empty()),
         }
     };

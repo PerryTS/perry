@@ -52,7 +52,7 @@ fn view_cell(value: f64) -> Option<usize> {
     let base = ty & !crate::codegen_abi::BYTES_TYPE_VIEW;
     let buffer_itself = base == crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER
         || base == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER;
-    (!buffer_itself && !super::is_key_cell(addr)).then_some(addr)
+    (!buffer_itself).then_some(addr)
 }
 
 /// Whether `view` is a view over a SharedArrayBuffer.

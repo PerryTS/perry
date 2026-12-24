@@ -84,7 +84,7 @@ fn remembers(sv: &SerializedValue) -> bool {
             | SerializedValue::Set(_)
             | SerializedValue::Error { .. }
             | SerializedValue::RegExp { .. }
-            | SerializedValue::AsymmetricKey(_)
+            | SerializedValue::Key(_)
     )
 }
 
@@ -291,7 +291,7 @@ impl<'s, 'm> Reader<'s, 'm> {
                 // process-wide.
                 None => TAG_UNDEFINED,
             },
-            SerializedValue::AsymmetricKey(key) => match key_thread_codec() {
+            SerializedValue::Key(key) => match key_thread_codec() {
                 Some(codec) => (codec.build)(key.clone()).to_bits(),
                 // Set before the first key exists, process-wide.
                 None => TAG_UNDEFINED,

@@ -189,19 +189,15 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
             &format!("Unsupported key usage for {name} key"),
         );
     }
-    let private = buffer_payload_copy(strip_ptr(key.get_nanbox_u64()));
+    let private = crypto_key_bytes(key.get_nanbox_u64());
     let Some(public) = public_key_material(mat.algo, &private) else {
         return reject_with_dom_exception("OperationError", "The operation failed");
     };
-    let buf = alloc_crypto_key_from_slice(&public);
-    if buf.is_null() {
-        return reject_with_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    let key = make_crypto_key(
+        public,
         CryptoKeyMaterial::new(mat.algo, mat.hash, KeyKind::Public, true, requested),
     );
-    resolve_with_bits(JSValue::pointer(buf.cast()).bits())
+    resolve_with_bits(key)
 }
 
 #[cfg(test)]
