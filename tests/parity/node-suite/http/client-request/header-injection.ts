@@ -6,7 +6,7 @@ import net from "node:net";
 const raw = net.createServer((socket) => {
   socket.on("error", () => {});
   socket.once("data", (data) => {
-    const lines = String(data).split("\r\n").filter((line) => /^x-/i.test(line));
+    const lines = String(data).split("\r\n").filter((line) => /^x-/i.test(line)).sort();
     console.log("  sent", JSON.stringify(lines));
     socket.end("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
   });
