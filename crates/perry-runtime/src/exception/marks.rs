@@ -171,7 +171,13 @@ pub(crate) fn eh_check_enabled() -> bool {
 /// every entry still on the stack must belong to the catching frame or a
 /// frame above it.
 pub(crate) fn check_marks(marks: impl AsRef<[usize]>, sp: usize, stack: &str) {
-    let marks = marks.as_ref();
+    check_mark_list(marks.as_ref(), sp, stack);
+}
+
+/// One copy for all stacks, away from the landing pad's own code.
+#[cold]
+#[inline(never)]
+fn check_mark_list(marks: &[usize], sp: usize, stack: &str) {
     if let Some((i, &m)) = marks.iter().enumerate().find(|&(_, &m)| m < sp) {
         eprintln!(
             "perry: FATAL: PERRY_EH_CHECK: {stack} stack entry {i} of {} (mark {m:#x}) belongs \
@@ -300,6 +306,8 @@ impl<T> CatchStack<T> {
     }
 
     /// The marks, bottom to top (`PERRY_EH_CHECK`).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn marks(&self) -> Vec<usize> {
         self.entries.iter().map(|&(mark, _)| mark).collect()
     }
@@ -371,8 +379,14 @@ macro_rules! catch_stacks {
             )*
             crate::ui_text_registry::ui_owners_unwind_to(sp);
             if eh_check_enabled() {
-                $( $(#[$attr])* $check(sp); )*
+                check_managed_stacks(sp);
             }
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn check_managed_stacks(sp: usize) {
+            $( $(#[$attr])* $check(sp); )*
         }
 
         #[cfg(all(test, not(windows)))]

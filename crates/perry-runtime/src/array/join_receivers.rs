@@ -14,7 +14,7 @@ static JOIN_RECEIVERS: crate::exception::marks::CatchStackKey<u64> =
 
 /// `value` is being joined. The entry of an array that has grown since may
 /// name its old head.
-#[inline]
+#[inline(never)]
 pub(super) fn contains(value: f64) -> bool {
     let bits = value.to_bits();
     JOIN_RECEIVERS.with(|receivers| {
@@ -37,8 +37,12 @@ impl Joining {
     /// `#[inline(always)]`: the frame mark is the owner's.
     #[inline(always)]
     pub(super) fn enter(value: f64) -> Self {
+        Self::push(crate::exception::frame_mark(), value)
+    }
+
+    #[inline(never)]
+    fn push(mark: usize, value: f64) -> Self {
         crate::stack_guard::check_native_stack();
-        let mark = crate::exception::frame_mark();
         JOIN_RECEIVERS.with(|receivers| {
             let mut receivers = receivers.borrow_mut();
             let depth = receivers.len();
@@ -49,6 +53,7 @@ impl Joining {
 }
 
 impl Drop for Joining {
+    #[inline(never)]
     fn drop(&mut self) {
         JOIN_RECEIVERS.with(|receivers| receivers.borrow_mut().truncate(self.0));
     }
@@ -63,6 +68,7 @@ pub(crate) fn scan_join_receivers_mut(visitor: &mut crate::gc::RuntimeRootVisito
 }
 
 /// Landing pad at stack pointer `sp`: drop the joins the throw abandoned.
+#[inline(never)]
 pub(crate) fn join_receivers_unwind_to(sp: usize) {
     JOIN_RECEIVERS.with(|receivers| {
         receivers.borrow_mut().unwind_to(sp);
