@@ -114,7 +114,7 @@
 //! `tests/parity/language/typed-array/ta-hold-rebind.ts`, whose held global
 //! is replaced by a valueOf running inside a call of the loop, must then
 //! differ from node. A collection alone never makes a held pair stale: byte
-//! cells are old-arena cells and never move (`ta-hold-gc.ts` is a stress case).
+//! cells never move (`BYTE_CELLS_MOVE`; `ta-hold-gc.ts` is a stress case).
 use std::collections::BTreeMap;
 
 use perry_hir::{Expr, Stmt};
@@ -124,10 +124,13 @@ use super::FnCtx;
 use crate::block::TaHold;
 use crate::types::{DOUBLE, I1, I32, I64, I8};
 
-/// The zeroed frame cell a non-owner addresses at the inline entry
-/// computation: the handle sits this far into it.
+/// The zeroed cell a non-owner addresses at the inline entry computation:
+/// the handle sits this far into it.
 const EMPTY_HANDLE_OFFSET: i64 = 16;
 const EMPTY_BYTES: u32 = 64;
+/// Name prefix of the module's constant empty cell ([`empty_cell_global`]).
+const EMPTY_CELL: &str = "perry_ta_hold_empty";
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
 const _: () = assert!(crate::target_layout::GC_HEADER_SIZE_BYTES as i64 <= EMPTY_HANDLE_OFFSET);
 const _: () =
     assert!(crate::runtime_abi::BYTES_STORE as i64 + 8 + EMPTY_HANDLE_OFFSET <= EMPTY_BYTES as i64);
@@ -1151,8 +1154,49 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     true
 }
 
+/// R-TA-HOLD-EMPTY: `PERRY_TA_HOLD_EMPTY=0` keeps the empty cell in the frame
+/// of every function with a hold, zeroed at its entry.
+fn constant_empty_cell() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_TA_HOLD_EMPTY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// The module's empty cell (no `@`). It carries the module prefix for the
+/// reason `LlModule::null_guard_global` does.
+fn empty_cell_global(module_prefix: &str) -> String {
+    format!("{EMPTY_CELL}_{module_prefix}")
+}
+
+/// Define the module's empty cell; a module without a hold drops it.
+///
+/// It is a constant: nothing may write it. The held base of a non-owner lies
+/// inside the cell (its flags are zero, so the elements count as inline), and
+/// its held length is 0. A store through a held base therefore
+/// - tested its index below that length, or
+/// - is an in-bounds site (R-TA-INBOUNDS), or
+/// - tested its index below a constant length (R-TA-LEN-CONST).
+///
+/// The last two do not see a held length of 0. Their site's proof carries
+/// them: every value of the binding is an owner of that length. A `var` or an
+/// unassigned `let` keeps `undefined` among its values and has no such proof,
+/// and a `const` or `let` read before its declaration ran throws in front of
+/// the access (`typed-array/fixed-length-before-birth.ts`).
+pub(crate) fn define_empty_cell(module: &mut crate::module::LlModule, module_prefix: &str) {
+    if constant_empty_cell() {
+        module.add_raw_global(format!(
+            "@{} = internal constant [{EMPTY_BYTES} x i8] zeroinitializer, align 8",
+            empty_cell_global(module_prefix)
+        ));
+    }
+}
+
 /// The frame slots of the hold of `id`, made on its first served region. One
-/// zeroed empty cell per function, shared by every hold.
+/// zeroed empty cell, shared by every hold.
 fn materialize_slots(ctx: &mut FnCtx<'_>, id: u32) {
     if ctx
         .ta_held
@@ -1163,6 +1207,9 @@ fn materialize_slots(ctx: &mut FnCtx<'_>, id: u32) {
     }
     let empty = match ctx.ta_held.values().find(|(_, h)| !h.empty.is_empty()) {
         Some((_, h)) => h.empty.clone(),
+        None if constant_empty_cell() => {
+            format!("@{}", empty_cell_global(ctx.strings.module_prefix()))
+        }
         None => {
             let cell = ctx.func.alloca_entry_bytes_aligned(EMPTY_BYTES, 8);
             ctx.func
@@ -1596,8 +1643,8 @@ fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
 /// storage can move, at a call, and every call in the live region is
 /// followed by the refresh. Anything else: length 0 (every access takes the
 /// one slow exit). Every load addresses a cell the previous select admitted
-/// or the zeroed frame cell (a zero link and a zero owner word select the
-/// frame cell again), so nothing dereferences a non-cell.
+/// or the zeroed empty cell (a zero link and a zero owner word select the
+/// empty cell again), so nothing dereferences a non-cell.
 fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     let value = blk.load(DOUBLE, &hold.source);
     let (len, data) = view_pair(blk, &value, &hold.empty, &hold.brands);

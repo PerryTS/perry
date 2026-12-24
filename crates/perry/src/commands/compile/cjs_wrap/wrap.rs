@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
+use super::super::package_wildcard::RequirePackages;
 use super::dead_branches::{BranchDefines, BranchEnv};
 use super::package_patches::{
     is_depd_index_path, is_function_bind_implementation_path, is_safe_buffer_path,
@@ -82,7 +83,7 @@ fn resolved_native_addon(
 fn resolve_compiled_require_target(
     specifier: &str,
     source_path: &Path,
-    compile_packages: Option<&HashSet<String>>,
+    compile_packages: Option<RequirePackages<'_>>,
 ) -> Option<PathBuf> {
     if let Some(target) =
         super::super::resolve::resolve_relative_require_path(specifier, source_path)
@@ -97,15 +98,30 @@ fn resolve_compiled_require_target(
     }
     let packages = compile_packages?;
     let (package, _) = super::super::resolve::parse_package_specifier(specifier);
-    if !packages.contains("*") && !packages.contains(&package) {
+    if !packages.takes(&package, source_path) {
         return None;
     }
-    let target = source_path.parent().and_then(|module_dir| {
-        super::super::collect_modules::static_require_transform::resolve_static_require(
-            module_dir, specifier, None,
-        )
-    })?;
+    let target = required_package_file(specifier, source_path)?;
     (target.extension().and_then(|extension| extension.to_str()) != Some("node")).then_some(target)
+}
+
+/// The file a `require` of a package is compiled from. The wrapper imports it
+/// by path, and the resolver takes a TypeScript source beside a JavaScript
+/// file: whether the target is CommonJS is a question about that source.
+fn required_package_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    let published = published_package_file(specifier, source_path)?;
+    super::super::resolve::resolve_with_extensions(&published)?
+        .canonicalize()
+        .ok()
+}
+
+/// The file Node loads for a `require` of a package.
+fn published_package_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    super::super::collect_modules::static_require_transform::resolve_static_require(
+        source_path.parent()?,
+        specifier,
+        None,
+    )
 }
 
 /// The compiled CommonJS module a literal `require(specifier)` names, when
@@ -116,7 +132,7 @@ fn resolve_compiled_require_target(
 pub(crate) fn static_edge_target(
     specifier: &str,
     source_path: &Path,
-    compile_packages: Option<&HashSet<String>>,
+    compile_packages: Option<RequirePackages<'_>>,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
 ) -> Option<PathBuf> {
     let normalized = specifier.strip_prefix("node:").unwrap_or(specifier);
@@ -295,7 +311,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
         source_path,
         target,
         is_entry_module,
-        compile_packages,
+        compile_packages.map(RequirePackages::from),
         None,
         None,
         false,
@@ -315,7 +331,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     source_path: &Path,
     target: Option<&str>,
     is_entry_module: bool,
-    compile_packages: Option<&HashSet<String>>,
+    compile_packages: Option<RequirePackages<'_>>,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
     demanded_exports: Option<&std::collections::BTreeSet<String>>,
     closed_program: bool,
@@ -383,7 +399,7 @@ fn wrap_form(
     source_path: &Path,
     target: Option<&str>,
     is_entry_module: bool,
-    compile_packages: Option<&HashSet<String>>,
+    compile_packages: Option<RequirePackages<'_>>,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
     demanded_exports: Option<&std::collections::BTreeSet<String>>,
     closed_program: bool,
@@ -797,6 +813,10 @@ fn wrap_form(
         .map(|(_, _, range)| *range)
         .collect();
 
+    // The deferred specifiers whose `require` returns the target's default.
+    // Reading the binding of a constant (`const x = {}; export default x`) does
+    // not initialize the target; taking its namespace as a value does.
+    let mut deferred_defaults: HashSet<&str> = HashSet::new();
     let imports = require_specs
         .iter()
         .zip(import_local_names.iter())
@@ -836,13 +856,9 @@ fn wrap_form(
                 && !std::path::Path::new(spec).is_absolute()
                 && compile_packages.is_none_or(|packages| {
                     let (package_name, _) = super::super::resolve::parse_package_specifier(spec);
-                    packages.contains("*") || packages.contains(&package_name)
+                    packages.takes(&package_name, source_path)
                 }) {
-                source_path.parent().and_then(|module_dir| {
-                    super::super::collect_modules::static_require_transform::resolve_static_require(
-                        module_dir, spec, None,
-                    )
-                })
+                required_package_file(spec, source_path)
             } else {
                 required_file_an_import_misses(spec, source_path)
             };
@@ -878,6 +894,19 @@ fn wrap_form(
                 format!("'{import_spec}'")
             };
             if let Some(target) = es_module {
+                if resolved_require_path.is_some()
+                    && published_package_file(spec, source_path).is_some_and(|published| {
+                        super::required_esm::stands_for_module_exports(&target, &published)
+                    })
+                {
+                    if !lazy_specs.contains(spec)
+                        || resolve_compiled_require_target(spec, source_path, compile_packages)
+                            .is_none()
+                    {
+                        return format!("import {local} from {source_literal};");
+                    }
+                    deferred_defaults.insert(spec.as_str());
+                }
                 return super::required_esm::import_statement(&target, local, &source_literal);
             }
             // A static edge reads the target's record binding; the default
@@ -978,6 +1007,11 @@ fn wrap_form(
                         } else {
                             String::new()
                         };
+                        let of_default = match deferred_defaults.contains(spec.as_str()) {
+                            true if missing.is_empty() => ", undefined, true",
+                            true => ", true",
+                            false => "",
+                        };
                         // #10754: the registry initializes the target whatever
                         // its export shape, but it only holds EXPORTS for a
                         // target that publishes them — which is every
@@ -1007,7 +1041,7 @@ fn wrap_form(
                         // limit of wasmtime and wasm-tools.
                         uses_deferred_helper.set(true);
                         format!(
-                            "const required = __perry_cjs_require_deferred({path:?}, () => {local}{missing}); const __perry_rec = __perry_cjs_c[{path:?}]; if (__perry_rec !== undefined && __perry_rec.loaded === true) {local}__rec = __perry_rec; return required;",
+                            "const required = __perry_cjs_require_deferred({path:?}, () => {local}{missing}{of_default}); const __perry_rec = __perry_cjs_c[{path:?}]; if (__perry_rec !== undefined && __perry_rec.loaded === true) {local}__rec = __perry_rec; return required;",
                             path = perry_hir::source_remap::baked_path_of(target),
                             local = local,
                         )
@@ -1110,7 +1144,7 @@ fn wrap_form(
     // the target, so it is read only when the registry has no such module. A JSON
     // file has no cache entry in a closed program: the registry's value stands.
     let deferred_helper = if uses_deferred_helper.get() {
-        r#"    function __perry_cjs_require_deferred(path, fallback, missing) {
+        r#"    function __perry_cjs_require_deferred(path, fallback, missing, ofDefault) {
         const childBefore = __perry_cjs_c[path];
         __perry_cjs_set_pending(module);
         let required;
@@ -1124,7 +1158,10 @@ fn wrap_form(
         } finally {
             __perry_cjs_set_pending(undefined);
         }
-        if (required === undefined && !__perry_has_path_module(path)) required = fallback();
+        if (required === undefined && !__perry_has_path_module(path)) {
+            required = fallback();
+            if (ofDefault) required = required.default;
+        }
         if (missing !== undefined && childBefore && childBefore.loaded === false && required != null && (typeof required === 'object' || typeof required === 'function')) {
             // #10178: this scan only nominates possible misses. __export helpers
             // and class statics can already be present on a replacement

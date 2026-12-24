@@ -1,0 +1,1 @@
+Nine compiler switches that were missing from the build cache key are in it now, so changing one no longer reuses an object compiled with the other setting. The test that looks for missing ones also follows helper functions that read a switch by name.

@@ -34,7 +34,7 @@
 //!
 //! Safety mirrors the dense-loop fast copies: the fast copies' statements
 //! cannot write memory (no stores/calls admitted), typed-array storage never
-//! moves and view backings are thread-lifetime allocations, and plain-array
+//! moves (`BYTE_CELLS_MOVE`) and view backings are thread-lifetime allocations, and plain-array
 //! loads re-derive the element base from the binding's slot at every access,
 //! so a GC triggered by an allocating scalar op (string concat) cannot leave
 //! a stale pointer behind.
@@ -53,6 +53,8 @@ use crate::expr::{
     TypedFeedbackContract, TypedFeedbackKind,
 };
 use crate::types::{DOUBLE, I1, I32, I64};
+
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
 
 /// Minimum number of masked static-window reads on eligible arrays a region
 /// must contain before the probe call + region duplication pays for itself.
