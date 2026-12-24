@@ -601,10 +601,26 @@ pub(crate) fn lower_ident_assignment(
             byte_end: 0,
         });
     }
-    if let Some(env_id) = with_envs.into_iter().next() {
+    if let Some((outermost, inner)) = with_envs.split_last() {
+        // The nearest object that has the name takes the write.
+        let object = inner
+            .iter()
+            .rev()
+            .fold(Expr::LocalGet(*outermost), |outer, env| Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::ExternFuncRef {
+                    name: "js_with_env_holding".to_string(),
+                    param_types: vec![Type::Any; 3],
+                    return_type: Type::Any,
+                }),
+                args: vec![Expr::LocalGet(*env), Expr::String(name.clone()), outer],
+                type_args: Vec::new(),
+                byte_offset,
+                callee_text: None,
+            });
         let fallback = with_set_fallback_for_ident(ctx, &name);
         return Ok(Expr::WithSet {
-            object: Box::new(Expr::LocalGet(env_id)),
+            object: Box::new(object),
             property: name,
             value,
             fallback,
@@ -1437,6 +1453,19 @@ pub(super) fn lower_super_update(
     let home = super::expr_misc::super_home(ctx)
         .ok_or_else(|| anyhow!("super property outside of a method"))?;
     let reference = SuperReference::lower(ctx, home, &target.prop)?;
+    let body = read_step_store(ctx, update, reference.read(), |_, value| {
+        Ok(reference.store(value))
+    })?;
+    Ok(reference.bind(body))
+}
+
+/// The value of `++r` or `r--` for a reference with its own read and store.
+pub(super) fn read_step_store(
+    ctx: &mut LoweringContext,
+    update: &ast::UpdateExpr,
+    read: Expr,
+    store: impl FnOnce(&mut LoweringContext, Expr) -> Result<Expr>,
+) -> Result<Expr> {
     let byte_offset = update.span.lo.0;
     let negate = |value: Expr| Expr::Unary {
         op: UnaryOp::Neg,
@@ -1454,7 +1483,7 @@ pub(super) fn lower_super_update(
             right: Box::new(one),
         })
     };
-    let store = reference.store(Expr::Conditional {
+    let stepped = Expr::Conditional {
         byte_offset,
         condition: Box::new(Expr::Compare {
             byte_offset,
@@ -1464,19 +1493,20 @@ pub(super) fn lower_super_update(
         }),
         then_expr: step(Expr::BigInt("1".to_string())),
         else_expr: step(Expr::Integer(1)),
-    });
+    };
+    let store = store(ctx, stepped)?;
     let body = Expr::ScopedTemp {
         id: old,
         // Two negations are ToNumeric: they keep a BigInt and every Number,
         // convert the rest once and throw for a Symbol.
-        value: Box::new(negate(negate(reference.read()))),
+        value: Box::new(negate(negate(read))),
         body: Box::new(if update.prefix {
             store
         } else {
             Expr::Sequence(vec![store, Expr::LocalGet(old)])
         }),
     };
-    Ok(reference.bind(body))
+    Ok(body)
 }
 
 /// A `super` property that is read and then written: its key expression runs

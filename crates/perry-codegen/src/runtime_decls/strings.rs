@@ -1883,6 +1883,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // with-statement implicit-global sentinel (HOLE) helpers.
     module.declare_function("js_with_implicit_unset", DOUBLE, &[]);
     module.declare_function("js_with_implicit_read", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_with_env_holding", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     // Iterator-protocol result validation (for-of lazy loop).
     module.declare_function("js_iterator_result_validate", DOUBLE, &[DOUBLE]);
     module.declare_function("js_for_of_next", DOUBLE, &[DOUBLE]);

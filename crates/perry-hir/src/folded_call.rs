@@ -261,6 +261,74 @@ pub fn native_receiver_dispatch(module: &str, method: &str) -> bool {
     fs_receiver_dispatch(module, method) || matches!(module, "async_hooks" | "node:async_hooks")
 }
 
+/// The test that a receiver under a native class tag is a value of that class.
+/// The tag follows the variable, not the value it holds: another assignment or
+/// another caller may give an object of the program, which runs its own member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeRowReceiver {
+    /// The class's values are registry ids.
+    Handle,
+    /// The class's values are registry ids or `net` and `http` payload objects.
+    Transport,
+    /// The class's values are the classic stream objects of the runtime.
+    Stream,
+    /// The class's values are the runtime's Worker objects.
+    Worker,
+    /// The class's values are ordinary objects that hold their own methods.
+    Object,
+}
+
+/// The receiver test of the codegen table row that `NativeMethodCall { module,
+/// object: Some(_), method }` selects, for the modules whose rows trust it.
+/// `iterator` is no member of the program: `for await` asks for it.
+pub fn native_row_receiver(module: &str, method: &str) -> Option<NativeRowReceiver> {
+    if method == "iterator" {
+        return None;
+    }
+    Some(match module.strip_prefix("node:").unwrap_or(module) {
+        "http2" | "tls" | "readline" => NativeRowReceiver::Handle,
+        "http" | "https" | "net" => NativeRowReceiver::Transport,
+        "stream" => NativeRowReceiver::Stream,
+        "worker_threads" => NativeRowReceiver::Worker,
+        "dns" | "dns/promises" => NativeRowReceiver::Object,
+        _ => return None,
+    })
+}
+
+/// What the program wrote for a `NativeMethodCall` that has a receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeRowMember<'a> {
+    Get(&'a str),
+    Set(&'a str),
+    Call(&'a str),
+}
+
+/// A property read of a native class is lowered to a call without arguments of
+/// its getter's row, and a property write to one of `__set_<name>`.
+pub fn native_row_member<'a>(module: &str, method: &'a str, argc: usize) -> NativeRowMember<'a> {
+    if let Some(name) = method.strip_prefix("__get_") {
+        return NativeRowMember::Get(name);
+    }
+    if let Some(name) = method.strip_prefix("__set_") {
+        return NativeRowMember::Set(name);
+    }
+    let getter = argc == 0
+        && match module.strip_prefix("node:").unwrap_or(module) {
+            "stream" => crate::lower::is_classic_stream_getter_name(method),
+            "readline" => matches!(method, "line" | "terminal"),
+            "http" | "https" => {
+                crate::lower::is_http_incoming_message_runtime_property_name(method)
+                    || crate::lower::is_http_server_response_runtime_property_name(method)
+            }
+            _ => false,
+        };
+    if getter {
+        NativeRowMember::Get(method)
+    } else {
+        NativeRowMember::Call(method)
+    }
+}
+
 /// Is `NativeMethodCall { module, object: None, method }` the HIR's fold of
 /// `new <module>.<method>(..args)`, `new` of the realm constructor
 /// `node:<module>.<method>`? Both lowering sites (`new inspector.Session()`
@@ -898,6 +966,38 @@ mod tests {
 
     fn lit(n: f64) -> Expr {
         Expr::Number(n)
+    }
+
+    /// A row that trusts its receiver names the test of it, and the member
+    /// another object runs is the one the program wrote.
+    #[test]
+    fn a_native_row_names_its_receiver_and_its_member() {
+        use super::{native_row_member, native_row_receiver, NativeRowMember, NativeRowReceiver};
+        for (kind, modules) in [
+            (NativeRowReceiver::Handle, ["http2", "tls", "node:readline"]),
+            (NativeRowReceiver::Transport, ["http", "node:https", "net"]),
+        ] {
+            for module in modules {
+                assert_eq!(native_row_receiver(module, "x"), Some(kind), "{module}");
+            }
+        }
+        assert_eq!(native_row_receiver("readline", "iterator"), None);
+        assert_eq!(native_row_receiver("events", "on"), None);
+        for (module, method, argc, member) in [
+            ("http", "end", 0, NativeRowMember::Call("end")),
+            ("http", "statusCode", 0, NativeRowMember::Get("statusCode")),
+            ("http", "__get_method", 0, NativeRowMember::Get("method")),
+            (
+                "http",
+                "__set_statusCode",
+                1,
+                NativeRowMember::Set("statusCode"),
+            ),
+            ("readline", "line", 0, NativeRowMember::Get("line")),
+            ("readline", "line", 1, NativeRowMember::Call("line")),
+        ] {
+            assert_eq!(native_row_member(module, method, argc), member);
+        }
     }
 
     /// Every entry answers the three things the diamond needs, and the method

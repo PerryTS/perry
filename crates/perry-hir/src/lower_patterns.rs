@@ -201,9 +201,12 @@ pub(crate) fn lower_assign_target_to_expr(
     match target {
         ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) => {
             let name = ident.id.sym.to_string();
-            if let Some(id) = ctx.lookup_local(&name) {
+            let in_with = !ctx.active_with_envs_for_ident(&name).is_empty();
+            if let Some(id) = ctx.lookup_local(&name).filter(|_| !in_with) {
                 Ok(Expr::LocalGet(id))
             } else {
+                // Inside `with` its object is asked for the name first.
+                //
                 // Unresolved / global compound-assignment target. The current
                 // value is obtained via GetValue on the reference, so the read
                 // must follow the same resolution as a bare identifier read:

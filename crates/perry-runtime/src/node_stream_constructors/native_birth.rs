@@ -90,6 +90,26 @@ pub(crate) fn init_readable_in_slots(this: f64) -> bool {
     true
 }
 
+/// May a row of the classic stream methods take `value`? Its shape is the one
+/// the runtime gives a stream at birth, so it has no member of the program's.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_stream_is_own_instance(value: f64) -> i32 {
+    use crate::object::runtime_layouts as rl;
+    let shape = crate::object::field_get_set::runtime_read_site::object_receiver(value)
+        // SAFETY: `object_receiver` names a live object.
+        .map(|obj| unsafe { (*obj).parent_class_id });
+    i32::from(shape.is_some_and(|word| {
+        matches!(
+            word,
+            rl::PASSTHROUGH::WORD
+                | rl::TRANSFORM::WORD
+                | rl::DUPLEX::WORD
+                | rl::READABLE::WORD
+                | rl::WRITABLE::WORD
+        )
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +181,20 @@ mod tests {
             ))
         };
         assert_eq!(names(fast), names(slow));
+    }
+
+    #[test]
+    fn a_stream_with_a_member_of_its_own_leaves_the_native_rows() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let stream = js_node_stream_passthrough_new(undefined);
+        assert_eq!(js_node_stream_is_own_instance(stream), 1);
+        let key = crate::string::js_string_from_bytes(b"write".as_ptr(), 5);
+        let object = object_ptr_from_value(stream).unwrap() as *mut ObjectHeader;
+        crate::object::js_object_set_field_by_name(object, key, 1.0);
+        for other in [stream, undefined, 5.0] {
+            assert_eq!(js_node_stream_is_own_instance(other), 0);
+        }
     }
 }

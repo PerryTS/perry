@@ -9,7 +9,7 @@ use super::reflect_args::{take_reflect_ktp_args, take_reflect_kvtp_args, take_re
 use crate::ir::*;
 use crate::types::Type;
 
-use super::super::{is_generator_call_expr, lower_expr, LoweringContext};
+use super::super::{is_generator_call_expr, LoweringContext};
 use super::os::user_info_expr_for_call;
 
 mod buffer_statics;
