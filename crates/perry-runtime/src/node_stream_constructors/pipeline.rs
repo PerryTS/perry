@@ -1,42 +1,61 @@
 //! node:stream — `Duplex.from`, `compose`, `finished`, `pipeline` and
 //! `duplexPair` (split out of node_stream_constructors.rs for the 2000-line
 //! file-size gate, #1987).
+use super::builders::read_from;
 use super::*;
 use crate::closure::{js_closure_get_capture_f64, ClosureHeader};
 
-fn attach_duplex_readable_source(duplex: f64, source: f64) -> Result<(), f64> {
-    // Collecting the source runs its iterator or `_read`, which can collect.
+/// The Duplex of `Duplex.from`. A side it has no body for was never open, as
+/// with the constructor option: the other side's end closes the stream.
+fn duplex_from_sides(readable: bool, writable: bool) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(readable_from_options(f64::from_bits(TAG_UNDEFINED)));
+    if !readable {
+        crate::runtime_state_key!(b"readable")
+            .write_value(options.get_nanbox_f64(), f64::from_bits(TAG_FALSE));
+    }
+    if !writable {
+        crate::runtime_state_key!(b"writable")
+            .write_value(options.get_nanbox_f64(), f64::from_bits(TAG_FALSE));
+    }
+    js_node_stream_duplex_new(options.get_nanbox_f64())
+}
+
+fn attach_duplex_readable_source(duplex: f64, source: f64) {
+    // The source's iterator and `_read` are user code, which can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
     let duplex = scope.root_nanbox_f64(duplex);
     let source = scope.root_nanbox_f64(source);
-    let chunks = if let Some(chunks) = readable_hidden_chunks(source.get_nanbox_f64()) {
-        chunks
-    } else {
-        collect_pipeline_chunks(source.get_nanbox_f64())?
-    };
-    let arr = chunk_values_snapshot(&scope, chunks);
-    let len = rooted_array_len(&arr) as f64;
-    set_hidden_value(
-        duplex.get_nanbox_f64(),
-        hidden_chunks_key(),
-        arr.get_nanbox_f64(),
-    );
-    set_hidden_value(duplex.get_nanbox_f64(), hidden_buffered_key(), len);
-    set_hidden_value(duplex.get_nanbox_f64(), StateData::ReadableBuffered, len);
-    Ok(())
+    // A stream is read through its iterator: its buffer is not all of it.
+    if is_classic_stream_instance_value(source.get_nanbox_f64())
+        && js_node_stream_has_readable_side(source.get_nanbox_f64())
+    {
+        // It can fail before the first read, so the source gets a listener now.
+        let held = super::super::async_iterator::held_readable_iterator(source.get_nanbox_f64());
+        if let Some(iterator) =
+            held.or_else(|| crate::array::call_symbol_async_iterator(source.get_nanbox_f64()))
+        {
+            source.set_nanbox_f64(iterator);
+        }
+    }
+    if is_invalid_readable_from_input(source.get_nanbox_f64()) {
+        // A promise: its value is the one chunk.
+        match collect_pipeline_chunks(source.get_nanbox_f64()) {
+            Ok(chunks) => source.set_nanbox_f64(chunks),
+            Err(err) => {
+                destroy_stream(duplex.get_nanbox_f64(), err);
+                return;
+            }
+        }
+    }
+    read_from(duplex.get_nanbox_f64(), source.get_nanbox_f64());
 }
 
 fn node_stream_duplex_from_source_chunks(source: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(source);
-    let options = readable_from_options(f64::from_bits(TAG_UNDEFINED));
-    let duplex = scope.root_nanbox_f64(js_node_stream_duplex_new(options));
-    set_visible_writable(duplex.get_nanbox_f64(), false);
-    if let Err(err) =
-        attach_duplex_readable_source(duplex.get_nanbox_f64(), source.get_nanbox_f64())
-    {
-        set_hidden_value(duplex.get_nanbox_f64(), hidden_error_key(), err);
-    }
+    let duplex = scope.root_nanbox_f64(duplex_from_sides(true, false));
+    attach_duplex_readable_source(duplex.get_nanbox_f64(), source.get_nanbox_f64());
     duplex.get_nanbox_f64()
 }
 
@@ -133,22 +152,13 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
             None => None,
         };
         if readable.is_some() || writable.is_some() {
-            let options = readable_from_options(f64::from_bits(TAG_UNDEFINED));
-            let duplex = scope.root_nanbox_f64(js_node_stream_duplex_new(options));
+            let duplex =
+                scope.root_nanbox_f64(duplex_from_sides(readable.is_some(), writable.is_some()));
             if let Some(readable) = &readable {
-                if let Err(err) = attach_duplex_readable_source(
-                    duplex.get_nanbox_f64(),
-                    readable.get_nanbox_f64(),
-                ) {
-                    set_hidden_value(duplex.get_nanbox_f64(), hidden_error_key(), err);
-                }
-            } else {
-                set_visible_readable(duplex.get_nanbox_f64(), false);
+                attach_duplex_readable_source(duplex.get_nanbox_f64(), readable.get_nanbox_f64());
             }
             if let Some(writable) = &writable {
                 install_duplex_from_writable(duplex.get_nanbox_f64(), writable.get_nanbox_f64());
-            } else {
-                set_visible_writable(duplex.get_nanbox_f64(), false);
             }
             return duplex.get_nanbox_f64();
         }

@@ -36,27 +36,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/stream/duplex/from-async-iterable": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/stream/duplex/from-object-form": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/stream/duplex/from-readable": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/stream/imports/default-constructor-call": {
       "status": "parity_fail",
       "issue": null,

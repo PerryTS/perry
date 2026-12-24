@@ -1169,9 +1169,15 @@ pub(crate) fn is_live_readable(stream: f64) -> bool {
 /// The source keeps an `'error'` listener from here on, as node's `eos()`
 /// leaves one: its error reaches whoever reads the iterator.
 pub(crate) fn live_readable_iterator(stream: f64) -> Option<f64> {
-    if !is_live_readable(stream) {
-        return None;
-    }
+    is_live_readable(stream)
+        .then(|| held_readable_iterator(stream))
+        .flatten()
+}
+
+/// The async iterator of any `node:stream` Readable, with the `'error'`
+/// listener that node's `eos()` leaves on the source.
+pub(crate) fn held_readable_iterator(stream: f64) -> Option<f64> {
+    get_hidden_value(stream, hidden_readable_flag_key())?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     hold_error_listener(stream.get_nanbox_f64());

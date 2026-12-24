@@ -957,6 +957,16 @@ pub extern "C" fn js_node_stream_readable_from_options(iterable: f64, opts: f64)
     let iterable = scope.root_nanbox_f64(iterable);
     let options = readable_from_options(opts);
     let readable = scope.root_nanbox_f64(js_node_stream_readable_new(options));
+    read_from(readable.get_nanbox_f64(), iterable.get_nanbox_f64());
+    readable.get_nanbox_f64()
+}
+
+/// Make `iterable` the source of the new `readable`: node's `from()` on a
+/// Readable, or on the readable side of a Duplex.
+pub(super) fn read_from(readable: f64, iterable: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let readable = scope.root_nanbox_f64(readable);
+    let iterable = scope.root_nanbox_f64(iterable);
     let read = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(from_read, 1; with_declared(0)),
         0,
@@ -1026,7 +1036,6 @@ pub extern "C" fn js_node_stream_readable_from_options(iterable: f64, opts: f64)
             }
         }
     }
-    readable.get_nanbox_f64()
 }
 
 extern "C" fn transform_prefinish(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
