@@ -1357,6 +1357,46 @@ fn known_generator_identifier_binding_has_no_duplicate_value_root() {
     assert!(format!("{:?}", run.body).contains("iteratorCloseIfNotDone"));
 }
 
+/// A call counts as a generator call by the function it names, not by the
+/// spelling of the name.
+#[test]
+fn a_call_is_no_generator_call_because_of_its_name() {
+    let lower = |source: &str| {
+        let parsed = perry_parser::parse_typescript(source, "generator_name.ts").unwrap();
+        let hir = super::lower_module(&parsed, "generator_name", "generator_name.ts").unwrap();
+        let run = hir.functions.iter().find(|f| f.name == "run").unwrap();
+        format!("{:?}", run.body)
+    };
+    let uses = "const a = [...d()]; const b = Array.from(d());";
+    let generator = lower(&format!(
+        "function* d() {{ yield 1; }} function run() {{ {uses} }}"
+    ));
+    assert_eq!(
+        generator.matches("IteratorToArray").count(),
+        2,
+        "{generator}"
+    );
+    let other = "function make() { function* d() { yield 1; } return d; }";
+    for binding in ["function run(d) {", "function run() { const d = () => [1];"] {
+        let run = lower(&format!("{other} {binding} {uses} }}"));
+        assert!(!run.contains("IteratorToArray"), "{run}");
+    }
+}
+
+/// A nested generator and a module function of its name are two functions,
+/// also when the module function is lowered later.
+#[test]
+fn a_nested_generator_keeps_its_body_beside_a_later_function_of_its_name() {
+    let source = "function outer() { function* e() { yield 1; } return e; } function e() {}";
+    let parsed = perry_parser::parse_typescript(source, "nested_first.ts").unwrap();
+    let hir = super::lower_module(&parsed, "nested_first", "nested_first.ts").unwrap();
+    let named_e: Vec<_> = hir.functions.iter().filter(|f| f.name == "e").collect();
+    assert_eq!(named_e.len(), 2);
+    let nested = named_e.iter().find(|f| f.is_generator).unwrap();
+    let outer = hir.functions.iter().find(|f| f.name == "outer").unwrap();
+    assert!(format!("{:?}", outer.body).contains(&format!("FuncRef({})", nested.id)));
+}
+
 #[test]
 fn outlined_iterator_close_uses_the_existing_synchronous_protocol_channel() {
     let source = "function* values() { yield 1; } for (const x of values()) { break; }";

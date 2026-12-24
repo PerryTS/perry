@@ -238,15 +238,10 @@ fn lower_declarator(
             // generator transform; this covers the for-of/spread call sites,
             // whose detection in stmt_loops.rs is name-based.)
             if let Some(Expr::Closure {
-                is_generator: true,
-                is_async,
-                ..
+                is_generator: true, ..
             }) = &init
             {
                 ctx.generator_func_names.insert(name.clone());
-                if *is_async {
-                    ctx.async_generator_func_names.insert(name.clone());
-                }
             }
             // Annex B B.3.4: a `var <name> = init` whose name shadows a live
             // `catch (<name>)` parameter assigns to the catch binding, so the
@@ -585,15 +580,10 @@ fn lower_declarator(
             // generator transform; this covers the for-of/spread call sites,
             // whose detection in stmt_loops.rs is name-based.)
             if let Some(Expr::Closure {
-                is_generator: true,
-                is_async,
-                ..
+                is_generator: true, ..
             }) = &init
             {
                 ctx.generator_func_names.insert(name.clone());
-                if *is_async {
-                    ctx.async_generator_func_names.insert(name.clone());
-                }
             }
             let id = if ctx.scope_depth == 0
                 && ctx.inside_block_scope == 0
