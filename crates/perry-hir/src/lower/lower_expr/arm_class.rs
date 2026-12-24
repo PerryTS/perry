@@ -9,7 +9,8 @@ pub(crate) fn lower_class_expr(
     ctx: &mut LoweringContext,
     class_expr: &ast::ClassExpr,
 ) -> Result<Expr> {
-    let assignment_name = ctx.assignment_inferred_name.clone();
+    // NamedEvaluation names this class only, nothing inside it.
+    let assignment_name = ctx.assignment_inferred_name.take();
     let source_inner_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
     let at_module_top = ctx.scope_depth == 0 && ctx.inside_block_scope == 0;
     let ident_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
@@ -61,7 +62,7 @@ pub(crate) fn lower_class_expr(
         Some(n) => n,
         None => {
             let inferred = if !anonymous_class_has_static_name_member(&class_expr.class) {
-                ctx.assignment_inferred_name
+                assignment_name
                     .as_ref()
                     .filter(|name| !name.is_empty())
                     .cloned()
@@ -214,19 +215,9 @@ pub(crate) fn lower_class_expr(
             .transpose()?,
         None => None,
     };
-    // Issue #894: collect computed-Symbol-key static fields so
-    // codegen emits a `RegisterClassStaticSymbol` registration
-    // sequenced in front of the ClassRef. Without this, the
-    // registration happens at module init via
-    // `init_static_fields_late` — but the values referenced by
-    // the key/init may not be valid yet (the factory hasn't been
-    // called, so any function-local captures are zero) or the
-    // class lookup may happen BEFORE module init's late phase
-    // (within the same module's top-level expressions). Effect's
-    // `make()` factory's `static [TypeId] = variance` is the
-    // canonical case: `isSchema(C)` was called from Schema.ts's
-    // own top-level `class extends transform(...)` chains, which
-    // run before the module's `init_static_fields_late`.
+    // Computed names and static elements run here, at the evaluation of the
+    // class expression (#894: effect's `make()` returns
+    // `class { static [TypeId] = variance }`, read right after the call).
     let (computed_name_evaluations, computed_keys) =
         crate::lower_decl::prepare_ordered_class_computed_names(
             &class_expr.class.body,
@@ -305,9 +296,7 @@ pub(crate) fn lower_class_expr(
     // A class expression evaluated at module top level runs exactly
     // once, so it needs no per-evaluation freshness — route it through
     // the shared-template `ClassRef` path (identical to a class
-    // declaration), where static field/element initializers run via
-    // `init_static_fields_late` and a static method's `this` resolves
-    // to the class-ref. The `ClassExprFresh` path is reserved for class
+    // declaration), where a static method's `this` resolves to the class-ref. The `ClassExprFresh` path is reserved for class
     // expressions inside a function body (factories like effect's
     // `make()`), which produce a distinct class object per call.
     let per_evaluation_state = !at_module_top
