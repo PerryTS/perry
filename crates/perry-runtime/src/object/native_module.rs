@@ -17,6 +17,10 @@ use std::sync::{
 };
 
 mod async_hooks_exports;
+mod builtin_imports;
+pub(crate) use builtin_imports::{
+    builtin_esm_export, builtin_import, imported_builtins, set_builtin_import, BuiltinImport,
+};
 mod callable_export_arity_table;
 mod callable_export_check;
 mod callable_export_table;
@@ -1694,6 +1698,7 @@ pub extern "C" fn js_module_sync_builtin_esm_exports() -> f64 {
             values.borrow_mut().insert(key.clone(), value.to_bits());
         });
     }
+    crate::module_require::sync_builtin_import_namespaces();
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
