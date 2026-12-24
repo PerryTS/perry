@@ -1,14 +1,13 @@
 //! `ReadableStream.pipeTo` implementation details.
 
 use super::state::{
-    remove_writer, rs_rec, transform_of_writable, with_reader, ws_rec, ReaderRef, RsRef, WriterRef,
-    WsRef,
+    remove_writer, rs_rec, with_reader, ws_rec, ReaderRef, RsRef, WriterRef, WsRef,
 };
 use super::writable::acquire_writer;
 use super::{
-    acquire_reader, box_promise, idalloc, js_writable_stream_close, maybe_pull,
-    rejected_type_error, stream_id, stream_value, transform_close, AcquireError, ReadableState,
-    WritableState, TAG_UNDEFINED,
+    acquire_reader, box_promise, idalloc, maybe_pull, rejected_type_error, stream_id, stream_value,
+    writable_close_propagating, writable_has_backpressure, writable_stream_write, AcquireError,
+    ReadableState, WritableState, TAG_UNDEFINED,
 };
 use perry_runtime::{
     js_nanbox_get_pointer, js_object_get_field_by_name, js_promise_new, js_promise_reject,
@@ -63,6 +62,7 @@ fn release_pipe_reader(readable_id: usize, reader_id: usize) {
     if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
         if s.reader_handle() == Some(reader_id) {
             s.set_reader_handle(None);
+            s.take_read_requests();
         }
     }
     // The pipe's reader is never handed to JS: unlocking the stream drops
@@ -393,16 +393,15 @@ unsafe fn pipe_step(
         cancel_source_and_reject(readable_id, writable_id, promise, state, reason);
         return;
     }
-    let step = pipe_next_read(readable_id);
-    // Pipe progress on this readable is consumer progress: release
-    // transform writes parked on backpressure (chained
-    // pipeThrough(...).pipeTo(...) drains a transform's readable through
-    // here, never through js_reader_read).
-    if rs_rec(RsRef(readable_id)).is_some_and(|s| s.started) {
-        super::transform::transform_release_writes(readable_id);
-    }
-    match step {
+    match pipe_next_read(readable_id) {
         PipeReadStep::Chunk(chunk) => {
+            // The read took a chunk: the source may want another.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let held = HeldPipe::new(&scope, readable_id, promise, state);
+            let chunk = scope.root_nanbox_u64(chunk);
+            maybe_pull(readable_id);
+            let (readable_id, promise, state) = held.get();
+            let chunk = chunk.get_nanbox_u64();
             pipe_write_then_continue(readable_id, writable_id, promise, state, chunk);
         }
         PipeReadStep::Done => {
@@ -430,14 +429,10 @@ unsafe fn finish_pipe(
         return;
     }
 
-    // The close runs the sink's close() / the transformer's flush() (JS).
+    // The close can run the sink's close() (JS).
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = HeldPipe::new(&scope, readable_id, promise, state);
-    let close_promise = if transform_of_writable(WsRef(writable_id)).is_some() {
-        transform_close(writable_id)
-    } else {
-        js_writable_stream_close(stream_value(writable_id))
-    };
+    let close_promise = writable_close_propagating(writable_id);
     held.then(
         writable_id,
         close_promise,
@@ -604,24 +599,22 @@ fn readable_can_cancel(readable_id: usize) -> bool {
 fn writable_can_abort(writable_id: usize) -> bool {
     ws_rec(WsRef(writable_id))
         .as_deref()
-        .map(|stream| {
-            matches!(
-                stream.state,
-                WritableState::Writable | WritableState::Closing
-            )
-        })
+        .map(|stream| stream.state == WritableState::Writable)
         .unwrap_or(false)
 }
 
 unsafe fn writable_pipe_error(writable_id: usize) -> Option<u64> {
     let state = ws_rec(WsRef(writable_id))
         .as_deref()
-        .map(|stream| (stream.state, stream.error_value));
+        .map(|stream| (stream.state, stream.error_value, stream.close_requested()));
     match state {
-        Some((WritableState::Errored, reason)) => Some(reason),
-        Some((WritableState::Closing | WritableState::Closed, _)) => Some(
-            super::make_type_error_with_message("Invalid state: WritableStream is closed"),
-        ),
+        Some((WritableState::Erroring | WritableState::Errored, reason, _)) => Some(reason),
+        Some((_, _, true)) | Some((WritableState::Closed, ..)) => {
+            Some(super::make_type_error_with_code(
+                "Invalid state: WritableStream is closed",
+                "ERR_INVALID_STATE",
+            ))
+        }
         _ => None,
     }
 }
@@ -652,26 +645,22 @@ unsafe fn pipe_write_then_continue(
     // The write runs the sink's write() (JS).
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = HeldPipe::new(&scope, readable_id, promise, state);
-    let transform = transform_of_writable(WsRef(writable_id)).is_some();
-    let write = if transform {
-        super::transform::pipe_transform_write(writable_id, f64::from_bits(chunk))
-    } else {
-        super::writable_stream_write(writable_id, state.locks.writer_id, f64::from_bits(chunk))
-    };
-    let write = scope.root_raw_mut_ptr(write);
+    let write = scope.root_raw_mut_ptr(writable_stream_write(
+        writable_id,
+        state.locks.writer_id,
+        f64::from_bits(chunk),
+    ));
     let status = perry_runtime::promise::js_promise_state(write.get_raw_mut_ptr());
     let (empty, open) = rs_rec(RsRef(held.readable.id()))
         .map(|s| (s.chunks_empty(), s.state == ReadableState::Readable))
         .unwrap_or((true, false));
 
-    // Node's sync sink writes once per tick alongside a racing tee reader.
-    // Waiting an extra reaction lets the sibling outrun the pipe and can
-    // reorder the Next.js cold-start head. The last write gates shutdown.
-    let mut resume = status == 1;
+    // The next read waits for room in the sink's queue alone, not for this
+    // write. The last write gates shutdown.
+    let mut resume = status == 0 && (open || !empty);
     let mut parked = false;
-    if status == 0 && !transform && (open || !empty) {
-        // Buffered chunks wait on writer.ready so the pump runs in the job
-        // clearing backpressure. Allocate before borrowing the ready pointer.
+    if resume && writable_has_backpressure(writable_id) {
+        // Allocate before borrowing the ready pointer.
         let completion = scope.root_raw_mut_ptr(held.closure(
             perry_runtime::fn_info!(pipe_ready, 2; with_declared(2)),
             writable_id,
@@ -681,19 +670,17 @@ unsafe fn pipe_write_then_continue(
             ready,
             completion.get_raw_mut_ptr::<ClosureHeader>(),
         );
-        resume = !parked && perry_runtime::promise::js_promise_state(ready) == 1;
+        resume = false;
     }
-    if status != 1 {
-        let fulfilled = (!parked && !resume).then(|| {
-            perry_runtime::fn_info!(readable_stream_pipe_to_write_fulfilled, 1; with_declared(1))
-        });
-        held.then(
-            writable_id,
-            write.get_raw_mut_ptr(),
-            fulfilled,
-            perry_runtime::fn_info!(readable_stream_pipe_to_write_rejected, 1; with_declared(1)),
-        );
-    }
+    let fulfilled = (!parked && !resume).then(|| {
+        perry_runtime::fn_info!(readable_stream_pipe_to_write_fulfilled, 1; with_declared(1))
+    });
+    held.then(
+        writable_id,
+        write.get_raw_mut_ptr(),
+        fulfilled,
+        perry_runtime::fn_info!(readable_stream_pipe_to_write_rejected, 1; with_declared(1)),
+    );
     if resume {
         let (readable_id, promise, state) = held.get();
         // Park immediately so the next tee delivery finds a waiting read.
@@ -875,6 +862,9 @@ pub unsafe extern "C" fn js_readable_stream_pipe_to(
         Ok(locks) => locks,
         Err(message) => return rejected_type_error(message),
     };
+    if let Some(s) = rs_rec(RsRef(readable.id())).as_deref_mut() {
+        s.disturbed = true;
+    }
     // From here every allocation (the promise, the abort listener, its event
     // name, the listener's registration) can move the readable, its reader,
     // the signal, the promise and the listener: each is read back from its
