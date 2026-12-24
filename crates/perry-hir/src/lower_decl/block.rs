@@ -9,6 +9,7 @@ use crate::lower::{dead_zone, LoweringContext};
 
 use super::*;
 
+pub(crate) mod block_fns;
 mod closure_ident_scan;
 mod early_reach;
 mod forward_class_bindings;
@@ -1293,85 +1294,21 @@ pub fn lower_block_stmt_scoped(
     Ok(stmts)
 }
 
-/// Block functions are lexical bindings initialized at block entry in both
-/// strict and sloppy code (#10079). Only their closure initializers move:
-/// Annex B's outer-var copies stay at the textual declaration positions.
 fn lower_block_fn_decls(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Result<Vec<Stmt>> {
-    use std::collections::{HashMap, HashSet};
-
     let tdz_boxes = rebind_nested_forward_scope_lets(ctx, &block.stmts);
-
-    let mut hoisted_ids = HashSet::new();
-    let mut block_ids = HashMap::new();
-    let mut saved_bindings = Vec::new();
-    for stmt in &block.stmts {
-        let ast::Stmt::Decl(ast::Decl::Fn(fn_decl)) = stmt else {
-            continue;
-        };
-        if fn_decl.function.body.is_none() {
-            continue;
-        }
-        let name = fn_decl.ident.sym.to_string();
-        // Always shadow enclosing bindings, including parameters and Annex
-        // B's hoisted var. Duplicate declarations in this block share one id.
-        let id = *block_ids
-            .entry(name.clone())
-            .or_insert_with(|| ctx.define_local(name.clone(), Type::Any));
-        let key = (fn_decl.ident.span.lo.0, name);
-        let previous = ctx.block_fn_decl_bindings.insert(key.clone(), id);
-        saved_bindings.push((key, previous));
-        hoisted_ids.insert(id);
-    }
-    if hoisted_ids.is_empty() {
-        let mut body = lower_stmts_using_aware(ctx, &block.stmts)?;
-        if !tdz_boxes.is_empty() {
-            body.insert(0, Stmt::PreallocateTdzBoxes(tdz_boxes));
-        }
-        return Ok(body);
-    }
-
+    let fns = block_fns::enter(ctx, &block.stmts);
     // Lower in source order first: a declaration body may capture lexical
     // bindings declared earlier in the block. Only its runtime initializer is
     // hoisted after every reference has resolved to the correct LocalId.
     let body = lower_stmts_using_aware(ctx, &block.stmts);
-    for (key, previous) in saved_bindings.into_iter().rev() {
-        if let Some(id) = previous {
-            ctx.block_fn_decl_bindings.insert(key, id);
-        } else {
-            ctx.block_fn_decl_bindings.remove(&key);
-        }
-    }
-    let body = body?;
-    let mut hoisted = Vec::new();
-    let mut other = Vec::new();
-    for stmt in body {
-        let is_hoisted = matches!(
-            &stmt,
-            Stmt::Let { id, init: Some(Expr::Closure { .. } | Expr::FuncRef(_)), .. }
-                if hoisted_ids.contains(id)
-        );
-        if is_hoisted {
-            hoisted.push(stmt);
-        } else {
-            other.push(stmt);
-        }
-    }
-
-    let combined: Vec<_> = hoisted.iter().chain(other.iter()).cloned().collect();
-    let mut prealloc = compute_prealloc_for_hoisted_closures(&combined, &hoisted_ids);
-    // A hoisted closure may capture a forward lexical from this block. Its
-    // TDZ cell is already allocated here; never replace it with an ordinary
-    // undefined-seeded cell or hoist a nested block's cell into this scope.
-    prealloc.retain(|id| !ctx.nested_forward_scope_ids.contains(id));
+    let hoisted = block_fns::leave(ctx, fns);
+    let mut body = body?;
     let mut result = Vec::new();
     if !tdz_boxes.is_empty() {
         result.push(Stmt::PreallocateTdzBoxes(tdz_boxes));
     }
-    if !prealloc.is_empty() {
-        result.push(Stmt::PreallocateBoxes(prealloc));
-    }
-    result.extend(hoisted);
-    result.extend(other);
+    result.extend(block_fns::take_out(ctx, &hoisted, &mut [&mut body]));
+    result.extend(body);
     Ok(result)
 }
 

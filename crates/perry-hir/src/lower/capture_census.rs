@@ -58,7 +58,8 @@ pub(super) struct DeclCensus {
     /// assignments to a captured binding, exactly like `x = v`.
     pub(super) late_redeclared: HashSet<LocalId>,
     /// Ids whose declaration stands after a class or a nested function's class
-    /// that captured them: the capture runs before the binding has its value.
+    /// that captured them, or in an earlier case of its `switch`: the capture
+    /// can run before the binding has its value.
     pub(super) late_declared: HashSet<LocalId>,
 }
 
@@ -118,6 +119,9 @@ pub(super) struct CensusWalker<'a> {
     /// Ids captured by a class registration or construction seen so far.
     captured: HashSet<LocalId>,
     constructed: HashSet<String>,
+    /// Ids declared in the cases before the current one: this one can be
+    /// entered without them.
+    skippable: Vec<LocalId>,
 }
 
 impl<'a> CensusWalker<'a> {
@@ -127,6 +131,7 @@ impl<'a> CensusWalker<'a> {
             next_scope: 0,
             captured: HashSet::new(),
             constructed: HashSet::new(),
+            skippable: Vec::new(),
         }
     }
 
@@ -231,12 +236,21 @@ impl<'a> CensusWalker<'a> {
                 ..
             } => {
                 self.expr(discriminant, scope, loop_depth);
+                let outer = self.skippable.len();
                 for case in cases {
                     if let Some(t) = &case.test {
                         self.expr(t, scope, loop_depth);
                     }
+                    // A `var` has its value from the start of the function.
+                    let declared = case.body.iter().filter_map(|s| match s {
+                        Stmt::Let { id, .. } if !self.census.sites.contains_key(id) => Some(*id),
+                        _ => None,
+                    });
+                    let declared: Vec<LocalId> = declared.collect();
                     self.stmts(&case.body, scope, loop_depth, false);
+                    self.skippable.extend(declared);
                 }
+                self.skippable.truncate(outer);
             }
             Stmt::Return(None, _)
             | Stmt::Break
@@ -265,6 +279,9 @@ impl<'a> CensusWalker<'a> {
                 for capture in captures {
                     if let Expr::LocalGet(id) = capture {
                         self.captured.insert(*id);
+                        if self.skippable.contains(id) {
+                            self.census.late_declared.insert(*id);
+                        }
                     }
                 }
             }
