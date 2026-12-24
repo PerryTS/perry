@@ -24,13 +24,14 @@ console.log("same", await ask({ agent, ...loose }), await ask({ agent, ...loose 
 n = 0;
 console.log("servername", await ask({ agent, ...loose, servername: "a.test" }), await ask({ agent, ...loose, servername: "b.test" }), await ask({ agent, ...loose, servername: "a.test" }), n);
 n = 0;
-console.log("strict after loose", await ask({ agent, ca: undefined, servername: "a.test" }), await ask({ agent, servername: "zz.test" }), n);
+// Only `rejectUnauthorized` differs from the kept connection for a.test.
+console.log("strict after loose", await ask({ agent, servername: "a.test" }), await ask({ agent, ca: undefined, servername: "a.test" }), n);
 n = 0;
 console.log("ca", await ask({ agent, ...loose, ca: undefined }), await ask({ agent, ...loose, ca: undefined }), n);
 n = 0;
 console.log("ciphers", await ask({ agent, ...loose, ciphers: "ECDHE-RSA-AES128-GCM-SHA256" }), n);
 n = 0;
-console.log("client cert", await ask({ agent, ...loose, key, cert }), await ask({ agent, ...loose }), n);
+console.log("client cert", await ask({ agent, ...loose, key, cert }), await ask({ agent, ...loose, key, cert: `${cert}\n` }), await ask({ agent, ...loose }), n);
 n = 0;
-console.log("default", await ask(loose), await ask(loose), await ask({ servername: "a.test" }), n);
+console.log("default", await ask({ ...loose, servername: "a.test" }), await ask({ ...loose, servername: "a.test" }), await ask({ servername: "a.test" }), n);
 process.exit(0);

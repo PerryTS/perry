@@ -99,8 +99,20 @@ for (const how of ["destroyed", "paused"]) {
 const limited = new http.Agent({ maxSockets: 1 });
 show("queued", await Promise.all([1, 2, 3].map(() => ask({ port: portOne, agent: limited }))));
 console.log("connections", one.opened());
-const failing = net.createServer((socket) => { socket.on("error", () => {}); socket.once("data", () => { if (++opened % 2) socket.destroy(); else socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); }); });
+let waiting = 0, most = 0;
+const failing = net.createServer((socket) => {
+  socket.on("error", () => {});
+  socket.once("data", () => {
+    most = Math.max(most, ++waiting);
+    setTimeout(() => {
+      waiting--;
+      if (++opened % 2) socket.destroy();
+      else socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    }, 20);
+  });
+});
 opened = 0;
 const bad = await listen(failing);
 show("after a failure", await Promise.all([1, 2, 3, 4].map(() => ask({ port: bad, agent: limited }))));
+console.log("at a time", most);
 process.exit(0);
