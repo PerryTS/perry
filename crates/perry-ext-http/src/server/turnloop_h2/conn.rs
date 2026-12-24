@@ -1336,6 +1336,21 @@ pub(super) fn on_eof(id: impl Into<Target>) {
         );
         return;
     }
+    if let Target::Session(session) = id {
+        let server = peek(id, |conn| conn.server_handle).unwrap_or(0);
+        if super::defer_end(server, session) {
+            return;
+        }
+    }
+    end_session(id);
+}
+
+/// The peer sends nothing more: abort the streams still open and end the
+/// connection, unless it is closing already.
+pub(super) fn end_session(id: Target) {
+    if peek(id, |conn| conn.closing) != Some(false) {
+        return;
+    }
     // The transport is gone: the core produces one terminal per open stream.
     with_owned(id, |conn| {
         if let Some(core) = conn.core.as_mut() {

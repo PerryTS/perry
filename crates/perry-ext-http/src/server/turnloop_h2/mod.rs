@@ -87,3 +87,34 @@ pub(crate) fn queue_pending(request: crate::server::server::HttpPendingRequest) 
 pub(crate) fn has_pending() -> bool {
     crate::server::server::any_owned_server(|s| !s.pending.is_empty())
 }
+
+/// Hold the end of `session`'s connection until every request queued on its
+/// server has run its handler; false when none waits. Node runs a request's
+/// handler while it reads the request, before it reads the end behind it.
+fn defer_end(server_handle: i64, session: i64) -> bool {
+    crate::server::server::with_base_server_mut(server_handle, |s| {
+        let waits = !s.pending.is_empty();
+        if waits {
+            s.ended_sessions.push(session);
+        }
+        waits
+    })
+    .unwrap_or(false)
+}
+
+/// End the sessions [`defer_end`] held for `server_handle`, once its queue is
+/// empty. What a handler has written is on the socket, ahead of its shutdown;
+/// a request without a complete answer is aborted.
+pub(crate) fn settle_ended_sessions(server_handle: i64) {
+    let ended = crate::server::server::with_base_server_mut(server_handle, |s| {
+        if s.pending.is_empty() {
+            std::mem::take(&mut s.ended_sessions)
+        } else {
+            Vec::new()
+        }
+    })
+    .unwrap_or_default();
+    for session in ended {
+        conn::end_session(target::Target::Session(session));
+    }
+}

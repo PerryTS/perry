@@ -1,0 +1,1 @@
+- An `http2` server answers a request whose client ends the connection together with it. The end of the connection waits until the handlers of the requests before it have run, as in Node; the server used to abort these requests without calling the handler.

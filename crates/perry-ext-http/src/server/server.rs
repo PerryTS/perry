@@ -167,6 +167,9 @@ pub struct HttpServer {
     /// A connection's EOF waits for `pending` to drain
     /// (`turnloop_serve::settle_deferred_eofs`).
     pub(crate) deferred_eofs: bool,
+    /// HTTP/2 sessions whose peer ended the connection while `pending` still
+    /// held requests (`turnloop_h2::settle_ended_sessions`).
+    pub(crate) ended_sessions: Vec<i64>,
     /// A connection decoded request body bytes for the pump to push
     /// (`turnloop_serve::flush_bodies`).
     pub(crate) body_ready: bool,
@@ -240,6 +243,7 @@ impl HttpServer {
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
             deferred_eofs: false,
+            ended_sessions: Vec::new(),
             body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
@@ -1387,6 +1391,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
         }
         count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
+        crate::server::turnloop_h2::settle_ended_sessions(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();
 
