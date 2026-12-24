@@ -1,0 +1,1 @@
+A program that names `uncaughtException` compiles again with the build-time evaluation archives installed (since #17995 it failed with "No such file or directory"), and its pure modules are evaluated at build time.
