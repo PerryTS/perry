@@ -84,6 +84,83 @@ pub fn verify_possession(
     Ok(HandshakeSignatureValid::assertion())
 }
 
+/// Why the outer structure of a certificate cannot be followed to its end.
+enum Stop {
+    /// OpenSSL does not follow it either.
+    Damaged,
+    /// A form that DER forbids and OpenSSL reads in some places.
+    Unsure,
+}
+
+/// The contents of the element with `tag` that `input` starts with, and what
+/// follows the element.
+fn take(input: &[u8], tag: u8) -> Result<(&[u8], &[u8]), Stop> {
+    // OpenSSL reads some types with the "constructed" bit wrong.
+    const CONSTRUCTED: u8 = 0x20;
+    let (&[found, length], mut rest) = input.split_first_chunk().ok_or(Stop::Damaged)?;
+    if (found ^ tag) & !CONSTRUCTED != 0 {
+        return Err(Stop::Damaged);
+    }
+    let length = match length {
+        0..=0x7f => usize::from(length),
+        0x81..=0x84 => {
+            let (bytes, after) = rest
+                .split_at_checked(usize::from(length & 0x7f))
+                .ok_or(Stop::Damaged)?;
+            rest = after;
+            bytes
+                .iter()
+                .fold(0, |length, &byte| length << 8 | usize::from(byte))
+        }
+        _ => return Err(Stop::Unsure),
+    };
+    rest.split_at_checked(length).ok_or(Stop::Damaged)
+}
+
+/// Whether OpenSSL is certain not to read `der` as a certificate. The parser of
+/// this build cannot say so: it refuses dates, booleans and versions that
+/// OpenSSL reads. Only the frame is followed, down to the bits of the key.
+fn is_damaged(der: &[u8]) -> bool {
+    const INTEGER: u8 = 0x02;
+    const BIT_STRING: u8 = 0x03;
+    const SEQUENCE: u8 = 0x30;
+    const VERSION: u8 = 0xa0;
+    const ISSUER_ID: u8 = 0x81;
+    const SUBJECT_ID: u8 = 0x82;
+    const EXTENSIONS: u8 = 0xa3;
+
+    fn skip(input: &[u8], tag: u8) -> Result<&[u8], Stop> {
+        take(input, tag).map(|(_, rest)| rest)
+    }
+    fn skip_optional(input: &[u8], tag: u8) -> Result<&[u8], Stop> {
+        match input.first() {
+            Some(first) if *first == tag => skip(input, tag),
+            _ => Ok(input),
+        }
+    }
+    fn end(input: &[u8]) -> Result<(), Stop> {
+        input.is_empty().then_some(()).ok_or(Stop::Damaged)
+    }
+    let walk = || {
+        let (certificate, after) = take(der, SEQUENCE)?;
+        end(after)?;
+        let (mut tbs, rest) = take(certificate, SEQUENCE)?;
+        end(skip(skip(rest, SEQUENCE)?, BIT_STRING)?)?;
+        tbs = skip(skip_optional(tbs, VERSION)?, INTEGER)?;
+        // The signature algorithm, the issuer, the validity and the subject.
+        for _ in 0..4 {
+            tbs = skip(tbs, SEQUENCE)?;
+        }
+        let (key, mut tbs) = take(tbs, SEQUENCE)?;
+        end(skip(skip(key, SEQUENCE)?, BIT_STRING)?)?;
+        for tag in [ISSUER_ID, SUBJECT_ID, EXTENSIONS] {
+            tbs = skip_optional(tbs, tag)?;
+        }
+        end(tbs)
+    };
+    matches!(walk(), Err(Stop::Damaged))
+}
+
 impl ServerCertVerifier for AcceptAnyChain {
     fn verify_server_cert(
         &self,
@@ -94,8 +171,8 @@ impl ServerCertVerifier for AcceptAnyChain {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         // OpenSSL ends the handshake at one it cannot read.
-        let unreadable = |der: &CertificateDer<'_>| RawCertificate::from_der(der).is_err();
-        if unreadable(end_entity) || intermediates.iter().any(unreadable) {
+        let damaged = |der: &CertificateDer<'_>| is_damaged(der);
+        if damaged(end_entity) || intermediates.iter().any(damaged) {
             return Err(rustls::Error::InvalidCertificate(
                 rustls::CertificateError::BadEncoding,
             ));
@@ -180,3 +257,6 @@ fn judged<T: AsRef<[u8]>>(
         Err(error) => Err(super::node_code(&error)),
     }
 }
+
+#[cfg(test)]
+mod tests;
