@@ -577,10 +577,7 @@ pub extern "C" fn js_crypto_random_fill_sync(
     let raw = raw_addr_from_value(buf_bits);
     let elem_size = random_fill_element_size(buf_bits);
     let value = f64::from_bits(JSValue::pointer(raw as *const u8).bits());
-    let byte_len = perry_runtime::buffer::bytes::no_gc(|scope| {
-        perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::len)
-    })
-    .unwrap_or_else(|_| throw_invalid_random_fill_buffer(buf_bits));
+    let byte_len = random_fill_byte_len(buf_bits);
     let (start_elem, count_elem) =
         validate_random_fill_range(byte_len / elem_size, offset_bits, size_bits);
     let start = start_elem.saturating_mul(elem_size);
@@ -613,6 +610,14 @@ pub extern "C" fn js_crypto_random_fill_sync(
     })
     .unwrap_or_else(|_| throw_invalid_random_fill_buffer(buf_bits));
     buf_bits
+}
+
+fn random_fill_byte_len(buf: f64) -> usize {
+    let value = f64::from_bits(JSValue::pointer(raw_addr_from_value(buf) as *const u8).bits());
+    perry_runtime::buffer::bytes::no_gc(|scope| {
+        perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::len)
+    })
+    .unwrap_or_else(|_| throw_invalid_random_fill_buffer(buf))
 }
 
 /// The element size of `randomFill`'s target; a TypeError when it holds no bytes.
@@ -720,7 +725,14 @@ pub unsafe extern "C" fn js_crypto_random_fill_async(
         throw_invalid_arg_type("offset", "of type number", offset);
     }
     let value = js_crypto_random_fill_sync(buf, offset, size);
-    schedule_node_style_callback2(
+    let elements = random_fill_byte_len(value) / random_fill_element_size(value);
+    // Node makes no request for zero elements.
+    let schedule = if validate_random_fill_range(elements, offset, size).1 == 0 {
+        schedule_plain_callback2
+    } else {
+        schedule_node_style_callback2
+    };
+    schedule(
         callback,
         f64::from_bits(JSValue::null().bits()),
         value,

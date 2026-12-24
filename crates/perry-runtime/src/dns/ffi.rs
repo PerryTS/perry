@@ -36,7 +36,7 @@ pub extern "C" fn js_dns_lookup(args: i64) -> f64 {
         Err(error) => vec![error.value()],
     };
     let callback = callback_handle.get_nanbox_f64();
-    if hostname.parse::<IpAddr>().is_ok() {
+    if crate::net_validate::classify_ip(&hostname) != 0 {
         // Node answers an address without a request object.
         if let Some(callback) = closure_ptr_from_value(callback) {
             crate::timer::schedule_native_callback(

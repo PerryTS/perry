@@ -133,6 +133,11 @@ fn read_file_callback_receiver_is_an_object_the_program_does_not_know() {
         let (top, desc) = receiver(call);
         assert!(top, "{call}: {desc}");
     }
-    let (top, desc) = receiver("stat(\"/x\", ");
-    assert!(!top, "stat: {desc}");
+    // `symlink` calls back on its request object after a `type`.
+    let (top, desc) = receiver("symlink(\"/x\", \"/y\", \"file\", ");
+    assert!(top, "symlink with a type: {desc}");
+    for call in ["stat(\"/x\", ", "symlink(\"/x\", \"/y\", "] {
+        let (top, desc) = receiver(call);
+        assert!(!top, "{call}: {desc}");
+    }
 }

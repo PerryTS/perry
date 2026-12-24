@@ -48,7 +48,9 @@ pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callb
             }
         };
     if !cb_ptr.is_null() {
-        defer_fs_callback_chain(cb_ptr, args, 4);
+        // Node reaches the callback of a descriptor read from JS.
+        let on_request = crate::fs::numeric_fd_value(path_value).is_none();
+        defer_fs_callback_chain(cb_ptr, args, 4, on_request);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -141,16 +143,24 @@ fn defer_fs_callback(callback: *const ClosureHeader, args: &[f64]) {
     crate::timer::schedule_native_callback(callback as i64, args, "FSREQCALLBACK");
 }
 
-fn defer_fs_callback_chain(callback: *const ClosureHeader, args: &[f64], count: usize) {
-    if callback.is_null() {
-        return;
-    }
-    crate::timer::schedule_native_callback_chain(callback as i64, args, "FSREQCALLBACK", count);
+fn defer_fs_callback_chain(
+    callback: *const ClosureHeader,
+    args: &[f64],
+    count: usize,
+    on_request: bool,
+) {
+    crate::timer::schedule_native_callback_chain(
+        callback as i64,
+        args,
+        "FSREQCALLBACK",
+        count,
+        on_request,
+    );
 }
 
-/// The callback of `writeFile` / `appendFile`, which node calls on its
-/// `WriteFileJob`: `this` is an object.
-pub(crate) fn call_write_file_cb(callback: *const ClosureHeader, result: f64) {
+/// A callback node calls on its request object (`WriteFileJob`,
+/// `FSReqCallback`): `this` is an object.
+pub(crate) fn call_request_cb(callback: *const ClosureHeader, result: f64) {
     crate::timer::schedule_native_job_callback(callback as i64, &[result], "FSREQCALLBACK");
 }
 
@@ -191,7 +201,7 @@ pub extern "C" fn js_fs_write_file_callback(
     let cb = callback_from_options_arg(arg2, arg3);
     crate::fs::validate::refuse_key_data(content_value);
     if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
-        call_write_file_cb(cb, err_val);
+        call_request_cb(cb, err_val);
         return f64::from_bits(TAG_UNDEFINED);
     }
     // #9442: park the write instead of performing it here. Node hands
@@ -219,7 +229,7 @@ pub extern "C" fn js_fs_append_file_callback(
     let cb = callback_from_options_arg(arg2, arg3);
     crate::fs::validate::refuse_key_data(content_value);
     if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
-        call_write_file_cb(cb, err_val);
+        call_request_cb(cb, err_val);
         return f64::from_bits(TAG_UNDEFINED);
     }
     // #9442: park the write instead of performing it here. Node hands
@@ -661,7 +671,8 @@ pub extern "C" fn js_fs_link_callback(from_value: f64, to_value: f64, callback: 
 }
 
 // `fs.symlink(target, path[, type], callback)` — sync symlink + immediate callback.
-crate::realm_decl! { "node:fs.symlink", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
+// Node calls the callback on its request object when `type` precedes it.
+crate::realm_decl! { "node:fs.symlink", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(3), this = unknown, args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_symlink_callback(
     from_value: f64,
@@ -671,11 +682,14 @@ pub extern "C" fn js_fs_symlink_callback(
 ) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let cb = callback_or_symlink_type_arg(arg2, arg3);
-    unsafe {
-        match crate::fs::js_fs_symlink_result(from_value, to_value) {
-            Ok(()) => call_cb0(cb),
-            Err(err_val) => call_cb_err1(cb, err_val.value()),
-        }
+    let result = match unsafe { crate::fs::js_fs_symlink_result(from_value, to_value) } {
+        Ok(()) => f64::from_bits(crate::value::TAG_NULL),
+        Err(error) => error.value(),
+    };
+    if extract_closure_ptr(arg3).is_null() {
+        defer_fs_callback(cb, &[result]);
+    } else {
+        call_request_cb(cb, result);
     }
     f64::from_bits(TAG_UNDEFINED)
 }

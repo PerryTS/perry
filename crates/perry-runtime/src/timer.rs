@@ -1027,23 +1027,25 @@ pub fn schedule_native_job_callback(
     args: &[f64],
     provider_type: &'static str,
 ) -> i64 {
-    schedule_native_job(callback, args, provider_type, None)
+    let args = args.to_vec();
+    schedule_native_provider(callback, args, provider_type, None, Receiver::Job)
 }
 
-fn schedule_native_job(
+fn schedule_native_provider(
     callback: i64,
-    args: &[f64],
+    args: Vec<f64>,
     provider_type: &'static str,
     trigger_async_id: Option<u64>,
+    receiver: Receiver,
 ) -> i64 {
     schedule_callback_timer_inner(
         callback,
         normalize_timer_delay(0.0),
-        args.to_vec(),
+        args,
         provider_type,
         Class::Pending,
         trigger_async_id,
-        Receiver::Job,
+        receiver,
     )
     .0
 }
@@ -1125,14 +1127,18 @@ pub extern "C" fn js_perry_schedule_native_timeout(callback: i64, delay_ms: f64)
 /// native preparation stages ahead of it. Node's `fs.readFile` is implemented
 /// as four chained FSREQCALLBACK operations (open, stat, read, close); Perry
 /// performs those syscalls eagerly, but the observable hook graph must retain
-/// the same four-resource ancestry. Node calls the callback on its
-/// `ReadFileContext`, so `this` is an object.
+/// the same four-resource ancestry. `on_request`: node calls the callback on its
+/// `ReadFileContext`, so `this` is an object; else it is undefined.
 pub fn schedule_native_callback_chain(
     callback: i64,
     args: &[f64],
     provider_type: &'static str,
     resource_count: usize,
+    on_request: bool,
 ) -> i64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
+    let args = scope.root_nanbox_f64_slice(args);
     let mut trigger = crate::async_hook_slots::execution_async_id_u64();
     for _ in 1..resource_count {
         let resource = crate::object::js_object_alloc_null_proto(0, 0);
@@ -1147,7 +1153,20 @@ pub fn schedule_native_callback_chain(
         crate::async_hook_slots::destroy(ids.async_id);
         trigger = ids.async_id;
     }
-    schedule_native_job(callback, args, provider_type, Some(trigger))
+    let args: Vec<f64> = args.iter().map(|arg| arg.get_nanbox_f64()).collect();
+    callback.with_const_ptr(|callback: *const crate::closure::ClosureHeader| {
+        schedule_native_provider(
+            callback as i64,
+            args,
+            provider_type,
+            Some(trigger),
+            if on_request {
+                Receiver::Job
+            } else {
+                Receiver::Undefined
+            },
+        )
+    })
 }
 
 /// Runtime-owned intervals use the cancellation ID, not a JS handle pointer.

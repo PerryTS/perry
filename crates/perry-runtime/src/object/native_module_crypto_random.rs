@@ -193,7 +193,13 @@ pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
     if crate::closure::is_closure_ptr(cb_ptr as usize) {
         let err = f64::from_bits(JSValue::null().bits());
         let args = [err, value];
-        crate::timer::schedule_native_job_callback(cb_ptr, &args, "RANDOMBYTESREQUEST");
+        // Node makes no request for zero bytes.
+        let schedule = if size == 0.0 {
+            crate::timer::schedule_native_callback
+        } else {
+            crate::timer::schedule_native_job_callback
+        };
+        schedule(cb_ptr, &args, "RANDOMBYTESREQUEST");
     }
     f64::from_bits(JSValue::undefined().bits())
 }
