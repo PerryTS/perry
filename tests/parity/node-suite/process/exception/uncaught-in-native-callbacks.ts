@@ -109,7 +109,18 @@ if (role) {
     seen.sort();
     report("dgram messages " + count);
     sender.close();
-    socket.close();
+    socket.close(boom("close callback"));
+    await wait(30);
+    report("dgram close");
+    // The callback is the event's last listener.
+    const throwing = dgram.createSocket("udp4");
+    throwing.on("listening", boom("listening"));
+    throwing.on("close", boom("close"));
+    throwing.bind(0, "127.0.0.1", () => seen.push("bind callback"));
+    await wait(30);
+    throwing.close(() => seen.push("close callback"));
+    await wait(30);
+    report("dgram callbacks behind a throw");
   }
   {
     const worker = new Worker("const { parentPort } = require('node:worker_threads'); for (const n of [1, 2, 3]) parentPort.postMessage(n);", { eval: true });
@@ -120,11 +131,27 @@ if (role) {
     await wait(30);
     report("Worker");
   }
+  {
+    // A `once` listener that a throw kept from running waits for the next event.
+    const worker = new Worker("const { parentPort } = require('node:worker_threads'); for (const n of [1, 2, 3]) parentPort.postMessage(n);", { eval: true });
+    let thrown = false;
+    worker.on("message", () => { if (!thrown) { thrown = true; throw new Error("first"); } });
+    worker.once("message", (n) => seen.push("once " + n));
+    await new Promise((done) => worker.on("exit", done));
+    await wait(30);
+    report("Worker once behind a throw");
+  }
   if (process.platform !== "win32") {
     process.on("SIGUSR2", boom("signal"));
     process.kill(process.pid, "SIGUSR2");
     await wait(60);
     report("signal");
+    process.removeAllListeners("SIGUSR2");
+    let thrown = false;
+    process.on("SIGUSR2", () => { if (!thrown) { thrown = true; throw new Error("first"); } });
+    process.once("SIGUSR2", () => seen.push("once"));
+    for (let i = 0; i < 3; i++) { process.kill(process.pid, "SIGUSR2"); await wait(60); }
+    report("signal once behind a throw, left " + process.listenerCount("SIGUSR2"));
   }
   server.close();
 
@@ -135,5 +162,7 @@ if (role) {
     console.log(name, child.status, JSON.stringify(child.stdout), /Error: (boom|again)/.exec(child.stderr)?.[0]);
   }
   process.once("beforeExit", boom("beforeExit"));
+  // Emitted again after a handled error.
+  process.on("beforeExit", () => seen.push("again"));
   process.on("exit", (code) => report("exit " + code));
 }

@@ -333,8 +333,13 @@ unsafe fn handle_incoming_transport_abort(request_handle: Handle, incoming: Hand
             with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.destroyed);
         if destroyed != Some(true) {
             client_incoming_read::mark_destroyed(incoming);
-            fire_incoming_event(incoming, "aborted", None);
-            // Node emits both in one step, so a throw from 'error' skips 'close'.
+            let scope = perry_ffi::TransientRootScope::enter();
+            let error = scope.root_nanbox(error);
+            // Node's destroy catches a throw from 'aborted' and reports it as
+            // the reason. It emits 'error' and 'close' in one step, so a throw
+            // from 'error' skips 'close'.
+            let thrown = emit_incoming_event(incoming, "aborted", None);
+            let error = thrown.unwrap_or_else(|| error.get());
             if fire_incoming_event(incoming, "error", Some(error)) {
                 fire_incoming_event(incoming, "close", None);
             }
@@ -358,11 +363,21 @@ pub(crate) unsafe fn handle_response_destroyed_event(request_handle: Handle) {
         let incoming =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.incoming_handle)
                 .unwrap_or(0);
-        fire_incoming_event(incoming, "aborted", None);
+        let scope = perry_ffi::TransientRootScope::enter();
+        // As in Node, the error a listener of 'aborted' throws is the reason.
+        let thrown = emit_incoming_event(incoming, "aborted", None);
+        let thrown = thrown.map(|error| scope.root_nanbox(error));
         fire_request_close_once(request_handle);
-        let error =
-            perry_ffi::error_value_with_code("aborted", "ECONNRESET", perry_ffi::ErrorKind::Error);
-        if fire_incoming_event(incoming, "error", Some(f64::from_bits(error.bits()))) {
+        let error = thrown.map_or_else(
+            || {
+                let kind = perry_ffi::ErrorKind::Error;
+                f64::from_bits(
+                    perry_ffi::error_value_with_code("aborted", "ECONNRESET", kind).bits(),
+                )
+            },
+            |error| error.get(),
+        );
+        if fire_incoming_event(incoming, "error", Some(error)) {
             fire_incoming_event(incoming, "close", None);
         }
     }
