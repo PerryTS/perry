@@ -330,11 +330,17 @@ impl Model {
     /// (`Act::foreign_edges`): it was never registered. Not so either once
     /// `src` gained a member after the pop took its delta: that member is in
     /// the set and waits in the node's new delta. (An inert body's own node
-    /// is never popped.)
+    /// is never popped, and no node is while an activated body waits for
+    /// `wake_activated` to register its edges: `solve_fixpoint`.)
     fn rest_was_sent(&self, src: NodeId, dst: NodeId) -> bool {
         use crate::model::CopyEdgeSabotage::{Foreign, Late};
         debug_assert!(!self.inert_node(src), "a pop of an inert body's node");
         let sabotage = self.copy_edge_sabotage;
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            sabotage == crate::model::CopyEdgeSabotage::Woken || !self.awaits_wake(src),
+            "a pop of node {src}, whose body's edges are not registered yet"
+        );
         let late = !self.nodes[src as usize].delta.is_empty();
         let foreign = self
             .act
