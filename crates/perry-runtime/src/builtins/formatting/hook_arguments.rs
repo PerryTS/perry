@@ -119,9 +119,12 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
         ("customInspect", settings.custom_inspect),
         ("showProxy", settings.show_proxy),
         ("sorted", settings.sorted),
-        ("getters", settings.getters != Getters::None),
     ] {
         set(&options, name, boolean(value));
+    }
+    // A default that names the mode in force stays as the program wrote it.
+    if Getters::from_option(get(options.get_nanbox_f64(), "getters")) != settings.getters {
+        set(&options, "getters", settings.getters.to_option());
     }
     if settings.depth != usize::MAX {
         set(&options, "depth", settings.depth as f64);
