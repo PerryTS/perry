@@ -1,0 +1,1 @@
+`new (class { ... })()` whose members read a variable declared or written after it gets the current value, and a read before the declaration throws the ReferenceError. Such an instance kept the value from the moment it was made.
