@@ -246,6 +246,7 @@ fn detect_optional_feature_usage_with_capabilities(
         "DynamicImport",
         "AsyncDisposableStack",
         "disposeAsync",
+        "timers/promises",
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
