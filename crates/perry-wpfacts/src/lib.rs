@@ -833,6 +833,11 @@ fn generate<'a>(
     g.m.fill_births = fill_births::enabled();
     g.m.push_fills = push_fills::enabled();
     g.m.push_fill_sabotage = cfg.sabotage.as_deref() == Some("restpush");
+    g.m.recv_chain_sabotage = match cfg.sabotage.as_deref() {
+        Some("recvchain-gen") => 1,
+        Some("recvchain-solved") => 2,
+        _ => 0,
+    };
     g.m.rest_elem_sabotage = cfg.sabotage.as_deref() == Some("restelem");
     g.m.rest_fields = rest_fields::enabled();
     g.m.key_sign = element_keys::sign_enabled();
