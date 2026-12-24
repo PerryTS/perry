@@ -882,7 +882,7 @@ fn schedule_callback_timer_inner(
         type_name,
         class,
         trigger_async_id,
-        js_handle,
+        receiver,
     )
 }
 
@@ -894,8 +894,12 @@ fn schedule_real_callback_timer(
     type_name: &str,
     class: Class,
     trigger_async_id: Option<u64>,
-    js_handle: Option<CallbackTimerKind>,
+    receiver: Receiver,
 ) -> (i64, i64) {
+    let js_handle = match receiver {
+        Receiver::Handle(kind) => Some(kind),
+        Receiver::Job | Receiver::Undefined => None,
+    };
     let origin = ensure_initialized();
 
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1146,7 +1150,16 @@ pub(crate) fn schedule_promise_callback_timer(callback: i64, delay: Option<f64>)
         Some(ms) => (normalize_timer_delay(ms), "Timeout", Class::Timeout),
         None => (0, "Immediate", Class::Immediate),
     };
-    schedule_real_callback_timer(callback, delay_ms, Vec::new(), type_name, class, None, None).0
+    schedule_real_callback_timer(
+        callback,
+        delay_ms,
+        Vec::new(),
+        type_name,
+        class,
+        None,
+        Receiver::Undefined,
+    )
+    .0
 }
 
 /// [`schedule_native_timeout`] for extension crates (an http client request
