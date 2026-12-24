@@ -1275,7 +1275,7 @@ mod tests {
 
     #[test]
     fn runtime_frames_give_way_to_the_js_frames_below_them() {
-        let (first, last) = (0x10_0000, 0x20_0000);
+        let (first, last) = (0x1000_0000, 0x2000_0000);
         let runtime = last + MAX_FUNCTION_SPAN + 1;
         let mut pcs = vec![first + 8];
         pcs.extend(std::iter::repeat_n(runtime, MAX_CAPTURED_FRAMES + 4));
