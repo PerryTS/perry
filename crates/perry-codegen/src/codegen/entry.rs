@@ -1802,9 +1802,8 @@ pub(super) fn compile_module_entry(
                 let cmp = ctx.block().icmp_ne(I32, &any, &zero);
                 ctx.block().cond_br(&cmp, &body_label, &exit_label);
 
-                // loop_body: the checkpoint, the timers, then the stdlib pumps.
-                // Both halves of a turn are runtime functions, shared with the
-                // loop of a top-level await, so the two cannot differ in order.
+                // loop_body: both halves of a turn are runtime functions, shared
+                // with the loop of a top-level await.
                 ctx.current_block = body_idx;
                 ctx.block().call_void("js_event_loop_due_phases", &[]);
                 crate::verify_facts::life_measure::turn(&mut ctx);
@@ -1814,11 +1813,9 @@ pub(super) fn compile_module_entry(
                 ctx.block().br(&body_check_label);
 
                 // #9441 — body_check: ask the liveness question AGAIN before
-                // the poll phase, which parks for up to `IDLE_CAP_MS` (1 s)
-                // when no timer deadline is nearer. The first half of this very
-                // turn may have consumed the last event source, on this thread,
-                // so no wake would shorten that sleep. Asking here rather than
-                // inside the runtime is what makes the question EXACT:
+                // the poll parks for up to a second. This very turn may have
+                // consumed the last event source, and no wake would come. Asked
+                // here and not in the runtime, the question is EXACT:
                 // `has_cron` is a stdlib symbol the runtime cannot call, so a
                 // runtime-side predicate would omit cron and spin on a
                 // cron-only program instead of parking.

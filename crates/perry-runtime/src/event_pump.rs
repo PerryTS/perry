@@ -312,9 +312,7 @@ pub(crate) fn restore_poll_checkpoint(on: bool) {
     POLL_CHECKPOINT.with(|c| c.set(on));
 }
 
-/// With `may_block`, park until the next deadline or a wake. Without it, one
-/// nonblocking turn of this thread's loop: no loop is created, an idle loop with
-/// no due deadline is not turned (`fast_turn`), and it is not the #1114 spin,
+/// Without `may_block` this is one nonblocking turn. It is not the #1114 spin,
 /// because the check phase runs next.
 fn event_loop_poll(may_block: bool) {
     // A socket's EOF read behind data in an earlier poll is delivered here,
@@ -347,14 +345,9 @@ pub extern "C" fn js_event_loop_close_phase() {
     agent_loop::run_close_phase();
 }
 
-/// The first half of an event-loop turn: the microtask checkpoint, the due
-/// timers, then the stdlib pump. The pump delivers what the timers queued, so
-/// it has to come before the poll phase: an http request made in a timer
-/// callback emits 'socket' there, and the poll can bring that socket's
-/// 'connect'.
-///
-/// With [`js_event_loop_poll_phases`] this is the whole turn, in Node's order,
-/// for the generated loop and for the loop of a top-level await alike.
+/// The first half of an event-loop turn; [`js_event_loop_poll_phases`] is the
+/// other. The pump comes after the timers, because it delivers what they queue
+/// before the poll: an http request's 'socket', then that socket's 'connect'.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_due_phases() {
     crate::promise::microtasks::js_promise_run_microtasks_event_loop();
@@ -362,10 +355,8 @@ pub extern "C" fn js_event_loop_due_phases() {
     run_stdlib_pump();
 }
 
-/// The second half: the poll phase, which delivers the ready I/O and then the
-/// native completions, the check phase and the close phase. The poll waits only
-/// if `live` says that something can still end the wait and nothing is queued
-/// for the check phase; Node computes a zero timeout there too.
+/// The poll waits only if something can still end the wait (`live`) and nothing
+/// is queued for the check phase; Node computes a zero timeout there too.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_poll_phases(live: i32) {
     event_loop_poll(live != 0 && crate::timer::js_immediate_has_pending() == 0);

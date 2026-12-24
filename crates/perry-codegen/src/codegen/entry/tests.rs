@@ -344,9 +344,7 @@ fn executable_exit_block_emits_the_process_exit_event() {
     );
 }
 
-/// One loop iteration is the runtime's two halves of a turn, with the liveness
-/// question between them. `perry-runtime` asserts the phase order inside them
-/// (`event_pump::web_loop`), and the loop of a top-level await calls the same two.
+/// `event_pump::web_loop` asserts the phase order inside the two halves.
 #[test]
 fn event_loop_body_is_the_shared_turn() {
     let ir = emitted_ir("executable");
@@ -434,8 +432,7 @@ fn event_loop_body_rechecks_liveness_before_parking() {
             "the post-body re-check must consult {arm} exactly as the header does\n{check_block}"
         );
     }
-    // The answer decides whether the poll phase may park. A constant would park
-    // a dead loop for a second or spin a live one.
+    // A constant would park a dead loop for a second or spin a live one.
     assert!(
         check_block.contains("call void @js_event_loop_poll_phases(i32 %"),
         "the poll phase must get the re-check's answer\n{check_block}"
