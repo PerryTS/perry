@@ -201,6 +201,8 @@ pub struct ResponseState {
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
+    /// The compat pair emitted its `'close'`, or is about to.
+    pub(crate) pair_closed: bool,
     /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
     /// that counts them or zero. A server without a `'stream'` listener makes
     /// no `Http2Stream`, so the response keeps them.
@@ -314,6 +316,7 @@ impl ResponseState {
             destroyed: false,
             turnloop: None,
             h2_stream: 0,
+            pair_closed: false,
             timeout: 0.0,
             timer: 0,
             http2_compat: false,
