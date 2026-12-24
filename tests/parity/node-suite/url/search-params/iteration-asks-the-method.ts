@@ -44,3 +44,32 @@ pairs("patched", new URLSearchParams("a=1"));
 pairs("patched subclass", new Inherits("a=1"));
 prototype[Symbol.iterator] = intrinsic;
 pairs("restored", new URLSearchParams("a=1"));
+
+// An instance moved to another prototype, and
+// an accessor, read once for each walk.
+const moved: any = new URLSearchParams("a=1");
+Object.setPrototypeOf(moved, Own.prototype);
+pairs("moved", moved);
+let reads = 0;
+const accessor: any = new URLSearchParams("a=1");
+Object.defineProperty(accessor, Symbol.iterator, { get() { reads++; return intrinsic; } });
+for (const _ of accessor);
+console.log("accessor", JSON.stringify(Object.fromEntries(accessor)), reads);
+const typed = new URLSearchParams("t=1&t=2");
+console.log("typed", JSON.stringify([...typed]), JSON.stringify(Array.from(typed)));
+const removed = Object.getOwnPropertyDescriptor(prototype, Symbol.iterator)!;
+delete prototype[Symbol.iterator];
+try { console.log([...(typed as any)]); } catch (error: any) { console.log("deleted", error.name); }
+Object.defineProperty(prototype, Symbol.iterator, removed);
+pairs("defined again", typed);
+
+// The step is `next` of the iterator prototype.
+const steps: any = Object.getPrototypeOf(typed.entries());
+const next = steps.next;
+steps.next = function (this: any) {
+  const step = next.call(this);
+  return step.done ? step : { done: false, value: [step.value[0] + "!", step.value[1]] };
+};
+pairs("next", new URLSearchParams("a=1&b=2"));
+steps.next = next;
+pairs("next restored", new URLSearchParams("a=1&b=2"));

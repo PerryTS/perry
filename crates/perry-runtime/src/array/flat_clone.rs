@@ -501,6 +501,9 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
         };
         if crate::gc_type_is_object!(obj_type) {
             let obj = raw_addr as *mut crate::ObjectHeader;
+            if let Some(pairs) = crate::url_hooks::url_search_params_default_entries(obj) {
+                return pairs;
+            }
             // #321: per ECMA-262 §23.1.2.1, `Array.from` prefers the ITERATOR
             // protocol (`obj[Symbol.iterator]`) over the array-like `.length`
             // path. An effect `Chunk` carries BOTH a `.length` field AND a

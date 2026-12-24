@@ -465,6 +465,26 @@ pub fn shape_is_url_search_params(obj: *const ObjectHeader) -> bool {
         .map_or_else(|| false, |f| f(obj))
 }
 
+static URL_SEARCH_PARAMS_ITERATES_BY_DEFAULT: Hook<fn(*const ObjectHeader) -> bool> = Hook::empty();
+#[inline]
+pub(crate) fn url_search_params_iterates_by_default(value: *const ObjectHeader) -> bool {
+    URL_SEARCH_PARAMS_ITERATES_BY_DEFAULT
+        .get()
+        .is_some_and(|f| f(value))
+}
+
+static URL_SEARCH_PARAMS_DEFAULT_ENTRIES: Hook<
+    fn(*mut ObjectHeader) -> Option<*mut crate::ArrayHeader>,
+> = Hook::empty();
+#[inline]
+pub(crate) fn url_search_params_default_entries(
+    value: *mut ObjectHeader,
+) -> Option<*mut crate::ArrayHeader> {
+    URL_SEARCH_PARAMS_DEFAULT_ENTRIES
+        .get()
+        .and_then(|f| f(value))
+}
+
 static TRY_READ_AS_SEARCH_PARAMS: Hook<fn(*mut ObjectHeader) -> Option<Vec<(String, String)>>> =
     Hook::empty();
 #[inline]
@@ -543,6 +563,8 @@ pub(crate) fn install_values() {
     JS_URL_SET_USERNAME.set(crate::url::url_class::js_url_set_username);
     JS_URL_TO_HTTP_OPTIONS.set(crate::url::node_compat::js_url_to_http_options);
     SHAPE_IS_URL_SEARCH_PARAMS.set(crate::url::search_params::shape_is_url_search_params);
+    URL_SEARCH_PARAMS_ITERATES_BY_DEFAULT.set(crate::url::search_params::iterates_by_default);
+    URL_SEARCH_PARAMS_DEFAULT_ENTRIES.set(crate::url::search_params::default_entries);
     TRY_READ_AS_SEARCH_PARAMS.set(crate::url::search_params::try_read_as_search_params);
     TRY_URL_SEARCH_PARAMS_DYNAMIC_DISPATCH
         .set(crate::url::search_params::try_url_search_params_dynamic_dispatch);

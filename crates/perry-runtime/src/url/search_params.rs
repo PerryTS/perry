@@ -1186,6 +1186,45 @@ pub extern "C" fn js_url_search_params_get_all(params: *mut ObjectHeader, name_v
     f64::from_bits(i64::cast_unsigned(result as i64))
 }
 
+/// Is `value` a URLSearchParams whose `[Symbol.iterator]` is the builtin one?
+/// The layout word it was born with says that it has no own member and kept
+/// its prototype, so only the prototype's member is read. A `false` proves
+/// nothing: the caller asks the method. Runs no code and allocates nothing.
+pub(crate) fn iterates_by_default(value: *const ObjectHeader) -> bool {
+    // SAFETY: the header read classifies any address; the word is read only of
+    // an ordinary object, and the prototype it names is live.
+    unsafe {
+        if !crate::value::addr_class::try_read_gc_header(value as usize)
+            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+            || (*value).parent_class_id != crate::object::runtime_layouts::URL_SEARCH_PARAMS::WORD
+        {
+            return false;
+        }
+        let prototype = crate::object::shapes::object_prototype_word(value);
+        if !crate::value::JSValue::from_bits(prototype).is_pointer() {
+            return false;
+        }
+        let prototype = crate::value::js_nanbox_get_pointer(f64::from_bits(prototype));
+        let symbol = crate::symbol::well_known_symbol("iterator") as usize;
+        crate::object::shaped_symbols::own_private(prototype as *const ObjectHeader, symbol)
+            .is_some_and(|method| {
+                crate::closure::is_closure_bits(method)
+                    && crate::closure::get_valid_func_ptr(crate::value::js_nanbox_get_pointer(
+                        f64::from_bits(method),
+                    ) as *const _)
+                        == usp_proto_entries as *const u8
+            })
+    }
+}
+
+/// The `[name, value]` pairs of `value` when walking its iterator is
+/// unobservable: [`iterates_by_default`], and `next` is the builtin.
+pub(crate) fn default_entries(value: *mut ObjectHeader) -> Option<*mut ArrayHeader> {
+    (iterates_by_default(value)
+        && crate::object::iterator_prototypes::url_search_params_iterator_next_is_canonical())
+    .then(|| entries_array_of(pairs_array(value)))
+}
+
 // ---- #5961: the method surface for type-erased receivers ----
 //
 // The native URLSearchParams is an ordinary object born on

@@ -301,11 +301,8 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     }
     // A PLAIN `Map` / `Set`: answer with the builtin iterator directly.
     //
-    // Placed ahead of the URLSearchParams probes below because it is the
-    // overwhelmingly common receiver and those probes are far from free — the
-    // backing probe runs a by-name field lookup. A plain collection is never a
-    // URLSearchParams (that arm needs an ordinary object), so nothing below can
-    // claim a receiver this arm accepts, and the lane disables itself the
+    // First because it is the overwhelmingly common receiver. No arm below can
+    // claim a receiver this one accepts, and the lane disables itself the
     // moment any `@@iterator` write is observed.
     match crate::object::map_set_subclass::plain_collection_default_iteration(
         val_h.get_nanbox_f64(),
@@ -321,6 +318,17 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
             );
         }
         None => {}
+    }
+    // A URLSearchParams whose method is the builtin one: what it would return.
+    {
+        let jsv = crate::value::JSValue::from_bits(val_h.get_nanbox_u64());
+        let params = jsv.as_pointer::<crate::object::ObjectHeader>();
+        if jsv.is_pointer() && crate::url_hooks::url_search_params_iterates_by_default(params) {
+            return crate::url_hooks::url_search_params_iterator(
+                params as *mut crate::object::ObjectHeader,
+                crate::url_hooks::USP_ITER_ENTRIES,
+            );
+        }
     }
     // `class X extends Map | Set` instance — its default `[Symbol.iterator]`
     // yields the hidden backing collection's entries (Map) / values (Set),

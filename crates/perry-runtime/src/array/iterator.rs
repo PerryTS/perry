@@ -1188,6 +1188,11 @@ fn spread_values_into(
             false,
         );
     }
+    if let Some(pairs) = crate::url_hooks::url_search_params_default_entries(
+        raw_ptr() as *mut crate::object::ObjectHeader
+    ) {
+        return (pairs, false);
+    }
     // A built-in iterator object (`arr.values()`, `map.entries()`, a String
     // iterator, …) IS already an iterator: drive `.next()` via the class-id
     // tower directly. These now inherit `[Symbol.iterator]` from the shared
