@@ -1,8 +1,9 @@
 //! The module namespace of a builtin that only a run-time string names.
 //!
-//! `default` is what `require` returns. Every other export reads a table that
-//! is filled once and again by `syncBuiltinESMExports()`, so a store on the
-//! builtin does not reach the namespace before that call, as in Node.
+//! `default` is what `require` returns. Every export reads a table that is
+//! filled once. `syncBuiltinESMExports()` fills all but `default` again, so a
+//! store on the builtin does not reach the namespace before that call, as in
+//! Node.
 use super::*;
 use crate::closure::JsThis;
 use crate::gc::RuntimeHandleScope;
@@ -81,16 +82,19 @@ pub(super) fn builtin_import_namespace(module_name: &str) -> f64 {
         &names,
         true,
     );
+    // `default` is in the table too: a data property of the namespace would
+    // take stores, which a module namespace refuses.
+    js_object_set_field_by_name(
+        object_ptr(table.get_nanbox_f64()),
+        string_key("default"),
+        default.get_nanbox_f64(),
+    );
     let at = names.partition_point(|name| name.as_str() < "default");
     names.insert(at, "default".to_string());
 
-    let values: Vec<_> = names
+    let getters: Vec<_> = names
         .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            if i == at {
-                return scope.root_nanbox_f64(default.get_nanbox_f64());
-            }
+        .map(|name| {
             let key =
                 scope.root_nanbox_f64(crate::value::js_nanbox_string(string_key(name) as i64));
             let getter = js_closure_alloc(
@@ -104,14 +108,16 @@ pub(super) fn builtin_import_namespace(module_name: &str) -> f64 {
         .collect();
     let keys: Vec<*const u8> = names.iter().map(|name| name.as_ptr()).collect();
     let lengths: Vec<i32> = names.iter().map(|name| name.len() as i32).collect();
-    let live: Vec<u8> = (0..names.len()).map(|i| u8::from(i != at)).collect();
-    let values: Vec<f64> = values.iter().map(|value| value.get_nanbox_f64()).collect();
+    let values: Vec<f64> = getters
+        .iter()
+        .map(|getter| getter.get_nanbox_f64())
+        .collect();
     let namespace = crate::object::js_create_namespace(
         names.len() as i32,
         keys.as_ptr(),
         lengths.as_ptr(),
         values.as_ptr(),
-        live.as_ptr(),
+        vec![1u8; names.len()].as_ptr(),
     );
     crate::object::set_builtin_import(module_name, BuiltinImport::Exports, table.get_nanbox_f64());
     crate::object::set_builtin_import(module_name, BuiltinImport::Namespace, namespace);

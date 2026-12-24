@@ -97,9 +97,27 @@ pub extern "C" fn js_create_namespace(
     values: *const f64,
     live_flags: *const u8,
 ) -> f64 {
-    js_finalize_namespace(build_namespace_object(
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ns = scope.root_nanbox_f64(build_namespace_object(
         n, keys, key_lens, values, live_flags,
-    ))
+    ));
+    let tag = crate::string::js_string_from_bytes(b"Module".as_ptr(), 6);
+    let tag = scope.root_nanbox_f64(crate::value::js_nanbox_string(tag as i64));
+    let symbol = crate::symbol::well_known_symbol("toStringTag");
+    unsafe {
+        crate::symbol::js_object_set_symbol_property(
+            ns.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(symbol as i64),
+            tag.get_nanbox_f64(),
+        );
+    }
+    let owner = crate::value::js_nanbox_get_pointer(ns.get_nanbox_f64()) as usize;
+    crate::symbol::set_symbol_property_attrs(
+        owner,
+        symbol as usize,
+        PropertyAttrs::new(false, false, false),
+    );
+    js_finalize_namespace(ns.get_nanbox_f64())
 }
 
 /// The namespace of a CommonJS module under Bun's interop: the static
