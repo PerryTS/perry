@@ -8,6 +8,7 @@ mod body;
 mod expr;
 mod interface;
 pub mod ir;
+mod layout;
 mod number;
 
 pub use body::lower_module;
@@ -22,6 +23,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 use crate::lower::string_directive_stmt_lit;
 use crate::lower_bail;
 
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]

@@ -76,6 +76,11 @@ impl Scalar {
         }
     }
 
+    /// Bytes in memory; a boolean takes one.
+    pub fn size(self) -> u32 {
+        self.machine().bits().div_ceil(8)
+    }
+
     pub fn is_signed(self) -> bool {
         matches!(self, Scalar::I8 | Scalar::I16 | Scalar::I32 | Scalar::I64)
     }
@@ -89,6 +94,39 @@ impl Scalar {
             _ => Some((0, (1 << bits) - 1)),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldType {
+    Scalar(Scalar),
+    /// The address of a struct of this file, or null.
+    Pointer(u32),
+}
+
+impl FieldType {
+    pub fn size(self) -> u32 {
+        match self {
+            FieldType::Scalar(ty) => ty.size(),
+            FieldType::Pointer(_) => 8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub ty: FieldType,
+    /// Bytes from the start of the struct.
+    pub offset: u32,
+}
+
+/// A class as it lies in memory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Struct {
+    pub name: String,
+    pub fields: Vec<Field>,
+    pub size: u32,
+    pub align: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +311,7 @@ pub struct Global {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NativeModule {
+    pub structs: Vec<Struct>,
     pub globals: Vec<Global>,
     pub functions: Vec<Function>,
     /// Functions of other native files.
