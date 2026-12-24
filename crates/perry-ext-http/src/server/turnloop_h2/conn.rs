@@ -1140,8 +1140,7 @@ pub(crate) fn flush(conn: &mut H2Conn) {
 const WINDOW_UPDATE_LEN: usize = 13;
 
 /// The connection's share of `n` bytes of DATA goes back to the peer, and the
-/// stream's does not: the core queues one WINDOW_UPDATE for each, in this
-/// order.
+/// stream's does not: the core queues one WINDOW_UPDATE for each.
 pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
     stage(conn);
     let Some(core) = conn.core.as_mut() else {
@@ -1152,8 +1151,11 @@ pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
     }
     let frames = core.output().to_vec();
     let _ = core.consume_output(frames.len());
-    let connection = &frames[..frames.len().min(WINDOW_UPDATE_LEN)];
-    conn.wire.push(connection.to_vec());
+    // Type 8 on stream 0.
+    let connection = frames
+        .chunks_exact(WINDOW_UPDATE_LEN)
+        .find(|frame| frame[3] == 8 && frame[5..9] == [0; 4]);
+    conn.wire.extend(connection.map(<[u8]>::to_vec));
 }
 
 /// The stream's share, once its reader has made room.
@@ -1245,6 +1247,10 @@ fn end_client_streams(id: Target) {
 /// GOAWAY has gone, every stream has finished, so end the write side.
 pub(crate) fn graceful_close(id: impl Into<Target>) {
     let id = id.into();
+    // A drained connection stays drained, and a second shutdown fails.
+    if peek(id, |conn| conn.closing).unwrap_or(false) {
+        return;
+    }
     with_owned(id, |conn| {
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
     });

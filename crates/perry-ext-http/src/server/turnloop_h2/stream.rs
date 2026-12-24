@@ -71,6 +71,7 @@ const PROTOCOL_ERROR: u32 = 1;
 const INTERNAL_ERROR: u32 = 2;
 const FLOW_CONTROL_ERROR: u32 = 3;
 const REFUSED_STREAM: u32 = 7;
+const CANCEL: u32 = 8;
 
 /// `res.write()`'s boolean, and Node's default stream high-water mark.
 const HIGH_WATER_MARK: usize = 16 * 1024;
@@ -532,6 +533,10 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
                 crate::server::http2_server::queue_turnloop_stream_reset(handle, REFUSED_STREAM);
             }
         }
+        // The core counts the stream as active, and never drains, until then.
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.reset(h2_id, CANCEL);
+        }
         terminate(conn, h2_id, false);
     }
     // The peer takes no new stream.
@@ -661,14 +666,14 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
         let body = shape.body;
         let forbidden = body_forbidden(shape.status, head_request);
         let headers = response_headers(shape.status, &shape.headers);
-        let end_now = (body.is_empty() || forbidden) && shape.trailers.is_empty();
+        let end_now = forbidden || (body.is_empty() && shape.trailers.is_empty());
         if !send_head(conn, i, &headers, end_now) {
             // `send_head` reset the stream; the RST_STREAM is in the core's
             // output and still has to reach the peer.
             flush(conn);
             return;
         }
-        if forbidden || end_now {
+        if end_now {
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
             // The HEADERS frame is the whole response. Without this the frame
@@ -710,7 +715,8 @@ pub(crate) fn h2_begin_stream(
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
         }
-        if !defer_head {
+        // No body follows a head that ended the stream.
+        if forbidden || !defer_head {
             flush(conn);
         }
         true
@@ -870,8 +876,12 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                         .iter()
                         .map(|(k, v)| Header::new(&k.to_ascii_lowercase(), v.clone()))
                         .collect();
-                    if let Some(core) = conn.core.as_mut() {
-                        let _ = core.send_headers(h2_id, &trailers, true);
+                    let Some(core) = conn.core.as_mut() else {
+                        break;
+                    };
+                    if core.send_headers(h2_id, &trailers, true).is_err() {
+                        refused.push(h2_id);
+                        break;
                     }
                     conn.streams[i].local_end = true;
                 }
@@ -889,13 +899,14 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
         finish_stream(conn, h2_id);
     }
     // The body contradicts its content-length, which the peer would answer
-    // with this reset.
+    // with this reset, or the trailers are malformed.
     for h2_id in refused {
-        if conn.role == Role::Client {
-            if let Some(core) = conn.core.as_mut() {
-                let _ = core.reset(h2_id, PROTOCOL_ERROR);
-            }
-            on_reset(conn, h2_id, PROTOCOL_ERROR);
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.reset(h2_id, PROTOCOL_ERROR);
+        }
+        match conn.role {
+            Role::Client => on_reset(conn, h2_id, PROTOCOL_ERROR),
+            Role::Server => terminate(conn, h2_id, true),
         }
     }
 }
