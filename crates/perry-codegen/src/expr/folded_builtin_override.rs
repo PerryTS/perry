@@ -129,7 +129,7 @@ fn annotated_array_receiver(
 /// The builtin-prototype family a folded node's method belongs to (#11915):
 /// the receiver kind the fold proved. Every row of [`guarded_call`] that is
 /// not a Map, Set or Array method is a Date method.
-fn folded_family(expr: &Expr) -> Option<crate::builtin_proto::BuiltinProto> {
+pub(super) fn folded_family(expr: &Expr) -> Option<crate::builtin_proto::BuiltinProto> {
     use crate::builtin_proto::BuiltinProto;
     guarded_call(expr)?;
     Some(match expr {
