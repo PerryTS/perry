@@ -36,7 +36,10 @@ pub fn emit(out: &Path) {
                 "worker_threads" => "super::constructor_shapes::nm_attach_worker".to_string(),
                 "process" => "super::callable_exports::nm_attach_process".to_string(),
                 "dns" => "crate::dns::resolver::attach".to_string(),
-                "v8" => "crate::node_v8::attach_v8_constructor".to_string(),
+                // Only the classes: the attach links the codec's install.
+                "v8" if property == "GCProfiler" || property.ends_with("erializer") => {
+                    "crate::node_v8::attach_v8_constructor".to_string()
+                }
                 _ => "no_decoration".to_string(),
             };
             let constructor = match bucket {
@@ -44,6 +47,9 @@ pub fn emit(out: &Path) {
                 | "repl" | "tls" | "tty" | "vm" | "wasi" => format!("super::super::class_registry::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"),
                 "crypto" | "net" => format!("super::super::native_module_dispatch::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"),
                 "assert" => format!("super::super::assert::assert_export_construct({property:?}, args, len)"),
+                "v8" if matches!(property, "Serializer" | "DefaultSerializer" | "Deserializer" | "DefaultDeserializer") => {
+                    format!("crate::node_v8::serde_constructor({module:?}, {property:?}, args, len)")
+                }
                 _ => "None".to_string(),
             };
             let constructor = match stream_constructor_member(bucket, module, property) {

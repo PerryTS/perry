@@ -1,0 +1,1 @@
+- `new Response(await fs.openAsBlob(file))` and the same body of a `Request` give the file's bytes and the blob's type; the body was the text `[object Object]`. A blob from `node:stream/consumers` works too.

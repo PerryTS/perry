@@ -2,11 +2,63 @@
 use super::*;
 use crate::closure::{ClosureHeader, JsThis};
 
+crate::perry_thread_local! {
+    /// The codec state an instance of a subclass (`class X extends
+    /// v8.Serializer`) carries: the registry id, negated for a deserializer.
+    static SUBCLASS_STATE: crate::object::field_get_set::RuntimePrivateElement =
+        crate::object::field_get_set::RuntimePrivateElement::new("__perry_v8_serde__");
+}
+
+fn is_object(value: f64) -> bool {
+    crate::value::addr_class::pointer_value_header(value.to_bits())
+        .is_some_and(|header| header.obj_type == crate::gc::GC_TYPE_OBJECT)
+}
+
+fn subclass_state(value: f64) -> Option<f64> {
+    SUBCLASS_STATE.with(|state| state.get(value))
+}
+
+/// The registry id of an instance of a subclass, `0` for any other object.
+pub(super) fn subclass_id(value: f64) -> usize {
+    subclass_state(value).map_or(0, |state| state.abs() as usize)
+}
+
+/// `super(...)` of a class that extends the codec class `name`: `this` keeps
+/// its own class and takes the state. False when `name` is no codec class.
+pub(crate) unsafe fn subclass_init(name: &str, this: f64, args: *const f64, len: usize) -> bool {
+    let serializer = match name {
+        "Serializer" | "DefaultSerializer" => true,
+        "Deserializer" | "DefaultDeserializer" => false,
+        _ => return false,
+    };
+    if !is_object(this) {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let id = if serializer {
+        crate::child_process::v8_class_serializer_new()
+    } else {
+        new_deserializer_state(if args.is_null() || len == 0 {
+            undefined()
+        } else {
+            *args
+        })
+    };
+    let state = if serializer { id as f64 } else { -(id as f64) };
+    SUBCLASS_STATE.with(|element| element.set(this.get_nanbox_f64(), state));
+    // Nothing allocates after this: the state's weak owner starts current.
+    crate::child_process::v8_class_instance_own(
+        serializer,
+        id,
+        crate::value::js_nanbox_get_pointer(this.get_nanbox_f64()) as usize,
+    );
+    true
+}
+
 fn receiver(this: JsThis, serializer: bool) -> f64 {
     let value = this.as_f64();
-    let valid = crate::value::addr_class::pointer_value_header(value.to_bits())
-        .is_some_and(|header| header.obj_type == crate::gc::GC_TYPE_OBJECT);
-    if valid {
+    if is_object(value) {
         let obj = (value.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
         // SAFETY: the canonical tagged-value admission proved an object header.
         let module = unsafe {
@@ -19,6 +71,9 @@ fn receiver(this: JsThis, serializer: bool) -> f64 {
             (true, Some("v8.Serializer" | "v8.DefaultSerializer"))
                 | (false, Some("v8.Deserializer" | "v8.DefaultDeserializer"))
         ) {
+            return value;
+        }
+        if subclass_state(value).is_some_and(|state| (state > 0.0) == serializer) {
             return value;
         }
     }
@@ -72,6 +127,10 @@ method!(
 );
 
 pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
+    // A constructor read by name alone runs no module install: its instances
+    // dispatch through the bucket, and the parent a `Default*` class links to
+    // is decorated through it.
+    crate::object::js_nm_install_v8();
     let scope = crate::gc::RuntimeHandleScope::new();
     let constructor = scope.root_nanbox_f64(constructor);
     let methods = match name {

@@ -166,7 +166,8 @@ impl EntryRuns {
 ///
 /// From the first hole on, Node walks `Object.keys` and starts at the entry
 /// with the hole's index. So an element that is not enumerable counts as empty
-/// there, and each one before the hole hides one more element after it.
+/// there, and each one before the hole hides one more element after it. The
+/// keys are those at that moment: a getter that runs later changes none.
 ///
 /// # Safety
 ///
@@ -183,26 +184,27 @@ where
     let len = (*current()).length as usize;
     let limit = super::inspect_settings().max_array_length;
     let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
-    let mut hidden_before_hole = 0usize;
+    // The hidden indices at the first hole, and how many more entries to skip.
+    let mut past_hole: Option<(Vec<u32>, usize)> = None;
     crate::array::array_for_each_own_slot_at(current, |index, elem| {
-        let live = current();
-        let hidden = crate::array::array_has_element_descriptors_resolved(live)
-            && crate::object::get_property_attrs(live as usize, &index.to_string())
-                .is_some_and(|attrs| !attrs.enumerable());
-        if runs.past_hole(index as usize) {
-            if hidden {
-                return true;
-            }
-            if hidden_before_hole > 0 {
-                hidden_before_hole -= 1;
-                return true;
-            }
-        } else if hidden {
-            hidden_before_hole += 1;
-        }
         // Styling the hole before this element can run the program's code.
         let scope = crate::gc::RuntimeHandleScope::new();
         let elem = scope.root_nanbox_f64(elem);
+        if runs.past_hole(index as usize) {
+            let (hidden, skip) = past_hole.get_or_insert_with(|| {
+                let enough = limit.unwrap_or(usize::MAX).saturating_add(index as usize);
+                let hidden = hidden_indices(current, enough);
+                let skip = hidden.partition_point(|&other| other < index);
+                (hidden, skip)
+            });
+            if hidden.binary_search(&index).is_ok() {
+                return true;
+            }
+            if *skip > 0 {
+                *skip -= 1;
+                return true;
+            }
+        }
         runs.present(index as usize, || {
             // Asked for each entry: a getter that ran under `getters` may have
             // changed the ones after it.
@@ -224,6 +226,33 @@ where
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
     runs.finish(len.min((*current()).length as usize))
+}
+
+/// The indices of an Array's elements that are not enumerable, in order, as far
+/// as its first `enough` enumerable ones. Runs no program code.
+///
+/// # Safety
+///
+/// `current` answers a live, forwarding-resolved plain Array.
+unsafe fn hidden_indices(
+    current: impl Fn() -> *const crate::array::ArrayHeader,
+    enough: usize,
+) -> Vec<u32> {
+    let mut hidden = Vec::new();
+    if !crate::array::array_has_element_descriptors_resolved(current()) {
+        return hidden;
+    }
+    let mut visible = 0usize;
+    crate::array::array_for_each_own_slot_at(&current, |index, _| {
+        let attrs = crate::object::get_property_attrs(current() as usize, &index.to_string());
+        if attrs.is_some_and(|attrs| !attrs.enumerable()) {
+            hidden.push(index);
+        } else {
+            visible += 1;
+        }
+        visible < enough
+    });
+    hidden
 }
 
 /// The Array `arr` roots, at its address now: a collection moves it, and an

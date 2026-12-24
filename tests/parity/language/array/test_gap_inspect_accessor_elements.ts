@@ -37,6 +37,13 @@ for (const [a, ...hidden] of [
   for (const i of hidden) Object.defineProperty(a, i, { enumerable: false });
   console.log(a, util.inspect(a, { showHidden: true }));
 }
+// The elements shown are those at the first hole: a getter that hides or shows one later changes none.
+for (const [enumerable, inner] of [[false, true], [true, false]]) {
+  const a: any[] = [, 1, 2, 3];
+  Object.defineProperty(a, 2, { enumerable: inner });
+  Object.defineProperty(a, 1, { get() { Object.defineProperty(a, 2, { enumerable }); return 1; }, enumerable: true });
+  console.log(util.inspect(a, { getters: true }));
+}
 // The label takes no part in the numeric columns.
 const numbers = Array.from({ length: 30 }, (_, i) => i * 100);
 console.log(numbers);
