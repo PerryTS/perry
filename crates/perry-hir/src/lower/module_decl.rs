@@ -2110,6 +2110,17 @@ pub(crate) fn lower_module_decl(
         }
         ast::ModuleDecl::ExportDefaultExpr(export_default_expr) => {
             // export default <expr>
+            // `export default T` of a type is `export { T as default }`, which
+            // `Module::is_type_only_export_binding` keeps out of the exports.
+            if let ast::Expr::Ident(name) = &*export_default_expr.expr {
+                if ctx.type_only_names.contains(&*name.sym) {
+                    module.exports.push(Export::Named {
+                        local: name.sym.to_string(),
+                        exported: "default".to_string(),
+                    });
+                    return Ok(());
+                }
+            }
             let previous_shape_seed = ctx.prefer_exported_method_shape_seed;
             ctx.prefer_exported_method_shape_seed =
                 is_direct_object_literal(&export_default_expr.expr);

@@ -275,6 +275,7 @@ mod wtf8_key_tests;
 mod class_names_outside;
 pub(crate) mod dynamic_eval;
 mod early_class_use;
+mod type_only_names;
 
 #[cfg(feature = "native-frontend-host")]
 mod native_script_completion;

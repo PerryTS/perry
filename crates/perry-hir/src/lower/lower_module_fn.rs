@@ -837,6 +837,7 @@ pub fn lower_module_full_with_class_ids(
     // Class definitions evaluated at most once keep their captured
     // environment with the class (`synthesize_class_captures`).
     ctx.run_once_class_spans = super::run_once::run_once_class_spans(ast_module);
+    ctx.type_only_names = super::type_only_names::find(ast_module);
     let early = super::early_class_use::spans(ast_module);
     ctx.run_once_class_spans
         .retain(|span| !early.contains(span));
