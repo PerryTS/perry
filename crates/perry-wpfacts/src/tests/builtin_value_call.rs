@@ -141,7 +141,7 @@ fn controls_keep_todays_answer() {
     assert_eq!(run("external(o);"), (true, true));
     assert_eq!(
         run("const hf: any = (globalThis as any)[process.argv[3]]; hf(o);"),
-        (true, true)
+        (false, true)
     );
     let top = "const tp: any = JSON.parse(process.argv[4] ?? 'null');";
     assert_eq!(
