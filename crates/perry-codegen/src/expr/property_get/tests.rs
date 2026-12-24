@@ -1097,7 +1097,7 @@ fn typeof_of_a_member_read_classifies_the_value_the_read_gives() {
 /// arguments and calls the value: never by name after them.
 #[test]
 fn a_written_native_member_is_read_once_before_the_arguments() {
-    let ir_of = |object: Expr, property: &str| {
+    let ir_of = |object: Expr, property: &str, arg: Expr| {
         let mut module = Module::new("written_native_member.ts");
         module.init = vec![Stmt::Return(
             Some(Expr::Call {
@@ -1108,7 +1108,7 @@ fn a_written_native_member_is_read_once_before_the_arguments() {
                     property: property.to_string(),
                     byte_offset: 0,
                 }),
-                args: vec![Expr::Integer(1)],
+                args: vec![arg],
                 type_args: Vec::new(),
                 byte_offset: 0,
                 callee_text: None,
@@ -1144,7 +1144,14 @@ fn a_written_native_member_is_read_once_before_the_arguments() {
         (global("console"), "assert", "js_native_namespace_member"),
         (global("Buffer"), "concat", "js_method_lookup"),
     ] {
-        let ir = ir_of(object, property);
+        // `x.y`: a read that can run a getter.
+        let observing = Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(global("x")),
+            property: "y".to_string(),
+            byte_offset: 0,
+        };
+        let ir = ir_of(object, property, observing);
         assert!(
             ir.contains(&format!("call double @{read}(")),
             "{property}:\n{ir}"
@@ -1154,4 +1161,13 @@ fn a_written_native_member_is_read_once_before_the_arguments() {
             "{property}:\n{ir}"
         );
     }
+    // A static whose argument cannot tell when it is read keeps the site that
+    // reads and calls in one step.
+    let ir = ir_of(global("Buffer"), "alloc", Expr::Integer(1));
+    assert!(ir.contains("call double @js_method_call_slow"), "{ir}");
+    assert!(!ir.contains("call double @js_method_lookup("), "{ir}");
+    // `concat` is also an array and string method: that site would call a
+    // function's own `concat` by name.
+    let ir = ir_of(global("Buffer"), "concat", Expr::Integer(1));
+    assert!(ir.contains("call double @js_method_lookup("), "{ir}");
 }
