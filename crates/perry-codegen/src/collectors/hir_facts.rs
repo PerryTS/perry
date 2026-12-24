@@ -174,6 +174,12 @@ pub(crate) struct AliasNoAliasFacts {
     /// The exposed `known_noalias_buffer_locals` whose every exposing use is a
     /// statement of their own body: trusted until the first such statement.
     pub late_exposed_buffer_locals: HashSet<u32>,
+    /// Module bindings whose only write is one statement of an async module
+    /// body that stores a fresh typed array, unless a use outside that body
+    /// exposes them. True: sealed; false: exposed late. The facts hold from
+    /// that store to the end of its statement list and nowhere else, so these
+    /// are in none of the sets above.
+    pub stored_once_buffer_locals: HashMap<u32, bool>,
     /// Locals that always hold a Number, BigInt or `undefined`: keys an owned
     /// typed array can take through the guarded view tier without reaching
     /// its `buffer` getter. See `collectors/numeric_key_locals.rs`.
@@ -412,6 +418,10 @@ impl TypeFacts {
 
     pub(crate) fn late_exposed_buffer_locals(&self) -> &HashSet<u32> {
         &self.alias_noalias.late_exposed_buffer_locals
+    }
+
+    pub(crate) fn stored_once_buffer_locals(&self) -> &HashMap<u32, bool> {
+        &self.alias_noalias.stored_once_buffer_locals
     }
 
     pub(crate) fn numeric_key_locals(&self) -> &HashSet<u32> {
@@ -935,6 +945,13 @@ pub(crate) fn collect_type_facts(
         .copied()
         .filter(|id| module_dispatch.buffer_binding_is_late_exposed(*id))
         .collect();
+    let stored_once_buffer_locals: HashMap<u32, bool> = module_dispatch
+        .buffer_bindings_stored_once()
+        .filter_map(|id| {
+            let sealed = module_dispatch.buffer_binding_is_sealed(id);
+            (sealed || module_dispatch.buffer_binding_is_late_exposed(id)).then_some((id, sealed))
+        })
+        .collect();
     let numeric_key_locals = super::numeric_key_locals::collect_numeric_key_locals(
         stmts,
         params,
@@ -1003,6 +1020,7 @@ pub(crate) fn collect_type_facts(
             interior_byte_locals,
             sealed_buffer_locals,
             late_exposed_buffer_locals,
+            stored_once_buffer_locals,
             numeric_key_locals,
         },
         escape: EscapeFacts {
@@ -1160,7 +1178,7 @@ pub(crate) fn collect_hir_facts(
     )
 }
 
-fn directly_accesses_byte_local(expr: &Expr, id: u32) -> bool {
+pub(crate) fn directly_accesses_byte_local(expr: &Expr, id: u32) -> bool {
     if matches!(expr, Expr::Closure { .. }) {
         return false;
     }
@@ -1343,6 +1361,18 @@ fn collect_owned_buffer_lets(
             | Stmt::ReleaseBoxes(_) => {}
         }
     }
+}
+
+/// `value` makes a typed array or buffer with storage of its own, as
+/// [`collect_known_noalias_buffer_locals`] asks of an initializer.
+/// `number_locals` hold a Number or `undefined`. An arena view belongs to its
+/// arena's owner, so it is none.
+pub(super) fn is_fresh_buffer_store(value: &Expr, number_locals: &HashSet<u32>) -> bool {
+    let lengths = LengthFacts {
+        non_object_locals: number_locals,
+    };
+    !matches!(value, Expr::NativeArenaView { .. })
+        && is_owned_u8_buffer_alloc(value, &HashSet::new(), &lengths)
 }
 
 fn is_owned_u8_buffer_alloc(
