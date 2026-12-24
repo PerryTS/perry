@@ -28,5 +28,6 @@ const both = new Transform({ autoDestroy: false, transform(_chunk, _encoding, ca
 await run("end() behind an error", both, () => { both.resume(); pushAll(both, [null, "a"]); both.end(); });
 const told = new Readable({ autoDestroy: false, read() {} });
 await run("push() behind an emitted error", told, () => { told.push(null); told.emit("error", new Error("mine")); told.push("a"); });
-const sink: any = new Writable({ autoDestroy: false, write(_chunk, _encoding, callback) { callback(); } });
+const writable = (): any => new Writable({ autoDestroy: false, write(_chunk, _encoding, callback) { callback(); } });
+const sink = writable();
 await run("pipe() behind an emitted error", sink, () => { sink.emit("error", new Error("mine")); sink.pipe(new PassThrough()); });
