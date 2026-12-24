@@ -1,0 +1,1 @@
+The whole-program analysis remembers that one value set contains another after every complete delivery, not only after a delivery of the whole set. Programs with many arrays of one shape, such as three.js, repeat less work; no fact changes.

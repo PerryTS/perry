@@ -230,12 +230,12 @@ impl Model {
         let pm = self.prov_mode;
         self.prov_mode = crate::provenance::PM_COPY;
         // The whole set goes: `b` holding all of it afterwards is a subset
-        // pair (rule SUBSET-MEMO).
+        // pair (rule SUBSET-EDGE).
         let whole = self.nodes[a as usize].pts.set_id();
         self.left_out = false;
         self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, None, syms);
         if let Some(id) = whole {
-            self.subset_learn(id, a, b);
+            self.subset_learn(id, a, b, true);
         }
         self.prov_mode = pm;
         (self.cur_src, self.cur_why) = saved;
@@ -314,14 +314,37 @@ impl Model {
         hit
     }
 
-    /// After a delivery of every member of `src`'s set (id `whole` before
-    /// it) into `dst`: a subset pair, when no token was left out and the
-    /// source still is that set.
-    pub(super) fn subset_learn(&mut self, whole: u64, src: NodeId, dst: NodeId) {
-        if self.left_out || self.nodes[src as usize].pts.set_id() != Some(whole) {
+    /// Rule SUBSET-EDGE (cost only): after a delivery along `src` -> `dst`
+    /// that left no token out, `dst` holds every member of `src`'s set (id
+    /// `id` before it): a subset pair for rule SUBSET-MEMO. The delivery
+    /// carried the `whole` set, or `dst` holds the rest already: it was sent
+    /// the rest (`rest_was_sent`) and never left a member out or lost one
+    /// (`Node::dropped`). Not when the source is another set by now.
+    pub(super) fn subset_learn(&mut self, id: u64, src: NodeId, dst: NodeId, whole: bool) {
+        use crate::model::CopyEdgeSabotage;
+        if self.left_out || self.nodes[src as usize].pts.set_id() != Some(id) {
             return;
         }
-        self.sets.subset_learn(whole, &self.nodes[dst as usize].pts);
+        if !whole {
+            let dropped = self.nodes[dst as usize].dropped()
+                && self.copy_edge_sabotage != CopyEdgeSabotage::Dropped;
+            if dropped || !self.rest_was_sent(src, dst) {
+                return;
+            }
+        }
+        #[cfg(any(test, debug_assertions))]
+        if self.copy_edge_sabotage == CopyEdgeSabotage::None {
+            let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
+            let mut members = Vec::new();
+            a.members_into(&mut members);
+            assert!(
+                members.iter().all(|&t| b.contains_tok(t)),
+                "SUBSET-EDGE: node {dst} ({}) lacks a member of node {src} ({})",
+                self.labels[dst as usize],
+                self.labels[src as usize]
+            );
+        }
+        self.sets.subset_learn(id, &self.nodes[dst as usize].pts);
     }
 
     /// During a pop of `src`: was `dst` sent every member of `src` that the

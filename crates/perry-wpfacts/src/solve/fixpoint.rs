@@ -226,7 +226,7 @@ impl Model {
         self.charge_work(before + pending);
     }
 
-    pub(super) fn solve_fixpoint(&mut self) {
+    pub(crate) fn solve_fixpoint(&mut self) {
         assert!(
             !self.verdict_view,
             "wpfacts: a solve after the verdict view (native_values_unknown_to_verdicts)"
@@ -471,16 +471,14 @@ impl Model {
                 if covered {
                     self.add_tokens_vd(s, toks, sprim, sstrs, sd, ssyms);
                 } else {
-                    // A delivery of the node's whole set that leaves no
-                    // token out makes a subset pair (rule SUBSET-MEMO).
-                    let whole = self.nodes[n as usize]
-                        .pts
-                        .set_id()
-                        .filter(|_| visits == self.nodes[n as usize].pts.len() as u64);
+                    // A delivery that leaves no token out makes a subset
+                    // pair (rule SUBSET-EDGE).
+                    let pts = &self.nodes[n as usize].pts;
+                    let (id, whole) = (pts.set_id(), visits == pts.len() as u64);
                     self.left_out = false;
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
-                    if let Some(id) = whole {
-                        self.subset_learn(id, n, s);
+                    if let Some(id) = id {
+                        self.subset_learn(id, n, s, whole);
                     }
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
