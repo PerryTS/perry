@@ -781,6 +781,10 @@ fn wrap_form(
         .map(|(_, _, range)| *range)
         .collect();
 
+    // The deferred specifiers whose `require` returns the target's default.
+    // Reading the binding of a constant (`const x = {}; export default x`) does
+    // not initialize the target; taking its namespace as a value does.
+    let mut deferred_defaults: HashSet<&str> = HashSet::new();
     let imports = require_specs
         .iter()
         .zip(import_local_names.iter())
@@ -863,7 +867,13 @@ fn wrap_form(
                         super::required_esm::stands_for_module_exports(&target, &published)
                     })
                 {
-                    return format!("import {local} from {source_literal};");
+                    if !lazy_specs.contains(spec)
+                        || resolve_compiled_require_target(spec, source_path, compile_packages)
+                            .is_none()
+                    {
+                        return format!("import {local} from {source_literal};");
+                    }
+                    deferred_defaults.insert(spec.as_str());
                 }
                 return super::required_esm::import_statement(&target, local, &source_literal);
             }
@@ -965,6 +975,11 @@ fn wrap_form(
                         } else {
                             String::new()
                         };
+                        let of_default = match deferred_defaults.contains(spec.as_str()) {
+                            true if missing.is_empty() => ", undefined, true",
+                            true => ", true",
+                            false => "",
+                        };
                         // #10754: the registry initializes the target whatever
                         // its export shape, but it only holds EXPORTS for a
                         // target that publishes them — which is every
@@ -994,7 +1009,7 @@ fn wrap_form(
                         // limit of wasmtime and wasm-tools.
                         uses_deferred_helper.set(true);
                         format!(
-                            "const required = __perry_cjs_require_deferred({path:?}, () => {local}{missing}); const __perry_rec = __perry_cjs_c[{path:?}]; if (__perry_rec !== undefined && __perry_rec.loaded === true) {local}__rec = __perry_rec; return required;",
+                            "const required = __perry_cjs_require_deferred({path:?}, () => {local}{missing}{of_default}); const __perry_rec = __perry_cjs_c[{path:?}]; if (__perry_rec !== undefined && __perry_rec.loaded === true) {local}__rec = __perry_rec; return required;",
                             path = perry_hir::source_remap::baked_path_of(target),
                             local = local,
                         )
@@ -1094,7 +1109,7 @@ fn wrap_form(
     // above). `fallback` is a thunk: reading the import binding can initialize
     // the target, so it is read only when the registry has no such module.
     let deferred_helper = if uses_deferred_helper.get() {
-        r#"    function __perry_cjs_require_deferred(path, fallback, missing) {
+        r#"    function __perry_cjs_require_deferred(path, fallback, missing, ofDefault) {
         const childBefore = __perry_cjs_c[path];
         __perry_cjs_set_pending(module);
         let required;
@@ -1106,7 +1121,10 @@ fn wrap_form(
         } finally {
             __perry_cjs_set_pending(undefined);
         }
-        if (required === undefined && !__perry_has_path_module(path)) required = fallback();
+        if (required === undefined && !__perry_has_path_module(path)) {
+            required = fallback();
+            if (ofDefault) required = required.default;
+        }
         if (missing !== undefined && childBefore && childBefore.loaded === false && required != null && (typeof required === 'object' || typeof required === 'function')) {
             // #10178: this scan only nominates possible misses. __export helpers
             // and class statics can already be present on a replacement

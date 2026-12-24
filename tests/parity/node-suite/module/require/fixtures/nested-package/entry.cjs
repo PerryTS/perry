@@ -10,3 +10,4 @@ exports.side = require("nested-side").a;
 const fn = require("nested-fn");
 const Box = require("nested-class");
 exports.shapes = [typeof fn, fn(), new Box().value(), require("nested-marked").default()];
+exports.lateObject = () => require("nested-object");

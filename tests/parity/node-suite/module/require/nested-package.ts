@@ -10,3 +10,4 @@ console.log((source as any).from, (entry as any).source.from, source === (entry 
 console.log((one as any).copy, (two as any).copy);
 // A CommonJS entry with an ES module source beside it.
 console.log((entry as any).side, (entry as any).shapes.join());
+console.log((entry as any).lateObject().value, (entry as any).lateObject() === (entry as any).lateObject());
