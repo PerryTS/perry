@@ -4,7 +4,6 @@
 //! abort-signal wiring (split out of node_stream_constructors.rs for the
 //! 2000-line file-size gate, #1987).
 use super::*;
-use crate::closure::{js_closure_alloc, js_closure_set_capture_ptr};
 use crate::value::JSValue;
 
 // ─────────────────────────────────────────────────────────────────
@@ -204,22 +203,27 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
-    if signal_is_aborted(signal) {
-        destroy_stream(stream, abort_error());
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let signal = scope.root_nanbox_f64(signal);
+    let stream = scope.root_nanbox_f64(stream);
+    if signal_is_aborted(signal.get_nanbox_f64()) {
+        let error = abort_error_of(signal.get_nanbox_f64());
+        destroy_stream(stream.get_nanbox_f64(), error);
         return;
     }
-    let Some(signal_obj) = object_ptr_from_value(signal) else {
+    let listener = rooted_closure(
+        &scope,
+        crate::fn_info!(ns_stream_abort_listener, 0; with_declared(0)),
+        &[&stream, &signal],
+    );
+    let abort = literal_string_value(b"abort");
+    let Some(signal_obj) = object_ptr_from_value(signal.get_nanbox_f64()) else {
         return;
     };
-    let listener = js_closure_alloc(
-        crate::fn_info!(ns_stream_abort_listener, 0; with_declared(0)),
-        1,
-    );
-    js_closure_set_capture_ptr(listener, 0, stream.to_bits() as i64);
     crate::event_target_hook_slots::js_abort_signal_add_listener(
         signal_obj,
-        literal_string_value(b"abort"),
-        box_pointer(listener as *const u8),
+        abort,
+        listener.get_nanbox_f64(),
     );
 }
 
@@ -228,6 +232,8 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
 /// stream for chaining.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_add_abort_signal(signal: f64, stream: f64) -> f64 {
-    attach_abort_signal(signal, stream);
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    attach_abort_signal(signal, stream.get_nanbox_f64());
+    stream.get_nanbox_f64()
 }

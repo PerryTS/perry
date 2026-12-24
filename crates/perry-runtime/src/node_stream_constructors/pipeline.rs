@@ -202,8 +202,44 @@ pub(super) fn add_finished_once_listeners(
     if watch_close {
         add_rooted_listener(&stream, b"close", &listener);
     } else {
-        add_rooted_listener(&stream, b"error", &listener);
+        add_finished_error_listener(&stream, &listener);
     }
+}
+
+/// `finished()`'s `'error'` listener: the error goes to its callback, once.
+/// It stays after that, as node's does, so a later error is not unhandled.
+/// Its capture is the completion listener, which holds the once flag.
+extern "C" fn ns_finished_error(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    error: f64,
+) -> f64 {
+    if closure.is_null() {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    let completion = crate::closure::closure_capture_ref(closure, 0) as *mut ClosureHeader;
+    if js_closure_get_capture_f64(completion, 2).to_bits() != TAG_TRUE {
+        crate::closure::js_closure_set_capture_f64(completion, 2, f64::from_bits(TAG_TRUE));
+        let stream = js_closure_get_capture_f64(completion, 0);
+        let callback = js_closure_get_capture_f64(completion, 1);
+        call_listener_args(stream, callback, &[error]);
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Hand the stream's error to the callback of `completion`, one of the
+/// listeners above, unless it has run.
+fn add_finished_error_listener(
+    stream: &crate::gc::RuntimeHandle<'_>,
+    completion: &crate::gc::RuntimeHandle<'_>,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let listener = rooted_closure(
+        &scope,
+        crate::fn_info!(ns_finished_error, 1; with_declared(1)),
+        &[completion],
+    );
+    add_rooted_listener(stream, b"error", &listener);
 }
 
 pub(super) fn add_finished_signal_abort_listener(stream: f64, signal: f64, callback: f64) {
@@ -242,9 +278,9 @@ pub(super) fn add_finished_cleanup_completion_listener(stream: f64, callback: f6
         crate::fn_info!(ns_finished_default_completion, 0; with_declared(0)),
         &[&stream, &callback, &not_called],
     );
-    add_rooted_listener(&stream, b"error", &listener);
     add_rooted_listener(&stream, b"end", &listener);
     add_rooted_listener(&stream, b"finish", &listener);
+    add_finished_error_listener(&stream, &listener);
     add_rooted_listener(&stream, b"close", &listener);
 }
 

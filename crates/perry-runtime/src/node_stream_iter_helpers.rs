@@ -82,23 +82,25 @@ pub(super) fn literal_string_value(bytes: &'static [u8]) -> f64 {
     f64::from_bits(JSValue::string_ptr(hidden_key(bytes)).bits())
 }
 
-/// Build the rejection reason used when an operation is aborted — a
-/// plain `{ name: "AbortError", message }` object. Node rejects with a
-/// DOMException whose `.name` is `"AbortError"`; callers only inspect
-/// `.name`, so a plain object is byte-equivalent for parity.
+/// node's `AbortError` (code `ABORT_ERR`), an Error.
 pub(super) fn abort_error() -> f64 {
-    let obj = crate::object::js_object_alloc(0, 2);
-    js_object_set_field_by_name(
-        obj,
-        hidden_key(b"name"),
-        literal_string_value(b"AbortError"),
-    );
-    js_object_set_field_by_name(
-        obj,
-        hidden_key(b"message"),
-        literal_string_value(b"The operation was aborted"),
-    );
-    box_pointer(obj as *const u8)
+    crate::event_target::abort::js_abort_error_value()
+}
+
+/// The `AbortError` of an aborted `signal`: its reason is the cause.
+pub(super) fn abort_error_of(signal: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let signal = scope.root_nanbox_f64(signal);
+    let error = scope.root_nanbox_f64(abort_error());
+    if let Some(signal) =
+        crate::event_target_hook_slots::abort_signal_ptr_from_value(signal.get_nanbox_f64())
+    {
+        let cause = crate::event_target_hook_slots::js_abort_signal_reason(signal);
+        let error = raw_ptr_from_value(error.get_nanbox_f64()) as *mut crate::error::ErrorHeader;
+        // SAFETY: `error` is the live Error made above; the store allocates nothing.
+        unsafe { crate::error::error_set_cause(error, cause) };
+    }
+    error.get_nanbox_f64()
 }
 
 /// A rejected Promise carrying `reason`, NaN-boxed.
@@ -162,8 +164,11 @@ pub(super) extern "C" fn ns_stream_abort_listener(
     if closure.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
-    destroy_stream(stream, abort_error());
+    // Building the error allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let error = abort_error_of(js_closure_get_capture_f64(closure, 1));
+    destroy_stream(stream.get_nanbox_f64(), error);
     f64::from_bits(TAG_UNDEFINED)
 }
 
