@@ -696,7 +696,7 @@ pub(crate) mod tests {
         let handle = register_handle(client_session(0));
         crate::server::http2_server::queue_turnloop_session_tls_error(
             handle,
-            "DEPTH_ZERO_SELF_SIGNED_CERT: invalid peer certificate: UnknownIssuer",
+            "DEPTH_ZERO_SELF_SIGNED_CERT: self-signed certificate",
             None,
         );
         let events = H2_PENDING_EVENTS
