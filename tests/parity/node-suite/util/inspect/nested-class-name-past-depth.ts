@@ -25,6 +25,8 @@ show("symbol key", { [Symbol("s")]: 1 });
 show("hidden key", Object.defineProperty({}, "h", { value: 1 }));
 show("accessor", { get g() { return 1; } });
 show("index keys", { 0: "a" });
+show("arguments", (function (..._items: any[]) { return arguments; })(1, 2));
+show("process.env", process.env);
 show("boxed", Object(1));
 show("boxed with a key", Object.assign(Object(1), { a: 1 }));
 

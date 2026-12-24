@@ -1517,7 +1517,18 @@ unsafe fn format_object_as_json(
     if past_depth {
         let has_element = crate::array::subclass_elements::own_elements(addr())
             .is_some_and(|view| view.plain && !own_index_keys(view).is_empty());
-        if has_element || !named_keys.is_empty() || boxed_primitives::has_shown_symbol(&obj) {
+        // `arguments` and `process.env` hold entries that their layout does not name.
+        let has_other_key = || {
+            name_prefix.is_none()
+                && crate::array::js_array_length(crate::object::js_object_keys_value(
+                    obj.get_nanbox_f64(),
+                )) > 0
+        };
+        if has_element
+            || !named_keys.is_empty()
+            || has_other_key()
+            || boxed_primitives::has_shown_symbol(&obj)
+        {
             return special(match (class_name_ref, name_prefix.as_deref()) {
                 (Some(name), _) => format!("[{name}]"),
                 (None, Some(null_prototype)) => null_prototype.to_string(),
