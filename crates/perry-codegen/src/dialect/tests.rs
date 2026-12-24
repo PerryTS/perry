@@ -372,6 +372,38 @@ entry:
     assert_eq!(roundtrip_ir(ir, "freeze_text"), 3);
 }
 
+/// `stmt/indexed_owner_window.rs` marks the last step of an element address
+/// `nusw`. The reader took the mark for a type, so a module built from lines
+/// did not compile.
+#[test]
+fn address_marks_survive_native_construction() {
+    let print = reader_module_print(
+        r#"
+define ptr @marks(ptr %p, i64 %i) {
+entry:
+  %a = getelementptr i8, ptr %p, i64 %i
+  %b = getelementptr nusw i8, ptr %a, i64 -8
+  %c = getelementptr nuw i8, ptr %b, i64 8
+  %d = getelementptr nusw nuw i8, ptr %c, i64 8
+  %e = getelementptr inbounds i8, ptr %d, i64 %i
+  %f = getelementptr inbounds nuw i8, ptr %e, i64 8
+  ret ptr %f
+}
+"#,
+    );
+    for (dst, marks) in [
+        ("a", ""),
+        ("b", "nusw "),
+        ("c", "nuw "),
+        ("d", "nusw nuw "),
+        ("e", "inbounds "),
+        ("f", "inbounds nuw "),
+    ] {
+        let line = format!("%{dst} = getelementptr {marks}i8, ptr ");
+        assert!(print.contains(&line), "{line}\n{print}");
+    }
+}
+
 /// Every function `text` defines, built by the reader over the skeleton and
 /// verified; returns the reader module's print. Lets emitter tests outside
 /// this module hold a LIVE emission to the reader (#8228).

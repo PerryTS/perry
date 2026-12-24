@@ -799,3 +799,49 @@ console.log(parts.join("\n"));
         assert_ne!(bad, good, "line {at}");
     }
 }
+
+/// The entry of a counting loop proves every index of its elements in
+/// `[0, length)`, so the last step to an element, a small constant, says that
+/// it does not wrap (R-REGION-ADDRESS). Nothing else does: not the steps
+/// before it, not a constant of more than a page, not the ordinary loop.
+#[test]
+fn a_region_address_does_not_wrap() {
+    let marked = |ir: &str| ir.matches("getelementptr nusw").count();
+    // Two reads and two writes of the loop.
+    let on = function("shift", None);
+    assert_eq!(marked(&on), 4, "{on}");
+    assert_eq!(marked(&blocks(&on, "indexed.owner.fast")), 4, "{on}");
+    let off = function("shift", Some("PERRY_REGION_ADDRESS"));
+    assert_eq!(marked(&off), 0, "{off}");
+    let source = r#"
+function odd(a: Float64Array, g: number, n: number): void {
+  for (let i = 1; i < n; i++) a[g + 2 * i - 1] = a[g + 2 * i + 600];
+}
+const a = new Float64Array(4096);
+for (let k = 0; k < 9; k++) odd(a, k, Number(process.argv[2] ?? 50));
+console.log(a[3]);
+"#;
+    let ir = function_of(source, "odd", &[("PERRY_INLINE_LOOP_HELPER", "0")]);
+    let fast = blocks(&ir, "indexed.owner.fast");
+    let steps: Vec<_> = fast
+        .lines()
+        .filter(|l| l.contains("getelementptr nusw"))
+        .collect();
+    assert_eq!(steps.len(), 1, "{ir}");
+    assert!(steps[0].ends_with(", i64 -8"), "{ir}");
+    assert_eq!(marked(&ir), 1, "{ir}");
+    // The step before it is plain.
+    let base = steps[0]
+        .split(", ptr ")
+        .nth(1)
+        .and_then(|r| r.split(',').next());
+    let before = format!("  {} = getelementptr i8, ", base.expect("a base"));
+    assert!(fast.contains(&before), "{ir}");
+    // A large module is built from its lines, by a reader of our own.
+    let native = [
+        ("PERRY_INLINE_LOOP_HELPER", "0"),
+        ("PERRY_LLVM_INPROCESS", "native"),
+    ];
+    let ir = function_of(source, "odd", &native);
+    assert_eq!(marked(&ir), 1, "{ir}");
+}

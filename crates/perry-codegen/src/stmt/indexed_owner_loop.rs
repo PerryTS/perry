@@ -1057,20 +1057,40 @@ fn wide_index(ctx: &mut FnCtx<'_>, value: Number) -> String {
         n @ (Number::Select { .. } | Number::Exact { .. }) => n.wide(ctx),
     }
 }
+/// The address of element `idx` of `storage`. Every index of the region, a
+/// string's and one in a conditional arm included, is in `[0, length)` before
+/// its first turn: the entry window tested it, or the facts prove it. And
+/// `storage.data` is where element 0 is. So the offset stays inside the
+/// storage and the address does not wrap (R-REGION-ADDRESS).
 fn address(ctx: &mut FnCtx<'_>, storage: &Storage, idx: &str) -> String {
+    if !window::address_enabled(ctx) {
+        let base = ctx.block().inttoptr(I64, &storage.data);
+        return advance(ctx, storage, &base, idx);
+    }
+    window::witness(ctx, storage, idx);
     let base = ctx.block().inttoptr(I64, &storage.data);
-    advance(ctx, storage, &base, idx)
+    let off = byte_offset(ctx, storage, idx);
+    ctx.block().gep_inbounds(I8, &base, &[(I64, &off)])
 }
 
-/// `ptr` moved by `idx` elements of `storage`.
-fn advance(ctx: &mut FnCtx<'_>, storage: &Storage, ptr: &str, idx: &str) -> String {
-    let shift = match storage.kind {
+/// An element of `storage` has `1 << shift` bytes.
+fn shift(storage: &Storage) -> u32 {
+    match storage.kind {
         0 | 1 | 8 | STRING_KIND | DATA_VIEW_KIND => 0,
         2 | 3 | 11 => 1,
         4..=6 => 2,
         _ => 3,
-    };
-    let off = ctx.block().shl(I64, idx, &shift.to_string());
+    }
+}
+
+/// `idx` elements of `storage` in bytes.
+fn byte_offset(ctx: &mut FnCtx<'_>, storage: &Storage, idx: &str) -> String {
+    ctx.block().shl(I64, idx, &shift(storage).to_string())
+}
+
+/// `ptr` moved by `idx` elements of `storage`.
+fn advance(ctx: &mut FnCtx<'_>, storage: &Storage, ptr: &str, idx: &str) -> String {
+    let off = byte_offset(ctx, storage, idx);
     ctx.block().gep(I8, ptr, &[(I64, &off)])
 }
 /// The address of the element the admitted `index` names.
