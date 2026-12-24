@@ -770,6 +770,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
 ) -> Result<(), crate::error::CoreError> {
     validate::validate_path_or_fd("path", path_value, "write");
     let options_value = validate::validate_string_or_object_options("options", options_value);
+    validate::refuse_key_data(content_value);
 
     if let Some(fd) = numeric_fd_value(path_value) {
         let content_bytes = bytes_from_value(content_value);

@@ -216,6 +216,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
 
         match method {
             "write" if !args.is_empty() => {
+                perry_runtime::validators::refuse_key_chunk(args[0]);
                 if has_live_transport(handle) {
                     if let Some(bytes) = jsvalue_to_bytes(args[0]) {
                         turnloop_server::write(handle, bytes);
@@ -224,6 +225,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return f64::from_bits(TAG_UNDEFINED_BITS);
             }
             "end" => {
+                if let Some(chunk) = args.first() {
+                    perry_runtime::validators::refuse_key_chunk(*chunk);
+                }
                 if has_live_transport(handle) {
                     let bytes = args
                         .first()

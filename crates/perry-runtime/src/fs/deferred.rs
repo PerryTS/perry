@@ -228,6 +228,7 @@ fn park_promise(path: f64, data: f64, options: f64, mode: f64) -> f64 {
 pub(crate) fn defer_append_file_promise(path: f64, data: f64, options: f64) -> f64 {
     validate::validate_path_or_fd("path", path, "write");
     let options = validate::validate_string_or_object_options("options", options);
+    validate::refuse_key_data(data);
     park_promise(path, data, options, MODE_APPEND_PROMISE)
 }
 
