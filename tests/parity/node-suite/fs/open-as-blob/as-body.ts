@@ -33,6 +33,20 @@ await show("Request without a type", () => request(untyped));
 await show("Request with a header", () => request(typed, { "content-type": "a/b" }));
 await show("consumers.blob", () => new Response(consumed));
 
+// A body asks the blob for its type, and not for its bytes.
+const replaced = async (label: string, blob: any) => {
+  const get = () => {
+    throw new Error("read by the body");
+  };
+  for (const name of ["bytes", "arrayBuffer", "text", "slice"]) {
+    Object.defineProperty(blob, name, { get });
+  }
+  Object.defineProperty(blob, "type", { value: "text/replaced" });
+  await show(label, () => new Response(blob));
+};
+await replaced("replaced members, file", await openAsBlob(file, { type: "text/y" }));
+await replaced("replaced members, bytes", await consume(Readable.from([Buffer.from("kept")])));
+
 const again = await new Response(typed).blob();
 console.log("Response.blob", again.size, again.type);
 const bytes = Buffer.from([0, 255, 128, 10]);

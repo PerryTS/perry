@@ -1779,6 +1779,7 @@ pub(crate) fn is_internal_runtime_key_bytes(b: &[u8]) -> bool {
         || b == crate::object::parent_static::CLASS_OBJECT_PARENT_KEY.as_bytes()
         || b == b"__perry_ctor_caps"
         || b == crate::native_payload::JS_STATE_KEY
+        || b == crate::node_submodules::blob::BLOB_CONTENTS_KEY
         || is_class_capture_key(b)
         || b.starts_with(b"__perry_computed_field_key_")
         || b == b"#<perry:class-evaluation-prototype>"
