@@ -39,5 +39,5 @@ console.log(got + 1);
 
 // A colour code is converted to a string, which runs its `toString`.
 let converted = 0;
-(util.inspect.colors as any).yellow = [{ toString() { converted++; return "93"; } }, 39];
-console.log(JSON.stringify(util.inspect(true, { colors: true })), converted);
+(inspect.colors as any).bold = [{ toString() { converted++; return "93"; } }, 39];
+console.log(JSON.stringify(inspect(null, { colors: true })), converted);
