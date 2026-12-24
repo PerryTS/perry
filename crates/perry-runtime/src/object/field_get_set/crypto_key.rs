@@ -253,6 +253,16 @@ pub(crate) unsafe fn asymmetric_key_string_property(
             let s = crate::string::js_string_from_bytes(label.as_ptr(), label.len() as u32);
             return Some(JSValue::from_bits(JSValue::string_ptr(s).bits()));
         }
+        // The stdlib reads the type of a key that Perry cannot use from its text.
+        let ptr =
+            crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
+        if asym_type == 0 && !ptr.is_null() {
+            let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
+                std::mem::transmute(ptr);
+            let method = "keyObjectUnsupportedType";
+            let name = dispatch(method.as_ptr(), method.len(), &value, 1);
+            return Some(JSValue::from_bits(name.to_bits()));
+        }
     }
     if key_bytes == b"asymmetricKeyDetails" {
         // The EC type ids of perry-stdlib's ec_sign.

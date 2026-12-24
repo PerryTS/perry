@@ -78,13 +78,15 @@ WASI, primes come from a slower pure Rust search.
 `crypto.createPrivateKey`, and every call that takes a private key, reads the
 first private key of a text. Certificates, parameters and other text can stand
 before and after it. The base64 lines can have any length; after an empty line
-in the block they must have 64 characters, as in Node. A text without a key
-that Perry can read throws `ERR_OSSL_UNSUPPORTED`.
+in the block they must have 64 characters, as in Node. A text without a private
+key throws `ERR_OSSL_UNSUPPORTED`.
 
-**Compatibility limits:** not read are keys encrypted with `Proc-Type` and
-`DEK-Info`, DSA, DH, Ed448 and X448 keys, RSA keys with more than two primes,
-and EC keys on curves other than P-256, P-384, P-521 and secp256k1 or with
-explicit parameters.
+**Compatibility limits:** DSA, DH, Ed448, X448 and SLH-DSA keys, RSA keys with
+more than two primes, and EC keys on curves other than P-256, P-384, P-521 and
+secp256k1 or with explicit parameters can be imported and exported as `pkcs8`,
+but not used: every other call throws `The key type is not supported`. Their
+`asymmetricKeyDetails` is empty. Keys encrypted with `Proc-Type` and `DEK-Info`
+are not read.
 
 ### Ed25519 and X25519 JWK keys
 

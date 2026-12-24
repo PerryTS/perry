@@ -380,7 +380,7 @@ unsafe fn rsa_public_arguments(
     match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
         Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(UNSUPPORTED_KEY),
+        None => Err(key_refusal(&pem)),
     }
 }
 
@@ -390,10 +390,11 @@ unsafe fn rsa_private_arguments(
 ) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>), KeyRefusal> {
     let arg = KeyArg::PRIVATE.named("privateKey");
     let (pem, buffer) = rsa_arguments(key, buffer, arg, true);
-    match PrivateKeyMaterial::parse(&private_pem_or_surrogate(pem)) {
+    let pem = private_pem_or_surrogate(pem);
+    match PrivateKeyMaterial::parse(&pem) {
         Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(UNSUPPORTED_KEY),
+        None => Err(key_refusal(&pem)),
     }
 }
 
@@ -518,12 +519,18 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
     // does NOT produce a key with `type === undefined`. jsonwebtoken's sign()
     // relies on this — it `try { createPrivateKey(secret) } catch { createSecretKey(...) }`,
     // so a string HMAC secret must make createPrivateKey throw to reach the
-    // createSecretKey fallback. So must a PEM header around a key Perry cannot
-    // read: such a key fails in every later use.
-    let Some(asym_type) = asym_type else {
-        // The text may be a secret of another kind.
-        drop(pem);
-        throw_key_refusal(UNSUPPORTED_KEY);
+    // createSecretKey fallback. So must a PEM header around no key. A key of a
+    // type Perry cannot use is still a private key.
+    let (pem, asym_type) = match asym_type {
+        Some(asym_type) => (pem, asym_type),
+        None => match unsupported_private_key(&pem) {
+            Some(key) => (key, ASYM_UNSUPPORTED),
+            None => {
+                // The text may be a secret of another kind.
+                drop(pem);
+                throw_key_refusal(UNSUPPORTED_KEY)
+            }
+        },
     };
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     mark_keyobject_string(ptr, KeyKind::Private, asym_type);
@@ -726,8 +733,8 @@ fn x25519_dhkem_shared_secret(dh: &[u8; 32], enc: &[u8; 32], recipient: &[u8; 32
 
 /// Why a KEM call failed.
 enum KemError {
-    /// The argument holds no key: thrown by both forms.
-    NoKey,
+    /// The argument holds no key that Perry can use: thrown by both forms.
+    NoKey(KeyRefusal),
     /// node's `ERR_CRYPTO_OPERATION_FAILED`: thrown by the synchronous form and
     /// passed to the callback by the asynchronous one.
     Failed,
@@ -735,7 +742,7 @@ enum KemError {
 
 fn throw_kem_error(error: KemError, operation: &str) -> ! {
     match error {
-        KemError::NoKey => throw_key_refusal(UNSUPPORTED_KEY),
+        KemError::NoKey(refusal) => throw_key_refusal(refusal),
         KemError::Failed => perry_runtime::fs::validate::throw_error_with_code(
             &format!("{operation} failed"),
             "ERR_CRYPTO_OPERATION_FAILED",
@@ -756,7 +763,7 @@ unsafe fn schedule_kem_callback(
     let undefined = f64::from_bits(JSValue::undefined().bits());
     let (err, value) = match outcome {
         Ok(value) => (null, value),
-        Err(error @ KemError::NoKey) => throw_kem_error(error, operation),
+        Err(error @ KemError::NoKey(_)) => throw_kem_error(error, operation),
         Err(KemError::Failed) => {
             let message = format!("{operation} failed");
             let error = perry_runtime::error::js_error_value_with_code(
@@ -862,7 +869,7 @@ unsafe fn decapsulate(
                 .ok_or(KemError::Failed);
         }
         Some(_) => return Err(KemError::Failed),
-        None => return Err(KemError::NoKey),
+        None => return Err(KemError::NoKey(key_refusal(&private_value))),
     };
     let ciphertext: [u8; 32] = ciphertext
         .as_slice()

@@ -33,6 +33,7 @@ mod prime;
 mod random;
 pub(crate) mod rsa_keygen;
 mod sign;
+pub(crate) mod unsupported_key;
 pub(crate) mod util;
 mod uuid;
 mod wide_digest;
@@ -41,7 +42,7 @@ mod x509;
 // Private imports keep sibling modules able to share `pub(super)` helpers.
 use self::{
     cipher::*, cipher_modes::*, ec_sign::*, ecdh_curve::*, kdf::*, key_encoding::*,
-    key_material::*, keys::*, random::*, rsa_keygen::*, util::*, x509::*,
+    key_material::*, keys::*, random::*, rsa_keygen::*, unsupported_key::*, util::*, x509::*,
 };
 
 // Public re-exports preserve the parent module surface for FFI entry points.

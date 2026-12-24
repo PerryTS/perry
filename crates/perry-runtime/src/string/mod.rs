@@ -383,7 +383,7 @@ const KEY_OBJECT_TYPE_MASK: u32 = 0b1111 << KEY_OBJECT_TYPE_SHIFT;
 /// Brand `s` as an asymmetric `KeyObject`. `kind`: 1 public, 2 private.
 /// `asym_type`: 1 rsa, 2 ec (P-256), 3 ed25519, 4 x25519, 5 ec (P-384),
 /// 6 ec (P-521), 7/8/9 ML-KEM-512/768/1024, 10/11/12 ML-DSA-44/65/87,
-/// 13 ec (secp256k1).
+/// 13 ec (secp256k1), 0 a private key of a type that Perry cannot use.
 ///
 /// # Safety
 /// `s` is a live heap string this caller just allocated.

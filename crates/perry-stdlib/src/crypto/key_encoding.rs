@@ -134,6 +134,9 @@ impl KeyEncoding {
             Some(_) => "pkcs8",
             None => self.kind,
         };
+        if asym_type == ASYM_UNSUPPORTED && kind != "pkcs8" {
+            throw_key_refusal(UNSUPPORTED_KEY_TYPE);
+        }
         let pem = key_pem(text, key_kind, asym_type, kind)
             .map(Zeroizing::new)
             .and_then(|pem| match &self.passphrase {
@@ -200,8 +203,13 @@ pub(super) unsafe fn der_labels(
         Some("pkcs8") => &[PRIVATE_KEY_LABEL],
         Some("spki") if !private => &["PUBLIC KEY"],
         Some("pkcs1") if !private => &["RSA PUBLIC KEY", "RSA PRIVATE KEY"],
-        // OpenSSL reads either traditional form under either name.
-        Some("pkcs1" | "sec1") => &["RSA PRIVATE KEY", "EC PRIVATE KEY", PRIVATE_KEY_LABEL],
+        // OpenSSL reads every traditional form under either name.
+        Some("pkcs1" | "sec1") => &[
+            "RSA PRIVATE KEY",
+            "EC PRIVATE KEY",
+            PRIVATE_KEY_LABEL,
+            "DSA PRIVATE KEY",
+        ],
         _ => throw_invalid(&format!("{}.type", arg.name), type_value),
     }
 }
@@ -229,12 +237,17 @@ pub(super) unsafe fn der_input_pem(
         labels.iter().find_map(|label| {
             let pem = pem::encode_string(label, pem::LineEnding::LF, &der).ok()?;
             let pem = private_pem_or_surrogate(Zeroizing::new(pem));
-            let known = if label.ends_with("PRIVATE KEY") {
+            let private = label.ends_with("PRIVATE KEY");
+            let known = if private {
                 classify_private_key_surrogate(&pem)
             } else {
                 classify_public_key_surrogate(&pem)
             };
-            known.map(|_| pem)
+            match known {
+                Some(_) => Some(pem),
+                None if private => unsupported_private_key(&pem),
+                None => None,
+            }
         })
     };
     drop(der);

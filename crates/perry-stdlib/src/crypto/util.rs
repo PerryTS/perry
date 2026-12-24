@@ -1610,9 +1610,9 @@ pub(super) unsafe fn crypto_key_input_to_private_pem(value: f64, arg: KeyArg) ->
 pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> String {
     let public = {
         let pem = key_input_pem(value, arg, false);
-        public_pem_from_text(&pem)
+        public_pem_from_text(&pem).ok_or_else(|| key_refusal(&pem))
     };
-    public.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
+    public.unwrap_or_else(|refusal| throw_key_refusal(refusal))
 }
 
 /// The public key of a public or private key's text.
