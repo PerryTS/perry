@@ -556,8 +556,7 @@ fn a_deadline_tears_down_an_exchange_the_server_never_answers() {
     });
 
     // The request's own timer and the transport's deadline race.
-    let timed_out =
-        || client_turnloop::timed_out_total() + client_turnloop::deferred_fired_total();
+    let timed_out = || client_turnloop::timed_out_total() + client_turnloop::deferred_fired_total();
     let timed_out_before = timed_out();
     let completed_before = client_turnloop::completed_total();
     let url = format!("http://127.0.0.1:{port}/silent");
