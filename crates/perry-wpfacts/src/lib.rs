@@ -2078,12 +2078,22 @@ fn compute_act<'a>(
                     .collect()
             })
             .unwrap_or_default();
+    // The field-initializer body of a class without instance fields is empty:
+    // a construction skips it (`Model::runs_field_inits`), so that it was not
+    // walked does not say that it never runs. It stays unclassified.
+    let empty: crate::pts::FxHashSet<_> = g
+        .field_init_fn
+        .iter()
+        .filter(|(tm, _)| !g.m.fielded_tmpls.contains(tm))
+        .map(|(_, f)| g.m.act_key(*f))
+        .collect();
     let seen: std::collections::BTreeSet<BodyIdentity> =
         g.m.act
             .as_ref()
             .map(|a| {
                 a.seen
                     .iter()
+                    .filter(|k| !empty.contains(k))
                     .filter_map(|(mi, id, name)| {
                         Some((sorted.get(*mi as usize)?.0.to_owned(), *id, name.clone()))
                     })
