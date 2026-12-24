@@ -2359,8 +2359,9 @@ js_native_module_property_by_name	f64	ptr,usize,ptr,usize
 js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
 js_native_pod_view_length	f64	f64
+js_native_row_member_call	f64	f64,i64,ptr,usize,ptr,usize
 js_native_this_alias	f64	f64
-js_native_transport_is_own	i32s	f64
+js_native_transport_is_own	i32s	f64,i64
 js_native_work_submitted	void	
 js_navigator_object	f64	
 js_navstack_register_route	void	f64,f64,i64
@@ -2748,7 +2749,7 @@ js_node_stream_is_array_buffer_view	f64	f64
 js_node_stream_is_destroyed	f64	f64
 js_node_stream_is_disturbed	f64	f64
 js_node_stream_is_errored	f64	f64
-js_node_stream_is_own_instance	i32s	f64
+js_node_stream_is_own_instance	i32s	f64,i64
 js_node_stream_is_readable	f64	f64
 js_node_stream_is_uint8_array	f64	f64
 js_node_stream_is_writable	f64	f64

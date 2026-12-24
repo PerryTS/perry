@@ -428,11 +428,13 @@ pub fn lower_native_module_dispatch(
                 || crate::rooting::any_operand_may_collect(ctx, operands[i + 1..].iter().copied());
             group.lower(ctx, operand, collects)?;
         }
-        let Some(kind) = recv.and_then(|_| native_row_receiver(sig.module, sig.method)) else {
+        let Some(kind) =
+            recv.and_then(|_| native_row_receiver(sig.module, sig.class_filter, sig.method))
+        else {
             return row(ctx, group, &coerces, body);
         };
         let receiver = group.reread(ctx, 0)?;
-        let Some(is_own) = receiver_is_of_row(ctx, kind, &receiver) else {
+        let Some(is_own) = receiver_is_of_row(ctx, kind, sig, args.len(), &receiver) else {
             let values = group.reread_all(ctx)?;
             return member_of_receiver(ctx, sig, &values);
         };
@@ -493,11 +495,14 @@ fn row<'f, 'a>(
     body(ctx, &values)
 }
 
-/// `i1`: the receiver is a value of the class whose row the call selected.
+/// `i1`: the receiver is a value of the class whose row the call selected, and
+/// the member the program wrote is the class's own.
 /// `None` when no row of the class is quicker than the member itself.
 fn receiver_is_of_row(
     ctx: &mut FnCtx<'_>,
     kind: NativeRowReceiver,
+    sig: &NativeModSig,
+    argc: usize,
     receiver: &str,
 ) -> Option<String> {
     let test = match kind {
@@ -511,13 +516,27 @@ fn receiver_is_of_row(
         }
         NativeRowReceiver::Transport => "js_native_transport_is_own",
         NativeRowReceiver::Stream => "js_node_stream_is_own_instance",
-        NativeRowReceiver::Worker => "js_worker_threads_is_worker",
+        NativeRowReceiver::Worker => {
+            let blk = ctx.block();
+            let own = blk.call(I32, "js_worker_threads_is_worker", &[(DOUBLE, receiver)]);
+            return Some(blk.icmp_ne(I32, &own, "0"));
+        }
     };
-    ctx.pending_declares
-        .push((test.to_string(), I32, vec![DOUBLE]));
+    let (NativeRowMember::Get(name) | NativeRowMember::Set(name) | NativeRowMember::Call(name)) =
+        native_row_member(sig.module, sig.method, argc);
+    let key = member_key(ctx, name);
     let blk = ctx.block();
-    let own = blk.call(I32, test, &[(DOUBLE, receiver)]);
+    let own = blk.call(I32, test, &[(DOUBLE, receiver), (I64, &key)]);
     Some(blk.icmp_ne(I32, &own, "0"))
+}
+
+/// The bits of the property atom `name`.
+fn member_key(ctx: &mut FnCtx<'_>, name: &str) -> String {
+    let key_idx = ctx.strings.intern(name);
+    let global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+    let blk = ctx.block();
+    let key = blk.load(DOUBLE, &global);
+    blk.bitcast_double_to_i64(&key)
 }
 
 /// The member the program wrote, on the receiver as an ordinary value.
@@ -530,12 +549,9 @@ fn member_of_receiver(
     let args = &values[1..];
     match native_row_member(sig.module, sig.method, args.len()) {
         NativeRowMember::Get(name) => {
-            let key_idx = ctx.strings.intern(name);
-            let key_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+            let key_bits = member_key(ctx, name);
             let blk = ctx.block();
             let bits = blk.bitcast_double_to_i64(receiver);
-            let key_box = blk.load(DOUBLE, &key_global);
-            let key_bits = blk.bitcast_double_to_i64(&key_box);
             let key = blk.and(I64, &key_bits, crate::nanbox::POINTER_MASK_I64);
             Ok(blk.call(
                 DOUBLE,
@@ -572,15 +588,17 @@ fn member_of_receiver(
                 }
                 buf
             };
+            let key = member_key(ctx, name);
             let name_idx = ctx.strings.intern(name);
             let entry = ctx.strings.entry(name_idx);
             let bytes = format!("@{}", entry.bytes_global);
             let len = entry.byte_len.to_string();
             Ok(ctx.block().call(
                 DOUBLE,
-                "js_native_call_method",
+                "js_native_row_member_call",
                 &[
                     (DOUBLE, receiver),
+                    (I64, &key),
                     (PTR, &bytes),
                     (I64, &len),
                     (PTR, &argv),

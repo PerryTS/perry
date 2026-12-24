@@ -141,26 +141,48 @@ pub(crate) fn is_native_payload_class_id(class_id: u32) -> bool {
         || (NATIVE_PAYLOAD_FIRST..=NATIVE_BACKED_LAST).contains(&class_id)
 }
 
-/// May a native row of `http` or `net` take `value`? It is a registry id, a
-/// socket, or a request or response still on the shape of its birth: a member
-/// the program adds and a derived prototype both give another shape.
+/// May the native row of `http` or `net` that `key` (a STRING-tagged property
+/// atom) names take a call of it on `value`? The value is a registry id, or a
+/// request, a response or a socket on which no own property and no prototype in
+/// front of the class's own defines the name.
+///
+/// # Safety
+/// `value` is a live value.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_native_transport_is_own(value: f64) -> i32 {
-    use crate::object::runtime_layouts::{INCOMING_MESSAGE, SERVER_RESPONSE};
+pub unsafe extern "C" fn js_native_transport_is_own(value: f64, key: u64) -> i32 {
+    use crate::object::layout_probe::native_row;
+    use crate::object::runtime_layouts as rl;
     let own = crate::value::JSValue::from_bits(value.to_bits()).is_handle()
-        || crate::object::field_get_set::runtime_read_site::object_receiver(value)
-            // SAFETY: `object_receiver` names a live object.
-            .is_some_and(|obj| unsafe {
-                matches!(
-                    (*obj).parent_class_id,
-                    INCOMING_MESSAGE::WORD | SERVER_RESPONSE::WORD
-                ) || (*obj).class_id == NET_SOCKET
-            });
+        || matches!(
+            native_row::shape_word(value),
+            rl::INCOMING_MESSAGE::WORD | rl::SERVER_RESPONSE::WORD
+        )
+        || native_row::reaches_native(value, key, |word| {
+            matches!(
+                word,
+                rl::INCOMING_MESSAGE_PROTOTYPE::WORD | rl::SERVER_RESPONSE_PROTOTYPE::WORD
+            )
+        })
+        || (crate::native_payload::attached_family_class_id(value) == Some(NET_SOCKET)
+            && socket_member_is_native(native_row::member_value(value, key)));
     own.into()
+}
+
+/// The TLS rows answer names that are no member of a socket's prototype, so a
+/// socket has none of the program's when it answers nothing or a builtin.
+fn socket_member_is_native(member: f64) -> bool {
+    let value = crate::value::JSValue::from_bits(member.to_bits());
+    if !value.is_pointer() {
+        return true;
+    }
+    let closure = value.as_pointer::<crate::closure::ClosureHeader>();
+    crate::closure::is_closure_ptr(closure as usize)
+        && crate::closure::closure_info(closure)
+            .is_some_and(|info| info.flags & crate::closure::FN_BUILTIN != 0)
 }
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_TRANSPORT_IS_OWN: extern "C" fn(f64) -> i32 = js_native_transport_is_own;
+static KEEP_TRANSPORT_IS_OWN: unsafe extern "C" fn(f64, u64) -> i32 = js_native_transport_is_own;
 
 /// Every id this module hands out, newest last. Used by the assertions below
 /// and by the uniqueness test.
@@ -266,7 +288,10 @@ mod tests {
     #[test]
     fn an_object_of_the_program_leaves_the_transport_rows() {
         let _lock = crate::gc::global_side_table_test_lock();
-        let own = |bits| js_native_transport_is_own(f64::from_bits(bits));
+        // SAFETY: the bytes are the text of a name.
+        let atom = unsafe { crate::string::property_atom_from_bytes(b"end") };
+        let key = crate::value::JSValue::string_ptr(atom.cast_mut()).bits();
+        let own = |bits| unsafe { js_native_transport_is_own(f64::from_bits(bits), key) };
         assert_eq!(own(perry_abi::HANDLE_TAG | 7), 1);
         let object = crate::object::js_object_alloc(0, 0);
         for other in [

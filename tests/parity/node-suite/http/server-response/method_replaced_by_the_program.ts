@@ -7,6 +7,20 @@ class Logged extends ServerResponse {
   }
 }
 
+const app = Object.create(http.ServerResponse.prototype, {
+  send: {
+    value(body: any) {
+      return this.end(body);
+    },
+  },
+  setHeader: {
+    value(name: string, value: any) {
+      console.log("prototype setHeader", name);
+      return http.ServerResponse.prototype.setHeader.call(this, name, value);
+    },
+  },
+});
+
 const servers = [
   http.createServer((_req: IncomingMessage, res: ServerResponse) => {
     const end = res.end;
@@ -17,13 +31,32 @@ const servers = [
     res.end("one");
   }),
   http.createServer({ ServerResponse: Logged as any }, (_req: IncomingMessage, res: ServerResponse) => {
+    res.setHeader("x-sub", "s");
+    console.log(res.getHeader("x-sub"));
     res.end("two");
   }),
   http.createServer((req: IncomingMessage, res: ServerResponse) => {
     (res as any).locals = 1;
+    (res as any).req = req;
+    (req as any).user = { name: "u" };
     res.setHeader("x-url", req.url!);
-    console.log(res.getHeader("x-url"), res.hasHeader("x-none"));
+    console.log(res.getHeader("x-url"), res.hasHeader("x-none"), req.method);
     res.end("three");
+  }),
+  http.createServer((req: IncomingMessage, res: ServerResponse) => {
+    (res as any).locals = 1;
+    Object.setPrototypeOf(res, app);
+    Object.defineProperty(res, "getHeader", { value: () => "defined" });
+    res.setHeader("x-app", "a");
+    console.log(res.getHeader("x-app"), res.hasHeader("x-app"));
+    const pause = req.pause;
+    (req as any).pause = function () {
+      console.log("own pause");
+      return pause.call(this);
+    };
+    req.pause();
+    req.resume();
+    (res as any).send("four");
   }),
 ];
 

@@ -281,13 +281,20 @@ pub enum NativeRowReceiver {
 /// The receiver test of the codegen table row that `NativeMethodCall { module,
 /// object: Some(_), method }` selects, for the modules whose rows trust it.
 /// `iterator` is no member of the program: `for await` asks for it.
-pub fn native_row_receiver(module: &str, method: &str) -> Option<NativeRowReceiver> {
+pub fn native_row_receiver(
+    module: &str,
+    class: Option<&str>,
+    method: &str,
+) -> Option<NativeRowReceiver> {
     if method == "iterator" {
         return None;
     }
     Some(match module.strip_prefix("node:").unwrap_or(module) {
         "http2" | "tls" | "readline" => NativeRowReceiver::Handle,
-        "http" | "https" | "net" => NativeRowReceiver::Transport,
+        "http" | "https" | "net" => match class {
+            Some("IncomingMessage" | "ServerResponse" | "Socket") => NativeRowReceiver::Transport,
+            _ => NativeRowReceiver::Handle,
+        },
         "stream" => NativeRowReceiver::Stream,
         "worker_threads" => NativeRowReceiver::Worker,
         "dns" | "dns/promises" => NativeRowReceiver::Object,
@@ -973,16 +980,21 @@ mod tests {
     #[test]
     fn a_native_row_names_its_receiver_and_its_member() {
         use super::{native_row_member, native_row_receiver, NativeRowMember, NativeRowReceiver};
-        for (kind, modules) in [
-            (NativeRowReceiver::Handle, ["http2", "tls", "node:readline"]),
-            (NativeRowReceiver::Transport, ["http", "node:https", "net"]),
+        for (module, class, kind) in [
+            ("http2", None, NativeRowReceiver::Handle),
+            ("node:readline", None, NativeRowReceiver::Handle),
+            ("http", Some("Agent"), NativeRowReceiver::Handle),
+            (
+                "node:https",
+                Some("ServerResponse"),
+                NativeRowReceiver::Transport,
+            ),
+            ("net", Some("Socket"), NativeRowReceiver::Transport),
         ] {
-            for module in modules {
-                assert_eq!(native_row_receiver(module, "x"), Some(kind), "{module}");
-            }
+            assert_eq!(native_row_receiver(module, class, "x"), Some(kind));
         }
-        assert_eq!(native_row_receiver("readline", "iterator"), None);
-        assert_eq!(native_row_receiver("events", "on"), None);
+        assert_eq!(native_row_receiver("readline", None, "iterator"), None);
+        assert_eq!(native_row_receiver("events", None, "on"), None);
         for (module, method, argc, member) in [
             ("http", "end", 0, NativeRowMember::Call("end")),
             ("http", "statusCode", 0, NativeRowMember::Get("statusCode")),
