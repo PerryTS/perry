@@ -81,10 +81,25 @@ unsafe extern "C" {
 pub(super) unsafe fn buffer_payload_copy(addr: usize) -> Vec<u8> {
     perry_runtime::buffer::bytes::no_gc(|scope| {
         let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
-        perry_runtime::buffer::bytes::bytes(value, scope)
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default()
+        perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::to_vec)
     })
+    .unwrap_or_else(|_| throw_not_bytes(JSValue::pointer(addr as *const u8).bits()))
+}
+
+/// The end of every reader here for a value it does not know: an empty copy
+/// would be used like the bytes of an argument.
+fn throw_not_bytes(bits: u64) -> ! {
+    perry_runtime::validators::throw_invalid_arg_type(
+        "data",
+        "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+        f64::from_bits(bits),
+    )
+}
+
+/// Runs a `SubtleCrypto` method: what it throws rejects its promise.
+pub(super) unsafe fn rejecting(method: impl FnOnce() -> *mut Promise) -> *mut Promise {
+    perry_runtime::exception::catch_js_throw(method)
+        .unwrap_or_else(|error| perry_runtime::js_promise_rejected(error))
 }
 
 // #854: NaN-boxing tag contract — see CLAUDE.md. `POINTER_TAG`,
@@ -507,9 +522,40 @@ pub(super) fn strip_ptr(bits: u64) -> usize {
     }
 }
 
+/// Web IDL's `BufferSource`: an `ArrayBuffer` or a view of one.
+pub(super) unsafe fn is_buffer_source(value: f64) -> bool {
+    use perry_runtime::object::{
+        js_util_types_is_array_buffer, js_util_types_is_array_buffer_view,
+    };
+    let truthy = |answer: f64| perry_runtime::value::js_is_truthy(answer) != 0;
+    truthy(js_util_types_is_array_buffer(value))
+        || truthy(js_util_types_is_array_buffer_view(value))
+}
+
+/// The rejection of the `position` argument of `method` when it holds no bytes:
+/// neither an `ArrayBuffer` nor a view of one.
+pub(super) unsafe fn reject_unless_bytes(
+    method: &str,
+    position: &str,
+    value: f64,
+) -> Option<*mut Promise> {
+    if is_buffer_source(value) {
+        return None;
+    }
+    let message = format!(
+        "Failed to execute '{method}' on 'SubtleCrypto': {position} argument is not instance of \
+         ArrayBuffer, Buffer, TypedArray, or DataView."
+    );
+    Some(super::encapsulation::reject_type_error_with_code(
+        &message,
+        "ERR_INVALID_ARG_TYPE",
+    ))
+}
+
 /// Read raw bytes from a NaN-boxed value. Accepts strings (StringHeader),
 /// Buffers / Uint8Arrays (BufferHeader — perry uses one type for both),
 /// and TypedArrayHeader (Uint8Array allocated via the typed-array path).
+/// Any other value throws.
 pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
     let top16 = (bits >> 48) as u16;
     // Inline SSO short string.
@@ -524,7 +570,7 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
     }
     let raw = strip_ptr(bits);
     if raw < 0x1000 {
-        return Vec::new();
+        throw_not_bytes(bits);
     }
     if is_registered_buffer(raw)
         || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
@@ -537,7 +583,7 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
         let data = (raw as *const u8).add(std::mem::size_of::<StringHeader>());
         return std::slice::from_raw_parts(data, len).to_vec();
     }
-    Vec::new()
+    throw_not_bytes(bits)
 }
 
 /// Coerce a NaN-boxed value to a String. Returns None for non-string

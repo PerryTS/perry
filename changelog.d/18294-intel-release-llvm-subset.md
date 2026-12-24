@@ -1,0 +1,1 @@
+Release builds on Intel macOS: the runner builds only the LLVM that Perry links (static libraries for X86, AArch64 and WebAssembly) instead of the whole Homebrew formula, which no longer fits in the six hours of a job, and keeps it as a workflow artifact (part of #15254).

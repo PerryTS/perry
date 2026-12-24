@@ -75,8 +75,12 @@ use streams::{
 };
 mod exec_async;
 mod pipe_sockets;
+#[cfg(unix)]
+use exec_async::cp_exec_collect;
+use exec_async::{cp_abort_child, cp_exec_fire_close, CpExecOutput};
 pub(super) use exec_async::{cp_defer_exec_callback, cp_exec_async};
-use exec_async::{cp_exec_accumulate, cp_exec_fire_close};
+#[cfg(not(unix))]
+use exec_async::{cp_exec_data, cp_is_exec};
 pub(super) use pipe_sockets::*;
 
 /// Monotonic registry key for live children.
@@ -223,11 +227,10 @@ struct LiveChild {
     /// `uv_process_kill`. `0` if duplication failed. Closed by `Drop`.
     #[cfg(windows)]
     win_proc_handle: isize,
-    /// #4912: present for children launched by the async `exec`/`execFile`
-    /// callback form. When set, the pump buffers stdout/stderr instead of
-    /// emitting stream events and fires this single `(err, stdout, stderr)`
-    /// callback on `close` — Node's "run off-thread, call back on a later
-    /// tick" model. `None` for `spawn`/`fork`.
+    /// Present for the children of `exec`/`execFile`: their stdout and stderr
+    /// are collected as well as emitted, and the callback, if there is one,
+    /// gets `(err, stdout, stderr)` on `close` or on an abort (#4912). `None`
+    /// for `spawn`/`fork`.
     exec: Option<Box<CpExecPending>>,
 }
 
@@ -248,27 +251,36 @@ impl Drop for LiveChild {
     }
 }
 
-/// Buffered state for an async `exec`/`execFile` child (#4912). Output is
-/// accumulated off the main thread and replayed into the same `CpRun`-shaped
-/// callback the synchronous path used, so the deferred callback is
-/// byte-identical to the former immediate one.
+/// What an `exec`/`execFile` child's callback still needs (#4912).
 pub(super) struct CpExecPending {
     /// NaN-boxed callback closure — a GC root until the callback fires.
     cb_bits: u64,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+    stdout: CpExecOutput,
+    stderr: CpExecOutput,
     /// `maxBuffer` / `timeout` / `killSignal` limits + the error shape source.
     run_options: CpRunOptions,
-    /// utf8/buffer encoding for the boxed stdout/stderr.
-    mode: CpOutput,
+    /// The encoding of stdout and stderr; `None` for Buffers.
+    encoding: Option<&'static str>,
     /// Human-readable command, for the error `.cmd` field.
     cmd: String,
     /// Program actually launched, for the spawn-failure `syscall`/`path`.
     file: String,
-    /// Set once accumulated output passed `maxBuffer` (the child is then killed).
-    exceeded: bool,
+    /// The stream whose output passed `maxBuffer` (the child is then killed).
+    exceeded: Option<&'static str>,
     /// Set when the `timeout` fired and the child was killed.
     timed_out: bool,
+    /// Set when an abort gave the callback its error before the child closed.
+    settled: bool,
+}
+
+impl CpExecPending {
+    fn output(&mut self, stderr: bool) -> &mut CpExecOutput {
+        if stderr {
+            &mut self.stderr
+        } else {
+            &mut self.stdout
+        }
+    }
 }
 
 static CP_LIVE: Mutex<Option<HashMap<u64, LiveChild>>> = Mutex::new(None);
@@ -841,11 +853,10 @@ fn cp_signal_number_from_value(signal: f64) -> i32 {
     }
 }
 
-fn cp_take_abort_fields(handle: u64) -> Option<(u64, i32, u64, u64)> {
+fn cp_take_abort_fields(handle: u64) -> Option<(i32, u64, u64)> {
     let mut guard = cp_live_lock();
     let lc = guard.as_mut()?.get_mut(&handle)?;
     let fields = (
-        lc.cp_bits,
         lc.abort_kill_signal,
         lc.abort_signal_bits,
         lc.abort_listener_bits,
@@ -1360,13 +1371,13 @@ pub(super) extern "C" fn cp_emit_spawn_error(
 /// Node's `onexit` destroys the stdin socket before `'exit'` (or a failed
 /// spawn's `'error'`).
 #[cfg(unix)]
-pub(super) fn cp_destroy_stdin(cp: f64) {
-    let stdin = cp_get_field(cp, b"stdin");
-    if super::cp_object_ptr(stdin).is_some() {
+pub(super) fn cp_destroy_pipe(cp: f64, name: &[u8]) {
+    let socket = cp_get_field(cp, name);
+    if super::cp_object_ptr(socket).is_some() {
         // SAFETY: a pipe socket; `destroy` is its own method.
         unsafe {
             crate::object::js_native_call_method(
-                stdin,
+                socket,
                 b"destroy".as_ptr() as *const i8,
                 7,
                 std::ptr::null(),
@@ -1480,8 +1491,6 @@ fn cp_reactor_pump_inner() {
     // callbacks which allocate / can trigger GC; the GC root scanner also locks
     // CP_LIVE, so holding it across an allocation would deadlock the same
     // thread).
-    // exec/execFile children (#4912) have no JS ChildProcess, so they get no
-    // `spawn` event — just mark them spawned so Phase B can close them.
     let to_spawn: Vec<(u64, u64)> = {
         let guard = cp_live_lock();
         match guard.as_ref() {
@@ -1525,30 +1534,12 @@ fn cp_reactor_pump_inner() {
         match ev {
             #[cfg(not(unix))]
             CpEvent::Data { handle, fd, bytes } => {
-                // exec/execFile (#4912): buffer the bytes (off-JS, under the
-                // lock) instead of emitting a stream `data` event. A `maxBuffer`
-                // breach kills the child.
-                let mut emit_cp_bits = None;
-                let mut kill_sig = None;
-                {
-                    let mut guard = cp_live_lock();
-                    if let Some(lc) = guard.as_mut().and_then(|m| m.get_mut(&handle)) {
-                        match lc.exec.as_mut() {
-                            Some(exec) => {
-                                kill_sig = cp_exec_accumulate(exec, fd == 2, &bytes);
-                                emit_cp_bits = Some(lc.cp_bits);
-                            }
-                            None => emit_cp_bits = Some(lc.cp_bits),
-                        }
-                    }
-                }
-                if let Some(sig) = kill_sig {
-                    cp_live_kill_signal(handle, sig);
-                }
-                if let Some(cp_bits) = emit_cp_bits {
+                if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
                     let cp = f64::from_bits(cp_bits);
                     let stream = cp_stdio_stream(cp, fd);
-                    if super::cp_object_ptr(stream).is_some() {
+                    if cp_is_exec(handle) {
+                        cp_exec_data(handle, stream, fd, &bytes, false);
+                    } else if super::cp_object_ptr(stream).is_some() {
                         cp_loop_turn(|| {
                             let encoding =
                                 cp_value_to_string(cp_get_field(stream, b"__cpEncoding"));
@@ -1588,10 +1579,15 @@ fn cp_reactor_pump_inner() {
                         }
                     }
                 }
-                if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
-                    let cp = f64::from_bits(cp_bits);
-                    for fd in &end_fds {
-                        let stream = cp_stdio_stream(cp, *fd);
+                for fd in &end_fds {
+                    if cp_is_exec(handle) {
+                        if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
+                            let stream = cp_stdio_stream(f64::from_bits(cp_bits), *fd);
+                            cp_exec_data(handle, stream, *fd, &[], true);
+                        }
+                    }
+                    if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
+                        let stream = cp_stdio_stream(f64::from_bits(cp_bits), *fd);
                         if super::cp_object_ptr(stream).is_some() {
                             super::cp_readable_end(stream);
                         }
@@ -1668,6 +1664,10 @@ fn cp_reactor_pump_inner() {
                     let mut guard = cp_live_lock();
                     if let Some(lc) = guard.as_mut().and_then(|m| m.get_mut(&handle)) {
                         if let Some(exec) = lc.exec.as_mut() {
+                            // Node's timer goes once the callback was called.
+                            if exec.settled {
+                                continue;
+                            }
                             exec.timed_out = true;
                             is_exec = true;
                         }
@@ -1680,19 +1680,25 @@ fn cp_reactor_pump_inner() {
                 }
             }
             CpEvent::Abort { handle } => {
-                let Some((cp_bits, kill_signal, signal_bits, listener_bits)) =
-                    cp_take_abort_fields(handle)
+                let Some((kill_signal, signal_bits, listener_bits)) = cp_take_abort_fields(handle)
                 else {
                     continue;
                 };
                 cp_cleanup_abort_listener(signal_bits, listener_bits);
-                if cp_live_kill_signal(handle, kill_signal) {
-                    let cp = f64::from_bits(cp_bits);
-                    cp_set_field(cp, b"killed", TAG_TRUE_F64);
-                    cp_loop_turn(|| {
-                        cp_emit(cp, "error", &[cp_abort_error(None)]);
-                    });
+                if !cp_live_kill_signal(handle, kill_signal) {
+                    continue;
                 }
+                let Some(cp_bits) = cp_lookup_cp_bits(handle) else {
+                    continue;
+                };
+                // The error, the callback and the listeners allocate.
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let cp = scope.root_nanbox_u64(cp_bits);
+                cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_TRUE_F64);
+                let error = cp_abort_child(handle, cp.get_nanbox_f64());
+                cp_loop_turn(|| {
+                    cp_emit(cp.get_nanbox_f64(), "error", &[error]);
+                });
             }
             #[cfg(not(unix))]
             CpEvent::StdinWritten {
@@ -1800,7 +1806,7 @@ fn cp_reactor_pump_inner() {
                 signal_f.get_nanbox_f64(),
             );
             #[cfg(unix)]
-            cp_destroy_stdin(cp.get_nanbox_f64());
+            cp_destroy_pipe(cp.get_nanbox_f64(), b"stdin");
             cp_loop_turn(|| {
                 cp_emit(
                     cp.get_nanbox_f64(),

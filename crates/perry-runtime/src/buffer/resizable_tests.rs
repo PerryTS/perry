@@ -249,8 +249,28 @@ fn data_views_track_and_report_out_of_bounds() {
 }
 
 #[test]
+fn same_length_transfer_moves_native_bytes_unless_pinned() {
+    let buf = js_array_buffer_new(8192);
+    js_buffer_set(buf, 8191, 42);
+    let data = bytes::pin(boxed(buf)).unwrap().as_ptr();
+
+    let moved = unbox(array_buffer_transfer(buf as usize, &[], true));
+    assert!(is_detached_buffer(buf as usize));
+    assert_eq!(bytes::pin(boxed(moved)).unwrap().as_ptr(), data);
+
+    let fixed = unbox(array_buffer_transfer(moved as usize, &[8192.0], false));
+    let pin = bytes::pin(boxed(fixed)).unwrap();
+    assert_eq!(pin.as_ptr(), data);
+    let copy = unbox(array_buffer_transfer(fixed as usize, &[], true));
+    assert!(is_detached_buffer(fixed as usize));
+    assert_ne!(bytes::pin(boxed(copy)).unwrap().as_ptr(), data);
+    assert_eq!(js_buffer_get(copy, 8191), 42);
+}
+
+#[test]
 fn transfer_preserves_resizability_and_to_fixed_length_drops_it() {
-    let buf = resizable::alloc_resizable_array_buffer(4, 8);
+    let buf = resizable::alloc_resizable_array_buffer(4, 8192);
+    let data = bytes::pin(boxed(buf)).unwrap().as_ptr();
     unsafe {
         bytes::no_gc(|scope| {
             bytes::bytes_mut(boxed(buf), scope)
@@ -260,7 +280,8 @@ fn transfer_preserves_resizability_and_to_fixed_length_drops_it() {
     }
     let moved = unbox(array_buffer_transfer(buf as usize, &[], true));
     assert!(is_detached_buffer(buf as usize));
-    assert_eq!(resizable_max_byte_length(moved as usize), Some(8));
+    assert_eq!(bytes::pin(boxed(moved)).unwrap().as_ptr(), data);
+    assert_eq!(resizable_max_byte_length(moved as usize), Some(8192));
     unsafe {
         assert_eq!(crate::buffer::store::length(moved as usize) as u32, 4);
         assert_eq!(

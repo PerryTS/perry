@@ -182,13 +182,8 @@ fn throw_type_error(message: &str) -> ! {
 }
 
 /// `ArrayBuffer.prototype.transfer(newLength?)` and `transferToFixedLength`
-/// (ES2024 ArrayBufferCopyAndDetach): allocate a zero-filled buffer of
-/// `newLength` (default: the current byteLength), copy
-/// `min(oldLength, newLength)` bytes, detach the source, and return the new
-/// buffer. `transfer` preserves resizability — a resizable source yields a
-/// resizable result with the same `maxByteLength` (and a `newLength` past it is
-/// a RangeError) — while `transferToFixedLength` always yields a fixed-length
-/// one. Over a fixed-length source the two are identical.
+/// (ES2024 ArrayBufferCopyAndDetach). Only `transfer` preserves a resizable
+/// buffer's `maxByteLength` and its reserved capacity.
 pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizability: bool) -> f64 {
     let handles = crate::gc::RuntimeHandleScope::new();
     let source = handles.root_raw_mut_ptr(addr as *mut BufferHeader);
@@ -216,9 +211,17 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
     if is_untransferable_buffer(addr) {
         throw_type_error("ArrayBuffer is not detachable and could not be cloned.");
     }
-    let src = addr as *mut BufferHeader;
-    let old_len = unsafe { super::store::length(src as usize) } as i32;
+    let old_len = unsafe { super::store::length(addr) } as i32;
     let new_len = requested_len.unwrap_or(old_len);
+    // Only the receiver passed the detach checks above. A `.buffer` alias
+    // can name a different owner, including a NativeArena.
+    if new_len == old_len
+        && !super::store::is_view(addr)
+        && (preserve_resizability || !is_resizable_buffer(addr))
+    {
+        let dst = super::transfer_view::transfer_bytes(&source);
+        return f64::from_bits(crate::value::JSValue::pointer(dst as *mut u8).bits());
+    }
     let preserved_max = if preserve_resizability {
         super::resizable_max_byte_length(addr)
     } else {
@@ -229,15 +232,9 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
             if new_len as i64 > max as i64 {
                 crate::typedarray_hook_slots::throw_range_error(b"Invalid array buffer length");
             }
-            // Allocates: re-read nothing from `src` across this call other
-            // than through its (non-moving, old-arena) address.
             super::resizable::alloc_resizable_array_buffer(new_len, max as i32)
         }
-        None => {
-            let dst = super::from::zeroed_array_buffer_storage(new_len);
-
-            dst
-        }
+        None => super::from::zeroed_array_buffer_storage(new_len),
     };
     let copy_len = old_len.min(new_len);
     if copy_len > 0 {
