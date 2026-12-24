@@ -528,6 +528,25 @@ impl BundleFunctionNames<'_> {
         self.best(&|code| code <= ip, &|code, seen| code >= seen)
     }
 }
+/// The entries of the lowest and the highest named body in the program: an
+/// address below the first, or far above the last, is runtime code. The walk
+/// that finds them reads every record, so it runs once per set of images.
+#[cfg(any(
+    target_vendor = "apple",
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+pub(crate) fn named_code_bounds() -> Option<(usize, usize)> {
+    static FOUND: Mutex<(usize, (usize, usize))> = Mutex::new((0, (0, 0)));
+    let images = images().lock().ok()?;
+    let mut found = FOUND.lock().ok()?;
+    if images.is_empty() || found.0 != images.len() {
+        let names = BundleFunctionNames(&images);
+        let bounds = (names.first_key_value()?.0, names.last_key_value()?.0);
+        *found = (images.len(), bounds);
+    }
+    Some(found.1)
+}
+
 pub(crate) fn with_bundle_function_names<R>(
     read: impl FnOnce(&BundleFunctionNames<'_>) -> R,
 ) -> Option<R> {
