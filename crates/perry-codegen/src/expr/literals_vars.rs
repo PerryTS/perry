@@ -426,7 +426,9 @@ fn runs_no_user_code(ctx: &FnCtx<'_>, expr: &Expr, string: &Expr) -> bool {
 
 /// The string and the operands of a read of one of its characters
 /// (`s.charCodeAt(i)`, `s[i]`). Its result is a number or a one-character
-/// string of its own, never a view of the string.
+/// string of its own, never a view of the string. Every operand must run no
+/// user code; [`receiver_free_string_method`] is the list for a method call
+/// whose operands may, on a plain slot that they do not assign.
 pub(crate) fn character_read(expr: &Expr) -> Option<(&Expr, &[Expr])> {
     match expr {
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
@@ -476,7 +478,8 @@ fn optional_character_read(body: &Expr, temp: u32) -> Option<&[Expr]> {
 /// Lower `f`, a read of `string` through [`character_read`], with `string`
 /// read as non-escaping when it is a binding and nothing `operands` run can
 /// append to it. A getter that a program adds to `String.prototype` sees the
-/// string of an index past its end; the runtime marks that one held.
+/// string of an index past its end; the runtime's
+/// `string_property_get_canonical` marks that one held.
 pub(crate) fn with_character_read<T>(
     ctx: &mut FnCtx<'_>,
     string: &Expr,
