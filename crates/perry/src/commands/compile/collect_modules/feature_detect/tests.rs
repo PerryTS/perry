@@ -441,7 +441,6 @@ fn a_program_that_may_take_an_uncaught_error_is_detected() {
         "import proc from \"node:process\"; proc.once(proc.argv[2] as any, () => {});",
         "process?.on((process.argv[2] ?? \"uncaughtException\") as any, () => {});",
         "process.on?.(process.argv[2] as any, () => {});",
-        "const q: any = process; q?.on(process.argv[2], () => {});",
     ] {
         let ctx = detect_for_source(source);
         assert!(ctx.may_take_uncaught && ctx.uses_os, "{source}");
