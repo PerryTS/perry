@@ -73,13 +73,16 @@ impl<'a> Gen<'a> {
     /// { module, object: Some(recv), method: k, args: [] }` is the HIR's fold
     /// of the read `recv.k` of that data getter
     /// (`folded_call::native_getter_fold`: `res.body` on a Response) and the
-    /// runtime declares what a call of it does without naming `this`
-    /// (`builtins::declared_proto_getter`): a call of it runs that
-    /// declaration.
+    /// runtime declares what a call of it does
+    /// (`builtins::declared_proto_getter`, or `declared_receiver_method` when
+    /// the declaration names `this`: a Response's body is the stream the
+    /// receiver was made with): a call of it with the receiver as `this` runs
+    /// that declaration.
     pub(crate) fn native_getter_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
         let class = perry_hir::folded_call::native_getter_fold(module, method)?;
-        let e =
-            crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
+        let identity = format!("{class}.prototype.{method}.<get>");
+        let e = crate::builtins::declared_proto_getter(&identity)
+            .or_else(|| crate::builtins::declared_receiver_method(&identity))?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
             identity: e.name,
             holder: None,
