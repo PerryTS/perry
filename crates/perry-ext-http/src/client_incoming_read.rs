@@ -338,7 +338,7 @@ unsafe fn advance(incoming: Handle) {
                     return None;
                 }
                 if im.read.readable_listening {
-                    let fire = !im.body.is_empty() && !im.read.signaled;
+                    let fire = !im.read.signaled && (im.read.eof_seen || !im.body.is_empty());
                     return Some((fire, false, Vec::new()));
                 }
                 if flows(im) {
@@ -526,6 +526,39 @@ pub(crate) fn read(handle: Handle, size: f64) -> f64 {
         return null_value();
     }
     crate::client_surface::body_chunk_value(&bytes, encoding.as_deref())
+}
+
+pub(crate) fn is_destroyed(handle: Handle) -> bool {
+    get_handle::<IncomingMessageHandle>(handle).is_none_or(|im| im.read.destroyed)
+}
+
+/// Whether node's `eos()` settles at once for the message.
+pub(crate) fn is_over(handle: Handle) -> bool {
+    get_handle::<IncomingMessageHandle>(handle)
+        .is_none_or(|im| im.read.destroyed || im.read.ended || im.read.closed)
+}
+
+/// How a message that is over ended: `null`, or an error, also for one closed
+/// before its end.
+pub(crate) fn outcome(handle: Handle) -> f64 {
+    let read = get_handle::<IncomingMessageHandle>(handle).map(|im| &im.read);
+    match read {
+        Some(read) if read.pending_error != 0 => f64::from_bits(read.pending_error),
+        Some(read) if read.ended => null_value(),
+        _ => f64::from_bits(
+            perry_ffi::error_value_with_code(
+                "Premature close",
+                "ERR_STREAM_PREMATURE_CLOSE",
+                perry_ffi::ErrorKind::Error,
+            )
+            .bits(),
+        ),
+    }
+}
+
+pub(crate) fn abort_request(handle: Handle) {
+    let request = get_handle::<IncomingMessageHandle>(handle).map_or(0, |im| im.request_handle);
+    crate::client_request_surface::js_http_client_request_abort(request);
 }
 
 /// The transport failed under the message: it is destroyed and closed.

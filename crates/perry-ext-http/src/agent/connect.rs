@@ -261,9 +261,15 @@ pub(crate) unsafe fn check_agent(agent: f64) {
 }
 
 unsafe fn check_method(agent: f64, none: bool) {
-    if !none && !is_function(unsafe { get(agent, b"addRequest") }) {
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    if !none && !is_function(unsafe { get(agent.get(), b"addRequest") }) {
         perry_ffi::throw_with_code(
-            "The \"options.agent\" property must be one of Agent-like Object, undefined, or false.",
+            &format!(
+                "The \"options.agent\" property must be one of Agent-like Object, undefined, or \
+                 false. Received {}",
+                crate::client_incoming_emitter::describe_received(agent.get())
+            ),
             "ERR_INVALID_ARG_TYPE",
             ErrorKind::TypeError,
         );
@@ -432,7 +438,13 @@ unsafe fn names_alone(agent: &Rooted, request: Handle, stock: bool) -> bool {
 
 /// The options an Agent's methods get: a copy of the program's, with the host
 /// and port the request goes to and what its URL says.
-unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from_url: bool) -> f64 {
+unsafe fn request_options(
+    request: Handle,
+    url: Option<&url::Url>,
+    agent: f64,
+    options: f64,
+    from_url: bool,
+) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let options = scope.root_nanbox(options);
@@ -458,10 +470,10 @@ unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from
         let host = client_turnloop::dial_host(url).unwrap_or_default();
         if from_url {
             set(b"hostname", &host);
-            set(
-                b"path",
-                &url[url::Position::BeforePath..url::Position::AfterQuery],
-            );
+            let written = get_handle::<ClientRequestHandle>(request)
+                .and_then(|request| request.surface.written_target.clone());
+            let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
+            set(b"path", written.as_deref().unwrap_or(path));
         }
         if from_url || request_agent::derives_protocol(&agent) {
             set(b"protocol", &format!("{}:", url.scheme()));
@@ -487,7 +499,13 @@ pub(crate) unsafe fn begin(
     let agent = scope.root_nanbox(agent);
     let _request = scope.root_nanbox(request_value(request));
     unsafe {
-        let options = scope.root_nanbox(request_options(url, agent.get(), options, from_url));
+        let options = scope.root_nanbox(request_options(
+            request,
+            url,
+            agent.get(),
+            options,
+            from_url,
+        ));
         if crate::is_nullish(agent.get()) {
             let callback =
                 scope.root_nanbox(once(socket_callback(request_value(request), undefined())));
@@ -907,8 +925,8 @@ unsafe fn add_request(agent: &Rooted, req: &Rooted, own: &Rooted, stock: bool) {
             return;
         }
         let open = pool::len(agent, List::Free, &key) + pool::len(agent, List::Sockets, &key);
-        if open < pool::setting(agent, b"maxSockets")
-            && pool::setting(agent, b"totalSocketCount") < pool::setting(agent, b"maxTotalSockets")
+        if open < pool::limit_of(agent, b"maxSockets")
+            && pool::setting(agent, b"totalSocketCount") < pool::limit_of(agent, b"maxTotalSockets")
         {
             let callback = scope.root_nanbox(socket_callback(req.get(), agent.get()));
             let options = options.as_ref().unwrap_or(own);
@@ -1284,9 +1302,9 @@ pub(super) unsafe fn socket_free(
             );
         let free = pool::len(agent, List::Free, &key);
         let open = free + pool::len(agent, List::Sockets, &key);
-        if pool::setting(agent, b"totalSocketCount") > pool::setting(agent, b"maxTotalSockets")
-            || open > pool::setting(agent, b"maxSockets")
-            || free >= pool::setting(agent, b"maxFreeSockets")
+        if pool::setting(agent, b"totalSocketCount") > pool::limit_of(agent, b"maxTotalSockets")
+            || open > pool::limit_of(agent, b"maxSockets")
+            || free >= pool::limit_of(agent, b"maxFreeSockets")
             || !(if stock {
                 keep_socket_alive(agent, socket)
             } else {

@@ -49,6 +49,43 @@ pub(crate) fn default_response(code: &str) -> &'static [u8] {
     }
 }
 
+/// Whether node's parser knows `method` (`http.METHODS`), which is a name in
+/// capitals.
+pub(crate) fn is_method(method: &str) -> bool {
+    matches!(
+        method,
+        "GET" | "POST" | "PUT" | "DELETE" | "HEAD" | "OPTIONS" | "PATCH" | "CONNECT" | "TRACE"
+    ) || matches!(
+        method,
+        "ACL"
+            | "BIND"
+            | "CHECKOUT"
+            | "COPY"
+            | "LINK"
+            | "LOCK"
+            | "M-SEARCH"
+            | "MERGE"
+            | "MKACTIVITY"
+            | "MKCALENDAR"
+            | "MKCOL"
+            | "MOVE"
+            | "NOTIFY"
+            | "PROPFIND"
+            | "PROPPATCH"
+            | "PURGE"
+            | "QUERY"
+            | "REBIND"
+            | "REPORT"
+            | "SEARCH"
+            | "SOURCE"
+            | "SUBSCRIBE"
+            | "UNBIND"
+            | "UNLINK"
+            | "UNLOCK"
+            | "UNSUBSCRIBE"
+    )
+}
+
 /// llhttp's code and reason for a request the decoder refused. The decoder
 /// reports one code for every malformed head, so the request line is
 /// re-examined to tell them apart.

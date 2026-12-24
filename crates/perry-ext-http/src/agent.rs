@@ -477,6 +477,10 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
             Some(&mut agent.agent_keep_alive_timeout_buffer),
             Some(&mut agent.default_port),
             Some(&mut agent.max_cached_sessions),
+            Some(&mut agent.max_sockets),
+            Some(&mut agent.max_free_sockets),
+            Some(&mut agent.max_total_sockets),
+            Some(&mut agent.keep_alive_msecs),
             agent.session_cache.as_mut(),
             agent.options.as_mut(),
             agent.protocol.as_mut(),
@@ -515,6 +519,10 @@ pub(crate) fn retire_agent_roots(owner: u64) {
         agent.agent_keep_alive_timeout_buffer = 1000.0;
         agent.default_port = 0.0;
         agent.max_cached_sessions = 0.0;
+        agent.max_sockets = 0.0;
+        agent.max_free_sockets = 0.0;
+        agent.max_total_sockets = 0.0;
+        agent.keep_alive_msecs = 0.0;
         agent.session_cache = None;
         agent.options = None;
         agent.protocol = None;
@@ -1077,28 +1085,28 @@ pub extern "C" fn js_http_agent_set_protocol(handle: Handle, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_sockets(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_sockets = pool::number(value);
+        agent.max_sockets = plain_number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_free_sockets(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_free_sockets = pool::number(value);
+        agent.max_free_sockets = plain_number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_total_sockets(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_total_sockets = pool::number(value);
+        agent.max_total_sockets = plain_number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive_msecs(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.keep_alive_msecs = pool::number(value);
+        agent.keep_alive_msecs = plain_number(value);
     }
 }
 
@@ -1241,6 +1249,9 @@ mod tests {
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         js_http_agent_set_max_sockets(handle, 4.0);
         assert_eq!(js_http_agent_max_sockets(handle), 4.0);
+        let null = f64::from_bits(JsValue::NULL.bits());
+        js_http_agent_set_max_sockets(handle, null);
+        assert_eq!(js_http_agent_max_sockets(handle).to_bits(), null.to_bits());
         js_http_agent_set_keep_alive(handle, 1.0);
         assert_js_bool(js_http_agent_keep_alive(handle), true);
         js_http_agent_set_keep_alive(handle, bool_f64(false));

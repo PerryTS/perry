@@ -179,7 +179,7 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         method: "setHeader",
         class_filter: Some("ClientRequest"),
         runtime: "js_http_set_header",
-        args: &[NA_STR, NA_STR],
+        args: &[NA_STR, NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {

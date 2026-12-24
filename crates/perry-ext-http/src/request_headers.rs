@@ -1,12 +1,14 @@
 //! Client-side `options.headers` normalization.
 //!
-//! Node accepts both an object and a raw `[[name, value], ...]` array. The raw
-//! form preserves duplicate fields and deliberately suppresses implicit
+//! Node accepts an object and a raw array, `[[name, value], ...]` or
+//! `[name, value, ...]`. The raw form preserves duplicate fields and deliberately suppresses implicit
 //! `Authorization`/`Host` generation. Perry's transport uses a map, so duplicate
 //! values are combined with the separators Node exposes through
 //! `IncomingMessage.headers` (`; ` for cookies, `, ` otherwise).
 
 use std::collections::HashMap;
+
+use crate::server::response::header_values;
 
 use perry_base64::{engine::general_purpose, Engine as _};
 use perry_ffi::{alloc_string, JsValue, StringHeader};
@@ -32,7 +34,12 @@ fn header_value_string(name: &str, value: &serde_json::Value) -> String {
     }
 }
 
+/// Add a checked field. Nothing of a refused request has been set up yet.
 fn append_header(out: &mut HashMap<String, String>, name: &str, value: &serde_json::Value) {
+    header_values::check_name("Header name", name);
+    if !header_values::json_is_valid(value) {
+        header_values::throw_invalid_char("header content", name);
+    }
     let value = header_value_string(name, value);
     if let Some(existing) = out
         .iter_mut()
@@ -106,6 +113,27 @@ pub(crate) fn headers_from_options(
         Some(serde_json::Value::Object(headers)) => {
             for (name, value) in headers {
                 append_header(&mut out, name, value);
+            }
+        }
+        Some(serde_json::Value::Array(headers))
+            if headers.first().is_some_and(|h| !h.is_array()) =>
+        {
+            if headers.len() % 2 != 0 {
+                let shown: Vec<_> = headers
+                    .iter()
+                    .map(|item| item.as_str().map_or(item.to_string(), |s| format!("'{s}'")))
+                    .collect();
+                perry_ffi::throw_with_code(
+                    &format!(
+                        "The argument 'headers' is invalid. Received [ {} ]",
+                        shown.join(", ")
+                    ),
+                    "ERR_INVALID_ARG_VALUE",
+                    perry_ffi::ErrorKind::TypeError,
+                );
+            }
+            for field in headers.chunks_exact(2) {
+                append_header(&mut out, &header_value_string("", &field[0]), &field[1]);
             }
         }
         Some(serde_json::Value::Array(headers)) => {

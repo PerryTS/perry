@@ -74,7 +74,7 @@ pub(super) fn queue_unread(agent: &Rooted, key: &str, request: f64) -> bool {
     let open = values(sockets, key).map_or(0, |sockets| sockets.len()) as f64;
     if values(free, key).is_some_and(|free| !free.is_empty())
         || open == 0.0
-        || open < agent.max_sockets && agent.total_sockets < agent.max_total_sockets
+        || open < limit(agent.max_sockets) && agent.total_sockets < limit(agent.max_total_sockets)
     {
         return false;
     }
@@ -83,6 +83,25 @@ pub(super) fn queue_unread(agent: &Rooted, key: &str, request: f64) -> bool {
         None => requests.push((key.to_string(), vec![request])),
     }
     true
+}
+
+/// A limit as `<` compares it. An object counts as `NaN`: converting it would
+/// run code of the program.
+fn limit(value: f64) -> f64 {
+    let js = JsValue::from_bits(value.to_bits());
+    if js.is_null() {
+        0.0
+    } else if js.is_bool() {
+        f64::from(u8::from(js.to_bool()))
+    } else if js.is_any_string() {
+        let text = js.to_owned_string().unwrap_or_default();
+        match text.trim() {
+            "" => 0.0,
+            text => text.parse().unwrap_or(f64::NAN),
+        }
+    } else {
+        number(value)
+    }
 }
 
 fn values<'a>(unread: &'a mut [(String, Vec<f64>)], key: &str) -> Option<&'a mut Vec<f64>> {
@@ -337,6 +356,11 @@ pub(super) fn destroy_all(agent: &Rooted, list: List) {
 /// `agent[name]` as a number, `NaN` for any other value.
 pub(super) fn setting(agent: &Rooted, name: &'static [u8]) -> f64 {
     number(unsafe { connect::get(agent.get(), name) })
+}
+
+/// `agent[name]` as a limit of the pool.
+pub(super) fn limit_of(agent: &Rooted, name: &'static [u8]) -> f64 {
+    limit(unsafe { connect::get(agent.get(), name) })
 }
 
 pub(super) fn count(agent: &Rooted, change: f64) {
