@@ -1449,7 +1449,6 @@ pub(crate) fn lower_module_decl(
                         crate::lower_decl::build_interleaved_static_init_stmts_after_computed_names(
                             &class_decl.class.body,
                             &class_name,
-                            &class.fields,
                             &class.static_fields,
                             &class.static_methods,
                         ),
@@ -2053,7 +2052,6 @@ pub(crate) fn lower_module_decl(
                         crate::lower_decl::build_interleaved_static_init_stmts_after_computed_names(
                             &synth_class_decl.class.body,
                             &class_name,
-                            &class.fields,
                             &class.static_fields,
                             &class.static_methods,
                         ),
