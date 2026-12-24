@@ -311,6 +311,20 @@ pub unsafe fn dispatch_rest_bundled(
     if kind == RestDispatchKind::NativeArgs {
         return call_native_args_body(closure, func_ptr, this, args);
     }
+    bundle_rest_and_call(closure, func_ptr, this, args, fixed_arity, kind)
+}
+
+/// Out of line: a native body that takes its arguments in place does not pay
+/// for the frame bundling needs.
+#[inline(never)]
+unsafe fn bundle_rest_and_call(
+    closure: *const ClosureHeader,
+    func_ptr: *const u8,
+    this: crate::closure::JsThis,
+    args: &[f64],
+    fixed_arity: u32,
+    kind: RestDispatchKind,
+) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let k = fixed_arity as usize;
     let provided = args.len();

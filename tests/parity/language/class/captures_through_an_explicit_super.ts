@@ -60,9 +60,9 @@ for (const [name, make] of Object.entries(makers)) {
   }
   const nested: any[] = [];
   const recurse = (n: number): void => {
-    const C = make(n, () => { if (n > 0) recurse(n - 1); });
-    nested.push(new C(), Reflect.construct(C, []));
-    nested.push(C);
+    const Made = make(n, () => { if (n > 0) recurse(n - 1); });
+    nested.push(new Made(), Reflect.construct(Made, []));
+    nested.push(Made);
   };
   recurse(2);
   console.log(name, "nested", JSON.stringify(nested.map((x) => (typeof x === "function" ? new x() : x))));
