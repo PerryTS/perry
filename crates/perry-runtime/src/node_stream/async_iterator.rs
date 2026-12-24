@@ -730,22 +730,26 @@ fn iterator_remove_listeners(iterator: f64) {
     );
 }
 
-fn settle_iterator_return_value(value: f64) {
+/// Run microtasks until the promise a source's `return()` gave settles.
+/// Answers whether it is still pending. They run user code, which can move the
+/// promise, so every round reads its address again.
+pub(super) fn settle_iterator_return_value(value: f64) -> bool {
     if crate::promise::js_value_is_promise(value) == 0 {
-        return;
+        return false;
     }
-    let promise = crate::value::js_nanbox_get_pointer(value) as *mut crate::promise::Promise;
-    if promise.is_null() {
-        return;
-    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let pending = || {
+        let promise = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64())
+            as *const crate::promise::Promise;
+        !promise.is_null() && unsafe { (*promise).state } == crate::promise::PromiseState::Pending
+    };
     for _ in 0..10_000 {
-        if unsafe { (*promise).state } != crate::promise::PromiseState::Pending {
-            return;
-        }
-        if crate::promise::js_promise_run_microtasks() == 0 {
-            return;
+        if !pending() || crate::promise::js_promise_run_microtasks() == 0 {
+            break;
         }
     }
+    pending()
 }
 
 pub(super) fn call_source_iterator_return(stream: f64) {
