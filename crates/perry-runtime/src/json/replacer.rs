@@ -677,12 +677,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
         return;
     }
     // Circular-reference detection.
-    if STRINGIFY_STACK.with(|s| s.borrow().contains(&(ptr as usize))) {
-        let msg = "Converting circular structure to JSON";
-        let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
-    }
-    STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
+    super::open_array(ptr as usize);
 
     // GC-safety (#gscmaster ~10-render crash): the replacer / toJSON callbacks
     // run arbitrary JS, which allocates — a minor GC mid-loop can PROMOTE
@@ -1472,6 +1467,7 @@ pub(crate) unsafe fn stringify_array_pretty(
         buf.push_str("[]");
         return;
     }
+    super::open_array(ptr as usize);
 
     // Each element's `toJSON` lookup and walk can run user code that collects:
     // the array is read through its root, element by element.
@@ -1522,6 +1518,7 @@ pub(crate) unsafe fn stringify_array_pretty(
         buf.push_str(indent);
     }
     buf.push(']');
+    STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
 }
 
 #[path = "replacer/property_list.rs"]

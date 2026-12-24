@@ -1100,12 +1100,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
     // this throw (which skips the pops below) cannot leak across top-level
     // calls. A sibling array reused in two positions is NOT a cycle: each
     // position pushes-then-pops, so the second visit sees an empty-of-it stack.
-    if STRINGIFY_STACK.with(|s| s.borrow().contains(&(arr as usize))) {
-        let msg = "Converting circular structure to JSON";
-        let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
-    }
-    STRINGIFY_STACK.with(|s| s.borrow_mut().push(arr as usize));
+    super::open_array(arr as usize);
     let len = (*arr).length;
     // A descriptor/prototype-aware Get can invoke a getter, mutate later
     // indices or move the array. Raw slot reads (including template probing)
