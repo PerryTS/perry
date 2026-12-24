@@ -406,6 +406,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // through a namespace value. The static lowering expands it to
         // `createHash(alg).update(data).digest(enc)`; do the same here.
         "hash" => {
+            validate_string(arg(0), "algorithm");
             let encoding = (args_len >= 3 && !JSValue::from_bits(arg(2).to_bits()).is_undefined())
                 .then(|| arg(2));
             crypto_hash_one_shot(str_ptr(0), arg(1), encoding)
