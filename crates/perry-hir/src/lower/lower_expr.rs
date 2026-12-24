@@ -505,6 +505,16 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
                 call_args.push(lower_expr(ctx, e)?);
             }
 
+            if let ast::Expr::SuperProp(super_prop) =
+                expr_call::unwrap_call_callee_ts_wrappers(&tagged.tag)
+            {
+                if let Some(home) = expr_call::super_call_home(ctx, &super_prop.prop) {
+                    let args = call_args.into_iter().map(CallArg::Expr).collect();
+                    let at = tagged.span.lo.0;
+                    return expr_call::lower_super_member_call(ctx, super_prop, home, args, at);
+                }
+            }
+
             let callee = lower_expr(ctx, &tagged.tag)?;
             Ok(Expr::Call {
                 byte_end: tagged.span.hi.0,
