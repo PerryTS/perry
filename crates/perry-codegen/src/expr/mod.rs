@@ -5392,10 +5392,15 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             let Some(lowered_operand) = lower_expr_value(ctx, operand)? else {
                 return Ok(None);
             };
-            if !matches!(lowered_operand.rep, NativeRep::I1) {
-                return Ok(None);
-            }
-            let lowered = LoweredValue::i1(ctx.block().xor(I1, &lowered_operand.value, "true"));
+            // The operand is emitted: answering `None` here would evaluate it again.
+            let truthy = if matches!(lowered_operand.rep, NativeRep::I1) {
+                lowered_operand.value
+            } else {
+                let boxed =
+                    materialize_js_value(ctx, lowered_operand, MaterializationReason::RuntimeApi);
+                crate::lower_conditional::lower_truthy(ctx, &boxed, operand)
+            };
+            let lowered = LoweredValue::i1(ctx.block().xor(I1, &truthy, "true"));
             ctx.record_lowered_value(
                 "Unary",
                 None,
