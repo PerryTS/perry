@@ -341,6 +341,11 @@ fn readable_state_sync_cleared(stream: f64) -> bool {
 }
 
 pub(super) fn set_readable_flowing(stream: f64, value: f64) {
+    // node's `resume()` does nothing on a destroyed stream: no flow begins there,
+    // and only one under way hands out data in front of an error.
+    if value.to_bits() == TAG_TRUE && stream_destroyed(stream) {
+        return;
+    }
     if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
         set_hidden_value(stream, Slot::ReadableFlowing, value);
     }
