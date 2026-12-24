@@ -62,6 +62,20 @@ await run("destroy() alone", (_, peer) => peer.destroy());
   console.log("  server:", ofPeer.join(", "));
   server.close();
 }
+{
+  // Bytes the system did not take do not delay the close.
+  const { client, peer } = await connected();
+  const seen: string[] = [];
+  client.on("error", (e: any) => seen.push(e.code));
+  client.on("close", (hadError) => seen.push(`close ${hadError}`));
+  peer.on("error", () => {});
+  client.write(Buffer.alloc(30_000_000));
+  await wait(20);
+  console.log("a peer that does not read", client.writableLength > 0, client.resetAndDestroy().destroyed);
+  await wait(50);
+  console.log("  client:", seen.join(", "));
+  peer.destroy();
+}
 const refused = (label: string, socket: net.Socket) => {
   try {
     socket.resetAndDestroy();
@@ -78,6 +92,9 @@ const refused = (label: string, socket: net.Socket) => {
   server.on("tlsClientError", () => {});
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const { port } = server.address() as any;
+  const early = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false });
+  early.on("error", () => {});
+  refused("a connecting TLS socket", early);
   const client = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false });
   client.on("error", () => {});
   await new Promise<void>((resolve) => client.on("secureConnect", resolve));
@@ -88,6 +105,9 @@ if (process.platform !== "win32") {
   const path = `/tmp/perry-reset-${process.pid}.sock`;
   const server = net.createServer((peer) => peer.on("error", () => {}));
   await new Promise<void>((resolve) => server.listen(path, resolve));
+  const early = net.connect(path);
+  early.on("error", () => {});
+  refused("a connecting pipe", early);
   const client = net.connect(path);
   client.on("error", () => {});
   await new Promise<void>((resolve) => client.on("connect", resolve));
