@@ -817,7 +817,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
     let end_callback = capture(1);
     let finish = capture(2);
     let close = capture(3);
-    let owner = capture(4);
+    let response = capture(4);
     let failed = JsValue::from_bits(error.to_bits()).is_pointer();
     let end_callback_bits = end_callback.get().to_bits();
     let end_callback = if JsValue::from_bits(end_callback_bits).is_pointer() {
@@ -825,7 +825,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
     } else {
         0
     };
-    let owner_bits = owner.get().to_bits();
+    let owner_bits = response.get().to_bits();
     let owner = if JsValue::from_bits(owner_bits).is_pointer() {
         (owner_bits & PTR_MASK) as i64
     } else {
@@ -851,7 +851,8 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
         // node's `resOnFinish` (the first `'finish'` listener) then queues
         // `process.nextTick(emitCloseNT, res)`: `'close'` comes a tick later,
         // after the request's `resume_` tick its `_dump()` queued.
-        queue_close_tick(close.get(), capture(4).get());
+        // The listeners can move `closure`: only the roots are valid here.
+        queue_close_tick(close.get(), response.get());
     }
     f64::from_bits(TAG_UNDEFINED)
 }
