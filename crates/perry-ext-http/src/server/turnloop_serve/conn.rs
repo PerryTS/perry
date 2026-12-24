@@ -66,7 +66,7 @@ struct Building {
     /// routed into the same arm as
     /// `Event::End` and the routing still keys off this flag — the two do not
     /// agree on CONNECT, which sets the decoder's `upgrade_request` but is not
-    /// an `Upgrade` header and so is not one of these.
+    /// an `Upgrade` header and so is not one of these: see [`tunnels`].
     upgrade: bool,
     /// `Connection: upgrade` naming `websocket`, with a `Sec-WebSocket-Key`.
     /// An attached `WebSocketServer` answers these itself.
@@ -721,7 +721,15 @@ fn decode_step(c: &mut Conn) -> Step {
                 } else {
                     outcome = Step::Again;
                 }
-                c.building = Some(building);
+                if tunnels(&building) {
+                    // What follows the head is the tunnel's, whatever length
+                    // the head claims for a body.
+                    end_receipt(c);
+                    c.paused = true;
+                    outcome = Step::Upgrade(building);
+                } else {
+                    c.building = Some(building);
+                }
             }
             Some(http1::Event::Body(chunk)) => {
                 outcome = Step::Again;
@@ -753,7 +761,7 @@ fn decode_step(c: &mut Conn) -> Step {
             // it, every upgrade would have bypassed BOTH the attached
             // `WebSocketServer` precedence and the `has_listener`
             // test (#4973: an upgrade with no listener is served as an
-            // ordinary request), and a CONNECT — which sets
+            // ordinary request), and `Bun.serve`'s CONNECT — which sets
             // `upgrade_request` but never `Building::upgrade` — would have
             // stopped being dispatched as a request at all. None of that is
             // a compile error, because the arm already existed.
@@ -802,6 +810,12 @@ fn decode_step(c: &mut Conn) -> Step {
         }
         return outcome;
     }
+}
+
+/// Whether the request takes its connection over at its head: a CONNECT, which
+/// Node gives to `'connect'` and never to `'request'`. `Bun.serve` answers it.
+fn tunnels(building: &Building) -> bool {
+    building.method == "CONNECT" && building.body_limit.is_none()
 }
 
 /// Whether `building` is handed to its handler before its body is complete.
@@ -2416,7 +2430,7 @@ fn on_websocket(id: &RootedSocket, building: Building) {
 
 // ── Upgrade ─────────────────────────────────────────────────────────────────
 
-/// Node's `'upgrade'`: hand the whole connection to `net` as a raw
+/// Node's `'upgrade'` and `'connect'`: hand the whole connection to `net` as a raw
 /// `net.Socket`, with the bytes that followed the head as `upgradeHead`.
 ///
 /// Nothing is written to the wire first — Node gives the listener an untouched
@@ -2434,8 +2448,11 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     };
     let roots = TransientRootScope::enter();
     let server = roots.root_nanbox(crate::server::server::object::value(server_handle));
-    if !has_listener(server_handle, "upgrade") {
-        // Node destroys a connection whose upgrade nobody claimed.
+    if !has_listener(
+        server_handle,
+        crate::server::upgrade::event_of(&building.method),
+    ) {
+        // Node destroys a connection whose upgrade or tunnel nobody claimed.
         destroy_connection(id);
         return;
     }

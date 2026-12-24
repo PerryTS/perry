@@ -6,6 +6,9 @@ pub(super) struct ClientRequestSurfaceState {
     pub(super) destroyed: bool,
     /// `url` as the constructor parsed it, until the transport takes it.
     pub(super) parsed_url: Option<url::Url>,
+    /// The request-target where it is not the path of `url`
+    /// ([`crate::request_target::Target::written`]).
+    pub(super) written_target: Option<String>,
 }
 
 unsafe extern "C" {
@@ -677,20 +680,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         })
         .unwrap_or_else(undefined_value),
         "path" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let path = url::Url::parse(&req.url)
-                .map(|u| {
-                    let mut path = u.path().to_string();
-                    if path.is_empty() {
-                        path.push('/');
-                    }
-                    if let Some(q) = u.query() {
-                        path.push('?');
-                        path.push_str(q);
-                    }
-                    path
-                })
-                .unwrap_or_default();
-            string_value(&path)
+            string_value(&crate::request_target::path(req))
         })
         .unwrap_or_else(undefined_value),
         // #4909 — `out.constructor.name` discrimination (the corpus

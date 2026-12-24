@@ -512,6 +512,8 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
         returns(born(HTTP_SERVER, proto = "node:http.Server.prototype"))
@@ -557,6 +559,8 @@ perry_ffi::realm_decl! {
         calls(field(returned(3), end), this = returned(3), args = [], throws = host);
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
@@ -1372,6 +1376,8 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             drain_deferred_close_for::<crate::server::http2_server::Http2SecureServer, _>(h, |s| {
                 &mut s.base
             });
+        // The HTTP/1.1 connections of `allowHTTP1` queue theirs like any other.
+        count += drain_upgrades(h);
         count += crate::server::client_error::drain_client_errors(h);
         count += crate::server::http2_server::process_pending_h2_events();
         while let Some(p) = crate::server::http2_server::try_recv_pending_h2_nonblocking(h) {

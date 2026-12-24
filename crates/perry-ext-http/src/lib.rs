@@ -173,7 +173,8 @@ pub(crate) enum PendingHttpEvent {
         request_handle: Handle,
         incoming: Handle,
     },
-    /// #10468 — a `101` fires `'upgrade'` instead of `'response'`.
+    /// #10468 — a `101` fires `'upgrade'` instead of `'response'`, and any
+    /// answer to a CONNECT `'connect'` (#17792).
     Upgrade {
         request_handle: Handle,
         status: u16,
@@ -181,6 +182,7 @@ pub(crate) enum PendingHttpEvent {
         headers: Vec<(String, String)>,
         socket_handle: Handle,
         head: Vec<u8>,
+        http_version: (u8, u8),
     },
     Error {
         request_handle: Handle,
@@ -948,6 +950,12 @@ unsafe fn open_request(
         let from_url = url.is_some();
         let settled = request_agent::settle(options.get(), &target, module, scheme, &mut headers);
         let agent = scope.root_nanbox(settled.agent);
+        // As in Node, a CONNECT's Host names the authority it asks for.
+        if let Some(authority) = target.written.as_ref().filter(|_| method == "CONNECT") {
+            if !headers.keys().any(|name| name.eq_ignore_ascii_case("host")) {
+                headers.insert("Host".to_string(), authority.clone());
+            }
+        }
         let url = settled.url;
         let timeout = timeout_from_options(&opts).or_else(|| agent::connect::timeout(agent.get()));
         let agent_handle = request_agent::pool(agent.get(), &target.scheme);
@@ -978,6 +986,7 @@ unsafe fn open_request(
         );
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
             req.surface.parsed_url = parsed;
+            req.surface.written_target = target.written;
         }
         if get {
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
