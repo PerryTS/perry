@@ -510,7 +510,7 @@ pub extern "C" fn js_array_copy_within(
         // reads the slot under a getter and overwrites a read-only element.
         if (*arr).length as i64 != len_i64
             || crate::array::array_iteration_is_exotic_resolved(arr)
-            || crate::array::restricted_array_value(arr).is_some()
+            || super::generic_object::array_has_integrity_level(arr)
         {
             copy_within_spec_dense(&arr_h, len_i64, t, s, e);
             return arr_h.with_mut_ptr::<ArrayHeader, _>(|live| live);

@@ -567,7 +567,7 @@ unsafe fn fill_through_set(
 /// `arr` is a live resolved head.
 unsafe fn fill_needs_set(arr: *mut ArrayHeader) -> bool {
     crate::array::array_has_element_descriptors_resolved(arr)
-        || crate::array::restricted_array_value(arr).is_some()
+        || super::generic_object::array_has_integrity_level(arr)
 }
 
 /// `Array.prototype.fill(value)` — fills every element (0..length) with

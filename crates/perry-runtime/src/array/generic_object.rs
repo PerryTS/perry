@@ -47,16 +47,27 @@ pub(crate) fn restricted_array_value(arr: *mut ArrayHeader) -> Option<f64> {
     // `arr` is a resolved head (the callers ran `clean_arr_ptr_mut`): one
     // header read for the integrity flags; a non-writable `length` is a key
     // of the named layout, whose presence is a header bit.
-    let integrity =
-        crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
     // SAFETY: a resolved head of a live array, or null (no header).
     let flags = unsafe { super::header::array_gc_header(arr) }
         .map_or(0, |header| unsafe { (*header)._reserved });
-    let restricted = flags & integrity != 0
+    let restricted = flags & INTEGRITY_FLAGS != 0
         || (unsafe { array_has_element_descriptors_resolved(arr) }
             && crate::object::get_property_attrs(arr as usize, "length")
                 .is_some_and(|a| !a.writable()));
     restricted.then(|| nanbox_arr(arr))
+}
+
+const INTEGRITY_FLAGS: u16 =
+    crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
+
+/// [`restricted_array_value`] for an array without element descriptors, whose
+/// `length` is therefore writable: one header read.
+///
+/// # Safety
+/// `arr` is a live resolved head.
+#[inline(always)]
+pub(super) unsafe fn array_has_integrity_level(arr: *const ArrayHeader) -> bool {
+    crate::array::array_object_flags_resolved(arr) & INTEGRITY_FLAGS != 0
 }
 
 /// `Set(O, ToString(k), v, true)` for an array-like object receiver (and a
