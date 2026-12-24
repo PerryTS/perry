@@ -450,11 +450,10 @@ unsafe fn x509_public_key_value(handle: &X509Handle) -> f64 {
     };
     let pem = x509_public_key_pem(&spki_der);
     let pem = curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate);
-    let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-    if let Some(asym_type) = classify_public_key_surrogate(&pem) {
-        mark_keyobject_string(ptr, KeyKind::Public, asym_type);
-    }
-    f64::from_bits(JSValue::string_ptr(ptr).bits())
+    nanbox_str(match classify_public_key_surrogate(&pem) {
+        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
+        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
+    })
 }
 
 fn x509_signature_algorithm_oid(cert: &x509_cert::Certificate) -> String {
