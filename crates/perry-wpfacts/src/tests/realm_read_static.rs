@@ -357,6 +357,12 @@ fn an_inspect_style_runs_inside_inspect() {
         "const c: any = {}; c[process.argv.length - 2] = { toString() { delete (n as any).v; return \"1\"; } }; Object.assign(inspect.colors.red, c);"
             .to_string(),
         format!("Object.assign(inspect.styles, {{ get number() {{ return {f}; }} }});"),
+        format!("Object.assign(inspect, {{ get styles() {{ return {{ number: {f} }}; }} }});"),
+        format!("const c: any = {{}}; c[k] = {{ number: {f} }}; Object.assign(inspect, c);"),
+        format!("Object.defineProperty(inspect, \"styles\", {{ get() {{ return {{ number: {f} }}; }} }});"),
+        "Object.defineProperty(inspect, \"styles\", { get() { delete (n as any).v; return {}; } });"
+            .to_string(),
+        format!("Object.defineProperties(inspect, {{ styles: {{ get() {{ return {{ number: {f} }}; }} }} }});"),
         "Object.defineProperty(inspect.colors.red, \"0\", { get() { delete (n as any).v; return 31; } });"
             .to_string(),
         "Object.defineProperty(inspect.colors, \"red\", { get() { delete (n as any).v; return [31, 39]; } });"
@@ -384,6 +390,8 @@ fn inspect_without_a_stored_style_keeps_the_facts() {
         "console.log(inspect.styles.number, inspect.colors.red, inspect({ a: 1 }));".to_string(),
         "inspect.colors.red[0] = 35; inspect(1, { colors: true });".to_string(),
         format!("(inspect as any).own = {f};"),
+        format!("Object.assign(inspect, {{ own: {f} }});"),
+        format!("Object.defineProperty(inspect, \"own\", {{ get() {{ return {f}; }} }});"),
         format!("(util.format as any).styles = {f};"),
         format!("const styles: any = {{}}; styles.number = {f};"),
     ] {

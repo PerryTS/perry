@@ -571,8 +571,8 @@ impl Model {
             }
         };
         // Values under keys the model does not name take no store of their own:
-        // on an object the runtime reads under every key they are its to call.
-        if assign && builtins::realm_reads_every_key(self, d) {
+        // on an object with an entry the runtime reads they are its to call.
+        if assign && builtins::realm_reads_entry(self, d, Key::any()) {
             let r = self.reason("value copied on an object the runtime reads");
             for n in [fa_d, idx_d, self.numeric_field(d)] {
                 self.sink_node(n, r);
