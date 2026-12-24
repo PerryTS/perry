@@ -14,7 +14,8 @@ use std::sync::Once;
 use perry_ffi::{alloc_string, ErrorKind, Handle, JsValue, StringHeader, TransientRootScope};
 
 use crate::error::Failure;
-use crate::{bits, database, iterate, statement, transaction, SqliteDbHandle, SqliteStmtHandle};
+use crate::{bits, database, iterate, settings, statement, transaction};
+use crate::{SqliteDbHandle, SqliteStmtHandle};
 
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
@@ -43,22 +44,22 @@ const STMT_METHODS: &[&str] = &[
     "safeIntegers",
     "columns",
 ];
-const DB_METHODS: &[&str] = &["prepare", "exec", "close", "pragma", "transaction"];
-
-/// The methods of better-sqlite3 that Perry does not have. A call throws: an
-/// `undefined` result would let the program go on as if it had worked. A read
-/// is `undefined`, so a program can test for them.
-const MISSING_DB_METHODS: &[&str] = &[
-    "explain",
-    "backup",
+const DB_METHODS: &[&str] = &[
+    "prepare",
+    "exec",
+    "close",
+    "pragma",
+    "transaction",
     "serialize",
-    "function",
-    "aggregate",
-    "table",
     "loadExtension",
     "defaultSafeIntegers",
     "unsafeMode",
 ];
+
+/// The methods of better-sqlite3 that Perry does not have. A call throws: an
+/// `undefined` result would let the program go on as if it had worked. A read
+/// is `undefined`, so a program can test for them.
+const MISSING_DB_METHODS: &[&str] = &["explain", "backup", "function", "aggregate", "table"];
 
 fn throw_missing(name: &str) -> ! {
     let message = format!("Perry does not support Database.{name}() of better-sqlite3");
@@ -109,6 +110,7 @@ fn string_ptr(value: f64) -> *const StringHeader {
 unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
     unsafe {
         if perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |_| ()).is_some() {
+            let this = bits(JsValue::from_handle(handle as u64));
             return Some(match name {
                 "prepare" => {
                     let stmt = crate::js_sqlite_prepare(handle, string_ptr(arg(args, 0)));
@@ -124,6 +126,12 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
                 }
                 "pragma" => database::js_better_sqlite3_pragma(handle, arg(args, 0), arg(args, 1)),
                 "transaction" => value(transaction::transaction(handle, arg(args, 0))),
+                "serialize" => value(settings::serialize(handle, arg(args, 0))),
+                "loadExtension" => value(settings::load_extension(handle, args).map(|()| this)),
+                "defaultSafeIntegers" => {
+                    value(settings::default_safe_integers(handle, args).map(|()| this))
+                }
+                "unsafeMode" => value(settings::unsafe_mode(handle, args).map(|()| this)),
                 _ if MISSING_DB_METHODS.contains(&name) => throw_missing(name),
                 _ => return None,
             });

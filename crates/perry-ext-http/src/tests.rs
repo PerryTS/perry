@@ -416,7 +416,7 @@ fn parse_options_safe_defaults() {
         Target::new(None, &synth, "http").url(None),
         "http://localhost/"
     );
-    assert!(headers_from_options(&synth).is_empty());
+    assert!(headers_from_options(&synth, None).is_empty());
     assert!(timeout_from_options(&synth).is_none());
     assert_eq!(method_from_options(&synth), "GET");
 }
@@ -435,7 +435,7 @@ fn tls_servername_uses_logical_host_but_not_ip_literals() {
 fn headers_from_options_extracts() {
     let v: serde_json::Value =
         serde_json::from_str(r#"{"headers":{"X-Foo":"bar","Authorization":"Bearer x"}}"#).unwrap();
-    let h = headers_from_options(&v);
+    let h = headers_from_options(&v, None);
     assert_eq!(h.get("X-Foo"), Some(&"bar".to_string()));
     assert_eq!(h.get("Authorization"), Some(&"Bearer x".to_string()));
 }
@@ -446,7 +446,7 @@ fn headers_from_options_normalizes_arrays_and_auth() {
         r#"{"auth":"foo:bar","headers":{"x-foo":"boom","cookie":["a=1","b=2","c=3"]}}"#,
     )
     .unwrap();
-    let object_headers = headers_from_options(&object);
+    let object_headers = headers_from_options(&object, None);
     assert_eq!(object_headers.get("x-foo"), Some(&"boom".to_string()));
     assert_eq!(
         object_headers.get("cookie"),
@@ -461,7 +461,7 @@ fn headers_from_options_normalizes_arrays_and_auth() {
         r#"{"auth":"foo:bar","headers":[["x-foo","boom"],["cookie","a=1"],["cookie",["b=2","c=3"]],["Host","example.com"]]}"#,
     )
     .unwrap();
-    let raw_headers = headers_from_options(&raw);
+    let raw_headers = headers_from_options(&raw, None);
     assert_eq!(raw_headers.get("x-foo"), Some(&"boom".to_string()));
     assert_eq!(
         raw_headers.get("cookie"),

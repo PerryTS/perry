@@ -74,6 +74,7 @@ mod object_cache;
 mod object_staging;
 mod optimized_libs;
 mod output_path;
+mod package_wildcard;
 mod parse_cache;
 mod post_link;
 mod precompile_capture;

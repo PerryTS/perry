@@ -493,8 +493,12 @@ pub(crate) fn al_has(recv: f64, k: i64) -> bool {
     let arr = as_real_array(recv);
     if !arr.is_null() {
         unsafe {
+            // User code can shrink the array under the captured length: a
+            // recorded prototype still answers for the index.
             if k >= (*arr).length as i64 {
-                return false;
+                return k < i64::from(u32::MAX)
+                    && real_array_uses_recorded_spec_path(arr)
+                    && crate::array::array_spec_has_index(arr, k as u32);
             }
             // Past a sparse Array's store the element lives in its named
             // layout: the complete HasProperty answers, never a raw slot.

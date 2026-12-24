@@ -858,7 +858,7 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             receiver_h.get_nanbox_f64(),
         );
     }
-    // A Map or Set holds no symbol member of its own beyond the ones read
+    // A Map, Set or weak one holds no symbol member of its own beyond the ones read
     // above: the read continues on its [[Prototype]] (%Map.prototype% /
     // %Set.prototype%, or the prototype it was constructed with), so a member
     // the program added there (`Map.prototype[sym] = v`; DEC 250 admits adds
@@ -866,7 +866,9 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     // Their own `@@iterator` / `@@toStringTag` are found there too; a miss
     // goes on to the default-iterator arms below.
     if raw_view >= 0x10000
-        && (crate::map::is_registered_map(raw_view) || crate::set::is_registered_set(raw_view))
+        && (crate::map::is_registered_map(raw_view)
+            || crate::set::is_registered_set(raw_view)
+            || crate::object::weak_class_id_from_receiver(obj_h.get_nanbox_f64()).is_some())
     {
         // Materializing the intrinsic prototype can allocate; `obj_h`,
         // `sym_h` and `receiver_h` keep the operands rooted across it.

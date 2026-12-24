@@ -25,6 +25,32 @@ pub(super) fn throw_invalid_index(index: f64) -> ! {
     crate::exception::throw_core(crate::error::CoreError::range_error(msg))
 }
 
+/// `Get` of the slots `[from, to)` of a resolved array that
+/// `array_iteration_is_exotic` answered `false` for, into `dst`: a hole reads
+/// `undefined`.
+unsafe fn copy_slots(arr: *const ArrayHeader, from: usize, to: usize, dst: *mut f64) {
+    let src = crate::array::array_elements_ptr(arr) as *const f64;
+    // GC_STORE_AUDIT(BARRIERED): the caller's result is unpublished and rebuilt after the copy.
+    std::ptr::copy_nonoverlapping(src.add(from), dst, to - from);
+    // The dense prefix holds no hole.
+    for i in from.max((*arr).ek_prefix as usize)..to {
+        if (*dst.add(i - from)).to_bits() == crate::value::TAG_HOLE {
+            // GC_STORE_AUDIT(POINTER_FREE): the immediate undefined tag.
+            *dst.add(i - from) = f64::from_bits(crate::value::TAG_UNDEFINED);
+        }
+    }
+}
+
+/// `source`, or a dense copy of its elements `[0, len)` read by `Get` where a
+/// conversion changed its length or its slots are not all plain ones.
+unsafe fn dense_source(source: *const ArrayHeader, len: u32) -> *const ArrayHeader {
+    let source = clean_arr_ptr(source);
+    if (*source).length == len && !crate::array::array_iteration_is_exotic(source) {
+        return source;
+    }
+    super::exotic_snapshot::exotic_snapshot_to(source, len, false)
+}
+
 /// `arr.toReversed()` — return a new reversed copy (immutable)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_reversed(arr: *const ArrayHeader) -> *mut ArrayHeader {
@@ -70,12 +96,10 @@ pub extern "C" fn js_array_to_reversed(arr: *const ArrayHeader) -> *mut ArrayHea
         let source = scope.root_raw_const_ptr(arr);
         let (new_arr, arr) = source.across_const::<ArrayHeader, _>(|| js_array_alloc(len as u32));
         (*new_arr).length = len as u32;
-        let src = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
         let dst = crate::array::array_elements_ptr(new_arr as *const ArrayHeader) as *mut f64;
-        for i in 0..len {
-            // GC_STORE_AUDIT(BARRIERED): reversed copy initializes a fresh array rebuilt below.
-            *dst.add(i) = *src.add(len - 1 - i);
-        }
+        copy_slots(arr, 0, len, dst);
+        // GC_STORE_AUDIT(BARRIERED): the fresh copy is reversed in place and rebuilt below.
+        std::slice::from_raw_parts_mut(dst, len).reverse();
         rebuild_array_layout(new_arr);
         new_arr
     }
@@ -233,9 +257,10 @@ pub extern "C" fn js_array_to_spliced(
         return js_array_alloc(0);
     }
     unsafe {
-        // The receiver and the items are rooted across the two allocations
-        // below; a sparse store, an index accessor or an inherited index is
-        // first read by `Get` into a dense copy.
+        // 23.1.3.35 step 2: the length is read before `start` and `skipCount`
+        // are converted. The receiver and the items are rooted across that and
+        // the allocations below.
+        let length = (*arr).length;
         let scope = crate::gc::RuntimeHandleScope::new();
         let item_handles = if items.is_null() || items_count == 0 {
             Vec::new()
@@ -244,19 +269,14 @@ pub extern "C" fn js_array_to_spliced(
         };
         let args = scope.root_args(&[start, delete_count]);
         let source = scope.root_raw_const_ptr(arr);
-        if crate::array::array_iteration_is_exotic(arr) {
-            let copy = super::exotic_snapshot::exotic_snapshot(arr, false);
-            source.set_raw_const_ptr(copy as *const ArrayHeader);
-        }
-        // 23.1.3.35 steps 5-8: ToIntegerOrInfinity( start ), then of
+        // Steps 5-8: ToIntegerOrInfinity( start ), then of
         // `skipCount`, in that order; an object operand's `valueOf` runs here
         // with the receiver and the items rooted.
         let (start, _) =
             source.across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(args.at(0)));
         let (delete_count, _) =
             source.across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(args.at(1)));
-        let arr = source.with_const_ptr::<ArrayHeader, _>(|source_ptr| source_ptr);
-        let len = (*arr).length as isize;
+        let len = length as isize;
 
         // Normalize start index (ECMA ToIntegerOrInfinity). NaN -> 0,
         // +Infinity -> len, -Infinity -> 0. Avoid `f as isize` on non-finite.
@@ -308,17 +328,15 @@ pub extern "C" fn js_array_to_spliced(
         if new_len > u32::MAX as usize {
             crate::array::array_length_range_error();
         }
+        source.set_raw_const_ptr(source.with_const_ptr(|source| dense_source(source, length)));
         let (new_arr, arr) =
             source.across_const::<ArrayHeader, _>(|| js_array_alloc(new_len as u32));
         (*new_arr).length = new_len as u32;
-        let src = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
         let dst = crate::array::array_elements_ptr(new_arr as *const ArrayHeader) as *mut f64;
 
         // Copy elements before start
         // GC_STORE_AUDIT(BARRIERED): toSpliced result writes are followed by layout/barrier rebuild.
-        for i in 0..s as usize {
-            *dst.add(i) = *src.add(i);
-        }
+        copy_slots(arr, 0, s as usize, dst);
         // Copy inserted items
         // GC_STORE_AUDIT(BARRIERED): inserted toSpliced items are included in the rebuild below.
         for (i, item) in item_handles.iter().enumerate() {
@@ -327,13 +345,37 @@ pub extern "C" fn js_array_to_spliced(
         // Copy elements after deleted range
         let after_start = (s + dc) as usize;
         // GC_STORE_AUDIT(BARRIERED): toSpliced tail copy is included in the rebuild below.
-        for i in after_start..len as usize {
-            *dst.add(s as usize + items_count as usize + i - after_start) = *src.add(i);
-        }
+        let after_items = s as usize + items_count as usize;
+        copy_slots(arr, after_start, len as usize, dst.add(after_items));
 
         rebuild_array_layout(new_arr);
         new_arr
     }
+}
+
+/// The length of the Array `arr`, then ToNumber( `index` ), which can change
+/// the array, and the reloaded receiver. No length for a plain number, whose
+/// conversion runs nothing, and for a receiver that is not an Array.
+#[inline]
+pub(super) fn length_then_index(
+    arr: *const ArrayHeader,
+    index: f64,
+) -> (Option<u32>, f64, *const ArrayHeader) {
+    if !index.is_nan() {
+        return (None, index, arr);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_raw_const_ptr(arr);
+    let index = scope.root_nanbox_f64(index);
+    // Resolving a lazy array materializes it, which can collect.
+    let (length, _) = receiver.across_const::<ArrayHeader, _>(|| {
+        let array = clean_arr_ptr(arr);
+        (!array.is_null()).then(|| unsafe { (*array).length })
+    });
+    let (index, arr) = receiver.across_const::<ArrayHeader, _>(|| {
+        crate::builtins::js_number_coerce(index.get_nanbox_f64())
+    });
+    (length, index, arr)
 }
 
 /// `arr.with(index, value)` — return a new array with one element replaced (immutable)
@@ -348,7 +390,8 @@ pub extern "C" fn js_array_with(
     // The value is carried across it in a root.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
-    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
+    // Step 2: an Array's length is read before that conversion.
+    let (length, index, arr) = length_then_index(arr, index);
     let value = value.get_nanbox_f64();
     // #3148/#2879/#8096: %TypedArray% receiver — replace one element over
     // element-typed storage. Asked BEFORE `clean_arr_ptr` for the reason
@@ -377,7 +420,8 @@ pub extern "C" fn js_array_with(
         return js_array_alloc(0);
     }
     unsafe {
-        let len = (*arr).length as isize;
+        let length = length.unwrap_or((*arr).length);
+        let len = length as isize;
         // ECMA ToIntegerOrInfinity: NaN coerces to 0, ±Infinity stay infinite.
         // Resolve the relative index against `len`; any out-of-range or
         // non-finite index throws RangeError (Node parity, #2792).
@@ -394,20 +438,13 @@ pub extern "C" fn js_array_with(
         // The value and the receiver are rooted across the copy's allocation.
         let scope = crate::gc::RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value);
-        if crate::array::array_iteration_is_exotic(arr) {
-            // A sparse store, an index accessor or an inherited index: the
-            // elements are read by `Get`.
-            let copy = super::exotic_snapshot::exotic_snapshot(arr, false);
-            note_array_slot(copy, idx as usize, value.get_nanbox_f64().to_bits());
-            return copy;
-        }
         let source = scope.root_raw_const_ptr(arr);
-        let (new_arr, arr) = source.across_const::<ArrayHeader, _>(|| js_array_alloc(len as u32));
-        let src = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
-        (*new_arr).length = len as u32;
+        source.set_raw_const_ptr(source.with_const_ptr(|source| dense_source(source, length)));
+        let (new_arr, arr) = source.across_const::<ArrayHeader, _>(|| js_array_alloc(length));
+        (*new_arr).length = length;
         let dst = crate::array::array_elements_ptr(new_arr as *const ArrayHeader) as *mut f64;
         // GC_STORE_AUDIT(BARRIERED): with() clone and replacement are followed by layout/barrier rebuild.
-        std::ptr::copy_nonoverlapping(src, dst, len as usize);
+        copy_slots(arr, 0, len as usize, dst);
         *dst.add(idx as usize) = value.get_nanbox_f64();
         rebuild_array_layout(new_arr);
         new_arr
@@ -481,10 +518,8 @@ pub extern "C" fn js_array_copy_within(
     let scope = crate::gc::RuntimeHandleScope::new();
     let args = scope.root_args(&[target, start, end]);
     let arr_h = scope.root_raw_mut_ptr(arr);
-    let (t, _) =
-        arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(args.at(0), len_i64));
-    let (s, _) =
-        arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(args.at(1), len_i64));
+    let t = copy_within_relative_index(args.at(0), len_i64);
+    let s = copy_within_relative_index(args.at(1), len_i64);
     let (e, arr) = arr_h.across_mut::<ArrayHeader, _>(|| {
         if has_end != 0 && !crate::value::JSValue::from_bits(end.to_bits()).is_undefined() {
             copy_within_relative_index(args.at(2), len_i64)
@@ -504,7 +539,14 @@ pub extern "C" fn js_array_copy_within(
         // over its small backing store, so a memmove over `[s, e)` would read
         // and write past the allocation; the per-index loop reads the slots
         // beyond the store as holes and grows the store for a write.
-        if (*arr).length as i64 != len_i64 || (*arr).length > (*arr).capacity {
+        //
+        // An element with an accessor or attributes, an inherited index, and a
+        // frozen, sealed or non-extensible array need the same loop: a memmove
+        // reads the slot under a getter and overwrites a read-only element.
+        if (*arr).length as i64 != len_i64
+            || crate::array::array_iteration_is_exotic_resolved(arr)
+            || super::generic_object::array_has_integrity_level(arr)
+        {
             copy_within_spec_dense(&arr_h, len_i64, t, s, e);
             return arr_h.with_mut_ptr::<ArrayHeader, _>(|live| live);
         }
@@ -541,8 +583,9 @@ pub extern "C" fn js_array_copy_within(
 }
 
 /// ECMA-262 §23.1.3.4 steps 11-12 over a real-array receiver whose state
-/// changed during index coercion: per-index HasProperty (own + inherited) /
-/// Get / Set / Delete against the live array, bounds driven by the originally
+/// changed during index coercion, or whose elements a raw move cannot stand
+/// for: per-index HasProperty (own + inherited) / Get / Set / Delete, the last
+/// two throwing, against the live array, bounds driven by the originally
 /// captured `len`. A `Get` can run a getter that collects and a `Set` can
 /// grow the store, so `arr` (the receiver's root) is read back for every
 /// step and holds the live array afterwards.
@@ -574,10 +617,12 @@ unsafe fn copy_within_spec_dense(
                 crate::array::array_spec_get(cur, from as u32)
             });
             arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
-                arr.set_raw_mut_ptr(js_array_set_f64_extend(cur, to as u32, v))
+                arr.set_raw_mut_ptr(crate::array::array_spec_set(cur, to as u32, v, true))
             });
         } else if to >= 0 && to <= u32::MAX as i64 {
-            arr.with_mut_ptr::<ArrayHeader, _>(|cur| crate::array::js_array_delete(cur, to as u32));
+            arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
+                super::generic_object::al_delete(super::generic::nanbox_arr(cur), to)
+            });
         }
         from += dir;
         to += dir;
