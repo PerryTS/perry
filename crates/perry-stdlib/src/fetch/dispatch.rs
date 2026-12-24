@@ -512,6 +512,9 @@ pub fn dispatch_request_method(req_id: usize, method: &str, _args: &[f64]) -> Op
 #[doc(hidden)]
 pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
     if prop == "bodyUsed" {
+        // Another kind of handle has no `bodyUsed`: a Blob and a FormData are
+        // asked after this one.
+        FETCH_RESPONSES.lock().unwrap().get(&resp_id)?;
         return Some(tagged_bool(response_body_is_used(resp_id)));
     }
     let _fetch_roots = lifecycle::pin_handles(&[handle_to_f64(resp_id)]);

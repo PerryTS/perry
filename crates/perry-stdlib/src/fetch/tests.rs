@@ -737,6 +737,65 @@ fn a_request_keeps_its_stream_body_until_it_is_read() {
     REQUEST_REGISTRY.lock().unwrap().remove(&id);
 }
 
+/// `request.body` moves an unread body into one stream, which every later read
+/// gives and the body methods consume.
+#[test]
+fn request_body_is_one_stream_of_the_bytes() {
+    let _band = crate::fetch::handle_band_test_lock();
+    crate::test_runtime::initialize();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let method = perry_runtime::js_string_from_bytes(b"POST".as_ptr(), 4);
+    let body = perry_runtime::js_string_from_bytes(b"text".as_ptr(), 4);
+    let null = std::ptr::null();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let request = unsafe {
+        js_request_new(
+            null, method, body, 0.0, null, null, null, null, null, null, null, undefined, null,
+            undefined,
+        )
+    };
+    let id = handle_id(request);
+    let stream = scope.root_nanbox_f64(request_body_value(id));
+    let id_of_stream = crate::streams::RsRef::from_value(stream.get_nanbox_f64());
+    assert!(crate::streams::is_readable_stream(id_of_stream));
+    assert_eq!(
+        js_request_get_body(request).to_bits(),
+        stream.get_nanbox_u64()
+    );
+    assert_eq!(
+        dispatch::dispatch_request_property(id, "body").map(f64::to_bits),
+        Some(stream.get_nanbox_u64())
+    );
+    assert!(
+        !request_body_is_used(id),
+        "a look at the body does not use it"
+    );
+    let Ok(RequestBody::Stream(read)) = consume_request_body(id) else {
+        panic!("the reader must get the stream");
+    };
+    assert_eq!(read.bits(), stream.get_nanbox_u64());
+    REQUEST_REGISTRY.lock().unwrap().remove(&id);
+}
+
+/// The Response dispatcher is asked before the FormData and Blob ones, so it
+/// must not answer `bodyUsed` for their ids.
+#[test]
+fn only_a_response_answers_response_body_used() {
+    let _band = crate::fetch::handle_band_test_lock();
+    crate::test_runtime::initialize();
+    let blob = alloc_blob(BlobData::blob(b"a".to_vec(), String::new()));
+    assert!(dispatch::dispatch_response_property(blob, "bodyUsed").is_none());
+    let response = alloc_response(
+        200,
+        String::new(),
+        HeadersStore::default(),
+        Vec::new(),
+        true,
+    );
+    let used = dispatch::dispatch_response_property(response, "bodyUsed");
+    assert_eq!(used.map(f64::to_bits), Some(TAG_FALSE));
+}
+
 /// The runtime's declaration guard compares only the runtime's part of the
 /// prototypes whose operations this crate installs (its hooks are empty
 /// there). With them filled the whole of each is compared here, in the same
