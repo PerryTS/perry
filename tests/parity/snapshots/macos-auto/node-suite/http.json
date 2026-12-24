@@ -8,27 +8,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http/agent/idle-pools-destroy": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/agent/options": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/agent/validation": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http/client-request/flush-headers-state": {
       "status": "parity_fail",
       "issue": null,
@@ -37,13 +16,6 @@
       "reason": ""
     },
     "node-suite/http/client-request/header-operations": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/client-request/header-validation": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
@@ -71,13 +43,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http/incoming-message/client-set-encoding": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http/incoming-message/constructor-defaults": {
       "status": "parity_fail",
       "issue": null,
@@ -93,13 +58,6 @@
       "reason": ""
     },
     "node-suite/http/inline-await-fetch-with-auth": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/request/agent-validation": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

@@ -41,7 +41,8 @@ map 0 return 1 1
 DEC 250: Cannot redefine built-in member %MapIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
 map 1 next 1 0
 DEC 250: Cannot redefine built-in member %MapIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
-map 1 return 1 1
+DEC 250: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program
+map 1 return 1 0
 DEC 250: Cannot add member Iterator.prototype.next: built-in objects are read-only in a compiled program
 map 2 next 1 0
 DEC 250: Cannot add member Iterator.prototype.return: built-in objects are read-only in a compiled program
@@ -58,7 +59,8 @@ set 0 return 1 1
 DEC 250: Cannot redefine built-in member %SetIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
 set 1 next 1 0
 DEC 250: Cannot redefine built-in member %SetIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
-set 1 return 1 1
+DEC 250: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program
+set 1 return 1 0
 DEC 250: Cannot add member Iterator.prototype.next: built-in objects are read-only in a compiled program
 set 2 next 1 0
 DEC 250: Cannot add member Iterator.prototype.return: built-in objects are read-only in a compiled program
@@ -75,7 +77,8 @@ string 0 return a 1
 DEC 250: Cannot redefine built-in member %StringIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
 string 1 next a 0
 DEC 250: Cannot redefine built-in member %StringIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
-string 1 return a 1
+DEC 250: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program
+string 1 return a 0
 DEC 250: Cannot add member Iterator.prototype.next: built-in objects are read-only in a compiled program
 string 2 next a 0
 DEC 250: Cannot add member Iterator.prototype.return: built-in objects are read-only in a compiled program

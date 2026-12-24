@@ -259,13 +259,13 @@ pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
             encoding.to_bits() as i64,
         );
     }
-    bool_value(
-        crate::server::response::js_node_http_res_write_with_cb(
-            response_root.get(),
-            chunk,
-            cb.get(),
-        ) != 0,
-    )
+    let below_hwm = crate::server::response::js_node_http_res_write_with_cb(
+        response_root.get(),
+        chunk,
+        cb.get(),
+    ) != 0;
+    crate::server::response::queue_compat_callbacks(response_root.get());
+    bool_value(below_hwm)
 }
 
 pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {

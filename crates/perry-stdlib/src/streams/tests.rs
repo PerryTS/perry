@@ -1331,6 +1331,63 @@ fn answered_byob_request_cannot_answer_the_next_read() {
     }
 }
 
+/// `byobRequest` offers a buffer for a default read of a stream with an
+/// `autoAllocateChunkSize`, and the bytes the source puts there are the read.
+#[test]
+fn a_default_read_takes_the_bytes_of_an_auto_allocated_buffer() {
+    let _serial = serial_guard();
+    unsafe {
+        let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+        with_rs(RsRef(id), |s| s.auto_allocate = 4.0);
+        let ctrl = objects::slot(state::object_at(id).unwrap(), objects::rs::CONTROLLER);
+        let request = || js_readable_stream_controller_byob_request(ctrl);
+        // No read waits: no buffer.
+        assert_eq!(request().to_bits(), TAG_NULL);
+        let reader = js_readable_stream_get_reader(stream_value(id));
+        let read = js_reader_read(reader);
+        let offered = request();
+        assert_eq!(offered.to_bits(), request().to_bits());
+        let view = byob::byob_request_view(offered);
+        assert_eq!(byob::chunk_byte_length(view.to_bits()), 4.0);
+        assert!(!byob::has_pending(id));
+        byob::byob_request_respond(offered, 1.0);
+        assert_eq!(js_promise_state(read), 1);
+        assert_eq!(state::byob_request_stream(offered), 0);
+        // The chunk of an `enqueue` is the read, and ends the request.
+        let read = js_reader_read(reader);
+        let offered = request();
+        let chunk = f64::from_bits(alloc_uint8array_from_bytes(&[1, 2, 3, 4, 5]));
+        js_readable_stream_controller_enqueue(ctrl, chunk);
+        assert_eq!(js_promise_state(read), 1);
+        assert_eq!(state::byob_request_stream(offered), 0);
+        assert_eq!(request().to_bits(), TAG_NULL);
+    }
+}
+
+/// No buffer has 2**40 bytes: `releaseLock()` and `close()` go on without one,
+/// and the waiting read settles.
+#[test]
+fn an_auto_allocated_buffer_that_cannot_be_made_stops_no_release_or_close() {
+    let _serial = serial_guard();
+    unsafe {
+        let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+        with_rs(RsRef(id), |s| s.auto_allocate = 1_099_511_627_776.0);
+        let ctrl = objects::slot(state::object_at(id).unwrap(), objects::rs::CONTROLLER);
+        let reader = js_readable_stream_get_reader(stream_value(id));
+        let read = js_reader_read(reader);
+        js_reader_release_lock(reader);
+        assert_eq!(js_promise_state(read), 2);
+        assert!(with_rs(RsRef(id), |s| s.reader_handle().is_none()).unwrap());
+        assert_eq!(
+            js_readable_stream_controller_byob_request(ctrl).to_bits(),
+            TAG_NULL
+        );
+        let read = js_reader_read(js_readable_stream_get_reader(stream_value(id)));
+        controller::program_controller_close(ctrl);
+        assert_eq!(js_promise_state(read), 1);
+    }
+}
+
 /// An invalidated BYOB request throws Node's TypeError from both operations,
 /// through the generic method dispatch as through its prototype.
 #[test]

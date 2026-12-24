@@ -1,5 +1,5 @@
-//! `[Symbol.asyncIterator]()` and `iterator()` of a server `Http2Stream` and of
-//! the compat request: node's `createAsyncIterator`
+//! `[Symbol.asyncIterator]()` and `iterator()` of a server `Http2Stream`, of the
+//! compat request and of a client's `http.IncomingMessage`: node's `createAsyncIterator`
 //! (`lib/internal/streams/readable.js`) over the reader of `request`, with the
 //! part of its `eos()` that watches the readable side.
 //!
@@ -16,6 +16,7 @@ use perry_ffi::{
 use super::controls::is_nullish;
 use super::server_stream;
 use super::*;
+use crate::client_incoming_read;
 use crate::server::request::{self, handle_to_pointer_f64};
 use crate::server::types::{PTR_MASK, TAG_FALSE, TAG_NULL};
 
@@ -77,6 +78,58 @@ enum Request {
 
 const REQUESTS: [Request; 3] = [Request::Next, Request::Return, Request::Throw];
 
+/// Whether `owner` is the response of a client's request, which has a reader of
+/// its own.
+fn is_response(owner: i64) -> bool {
+    crate::client_surface::js_http_is_incoming_message(owner) != 0
+}
+
+unsafe fn call(owner: i64, method: &str, args: &[f64]) {
+    if is_response(owner) {
+        unsafe { crate::client_dispatch_ext::incoming_message_method(owner, method, args) };
+    } else {
+        unsafe { server_stream::call(owner, method, args) };
+    }
+}
+
+fn is_over(owner: i64) -> bool {
+    match is_response(owner) {
+        true => client_incoming_read::is_over(owner),
+        false => server_stream::is_over(owner),
+    }
+}
+
+fn outcome(owner: i64) -> f64 {
+    match is_response(owner) {
+        true => client_incoming_read::outcome(owner),
+        false => server_stream::outcome(owner),
+    }
+}
+
+fn is_destroyed(owner: i64) -> bool {
+    match is_response(owner) {
+        true => client_incoming_read::is_destroyed(owner),
+        false => server_stream::is_destroyed(owner),
+    }
+}
+
+/// A loop that leaves a response early aborts its request, as in Node.
+fn abandon(owner: i64) {
+    if is_response(owner) {
+        client_incoming_read::abort_request(owner);
+    } else {
+        let error = unsafe { js_abort_error_value() };
+        server_stream::destroy_aborted(owner, error);
+    }
+}
+
+fn read(owner: i64) -> f64 {
+    match is_response(owner) {
+        true => client_incoming_read::read(owner, f64::NAN),
+        false => request::read_chunk(server_stream::reader(owner)),
+    }
+}
+
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -89,7 +142,7 @@ fn address(value: f64) -> i64 {
     (value.to_bits() & PTR_MASK) as i64
 }
 
-/// The iterator of `owner`, a server stream or a request.
+/// The iterator of `owner`, a server stream, a request or a response.
 pub(crate) fn create(owner: i64, destroy_on_return: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let state = perry_ffi::alloc_closure(
@@ -233,17 +286,21 @@ impl<'a> Iterator<'a> {
     fn listen(&self, method: &str, event: &str, listener: f64) {
         let listener = self.scope.root_nanbox(listener);
         let event = string_value(event);
-        unsafe { server_stream::call(self.owner(), method, &[event, listener.get()]) };
+        unsafe { call(self.owner(), method, &[event, listener.get()]) };
     }
 
     fn start(&self) {
         self.flag(STARTED, true);
         let info = js_function_info!(on_event, 1; with_flags(perry_ffi::FN_BUILTIN));
-        let over = server_stream::is_over(self.owner());
+        let over = is_over(self.owner());
         for (index, (event, kind)) in LISTENERS.into_iter().enumerate() {
             // Of a stream that is over, eos() hears nothing but still takes
             // its error.
             if over && !matches!(kind, Event::Readable | Event::Error) {
+                continue;
+            }
+            // An aborted response still emits its 'error'.
+            if event == "aborted" && is_response(self.owner()) {
                 continue;
             }
             let listener = self.closure(info, kind);
@@ -253,7 +310,7 @@ impl<'a> Iterator<'a> {
         if over {
             // As the stream is now: a loop that starts after `close()` does not
             // see it end.
-            let outcome = self.scope.root_nanbox(server_stream::outcome(self.owner()));
+            let outcome = self.scope.root_nanbox(outcome(self.owner()));
             let report = self.closure(info, Event::Error);
             unsafe { js_queue_next_tick_args(address(report.get()), &outcome.get(), 1) };
         }
@@ -273,9 +330,8 @@ impl<'a> Iterator<'a> {
         self.flag(COMPLETED, true);
         let active = self.get(ERROR).to_bits() == TAG_UNDEFINED;
         if active && self.is(DESTROY_ON_RETURN) {
-            if !server_stream::is_destroyed(self.owner()) {
-                let error = unsafe { js_abort_error_value() };
-                server_stream::destroy_aborted(self.owner(), error);
+            if !is_destroyed(self.owner()) {
+                abandon(self.owner());
             }
             return;
         }
@@ -307,9 +363,9 @@ impl<'a> Iterator<'a> {
     fn advance(&self, promise: &TransientRootedNanbox) {
         self.set(PENDING, promise.get());
         let owner = self.owner();
-        let chunk = match server_stream::is_destroyed(owner) {
+        let chunk = match is_destroyed(owner) {
             true => f64::from_bits(TAG_NULL),
-            false => request::read_chunk(server_stream::reader(owner)),
+            false => read(owner),
         };
         let chunk = self.scope.root_nanbox(chunk);
         let error = self.scope.root_nanbox(self.get(ERROR));
@@ -445,7 +501,7 @@ unsafe extern "C" fn on_event(closure: *const RawClosureHeader, _: JsThis, error
         } else if event == Event::End as u32 {
             f64::from_bits(TAG_NULL)
         } else {
-            server_stream::outcome(iterator.owner())
+            outcome(iterator.owner())
         };
         iterator.set(ERROR, outcome);
     }

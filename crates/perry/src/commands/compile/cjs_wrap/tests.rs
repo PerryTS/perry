@@ -569,6 +569,23 @@ fn a_require_alias_the_body_declares_again_stays_in_the_body() {
     assert!(!stays("const o = { m() { var util; } };"));
 }
 
+/// A class that reads such an alias stays with it, also when the alias is
+/// declared in a block.
+#[test]
+fn a_class_stays_with_a_block_alias_the_body_declares_again() {
+    let class = "class C { read() { return util; } }";
+    let hoists = |block: &str| {
+        let source = format!("{{\n  {block}\n}}\n{class}\nexports.C = C;\n");
+        let wrapped = wrap_commonjs(&source, &PathBuf::from("/tmp/block-alias.js"));
+        wrapped.find(class).unwrap() < wrapped.find("const _cjs = (function()").unwrap()
+    };
+    assert!(!hoists("var util = require('util');\n  var util;"));
+    assert!(!hoists(
+        "var util = require('util');\n}\n{\n  function util() {}"
+    ));
+    assert!(hoists("var util = require('util');"));
+}
+
 #[test]
 fn wrap_prunes_dead_process_platform_require_for_windows_target() {
     let src = r#"

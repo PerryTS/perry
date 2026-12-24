@@ -85,3 +85,90 @@ for (const getters of [true, false, "get", "set", "other", "", 1, 0, null, undef
   console.dir(both, { getters });
 }
 console.log(util.inspect({ [util.inspect.custom](depth: number, options: any) { return "hook " + options.getters; } }, { getters: "set" } as any));
+// A caught throw leaves containers open: the reference still names the object
+// that is, and a second visit to one it left is a back-edge. The line breaks
+// after a throw are not part of it.
+const flat = (value: unknown) => util.inspect(value, { getters: true, depth: 5 }).replace(/\s+/g, " ");
+const failed = () => ({ v: 1, bad: { [util.inspect.custom]() { throw 1; } } });
+{
+  const left = failed();
+  const outer: any = { get x() { return left; } };
+  outer.self = outer;
+  console.log(flat(outer));
+  outer.left = left;
+  console.log(flat(outer));
+  console.log(flat({ get x() { return left; }, get y() { return left; } }));
+  const list: any[] = [0, 1, 2];
+  Object.defineProperty(list, 0, { get: () => ({ a: { b: left } }), enumerable: true });
+  list[1] = list;
+  console.log(flat(list));
+  // A throw that leaves an object in which another was caught.
+  const boom = { [util.inspect.custom]() { throw 2; } };
+  const nested: any = { get x() { return { get y() { return failed(); }, boom }; } };
+  nested.self = nested;
+  console.log(flat(nested));
+  const twice: any = { get x() { return { get y() { return left; }, z: left, boom }; } };
+  twice.self = twice;
+  twice.left = left;
+  console.log(flat(twice));
+}
+// A hook gets the default `getters` as the program wrote it, and passes it on.
+{
+  const inner = { get only() { return 1; }, get both() { return 2; }, set both(v) {} };
+  const hook = { [util.inspect.custom](depth: number, options: any, inspect: any) { return JSON.stringify(options.getters) + " " + inspect(inner, options); } };
+  const defaults: any = util.inspect.defaultOptions, before = defaults.getters;
+  for (const getters of ["get", "set", "other", true, false]) {
+    defaults.getters = getters;
+    console.log(getters, util.inspect(hook), util.inspect(hook, { getters: false }), util.inspect(hook, { getters: "get" } as any));
+  }
+  defaults.getters = before;
+}
+// The elements past a hole are those of the moment the hole is reached,
+// whatever a getter after it does.
+const changes: Record<string, (a: any[]) => void> = {
+  hide: (a) => { Object.defineProperty(a, 4, { enumerable: false }); },
+  show: (a) => { Object.defineProperty(a, 3, { enumerable: true }); },
+  add: (a) => { a[5] = "new"; },
+  hideBefore: (a) => { Object.defineProperty(a, 0, { enumerable: false }); },
+  value: (a) => { a[4] = "changed"; },
+};
+for (const name in changes) {
+  for (const first of [0, 2]) {
+    const a: any[] = [0, , 2, 3, 4, ,];
+    Object.defineProperty(a, 3, { enumerable: false, configurable: true });
+    Object.defineProperty(a, first, { get() { changes[name](a); return "ran"; }, enumerable: true, configurable: true });
+    console.log(name, first, util.inspect(a, { getters: true }));
+  }
+}
+{
+  const a: any[] = [0, , { [util.inspect.custom]() { a[4] = "new"; return "h"; } }, 3, , ,];
+  console.log(a);
+}
+// `colors` styles the label, not the text of a throw.
+{
+  const list: any[] = [0, , 2], both: any[] = [0];
+  Object.defineProperty(list, 0, { get() { return 5; }, enumerable: true });
+  Object.defineProperty(list, 2, { get() { throw 3; }, enumerable: true });
+  Object.defineProperty(both, 0, { get() { throw { a: 1 }; }, set(v) {}, enumerable: true });
+  for (const getters of [true, false]) for (const value of [list, both]) console.log(JSON.stringify(util.inspect(value, { getters, colors: true })));
+}
+// Node drops the last container it entered, not the one that finished: after a
+// caught throw a second visit to the object with the getter is a back-edge, and
+// one to what the throw left is not.
+{
+  const c = { bad: { [util.inspect.custom]() { throw 1; } } }, left = { b: { c } };
+  const outer = { get x() { return left; } }, closed = { fine: 1 };
+  console.log(flat({ outer, again: outer, list: [outer, closed, closed] }));
+  console.log(flat({ w: { outer, closed }, w2: { closed }, outer }));
+  console.log(flat(new Map<any, any>([[outer, outer], ["set", new Set([outer])]])));
+  const two = { get x() { return left; }, get y() { return left.b; }, z: { closed } };
+  console.log(flat({ two, list: [two, two] }));
+  const ring: any = { outer };
+  ring.ring = ring;
+  console.log(flat({ ring, again: ring, outer }));
+  try {
+    console.log(flat({ outer, left }));
+  } catch (thrown) {
+    console.log("threw", thrown);
+  }
+}

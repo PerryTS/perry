@@ -546,9 +546,22 @@ pub(crate) fn write_head_fields(handle: i64, code: u16, reason: Option<String>) 
     let message_value = roots.root_nanbox(string_value(&message));
     let h = (owner.get().to_bits() & PTR_MASK) as i64;
     unsafe { js_node_http_response_set_status(owner.get(), code as f64, message_value.get()) };
+    let valid = super::response::header_values::header_value_bytes_valid(message.as_bytes());
     if let Some(s) = unsafe { state(h) } {
         s.status_code = code;
         s.status_message = Some(message);
+        if !valid {
+            // No head is committed: each later attempt throws again, as in Node.
+            s.header_committed = false;
+            s.committed_headers = None;
+        }
+    }
+    if !valid {
+        perry_ffi::throw_with_code(
+            "Invalid character in statusMessage",
+            "ERR_INVALID_CHAR",
+            perry_ffi::ErrorKind::TypeError,
+        );
     }
 }
 /// `this._header = head`: the head the response renders (node's

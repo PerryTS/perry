@@ -24,6 +24,7 @@ pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) 
         private_member_access_hints: stacks.private_member_access_hints as u64,
         to_primitive: stacks.to_primitive as u64,
         stringify: stacks.stringify as u64,
+        join_receivers: stacks.join_receivers as u64,
         ui_owner: crate::ui_text_registry::ui_owners_depth() as u64,
     });
 }
@@ -57,6 +58,7 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     crate::object::private_member_access_hints_restore_depth(depth(s.private_member_access_hints));
     crate::value::to_primitive_levels_restore_depth(depth(s.to_primitive));
     crate::json::stringify_calls_restore_depth(depth(s.stringify));
+    crate::array::join_receivers::join_receivers_restore_depth(depth(s.join_receivers));
     crate::ui_text_registry::ui_owners_restore_depth(depth(s.ui_owner));
     let now = crate::gc::frame_root_savepoint();
     debug_assert!(

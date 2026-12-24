@@ -41,13 +41,13 @@ class PathPatternTests(unittest.TestCase):
 
 
 class CategoryRoutingTests(unittest.TestCase):
-    def test_workflow_contract_has_40_owned_modules_and_six_parents(self):
+    def test_workflow_contract_has_41_owned_modules_and_seven_parents(self):
         categories = CATALOG["categories"]
-        self.assertEqual(len(categories), 10)
-        self.assertEqual(len({category['entrypoint'] for category in categories.values()}), 6)
+        self.assertEqual(len(categories), 11)
+        self.assertEqual(len({category['entrypoint'] for category in categories.values()}), 7)
         files = [module["file"] for c in categories.values() for module in c["modules"]]
-        self.assertEqual(len(files), 40)
-        self.assertEqual(len(set(files)), 40)
+        self.assertEqual(len(files), 41)
+        self.assertEqual(len(set(files)), 41)
 
     def test_windows_parity_snapshots_is_an_isolated_manual_suite(self):
         result = select("ci", "workflow_dispatch", {}, suite="windows-parity-snapshots", catalog=CATALOG)
@@ -504,6 +504,9 @@ class CategoryRoutingTests(unittest.TestCase):
         hono = selected("release-hono-server", "push", {"ref": "refs/tags/hono-server-v1.2.3"},
                         "refs/tags/hono-server-v1.2.3")
         self.assertEqual(hono, ["release-hono-server"])
+        native = selected("release-native", "push", {"ref": "refs/tags/perry-native-v1.2.3"},
+                          "refs/tags/perry-native-v1.2.3")
+        self.assertEqual(native, ["release-native"])
 
     def test_pr_paths_route_only_relevant_modules(self):
         event = {"action": "opened", "pull_request": {"base": {"ref": "main"}}}

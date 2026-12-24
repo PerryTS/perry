@@ -71,7 +71,7 @@ fn a_store_of_next_leaves_an_explicit_array_iterator_final() {
 }
 
 /// node: prints `3`. `%MapIteratorPrototype%` locks its image members
-/// (`next`, `@@toStringTag`; adds stay open): a store of `next` into an
+/// (`next`, `@@toStringTag`; adds but `return` stay open): a store of `next` into an
 /// unknown value never replaces the `next` for-of over a Map iterator calls.
 #[test]
 fn a_store_of_next_leaves_for_of_over_a_map_final() {

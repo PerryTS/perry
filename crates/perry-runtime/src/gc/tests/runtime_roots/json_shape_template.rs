@@ -298,6 +298,34 @@ fn stringify_shape_cache_keys_array_is_marked_and_rewritten() {
     crate::json::test_clear_parse_roots();
 }
 
+/// An object being written by `JSON.stringify` stays alive, and its entry in the
+/// list of open objects names it after it has moved.
+#[test]
+fn stringify_open_objects_are_marked_and_rewritten() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::json::test_clear_parse_roots();
+    clear_marks();
+    clear_mark_seeds();
+
+    let open = crate::array::js_array_alloc(1) as usize;
+    assert!(crate::arena::pointer_in_nursery(open));
+    crate::json::STRINGIFY_STACK.with(|stack| stack.borrow_mut().push(open));
+
+    let valid_ptrs = build_valid_pointer_set();
+    crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
+    assert_marked_user_ptr(open, "open object");
+
+    let moved = unsafe {
+        let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
+        set_forwarding_address(header_from_user_ptr(open as *const u8), to);
+        to as usize
+    };
+    crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
+    let entry = crate::json::STRINGIFY_STACK.with(|stack| stack.borrow_mut().pop());
+    assert_eq!(entry, Some(moved));
+}
+
 /// Formatting alone must root the stringify cache, even without a parser.
 #[test]
 fn stringify_shape_cache_scanner_is_registered() {
