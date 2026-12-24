@@ -459,8 +459,7 @@ extern "C" fn buffer_constructor_thunk(
     let buf = if value_js.is_undefined() || value_js.is_null() {
         crate::buffer::js_buffer_alloc(0, 0)
     } else if value_js.is_number() {
-        let size = value as i32;
-        crate::buffer::js_buffer_alloc_unsafe(size)
+        crate::buffer::js_buffer_alloc_unsafe(crate::buffer::js_buffer_validate_size(value))
     } else {
         let second = crate::value::JSValue::from_bits(encoding_or_offset.to_bits());
         let third = crate::value::JSValue::from_bits(length.to_bits());
