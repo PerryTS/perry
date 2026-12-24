@@ -129,7 +129,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
         llmod.check_function_spool()?;
         let result = crate::linker::compile_spooled_units_to_object(&units, opts.target.as_deref());
         llmod.check_function_spool()?;
-        progress.phase(3, "object ready; releasing generated IR");
+        progress.phase(3, release_label(&result));
         return result;
     }
     if n_units > 1 {
@@ -146,7 +146,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
             // function (and its `CompileProgress` guard) can return, which can take minutes on a
             // large bundle. Name the real phase while the heartbeat thread is
             // still alive; a future arena-backed IR can make this O(arenas).
-            progress.phase(3, "object ready; releasing generated IR");
+            progress.phase(3, release_label(&result));
             return result;
         }
         {
@@ -214,6 +214,14 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
             Ok(object) => return Ok(object),
             Err(error) => return Err(error),
         }
+    }
+}
+
+/// What the release of the generated IR follows.
+fn release_label(object: &Result<Vec<u8>>) -> &'static str {
+    match object {
+        Ok(_) => "object ready; releasing generated IR",
+        Err(_) => "no object: codegen FAILED; releasing generated IR",
     }
 }
 
