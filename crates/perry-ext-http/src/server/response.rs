@@ -1177,19 +1177,21 @@ pub extern "C" fn js_node_http_res_write_full(
     let response_root = response_scope.root_addr(handle);
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(pick_trailing_callback(arg2, arg3));
-    let chunk = checked_chunk(handle, chunk, f64::from_bits(arg2 as u64), false);
-    let callback = callback_root.get();
-    if refuse_destroyed_write(response_root.get(), callback) {
+    let encoding = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
+    let chunk = checked_chunk(handle, chunk, encoding.get(), false);
+    let chunk = response_scope.root_nanbox(chunk);
+    if refuse_destroyed_write(response_root.get(), callback_root.get()) {
         return f64::from_bits(TAG_FALSE);
     }
-    let bytes = jsvalue_to_body_bytes(chunk);
+    let bytes = jsvalue_to_body_bytes(chunk.get());
     let ended = response_state(response_root.get())
         .map(|sr| sr.writable_ended)
         .unwrap_or(true);
     if ended {
         return f64::from_bits(TAG_TRUE);
     }
-    throw_unknown_chunked_encoding(response_root.get(), chunk, arg2);
+    let encoding = encoding.get().to_bits() as i64;
+    throw_unknown_chunked_encoding(response_root.get(), chunk.get(), encoding);
     if let Some(b) = &bytes {
         if let Some(below_hwm) = stream_write_with_cb(response_root.get(), b, callback_root.get()) {
             queue_compat_callbacks(response_root.get());
@@ -1211,7 +1213,7 @@ pub extern "C" fn js_node_http_res_write_full(
     }
     // Object-owned JS state may allocate or invoke a property accessor. End
     // the native borrow before touching it; reentrant JS may close the payload.
-    if accepted && callback != 0 {
+    if accepted && callback_root.get() != 0 {
         push_write_callback(response_root.get(), callback_root.get());
     }
     if super::response_payload::is_response(response_root.get()) {
@@ -1906,12 +1908,12 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     let callback_root = callback_scope.root_addr(callback);
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
+    // Both calls below can run JS that moves a young chunk (see
+    // `finalize_buffered_end`).
+    let chunk_root = response_scope.root_nanbox(chunk);
     if refuse_destroyed_write(response_root.get(), callback_root.get()) {
         return 0;
     }
-    // `implicit_header` can run JS that moves a young chunk (see
-    // `finalize_buffered_end`).
-    let chunk_root = response_scope.root_nanbox(chunk);
     implicit_header(response_root.get());
     let bytes = jsvalue_to_body_bytes(chunk_root.get());
     // Honor streaming mode (after `res.flushHeaders()` / a prior streamed
@@ -2107,13 +2109,15 @@ pub(crate) fn has_write_callbacks(handle: i64) -> bool {
 /// Node's `write()` after `destroy()` sends nothing: its callback gets the error
 /// and no `'error'` is emitted.
 fn refuse_destroyed_write(handle: i64, callback: i64) -> bool {
-    if !response_destroyed(handle) {
+    // A `destroyed` accessor of the program runs here and can collect.
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_addr(handle);
+    let callback = scope.root_addr(callback);
+    if !response_destroyed(response.get()) {
         return false;
     }
-    if callback != 0 {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let response = scope.root_addr(handle);
-        push_write_callback(response.get(), callback);
+    if callback.get() != 0 {
+        push_write_callback(response.get(), callback.get());
         response_cork::queue_write_callbacks(response.get(), true);
     }
     true

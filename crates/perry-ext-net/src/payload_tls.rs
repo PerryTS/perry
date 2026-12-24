@@ -390,7 +390,8 @@ pub(crate) unsafe fn write_proven(
                 layer.pending.push_back(TlsWrite {
                     user,
                     plain_len: bytes.len(),
-                    mark: None,
+                    // No record comes of an empty write: it is done with the last one.
+                    mark: bytes.is_empty().then_some(layer.cipher_written),
                 });
                 layer.drive
             } else if fields.direct_tls.is_some() {
@@ -554,32 +555,31 @@ pub(crate) fn wrote(owner: f64, len: usize) {
     let Some(snapshot) = io::snapshot(link) else {
         return;
     };
-    let done = unsafe {
-        p::socket_ptr(link).ok().and_then(|payload| {
-            let layer = (*payload).ext.tls.as_mut()?;
-            layer.cipher_acked = layer.cipher_acked.saturating_add(len as u64);
-            let mut done = Vec::new();
-            while layer
-                .pending
-                .front()
-                .is_some_and(|write| write.mark.is_some_and(|mark| mark <= layer.cipher_acked))
-            {
-                // The successful front predicate and pop share one exclusive
-                // borrow with no callback or queue mutation between them.
-                let write = layer
+    let mut acked = len as u64;
+    // One at a time: a callback can add an empty write that is already done.
+    while io::matches(link, &snapshot) {
+        let done = unsafe {
+            p::socket_ptr(link).ok().and_then(|payload| {
+                let layer = (*payload).ext.tls.as_mut()?;
+                layer.cipher_acked = layer
+                    .cipher_acked
+                    .saturating_add(std::mem::take(&mut acked));
+                let acked = layer.cipher_acked;
+                layer
                     .pending
-                    .pop_front()
-                    .expect("observed TLS pending front");
-                done.push((write.user, write.plain_len));
-            }
-            Some(done)
-        })
-    };
-    for (user, plain_len) in done.unwrap_or_default() {
-        if !io::matches(link, &snapshot) {
+                    .pop_front_if(|write| write.mark.is_some_and(|mark| mark <= acked))
+            })
+        };
+        let Some(write) = done else {
             return;
-        }
-        io::wrote(owner.get(), user, plain_len, queued(link), false);
+        };
+        io::wrote(
+            owner.get(),
+            write.user,
+            write.plain_len,
+            queued(link),
+            false,
+        );
     }
 }
 

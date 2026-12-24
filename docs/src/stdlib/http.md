@@ -31,8 +31,10 @@ Supported on `ServerResponse`: `.statusCode` (get/set),
 `Transfer-Encoding` was set.
 
 A header, trailer or early hint with a character that HTTP does not allow, such
-as a line break, throws `ERR_INVALID_CHAR` or `ERR_INVALID_HTTP_TOKEN`, on a
-client request too. So does a `statusMessage` when the head is written.
+as a line break, throws `ERR_INVALID_CHAR` or `ERR_INVALID_HTTP_TOKEN`; a bad
+`link` hint throws `ERR_INVALID_ARG_VALUE`. A `statusMessage` is checked when the
+head is written. On a client request, `options.headers` and `setHeader()` check
+the same way.
 
 `createServer({ ServerResponse: MyResponse }, handler)` constructs each HTTP/1
 response from that class. The `IncomingMessage` option is not supported yet.

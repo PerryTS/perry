@@ -155,12 +155,47 @@ pub(crate) fn send_with_callbacks(
 }
 
 /// Run the queued write callbacks on the next tick: nothing of theirs is on its
-/// way to the socket.
+/// way to the socket. Until then they stay with the response, so that a later
+/// write or `end()` takes them along, ahead of its own callback.
 pub(crate) fn queue_write_callbacks(handle: i64, destroyed: bool) {
-    if has_write_callbacks(handle) {
-        let job = write_callbacks_job(handle, destroyed);
-        unsafe { js_queue_next_tick((job.to_bits() & PTR_MASK) as i64) };
+    if !has_write_callbacks(handle) {
+        return;
     }
+    let job = if destroyed {
+        write_callbacks_job(handle, destroyed)
+    } else {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let owner = scope.root_nanbox(handle_to_pointer_f64(handle));
+        let info = perry_ffi::js_function_info!(write_callbacks_tick, 0);
+        let tick = perry_ffi::alloc_closure(info, 1);
+        // SAFETY: the fresh closure has one capture slot; nothing allocates here.
+        unsafe { perry_ffi::set_closure_capture_f64(tick, 0, owner.get()) };
+        f64::from_bits(JsValue::from_object_ptr(tick).bits())
+    };
+    unsafe { js_queue_next_tick((job.to_bits() & PTR_MASK) as i64) };
+}
+
+extern "C" fn write_callbacks_tick(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    // SAFETY: the closure was allocated with one capture slot.
+    let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    let handle = (owner.to_bits() & PTR_MASK) as i64;
+    // Bytes that were corked since then carry the callbacks.
+    if response_state(handle).is_none_or(|sr| sr.chunked_buffer.is_empty()) {
+        let callbacks = scope.root_addrs(&take_write_callbacks(handle));
+        call_in_order(&callbacks, f64::from_bits(JsValue::NULL.bits()));
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// A throw is an uncaught exception and skips the rest, as in Node.
+fn call_in_order(callbacks: &[perry_ffi::TransientRootedAddr], error: f64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let error = scope.root_nanbox(error);
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let _ = callbacks
+        .iter()
+        .all(|callback| call_program(undefined, callback.get(), || [error.get()]));
 }
 
 /// Take the queued write callbacks into one closure that runs them.
@@ -177,7 +212,6 @@ fn write_callbacks_job(handle: i64, destroyed: bool) -> f64 {
     f64::from_bits(JsValue::from_object_ptr(job).bits())
 }
 
-/// A throw is an uncaught exception and skips the rest, as in Node.
 extern "C" fn run_write_callbacks(
     closure: *const RawClosureHeader,
     _: perry_ffi::JsThis,
@@ -192,18 +226,15 @@ extern "C" fn run_write_callbacks(
         )
     };
     let callbacks = scope.root_addrs(&array_addrs(callbacks));
-    let error = scope.root_nanbox(if destroyed {
+    let error = if destroyed {
         write_after_destroy()
     } else if JsValue::from_bits(error.to_bits()).is_pointer() {
         error
     } else {
         f64::from_bits(JsValue::NULL.bits())
-    });
-    let undefined = f64::from_bits(TAG_UNDEFINED);
-    let _ = callbacks
-        .iter()
-        .all(|callback| call_program(undefined, callback.get(), || [error.get()]));
-    undefined
+    };
+    call_in_order(&callbacks, error);
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 fn write_after_destroy() -> f64 {

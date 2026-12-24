@@ -1545,12 +1545,7 @@ pub(crate) fn finish_body_notified(
     let Some(Some((out, framing))) = framed else {
         return false;
     };
-    // An empty tail has no write to attach the callback to.
-    let armed = if out.is_empty() {
-        false
-    } else {
-        write_raw_notified(conn_id, &out, notify)
-    };
+    let armed = write_raw_notified(conn_id, &out, notify);
     complete_response(conn_id, seq, framing);
     armed
 }
@@ -1911,8 +1906,8 @@ fn write_raw(conn_id: &RootedSocket, bytes: &[u8]) {
 }
 
 /// [`write_raw`] that registers the callback `notify` builds for these bytes.
-/// Returns false, without calling `notify`, when there is no live connection
-/// to write to or no `notify`.
+/// Returns false, without calling `notify`, when there is no live connection to
+/// write to, no `notify`, or nothing to wait for.
 fn write_raw_notified(
     conn_id: &RootedSocket,
     bytes: &[u8],
@@ -1922,7 +1917,8 @@ fn write_raw_notified(
         write_raw(conn_id, bytes);
         return false;
     };
-    if bytes.is_empty() || !conn_id.is_current() {
+    // An empty write waits for the ones ahead of it, and is done without any.
+    if !conn_id.is_current() || bytes.is_empty() && !net::writes_ahead(conn_id.value()) {
         return false;
     }
     let callback = notify();
