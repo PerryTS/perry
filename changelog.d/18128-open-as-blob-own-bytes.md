@@ -1,0 +1,1 @@
+- A blob of `fs.openAsBlob` keeps its bytes when a program replaces its `bytes` member: a body, a form entry or a `Blob` part no longer calls the replacement.
