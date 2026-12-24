@@ -101,13 +101,25 @@ impl Flow {
         });
     }
 
-    fn refuse(&mut self, callback: i64, refusal: Refusal) {
+    fn refuses_bytes(&self) -> Option<Refusal> {
+        match self {
+            Flow {
+                destroyed: true, ..
+            } => Some(DESTROYED),
+            Flow { ended: true, .. } => Some(AFTER_END),
+            _ => None,
+        }
+    }
+
+    /// Its callback gets the error in a later turn.
+    fn refuse(&mut self, handle: i64, callback: i64, refusal: Refusal) {
         self.writes.push_back(Write {
             id: END,
             len: 0,
             callback,
             refused: Some(refusal),
         });
+        push_tls_event(PendingTlsEvent::SocketLateWrite(handle));
     }
 
     pub(super) fn scan(&mut self, visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
@@ -334,8 +346,8 @@ fn write_args(args: &[f64]) -> (Vec<u8>, i64) {
 fn write(handle: i64, args: &[f64]) -> f64 {
     let (bytes, callback) = write_args(args);
     let accepted = with_flow(handle, |flow| {
-        if flow.ended || flow.destroyed {
-            refuse(handle, flow, callback);
+        if let Some(refusal) = flow.refuses_bytes() {
+            flow.refuse(handle, callback, refusal);
             return None;
         }
         flow.last_write += 1;
@@ -350,24 +362,17 @@ fn write(handle: i64, args: &[f64]) -> f64 {
     boolean(below)
 }
 
-/// Its callback gets the error in a later turn.
-fn refuse(handle: i64, flow: &mut Flow, callback: i64) {
-    let refusal = if flow.destroyed { DESTROYED } else { AFTER_END };
-    flow.refuse(callback, refusal);
-    push_tls_event(PendingTlsEvent::SocketLateWrite(handle));
-}
-
 fn end(handle: i64, args: &[f64]) -> f64 {
     let (bytes, callback) = write_args(args);
     let first = with_flow(handle, |flow| {
-        if flow.ended && !bytes.is_empty() {
-            refuse(handle, flow, callback);
-        } else if flow.finished || flow.destroyed {
-            let refusal = if flow.finished { FINISHED } else { DESTROYED };
-            flow.refuse(callback, refusal);
-            push_tls_event(PendingTlsEvent::SocketLateWrite(handle));
-        } else {
-            flow.push(END, bytes.len(), callback);
+        let refusal = match flow.refuses_bytes() {
+            Some(refusal) if !bytes.is_empty() => Some(refusal),
+            _ if flow.finished => Some(FINISHED),
+            _ => flow.destroyed.then_some(DESTROYED),
+        };
+        match refusal {
+            Some(refusal) => flow.refuse(handle, callback, refusal),
+            None => flow.push(END, bytes.len(), callback),
         }
         !std::mem::replace(&mut flow.ended, true)
     });
