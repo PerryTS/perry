@@ -183,11 +183,11 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
     let operand = value;
     let lhs_non_proxy = {
         let mut depth = 0;
-        while depth < 16 && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+        while depth < super::MAX_PROXY_LAYERS && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
             value = crate::proxy_hooks::proxy_target(value);
             depth += 1;
         }
-        depth < 16
+        depth < super::MAX_PROXY_LAYERS
     };
     let unwrapped = lhs_non_proxy && operand.to_bits() == value.to_bits();
     // #6558 sibling: `mod instanceof WebAssembly.Module` for the wasm-host
