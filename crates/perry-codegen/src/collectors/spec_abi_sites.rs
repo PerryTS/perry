@@ -317,6 +317,24 @@ pub(crate) fn reassigned_locals_in_module(hir: &Module) -> HashSet<u32> {
     scan_whole_module(hir).writes
 }
 
+/// What can change a binding after a closure captured it.
+pub(crate) struct ModuleRebinds {
+    /// [`reassigned_locals_in_module`].
+    pub writes: HashSet<u32>,
+    /// `var` bindings with an initialiser. A `var` has one cell for the whole
+    /// function, so its declaration in a loop gives a captured cell a new
+    /// value; a `let` or `const` gets a new cell each time.
+    pub initialized_vars: HashSet<u32>,
+}
+
+pub(crate) fn module_rebinds(hir: &Module) -> ModuleRebinds {
+    let scan = scan_whole_module(hir);
+    ModuleRebinds {
+        writes: scan.writes,
+        initialized_vars: scan.initialized_vars,
+    }
+}
+
 /// Module-wide: the bindings that are string ACCUMULATORS — written by a
 /// self-append (`x += s`, `x = x + a + b`) AND given a string literal by some
 /// `let` initialiser or assignment (`var out; ... out = ""; ... out += s`).
@@ -622,6 +640,8 @@ struct ModuleScan {
     /// hoisting placeholder that precedes the declaration's own `Let` (both
     /// carry the binding's id, so `let_counts` is 2 for `var f = function(){}`).
     let_hoists: HashMap<u32, u32>,
+    /// [`ModuleRebinds::initialized_vars`].
+    initialized_vars: HashSet<u32>,
     /// Uses of a local in any position other than `x[i]` read/write receiver
     /// or `new TypedArray(x)` constructor-argument. Such a use can't reassign
     /// the binding, but CAN change an array's length (`x.push(...)`,
@@ -912,11 +932,17 @@ fn walk_stmts(stmts: &[Stmt], depth: u32, scan: &mut ModuleScan) {
 fn walk_stmt(s: &Stmt, depth: u32, scan: &mut ModuleScan) {
     match s {
         Stmt::Let {
-            id, init, mutable, ..
+            id,
+            init,
+            mutable,
+            lexical,
+            ..
         } => {
             *scan.let_counts.entry(*id).or_insert(0) += 1;
             if matches!(init, None | Some(Expr::Undefined)) {
                 *scan.let_hoists.entry(*id).or_insert(0) += 1;
+            } else if *mutable && !*lexical {
+                scan.initialized_vars.insert(*id);
             }
             if depth > 0 {
                 scan.closure_refs.insert(*id);

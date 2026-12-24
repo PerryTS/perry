@@ -528,6 +528,11 @@ pub fn try_lower_closure_typed_local_call(
                 .get(&(*id, lowered_args.len()))
                 .cloned()
             {
+                let slot = ctx.entry_callee_slots.get(&(*id, lowered_args.len()));
+                let target = match slot.cloned() {
+                    Some(slot) => ctx.block().load(PTR, &slot),
+                    None => target,
+                };
                 let fast_ok = ctx.block().icmp_ne(PTR, &target, "null");
                 let fast_idx = ctx.new_block("callback_plain_direct.fast");
                 let fallback_idx = ctx.new_cold_block("callback_plain_direct.fallback");
