@@ -119,13 +119,16 @@ unsafe fn x509_check_host_options(args: &[f64]) -> X509CheckHostOptions {
     if !is_options_object(argument.get_nanbox_f64()) {
         validators::throw_invalid_arg_type("options", "of type object", argument.get_nanbox_f64());
     }
-    // A key has no own properties; copied, it would give its text or bytes.
-    if validators::is_key(argument.get_nanbox_f64()) {
-        return options;
-    }
-    let none = f64::from_bits(JSValue::undefined().bits());
-    let copy = perry_runtime::object::js_object_spread_fresh(none, argument.get_nanbox_f64(), 0);
-    let copy = scope.root_nanbox_f64(copy);
+    // A copy of a key would hold its text or bytes: its options are read in place.
+    let copy = if validators::is_key(argument.get_nanbox_f64()) {
+        argument
+    } else {
+        let none = f64::from_bits(JSValue::undefined().bits());
+        let argument = argument.get_nanbox_f64();
+        scope.root_nanbox_f64(perry_runtime::object::js_object_spread_fresh(
+            none, argument, 0,
+        ))
+    };
     let read = |name: &str| {
         let value = object_field_value(copy.get_nanbox_f64().to_bits(), name.as_bytes());
         scope.root_nanbox_f64(f64::from_bits(value.bits()))

@@ -104,6 +104,8 @@ for (const [label, create] of Object.entries(objects)) {
 }
 attempt("private key", generateKeyPairSync("ed25519").privateKey);
 attempt("secret key", createSecretKey(Buffer.alloc(8)));
+attempt("private key, subject", Object.assign(generateKeyPairSync("ed25519").privateKey, { subject: "x" }));
+attempt("secret key, subject", Object.assign(createSecretKey(Buffer.alloc(8)), { subject: "x" }));
 attempt("certificate", cert);
 attempt("inherited getter", new Inherited());
 attempt("inherited", Object.create({ subject: "x" }));
