@@ -19,9 +19,9 @@ fn kinds_under(src: &str, key: &str, sabotage: Option<&str>) -> u16 {
     at.iter().copied().reduce(|a, b| a | b).unwrap_or(K::ALL)
 }
 
-/// Every claim of `src`, the site's key and its kinds. `cleaned`: after the
+/// The facts of `src` with the check mode's claims. `cleaned`: after the
 /// post-inline cleanups, which rewrite a hash chain.
-fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)> {
+fn checked(src: &str, sabotage: Option<&str>, cleaned: bool) -> ProgramFacts {
     let cfg = FactsConfig {
         verify_facts: true,
         sabotage: sabotage.map(str::to_owned),
@@ -35,7 +35,17 @@ fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)
     }
     // As the compiler hands it over: a generator is its step closure.
     perry_transform::transform_generators(&mut hir);
-    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    compute(&[("t.ts".to_string(), &hir)], &cfg)
+}
+
+/// Whether a read of `key` in `src` has an unknown receiver.
+fn whole_top(src: &str, key: &str) -> bool {
+    site(&checked(src, None, false), key).top
+}
+
+/// Every claim of `src`, the site's key and its kinds.
+fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)> {
+    let pf = checked(src, sabotage, cleaned);
     pf.bindings
         .iter()
         .flat_map(|b| &b.value_kinds)
@@ -199,4 +209,40 @@ fn a_builtin_iterators_kept_next_is_not_claimed_absent() {
                f([Promise.resolve(1)]);\n";
     let k = kinds(src, "iteratorNextMethod()");
     assert_ne!(k & K::FUNCTION, 0, "{k:#x}");
+}
+
+/// The async iterator of a stream (Streams Standard 4.2.5, 4.3): `next`
+/// resolves with a record holding a chunk of that stream, `return` with one
+/// holding its argument.
+#[test]
+fn a_stream_iterator_gives_the_streams_chunks() {
+    const MK: &str = "function mk(): any { return new ReadableStream({ start(c) { c.enqueue([1]); c.close(); } }); }\n";
+    for (step, open) in [
+        ("[Symbol.asyncIterator]()", "next()"),
+        (".values()", "next()"),
+        (".values({ preventCancel: true })", "return([2])"),
+    ] {
+        let src = format!("{MK}async function f() {{\n  const r = await mk(){step}.{open};\n  console.log(r.value, r.done);\n}}\nf();\n");
+        let value = kinds(&src, "value");
+        assert_eq!(
+            value & (K::ARRAY | K::UNDEFINED),
+            K::ARRAY | K::UNDEFINED,
+            "{step} {value:#x}"
+        );
+        assert_eq!(value & K::STRING, 0, "{step} {value:#x}");
+        assert_eq!(kinds(&src, "done") & K::OBJECTS, 0, "{step}");
+    }
+    let src = format!("{MK}async function f() {{\n  for await (const v of mk()) console.log(v.length);\n}}\nf();\n");
+    assert!(!whole_top(&src, "length"));
+}
+
+/// `keys`, `values` and `entries` of Headers and FormData give iterators
+/// over Strings, chunks of the form, and pairs of them.
+#[test]
+fn headers_and_form_iterators_hold_strings() {
+    for o in ["new Headers({ a: \"1\" })", "new URLSearchParams(\"a=1\")"] {
+        let src = format!("function mk(): any {{ return {o}; }}\nconst o = mk();\nconst v = o.keys().next().value;\nconst p = o.entries().next().value;\nconsole.log(v, p[0], p[1]);\n");
+        assert_eq!(kinds(&src, "[]") & K::OBJECTS, 0, "{o}");
+        assert_ne!(kinds(&src, "[]") & K::STRING, 0, "{o}");
+    }
 }
