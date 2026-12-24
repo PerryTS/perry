@@ -273,3 +273,12 @@ fn the_runtimes_streams_hold_their_chunks() {
                const r = new Response(s);\nconst b: any = r.body;\nconsole.log(b.mark);\n";
     assert_ne!(kinds(src, "mark") & K::STRING, 0);
 }
+
+/// The disposability check at a `using` declaration returns undefined. No
+/// object has a method of its name, and a call without a callee would claim
+/// that it never returns.
+#[test]
+fn the_check_of_a_using_declaration_returns_undefined() {
+    let src = "class R { [Symbol.dispose]() {} }\nconst make = () => new R();\n(() => { using x = make(); })();\n";
+    assert_eq!(kinds(src, "__perry_using_check__()"), K::UNDEFINED);
+}

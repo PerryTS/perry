@@ -1165,12 +1165,6 @@ pub fn try_lower_native_method_str_dispatch(
                 | "__lookupSetter__"
                 | "__defineGetter__"
                 | "__defineSetter__"
-                // #4795: the `using`-declaration disposability validator is not
-                // a class method — it must reach the runtime `js_native_call_method`
-                // handler (which checks symbol keys + the class vtable) rather
-                // than the static class-dispatch tower, which would treat the
-                // missing method as a non-callable property read and throw.
-                | "__perry_using_check__"
         );
         // A `class X extends Map | Set` instance's collection methods
         // (`has`/`get`/`set`/`delete`/`clear`/`forEach`/`keys`/`values`/
