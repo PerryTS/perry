@@ -319,10 +319,10 @@ fn a_moved_resizable_buffer_grows_to_its_max() {
 #[test]
 fn wasm_memory_and_native_arena_bytes_are_refused() {
     let _lock = crate::gc::global_side_table_test_lock();
-    let ab = super::super::from::zeroed_array_buffer_storage(8);
-    unsafe {
-        super::super::store::bag_set(ab as usize, super::super::store::WASM_MEMORY_KEY, 1.0, true)
-    };
+    let mut bytes = [0u8; 8];
+    let ab = super::super::store::wasm_memory_buffer(bytes.as_mut_ptr(), 8);
+    assert!(!crate::clone_markers::is_untransferable(boxed(ab)));
+    assert!(is_untransferable_buffer(ab as usize));
     let view = super::super::store::new_view(GC_TYPE_BUFFER_UINT8ARRAY, ab as usize, 0, 4, false);
     assert_eq!(
         transfer_view(boxed(view), TransferAs::Same),

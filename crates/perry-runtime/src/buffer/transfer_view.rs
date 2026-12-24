@@ -70,15 +70,11 @@ fn refuses_detach(owner: usize) -> bool {
     // Only `dispose` ends a NativeArena's bytes: native code may hold them.
     if unsafe { (*super::store::header(owner)).obj_type } == crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
         || is_untransferable_buffer(owner)
-        || unsafe { super::store::bag_get(owner, super::store::WASM_MEMORY_KEY) }.is_some()
     {
         return true;
     }
     let alias = unsafe { super::store::bag_get(owner, super::store::ARRAY_BUFFER_KEY) };
-    alias.is_some_and(|alias| {
-        let alias = crate::value::JSValue::from_bits(alias.to_bits()).as_pointer::<u8>() as usize;
-        is_untransferable_buffer(alias)
-    })
+    alias.is_some_and(crate::clone_markers::is_untransferable)
 }
 
 /// Detach the live, detachable buffer `source` names and return a fresh
