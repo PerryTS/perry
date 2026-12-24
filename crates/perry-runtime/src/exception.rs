@@ -240,6 +240,9 @@ pub unsafe extern "C" fn js_run_entry(evaluate: i64, esm: i32) {
     } else if trap(|| evaluate()).is_none() {
         let error = js_get_exception();
         js_clear_exception();
+        // A dependency that throws ends the evaluation before the entry marks
+        // the checkpoint; the jobs it queued still run before its ticks.
+        crate::promise::microtasks::js_mark_entry_module_esm();
         crate::async_module::report_entry_error(error, 4);
     }
 }
