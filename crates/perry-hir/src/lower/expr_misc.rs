@@ -151,19 +151,18 @@ pub(super) fn lower_super_prop(
     }
 }
 
-/// The [[HomeObject]] of the class member being lowered: the class itself in
-/// a static member, its `prototype` otherwise. `super[key]` looks `key` up on
-/// that home's prototype. `None` outside a class body.
+/// The [[HomeObject]] of the class member being lowered, of the evaluation of
+/// the class that runs: `this` in a static element (ECMA-262 15.7.10), the
+/// `prototype` of the class otherwise. `super[key]` looks `key` up on that
+/// home's prototype. `None` outside a class body.
 pub(super) fn class_super_home(ctx: &LoweringContext) -> Option<Expr> {
     let class_name = ctx.current_class.clone()?;
     Some(if ctx.current_class_member_is_static {
-        Expr::ClassRef(class_name)
+        Expr::This
     } else {
-        Expr::PropertyGet {
-            byte_end: 0,
-            object: Box::new(Expr::ClassRef(class_name)),
-            property: "prototype".to_string(),
-            byte_offset: 0,
+        Expr::ClassMethodHome {
+            class_name,
+            is_static: false,
         }
     })
 }
