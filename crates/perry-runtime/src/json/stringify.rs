@@ -1116,20 +1116,10 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
         STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
         return;
     }
-    // Root the array and re-derive the element base per access: a nested
-    // `toJSON` / getter / any allocation inside the recursive serialization
-    // below can trigger a GC that sweeps or moves this array while a hoisted
-    // `elements` pointer still aims at the old storage (no conservative
-    // stack scan in production; alloc-point minors can be moving under the
-    // evacuation policy).
+    // A nested `toJSON` or getter below can collect, which moves this array,
+    // and can change it: each element is read from the array as it is now.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let arr_handle = scope.root_raw_const_ptr(arr);
-    let elem_at = |i: usize| -> f64 {
-        arr_handle.with_const_ptr(|arr: *const crate::ArrayHeader| {
-            *(crate::array::array_elements_ptr(arr as *const crate::ArrayHeader) as *const f64)
-                .add(i)
-        })
-    };
+    let array = crate::array::RootedIterArray::new(&scope, arr);
 
     // Homogeneous-shape fast path for arrays of objects sharing one
     // `keys_array` (issue #59). The template is built from element 0 and
@@ -1139,7 +1129,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
     // function call entirely for arrays of primitives (issue #64) — common
     // for nested fields like `tags: ["x","y"]` that fired per-element.
     let template = if len >= 2 {
-        let first_bits = elem_at(0).to_bits();
+        let first_bits = array.get(0).to_bits();
         let tag = first_bits & 0xFFFF_0000_0000_0000;
         let first_ptr = (first_bits & POINTER_MASK) as *const u8;
         if tag == POINTER_TAG
@@ -1156,7 +1146,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             // #3857: a boxed primitive wrapper has no own enumerable keys, so an
             // object-shape template would render it (and the whole array) as
             // `{}`. Fall through to per-element handling, which unwraps it.
-            && crate::builtins::boxed_primitive_json_value(elem_at(0)).is_none()
+            && crate::builtins::boxed_primitive_json_value(array.get(0)).is_none()
         {
             build_shape_prefix_template(first_bits)
         } else {
@@ -1173,9 +1163,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             if i > 0 {
                 buf.push(',');
             }
-            // Re-derived per element: the previous element's serialization can
-            // have run user code / allocated (and moved this array).
-            let elem = elem_at(i as usize);
+            let elem = array.get(i);
             let elem_bits = elem.to_bits();
             if !try_emit_shape_element(
                 elem_bits,
@@ -1202,9 +1190,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
         if i > 0 {
             buf.push(',');
         }
-        // Re-derived per element: the previous element's serialization can
-        // have run user code / allocated (and moved this array).
-        let elem = elem_at(i as usize);
+        let elem = array.get(i);
         let elem_bits = elem.to_bits();
         let elem_tag = elem_bits & 0xFFFF_0000_0000_0000;
 
