@@ -59,6 +59,17 @@ fn pipeline_source_delivered(source: f64) -> bool {
         || (stream_hidden_ended(source) && pending_readable_chunk_count(source) == 0)
 }
 
+/// `source` was destroyed before it delivered its end: no event is left to say
+/// so to a reader that comes now. A `net.Socket` shows its end only through
+/// its public `readableEnded`.
+pub(super) fn source_closed_before_end(source: f64) -> bool {
+    stream_destroyed(source)
+        && !pipeline_source_delivered(source)
+        && crate::value::js_is_truthy(
+            crate::runtime_state_key!(b"readableEnded").read_value(source),
+        ) == 0
+}
+
 /// The last stage finished, but some stage was ended by the program and not by
 /// its source: node's `pipe` in pipeline.js reports a destination that closes
 /// before its source `ended`. What the source still had to send is lost.
@@ -462,6 +473,12 @@ pub(super) fn wire_pipeline_pair(src: f64, dest: f64, end_dest: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(src);
     let dest = scope.root_nanbox_f64(dest);
+    if source_closed_before_end(src.get_nanbox_f64()) {
+        let err =
+            errored_value(src.get_nanbox_f64()).unwrap_or_else(pipeline_premature_close_error);
+        destroy_stream(dest.get_nanbox_f64(), err);
+        return;
+    }
     add_pipe_destination(src.get_nanbox_f64(), dest.get_nanbox_f64());
     if !end_dest {
         add_pipe_no_end_destination(src.get_nanbox_f64(), dest.get_nanbox_f64());

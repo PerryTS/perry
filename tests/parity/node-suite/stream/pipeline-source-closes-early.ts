@@ -1,5 +1,6 @@
 // A source that closes before its 'end' fails a pipeline that ends in a
-// function, also when a stream stands between the two: the callback runs once.
+// function, also when a stream stands between the two or when it closed before
+// the call: the callback runs once.
 import { PassThrough, pipeline } from "node:stream";
 
 const all = async (source: AsyncIterable<any>) => {
@@ -41,6 +42,19 @@ for (let count = 0; count < 3; count++) {
   failed.write("part");
   setTimeout(() => failed.destroy(new Error("boom")), 5);
   await run(`${count} failed after a chunk`, failed, stages());
+
+  const closed = new PassThrough();
+  closed.write("part");
+  closed.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await run(`${count} closed before the call`, closed, stages());
+
+  const broken = new PassThrough();
+  broken.on("error", () => {});
+  broken.write("part");
+  broken.destroy(new Error("boom"));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await run(`${count} failed before the call`, broken, stages());
 
   const whole = new PassThrough();
   whole.write("one");

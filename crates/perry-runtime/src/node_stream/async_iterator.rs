@@ -704,19 +704,27 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
         }
         return;
     }
-    if has_truthy_hidden(stream, hidden_end_emitted_key())
-        || stream_destroyed(stream)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterator = scope.root_nanbox_f64(iterator);
+    let stream = scope.root_nanbox_f64(stream);
+    if source_closed_before_end(stream.get_nanbox_f64()) {
+        let reason = pipeline_premature_close_error();
+        iterator_set_error(iterator.get_nanbox_f64(), reason);
+        return;
+    }
+    if has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key())
+        || stream_destroyed(stream.get_nanbox_f64())
         || crate::value::js_is_truthy(
-            crate::runtime_state_key!(b"readableEnded").read_value(stream),
+            crate::runtime_state_key!(b"readableEnded").read_value(stream.get_nanbox_f64()),
         ) != 0
     {
-        iterator_set_stream_ended(iterator);
+        iterator_set_stream_ended(iterator.get_nanbox_f64());
         return;
     }
 
     // Start flow: delivers any already-buffered chunks via `data` (on the
     // resume/drain microtask) and schedules `end` if the source is finite.
-    resume_iterator_source(stream);
+    resume_iterator_source(stream.get_nanbox_f64());
 }
 
 fn remove_iterator_listener(
