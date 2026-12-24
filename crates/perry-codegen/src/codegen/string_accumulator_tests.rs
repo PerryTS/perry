@@ -394,3 +394,102 @@ fn an_importer_that_only_measures_or_compares_calls_the_unmarked_getter() {
     assert!(kept.contains(&format!("call double {marked}")), "{kept}");
     assert!(!kept.contains(&format!("call double {unmarked}")), "{kept}");
 }
+
+/// The reads of one character of `string` at `index`.
+fn character_reads(string: &Expr, index: &Expr) -> Vec<Expr> {
+    let mut reads: Vec<Expr> = ["charCodeAt", "codePointAt", "charAt", "at"]
+        .map(|method| Expr::Call {
+            callee: Box::new(Expr::PropertyGet {
+                byte_end: 0,
+                object: Box::new(string.clone()),
+                property: method.to_string(),
+                byte_offset: 0,
+            }),
+            args: vec![index.clone()],
+            type_args: Vec::new(),
+            byte_offset: 0,
+            byte_end: 0,
+            callee_text: None,
+        })
+        .into();
+    reads.push(Expr::IndexGet {
+        object: Box::new(string.clone()),
+        index: Box::new(index.clone()),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: 0,
+    });
+    reads
+}
+
+#[test]
+fn a_character_read_marks_the_string_only_when_its_index_can_append() {
+    let reads = |index: Expr| character_reads(&Expr::LocalGet(ACC), &index);
+    let ir = |read| {
+        probe_ir(module(
+            Expr::String(String::new()),
+            vec![
+                self_append(Expr::String("tok".to_string())),
+                Stmt::Return(Some(read), 0),
+            ],
+        ))
+    };
+    let last = Expr::Binary {
+        byte_offset: 0,
+        op: BinaryOp::Sub,
+        left: Box::new(Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(ACC)),
+            property: "length".to_string(),
+            byte_offset: 0,
+        }),
+        right: Box::new(Expr::Integer(1)),
+    };
+    for read in reads(Expr::Integer(3)).into_iter().chain(reads(last)) {
+        let ir = ir(read.clone());
+        assert!(!ir.contains(DEMOTE), "{read:?}\n{ir}");
+    }
+    for read in reads(append_expr(Expr::String("tok".to_string()))) {
+        let ir = ir(read.clone());
+        assert!(ir.contains(DEMOTE), "{read:?}\n{ir}");
+    }
+}
+
+#[test]
+fn an_importer_that_reads_a_character_calls_the_unmarked_getter() {
+    let marked = format!(
+        "call double @{}(",
+        crate::symbol_names::function("writer_ts", "output")
+    );
+    let optional = |string: Expr, read: Expr| Expr::ScopedTemp {
+        id: 90,
+        value: Box::new(string),
+        body: Box::new(Expr::Conditional {
+            condition: Box::new(Expr::Compare {
+                byte_offset: 0,
+                op: perry_hir::CompareOp::LooseEq,
+                left: Box::new(Expr::LocalGet(90)),
+                right: Box::new(Expr::Null),
+            }),
+            then_expr: Box::new(Expr::Undefined),
+            else_expr: Box::new(read),
+            byte_offset: 0,
+        }),
+    };
+    for kind in 0..10 {
+        let ir = |index: Expr| {
+            importer_ir(|string| {
+                let read = |string: &Expr| character_reads(string, &index).swap_remove(kind % 5);
+                if kind < 5 {
+                    read(&string)
+                } else {
+                    optional(string, read(&Expr::LocalGet(90)))
+                }
+            })
+        };
+        let quiet = ir(Expr::Integer(3));
+        assert!(!quiet.contains(&marked), "{quiet}");
+        let unproven = ir(Expr::GlobalGet(0));
+        assert!(unproven.contains(&marked), "{unproven}");
+    }
+}

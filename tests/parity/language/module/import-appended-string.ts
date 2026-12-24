@@ -45,3 +45,24 @@ for (let i = 0; i < 200; i++) {
   if (output && output !== "part" && i % 50 === 0) console.log(output.length);
 }
 console.log(same, output.length);
+
+// Characters read between appends, each with the string as it is at the read.
+const size = () => { write("é"); return output.length - 1; };
+const sizeObject: any = { valueOf: size };
+let step = 0;
+const advance = () => { step += 3; };
+let sum = 0;
+let picked = "";
+for (let i = 0; i < 300; i++) {
+  write(i % 100 === 99 ? "ñ€" : "k" + i);
+  advance();
+  sum += output.charCodeAt(i) + output.codePointAt(i)! + output.charCodeAt(output.length - 1);
+  sum += (output?.charCodeAt(step) ?? 0) + output?.length + (output[i] === "k" ? 1 : 0);
+  picked += output.charAt(i) + output.at(-1) + output[i] + output[output.length - 2] + output?.[i];
+}
+console.log(sum, picked);
+let at = 0;
+console.log(output.charCodeAt(at++), output[at++], output.at(at++), at);
+console.log(output.charCodeAt(size()), output.charCodeAt(sizeObject), output.codePointAt(size()));
+console.log([output.charAt(size()), output.at(size()), output.charAt(sizeObject)]);
+console.log(output?.charCodeAt(size()), output?.[size()], output[size()], output[sizeObject], output[1e6], output.charCodeAt(1e6), output.length);

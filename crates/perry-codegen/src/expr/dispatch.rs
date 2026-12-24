@@ -167,7 +167,12 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::Object(..) | Expr::Array(..) | Expr::ArraySpread(..) => {
             super::objects_arrays_lit::lower(ctx, expr)
         }
-        Expr::IndexGet { .. } => super::index_get::lower(ctx, expr),
+        Expr::IndexGet { object, index, .. } => super::literals_vars::with_character_read(
+            ctx,
+            object,
+            std::slice::from_ref(index),
+            |ctx| super::index_get::lower(ctx, expr),
+        ),
         // A split region's output read lowers as the element read it is.
         Expr::RegionOut { object, index } => super::index_get::lower(
             ctx,
@@ -750,6 +755,13 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::SetSize(..)
         | Expr::FsWriteFileSync(..)
         | Expr::FsAppendFileSync(..) => super::bigint_set::lower(ctx, expr),
+        Expr::Call { .. } | Expr::RegionCall { .. }
+            if let Some((string, operands)) = super::literals_vars::character_read(expr) =>
+        {
+            super::literals_vars::with_character_read(ctx, string, operands, |ctx| {
+                super::calls::lower(ctx, expr)
+            })
+        }
         Expr::NativeMethodCall { .. } | Expr::Call { .. } | Expr::RegionCall { .. } => {
             super::calls::lower(ctx, expr)
         }

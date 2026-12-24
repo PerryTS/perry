@@ -371,11 +371,10 @@ pub(crate) fn with_non_escaping_import<T>(
 /// assignments, so an operand that assigns `id` nowhere keeps it. Any other
 /// binding (a capture, a box, a module binding) is written by whatever code
 /// the operand runs, a call or a coercion's `valueOf` / `toString`, so only an
-/// operand that runs no user code keeps it: a primitive literal, `id.length`,
-/// and a binary operation on those.
+/// operand that runs no user code keeps it ([`runs_no_user_code`]).
 pub(crate) fn operand_keeps_string(ctx: &FnCtx<'_>, operand: &Expr, id: u32) -> bool {
     if persistent_binding(ctx, id) {
-        runs_no_user_code(operand, id)
+        runs_no_user_code(ctx, operand, &Expr::LocalGet(id))
     } else {
         !expr_assigns(operand, id)
     }
@@ -393,16 +392,106 @@ fn is_plain_literal(expr: &Expr) -> bool {
     )
 }
 
-fn runs_no_user_code(expr: &Expr, id: u32) -> bool {
+/// A primitive literal, a local proven to hold a primitive, the `.length` of
+/// `string` (a binding read), and the operators on those. A declared type is no
+/// proof: an object behind it runs its `valueOf` when it is coerced.
+fn runs_no_user_code(ctx: &FnCtx<'_>, expr: &Expr, string: &Expr) -> bool {
     match expr {
         _ if is_plain_literal(expr) => true,
+        Expr::LocalGet(id) | Expr::Update { id, .. } => {
+            crate::type_analysis::local_is_number(ctx, *id)
+                || crate::codegen::facts_number_locals::cell_is_number(ctx, *id)
+                || crate::scope_env::int_cell::is_int_cell(ctx, *id)
+                || crate::rooting::expr_is_inert_primitive(ctx, expr)
+        }
         Expr::PropertyGet {
             object, property, ..
-        } => property == "length" && matches!(object.as_ref(), Expr::LocalGet(read) if *read == id),
+        } => {
+            property == "length"
+                && match (object.as_ref(), string) {
+                    (Expr::LocalGet(read), Expr::LocalGet(id)) => read == id,
+                    (Expr::ExternFuncRef { name: read, .. }, Expr::ExternFuncRef { name, .. }) => {
+                        read == name
+                    }
+                    _ => false,
+                }
+        }
+        Expr::Unary { operand, .. } => runs_no_user_code(ctx, operand, string),
         Expr::Binary { left, right, .. } => {
-            runs_no_user_code(left, id) && runs_no_user_code(right, id)
+            runs_no_user_code(ctx, left, string) && runs_no_user_code(ctx, right, string)
         }
         _ => false,
+    }
+}
+
+/// The string and the operands of a read of one of its characters
+/// (`s.charCodeAt(i)`, `s[i]`). Its result is a number or a one-character
+/// string of its own, never a view of the string.
+pub(crate) fn character_read(expr: &Expr) -> Option<(&Expr, &[Expr])> {
+    match expr {
+        Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+            match callee.as_ref() {
+                Expr::PropertyGet {
+                    object, property, ..
+                } if matches!(
+                    property.as_str(),
+                    "charCodeAt" | "codePointAt" | "charAt" | "at"
+                ) =>
+                {
+                    Some((object, args))
+                }
+                _ => None,
+            }
+        }
+        Expr::IndexGet { object, index, .. } => Some((object, std::slice::from_ref(index))),
+        _ => None,
+    }
+}
+
+/// The operands of `temp?.charCodeAt(i)`, `temp?.[i]` or `temp?.length`: a
+/// body that reads `temp` for a nullish test and one fact about its string.
+fn optional_character_read(body: &Expr, temp: u32) -> Option<&[Expr]> {
+    let is_temp = |expr: &Expr| matches!(expr, Expr::LocalGet(id) if *id == temp);
+    let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    let nullish_test = matches!(condition.as_ref(),
+        Expr::Compare { left, right, .. } if is_temp(left) && matches!(right.as_ref(), Expr::Null));
+    let (string, operands) = match else_expr.as_ref() {
+        Expr::PropertyGet {
+            object, property, ..
+        } if property == "length" => (object.as_ref(), &[][..]),
+        other => character_read(other)?,
+    };
+    (nullish_test && matches!(then_expr.as_ref(), Expr::Undefined) && is_temp(string))
+        .then_some(operands)
+}
+
+/// Lower `f`, a read of `string` through [`character_read`], with `string`
+/// read as non-escaping when it is a binding and nothing `operands` run can
+/// append to it. A getter that a program adds to `String.prototype` sees the
+/// string of an index past its end; the runtime marks that one held.
+pub(crate) fn with_character_read<T>(
+    ctx: &mut FnCtx<'_>,
+    string: &Expr,
+    operands: &[Expr],
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    let quiet = |ctx: &FnCtx<'_>| {
+        operands
+            .iter()
+            .all(|operand| runs_no_user_code(ctx, operand, string))
+    };
+    match string {
+        Expr::LocalGet(id) if quiet(ctx) => with_non_escaping_read(ctx, *id, f),
+        Expr::ExternFuncRef { name, .. } if quiet(ctx) => with_non_escaping_import(ctx, name, f),
+        _ => f(ctx),
     }
 }
 
@@ -582,9 +671,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // This lets closures read captured outer variables, regular
         // functions read their own params/lets, and any function read
         // module-scope `let`s (the ones in `hir.init` at top level).
-        Expr::ScopedTemp { id, value, body } => {
-            crate::rooting::lower_scoped_binding(ctx, *id, value, body)
-        }
+        Expr::ScopedTemp { id, value, body } => match optional_character_read(body, *id) {
+            Some(operands) => with_character_read(ctx, value, operands, |ctx| {
+                crate::rooting::lower_scoped_binding(ctx, *id, value, body)
+            }),
+            None => crate::rooting::lower_scoped_binding(ctx, *id, value, body),
+        },
         Expr::LocalGet(id) => {
             crate::codegen::arguments::ensure_arguments_object(ctx, *id);
             if let Some(value) = facts_const_number::read(ctx, *id) {
