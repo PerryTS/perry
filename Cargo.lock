@@ -5071,6 +5071,7 @@ dependencies = [
  "perry-http-client",
  "perry-parser",
  "perry-perex",
+ "perry-realm-table",
  "perry-runtime",
  "perry-runtime-manifest",
  "perry-transform",

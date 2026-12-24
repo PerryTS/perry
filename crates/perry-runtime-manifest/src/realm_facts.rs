@@ -426,6 +426,11 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             "sqlite.",
             "punycode.",
             "ffi.",
+            // Members a payload's installer adds to one native prototype.
+            "async_hooks.AsyncLocalStorage.",
+            "crypto.Cipheriv.",
+            "crypto.Decipheriv.",
+            "net.Socket.",
         ]
         .iter()
         .any(|p| binding.starts_with(p))
@@ -1171,6 +1176,23 @@ mod tests {
         );
         assert!(row("A.prototype.m, member = locked").is_err());
         assert!(!row("A.prototype.m").unwrap().replaceable);
+    }
+    #[test]
+    fn a_runtime_value_names_a_known_provider() {
+        let value = |s: &str| constant(&tokens(s).unwrap());
+        assert!(value("runtime(net.Socket.ref, any)").is_ok());
+        assert!(value("runtime(process.argv0, string)").is_ok());
+        for unknown in [
+            "net.Server.ref",
+            "net.ref",
+            "crypto.Hash.update",
+            "nobody.x",
+        ] {
+            assert!(
+                value(&format!("runtime({unknown}, any)")).is_err(),
+                "{unknown}"
+            );
+        }
     }
     #[test]
     fn integrity_is_only_frozen() {
