@@ -532,6 +532,9 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     if held {
         crate::expr::ta_hold::exit_loop(ctx);
     }
+    if lowered.is_ok() {
+        crate::expr::ta_resolve::declared(ctx, stmt);
+    }
     if !straight {
         crate::expr::layout_read::end_run(ctx);
     }

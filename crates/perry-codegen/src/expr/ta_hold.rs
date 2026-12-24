@@ -191,7 +191,7 @@ const REFRESH_VIEW: i64 = 108;
 /// stored before the loop and loaded after it.
 const ACROSS_LOOP: i64 = 4;
 
-fn diag() -> bool {
+pub(super) fn diag() -> bool {
     std::env::var("PERRY_TA_HOLD_DIAG").as_deref() == Ok("1")
 }
 
@@ -291,6 +291,27 @@ fn element_receiver(e: &Expr) -> Option<&Expr> {
         | Expr::PutValueSet { target: object, .. } => Some(object),
         _ => None,
     }
+}
+
+/// An element site of `id` stands in a loop of `stmts`.
+fn site_in_loop(stmts: &[Stmt], id: u32) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => {
+            sites_in(std::slice::from_ref(s), id) > 0
+        }
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            site_in_loop(then_branch, id)
+                || else_branch.as_ref().is_some_and(|b| site_in_loop(b, id))
+        }
+        Stmt::Switch { cases, .. } => cases.iter().any(|c| site_in_loop(&c.body, id)),
+        Stmt::Labeled { body, .. } => site_in_loop(std::slice::from_ref(body.as_ref()), id),
+        // A body with a `try` holds and resolves nothing (`install`).
+        _ => false,
+    })
 }
 
 /// A loop statement somewhere in `stmts` (not inside a closure body).
@@ -424,6 +445,17 @@ pub(crate) fn install(
         };
         if !source.is_empty() && binding_written(body, id) {
             continue;
+        }
+        // R-TA-RESOLVE-ONCE takes the binding out of the loops' hands.
+        if !views.contains(&id) && site_in_loop(body, id) {
+            let global = ctx.module_globals.contains_key(&id);
+            if !source.is_empty() && !global {
+                if super::ta_resolve::param(ctx, id, kind, &source) {
+                    continue;
+                }
+            } else if !global && const_let_once(body, id) {
+                super::ta_resolve::expect_let(ctx, id, kind);
+            }
         }
         // The frame slots are made when a region first serves the hold
         // (`enter_loop`): a hold no loop serves costs the frame nothing.
@@ -662,7 +694,7 @@ fn writes_of(stmts: &[Stmt], id: u32) -> u32 {
 /// descriptor, a scalar-replaced object, array or uppercase source (their
 /// `locals` entry is a dummy slot), or a box made after `install` (boxes,
 /// scope objects, TDZ boxes).
-fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
+pub(super) fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
     let slot = ctx.locals.get(&id)?;
     let other_rep = ctx.pod_records.contains_key(&id)
         || ctx.array_stack_records.contains_key(&id)
@@ -1029,7 +1061,10 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
                     super::typed_element::hold_site_kind(c, offset),
                     c.ta_held.get(&id),
                 ) {
-                    if *held_kind == kind && !candidates.iter().any(|(i, _)| *i == id) {
+                    if *held_kind == kind
+                        && !candidates.iter().any(|(i, _)| *i == id)
+                        && !super::ta_resolve::is_resolved(c, id)
+                    {
                         let mut hold = hold.clone();
                         if hold.source.is_empty() {
                             match local_home(c, id) {
@@ -1579,6 +1614,22 @@ fn call_in_line(t: &str) -> LineCall<'_> {
     match callee {
         Some(c) => LineCall::Direct(c),
         None => LineCall::Indirect,
+    }
+}
+
+/// The callee of the call one rendered IR line makes, when it may collect
+/// (the filter of `LlBlock::keep_byte_owners_after_call`).
+pub(super) fn collecting_call(counter: &crate::block::RegCounter, t: &str) -> Option<String> {
+    match call_in_line(t) {
+        LineCall::None => None,
+        LineCall::Invoke | LineCall::Indirect => Some(t.chars().take(120).collect()),
+        LineCall::Direct(callee) => {
+            // A call marked as a leaf gets no safepoint (the module's own
+            // helpers: the view refresh, the index normalization).
+            let leaf = t.contains("\"gc-leaf-function\"")
+                || crate::block::never_collects(counter, callee);
+            (!leaf).then(|| callee.to_owned())
+        }
     }
 }
 
