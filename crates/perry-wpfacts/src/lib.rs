@@ -669,6 +669,7 @@ fn generate<'a>(
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.import_parent_written_sabotage = cfg.sabotage.as_deref() == Some("importparentwritten");
     g.import_parent_star_sabotage = cfg.sabotage.as_deref() == Some("importparentstar");
+    g.dead_arm_call_sabotage = cfg.sabotage.as_deref() == Some("deadarmcall");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.ns_var_early_sabotage = cfg.sabotage.as_deref() == Some("nsvarearly");

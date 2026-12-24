@@ -553,6 +553,11 @@ pub struct Gen<'a> {
     /// handle-free hash call is read as a member of the `crypto` namespace
     /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
     pub chain_call_sabotage: bool,
+    /// Sabotage `deadarmcall`: an arm's calls, constructs and throws are
+    /// not gated (the negative control of `Gen::callee_gate`).
+    pub dead_arm_call_sabotage: bool,
+    /// The nodes `Gen::live_gate` made, each with the arm's `live` node.
+    pub(crate) live_gates: FxHashMap<NodeId, NodeId>,
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
@@ -1243,6 +1248,8 @@ impl<'a> Gen<'a> {
             default_ns_sabotage: false,
             dynimport_sabotage: false,
             chain_call_sabotage: false,
+            dead_arm_call_sabotage: false,
+            live_gates: FxHashMap::default(),
             native_export_sabotage: false,
             ns_var_early_sabotage: false,
             ext_result_sabotage: false,
