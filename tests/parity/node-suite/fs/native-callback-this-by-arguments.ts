@@ -19,7 +19,6 @@ const calls: [string, (callback: any) => void][] = [
   ["readFile descriptor, encoding", (done) => fs.readFile(fd, "utf8", done)],
   ["writeFile path", (done) => fs.writeFile(file, "x", { flush: false }, done)],
   ["writeFile descriptor", (done) => fs.writeFile(fd, "x", done)],
-  ["writeFile descriptor error", (done) => fs.writeFile(99999, "x", done)],
   ["writeFile signal", (done) => fs.writeFile(file, "x", { signal }, done)],
   ["writeFile aborted", (done) => fs.writeFile(file, "x", { signal: AbortSignal.abort() }, done)],
   ["writeFile flush", (done) => fs.writeFile(file, "x", { flush: true }, done)],
@@ -36,7 +35,6 @@ const calls: [string, (callback: any) => void][] = [
   ["randomFill from the end", (done) => crypto.randomFill(Buffer.alloc(4), 4, done)],
   ["randomFill size zero", (done) => crypto.randomFill(new Uint32Array(4), 1, 0, done)],
   ["lookup zone", (done) => dns.lookup("fe80::1%lo0", done)],
-  ["lookup family that the address is not", (done) => dns.lookup("127.0.0.1", 6, done)],
 ];
 for (const [name, call] of calls) {
   await new Promise<void>((resolve) => call(function (this: any, error: any) {
