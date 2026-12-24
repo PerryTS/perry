@@ -8,11 +8,12 @@ use std::cell::RefCell;
 /// The containers of one top-level inspection. A hook or getter between two
 /// entries can collect, so `scan_inspect_runs_mut` marks and rewrites them.
 struct Run {
-    /// The containers being formatted, outermost first.
-    open: Vec<u64>,
-    /// The containers a caught throw left open. They never [`finish`], but Node
-    /// still counts them as open, so a later visit is a back-edge.
-    left: Vec<u64>,
+    /// The containers a visit to is a back-edge, as Node's `ctx.seen`: each
+    /// [`finish`] drops the last one. After a caught throw that is one the throw
+    /// left, and the container that finished stays.
+    seen: Vec<u64>,
+    /// The containers being formatted, outermost first: their places in `seen`.
+    open: Vec<usize>,
     /// The containers a back-edge reached; reference `N` is entry `N - 1`.
     refs: Vec<u64>,
 }
@@ -28,8 +29,8 @@ pub(super) struct InspectRun(Frame);
 impl InspectRun {
     pub(super) fn begin(value: f64) -> Self {
         let run = Run {
+            seen: Vec::new(),
             open: Vec::new(),
-            left: Vec::new(),
             refs: Vec::new(),
         };
         Self(RUNS.with(|runs| runs.borrow_mut().begin(run, value)))
@@ -55,8 +56,8 @@ fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
         if runs.last().is_none() {
             // A formatter called directly, below the top level.
             runs.begin_unowned(Run {
+                seen: Vec::new(),
                 open: Vec::new(),
-                left: Vec::new(),
                 refs: Vec::new(),
             });
         }
@@ -69,8 +70,9 @@ fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
 pub(super) fn enter(addr: usize) -> Result<(), String> {
     let bits = crate::value::js_nanbox_pointer(addr as i64).to_bits();
     let entered = with_run(|run| {
-        if !run.open.contains(&bits) && !run.left.contains(&bits) {
-            run.open.push(bits);
+        if !run.seen.contains(&bits) {
+            run.open.push(run.seen.len());
+            run.seen.push(bits);
             return Ok(());
         }
         let index = run.refs.iter().position(|&seen| seen == bits);
@@ -90,13 +92,14 @@ pub(super) fn open_count() -> usize {
 
 /// A throw was caught where `count` containers were open: it left the others.
 pub(super) fn abandon_above(count: usize) {
-    with_run(|run| run.left.extend(run.open.drain(count..)));
+    with_run(|run| run.open.truncate(count));
 }
 
 /// Leave the innermost open container, whose text is `body`.
 pub(super) fn finish(body: String) -> String {
     let reference = with_run(|run| {
-        let bits = run.open.pop();
+        let bits = run.open.pop().map(|at| run.seen[at]);
+        run.seen.pop();
         run.refs.iter().position(|&seen| Some(seen) == bits)
     });
     match reference {
@@ -108,8 +111,7 @@ pub(super) fn finish(body: String) -> String {
 pub(crate) fn scan_inspect_runs_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     RUNS.with(|runs| {
         for run in runs.borrow_mut().iter_mut() {
-            let open = run.open.iter_mut().chain(run.left.iter_mut());
-            for bits in open.chain(run.refs.iter_mut()) {
+            for bits in run.seen.iter_mut().chain(run.refs.iter_mut()) {
                 visitor.visit_nanbox_u64_slot(bits);
             }
         }
@@ -161,6 +163,25 @@ mod tests {
         assert_eq!(enter(middle), Err("[Circular *2]".to_string()));
         assert_eq!(enter(outer), Err("[Circular *3]".to_string()));
         assert_eq!(finish("outer".to_string()), "<ref *3> outer");
+    }
+
+    /// The container that caught a throw stays open for later visits, in place of
+    /// the one the throw left.
+    #[test]
+    fn a_container_that_caught_a_throw_is_still_seen_after_it_finished() {
+        let object = || crate::object::js_object_alloc(0, 0) as usize;
+        let (root, outer, left) = (object(), object(), object());
+        let _run = InspectRun::begin(crate::value::js_nanbox_pointer(root as i64));
+        assert!(enter(root).is_ok());
+        assert!(enter(outer).is_ok());
+        let open = open_count();
+        assert!(enter(left).is_ok());
+        abandon_above(open);
+        assert_eq!(finish("outer".to_string()), "outer");
+        assert_eq!(enter(outer), Err("[Circular *1]".to_string()));
+        assert!(enter(left).is_ok());
+        assert_eq!(finish("left".to_string()), "left");
+        assert_eq!(finish("root".to_string()), "root");
     }
 
     /// A caught throw closes the inspection it left, and only that one.

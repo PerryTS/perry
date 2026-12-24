@@ -189,7 +189,7 @@ where
         if let Some(keys) = &mut past_hole {
             while keys.next_if(|&key| key < index).is_some() {}
             if keys.next_if_eq(&index).is_none() {
-                return true;
+                return keys.peek().is_some();
             }
         }
         runs.present(index as usize, || {

@@ -152,3 +152,23 @@ for (const name in changes) {
   Object.defineProperty(both, 0, { get() { throw { a: 1 }; }, set(v) {}, enumerable: true });
   for (const getters of [true, false]) for (const value of [list, both]) console.log(JSON.stringify(util.inspect(value, { getters, colors: true })));
 }
+// Node drops the last container it entered, not the one that finished: after a
+// caught throw a second visit to the object with the getter is a back-edge, and
+// one to what the throw left is not.
+{
+  const c = { bad: { [util.inspect.custom]() { throw 1; } } }, left = { b: { c } };
+  const outer = { get x() { return left; } }, closed = { fine: 1 };
+  console.log(flat({ outer, again: outer, list: [outer, closed, closed] }));
+  console.log(flat({ w: { outer, closed }, w2: { closed }, outer }));
+  console.log(flat(new Map<any, any>([[outer, outer], ["set", new Set([outer])]])));
+  const two = { get x() { return left; }, get y() { return left.b; }, z: { closed } };
+  console.log(flat({ two, list: [two, two] }));
+  const ring: any = { outer };
+  ring.ring = ring;
+  console.log(flat({ ring, again: ring, outer }));
+  try {
+    console.log(flat({ outer, left }));
+  } catch (thrown) {
+    console.log("threw", thrown);
+  }
+}
