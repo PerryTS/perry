@@ -455,7 +455,7 @@ RSS regression filed as [#745](https://github.com/PerryTS/perry/issues/745)
 and partially fixed in v0.5.900; see the JSON table above.
 
 The trade-off was deliberate: gen-GC's wins on long-running and
-allocation-heavy workloads (`test_memory_json_churn` 115 → 91 MB
+allocation-heavy workloads (`language/json/memory-json-churn` 115 → 91 MB
 in v0.5.237) outweigh the small compute-bench regressions, and
 the escape hatch is right there. Listed here unapologetically
 because the point of this page is to be defensible.
@@ -793,16 +793,16 @@ All numbers from the most recent run on this commit (M1 Max, macOS
 
 | Test | What it catches | RSS limit | default | mark-sweep | gen-gc+wb |
 |---|---|---:|---:|---:|---:|
-| `test_memory_long_lived_loop.ts` | Block-pinning, PARSE_KEY_CACHE leak, tenuring-trap regressions | 100 MB | 54 MB | 54 MB | 54 MB |
-| `test_memory_json_churn.ts` | Sparse-cache leak, materialized-tree retention, tape-buffer leak | 200 MB | 91 MB | 91 MB | 91 MB |
-| `test_memory_string_churn.ts` | SSO-fast-path-miss alloc, heap-string GC loss | 100 MB | 48 MB | 48 MB | 48 MB |
-| `test_memory_closure_churn.ts` | Box leak, closure-env retention, shadow-stack slot leak | 50 MB | 13 MB | 13 MB | 13 MB |
-| `test_gc_aggressive_forced.ts` | Conservative-scanner misses, parse-suppressed interleaving, write-barrier mid-mutation | 50 MB | 9 MB | 9 MB | 9 MB |
-| `test_gc_deep_recursion.ts` | Stack-scan correctness during deep recursion | 30 MB | 6 MB | 6 MB | 6 MB |
+| `language/object/memory-long-lived-loop.ts` | Block-pinning, PARSE_KEY_CACHE leak, tenuring-trap regressions | 100 MB | 54 MB | 54 MB | 54 MB |
+| `language/json/memory-json-churn.ts` | Sparse-cache leak, materialized-tree retention, tape-buffer leak | 200 MB | 91 MB | 91 MB | 91 MB |
+| `language/string/memory-string-churn.ts` | SSO-fast-path-miss alloc, heap-string GC loss | 100 MB | 48 MB | 48 MB | 48 MB |
+| `language/function/memory-closure-churn.ts` | Box leak, closure-env retention, shadow-stack slot leak | 50 MB | 13 MB | 13 MB | 13 MB |
+| `language/object/gc-aggressive-forced.ts` | Conservative-scanner misses, parse-suppressed interleaving, write-barrier mid-mutation | 50 MB | 9 MB | 9 MB | 9 MB |
+| `language/function/gc-deep-recursion.ts` | Stack-scan correctness during deep recursion | 30 MB | 6 MB | 6 MB | 6 MB |
 
 All 18 cells (6 tests × 3 modes) PASS on this commit.
 
-`test_memory_json_churn` dropped from 115 MB → **91 MB** when the
+`language/json/memory-json-churn` dropped from 115 MB → **91 MB** when the
 generational-GC default flipped to ON in v0.5.237 (-21%).
 
 ### bench_json_roundtrip RSS history
@@ -933,7 +933,7 @@ Where Perry actually wins, and a one-line "why" per item.
 - **Object allocation in tight loops** (`object_create`, 1M iters) —
   ties native (0 ms). Working set fits in one arena block; GC never
   fires; the inline bump allocator is ~5 instructions per `new`.
-- **Generational GC defaults that adapt** (`test_memory_json_churn`
+- **Generational GC defaults that adapt** (`language/json/memory-json-churn`
   dropped 115 → 91 MB just from flipping the default) — the
   Bartlett-style mostly-copying generational implementation
   (v0.5.234-237) catches sustained-allocation workloads that pure

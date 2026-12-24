@@ -7,7 +7,7 @@ data.self = data;
 data.child.parent = data;
 
 try {
-  const worker = new Worker("./workerdata-cycle-worker.cjs", {
+  const worker = new Worker("./fixtures/workerdata-cycle-worker.cjs", {
     workerData: data,
   });
   worker.on(

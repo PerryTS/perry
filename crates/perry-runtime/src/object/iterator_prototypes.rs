@@ -1000,7 +1000,7 @@ mod override_probe_allocation_tests {
 
     /// The fast path must not be too eager: a replaced prototype `next` is
     /// still honoured, and restoring the ORIGINAL closure object (what
-    /// `test_gap_array_iterator_manual_next.ts` (7) does) returns the probe
+    /// `language/array/array-iterator-manual-next.ts` (7) does) returns the probe
     /// to its allocation-free decline — by native entry, not by identity.
     #[test]
     fn probe_honours_a_replaced_prototype_next_and_a_restored_one() {

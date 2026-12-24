@@ -12,7 +12,7 @@ function finish() {
   console.log("codes:", exitCode, terminateCode);
 }
 
-const worker = new Worker("./termination-worker.cjs");
+const worker = new Worker("./fixtures/termination-worker.cjs");
 worker.on("online", () => events.push("online"));
 worker.on("message", (message) => {
   events.push(`message:${message}`);

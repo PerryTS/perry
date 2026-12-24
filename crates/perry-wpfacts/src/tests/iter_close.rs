@@ -5,8 +5,8 @@
 //! an iterator helper over `Iterator.from(it)`. The solve made that call
 //! for a for-of and for destructuring only, and called the `return` body
 //! inactive while Node ran it (check mode: "inactive body: body entered" on
-//! iterator/test_gap_iterret_close_consumers and
-//! iterator/test_gap_iterret_close_control).
+//! iterator/iterret-close-consumers and
+//! iterator/iterret-close-control).
 //! Each program's marker function `hit` runs only through `return`; the
 //! control is the same solve without the rule (`noreachiterclose`, what
 //! `PERRY_FACTS_REACH_ITER_CLOSE=0` gives).

@@ -11,7 +11,7 @@ console.log(
 port1.close();
 port2.close();
 
-const worker = new Worker("./inheritance-brands-worker.cjs");
+const worker = new Worker("./fixtures/inheritance-brands-worker.cjs");
 console.log("worker:", worker instanceof EventTarget);
 worker.on("message", (message: any) => {
   console.log(

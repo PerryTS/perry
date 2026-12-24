@@ -603,7 +603,7 @@ unsafe fn relinked_decl_prototype_field(
 /// `C.prototype.constructor` and `(new C()).constructor` are `C`. The
 /// `Function` answer is the tail fallback of the class-ref arm in `get_field_by_name.rs`.
 /// The decorator target in `perry-hir/src/lower/decorators.rs::member_decorator_target`
-/// must stay in step with this clause; `test_decorators_target_prototype_9467` pins the pair.
+/// must stay in step with this clause; `typescript/decorators/decorators-target-prototype` pins the pair.
 ///
 /// The `class_prototype_object` step below is never skipped: for a subclass of
 /// a class-EXPRESSION value it holds the parent CLASS OBJECT (#1788/#6552),

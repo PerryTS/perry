@@ -2,7 +2,7 @@
 //! public prototype lookups. Controls: public methods/numeric fields, public
 //! same-spelling shadows, and identical private spellings in distinct classes.
 //! Runtime prototype-reparenting control:
-//! test_gap_class_private_method_after_prototype_mutation.
+//! language/class/class-private-method-after-prototype-mutation.
 use super::*;
 
 #[test]

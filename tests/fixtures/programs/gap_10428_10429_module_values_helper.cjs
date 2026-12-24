@@ -1,5 +1,5 @@
 'use strict';
-// CommonJS half of test_gap_10428_10429_node_module_value_dispatch.ts: the
+// CommonJS half of node-suite/net/node-module-value-dispatch.ts: the
 // exact shapes pg, mysql2, ioredis and ws use when compiled from source.
 const net = require('net');
 const http = require('http');

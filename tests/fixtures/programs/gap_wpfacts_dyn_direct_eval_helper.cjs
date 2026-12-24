@@ -1,4 +1,4 @@
-// Helper of test_gap_wpfacts_dyn_direct_eval.cjs: `Box` lives here, out of
+// Helper of language/scope/wpfacts-dyn-direct-eval.cjs: `Box` lives here, out of
 // the direct eval's lexical reach (it can name only its own module).
 class Box {
   constructor(n) {

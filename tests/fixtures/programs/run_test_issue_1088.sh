@@ -1,7 +1,7 @@
 #!/bin/bash
 # Wire-level regression harness for issue #1088 — `--output-type staticlib`
 # + unified Event Loop FFI for host embedding.
-# See test_issue_1088_staticlib.ts / test_issue_1088_host.c for the writeup.
+# See language/module/staticlib.ts / test_issue_1088_host.c for the writeup.
 #
 # Usage:
 #   PERRY_BIN=./target/release/perry ./tests/fixtures/programs/run_test_issue_1088.sh
@@ -29,7 +29,7 @@ esac
 PERRY_BIN="${PERRY_BIN:-./target/release/perry}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-TS_SRC="$WORKSPACE_ROOT/tests/parity/language/module/test_issue_1088_staticlib.ts"
+TS_SRC="$WORKSPACE_ROOT/tests/parity/language/module/staticlib.ts"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/perry-1088.XXXXXX")"
 STATIC_LIB="$WORK_DIR/libperry_tslib.a"
 HOST_EXE="$WORK_DIR/smoke"

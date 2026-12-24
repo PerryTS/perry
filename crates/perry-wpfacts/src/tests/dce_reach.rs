@@ -163,11 +163,7 @@ fn numeric_and_named_redefinitions_keep_the_getter_reachable() {
         ("define-redefined", fixture!("define-redefined.ts"), 45),
         ("for-in", fixture!("for-in.ts"), 46),
         ("reflect-get", fixture!("reflect-get.ts"), 47),
-        (
-            "arguments-original",
-            fixture!("test_arguments_original.cjs"),
-            42,
-        ),
+        ("arguments-original", fixture!("arguments-original.cjs"), 42),
     ] {
         // mark is reachable exactly when the final getter's body is.
         let body = format!("return {value};");

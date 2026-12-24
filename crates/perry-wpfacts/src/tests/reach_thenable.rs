@@ -4,8 +4,8 @@
 //! resolve functions. The solve's resolve function copied the thenable as
 //! it is, so a `then` reached only through it was called inactive while
 //! Node ran it (check mode: "inactive body: body entered" on
-//! promise/test_gap_promise_tick_parity and
-//! promise/test_new_promise_only_thenable).
+//! promise/promise-tick-parity and
+//! promise/new-promise-only-thenable).
 //! Each program's marker function `hit` runs only through the `then` under
 //! test; the control is the same solve without the rule (`noreachthenable`,
 //! what `PERRY_FACTS_REACH_THENABLE=0` gives). The rule's facts are

@@ -12,7 +12,7 @@ Ask what the assertion needs to see.
 | The assertion is… | It is… | It lives in |
 |---|---|---|
 | what a program prints or exits with, and Node can produce it | a program diffed against Node | `tests/parity/<subject>/` |
-| the same, but only meaningful under a GC mode | a `.ts` program run by the GC matrix | `tests/parity/<subject>/`, modes declared in its header |
+| the same, but only meaningful under a GC mode | a `.ts` program run by the GC matrix | a `gc/` or `representation/` folder of its subject, modes declared in its header |
 | what Perry prints for a Perry-only API | a `.ts` program with committed expected output | `tests/parity/perry/<api>/` |
 | an internal invariant: rooting, layout, ordering, allocation, private state | a Rust unit test | beside the code |
 | the shape of emitted IR or lowered HIR | a Rust test | beside the lowering code where it can be; `crates/<crate>/tests/` when it needs the crate's public API |
@@ -51,21 +51,25 @@ tests/parity/
                           parameter properties, …
   perry/<api>/            Perry-only APIs and globals
   npm/<package>/          a package compiled through perry.compilePackages
+  <any subject>/gc/              a stale-root or collector witness
+  <any subject>/representation/  a value-representation witness
+  <any subject>/fixtures/        files a case reads or imports; never a case
   expected/<same path>    committed output where Perry intentionally differs
 ```
+
+The folder decides everything: which subject owns a case, which lanes run it and
+which snapshot judges it. The name decides nothing, so it states what the case
+checks (`array/push-while-iterating.ts`), without a suite prefix or an issue
+number; the issue belongs in the header comment, beside the reason.
 
 A case that exists to drive an optimization path still lives under the
 subject whose behavior it observes. Its purpose belongs in its header, not in
 its directory.
 
-Legacy and subject roots accept `.ts`, `.cts`, `.mts` and `test_*.cjs`. Keep
-source extensions during migration: Node uses them to select the module mode.
-Case ids omit TypeScript-family suffixes and retain `.cjs`. New helpers belong
-in `fixtures/`, excluded regardless of their extension. Legacy helper entry
-cases retain plain subject paths until their standalone coverage has an
-explicit replacement; moving an existing entry into `fixtures/` removes it
-from discovery, including the universal gap lane when its name starts with
-`test_gap_`.
+Every program under a subject is a case, whatever its extension (`.ts`, `.cts`,
+`.mts`, `.js`, `.cjs`, `.mjs`), except below `fixtures/` and `node_modules/`.
+Node uses the extension to select the module mode. Case ids omit
+TypeScript-family suffixes and keep the JavaScript ones.
 
 `tests/parity/compile-smoke.txt` retains standalone TypeScript compilation for
 relocated legacy entries. The existing smoke selector combines its checked
@@ -75,29 +79,15 @@ also be unique because CI names its output and result markers by basename.
 Add a relocated `.ts` entry there when it already participates in compile
 smoke; a parity skip does not imply a compile-smoke skip.
 
-The GC representation-selection corpus keeps its stable bare-basename IDs in
-`tests/parity/gc_repsel_corpus.txt`. The matrix resolves each ID to exactly one
-runnable `.ts` case, whether it is still top-level in `tests/fixtures/programs/` or has moved
-under a subject root. Fixtures are not cases; unknown or duplicate source IDs
-fail before the oracle or compiler runs. This keeps GC report names and flat
-artifacts stable while the case itself moves with its subject.
+`scripts/gc_repsel_matrix.sh` runs every case in a `gc/` or `representation/`
+folder on every collector arm (`scripts/gc_corpus_sources.py` lists them), so
+putting a case there is its registration. The GC root-dominance check compiles the
+same folders plus the paths of `scripts/gc_root_dominance_corpus.txt`.
 
-The root-dominance corpus and GC registration guards use the same source
-resolver's basename-pattern lookup across all roots. Pattern order and repeated
-matches remain intact; fixtures never become corpus inputs. Strict corpus
-patterns fail when empty, while optional registration categories may be empty.
+The WASI runner's `gap` suite and `scripts/wasi_ir_check.sh` name a fixed sample
+of cases by id.
 
-The WASI acceptance runner's `gap` suite and `scripts/wasi_ir_check.sh` resolve
-their fixed sample basenames through the same resolver. Moving a sample does
-not change its order, report name or output directory. Repeated acceptance
-filters select a union before lookup; missing unselected samples do not block
-that selection. An existing legacy source takes precedence; canonical-only
-duplicates fail closed. A missing selected source keeps its legacy locator:
-acceptance lets the oracle report its failure, while the IR gate reports its
-missing-sample diagnostic before compiling.
-
-`expected/` mirrors the test's path. A lookup by basename lets two subjects
-with the same case name overwrite each other.
+`expected/` mirrors the test's path and is looked up by it alone.
 
 ## One program-parity runner
 
@@ -147,42 +137,22 @@ or names a subject that does not exist. A path no row owns is cross-cutting.
 | The pull request touches… | Program cases it runs |
 |---|---|
 | a test case or its expected output | that case |
+| a file in a subject that is not a case (`fixtures/`), or its snapshot | that subject |
 | source owned by one or more subjects | those subject directories |
-| cross-cutting source: compiler, CLI, runtime or stdlib core | nothing beyond the gap lane |
+| a compiled source no subject owns: compiler, heap, object model; a shared helper in `tests/fixtures/programs/` | `language/` and `typescript/`, in fast mode (`gap-suite`) |
 | no source and no test | none |
 
-Every core pull request also runs the gap lane, every `test_gap_*` in
-`tests/fixtures/programs/` and the subject trees in fast mode, so selection only adds cases
-and never runs less than the gap lane did. Migrated cases retain their
-`test_gap_` basename to stay in this universal lane.
-A path no row of `scripts/test_owners.py` owns is cross-cutting. Rust suites keep their
-own selection (`scripts/ci_test_scope.py`, `scripts/ci_e2e_scope.py`). The
-nightly run executes every subject.
+A pull request does not run the other folders. A change that breaks a case
+outside the folders it selects shows in the next sweep (every folder but
+`node-suite/`, fast mode) or nightly (every case, auto mode); when a path turns
+out to reach a subject its row does not name, add the subject to the row.
+Rust suites keep their own selection (`scripts/ci_test_scope.py`,
+`scripts/ci_e2e_scope.py`).
 
 ## Transition
 
-`tests/fixtures/programs/test_gap_*` keeps running on every pull request until it is empty.
-Nothing leaves it before its subject directory gates pull requests.
-
-Legacy leftovers need classification, not a blanket move: a helper can still
-be enrolled in the gap lane, and a skipped interactive case can still belong
-to compile smoke. Preserve those independent gates before changing discovery.
-Perry-only cases need committed expected output or an explicit Node oracle
-loader; a missing oracle is not a reason to invent a passing baseline.
-
-1. **One runner** lands beside the old one and takes over each gate in turn,
-   without moving a file.
-2. **Ownership and selection** land: subject directories gate pull requests.
-3. **New `test_gap_*` files are refused** by `lint`; the message names the
-   subject directory to use.
-4. **Migration**, grouped by subject in coherent batches: move the files —
-   `test_gap_*`, `test_parity_*` and `tests/parity/node-suite/<module>/` into
-   `tests/parity/<subject>/` — move their snapshot entries, update the
-   registries that name them, and delete exact duplicates of an existing
-   subject case.
-5. **Rust parity duplicates** in `crates/perry/tests` become `.ts` cases;
-   the suites that stay share one compile-and-run helper.
-
-Steps 1–3 are in place. Subject migration and Rust parity-duplicate cleanup
-retain their separate acceptance criteria; centralizing physical roots does
-not claim either semantic cleanup is complete.
+`tests/fixtures/programs/` still holds programs that need a UI target, a device or
+an interactive terminal; they keep their bare ids and the `test-files` snapshot
+subject, and `lint` refuses new files there. `tests/parity/compile-smoke.txt`
+covers their standalone compilation. Some suites in `crates/perry/tests` still
+duplicate what a program case prints; those become cases.

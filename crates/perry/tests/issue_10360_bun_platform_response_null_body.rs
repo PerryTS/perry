@@ -1,7 +1,7 @@
 //! #10360 — a body under a null-body status (204/205/304) throws in Node for
 //! both `new Response(...)` and `Response.json(...)`, but Bun accepts it.
 //! Perry follows Node by default (gap test
-//! `test_gap_response_null_body_status_10360.ts`) and Bun under
+//! `node-suite/fetch/response-null-body-status.ts`) and Bun under
 //! `--platform bun`, including in a dependency's top-level code.
 
 use std::path::{Path, PathBuf};

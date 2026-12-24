@@ -129,7 +129,7 @@ pub type TrapBody = unsafe extern "C-unwind" fn(*mut core::ffi::c_void);
 // the panic=abort runtime, and that function's LSDA (rust_eh_personality,
 // listing only the shim call) makes every OTHER call site in it a terminate
 // site, so a throw passing through such a frame failed phase 1 with
-// `_URC_FATAL_PHASE1_ERROR` (gap test_gap_7911, run_combinator).
+// `_URC_FATAL_PHASE1_ERROR` (language/promise/promise-all-fast-arm, run_combinator).
 unsafe extern "C" {
     /// The landing-pad shim (`src/ffi/perry_trap.ll`, compiled by build.rs):
     /// `invoke body(ctx)` under a catch-all pad with Perry's personality,

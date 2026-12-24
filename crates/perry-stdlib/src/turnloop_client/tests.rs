@@ -525,7 +525,7 @@ fn an_unsupported_url_is_refused_by_the_policy_layer() {
 /// released — so a host that admits waiters only on release is admitting them
 /// on the rarer of the two events.
 ///
-/// The end-to-end half of this is `test_gap_turnloop_fetch_pool_wait.ts`, which
+/// The end-to-end half of this is `node-suite/fetch/turnloop-fetch-pool-wait.ts`, which
 /// asserts the process exits; this half pins the pool behaviour the engine
 /// reasons from, so a `turnloop-http` change that altered it would fail here
 /// rather than as a hang in a fixture.

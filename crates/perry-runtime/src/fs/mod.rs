@@ -402,7 +402,7 @@ pub(crate) fn is_fs_filehandle_value(value: f64) -> bool {
 /// `string_value(options)` in `mkdir_mode_from_options` read a `StringHeader` off the
 /// OPTIONS OBJECT: `byte_len` at +4 aliases the ShapeId (`0x8000_0000` and up), a 2 GB
 /// `from_utf8_lossy` that segfaults every `fs.mkdirSync(dir, { recursive: true })`
-/// (`test_gap_fs_fd_2749` and both `fs_errprop` gap tests). A
+/// (`node-suite/fs/fs-fd` and both `fs_errprop` gap tests). A
 /// pointer read must be preceded by the tag that says what it points at.
 #[inline]
 fn extract_string_ptr(value: f64) -> *const StringHeader {

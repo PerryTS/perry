@@ -79,7 +79,7 @@ declare -a NAMES=(spike_text batch_kernel eh_text)
 declare -a SRCS=(
   "crates/perry-codegen/tests/fixtures/llvm-corpus/spike.ts"
   "benchmarks/app-patterns/kernels/batch.ts"
-  "tests/parity/language/error/test_gap_7302_invoke_eh_paths.ts"
+  "tests/parity/language/error/invoke-eh-paths.ts"
 )
 
 rc=0

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Wire-level regression harness for issue #1240 — fastify request.json()
 # returns parsed body instead of undefined.
-# See test_issue_1240_fastify_request_json.ts for the bug writeup.
+# See npm/fastify/fastify-request-json.ts for the bug writeup.
 #
 # Usage:
 #   PERRY_BIN=./target/release/perry ./tests/fixtures/programs/run_test_issue_1240.sh
@@ -18,9 +18,9 @@ set -euo pipefail
 PERRY_BIN="${PERRY_BIN:-./target/release/perry}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TEST_SRC="$WORKSPACE_ROOT/tests/parity/npm/fastify/test_issue_1240_fastify_request_json.ts"
+TEST_SRC="$WORKSPACE_ROOT/tests/parity/npm/fastify/fastify-request-json.ts"
 PORT=18997
-EXE="${TMPDIR:-/tmp}/test_issue_1240_fastify_request_json"
+EXE="${TMPDIR:-/tmp}/npm/fastify/fastify-request-json"
 
 cd "$WORKSPACE_ROOT"
 

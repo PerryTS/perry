@@ -306,8 +306,5 @@ tests/parity/node-suite/module/node_modules/*
 tests/parity/node-suite/module/require/node_modules/*
 !tests/parity/node-suite/module/require/node_modules/parity-exports/
 !tests/parity/node-suite/module/require/node_modules/parity-exports/**
-!tests/fixtures/programs/test_gap_class_family_method_guard.js
-!tests/fixtures/programs/test_gap_layout_family_run_dominance.js
-!tests/fixtures/programs/test_gap_ocreb_super_proto_per_eval.js
 !tests/fixtures/programs/test_net_echo_server.py
 !tests/fixtures/programs/test_net_upgrade_tls_server.py

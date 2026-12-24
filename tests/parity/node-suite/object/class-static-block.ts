@@ -3,7 +3,7 @@
 // at the end of module init. Pre-fix every read after the class
 // declaration saw the field's zero default because Perry deferred the
 // static-block call to `init_static_fields_late` (after every
-// module-level stmt). Surfaced by bisecting `test_gap_class_advanced.ts`
+// module-level stmt). Surfaced by bisecting `language/class/class-advanced.ts`
 // for #1635 — the single residual failure.
 
 // Basic case from the issue: declared-typed boolean field, assigned in

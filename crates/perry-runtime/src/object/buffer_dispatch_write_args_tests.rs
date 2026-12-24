@@ -1,6 +1,6 @@
 //! `buf.write` argument handling (#11291). Only the non-throwing shapes are
 //! covered here; the error paths throw through `js_throw` and are covered
-//! end to end by `test_gap_11291_buffer_write_args.ts`.
+//! end to end by `node-suite/buffer/buffer-write-args.ts`.
 use crate::value::TAG_UNDEFINED;
 
 fn buffer_write_args(buf_len: i32, rest: &[f64]) -> (i32, i32, i32) {

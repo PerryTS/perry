@@ -6,7 +6,7 @@
 //! (`new Function("")`, which passes an argument) fail so zod takes its
 //! non-codegen interpreter fallback. It was firing for ARGUMENT-LESS
 //! `new Function()` too — which is not a codegen request at all, just an empty
-//! constructable — and regressed `test_gap_intl_ctor_mechanics_5835` (which
+//! constructable — and regressed `language/intl/intl-ctor-mechanics` (which
 //! uses `new Function()` as a settable-prototype scaffold for
 //! `Reflect.construct`). The refusal is now gated on there being ≥1 argument.
 

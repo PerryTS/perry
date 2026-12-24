@@ -277,7 +277,7 @@ pub(crate) struct H2Conn {
     ///
     /// `http2.connect()` returns a session object synchronously and Node lets
     /// `settings()` / `ping()` / `goaway()` be called on it immediately — which
-    /// is what `test_gap_gc_http2_pending_event_callback_rooting.ts` does on its
+    /// is what `node-suite/http2/gc/http2-pending-event-callback-rooting.ts` does on its
     /// first tick. Writing such a frame straight to a socket that has not
     /// finished connecting puts it on the wire **before the client preface**,
     /// and the peer answers a connection error.

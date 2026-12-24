@@ -133,9 +133,9 @@ CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 RUST_TEST_THREADS=1 \
   cargo test --release --locked -p perry-runtime --lib 'string::'
 ```
 
-Compiled Node-parity fixtures: `test_gap_unicode_indexing_10055`,
-`test_gap_7592_char_code_at_inline`, `test_gap_9431_array_from_lone_surrogate`,
-and `test_parity_string_append_surrogate_repair`. The new fixture also runs
+Compiled Node-parity fixtures: `language/string/unicode-indexing`,
+`language/string/char-code-at-inline`, `language/array/array-from-lone-surrogate`,
+and `language/string/string-append-surrogate-repair`. The new fixture also runs
 with `PERRY_GC_SCHEDULE_SEED=10055`, `PERRY_GC_SCHEDULE_RATE=1`,
 `PERRY_GC_SCHEDULE_ALLOC_KB=4`, `PERRY_GC_PROTECT_FROMSPACE=1`,
 `PERRY_GC_VERIFY_EVACUATION=1`, and `PERRY_GC_DIAG=1`.

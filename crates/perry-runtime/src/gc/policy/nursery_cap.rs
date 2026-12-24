@@ -186,7 +186,7 @@ impl Drop for ScavengeNurseryCapTestGuard {
 /// collection per 1 MB allocated, O(n^2) in the live set. That is not the
 /// "+23% wall for -33% RSS" the cap-only cell of the 2x2 measured (every
 /// collection there still evacuated) — measured on the quiet host after #7682
-/// forced the alloc-point minor non-moving, `test_gap_gc_index_get_receiver_rooting`
+/// forced the alloc-point minor non-moving, `language/object/gc/index-get-receiver-rooting`
 /// went 0.66 s -> 6.6 s, and with the cap lifted it runs in 0.13 s. It is the
 /// same livelock shape as #7592, whose fix was likewise to key a band on
 /// something a collection actually moves.

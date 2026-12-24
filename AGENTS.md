@@ -41,7 +41,7 @@ cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib
 scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
 cargo test --profile perry-dev -p perry-runtime   # CI runs it with --release
 export PERRY_BIN=target/perry-dev/perry   # parity.py defaults to target/release/perry
-python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
+python3 scripts/parity.py run language typescript --mode fast   # the gap lane of a compiler PR
 cargo run --profile perry-dev -- file.ts --trace hir --focus fnName   # one function's HIR
 cargo run --profile perry-dev -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
 ```
@@ -65,7 +65,7 @@ When adding or moving an external suite, use `tests/README.md` for placement and
 
 - **Beside the code** (`#[cfg(test)]`, `tests.rs` siblings) asserts an invariant of the implementation: an allocation count, a rooting or ordering rule, a release path, private state. This is the layer that can see what a compiled program cannot, and it is where acceptance coverage goes, because a failure here names the mechanism.
 - **`crates/*/tests/`** asserts the public API across modules, and `crates/perry/tests/` what the `perry` binary prints: diagnostics, CLI output, determinism. CI selects these from the changed paths (`scripts/ci_test_scope.py`), so a behavior that must never regress silently belongs in a unit test instead.
-- **A program case** under `tests/parity/`, at `<root>/<subject>/`, asserts what a compiled program prints or exits with, diffed against Node: `node-suite/<module>`, `language/<area>`, `typescript/<feature>`, `perry/<api>` (with committed expected output) or `npm/<package>`. If the assertion reads as "this program prints X", it belongs here; if it needs to reach inside the runtime, it does not. `tests/fixtures/programs/test_gap_*` takes no new files; `lint` refuses one.
+- **A program case** under `tests/parity/`, at `<root>/<subject>/`, asserts what a compiled program prints or exits with, diffed against Node: `node-suite/<module>`, `language/<area>`, `typescript/<feature>`, `perry/<api>` (with committed expected output) or `npm/<package>`. If the assertion reads as "this program prints X", it belongs here; if it needs to reach inside the runtime, it does not. The folder decides which lanes run a case (`gc/` and `representation/` subfolders enter the GC matrix) and the name decides nothing: name what it checks, with no `test_` prefix or issue number. `tests/fixtures/programs/` takes no new files; `lint` refuses one.
 
 The duplication worth deleting is a Rust test whose only assertion is output a parity case already compares byte for byte, and a parity case built to observe something the runtime must keep internal.
 
@@ -75,7 +75,7 @@ The duplication worth deleting is a Rust test whose only assertion is output a p
 
 - `--suite test-files` is a logical compatibility selector for `tests/fixtures/programs/`; its bare IDs and `test-files` snapshot subject are retained. New program cases go to their parity subject.
 - Each subject has a snapshot in `tests/parity/snapshots/`, at `<platform>-<mode>/<subject>.json`, listing the cases that do not pass. It is checked both ways: a new failure is red, and so is a listed case that starts passing. Re-baseline with `--update`; never hand-edit a status. A crash is never accepted into a snapshot.
-- A PR runs every `test_gap_*` in `tests/fixtures/programs/` and the subject trees in fast mode, plus `parity-scoped`: the cases it changes and the subjects its source owns, from `scripts/test_owners.py`. Source a Node module gains in a new path needs a row there; the self-test fails on a row that matches nothing.
+- A PR runs only the folders it owns (`scripts/test_owners.py`): `parity-scoped` runs the cases it changes and the subjects its source maps to, and `gap-suite` runs `language/` and `typescript/` when a changed source reaches every program. The sweep and the nightly run the rest, so run a folder yourself when you suspect one the table does not select. Source a Node module gains in a new path needs a row there; the self-test fails on a row that matches nothing.
 - Before believing a red gap shard, A/B the named tests against a pristine `main` build.
 
 ## Silent failures

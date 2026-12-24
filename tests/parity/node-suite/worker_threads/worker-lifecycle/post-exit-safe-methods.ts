@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./natural-exit-worker.cjs");
+const worker = new Worker("./fixtures/natural-exit-worker.cjs");
 const stdin = worker.stdin;
 const stdout = worker.stdout;
 const stderr = worker.stderr;
