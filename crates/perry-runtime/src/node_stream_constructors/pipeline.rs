@@ -359,7 +359,7 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
 
     let source = normalize_pipeline_source(rooted_array_at(&stages, 0), 0);
     rooted_array_set(&stages, 0, source);
-    add_pipeline_callback_listeners(&stages, &callback, options);
+    add_pipeline_callback_listeners(&stages, &callback, options, |_| false);
 
     for i in 0..len - 1 {
         let is_final_pair = i + 1 == len - 1;

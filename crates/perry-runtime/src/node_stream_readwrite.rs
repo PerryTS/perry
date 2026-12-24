@@ -1692,6 +1692,9 @@ pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadable
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterable = scope.root_nanbox_f64(iterable);
     let value = &iterable;
+    if let Some(source_iterator) = async_iterator::live_readable_iterator(value.get_nanbox_f64()) {
+        return normalized_live_iterator(source_iterator);
+    }
     if let Some(chunks) = readable_hidden_chunks(value.get_nanbox_f64()) {
         return normalized_readable_chunks(chunks);
     }

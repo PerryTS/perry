@@ -1,0 +1,1 @@
+`Readable.from(stream)`, the `node:stream/consumers` functions and `pipeline()` with function stages read a live Readable to its end. They took the chunks buffered at the call as the whole stream, so an http request body, a socket or a PassThrough written later came out empty without an error, and `pipeline(request, async (source) => ...)` in a server never finished.
