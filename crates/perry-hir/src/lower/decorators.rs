@@ -437,6 +437,8 @@ fn decorator_callee_expr(ctx: &LoweringContext, name: &str) -> Expr {
             param_types,
             return_type,
         }
+    } else if let Some(id) = ctx.lookup_local(name) {
+        Expr::LocalGet(id)
     } else {
         Expr::ExternFuncRef {
             name: name.to_string(),

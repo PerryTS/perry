@@ -1,5 +1,5 @@
-//! Which `let`/`const` declarations of a statement list a closure can reach
-//! before they run.
+//! Which `let`/`const` and class declarations of a statement list a closure
+//! can reach before they run.
 //!
 //! A function declaration is hoisted, so a binding it names is
 //! forward-captured wherever the declaration stands. It can only run once
@@ -12,12 +12,14 @@
 //! nothing before `let state` names `set`, so the store in it never meets the
 //! dead zone and needs no check.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
-use super::{cic_expr, cic_pat, cic_stmt, collect_pat_forward_idents, hoisted_fn_decl_refs};
+use super::{
+    cic_expr, cic_pat, cic_stmt, collect_pat_forward_idents, hoisted_fn_decl_refs, reads_class,
+};
 
 /// Has any code so far named a function declaration of the list?
 struct Mentions {
@@ -82,6 +84,95 @@ pub(crate) fn early_reached_decls(stmts: &[ast::Stmt]) -> HashSet<u32> {
                 }
             }
         }
+    }
+    reached
+}
+
+/// The function declarations of a list that the code so far can have run.
+struct Runnable {
+    /// What each function declaration that has not been named yet refers to.
+    unnamed: HashMap<String, HashSet<String>>,
+    /// What the named ones, and the functions they name, refer to.
+    refs: HashSet<String>,
+}
+
+impl Runnable {
+    fn name(&mut self, function: &str) {
+        let mut pending = vec![function.to_string()];
+        while let Some(function) = pending.pop() {
+            if let Some(refs) = self.unnamed.remove(&function) {
+                pending.extend(refs.iter().cloned());
+                self.refs.extend(refs);
+            }
+        }
+    }
+}
+
+impl Visit for Runnable {
+    fn visit_ident(&mut self, ident: &ast::Ident) {
+        if ident.sym == *"eval" {
+            for refs in std::mem::take(&mut self.unnamed).into_values() {
+                self.refs.extend(refs);
+            }
+        }
+        self.name(ident.sym.as_ref());
+    }
+
+    // `exports.make = make` runs nothing. Compiled CommonJS starts with such
+    // stores, and each would cost the classes of the module their static form.
+    fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+        assign.left.visit_with(self);
+        let stored = matches!(
+            &assign.left,
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(_))
+        );
+        if !(stored && assign.right.is_ident()) {
+            assign.right.visit_with(self);
+        }
+    }
+
+    // A class member runs after its class is defined, and names a later class
+    // of the list statically (`forward_class_bindings`).
+    fn visit_constructor(&mut self, _: &ast::Constructor) {}
+    fn visit_class_method(&mut self, method: &ast::ClassMethod) {
+        method.key.visit_with(self);
+    }
+    fn visit_private_method(&mut self, _: &ast::PrivateMethod) {}
+}
+
+/// The declared identifiers, by offset, of `stmts`' own classes that a
+/// function declaration named earlier refers to.
+pub(super) fn early_reached_classes(stmts: &[ast::Stmt]) -> HashSet<u32> {
+    let mut reached = HashSet::new();
+    let is_class = |stmt: &ast::Stmt| matches!(stmt, ast::Stmt::Decl(ast::Decl::Class(_)));
+    if !stmts.iter().any(is_class) {
+        return reached;
+    }
+    let mut runnable = Runnable {
+        unnamed: HashMap::new(),
+        refs: HashSet::new(),
+    };
+    for stmt in stmts {
+        if let ast::Stmt::Decl(ast::Decl::Fn(decl)) = stmt {
+            let mut refs = HashSet::new();
+            cic_stmt(stmt, false, &mut refs);
+            runnable.unnamed.insert(decl.ident.sym.to_string(), refs);
+        }
+    }
+    if runnable.unnamed.is_empty() {
+        return reached;
+    }
+    for stmt in stmts {
+        match stmt {
+            ast::Stmt::Decl(ast::Decl::Fn(_)) => continue,
+            ast::Stmt::Decl(ast::Decl::Class(decl)) => {
+                if reads_class(&runnable.refs, decl.ident.sym.as_ref()) {
+                    reached.insert(decl.ident.span.lo.0);
+                }
+            }
+            _ => {}
+        }
+        stmt.visit_with(&mut runnable);
     }
     reached
 }

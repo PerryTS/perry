@@ -458,11 +458,13 @@ pub fn lower_private_prop(
                     lower_expr(ctx, e)
                 }
             };
-            if prop.is_static {
-                lower_init(ctx)
-            } else {
-                with_pending_forward_class_bindings_hidden(ctx, lower_init)
-            }
+            super::class_home::lower_initializer(ctx, e, prop.is_static, |ctx| {
+                if prop.is_static {
+                    lower_init(ctx)
+                } else {
+                    with_pending_forward_class_bindings_hidden(ctx, lower_init)
+                }
+            })
         })
         .transpose();
     ctx.in_class_field_init = saved_field_init;
