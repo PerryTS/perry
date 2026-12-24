@@ -1,0 +1,1 @@
+A class declared inside a function records its captured variables once, where it is evaluated, instead of again after each later assignment to any of them. A factory with many classes that name each other, such as three.js in one webpack chunk, no longer goes over the per-function instruction budget.
