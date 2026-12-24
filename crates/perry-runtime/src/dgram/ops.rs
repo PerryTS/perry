@@ -399,7 +399,7 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
 pub(crate) fn sendto_impl(socket: f64, args: &[f64]) -> f64 {
     let message = args.first().copied().unwrap_or_else(undefined_value);
     if message_bytes(message).is_none() {
-        throw_invalid_arg_type("msg", "Buffer, TypedArray, DataView, or string", message);
+        throw_invalid_message(message);
     }
     for (index, name) in [(1, "offset"), (2, "length")] {
         let value = args.get(index).copied().unwrap_or_else(undefined_value);

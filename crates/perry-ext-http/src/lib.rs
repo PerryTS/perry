@@ -173,7 +173,8 @@ pub(crate) enum PendingHttpEvent {
         request_handle: Handle,
         incoming: Handle,
     },
-    /// #10468 — a `101` fires `'upgrade'` instead of `'response'`.
+    /// #10468 — a `101` fires `'upgrade'` instead of `'response'`, and any
+    /// answer to a CONNECT `'connect'` (#17792).
     Upgrade {
         request_handle: Handle,
         status: u16,
@@ -181,6 +182,7 @@ pub(crate) enum PendingHttpEvent {
         headers: Vec<(String, String)>,
         socket_handle: Handle,
         head: Vec<u8>,
+        http_version: (u8, u8),
     },
     Error {
         request_handle: Handle,
@@ -828,10 +830,22 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
 /// string-URL requests / plain http (parse yields the default).
 unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
     unsafe {
-        let mut tls = tls_client::parse_tls_options(opts_f64);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(opts_f64);
         let agent_handle =
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
                 .unwrap_or(0);
+        let https = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            req.url.starts_with("https://")
+        });
+        let agent_ca = agent::has_ca(agent_handle);
+        let context = match https {
+            Some(true) => perry_ext_net::ClientContext::of_request(options.get(), agent_ca),
+            _ => perry_ext_net::ClientContext::default(),
+        };
+        // Last: it holds the raw address of `checkServerIdentity`.
+        let mut tls = tls_client::parse_tls_options(options.get());
+        tls.context = context;
         if agent_handle != 0 {
             agent::merge_tls_defaults(agent_handle, &mut tls);
         }
@@ -939,15 +953,22 @@ unsafe fn open_request(
         let options = scope.root_nanbox(options);
         let callback = scope.root_addr(callback);
         ensure_gc_scanner_registered();
+        let url_auth = request_headers::url_auth(url.get(), options.get());
         let url = string_url(url.get());
         let opts = options_of(options.get());
         let method = method_from_options(&opts);
-        let mut headers = headers_from_options(&opts);
+        let mut headers = headers_from_options(&opts, url_auth);
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
         let from_url = url.is_some();
         let settled = request_agent::settle(options.get(), &target, module, scheme, &mut headers);
         let agent = scope.root_nanbox(settled.agent);
+        // As in Node, a CONNECT's Host names the authority it asks for.
+        if let Some(authority) = target.written.as_ref().filter(|_| method == "CONNECT") {
+            if !headers.keys().any(|name| name.eq_ignore_ascii_case("host")) {
+                headers.insert("Host".to_string(), authority.clone());
+            }
+        }
         let url = settled.url;
         let timeout = timeout_from_options(&opts).or_else(|| agent::connect::timeout(agent.get()));
         let agent_handle = request_agent::pool(agent.get(), &target.scheme);
@@ -978,6 +999,7 @@ unsafe fn open_request(
         );
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
             req.surface.parsed_url = parsed;
+            req.surface.written_target = target.written;
         }
         if get {
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));

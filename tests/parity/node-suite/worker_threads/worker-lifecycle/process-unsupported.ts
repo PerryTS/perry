@@ -14,7 +14,7 @@ function restore() {
 }
 
 try {
-  const worker = new Worker("./process-unsupported-worker.cjs");
+  const worker = new Worker("./fixtures/process-unsupported-worker.cjs");
   worker.on("message", (message) => {
     console.log("writable:", message.title, message.debugPort);
     console.log("stubs:", JSON.stringify(message.stubs));

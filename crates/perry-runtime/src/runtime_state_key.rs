@@ -258,35 +258,52 @@ impl NamedStateKey {
                 .filter(|&bits| bits != crate::value::TAG_HOLE)
                 .map(f64::from_bits);
         }
-        let shape = crate::object::shapes::object_shape_descriptor(obj)?;
-        let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-        let slot = match crate::object::layout_desc::family_own_key_hashed(
-            obj,
-            self.bytes,
-            Some(self.hash),
-        ) {
-            Some(found) => found?.1,
-            None => {
-                match crate::stream_hooks::instance_layout_slot(obj, self.bytes, Some(self.hash)) {
-                    Some(found) => found?,
-                    None => {
-                        let position = crate::object::keys_find_property_slot_by_bytes(
-                            shape.keys_view(),
-                            shape.logical_key_count,
-                            self.bytes,
-                        )?;
-                        if crate::object::key_attrs::key_is_accessor_at(keys, position) {
-                            return None;
-                        }
-                        crate::object::key_attrs::key_storage_slot(keys, position)
-                    }
-                }
-            }
-        };
+        let slot = self.own_layout_slot(obj)?;
         let live = crate::object::object_live_slot_count(obj);
         // A slot holding the hole is an absent optional key (`key_view`).
         let bits = crate::object::object_field_at_with_live(obj, slot, live).bits();
         (bits != crate::value::TAG_HOLE).then_some(f64::from_bits(bits))
+    }
+
+    /// The inline slot of this own data key in the layout of `obj`, an object
+    /// without an overflow.
+    pub(crate) unsafe fn own_inline_slot(self, obj: *mut ObjectHeader) -> Option<u32> {
+        self.own_layout_slot(obj)
+            .filter(|&slot| slot < crate::object::object_live_slot_count(obj))
+    }
+
+    unsafe fn own_layout_slot(self, obj: *mut ObjectHeader) -> Option<u32> {
+        let shape = crate::object::shapes::object_shape_descriptor(obj)?;
+        let keys = shape.keys as usize as *const crate::array::ArrayHeader;
+        Some(
+            match crate::object::layout_desc::family_own_key_hashed(
+                obj,
+                self.bytes,
+                Some(self.hash),
+            ) {
+                Some(found) => found?.1,
+                None => {
+                    match crate::stream_hooks::instance_layout_slot(
+                        obj,
+                        self.bytes,
+                        Some(self.hash),
+                    ) {
+                        Some(found) => found?,
+                        None => {
+                            let position = crate::object::keys_find_property_slot_by_bytes(
+                                shape.keys_view(),
+                                shape.logical_key_count,
+                                self.bytes,
+                            )?;
+                            if crate::object::key_attrs::key_is_accessor_at(keys, position) {
+                                return None;
+                            }
+                            crate::object::key_attrs::key_storage_slot(keys, position)
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -418,18 +435,35 @@ unsafe fn runtime_state_key_call_with_memo(
     let args = if argc == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(args, argc)
+        // The handle iterator takes the raw NaN-box words. Every f64 bit
+        // pattern is a valid u64 and the caller guarantees f64 alignment.
+        const { assert!(std::mem::align_of::<f64>() >= std::mem::align_of::<u64>()) };
+        std::slice::from_raw_parts(args.cast::<u64>(), argc)
     };
-    let args = scope.root_nanbox_f64_slice(args);
-    if let Some(obj) =
+    let roots = scope.root_nanbox_u64_slice_iter(args);
+    let method =
         crate::object::field_get_set::runtime_read_site::object_receiver(value.get_nanbox_f64())
-    {
-        let method = crate::object::field_get_set::runtime_read_site::get_with_memo(
-            obj,
-            std::slice::from_raw_parts(key, len),
-            memo,
-        );
-        let live = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+            .map(|obj| {
+                crate::object::field_get_set::runtime_read_site::get_with_memo(
+                    obj,
+                    std::slice::from_raw_parts(key, len),
+                    memo,
+                )
+            });
+
+    // A getter can move every argument. Read the handles only after Get.
+    let mut inline = [0.0; 4];
+    let overflow;
+    let live = if argc <= inline.len() {
+        for (slot, bits) in inline.iter_mut().zip(roots) {
+            *slot = f64::from_bits(bits);
+        }
+        &inline[..argc]
+    } else {
+        overflow = roots.map(f64::from_bits).collect::<Vec<_>>();
+        overflow.as_slice()
+    };
+    if let Some(method) = method {
         return crate::closure::native_call_value_this(
             method,
             crate::closure::JsThis::from_f64(value.get_nanbox_f64()),
@@ -437,7 +471,6 @@ unsafe fn runtime_state_key_call_with_memo(
             live.len(),
         );
     }
-    let live = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     crate::object::js_native_call_method(
         value.get_nanbox_f64(),
         key as *const i8,

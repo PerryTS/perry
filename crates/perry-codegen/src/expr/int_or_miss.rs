@@ -184,6 +184,18 @@ pub(crate) struct State {
     clear: Vec<u32>,
     /// The binding's own write is being lowered.
     raw_write: bool,
+    /// Parameters that came as an integer or `undefined` in an `i64`
+    /// (`codegen::int_arg`): the register.
+    registers: HashMap<u32, String>,
+}
+
+impl State {
+    pub(crate) fn with_registers(registers: HashMap<u32, String>) -> Self {
+        Self {
+            registers,
+            ..Self::default()
+        }
+    }
 }
 
 pub(crate) fn enabled() -> bool {
@@ -1740,7 +1752,14 @@ pub(crate) fn lower_let(
     let (v, miss, js) = if param.is_some() {
         let raw = super::lower_expr(ctx, init)?;
         crate::facts_consumed::used();
-        let (mut v, miss) = derive(ctx, &raw);
+        let register = match init {
+            Expr::LocalGet(p) => ctx.iom.registers.get(p).cloned(),
+            _ => None,
+        };
+        let (mut v, miss) = match register {
+            Some(register) => crate::codegen::int_arg::pair(ctx.block(), &register),
+            None => derive(ctx, &raw),
+        };
         if sabotaged("iomparam") {
             v = ctx.block().add(I64, &v, "1");
         }

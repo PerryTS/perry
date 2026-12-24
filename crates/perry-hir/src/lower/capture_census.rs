@@ -8,6 +8,8 @@ use crate::ir::*;
 use crate::types::LocalId;
 use crate::walker::walk_expr_children;
 
+use super::shared_mutable_capture::forwarded_captures;
+
 /// Drop every id that does not denote exactly ONE binding in the region.
 ///
 /// LocalIds restart per closure scope (#5143 family): inside a CJS module
@@ -62,9 +64,12 @@ pub(super) struct DeclCensus {
 }
 
 impl DeclCensus {
-    pub(super) fn of_body(params: &[Param], body: &[Stmt]) -> Self {
+    /// `constructed` are the class expressions constructed where they stand:
+    /// the construction captures.
+    pub(super) fn of_body(params: &[Param], body: &[Stmt], constructed: HashSet<String>) -> Self {
         let mut census = DeclCensus::default();
         let mut walker = CensusWalker::new(&mut census);
+        walker.constructed = constructed;
         let scope = walker.open_scope();
         walker.params(params, scope);
         walker.stmts(body, scope, 0, true);
@@ -111,8 +116,9 @@ impl DeclCensus {
 pub(super) struct CensusWalker<'a> {
     census: &'a mut DeclCensus,
     next_scope: u32,
-    /// Ids captured by a class registration seen so far.
+    /// Ids captured by a class registration or construction seen so far.
     captured: HashSet<LocalId>,
+    constructed: HashSet<String>,
     /// Ids declared in the cases before the current one: this one can be
     /// entered without them.
     skippable: Vec<LocalId>,
@@ -124,6 +130,7 @@ impl<'a> CensusWalker<'a> {
             census,
             next_scope: 0,
             captured: HashSet::new(),
+            constructed: HashSet::new(),
             skippable: Vec::new(),
         }
     }
@@ -217,7 +224,22 @@ impl<'a> CensusWalker<'a> {
             } => {
                 self.stmts(body, scope, loop_depth, false);
                 if let Some(c) = catch {
-                    self.stmts(&c.body, scope, loop_depth, false);
+                    let mut body = c.body.as_slice();
+                    // The declaration of the parameter: a `var` of its name can
+                    // only stand in the rest of the body.
+                    if let [Stmt::Let {
+                        id,
+                        name,
+                        init: Some(Expr::LocalGet(caught)),
+                        ..
+                    }, rest @ ..] = body
+                    {
+                        if c.param.as_ref().is_some_and(|(param, _)| param == caught) {
+                            self.declare(*id, name, scope, true);
+                            body = rest;
+                        }
+                    }
+                    self.stmts(body, scope, loop_depth, false);
                 }
                 if let Some(fin) = finally {
                     self.stmts(fin, scope, loop_depth, false);
@@ -277,6 +299,9 @@ impl<'a> CensusWalker<'a> {
                         }
                     }
                 }
+            }
+            Expr::New { class_name, .. } if self.constructed.contains(class_name) => {
+                self.captured.extend(forwarded_captures(expr))
             }
             _ => {}
         }

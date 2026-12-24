@@ -1778,7 +1778,6 @@ pub(super) fn steps_json(before: GcStepSnapshot, after: GcStepSnapshot) -> serde
 
 // ---------------------------------------------------------------------------
 // Phase A — precise root tracking via shadow stack
-// (docs/generational-gc-plan.md Phase A)
 // ---------------------------------------------------------------------------
 //
 // Each compiled function gets a *shadow-stack frame* that holds the

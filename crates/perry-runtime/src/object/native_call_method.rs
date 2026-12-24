@@ -66,7 +66,6 @@ use disposal::{
     js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
 };
 pub(crate) use handle_methods::try_dispatch_handle_method_value;
-pub(crate) use namespace_override::try_dispatch_namespace_method_value;
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
@@ -1138,6 +1137,15 @@ unsafe fn native_call_method_tower_keyed(
     key.text = key.text();
     // The three arms below answer for a heap cell only.
     let is_cell = JSValue::from_bits(object.to_bits()).is_pointer();
+    // An own member of a native namespace (`process.cwd()` on a value): one
+    // read of the member, then its call. No probe below claims such a receiver.
+    if let (true, Some(name)) = (is_cell, key.text) {
+        if let Some(result) =
+            super::native_module::try_namespace_member_call(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
     // A builtin method of a plain Node Buffer (`buffer_dispatch`): no probe
     // below claims such a receiver, and each costs more than the method.
     if let (true, Some(name)) = (is_cell, key.text) {
@@ -2485,7 +2493,7 @@ unsafe fn native_call_method_tower_keyed(
     // SIGSEGV when it NaN-unboxed the result and dereferenced it as a
     // pointer — but that masked typo'd method calls as silent no-ops
     // and was the single largest source of cascading parity failures
-    // (`test_parity_timers` hung waiting on `timers.setTimeout` which
+    // (`node-suite/timers/module-surface` hung waiting on `timers.setTimeout` which
     // silently no-op'd; many other parity tests truncated mid-script
     // when an unimplemented binding's method silently no-op'd inside
     // the surrounding async path). Now we throw the standard `<prop>

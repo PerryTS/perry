@@ -206,15 +206,7 @@ pub(super) unsafe fn tee_source_enqueue(
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let held = super::state::Held::new(&scope, id);
         let chunk_root = scope.root_nanbox_u64(chunk_bits);
-        let size =
-            super::readable_strategy_size_to_number(perry_runtime::closure::js_closure_call1(
-                size_cb as *const ClosureHeader,
-                perry_runtime::closure::plain_call_receiver(),
-                chunk,
-            ));
-        if size.is_nan() || size < 0.0 || size.is_infinite() {
-            super::throw_invalid_readable_strategy_size(held.id(), size);
-        }
+        let size = super::controller::strategy_size(id, size_cb, chunk);
         (size, held.id(), chunk_root.get_nanbox_u64())
     } else if is_byte_stream {
         (byob::chunk_byte_length(chunk_bits), id, chunk_bits)
@@ -277,7 +269,7 @@ pub(super) unsafe fn tee_schedule_pull_demand(source: usize) {
     // pipeline: `sourceReader.read()` can consume its first chunk immediately,
     // so Node pays only the queued fanout/reaction cycle. Sending that case
     // through `tee_demand_hop` added a third observable promise generation
-    // (test_gap_stream_tee_tick_parity: first delivery after t2 instead of
+    // (node-suite/stream/stream-tee-tick-parity: first delivery after t2 instead of
     // Node's t1). Keep the extra cold-start hop only for an empty source whose
     // producer still has to run; that is the Flight cadence #6657 calibrated.
     let has_buffered_chunk = rs_rec(RsRef(source))
@@ -388,10 +380,6 @@ extern "C" fn tee_pull_microtask(
             }
         };
         let chunk = chunk.map(|bits| scope.root_nanbox_u64(bits));
-        // A tee source read is consumer progress, including a pending read
-        // on an empty transform output. Use the same backpressure release as
-        // default/BYOB readers and pipeTo so parked transform writes can run.
-        super::transform::transform_release_writes(source.id());
         match chunk {
             Some(bits) => {
                 // Pipeline is warm from the first delivery on — later
@@ -650,7 +638,7 @@ mod tests {
             let second =
                 super::super::js_readable_stream_get_reader(super::super::stream_value(second));
 
-            let write = super::super::transform::transform_write(writable, 1.0);
+            let write = super::super::tests::write_chunk(writable, 1.0);
             perry_runtime::promise::js_promise_run_microtasks();
             assert_eq!(perry_runtime::promise::js_promise_state(write), 0);
 
@@ -663,7 +651,7 @@ mod tests {
             perry_runtime::promise::js_promise_run_microtasks();
             assert_eq!(perry_runtime::promise::js_promise_state(second_read), 1);
 
-            let write = super::super::transform::transform_write(writable, 2.0);
+            let write = super::super::tests::write_chunk(writable, 2.0);
             perry_runtime::promise::js_promise_run_microtasks();
             assert_eq!(perry_runtime::promise::js_promise_state(write), 0);
             let first_read = super::super::js_reader_read(first);

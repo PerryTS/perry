@@ -180,3 +180,31 @@ fn require_resolve_builtin_identity_beats_installed_package() {
         );
     }
 }
+
+/// The resolver takes `index.ts` for an import of `index.js`. That source is an
+/// ES module here and has no CommonJS record to import.
+#[test]
+fn a_package_with_an_es_source_beside_its_commonjs_entry_is_no_static_edge() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let package = dir.path().join("node_modules/side");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"side","main":"index.js"}"#,
+    )
+    .unwrap();
+    fs::write(package.join("index.js"), "exports.a = 1;\n").unwrap();
+    let entry = dir.path().join("entry.cjs");
+    let packages = HashSet::from(["side".to_string()]);
+    let source = "exports.a = require('side').a;\n";
+    let wrap = || wrap_commonjs_for_target(source, &entry, None, false, Some(&packages));
+    let record = format!("import {{ {} as", perry_hir::CJS_RECORD_EXPORT);
+    assert!(wrap().contains(&record), "a CommonJS entry is an edge");
+    fs::write(package.join("index.ts"), "export const a = 1;\n").unwrap();
+    let wrapped = wrap();
+    assert!(!wrapped.contains(&record), "{wrapped}");
+    assert!(
+        wrapped.contains("node_modules/side/index.ts\";"),
+        "{wrapped}"
+    );
+}

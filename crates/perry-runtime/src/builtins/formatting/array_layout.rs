@@ -11,6 +11,8 @@
 //! with the indentation it will be printed with added back (`node_len`), so
 //! the decisions are node's.
 
+use super::colors::{styled, uncoloured};
+
 /// node `inspectDefaultOptions.breakLength`.
 pub(crate) const BREAK_LENGTH: usize = 80;
 /// node `inspectDefaultOptions.compact`.
@@ -40,11 +42,11 @@ fn string_width(s: &str) -> usize {
 /// The `.length` node sees for an entry whose continuation lines will be
 /// printed `child_indent` columns further right than they are in `text`.
 fn node_len(text: &str, child_indent: usize) -> usize {
-    utf16_len(text) + text.matches('\n').count() * child_indent
+    utf16_len(&uncoloured(text)) + text.matches('\n').count() * child_indent
 }
 
 fn node_width(text: &str, child_indent: usize) -> usize {
-    string_width(text) + text.matches('\n').count() * child_indent
+    string_width(&uncoloured(text)) + text.matches('\n').count() * child_indent
 }
 
 /// node `isBelowBreakLength` with `base === ''`.
@@ -173,6 +175,14 @@ pub(crate) fn reduce_array_entries(
     array_body(entries, depth, pad_start, compact, 0, 0)
 }
 
+/// A view that lies below the depth shown is only named. Not part of
+/// `format_view`, of which there is one per element kind.
+#[inline(never)]
+fn view_past_depth(name: &str, len: usize, depth: usize) -> Option<String> {
+    (len > 0 && depth > super::inspect_settings().depth)
+        .then(|| super::special(format!("[{name}]")))
+}
+
 pub(crate) fn format_view(
     owner: usize,
     name: &str,
@@ -180,6 +190,9 @@ pub(crate) fn format_view(
     depth: usize,
     element: impl Fn(usize) -> String,
 ) -> String {
+    if let Some(named) = view_past_depth(name, len, depth) {
+        return named;
+    }
     let mut prefix = format!("{name}({len}) ");
     let max = super::inspect_settings().max_array_length;
     let shown = len.min(max.unwrap_or(100));
@@ -192,12 +205,21 @@ pub(crate) fn format_view(
     {
         if crate::symbol::symbol_property_is_enumerable(owner, key) {
             entries.push(format!(
-                "Symbol(Symbol.toStringTag): {}",
-                quote_inspect_string(&tag)
+                "{}: {}",
+                styled("Symbol(Symbol.toStringTag)", "symbol"),
+                styled(quote_inspect_string(&tag), "string")
             ));
         } else if !tag.is_empty() && tag != name {
             prefix.push_str(&format!("[{tag}] "));
         }
+    }
+    let flavour = if name.starts_with("Big") {
+        "bigint"
+    } else {
+        "number"
+    };
+    for entry in entries.iter_mut().take(shown) {
+        *entry = styled(std::mem::take(entry), flavour);
     }
     let body = array_body(
         entries,
@@ -283,7 +305,11 @@ pub(crate) fn quote_inspect_string(s: &str) -> String {
 /// quoted piece per source line, joined with ` +`.
 pub(crate) fn inspect_string_value(s: &str, depth: usize) -> String {
     let break_length = super::inspect_settings().break_length;
-    inspect_string_pieces(s, depth, break_length as f64).join(STRING_PIECE_SEPARATOR)
+    inspect_string_pieces(s, depth, break_length as f64)
+        .into_iter()
+        .map(|piece| styled(piece, "string"))
+        .collect::<Vec<_>>()
+        .join(STRING_PIECE_SEPARATOR)
 }
 
 pub(super) const STRING_PIECE_SEPARATOR: &str = " +\n  ";

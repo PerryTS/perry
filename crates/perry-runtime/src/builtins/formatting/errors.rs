@@ -83,7 +83,7 @@ unsafe fn format_error_array(arr_ptr: *const crate::array::ArrayHeader, depth: u
     // line; a sparse Array's far elements come from its named layout.
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(arr_ptr as i64));
-    let parts = super::value_repr::array_entries(&arr, |elem| {
+    let parts = super::value_repr::array_entries(&arr, depth, |elem| {
         super::value_repr::ArrayEntry::new(format_jsvalue_for_json(elem, depth + 1), false)
     });
     let mut out = String::from("[");

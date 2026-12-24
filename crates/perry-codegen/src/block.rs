@@ -75,6 +75,15 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
             == crate::gc_call_effects::GcCallEffect::CannotCollect)
 }
 
+/// A direct call of `name` cannot collect.
+pub(crate) fn never_collects(counter: &RegCounter, name: &str) -> bool {
+    name.starts_with("llvm.")
+        || name.starts_with("js_shadow_")
+        || name.starts_with("js_write_barrier")
+        || counter.gc_effects().classify_direct_callee(name)
+            == crate::gc_call_effects::GcCallEffect::CannotCollect
+}
+
 impl LlBlock {
     pub(crate) fn retain_byte_owner_root_slot(&mut self, slot: &str) {
         self.counter.retain_byte_owner_root_slot(slot);
@@ -104,19 +113,15 @@ impl LlBlock {
         if std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("owner_call_edge") {
             return;
         }
-        if callee.is_some_and(|name| {
-            name.starts_with("llvm.")
-                || name.starts_with("js_shadow_")
-                || name.starts_with("js_write_barrier")
-                || self.counter.gc_effects().classify_direct_callee(name)
-                    == crate::gc_call_effects::GcCallEffect::CannotCollect
-        }) {
+        if callee.is_some_and(|name| never_collects(&self.counter, name)) {
             return;
         }
         let slots = self.counter.byte_owner_root_slots();
-        if slots.is_empty() {
-            return;
-        }
+        self.keep_byte_owners(&slots);
+    }
+
+    /// Read `slots` into empty instructions LLVM cannot remove.
+    pub(crate) fn keep_byte_owners(&mut self, slots: &[String]) {
         // Bound register operands even in a function with many byte locals.
         // These markers are on call edges, never on a bare element access.
         for group in slots.chunks(4) {
@@ -152,6 +157,10 @@ impl LlBlock {
             i64_from_double: HashMap::new(),
             double_from_i64: HashMap::new(),
         }
+    }
+
+    pub(crate) fn counter(&self) -> &RegCounter {
+        &self.counter
     }
 
     pub fn is_terminated(&self) -> bool {

@@ -44,7 +44,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CORPUS_DIR = REPO / "experiments" / "llvm-inprocess-spike"
+CORPUS_DIR = REPO / "crates/perry-codegen/tests/fixtures/llvm-corpus"
 
 # form label -> (regex, corpora that must carry it, why the reader cares)
 #
@@ -129,7 +129,7 @@ def check(root: Path) -> list[str]:
     problems: list[str] = []
     corpora: dict[str, str] = {}
     for name in CORPORA:
-        path = root / "experiments" / "llvm-inprocess-spike" / name
+        path = root / "crates/perry-codegen/tests/fixtures/llvm-corpus" / name
         if not path.is_file():
             problems.append(f"{name}: tracked corpus is missing")
             continue

@@ -14,6 +14,7 @@
 //!   break; `URLSearchParams Iterator {  }` when nothing is left.
 
 use super::array_layout::{inspect_string_pieces, inspect_string_value, STRING_PIECE_SEPARATOR};
+use super::colors::styled;
 use super::inspect_settings;
 use super::value_repr::{array_body, hidden_length_entry, ArrayEntry};
 use crate::object::ObjectHeader;
@@ -74,7 +75,7 @@ fn format_params(name: &str, pairs: &[(String, String)]) -> String {
         || name.to_string(),
         pairs,
         inspect_settings().break_length as f64,
-        |quoted| quoted,
+        |quoted| styled(quoted, "string"),
     )
 }
 

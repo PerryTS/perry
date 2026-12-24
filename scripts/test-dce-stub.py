@@ -71,7 +71,7 @@ def main():
     assert seen.returncode == 0 and seen.stdout == want_stopped, seen
 
     # Once a false inactive claim (CXCHK0 findings, accepted witness
-    # language/array/test_gap_10086): the iterator's `return` that
+    # language/array/array-destructuring-fast-path): the iterator's `return` that
     # destructuring runs is reached now, so removal keeps it.
     closing = fixtures / "false-inactive.ts"
     want = oracle(closing)

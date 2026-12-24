@@ -1,5 +1,5 @@
 'use strict';
-// CommonJS half of test_gap_10448_stream_subclass_heritage.ts: the exact
+// CommonJS half of node-suite/stream/stream-subclass-heritage.ts: the exact
 // shape nodemailer uses everywhere (`const { Transform } =
 // require('stream'); class X extends Transform`), plus the sibling
 // Writable/Readable/Duplex destructured shapes the issue lists as broken

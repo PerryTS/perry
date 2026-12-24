@@ -862,7 +862,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
         // `arr.entries()` / `arr.values()` etc. as non-escaping and scalar-
         // replaces the literal into per-element allocas. Subsequent
         // `js_array_at(NULL, i)` then reads garbage and returns undefined
-        // (issue #91 follow-up: gap test_gap_array_methods regression).
+        // (issue #91 follow-up: gap language/array/array-methods regression).
         Expr::ArrayAt { array, index } => {
             walk(array, out);
             walk(index, out);

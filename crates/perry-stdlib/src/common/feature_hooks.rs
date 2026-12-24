@@ -155,6 +155,7 @@ pub extern "C" fn js_stdlib_install_crypto() {
     perry_runtime::feature_hooks::js_runtime_install_bigint();
     install_once!({
         super::dispatch::install_crypto();
+        perry_runtime::builtins::install_key_printer();
     });
 }
 

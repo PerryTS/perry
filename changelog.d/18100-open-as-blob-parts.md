@@ -1,0 +1,1 @@
+- A blob from `fs.openAsBlob` or `node:stream/consumers` works as a part of `new Blob()` and `new File()`, as a `FormData` entry and in `URL.createObjectURL`. A part and an entry were the text `[object Object]`, and `createObjectURL` threw.

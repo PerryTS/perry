@@ -11,7 +11,7 @@
 //! error-code mapping). `turnloop_tls::asynchronous::TlsStream` is the
 //! futures-io shape of the identical state machine; it is not used here
 //! because it needs a `turnloop_io::ExecutorHandle`, and Perry drives its own
-//! `turnloop::Loop` (see `docs/turnloop/p5-report.md`, "Why sans-I/O").
+//! `turnloop::Loop`.
 //!
 //! # Why this unblocks `socket.upgradeToTLS`
 //!
@@ -79,6 +79,8 @@ struct Buffers {
     /// back the same `EncodeTlsData` state and succeeds.
     grow_scratch: Option<usize>,
     failed: Option<String>,
+    /// The certificate of the server that `failed` says is another host's.
+    other_host: Option<Vec<u8>>,
 }
 
 /// One step's outcome.
@@ -141,6 +143,8 @@ pub struct TlsSession {
     server_name: Option<rustls::pki_types::ServerName<'static>>,
     /// The server's side of the connection; a client session has none.
     accepted: Option<Arc<Accepted>>,
+    /// What a client whose program judges the server's name asks it with.
+    asked: Option<Box<Asked>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -197,6 +201,7 @@ impl TlsSession {
             session,
             server_name,
             accepted: None,
+            asked: None,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -210,6 +215,7 @@ impl TlsSession {
                 peer_closed: false,
                 grow_scratch: None,
                 failed: None,
+                other_host: None,
             },
             handshaking: true,
             handshake_reported: false,
@@ -237,6 +243,24 @@ impl TlsSession {
     /// request keeps when it sends no SNI.
     pub fn server_name(&self) -> Option<&rustls::pki_types::ServerName<'static>> {
         self.server_name.as_ref()
+    }
+
+    /// The server a `checkServerIdentity` has to judge, once the handshake is
+    /// done. As in Node it is asked only about a chain that verified.
+    pub fn peer_to_judge(&self) -> Option<PeerToJudge> {
+        let asked = self.asked.as_deref()?;
+        let facts = crate::tls::HandshakeFacts::from_session(
+            self,
+            &asked.host,
+            asked.rejects,
+            Some(&asked.config),
+        );
+        facts.authorized.then(|| PeerToJudge {
+            host: asked.host.clone(),
+            rejects: asked.rejects,
+            certificate: facts.peer,
+            issuers: facts.issuers,
+        })
     }
 
     pub(crate) fn accepted(&self) -> Option<&Accepted> {
@@ -279,18 +303,7 @@ impl TlsSession {
             Session::Client(c) => c.negotiated_cipher_suite(),
             Session::Server(s) => s.negotiated_cipher_suite(),
         }?;
-        let standard = format!("{:?}", suite.suite()).replace("TLS13_", "TLS_");
-        let openssl = match standard.as_str() {
-            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" => "ECDHE-RSA-AES128-GCM-SHA256",
-            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" => "ECDHE-RSA-AES256-GCM-SHA384",
-            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" => "ECDHE-ECDSA-AES128-GCM-SHA256",
-            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384" => "ECDHE-ECDSA-AES256-GCM-SHA384",
-            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-RSA-CHACHA20-POLY1305",
-            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-ECDSA-CHACHA20-POLY1305",
-            other => other,
-        }
-        .to_owned();
-        Some((openssl, standard))
+        Some(perry_tls_session::cipher_names(suite.suite()))
     }
 
     pub fn peer_closed(&self) -> bool {
@@ -302,6 +315,14 @@ impl TlsSession {
     /// code followed by rustls's own text.
     pub fn failure(&self) -> Option<&str> {
         self.buffers.failed.as_deref()
+    }
+
+    /// Set when the session failed because the certificate is another host's.
+    pub fn other_host(&self) -> Option<OtherHost> {
+        Some(OtherHost {
+            host: self.server_name.as_ref()?.to_str().into_owned(),
+            certificate: self.buffers.other_host.clone()?,
+        })
     }
 
     /// Hand ciphertext that arrived on the socket to the session.
@@ -403,6 +424,8 @@ fn step<E: Endpoint>(tls: &mut E, b: &mut Buffers) -> Action {
     let mut discard = discard;
     let action = match state {
         Err(error) => {
+            b.other_host = perry_tls_session::verify::name_mismatch(&error)
+                .map(|mismatch| mismatch.leaf.clone());
             b.failed = Some(match perry_tls_session::not_tls_code(&error, &b.input) {
                 Some(code) => format!("{code}: {error}"),
                 None => node_message(&error),
@@ -542,72 +565,98 @@ fn flush_scratch(b: &mut Buffers) {
 /// reports for a handshake failure. The text is Node's where the error carries
 /// what Node builds it from, and rustls's own otherwise.
 pub fn node_message(error: &rustls::Error) -> String {
-    let text = match error {
-        rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidForNameContext {
-            expected,
-            presented,
-        }) => altname_reason(expected, presented),
-        _ => crate::tls::node_cause(error).map(|(_, text)| text.to_string()),
-    };
-    let text = text.unwrap_or_else(|| error.to_string());
+    let text = perry_tls_session::verify::node_text(error);
     format!("{}: {text}", node_code(error))
 }
 
-/// The reason Node's `tls.checkServerIdentity` gives for a name the certificate
-/// does not cover, rebuilt from the names rustls reports. `presented` holds
-/// webpki's `Debug` form of each subjectAltName entry (`DnsName("a")`,
-/// `IpAddress(1.2.3.4)`, `UniformResourceIdentifier("u")`); Node lists them in
-/// OpenSSL's `subjectaltname` spelling. An entry webpki keeps no value for (an
-/// email address, a directory name) is left out. `None` when Node's reason
-/// names the subject CN (a certificate without a DNS name), which rustls does
-/// not report.
-fn altname_reason(
-    expected: &rustls::pki_types::ServerName<'_>,
-    presented: &[String],
-) -> Option<String> {
-    let inner = |name: &str, head: &str| {
-        let rest = name.strip_prefix(head)?;
-        rest.strip_suffix("\")")
-            .or_else(|| rest.strip_suffix(')'))
-            .map(str::to_owned)
-    };
-    let (mut has_dns, mut ips, mut altnames) = (false, Vec::new(), Vec::new());
-    for name in presented {
-        if let Some(host) = inner(name, "DnsName(\"") {
-            has_dns = true;
-            altnames.push(format!("DNS:{host}"));
-        } else if let Some(ip) = inner(name, "IpAddress(") {
-            // OpenSSL prints an IPv6 SAN as eight `%X` groups; Node's IP list
-            // holds the canonical form.
-            match ip.parse::<std::net::IpAddr>() {
-                Ok(std::net::IpAddr::V6(v6)) => {
-                    let groups: Vec<String> =
-                        v6.segments().iter().map(|g| format!("{g:X}")).collect();
-                    altnames.push(format!("IP Address:{}", groups.join(":")));
-                    ips.push(v6.to_string());
-                }
-                _ => {
-                    altnames.push(format!("IP Address:{ip}"));
-                    ips.push(ip);
-                }
-            }
-        } else if let Some(uri) = inner(name, "UniformResourceIdentifier(\"") {
-            altnames.push(format!("URI:{uri}"));
+/// A server refused because its certificate is for other hosts.
+#[derive(Clone, Debug)]
+pub struct OtherHost {
+    pub host: String,
+    pub certificate: Vec<u8>,
+}
+
+impl OtherHost {
+    /// What `tls.checkServerIdentity` returns for it.
+    pub fn error(&self) -> Option<f64> {
+        unsafe extern "C" {
+            fn js_tls_identity_error(
+                host: *const u8,
+                host_len: usize,
+                certificate: *const u8,
+                certificate_len: usize,
+            ) -> f64;
         }
+        // SAFETY: both slices live through the call.
+        let error = unsafe {
+            js_tls_identity_error(
+                self.host.as_ptr(),
+                self.host.len(),
+                self.certificate.as_ptr(),
+                self.certificate.len(),
+            )
+        };
+        Some(error).filter(|it| perry_ffi::JsValue::from_bits(it.to_bits()).is_pointer())
     }
-    match expected {
-        rustls::pki_types::ServerName::IpAddress(ip) => Some(format!(
-            "IP: {} is not in the cert's list: {}",
-            std::net::IpAddr::from(*ip),
-            ips.join(", ")
-        )),
-        rustls::pki_types::ServerName::DnsName(host) if has_dns => Some(format!(
-            "Host: {}. is not in the cert's altnames: {}",
-            // Node drops a fully qualified name's own dot before adding one.
-            host.as_ref().trim_end_matches('.'),
-            altnames.join(", ")
-        )),
-        _ => None,
+}
+
+struct Asked {
+    host: String,
+    rejects: bool,
+    config: crate::tls::TlsClientConfigData,
+}
+
+/// A server with a verified chain, whose name the program judges.
+pub struct PeerToJudge {
+    host: String,
+    /// Whether a refusal ends the connection (`rejectUnauthorized`).
+    pub rejects: bool,
+    certificate: Vec<u8>,
+    issuers: crate::PeerIssuers,
+}
+
+impl PeerToJudge {
+    /// What `callback(host, certificate)` returns, or `Err` with what it threw.
+    pub fn ask(&self, callback: f64) -> Result<f64, f64> {
+        unsafe extern "C" {
+            fn js_tls_ask_identity(
+                callback: f64,
+                host: *const u8,
+                host_len: usize,
+                certificate: *const u8,
+                certificate_len: usize,
+                sent: *const u8,
+                sent_len: usize,
+                trusted: *const u8,
+                trusted_len: usize,
+                default_roots: i32,
+                threw: &mut i32,
+            ) -> f64;
+        }
+        let mut threw = 0;
+        let (host, certificate) = (self.host.as_bytes(), &self.certificate);
+        let (sent, trusted) = (&self.issuers.sent, &self.issuers.trusted);
+        // SAFETY: every slice lives through the call.
+        let answer = unsafe {
+            js_tls_ask_identity(
+                callback,
+                host.as_ptr(),
+                host.len(),
+                certificate.as_ptr(),
+                certificate.len(),
+                sent.as_ptr(),
+                sent.len(),
+                trusted.as_ptr(),
+                trusted.len(),
+                i32::from(self.issuers.trusts_default_roots),
+                &mut threw,
+            )
+        };
+        if threw != 0 {
+            Err(answer)
+        } else {
+            Ok(answer)
+        }
     }
 }
 
@@ -620,73 +669,48 @@ pub fn server_name(name: &str) -> Result<rustls::pki_types::ServerName<'static>,
         .map_err(|_| format!("ERR_TLS_CERT_ALTNAME_INVALID: invalid servername {name:?}"))
 }
 
-/// A [`TlsSession::failure`] as Node's `err.code` and `err.message`. Node
-/// reports a handshake failure as an `Error` carrying `.code` and OpenSSL's
-/// text; rustls has its own text, so the codes Node users test for get Node's
-/// words and anything else keeps rustls's.
+/// A [`node_message`] as Node's `err.code` and `err.message`.
 pub fn node_failure(failure: &str) -> (&str, String) {
-    let (code, rustls_message) = failure
+    let (code, text) = failure
         .split_once(':')
         .unwrap_or(("ERR_TLS_HANDSHAKE_FAILED", failure));
-    let rustls_message = rustls_message.trim_start();
-    let message = match code {
-        "DEPTH_ZERO_SELF_SIGNED_CERT" => "self-signed certificate".to_string(),
-        "UNABLE_TO_VERIFY_LEAF_SIGNATURE" => "unable to verify the first certificate".to_string(),
-        "CERT_HAS_EXPIRED" => "certificate has expired".to_string(),
-        "CERT_NOT_YET_VALID" => "certificate is not yet valid".to_string(),
-        "CERT_REVOKED" => "certificate revoked".to_string(),
-        "ERR_TLS_CERT_ALTNAME_INVALID" => {
-            format!("Hostname/IP does not match certificate's altnames: {rustls_message}")
-        }
-        _ => rustls_message.to_string(),
-    };
-    (code, message)
+    (code, text.trim_start().to_owned())
 }
 
-/// Node's cause code alone, for `err.code`.
-pub fn node_code(error: &rustls::Error) -> &'static str {
-    use rustls::{Error, PeerIncompatible::*};
-    match error {
-        Error::NoCertificatesPresented => return "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
-        Error::PeerIncompatible(
-            Tls12NotOffered | Tls12NotOfferedOrEnabled | SupportedVersionsExtensionRequired,
-        ) => return "ERR_SSL_UNSUPPORTED_PROTOCOL",
-        _ => {}
-    }
-    crate::tls::node_cause(error)
-        .map(|(code, _)| code)
-        .unwrap_or_else(|| turnloop_tls::node_error_code(error))
-}
+pub use perry_tls_session::verify::node_code;
 
 /// Construct a pure client codec for an independently owned phase-C transport.
 /// The caller stores this session in its existing connection record and owns
 /// all driver submissions; this function has no transport or JS side effects.
-/// Without a `ca` the platform's roots are trusted; an empty one trusts nothing.
+/// With `custom_identity` the caller must ask the program about
+/// [`TlsSession::peer_to_judge`] before it uses the connection.
 pub fn open_client_session(
     servername: &str,
     verify: bool,
     alpn: Vec<Vec<u8>>,
-    ca: Option<Vec<Vec<u8>>>,
+    context: crate::ClientContext,
+    custom_identity: bool,
 ) -> Result<TlsSession, String> {
-    let config = crate::tls::TlsClientConfigData::for_alpn(alpn, ca);
-    let config = crate::tls::build_client_config(verify, Some(&config))?;
-    TlsSession::client(config, server_name(servername)?)
+    let data = crate::tls::TlsClientConfigData::for_alpn(alpn, context, custom_identity);
+    let data = data.with_verifier();
+    let config = crate::tls::build_client_config(verify, Some(&data))?;
+    let mut session = TlsSession::client(config, server_name(servername)?)?;
+    session.asked = custom_identity.then(|| {
+        Box::new(Asked {
+            host: servername.to_owned(),
+            rejects: verify,
+            config: data,
+        })
+    });
+    Ok(session)
 }
 
 #[cfg(test)]
 mod node_failure_tests {
-    use super::{altname_reason, node_failure};
-    use rustls::pki_types::ServerName;
+    use super::node_failure;
 
     #[test]
-    fn node_codes_get_node_text() {
-        assert_eq!(
-            node_failure("UNABLE_TO_VERIFY_LEAF_SIGNATURE: x"),
-            (
-                "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-                "unable to verify the first certificate".to_string()
-            )
-        );
+    fn a_failure_is_its_code_and_text() {
         assert_eq!(
             node_failure("ERR_SSL_PROTOCOL_ERROR: rustls text"),
             ("ERR_SSL_PROTOCOL_ERROR", "rustls text".to_string())
@@ -694,37 +718,6 @@ mod node_failure_tests {
         assert_eq!(
             node_failure("no code"),
             ("ERR_TLS_HANDSHAKE_FAILED", "no code".to_string())
-        );
-    }
-
-    // Node 26.12.1 on a leaf with SANs DNS:localhost, IP:10.0.0.1, IP:::1,
-    // URI:spiffe://x/y, email:a@b.c (webpki reports the email as `Unsupported`).
-    #[test]
-    fn altname_reason_is_node_check_server_identity_text() {
-        let presented: Vec<String> = [
-            "DnsName(\"localhost\")",
-            "IpAddress(10.0.0.1)",
-            "IpAddress(0::1)",
-            "UniformResourceIdentifier(\"spiffe://x/y\")",
-            "Unsupported(0x01)",
-        ]
-        .map(str::to_string)
-        .to_vec();
-        let dns = ServerName::try_from("example.com").unwrap();
-        assert_eq!(
-            altname_reason(&dns, &presented).unwrap(),
-            "Host: example.com. is not in the cert's altnames: DNS:localhost, \
-             IP Address:10.0.0.1, IP Address:0:0:0:0:0:0:0:1, URI:spiffe://x/y"
-        );
-        let ip = ServerName::try_from("127.0.0.1").unwrap();
-        assert_eq!(
-            altname_reason(&ip, &presented).unwrap(),
-            "IP: 127.0.0.1 is not in the cert's list: 10.0.0.1, ::1"
-        );
-        // Node names the subject CN here; rustls does not report it.
-        assert_eq!(
-            altname_reason(&dns, &["IpAddress(10.0.0.1)".to_string()]),
-            None
         );
     }
 }

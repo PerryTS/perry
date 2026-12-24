@@ -43,6 +43,7 @@ pub(crate) fn lower_bits(
             drop_bounds: false,
             in_bounds: false,
             held: None,
+            fixed: None,
         };
         let ptr = super::emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let fast = ctx.block().load(I64, &ptr);

@@ -3223,6 +3223,10 @@
       "name": "MICROTASK_RUN_DEPTH"
     },
     {
+      "file": "crates/perry-runtime/src/promise/microtasks.rs",
+      "name": "TICK_THROWS"
+    },
+    {
       "file": "crates/perry-runtime/src/promise/mod.rs",
       "name": "ASYNC_BOX_EXECUTION_REFS"
     },

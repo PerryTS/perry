@@ -297,7 +297,7 @@ export function barrier(p: Promise<void>, ms: number): Promise<void> {
  * every fixture in this set fail for the wrong reason. The one-shot guard here
  * gives `once` semantics over the method both implementations have.
  * (`typeof session.once` is probed on its own in
- * `test_gap_http2_e2e_streams.ts`.)
+ * `node-suite/http2/http2-e2e-streams.ts`.)
  */
 export function waitEvent(target: any, event: string, ms: number): Promise<boolean> {
   return withTimeout<boolean>(

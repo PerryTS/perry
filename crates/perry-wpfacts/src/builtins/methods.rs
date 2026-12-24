@@ -867,9 +867,14 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         TokKind::ObjectProto => proto_method(m, t, t, key, call),
         TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind.clone() {
             TmplKind::Arr { .. } => array_method(m, t, name.as_deref(), call),
-            TmplKind::BObj { what, .. } => match key {
-                Key::Any(_) => bobj_method_computed(m, t, what, key, call),
-                Key::Named(_) => bobj_method(m, t, what, name.as_deref(), call),
+            TmplKind::BObj { what, .. } => match (key, name.as_deref()) {
+                (Key::Any(_), _) => bobj_method_computed(m, t, what, key, call),
+                (Key::Named(_), Some(n)) => bobj_method(m, t, what, Some(n), call),
+                // A well-known-symbol key no description names (above).
+                (Key::Named(a), None) => {
+                    let n = m.atoms[a as usize].clone();
+                    bobj_symbol_method(m, t, what, &n, call)
+                }
             },
             _ => {}
         },
@@ -938,6 +943,53 @@ fn bobj_method_computed(m: &mut Model, t: Tok, what: &'static str, key: Key, cal
     }
 }
 
+/// The realm declaration a builtin object of kind `what` reads its members
+/// from first: the prototype a realm declaration births it with
+/// (`members::realm_born`), a view's (`loads::view_chain`), the kind's realm
+/// holder (`realm_holder`). `None`: the realm declares none for the kind.
+fn bobj_chain_start(
+    m: &Model,
+    what: &'static str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    members::realm_born(what)
+        .or_else(|| loads::view_chain(Some(what)))
+        .or_else(|| {
+            let h = super::realm_holder(m, members::bobj_family(what), Some(what))?;
+            members::realm_entry(m.declarations.shape(h).name)
+        })
+}
+
+/// A well-known-symbol method of builtin object `t` (kind `what`) that no
+/// description names (ECMA-262 13.3.6.1, 10.1.8.1 OrdinaryGet): the member
+/// of the kind's declared chain under that symbol. Where the realm declares
+/// that member as the same function a string key of the chain holds
+/// (`members::realm_chain_same_function`: Web IDL 3.7.9, the `@@iterator`
+/// of a pair iterable is the function object of its `entries`), the call
+/// runs that function: the named call of the string key, by the arm it
+/// takes, beside what a store under the symbol may have put there. Any
+/// other member is `realm_born_method`'s: a function the runtime declares
+/// runs its declaration, a function nothing describes is unknown code, a
+/// primitive or an absent key calls nothing, a key a store may have written
+/// runs what was stored. A kind the realm declares no chain for may hold
+/// any function: an unknown method. The call never returns its receiver by
+/// default.
+fn bobj_symbol_method(m: &mut Model, t: Tok, what: &'static str, name: &str, call: CallId) {
+    let why = format!("argument of a symbol method of {what}");
+    let Some(start) = bobj_chain_start(m, what) else {
+        return unknown_method(m, call, &why);
+    };
+    let Some(same) = members::realm_chain_same_function(start, name) else {
+        return realm_born_method(m, t, start, name, call, &why);
+    };
+    let a = m.atom(name);
+    let miss = NativeMiss::Call(t, call);
+    if !intrinsic_unwritten(m, Family::Opaque, Some(start.name), a, miss) {
+        unknown_method(m, call, &format!("argument of a written method {name}"));
+    }
+    let named = m.atom(same);
+    own_method_inner(m, t, Key::Named(named), call);
+}
+
 /// The keys a [[Get]] on a builtin object of kind `what` can find on its
 /// chain, spelled as atoms are, and whether `key` may be a Symbol-keyed
 /// member that is no primitive and that no atom spells. The chain is the
@@ -955,13 +1007,7 @@ fn bobj_chain_members(m: &mut Model, what: &'static str, key: Key) -> Option<(Ve
     let mut names: Vec<String> = Vec::new();
     let mut unspelled = false;
     let mut stated = false;
-    let start = members::realm_born(what)
-        .or_else(|| loads::view_chain(Some(what)))
-        .or_else(|| {
-            let h = super::realm_holder(m, fam, Some(what))?;
-            members::realm_entry(m.declarations.shape(h).name)
-        });
-    if let Some(start) = start {
+    if let Some(start) = bobj_chain_start(m, what) {
         let mut at = start;
         // The realm's chains are short; a cycle is no chain.
         for _ in 0..32 {

@@ -78,7 +78,12 @@ fn a_secure_context_keeps_its_options_out_of_sight() {
         assert!(js_tls_is_secure_context(value.get_nanbox_f64()));
         let fields = scope.root_nanbox_f64(js_tls_secure_context_fields(value.get_nanbox_f64()));
         let ca = get_field(object(fields.get_nanbox_f64()), "ca");
-        assert_eq!(material_values(ca, false, false).unwrap(), ["one", "two"]);
+        let ca = scope.root_raw_mut_ptr(array_ptr(ca).unwrap());
+        let texts = [0, 1].map(|index| {
+            let get = |ca: *mut ArrayHeader| crate::array::js_array_get_f64(ca, index);
+            value_to_utf8(ca.with_mut_ptr(get)).unwrap()
+        });
+        assert_eq!(texts, ["one", "two"]);
         let keys = crate::object::js_object_keys_value(fields.get_nanbox_f64());
         assert_eq!(crate::array::js_array_length(keys), 0);
     }

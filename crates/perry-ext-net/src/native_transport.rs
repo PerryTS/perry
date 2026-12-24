@@ -101,6 +101,30 @@ impl RootedSocket {
             Some((socket, result))
         }
     }
+    /// Sample the transport generation and inspect the logical socket's
+    /// state in the same window, before any callback can replace either.
+    /// # Safety
+    /// `f` must not allocate JS, invoke JS, close/reopen the socket, enter the
+    /// driver, or retain any projected state beyond the callback.
+    pub unsafe fn new_with_state<R>(
+        value: f64,
+        f: impl FnOnce(f64) -> Option<R>,
+    ) -> Option<(Self, R)> {
+        unsafe {
+            let scope = TransientRootScope::enter();
+            let root = scope.root_nanbox(value);
+            let (own, transport) = Self::project_windows(root.get())?;
+            let incarnation =
+                tl::link_snapshot_handle(&mut (*transport.payload).core, transport.link);
+            let socket = Self {
+                root,
+                incarnation,
+                _scope: scope,
+            };
+            let result = f(own.state)?;
+            Some((socket, result))
+        }
+    }
     unsafe fn project_current(
         &self,
     ) -> Option<(
@@ -304,6 +328,13 @@ pub fn listen_tcp(
 pub fn socket_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     socket::transport_link(owner)
 }
+pub use crate::payload_server::report_connections;
+
+/// `getConnections(callback)` of a net.Server; returns it.
+pub fn get_connections(owner: f64, callback: f64) -> f64 {
+    crate::payload_server::get_connections(owner, callback)
+}
+
 pub fn server_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     p::server_link(owner)
 }

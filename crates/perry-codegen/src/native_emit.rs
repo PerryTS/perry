@@ -806,12 +806,12 @@ fn compile_module_units_native_with_workers(
             let Ok((i, attempt_elapsed, out)) = result_receiver.recv() else {
                 break;
             };
-            if let Err(error) = &out {
-                if show_progress {
-                    eprintln!("[perry] codegen: {module_prefix}: LLVM unit {}/{} failed after {:.1}s: {error:#}",
-                        i + 1, unit_total, attempt_elapsed.as_secs_f64());
-                }
-            }
+            // The error itself, at once: the caller returns it only when every
+            // other unit has run.
+            let (outcome, error) = match &out {
+                Ok(_) => ("finished", String::new()),
+                Err(error) => ("FAILED", format!(": {error:#}")),
+            };
             slots[i] = Some(out);
             done += 1;
             in_flight -= 1;
@@ -823,7 +823,7 @@ fn compile_module_units_native_with_workers(
                     0.0
                 };
                 eprintln!(
-                    "[perry] codegen: {module_prefix}: LLVM unit {}/{} finished ({:.1}s; {} complete; elapsed {:.1} min; ETA ~{:.1} min)",
+                    "[perry] codegen: {module_prefix}: LLVM unit {}/{} {outcome} ({:.1}s; {} complete; elapsed {:.1} min; ETA ~{:.1} min){error}",
                     i + 1,
                     unit_total,
                     attempt_elapsed.as_secs_f64(),

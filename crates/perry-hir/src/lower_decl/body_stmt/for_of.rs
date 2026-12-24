@@ -3,7 +3,6 @@ use super::*;
 use crate::lower::{lazy_or_index_elem, wrap_lazy_for_of_body_close_on_throw};
 
 mod iterator_protocol;
-mod web_stream;
 
 /// Lower a `for…of` / `for await…of` statement inside a function body.
 pub(super) fn lower_for_of_stmt(
@@ -22,12 +21,6 @@ pub(super) fn lower_for_of_stmt(
     if let Some(stmts) = crate::lower::lower_body_literal_for_of(ctx, for_of_stmt)? {
         result.extend(stmts);
         return Ok(result);
-    }
-
-    if for_of_stmt.is_await {
-        if let Some(stmts) = web_stream::lower_web_stream_for_await(ctx, stmt, for_of_stmt)? {
-            return Ok(stmts);
-        }
     }
 
     if let Some(stmts) = iterator_protocol::lower_iterator_protocol_for_of(ctx, stmt, for_of_stmt)?
@@ -325,10 +318,6 @@ pub(super) fn lower_for_of_stmt(
                             item_hir_type.clone(),
                             ident.id.span,
                         );
-                        if var_decl.kind == ast::VarDeclKind::Const {
-                            // `for (const x of …) { x = 1; }` → TypeError.
-                            ctx.mark_local_immutable(id);
-                        }
                         vec![(name, id)]
                     }
                     ast::Pat::Array(arr_pat) => {
@@ -393,6 +382,8 @@ pub(super) fn lower_for_of_stmt(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    // `for (const x of …) { x = 1; }` → TypeError.
+    ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 
     // `for (<expr-or-pattern> of …)` heads: resolve the target
     // before the body (see lower/stmt_loops.rs).

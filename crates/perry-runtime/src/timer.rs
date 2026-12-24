@@ -269,6 +269,12 @@ pub extern "C" fn js_immediate_has_pending() -> i32 {
     i32::from(store::check_pending())
 }
 
+/// Whether timers' own check-phase work is queued, socket work left out.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn immediate_queued() -> bool {
+    store::check_pending()
+}
+
 /// The earliest deadline this agent must wake for, as an exact `Instant`.
 ///
 /// turnloop P0 made this the precise park's input (no millisecond truncation);
@@ -293,8 +299,8 @@ pub(crate) fn next_timer_deadline() -> Option<Instant> {
 }
 
 /// The legacy C deadline shape: whole milliseconds until the next deadline
-/// (0 when due), or -1 when there is none. Kept for embedders and the legacy
-/// park; the primary agent's precise park reads the `Instant` directly.
+/// (0 when due), or -1 when there is none. Kept for embedders; both parks read
+/// the `Instant` directly.
 fn whole_ms_until(at: Option<Instant>, now: Instant) -> f64 {
     match at {
         None => -1.0,

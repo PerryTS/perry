@@ -888,6 +888,14 @@ pub(crate) fn array_iterator_next_is_canonical() -> bool {
         || unsafe { prototype_next_is_canonical(proto, array_iterator_next_thunk as *const u8) }
 }
 
+/// [`array_iterator_next_is_canonical`] for `%URLSearchParamsIteratorPrototype%`.
+pub(crate) fn url_search_params_iterator_next_is_canonical() -> bool {
+    let proto =
+        URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *const ObjectHeader;
+    let canonical = url_search_params_iterator_next_thunk as *const u8;
+    proto.is_null() || unsafe { prototype_next_is_canonical(proto, canonical) }
+}
+
 /// The prototype-override probe must be free on the path every real program
 /// takes: tower materialized (any iterator allocation does that), nothing
 /// patched. It must not allocate a "next" key string per call.
@@ -992,7 +1000,7 @@ mod override_probe_allocation_tests {
 
     /// The fast path must not be too eager: a replaced prototype `next` is
     /// still honoured, and restoring the ORIGINAL closure object (what
-    /// `test_gap_array_iterator_manual_next.ts` (7) does) returns the probe
+    /// `language/array/array-iterator-manual-next.ts` (7) does) returns the probe
     /// to its allocation-free decline — by native entry, not by identity.
     #[test]
     fn probe_honours_a_replaced_prototype_next_and_a_restored_one() {

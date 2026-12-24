@@ -540,14 +540,17 @@ thread_local! {
     static QUEUED_MICROTASK_PREV_CONTEXTS: std::cell::RefCell<Vec<crate::async_context::AsyncContextSnapshot>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub fn restore_queued_microtask_contexts() {
+/// Whether a nextTick job was running: the one that threw.
+pub fn restore_queued_microtask_contexts() -> bool {
     QUEUED_MICROTASK_PREV_CONTEXTS.with(|stack| {
         let mut stack = stack.borrow_mut();
+        let running = !stack.is_empty();
         while let Some(previous) = stack.pop() {
             crate::async_context::restore_context(previous);
             crate::snap_census::job_exit();
         }
-    });
+        running
+    })
 }
 
 pub(crate) fn discard_cancelled_microtasks() {

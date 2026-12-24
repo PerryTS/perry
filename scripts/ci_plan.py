@@ -68,6 +68,10 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import test_owners  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Jobs, in workflow order. Each entry: (job id in test.yml, tiers it runs in).
 # `pr` here means "runs in the PR tier when the PR is in `core` scope";
@@ -106,7 +110,7 @@ JOBS: dict[str, tuple[str, ...]] = {
     "repsel_census": ("sweep", "full"),
     "harmonyos_smoke": ("sweep", "full"),
     "binary_size": ("full",),  # ELF/Mach-O link absence + macOS linked-size budget; full-tier required gate
-    # Every program case, test-files and node-suite, in auto-optimize mode.
+    # Every program case, in auto-optimize mode.
     "parity": ("full",),
     "test262": ("full",),
     "compile_smoke": ("full",),
@@ -119,20 +123,16 @@ JOBS: dict[str, tuple[str, ...]] = {
 
 TIERS = ("pr", "sweep", "full")
 
-# The gap suite: shard count per tier, in `fast` mode (parity.py against one
-# prebuilt release compiler + runtime archives; ~1.5 s/test). The auto-optimize
-# coverage of these cases is the full tier's `parity` job and, for the cases a
-# PR changes or owns, `parity-scoped`.
-GAP_SUITE = {
-    # Fast PR shard 1 in run36981459549 exhausted its 110-minute bound.
-    # Twelve modulo slices halve each former six-way slice; the worker and
-    # no-new-untriaged snapshot gate retain the same complete corpus.
-    "pr": {"mode": "fast", "total": 12},
-    "sweep": {"mode": "fast", "total": 3},
-    "full": {"mode": "fast", "total": 3},
-}
+# The gap suite: program cases in `fast` mode (parity.py against one prebuilt
+# release compiler + runtime archives; ~1.5 s/test), selected by folder. A PR
+# runs scripts/test_owners.py's compiler folders when its diff reaches every
+# program, and nothing otherwise; `parity-scoped` runs the subjects it owns. The
+# auto-optimize coverage of every case is the full tier's `parity` job.
+# Twelve shards: a sixth of these folders exhausted the job's 110 minutes.
+GAP_SHARDS = 12
+GAP_FOLDERS = ("language", "typescript", "perry", "npm")
 
-# Parity: full tier only, every case of test-files and node-suite through
+# Parity: full tier only, every case through
 # `parity.py run --suite all --mode auto`, one verdict per shard.
 # 16: ~7,930 cases, ~496 per shard, ~170 of them serial. The old serial job ran
 # ~95-135 cases per shard-hour, so (326/4 workers + 170)/100 ~= 2.5 h per shard
@@ -351,7 +351,6 @@ def plan(
     labels: list[str] | None = None,
     changed: list[str] | None = None,
     tier_input: str | None = None,
-    update_gap_snapshot: bool = False,
     schedule: str | None = None,
 ) -> dict:
     labels = labels or []
@@ -383,14 +382,18 @@ def plan(
             on = on and event == "pull_request"
         jobs[job] = on
 
-    gap = dict(GAP_SUITE[tier])
-    if update_gap_snapshot:
-        # Re-baselining needs the WHOLE suite in one report so the snapshot
-        # is written from a single consistent run. Fast mode: that is the arm
-        # the PR gate measures against.
-        gap = {"mode": "fast", "total": 1}
-    gap["shards"] = list(range(1, gap["total"] + 1))
-    gap["update_snapshot"] = bool(update_gap_snapshot)
+    if tier == "pr" and event == "pull_request" and not scope["unknown"]:
+        gap_selectors = test_owners.compiler_selectors(changed or [])
+    else:
+        gap_selectors = list(GAP_FOLDERS)
+    gap = {
+        "total": GAP_SHARDS,
+        "shards": list(range(1, GAP_SHARDS + 1)),
+        "selectors": " ".join(gap_selectors),
+        # Apart from jobs.gap_suite: gc-stress and gc-call-effects link the
+        # builds that flag turns on, whatever the diff selects.
+        "run": jobs["gap_suite"] and bool(gap_selectors),
+    }
     gc_stress_total = GC_STRESS_SHARDS[tier]
 
     return {
@@ -437,8 +440,7 @@ def table() -> str:
             if t == "pr" and job == "lint":
                 mark = "always"
             if job == "gap_suite" and mark:
-                g = GAP_SUITE[t]
-                mark = f"{g['total']}x {g['mode']}"
+                mark = f"{GAP_SHARDS}x, compiler paths only" if t == "pr" else f"{GAP_SHARDS}x"
             if job == "gc_stress" and mark:
                 mark = f"{GC_STRESS_SHARDS[t]}x {'pr' if t == 'pr' else 'all'}"
             cells.append(mark)
@@ -496,7 +498,12 @@ def _self_test() -> int:
     check("core PR: windows off", not core["jobs"]["windows_build"])
     check("core PR: parity off", not core["jobs"]["parity"])
     check("core PR: security-audit off (no deps change)", not core["jobs"]["security_audit"])
-    check("core PR: 12 fast gap shards", core["gap"] == {"mode": "fast", "total": 12, "shards": list(range(1, 13)), "update_snapshot": False})
+    check("compiler PR: 12 gap shards over the language folders", core["gap"] == {
+        "total": 12, "shards": list(range(1, 13)), "selectors": "language typescript", "run": True})
+    owned = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-runtime/src/fs/mod.rs"])
+    check("PR of an owned module: no gap shard", not owned["gap"]["run"])
+    check("PR of an owned module: the builds gc-stress links stay on", owned["jobs"]["gap_suite"])
+    check("docs-only PR: no gap shard", not docs["gap"]["run"])
     check("core PR: cargo-test scoped", core["cargo_test_scope"] == "pr")
 
     check("runtime PR: apple-ui-check on (UIKit dependency)", core["jobs"]["apple_ui_check"])
@@ -521,6 +528,7 @@ def _self_test() -> int:
 
     empty = plan("pull_request", "refs/pull/1/merge", changed=[])
     check("empty listing is treated as core", empty["jobs"]["gap_suite"] and empty["scope"]["unknown"])
+    check("unknown diff cannot skip the gap lane", empty["gap"]["selectors"].split() == list(GAP_FOLDERS))
     check("unknown diff cannot skip WASI execution", empty["jobs"]["wasi_execution"])
     check("unknown diff cannot skip apple-ui-check", empty["jobs"]["apple_ui_check"])
 
@@ -534,7 +542,7 @@ def _self_test() -> int:
     check("other workflow change is not core", not is_core(".github/workflows/benchmark.yml"))
     check("nested .md is not core", not is_core("crates/perry/README.md"))
     check("AGENTS.md is core (lint doc-claim audits)", is_core("AGENTS.md"))
-    check("a .ts test file is core", is_core("tests/fixtures/programs/test_gap_x.ts"))
+    check("a .ts test file is core", is_core("tests/parity/language/array/sort.ts"))
     check("scripts are core", is_core("scripts/parity.py"))
     check("generated api docs are core", is_core("docs/api/perry.d.ts"))
     check("a docs example is core", is_core("docs/examples/ui/counter.ts"))
@@ -551,7 +559,7 @@ def _self_test() -> int:
     check("sweep: perry integration shards off", not sweep["jobs"]["cargo_test_perry"])
     check("sweep: e2e-scoped off", not sweep["jobs"]["e2e_scoped"])
     check("sweep: parity-scoped off", not sweep["jobs"]["parity_scoped"])
-    check("sweep: 3 fast gap shards", sweep["gap"]["total"] == 3 and sweep["gap"]["mode"] == "fast")
+    check("sweep: gap lane runs every folder", sweep["gap"]["run"] and sweep["gap"]["selectors"].split() == list(GAP_FOLDERS))
     check("sweep: cargo-test full", sweep["cargo_test_scope"] == "full")
     check("sweep: security-audit on", sweep["jobs"]["security_audit"])
     check("sweep: apple-ui-check on", sweep["jobs"]["apple_ui_check"])
@@ -583,8 +591,8 @@ def _self_test() -> int:
     check("labelled PR runs the full tier regardless of scope", labelled["jobs"]["parity"] and labelled["jobs"]["gap_suite"])
     check("labelled full-tier PR runs the full cargo-test scope", labelled["cargo_test_scope"] == "full")
 
-    snap = plan("workflow_dispatch", "refs/heads/x", tier_input="pr", update_gap_snapshot=True)
-    check("snapshot update: one fast shard", snap["gap"] == {"mode": "fast", "total": 1, "shards": [1], "update_snapshot": True})
+    snap = plan("workflow_dispatch", "refs/heads/x", tier_input="pr")
+    check("dispatch --tier pr runs every gap folder", snap["gap"]["selectors"].split() == list(GAP_FOLDERS))
     check("dispatch --tier pr has no PR to scope e2e against", not snap["jobs"]["e2e_scoped"])
     check("dispatch --tier pr has no PR to scope parity against", not snap["jobs"]["parity_scoped"])
     check("dispatch --tier pr runs cargo-test unscoped (no PR to read)", snap["cargo_test_scope"] == "full")
@@ -625,7 +633,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--changed-files", help="file with one changed path per line (PR only)")
     ap.add_argument("--tier", choices=TIERS, help="workflow_dispatch tier input")
     ap.add_argument("--schedule", help="the firing cron string (github.event.schedule)")
-    ap.add_argument("--update-gap-snapshot", action="store_true")
     ap.add_argument("--table", action="store_true", help="print the tier table as markdown")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
@@ -650,7 +657,6 @@ def main(argv: list[str]) -> int:
         labels=labels,
         changed=changed,
         tier_input=args.tier,
-        update_gap_snapshot=args.update_gap_snapshot,
         schedule=args.schedule,
     )
     out = json.dumps(p, separators=(",", ":"), sort_keys=True)

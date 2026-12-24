@@ -4,20 +4,20 @@
 //! reached from inside a runtime function that goes on using the receiver or
 //! the key after the getter returns:
 //!
-//! * `test_gap_gc_class_getter_method_site`: a class getter read at a
+//! * `language/class/gc/class-getter-method-site`: a class getter read at a
 //!   method-call site runs inside the class prototype chain walk of
 //!   `get_field_by_name_object_tail`, which then checked the template's lost
 //!   methods on the receiver it held before the getter.
-//! * `test_gap_gc_spawn_options_getter`: `spawnSync` validates its options
+//! * `node-suite/child_process/gc/spawn-options-getter`: `spawnSync` validates its options
 //!   bag field by field (`cp_validate_options`), each field a Get through a
 //!   getter, holding one copy of the bag across all of them.
-//! * `test_gap_gc_exec_sync_options_getters`: the sync forms then read the
+//! * `node-suite/child_process/gc/exec-sync-options-getters`: the sync forms then read the
 //!   same bag again to build the command (`cp_apply_options`, its `env` loop,
 //!   `cp_read_run_options`, ...).
-//! * `test_gap_gc_sync_args_getters`: the sync forms check and copy the
+//! * `node-suite/child_process/gc/sync-args-getters`: the sync forms check and copy the
 //!   argument list element by element, each element a Get that can run an
 //!   accessor (`cp_validate_args`, `cp_args_from_value`).
-//! * `test_gap_gc_child_process_spawn_validation`: `ChildProcess#spawn` checks
+//! * `node-suite/child_process/gc/child-process-spawn-validation`: `ChildProcess#spawn` checks
 //!   `file`, then `args`, on one copy of the options.
 //!
 //! Each is compiled with the evacuation verifier and run under the stress line
@@ -134,10 +134,8 @@ fn run_fixture(source: &str, node_oracle: &str) {
 #[test]
 fn class_getter_at_a_method_site_follows_the_moved_receiver() {
     run_fixture(
-        include_str!(
-            "../../../tests/parity/language/class/test_gap_gc_class_getter_method_site.ts"
-        ),
-        // node tests/parity/language/class/test_gap_gc_class_getter_method_site.ts
+        include_str!("../../../tests/parity/language/class/gc/class-getter-method-site.ts"),
+        // node tests/parity/language/class/gc/class-getter-method-site.ts
         "27\n",
     );
 }
@@ -145,10 +143,8 @@ fn class_getter_at_a_method_site_follows_the_moved_receiver() {
 #[test]
 fn spawn_options_getters_follow_the_moved_bag() {
     run_fixture(
-        include_str!(
-            "../../../tests/parity/node-suite/child_process/test_gap_gc_spawn_options_getter.ts"
-        ),
-        // node tests/parity/node-suite/child_process/test_gap_gc_spawn_options_getter.ts
+        include_str!("../../../tests/parity/node-suite/child_process/gc/spawn-options-getter.ts"),
+        // node tests/parity/node-suite/child_process/gc/spawn-options-getter.ts
         "9\n",
     );
 }
@@ -157,9 +153,9 @@ fn spawn_options_getters_follow_the_moved_bag() {
 fn sync_child_process_options_follow_the_moved_bag() {
     run_fixture(
         include_str!(
-            "../../../tests/parity/node-suite/child_process/test_gap_gc_exec_sync_options_getters.ts"
+            "../../../tests/parity/node-suite/child_process/gc/exec-sync-options-getters.ts"
         ),
-        // node tests/parity/node-suite/child_process/test_gap_gc_exec_sync_options_getters.ts
+        // node tests/parity/node-suite/child_process/gc/exec-sync-options-getters.ts
         "one0 two0 /tmp\none0 two0 /tmp0\none0 two0 /tmp0\n\
          one1 two1 /tmp\none1 two1 /tmp1\none1 two1 /tmp1\n",
     );
@@ -168,10 +164,8 @@ fn sync_child_process_options_follow_the_moved_bag() {
 #[test]
 fn sync_child_process_arguments_follow_the_moved_list() {
     run_fixture(
-        include_str!(
-            "../../../tests/parity/node-suite/child_process/test_gap_gc_sync_args_getters.ts"
-        ),
-        // node tests/parity/node-suite/child_process/test_gap_gc_sync_args_getters.ts
+        include_str!("../../../tests/parity/node-suite/child_process/gc/sync-args-getters.ts"),
+        // node tests/parity/node-suite/child_process/gc/sync-args-getters.ts
         "got00 got10 third0 fourth0\ngot00 got10 third0 fourth0\n\
          got01 got11 third1 fourth1\ngot01 got11 third1 fourth1\n",
     );
@@ -181,9 +175,9 @@ fn sync_child_process_arguments_follow_the_moved_list() {
 fn child_process_spawn_checks_follow_the_moved_options() {
     run_fixture(
         include_str!(
-            "../../../tests/parity/node-suite/child_process/test_gap_gc_child_process_spawn_validation.ts"
+            "../../../tests/parity/node-suite/child_process/gc/child-process-spawn-validation.ts"
         ),
-        // node tests/parity/node-suite/child_process/test_gap_gc_child_process_spawn_validation.ts
+        // node tests/parity/node-suite/child_process/gc/child-process-spawn-validation.ts
         "ERR_INVALID_ARG_TYPE ERR_INVALID_ARG_TYPE ERR_INVALID_ARG_TYPE\n",
     );
 }

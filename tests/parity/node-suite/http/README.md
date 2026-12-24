@@ -5,9 +5,8 @@ whose primary subject is `node:http`. The current oracle is pinned in
 `.node-version`; the audit below records its original Node.js 26.5.0 evidence.
 
 Run the subject with `python3 scripts/parity.py run node-suite/http --mode auto`.
-Keep migrated `test_gap_` basenames so the universal fast PR lane still selects
-them. Source, expected-output and snapshot identities move together; migration
-does not re-baseline a known failure or silently turn it into a skip.
+Source, expected-output and snapshot identities move together; a move does not
+re-baseline a known failure or silently turn it into a skip.
 
 The retained legacy cases include fixed ports, resource pressure and GC
 witnesses. Some service fixtures retain their existing `node_fail` contract;
@@ -168,5 +167,5 @@ Node, Perry, Deno, and Bun.
 To regenerate the broad smoke case without recreating its legacy location:
 
 ```bash
-python3 scripts/gen_parity_tests.py --module http --output-dir tests/parity/node-suite/http
+python3 scripts/gen_parity_tests.py --module http
 ```

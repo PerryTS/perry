@@ -96,3 +96,54 @@ fn a_constant_key_keeps_the_named_call() {
     );
     assert!(none, "Map has: {why}");
 }
+
+/// A well-known-symbol method no description names is the declared chain's
+/// member under that symbol: its result is never the receiver by default.
+#[test]
+fn a_symbol_method_no_description_names_is_not_the_receiver() {
+    for body in [
+        r#"const m: any = new ReadableStream({ start(c: any) { c.close(); } }); h.v = m[Symbol.asyncIterator]();"#,
+        r#"const m: any = new Headers(); h.v = m[Symbol.iterator]();"#,
+        r#"const m: any = new FormData(); h.v = m[Symbol.iterator]();"#,
+    ] {
+        let pf = facts(&format!(
+            "class H {{ v: any = 0; }} const h = new H();\n{body}\nconsole.log(h.v);"
+        ));
+        let v = field(tmpl(&pf, "H"), "v");
+        let receiver = v.kind.objs.iter().any(|o| {
+            o.contains("ReadableStream.prototype")
+                || o.contains("Headers.prototype")
+                || o.contains("FormData.prototype")
+        });
+        assert!(
+            v.kind.top || !receiver,
+            "{body}: {:?}\n{}",
+            v.kind,
+            pf.dump_text()
+        );
+    }
+}
+
+/// The `@@iterator` of a pair iterable is the function object of its
+/// `entries` (Web IDL 3.7.9): the call under the symbol runs what the
+/// `entries` call runs, and gives what it gives.
+#[test]
+fn a_symbol_member_that_is_a_named_member_runs_that_member() {
+    for make in [
+        "new Headers()",
+        "new FormData()",
+        "new URLSearchParams(\"a=1\")",
+    ] {
+        let pf = facts(&format!(
+            "class H {{ v: any = 0; w: any = 0; }} const h = new H();\nfunction mk(): any {{ return {make}; }}\nconst m = mk();\nh.v = m[Symbol.iterator]();\nh.w = m.entries();\nconsole.log(h.v, h.w);"
+        ));
+        let v = field(tmpl(&pf, "H"), "v");
+        let w = field(tmpl(&pf, "H"), "w");
+        assert_eq!(
+            format!("{:?}", v.kind),
+            format!("{:?}", w.kind),
+            "{make}: {}",
+            pf.dump_text()
+        );
+    }
+}

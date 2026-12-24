@@ -74,7 +74,7 @@ fn compile_and_run(name: &str, source: &str, disabled: bool) -> (String, String)
 fn check_counter(disabled: bool) {
     let (stdout, ir) = compile_and_run(
         "counter",
-        include_str!("../../../tests/parity/language/control-flow/test_gap_loop_i32_versioning.ts"),
+        include_str!("../../../tests/parity/language/control-flow/loop-i32-versioning.ts"),
         disabled,
     );
     assert_eq!(stdout,
@@ -141,9 +141,7 @@ fn function<'a>(ir: &'a str, file: &str, name: &str) -> &'a str {
 fn versioned_counter_branchy_bodies_resynchronize() {
     let (stdout, ir) = compile_and_run(
         "branchy",
-        include_str!(
-            "../../../tests/parity/language/control-flow/test_gap_loop_i32_versioning_branchy.ts"
-        ),
+        include_str!("../../../tests/parity/language/control-flow/loop-i32-versioning-branchy.ts"),
         false,
     );
     assert_eq!(

@@ -5382,14 +5382,12 @@ dependencies = [
  "bytes",
  "http",
  "httpdate",
- "p12",
  "perry-base64",
  "perry-ext-net",
  "perry-ext-ws",
  "perry-ffi",
  "perry-http-server",
  "perry-runtime",
- "pkcs5",
  "ring",
  "rustls",
  "rustls-pemfile",
@@ -5404,10 +5402,14 @@ name = "perry-ext-net"
 version = "0.5.1663"
 dependencies = [
  "libc",
+ "p12",
+ "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-tls-session",
  "perry-x509",
+ "pkcs5",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
@@ -5789,7 +5791,6 @@ dependencies = [
  "turnloop-http",
  "turnloop-tls",
  "url",
- "webpki-roots",
  "windows-sys 0.61.2",
  "x25519-dalek",
  "x448",
@@ -5815,10 +5816,15 @@ dependencies = [
 name = "perry-tls-session"
 version = "0.5.1663"
 dependencies = [
+ "p256",
+ "p384",
+ "p521",
+ "perry-x509",
  "ring",
  "rustls-webpki",
  "turnloop-tls",
  "webpki-roots",
+ "x509-cert",
 ]
 
 [[package]]
@@ -6269,6 +6275,7 @@ dependencies = [
  "pbkdf2",
  "rand_core 0.10.1",
  "scrypt",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "spki",
 ]

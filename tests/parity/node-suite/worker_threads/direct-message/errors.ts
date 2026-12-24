@@ -18,7 +18,7 @@ async function logRejection(label: string, promise: Promise<any>) {
 async function run() {
   await logRejection("same-thread:", postMessageToThread(threadId, "self"));
 
-  const worker = new Worker("./no-listener-worker.cjs");
+  const worker = new Worker("./fixtures/no-listener-worker.cjs");
   worker.on("message", async (message: any) => {
     if (message.phase !== "ready") {
       return;

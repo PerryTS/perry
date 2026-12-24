@@ -598,6 +598,7 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                 reason,
                 headers,
                 head,
+                version,
             } => {
                 if supplied {
                     super::RAW_COMPLETED.fetch_add(1, Ordering::Relaxed);
@@ -637,6 +638,7 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     socket_handle: JsValue::from_bits(socket.value().to_bits()).as_pointer::<u8>()
                         as i64,
                     head,
+                    http_version: (1, version),
                 });
             }
         }

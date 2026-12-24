@@ -1,7 +1,7 @@
 //! Unit tests for the parts of the HTTP/2 binding that have no transport.
 //!
-//! The transport itself is covered by h2spec against a real Perry server
-//! (`docs/turnloop/http2b-report.md`); what is tested here is the arithmetic
+//! The transport itself is covered by h2spec against a real Perry
+//! server; what is tested here is the arithmetic
 //! and the header translation, because both have failure modes that a passing
 //! h2spec run would not distinguish from a passing one.
 
@@ -24,7 +24,7 @@ fn header_value<'a>(headers: &'a [Header], name: &str) -> Option<&'a [u8]> {
 /// handler that set one ordinary header would take the whole session down.
 #[test]
 fn status_leads_the_response_block() {
-    let headers = response_headers(200, &[("X-Thing".to_string(), "1".to_string())], Some(3));
+    let headers = response_headers(200, &[("X-Thing".to_string(), "1".to_string())]);
     assert_eq!(headers[0].name, ":status");
     assert_eq!(headers[0].value, b"200");
 }
@@ -44,7 +44,6 @@ fn connection_specific_fields_are_dropped() {
             ("Proxy-Connection".to_string(), "keep-alive".to_string()),
             ("X-Kept".to_string(), "yes".to_string()),
         ],
-        None,
     );
     for banned in [
         "connection",
@@ -104,7 +103,6 @@ fn a_produced_response_block_passes_the_core() {
             ("Connection".to_string(), "close".to_string()),
             ("X-Thing".to_string(), "1".to_string()),
         ],
-        Some(0),
     );
     server
         .send_headers(id, &headers, true)
@@ -121,23 +119,6 @@ fn bodyless_responses_are_recognized() {
     assert!(body_forbidden(100, false));
     assert!(!body_forbidden(200, false));
     assert!(!body_forbidden(404, false));
-}
-
-/// `content-length` is only synthesized when the caller did not set one — two
-/// `content-length` fields is `protocol("invalid content-length")`.
-#[test]
-fn content_length_is_not_duplicated() {
-    let headers = response_headers(
-        200,
-        &[("Content-Length".to_string(), "7".to_string())],
-        Some(3),
-    );
-    let lengths: Vec<_> = headers
-        .iter()
-        .filter(|h| h.name == "content-length")
-        .collect();
-    assert_eq!(lengths.len(), 1);
-    assert_eq!(lengths[0].value, b"7");
 }
 
 /// `session.localSettings` has to report what the core advertises, not what the

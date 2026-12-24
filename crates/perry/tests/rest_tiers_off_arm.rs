@@ -4,16 +4,16 @@
 //! the facts admit at rest are still born with I32 words. A class field
 //! holding one kept a double `Arr` representation with the switch off, so
 //! the rep-keyed `this.cells[sq] ?? 0` (`expr/index_get/rep_default.rs`)
-//! read the I32 words as doubles: `test_rest_loops` printed `field 24 0 ..`
+//! read the I32 words as doubles: `language/number/rest-loops` printed `field 24 0 ..`
 //! and check mode stopped with exit 86, "array rep". Seven more element
 //! fixtures were wrong the same way. Each must print, with the switch off in
 //! default and in check mode, what it prints with the switch on (node's
-//! output; pinned here for `test_rest_loops`).
+//! output; pinned here for `language/number/rest-loops`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// node's output of `tests/parity/language/number/test_rest_loops.ts`.
+/// node's output of `tests/parity/language/number/rest-loops.ts`.
 const REST_LOOPS: &str = "local 415346400 2176 13109652 0 261198\n\
 param 704711416 704711412\n\
 mixed 88459056\n\
@@ -23,14 +23,14 @@ frac 16 22\n";
 
 /// The fixtures (under `tests/parity/language`) whose off arm was wrong.
 const FIXTURES: &[&str] = &[
-    "number/test_rest_loops.ts",
-    "number/test_rest_capacity.ts",
-    "number/test_rest_default.ts",
-    "number/test_rest_elems.ts",
-    "number/test_rest_push_fill.ts",
-    "number/test_int32_operands.ts",
-    "array/test_key_sign.ts",
-    "function/test_p2_signed_index_params.ts",
+    "number/rest-loops.ts",
+    "number/rest-capacity.ts",
+    "number/rest-default.ts",
+    "number/rest-elems.ts",
+    "number/rest-push-fill.ts",
+    "number/int32-operands.ts",
+    "array/key-sign.ts",
+    "function/p2-signed-index-params.ts",
 ];
 
 fn clean(cmd: &mut Command) -> &mut Command {
@@ -82,7 +82,7 @@ fn element_fixtures_print_the_same_with_the_rest_tiers_off_in_default_and_check_
         let entry = dir.path().join("main.ts");
         std::fs::copy(root.join(fixture), &entry).unwrap();
         let on = run(dir.path(), &entry, "on", &[]);
-        if fixture.ends_with("test_rest_loops.ts") {
+        if fixture.ends_with("language/number/rest-loops.ts") {
             assert_eq!(on, REST_LOOPS, "{fixture} with the tiers on");
         }
         let off = run(dir.path(), &entry, "off", &[("PERRY_REST_TIERS", "0")]);

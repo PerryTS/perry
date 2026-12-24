@@ -29,7 +29,6 @@
 //! to the loop with `Detached::from_fd` / `from_socket` / `from_handle` plus
 //! [`turnloop::Loop::attach`]. What moves is the **wait**, which is the thread
 //! this phase deletes; what stays is every syscall Perry already got right.
-//! See `docs/turnloop/p2-report.md` for the per-subsystem table.
 //!
 //! # Completion routing
 //!

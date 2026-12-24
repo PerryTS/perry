@@ -28,7 +28,7 @@
 //! the primary agent settled a Worker's `fetch` promise (running the Worker's
 //! continuation on the main thread, against the main heap) and the Worker
 //! settled the primary agent's, which is how
-//! `test_gap_turnloop_p9_worker_agent_net` printed `immediate 000undefined`,
+//! `node-suite/worker_threads/turnloop-p9-worker-agent-net` printed `immediate 000undefined`,
 //! lost messages, and threw `Invalid response handle` about half the time.
 //!
 //! The owner is the agent current at *enqueue* time. A producer that queues

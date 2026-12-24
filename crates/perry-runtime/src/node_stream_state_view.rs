@@ -11,6 +11,7 @@
 //! A state's traced native_state edge names its stream; no hidden string key
 //! affects reflection or JSON. Prototype accessors project the private flags.
 use super::*;
+use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::runtime_layouts::{READABLE_STATE_PROTO, WRITABLE_STATE_PROTO};
 use crate::object::{AccessorDescriptor, ObjectHeader, PropertyAttrs};
 use std::cell::{Cell, RefCell};
@@ -282,7 +283,7 @@ fn view_owner(this: crate::closure::JsThis) -> Option<f64> {
 }
 
 /// The stream a state view `obj` belongs to (its traced native_state edge).
-fn state_owner(obj: *mut ObjectHeader) -> Option<f64> {
+pub(super) fn state_owner(obj: *mut ObjectHeader) -> Option<f64> {
     // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
     let meta = unsafe { crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _)) };
     if meta.is_null() {
@@ -290,6 +291,23 @@ fn state_owner(obj: *mut ObjectHeader) -> Option<f64> {
     }
     let owner = unsafe { (*meta).native_state };
     crate::native_payload::is_payload_state_word(owner).then_some(f64::from_bits(owner))
+}
+
+/// Make `stream` the owner of the state view `obj`, which has a meta record.
+pub(super) fn set_state_owner(obj: *mut ObjectHeader, stream: f64) {
+    let owner = stream.to_bits();
+    // The existing MetaOnly visitor traces every pointer-tagged native_state.
+    unsafe {
+        // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
+        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+        (*meta).native_state = owner;
+        crate::gc::runtime_write_barrier_slot(
+            meta as usize,
+            std::ptr::addr_of_mut!((*meta).native_state) as usize,
+            owner,
+        );
+    }
 }
 
 /// Whether `state` is the state view of `stream`.
@@ -374,7 +392,7 @@ fn common_field(stream: f64, field: &str) -> f64 {
         "destroyed" => bool_bits(stream_destroyed(stream)),
         "closed" => bool_bits(has_truthy_hidden(stream, Slot::Closed)),
         "closeEmitted" => bool_bits(has_truthy_hidden(stream, STREAM_CLOSE_EMITTED_KEY)),
-        "errored" => readable_hidden_error(stream).unwrap_or(f64::from_bits(TAG_NULL)),
+        "errored" => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
         "errorEmitted" => bool_bits(readable_hidden_error(stream).is_some()),
         "emitClose" => bool_bits(stream_emit_close_enabled(stream)),
         "autoDestroy" => bool_bits(stream_auto_destroy_enabled(stream)),
@@ -658,14 +676,25 @@ fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_k
     super::constructors::birth::stream_birth_field!(stream.get_nanbox_f64(), property, view);
 }
 
-/// A `_readableState` for `stream`, from the values its record holds.
-pub(super) fn new_readable_state_view(stream: f64) -> f64 {
-    new_state_view(stream, READABLE_KIND)
+/// Request birth still holds the record's inputs, rooted across view allocation.
+pub(super) fn new_readable_state_view<'scope>(
+    scope: &'scope RuntimeHandleScope,
+    stream: &RuntimeHandle<'_>,
+    hwm: f64,
+    pipes: &RuntimeHandle<'_>,
+    buffer: &RuntimeHandle<'_>,
+) -> RuntimeHandle<'scope> {
+    let view = allocate_state_view(scope, stream, READABLE_KIND);
+    fill_readable_view(&view, hwm, pipes.get_nanbox_f64(), buffer.get_nanbox_f64());
+    super::state_record::hold_readable_state(stream.get_nanbox_f64(), view.get_nanbox_f64());
+    view
 }
 
-fn new_state_view(stream: f64, kind: usize) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
+fn allocate_state_view<'scope>(
+    scope: &'scope RuntimeHandleScope,
+    stream: &RuntimeHandle<'_>,
+    kind: usize,
+) -> RuntimeHandle<'scope> {
     // Materialize the shared prototype identity before the newborn escapes.
     let _proto = scope.root_nanbox_f64(state_proto(kind));
     let desc = if kind == READABLE_KIND {
@@ -684,47 +713,57 @@ fn new_state_view(stream: f64, kind: usize) -> f64 {
         )
     };
     let obj = object_ptr_from_value(view.get_nanbox_f64()).unwrap();
-    // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
-    let meta = unsafe { crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _)) };
-    let owner = stream.get_nanbox_u64();
-    // The existing MetaOnly visitor traces every pointer-tagged native_state.
-    unsafe {
-        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
-        (*meta).native_state = owner;
-        crate::gc::runtime_write_barrier_slot(
-            meta as usize,
-            std::ptr::addr_of_mut!((*meta).native_state) as usize,
-            owner,
-        );
+    set_state_owner(obj, stream.get_nanbox_f64());
+    view
+}
+
+fn fill_readable_view(view: &RuntimeHandle<'_>, hwm: f64, pipes: f64, buffer: f64) {
+    use crate::object::runtime_layouts::READABLE_STATE as read;
+    use crate::object::slot_value::{LayoutKey, Num, Obj, SlotValue, Untyped};
+
+    fn field<K: LayoutKey>(value: K::Value) -> (u32, u64) {
+        (K::SLOT, value.bits().to_bits())
     }
-    use crate::object::runtime_layouts::{READABLE_STATE as read, WRITABLE_STATE as write};
-    use crate::object::slot_value::{init_key, Num, Obj, Untyped};
+
+    let obj = object_ptr_from_value(view.get_nanbox_f64()).unwrap();
+    for (slot, bits) in [
+        field::<read::ATOM_0>(Num(hwm)),
+        field::<read::ATOM_1>(Obj::of(buffer)),
+        field::<read::ATOM_2>(Num(0.0)),
+        field::<read::ATOM_3>(Num(0.0)),
+        field::<read::ATOM_31>(Untyped(f64::from_bits(TAG_NULL))),
+        field::<read::ATOM_32>(Untyped(f64::from_bits(TAG_NULL))),
+        field::<read::ATOM_33>(Untyped(f64::from_bits(TAG_NULL))),
+        field::<read::ATOM_4>(Untyped(pipes)),
+        field::<read::ATOM_5>(Untyped(f64::from_bits(TAG_NULL))),
+    ] {
+        // SAFETY: the unpublished READABLE_STATE has all declared slots
+        // inline and live. No store can grow it or run a program hook.
+        unsafe { crate::object::store_object_field_slot(obj, slot as usize, bits) }
+    }
+}
+
+fn new_state_view(stream: f64, kind: usize) -> f64 {
+    use crate::object::runtime_layouts::WRITABLE_STATE as write;
+    use crate::object::slot_value::{init_key, Num, Untyped};
+    let scope = RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let view = allocate_state_view(&scope, &stream, kind);
     if kind == READABLE_KIND {
-        let buffer = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
-        set_hidden_value(
+        super::state_record::hold_readable_state(stream.get_nanbox_f64(), view.get_nanbox_f64());
+        // The words the constructor stored; nothing after this one can collect.
+        let buffer = super::state_record::constructor_data(
             stream.get_nanbox_f64(),
             StateData::ReadableChunks,
-            buffer.get_nanbox_f64(),
-        );
+        )
+        .unwrap_or_else(|| box_pointer(crate::array::js_array_alloc(0).cast()));
         let hwm =
             super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::ReadableHwm)
                 .unwrap_or(default_hwm(false));
         let pipes =
             super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::Pipes)
                 .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-        let obj = object_ptr_from_value(view.get_nanbox_f64()).unwrap();
-        // SAFETY: this branch allocated the READABLE_STATE view above.
-        unsafe {
-            init_key::<read::ATOM_0>(obj, Num(hwm));
-            init_key::<read::ATOM_1>(obj, Obj::of(buffer.get_nanbox_f64()));
-            init_key::<read::ATOM_2>(obj, Num(0.0));
-            init_key::<read::ATOM_3>(obj, Num(0.0));
-            init_key::<read::ATOM_31>(obj, Untyped(f64::from_bits(TAG_NULL)));
-            init_key::<read::ATOM_32>(obj, Untyped(f64::from_bits(TAG_NULL)));
-            init_key::<read::ATOM_33>(obj, Untyped(f64::from_bits(TAG_NULL)));
-            init_key::<read::ATOM_4>(obj, Untyped(pipes));
-            init_key::<read::ATOM_5>(obj, Untyped(f64::from_bits(TAG_NULL)));
-        }
+        fill_readable_view(&view, hwm, pipes, buffer);
     } else {
         let callback =
             scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(state_onwrite, 1), 1));

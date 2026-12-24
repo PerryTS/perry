@@ -1,4 +1,4 @@
-// Helper for test_gap_namespace_member_not_array_method.ts (#321 / #24).
+// Helper for language/module/namespace-member-not-array-method.ts (#321 / #24).
 // A module that happens to export functions named like array methods
 // (`map`, `filter`, ...) — exactly effect's `export const map = core.map`
 // shape — plus a real array export.

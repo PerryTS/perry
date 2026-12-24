@@ -1,0 +1,1 @@
+An argument that the program's facts prove an integer or `undefined` (an element of an integer typed array) crosses a direct call in an integer register instead of as a double. It applies to functions that a direct call already enters through a typed symbol of their own; every other way to call them is unchanged. `PERRY_INT_ARG=0` turns it off.

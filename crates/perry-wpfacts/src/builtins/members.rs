@@ -1057,6 +1057,39 @@ pub(crate) fn realm_chain_find(
     }
 }
 
+/// The string key under which a lookup on the chain of `born` finds the
+/// function a lookup of `name` finds there: the realm declares both
+/// properties as one reference, one function object under two keys (Web IDL
+/// 3.7.9: the `@@iterator` property of a pair iterable's interface
+/// prototype object holds the function object of its `entries` property).
+/// `None`: `name` finds no declared function on the chain, or no string key
+/// of the chain finds the same one.
+pub(crate) fn realm_chain_same_function(
+    born: &'static perry_hir::realm_manifest::RealmEntry,
+    name: &str,
+) -> Option<&'static str> {
+    let RealmFind::Own(found, _) = realm_chain_find(born, name) else {
+        return None;
+    };
+    let RealmOwnValue::Reference(function) = found.value else {
+        return None;
+    };
+    let mut at = Some(born);
+    while let Some(e) = at {
+        for p in e.own.iter() {
+            if p.symbol || p.value != RealmOwnValue::Reference(function) {
+                continue;
+            }
+            // The first link that declares the key is the one a lookup reads.
+            if matches!(realm_chain_find(born, p.key), RealmFind::Own(q, _) if std::ptr::eq(q, p)) {
+                return Some(p.key);
+            }
+        }
+        at = e.proto.and_then(realm_entry);
+    }
+    None
+}
+
 /// Is the member a chain lookup found `Object.prototype`'s, with no link below
 /// it declaring the key?
 pub(super) fn held_by_object_proto(found: &RealmFind) -> bool {
@@ -1623,11 +1656,21 @@ pub(super) fn is_host(ns: BuiltinNs) -> bool {
 /// regexp's), and a constructor that owns `@@species` owns a getter without
 /// a setter, which an ordinary store does not change. Operand protocols, a
 /// pattern's symbol methods and the formatter's hook are loads and calls on
-/// the value, which read what the program stored there.
+/// the value, which read what the program stored there. `*` is every key.
 pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
     match ns {
         BuiltinNs::Error | BuiltinNs::AggregateError => &["prepareStackTrace", "stackTraceLimit"],
         BuiltinNs::Promise => &["resolve"],
+        // `util.inspect` reads any entry, and calls a style that is a function.
+        BuiltinNs::Module("node:sys.inspect.styles" | "node:sys.inspect.colors") => &["*"],
+        _ => &[],
+    }
+}
+
+/// [`realm_read_statics`] of the native function value `identity`.
+pub(super) fn realm_read_members(identity: &str) -> &'static [&'static str] {
+    match identity {
+        "node:sys.inspect" => &["styles", "colors"],
         _ => &[],
     }
 }

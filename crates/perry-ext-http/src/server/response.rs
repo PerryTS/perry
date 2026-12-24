@@ -201,6 +201,8 @@ pub struct ResponseState {
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
+    /// The compat pair emitted its `'close'`, or is about to.
+    pub(crate) pair_closed: bool,
     /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
     /// that counts them or zero. A server without a `'stream'` listener makes
     /// no `Http2Stream`, so the response keeps them.
@@ -314,6 +316,7 @@ impl ResponseState {
             destroyed: false,
             turnloop: None,
             h2_stream: 0,
+            pair_closed: false,
             timeout: 0.0,
             timer: 0,
             http2_compat: false,
@@ -388,6 +391,16 @@ impl ResponseState {
         // still follow), and some clients/proxies treat a present
         // Content-Length as "body complete, no trailers expected".
         if self.header_committed || !self.trailers.is_empty() {
+            return false;
+        }
+        // HTTP/2 frames the body, and Node says no length there.
+        if matches!(
+            self.turnloop,
+            Some((
+                crate::server::turnloop_route::ResponseConnection::H2Session(_),
+                _
+            ))
+        ) {
             return false;
         }
         if !self.native_headers.contains_key("content-length")
@@ -1137,8 +1150,9 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
         }
         return server_stream::chunk_buffer(chunk, Some(encoding));
     }
-    if value.is_any_string() || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE
-    {
+    let is_bytes = value.is_any_string()
+        || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE;
+    if is_bytes && !crate::client_incoming_emitter::is_key(chunk) {
         return chunk;
     }
     if ends && (!open || !heap::truthy(chunk)) {
@@ -1330,7 +1344,6 @@ pub(crate) fn finalize_buffered_end(
     if sr.turnloop_streaming {
         let (conn, seq) = sr.turnloop.expect("streaming implies a turnloop target");
         let conn = conn.root(response_socket(response_root.get()));
-        let chunk = final_chunk.clone();
         let trailers = sr.snapshot_trailers();
         sr.writable_ended = true;
         sr.writable_finished = true;
@@ -1338,7 +1351,7 @@ pub(crate) fn finalize_buffered_end(
         // node f9175a212c (`end`): a final chunk written while the message is
         // corked joins the buffered chunked writes, and the buffer goes out as
         // one chunk before the terminator. `end()` leaves the message uncorked.
-        let mut chunk = chunk;
+        let mut chunk = final_chunk;
         if sr.corked != 0 && !sr.chunked_buffer.is_empty() {
             if let Some(c) = chunk.take() {
                 sr.chunked_buffer.extend_from_slice(&c);
@@ -1350,7 +1363,7 @@ pub(crate) fn finalize_buffered_end(
             let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
         }
         if let Some(c) = chunk {
-            let _ = crate::server::turnloop_route::send_body(&conn, seq, &c);
+            crate::server::turnloop_route::send_last(&conn, seq, c);
         }
         let deferred = crate::server::turnloop_route::finish_body_notified(
             &conn,
@@ -1727,6 +1740,18 @@ pub unsafe extern "C" fn js_node_http_res_once(
         // A heap response is node's emitter: its listeners live in its
         // `_events`, through `EventEmitter.prototype.once`.
         return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
+    }
+    let compat =
+        get_handle::<ServerResponse>(response_root.get()).is_some_and(|sr| sr.http2_compat);
+    if compat {
+        crate::server::http2_server::emitter::add(
+            response_root.get(),
+            &event,
+            callback_root.get(),
+            true,
+            false,
+        );
+        return handle_to_pointer_f64(response_root.get());
     }
     let mut should_fire_now = false;
     if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {

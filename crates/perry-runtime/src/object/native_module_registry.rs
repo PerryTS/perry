@@ -21,7 +21,7 @@ use perry_dispatch::native_module_bucket::{
     native_module_bucket as nm_module_index, NativeModuleBucket as NmBucket,
 };
 
-type NmDispatchFn = unsafe fn(&NmCtx, &str, &str) -> f64;
+pub(crate) type NmDispatchFn = unsafe fn(&NmCtx, &str, &str) -> f64;
 
 const NM_BUCKET_COUNT: usize = 41;
 // #6580 merge: inserting BunFfi shifted every later NmBucket up one; keep this array
@@ -592,13 +592,14 @@ pub extern "C" fn js_nm_install_util() {
         Ordering::Relaxed,
     );
 }
-pub(crate) fn nm_register_v8_constructor_hooks() {
-    nm_register_ctor(NmBucket::V8, crate::node_v8::serde_constructor);
-    nm_register_attach(NmBucket::V8, crate::node_v8::attach_v8_constructor);
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_v8() {
-    nm_register_v8_constructor_hooks();
+    nm_register_ctor(NmBucket::V8, crate::node_v8::serde_constructor);
+    nm_register_attach(NmBucket::V8, crate::node_v8::attach_v8_constructor);
+    // `black_box`: the only value the slot ever holds, see
+    // `install_stream_constructor_metadata`.
+    let init = std::hint::black_box(crate::node_v8::serde_subclass_init as NmV8SubclassInitFn);
+    NM_V8_SUBCLASS_INIT.store(init as *mut (), Ordering::Relaxed);
     super::native_module::constant_getters::v8();
     crate::feature_hooks::install_json_engine();
     NM_DISPATCH_REGISTRY[NmBucket::V8 as usize]
@@ -814,6 +815,30 @@ pub(crate) fn nm_stream_subclass_init(method: &str, this: f64, opts: f64) -> boo
     f(method, this, opts)
 }
 
+type NmV8SubclassInitFn = unsafe fn(&str, f64, *const f64, usize) -> bool;
+
+/// The v8 bucket's subclass init (`super(...)` onto `v8.Serializer` and the
+/// other codec classes). Every read of one of those constructors runs
+/// `js_nm_install_v8`, so a program without them links no codec through the
+/// always-linked `super` path.
+static NM_V8_SUBCLASS_INIT: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Give `this` the state of the v8 codec class `name`, constructed with the
+/// `args_len` values at `args`. False when `name` is no codec class.
+pub(crate) unsafe fn nm_v8_subclass_init(
+    name: &str,
+    this: f64,
+    args: *const f64,
+    args_len: usize,
+) -> bool {
+    let p = NM_V8_SUBCLASS_INIT.load(Ordering::Relaxed);
+    if p.is_null() {
+        return false;
+    }
+    let init = std::mem::transmute::<*mut (), NmV8SubclassInitFn>(p);
+    init(name, this, args, args_len)
+}
+
 /// Per-module callable-export "attach" handlers: prototype/statics decoration
 /// for bound module exports (`stream.Readable`'s prototype tower,
 /// `sqlite.DatabaseSync`'s methods, `AsyncLocalStorage.bind`, …). A per-module ladder
@@ -906,7 +931,7 @@ mod tests {
     /// Before the fix nothing armed the bucket on that path, so every such call
     /// silently returned `undefined`.
     ///
-    /// The gap-suite twin (`test_gap_6924_extends_buffer_statics.ts`) covers
+    /// The gap-suite twin (`node-suite/buffer/extends-buffer-statics.ts`) covers
     /// the end-to-end program shape but is tag-gated; this test is the per-PR
     /// gate. Three resets make the assertion non-vacuous (sabotage-verified:
     /// removing the mint's install call turns this red):

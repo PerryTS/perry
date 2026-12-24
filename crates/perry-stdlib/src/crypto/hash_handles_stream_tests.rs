@@ -105,7 +105,7 @@ fn hash_writes_update_and_end_pushes_the_digest() {
     // The stream's end finalizes natively without marking `digest()` called:
     // the first `digest()` returns the same bytes.
     assert!(!p.finalized);
-    assert_eq!(p.close_digest(None), sha256(b"abc"));
+    assert_eq!(p.close_digest(), sha256(b"abc"));
     // A later write is node's failed native update.
     let (status, code, out) = hash_step(&mut p, StreamOp::WRITE, b"x");
     assert_eq!(
@@ -119,7 +119,7 @@ fn hash_end_after_digest_pushes_the_kept_digest() {
     let mut state = HashState::Sha256(Sha256::new());
     update_hash_state(&mut state, b"abc");
     let mut p = HashPayload::new(state, None);
-    let digest = p.close_digest(None);
+    let digest = p.close_digest();
     let (status, _, out) = hash_step(&mut p, StreamOp::FINAL, &[]);
     assert_eq!((status, out), (StepStatus::ENDED, digest));
 }

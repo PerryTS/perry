@@ -32,7 +32,7 @@ function probe(
 probe(
   "name:",
   (buffer) =>
-    new Worker("./constructor-validation-worker.cjs", {
+    new Worker("./fixtures/constructor-validation-worker.cjs", {
       name: {} as any,
       workerData: buffer,
       transferList: [buffer],
@@ -41,7 +41,7 @@ probe(
 probe(
   "invalid list:",
   (buffer) =>
-    new Worker("./constructor-validation-worker.cjs", {
+    new Worker("./fixtures/constructor-validation-worker.cjs", {
       workerData: buffer,
       transferList: [buffer, null as any],
     }),
@@ -49,7 +49,7 @@ probe(
 probe(
   "clone rollback:",
   (buffer) =>
-    new Worker("./constructor-validation-worker.cjs", {
+    new Worker("./fixtures/constructor-validation-worker.cjs", {
       workerData: { buffer, uncloneable: () => {} },
       transferList: [buffer],
     }),

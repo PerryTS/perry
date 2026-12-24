@@ -307,9 +307,24 @@ pub unsafe fn dispatch_rest_bundled(
     fixed_arity: u32,
     kind: RestDispatchKind,
 ) -> f64 {
+    crate::stack_guard::check_native_stack();
     if kind == RestDispatchKind::NativeArgs {
         return call_native_args_body(closure, func_ptr, this, args);
     }
+    bundle_rest_and_call(closure, func_ptr, this, args, fixed_arity, kind)
+}
+
+/// Out of line: a native body that takes its arguments in place does not pay
+/// for the frame bundling needs.
+#[inline(never)]
+unsafe fn bundle_rest_and_call(
+    closure: *const ClosureHeader,
+    func_ptr: *const u8,
+    this: crate::closure::JsThis,
+    args: &[f64],
+    fixed_arity: u32,
+    kind: RestDispatchKind,
+) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let k = fixed_arity as usize;
     let provided = args.len();
@@ -494,6 +509,7 @@ pub unsafe fn dispatch_with_arity(
     args: &[f64],
     declared_arity: u32,
 ) -> f64 {
+    crate::stack_guard::check_native_stack();
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let k = declared_arity as usize;
     // Pad per arm: each arm below fills a `[f64; N]` of exactly its own arity
@@ -608,6 +624,13 @@ crate::realm_decl! { "node:module.flushCompileCache", provider = bound_method, r
 // layout; dispatch never infers a family from mutable function properties.
 // SAFETY: this is the same routed sentinel, never a callable code address.
 crate::fn_info!(export static pub BOUND_NATIVE_CONSTRUCTOR_INFO = sentinel crate::closure::BOUND_METHOD_FUNC_PTR, 2);
+
+// A native module's bound export: the three export captures, then the member's
+// resolved target: the module's dispatch bucket (a code address, 0 when it was
+// not installed at the mint) and the name it is dispatched under (pointer,
+// length). A call runs that member, whatever the namespace holds by then.
+// SAFETY: this is the same routed sentinel, never a callable code address.
+crate::fn_info!(export static pub BOUND_NATIVE_EXPORT_INFO = sentinel crate::closure::BOUND_METHOD_FUNC_PTR, 0; with_length(0));
 
 // The info every `Function.prototype.bind` result points to (its "code" is
 // the [`BOUND_FUNCTION_FUNC_PTR`] sentinel).

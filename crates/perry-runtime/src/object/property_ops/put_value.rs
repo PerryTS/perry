@@ -3,6 +3,7 @@
 //! Routes Proxy traps, integer-indexed exotics, exotic expando cells, and
 //! the ordinary receiver-aware `[[Set]]` walk.
 
+use super::primitive_base::{put_on_primitive, PrimitiveBase};
 use super::*;
 use crate::codegen_abi::LayoutWord;
 
@@ -53,6 +54,7 @@ pub extern "C" fn js_put_value_set(
     // A Number target with clear top 16 bits (a denormal, or +0) is not a
     // raw object pointer: see `number_receiver_for_dispatch`.
     let same_receiver = target.to_bits() == receiver.to_bits();
+    let given_target = target;
     let target = crate::value::addr_class::number_receiver_for_dispatch(target);
     let receiver = if same_receiver { target } else { receiver };
     // Short strings and heap strings name the same property. Reuse the
@@ -193,6 +195,18 @@ pub extern "C" fn js_put_value_set(
     let property_key = property_key_handle.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let receiver = receiver_handle.get_nanbox_f64();
+
+    if same_receiver && target.to_bits() & !POINTER_MASK != POINTER_TAG {
+        // A Number is not a heap value: the one given is still current.
+        let base = if crate::JSValue::from_bits(given_target.to_bits()).is_number() {
+            given_target
+        } else {
+            target
+        };
+        if let Some(kind) = PrimitiveBase::of(base) {
+            return put_on_primitive(kind, base, property_key, value, strict);
+        }
+    }
 
     let (target, property_key, value, receiver) = if target.to_bits() == receiver.to_bits()
         && target.to_bits() & !POINTER_MASK == POINTER_TAG
@@ -341,6 +355,11 @@ pub extern "C" fn js_put_value_set(
 
     if target_bits == TAG_NULL || target_bits == TAG_UNDEFINED {
         return throw_nullish_base_access(target_bits, property_key, true);
+    }
+    // A Symbol is the one primitive that is a heap pointer.
+    if target.to_bits() == receiver.to_bits() && unsafe { crate::symbol::js_is_symbol(target) } != 0
+    {
+        return put_on_primitive(PrimitiveBase::Symbol, target, property_key, value, strict);
     }
     let ok = if lookup(target).is_some() {
         // A proxy in the prototype chain is the [[Set]] target, but the

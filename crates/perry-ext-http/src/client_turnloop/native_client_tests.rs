@@ -121,13 +121,17 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
     });
     crate::ensure_gc_scanner_registered();
     let options = crate::tls_client::TlsOptions {
-        ca_pems: Some(vec![CERT.to_vec()]),
+        context: perry_ext_net::ClientContext {
+            ca: Some(vec![CERT.to_vec()]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     Outbound {
         request_handle: request,
         method: "GET".into(),
         url: url::Url::parse(&url).unwrap(),
+        target: None,
         headers: if mode == Mode::Upgrade {
             HashMap::from([
                 ("Connection".into(), "Upgrade".into()),

@@ -188,8 +188,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     module.declare_function("js_value_length_property_f64", DOUBLE, &[DOUBLE]);
     module.declare_function("js_value_length_property_key_f64", DOUBLE, &[DOUBLE, I64]);
 
-    // Shadow stack for precise root tracking (gen-GC Phase A per
-    // docs/generational-gc-plan.md). Declared now so codegen can
+    // Shadow stack for precise root tracking (gen-GC Phase A).
+    // Declared now so codegen can
     // reference them; emission at function entry/exit + safepoints
     // is the next milestone.
     //   js_shadow_frame_push(slot_count: u32) -> u64 (frame handle)

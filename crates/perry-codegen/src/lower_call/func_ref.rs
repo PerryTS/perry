@@ -50,6 +50,8 @@ fn try_emit_spec_static_call(
         I32Const(i64),
         I32Value(usize),
         TaPtr(usize),
+        /// An integer or `undefined` (`codegen::int_arg`).
+        Int(usize),
     }
     let mut raw_plan: Vec<RawArg> = Vec::with_capacity(args.len());
     let mut ta_locals: Vec<u32> = Vec::new();
@@ -62,6 +64,7 @@ fn try_emit_spec_static_call(
             // Plan construction normalizes this call-site-only marker to a
             // boxed slot plus a descriptor before lowering.
             SpecParamRep::NumberArray => return None,
+            SpecParamRep::IntOrUndefined { .. } => raw_plan.push(RawArg::Int(i)),
             SpecParamRep::F64 => match arg {
                 Expr::Number(_) | Expr::Integer(_) => raw_plan.push(RawArg::Double(i)),
                 _ => return None,
@@ -114,6 +117,13 @@ fn try_emit_spec_static_call(
         }
     }
 
+    if crate::verify_facts::enabled() {
+        for (rep, value) in plan.reps.iter().zip(lowered) {
+            if let SpecParamRep::IntOrUndefined { lo, hi } = rep {
+                crate::codegen::int_arg::witness(ctx, (*lo, *hi), value, "integer argument");
+            }
+        }
+    }
     let spec_name = crate::codegen::spec_function_name(fname, &plan.reps);
     // #10812: a recursion clone skips its entry stack check; check here.
     crate::expr::stack_guard::emit_stack_guard_before_clone_call(ctx, &spec_name);
@@ -131,6 +141,10 @@ fn try_emit_spec_static_call(
         for entry in raw_plan {
             match entry {
                 RawArg::Double(i) => raw_args_storage.push((DOUBLE, lowered[*i].clone())),
+                RawArg::Int(i) => raw_args_storage.push((
+                    I64,
+                    crate::codegen::int_arg::encode(ctx.block(), &lowered[*i]),
+                )),
                 RawArg::I32Const(n) => raw_args_storage.push((I32, n.to_string())),
                 RawArg::I32Value(i) => {
                     let raw = ctx.block().fptosi(DOUBLE, &lowered[*i], I32);

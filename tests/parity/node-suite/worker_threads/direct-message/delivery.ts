@@ -2,7 +2,7 @@ import { Worker, postMessageToThread } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/direct-message");
 
-const worker = new Worker("./worker.cjs");
+const worker = new Worker("./fixtures/worker.cjs");
 let directMessage: any;
 let resolved = false;
 

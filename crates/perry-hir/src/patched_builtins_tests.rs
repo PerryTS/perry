@@ -1198,9 +1198,107 @@ fn node_core_store_counts_only_through_resolved_targets() {
         &["hrtime", "bigint"]
     ));
     assert!(!node_ns::member_patched(&s, "process", &["hrtime"]));
-    assert!(!node_ns::member_patched(&s, "path", &["join"]));
+    assert!(node_ns::member_patched(&s, "path", &["join"]));
+    assert!(!node_ns::member_patched(&s, "path", &["dirname"]));
     assert!(!node_ns::member_patched(&s, "fs", &["existsSync"]));
     assert!(!node_ns::member_patched(&s, "process", &["cwd"]));
+}
+
+/// A function that stores into the module it gets makes only the member its
+/// caller names generic.
+#[test]
+fn a_helper_replaces_the_member_its_call_names() {
+    for helper in [
+        r#"function wrap(m, n) { const o = m[n]; m[n] = () => o(); } wrap(fs, "existsSync");"#,
+        r#"const wrap = (m, n = "x") => { m[n] = 1; }; wrap(fs, "existsSync");"#,
+        r#"const wrap = (m) => (n) => { m[n] = 1; }; function w2(m, n) { wrap2(m, n); }
+           function wrap2(a, b) { Object.defineProperty(a, b, { value: 1 }); } w2(fs, "existsSync");"#,
+        r#"class P { constructor(m) { this.m = m; m.existsSync = 1; } } new P(fs);"#,
+        r#"class P { constructor(private a: string, m: any) { m.existsSync = 1; } } new P("a", fs);"#,
+        r#"class P { constructor(public m: any = null) { m.existsSync = 1; } } new P(fs);"#,
+        r#"const tools = { wrap(m, n) { m[n] = 1; } }; const w = tools.wrap; w(fs, "existsSync");"#,
+        r#"function wrap(m, n) { m[n] = 1; } wrap.call(null, fs, "existsSync");"#,
+        r#"(function (m) { m.existsSync = 1; })(fs);"#,
+        r#"import { mock } from "node:test"; mock.method(fs, "existsSync", () => true);"#,
+        r#"function each(m) { m.existsSync = 1; each(m.next); } each(fs);"#,
+    ] {
+        let s = scan(&format!("import fs from \"node:fs\"; {helper}"));
+        assert!(
+            node_ns::member_patched(&s, "fs", &["existsSync"]),
+            "{helper}"
+        );
+        assert!(
+            !node_ns::member_patched(&s, "fs", &["readFileSync"]),
+            "{helper}"
+        );
+    }
+    let any_key = "import fs from \"node:fs\"; function wrap(m, n) { m[n] = 1; }";
+    let s = scan(&format!("{any_key} for (const n of names) wrap(fs, n);"));
+    assert!(node_ns::member_patched(&s, "fs", &["readFileSync"]));
+    // A call that stores nothing leaves the module as it is.
+    let s = scan(&format!(
+        "{any_key} wrap({{}}, \"existsSync\"); use(fs, \"existsSync\");"
+    ));
+    assert!(!node_ns::member_patched(&s, "fs", &["existsSync"]));
+}
+
+/// A walker over many fields has more calls than the scan follows: the scan
+/// ends, and a store past its limit still counts.
+#[test]
+fn a_recursive_walker_over_many_fields_ends() {
+    let calls: String = (0..40).map(|i| format!("walk(n.f{i});")).collect();
+    let s = scan(&format!(
+        "import fs from \"node:fs\"; function walk(n) {{ n.existsSync = 1; {calls} }} walk(fs);"
+    ));
+    assert!(node_ns::member_patched(&s, "fs", &["existsSync"]));
+    assert!(node_ns::member_patched(
+        &s,
+        "fs",
+        &["f39", "f39", "f39", "f39", "existsSync"]
+    ));
+    assert!(!node_ns::member_patched(&s, "fs", &["readFileSync"]));
+}
+
+/// The helper and its call are in different modules, under different names.
+#[test]
+fn a_helper_is_followed_across_modules() {
+    let helper = "function massWrap(mods, n) {} function wrapIt(m, n) { m[n] = 1; }";
+    for (exports, call) in [
+        (
+            "module.exports.wrap = wrapIt;",
+            "const s = require(\"./h\"); s.wrap(fs, \"existsSync\");",
+        ),
+        (
+            "module.exports = wrapIt;",
+            "const w = require(\"./h\"); w(fs, \"existsSync\");",
+        ),
+        (
+            "export { wrapIt as w };",
+            "import { w as x } from \"./h\"; x(fs, \"existsSync\");",
+        ),
+        (
+            "export default wrapIt;",
+            "import x from \"./h\"; x(fs, \"existsSync\");",
+        ),
+    ] {
+        let mut out = PatchedBuiltins::new();
+        for src in [
+            format!("import * as fs from \"fs\"; {call}"),
+            format!("{helper} {exports}"),
+        ] {
+            let mut cache = SourceCache::new();
+            let parsed = parse_typescript_with_cache(&src, "test.ts", &mut cache).expect("parse");
+            scan_module(&parsed.module, &mut out);
+        }
+        assert!(
+            node_ns::member_patched(&out, "fs", &["existsSync"]),
+            "{call}"
+        );
+        assert!(
+            !node_ns::member_patched(&out, "fs", &["statSync"]),
+            "{call}"
+        );
+    }
 }
 
 #[test]
