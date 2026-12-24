@@ -89,11 +89,12 @@ pub(super) fn writable_sync(stream: f64) -> bool {
 /// `writable.write(chunk, encoding, cb)` as the program calls it: node's
 /// `_write` checks its arguments before the state of the stream.
 pub(super) fn write_program_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
-    // What a loop writes: valid in every mode, no null and no key, and nothing
-    // here allocates.
+    // What a loop writes: valid in every mode, and nothing here allocates. A
+    // KeyObject can be a string, so it is asked for by name.
     if enc.to_bits() == TAG_UNDEFINED
         && (JSValue::from_bits(chunk.to_bits()).is_any_string()
             || crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE)
+        && !crate::validators::is_key(chunk)
     {
         return write_checked_chunk(stream, chunk, enc, cb);
     }
