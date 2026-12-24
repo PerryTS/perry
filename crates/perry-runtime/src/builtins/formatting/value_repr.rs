@@ -16,6 +16,7 @@
 //! same array once it is a field of an object), is a half-fix that reads as a
 //! working one.
 
+use super::colors::{special, styled};
 use crate::value::JSValue;
 
 /// `[class …]` for a resolved class id.
@@ -65,11 +66,12 @@ pub(crate) fn is_array_hole(value: f64) -> bool {
 
 /// Node's label for a run of `count` consecutive array holes.
 fn empty_items_label(count: usize) -> String {
-    if count == 1 {
+    let label = if count == 1 {
         "<1 empty item>".to_string()
     } else {
         format!("<{} empty items>", count)
-    }
+    };
+    styled(label, "undefined")
 }
 
 /// Node's label for the `count` items past `maxArrayLength`.
@@ -167,7 +169,10 @@ where
     let limit = super::inspect_settings().max_array_length;
     let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
     crate::array::array_for_each_own_element_at(current, |index, elem| {
-        runs.present(index as usize, || render(elem))
+        // Styling the hole before this element can run the program's code.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let elem = scope.root_nanbox_f64(elem);
+        runs.present(index as usize, || render(elem.get_nanbox_f64()))
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
@@ -210,7 +215,10 @@ pub(crate) fn entry_is_numeric(elem: f64) -> bool {
 /// `util.format("%o", [1,2,3])` → `[ 1, 2, 3, [length]: 3 ]`, and `%o` on `[]`
 /// → `[ [length]: 0 ]` where `%O` gives a bare `[]`).
 pub(crate) fn hidden_length_entry(length: usize) -> ArrayEntry {
-    ArrayEntry::new(format!("[length]: {}", length), false)
+    ArrayEntry::new(
+        format!("[length]: {}", styled(length.to_string(), "number")),
+        false,
+    )
 }
 
 /// Lay out rendered entries as Node's `util.inspect` array body at nesting
@@ -242,14 +250,16 @@ pub(crate) unsafe fn promise_inspect<F>(ptr: *const crate::promise::Promise, mut
 where
     F: FnMut(f64) -> String,
 {
+    let pending = || format!("Promise {{ {} }}", special("<pending>"));
     if ptr.is_null() {
-        return "Promise { <pending> }".to_string();
+        return pending();
     }
     match (*ptr).state {
-        crate::promise::PromiseState::Pending => "Promise { <pending> }".to_string(),
+        crate::promise::PromiseState::Pending => pending(),
         crate::promise::PromiseState::Fulfilled => format!("Promise {{ {} }}", fmt((*ptr).value)),
         crate::promise::PromiseState::Rejected => {
-            format!("Promise {{ <rejected> {} }}", fmt((*ptr).reason))
+            let reason = fmt((*ptr).reason);
+            format!("Promise {{ {} {reason} }}", special("<rejected>"))
         }
     }
 }
