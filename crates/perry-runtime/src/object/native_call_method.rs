@@ -2647,12 +2647,9 @@ unsafe fn native_call_method_tower_keyed(
                 && key.callee_text().is_some()
                 && super::native_this_alias::alias_lacks_method(object(), method_name)
             {
-                if let Some(result) = handle_methods::call_object_prototype_method(
-                    object(),
-                    method_name,
-                    args_ptr,
-                    args_len,
-                ) {
+                if let Some(result) =
+                    handle_methods::call_inherited_method(object(), method_name, args_ptr, args_len)
+                {
                     return result;
                 }
                 throw_member_not_a_function(&key, "", method_name);

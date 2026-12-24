@@ -142,8 +142,9 @@ unsafe fn try_dispatch_external_http_client(
 }
 
 /// Does this handle belong to a kind whose every method reads as a function
-/// ([`js_handle_method_missing`])? One slot per optional feature.
-type KindProbe = unsafe fn(i64) -> bool;
+/// ([`js_handle_method_missing`]), the name aside that its kind is known to
+/// lack ([`UNIMPLEMENTED_INHERITED`])? One slot per optional feature.
+type KindProbe = unsafe fn(i64, &str) -> bool;
 static KIND_CRYPTO: Hook<KindProbe> = Hook::empty();
 static KIND_HTTP_CLIENT: Hook<KindProbe> = Hook::empty();
 static KIND_FETCH: Hook<KindProbe> = Hook::empty();
@@ -151,6 +152,7 @@ static KIND_FETCH: Hook<KindProbe> = Hook::empty();
 /// The methods `Sign` and `Verify` inherit from `EventEmitter` and `Writable`
 /// in Node and Perry does not implement on them. A call of one still answers
 /// `undefined`: a TypeError would stop a program that attaches a listener.
+#[cfg(any(feature = "crypto", test))]
 const UNIMPLEMENTED_INHERITED: &[&str] = &[
     "addListener",
     "cork",
@@ -196,11 +198,10 @@ pub unsafe extern "C" fn js_handle_method_missing(
     };
     let known = [&KIND_FETCH, &KIND_HTTP_CLIENT, &KIND_CRYPTO]
         .iter()
-        .any(|kind| kind.get().is_some_and(|probe| probe(handle)))
+        .any(|kind| kind.get().is_some_and(|probe| probe(handle, name)))
         || crate::string_decoder::is_string_decoder_handle(handle);
     i32::from(
         known
-            && !UNIMPLEMENTED_INHERITED.contains(&name)
             && super::js_handle_property_dispatch(handle, name_ptr, name_len).to_bits()
                 == TAG_UNDEFINED_F64.to_bits(),
     )
@@ -894,10 +895,11 @@ pub(super) fn install_sqlite() {
     ARM_SQLITE.set(arm_sqlite);
 }
 #[cfg(feature = "crypto")]
-unsafe fn is_crypto_kind(handle: i64) -> bool {
+unsafe fn is_crypto_kind(handle: i64, name: &str) -> bool {
     use crate::crypto::{DiffieHellmanHandle, EcdhHandle, SignHandle, VerifyHandle, X509Handle};
-    with_handle::<SignHandle, bool, _>(handle, |_| true).unwrap_or(false)
-        || with_handle::<VerifyHandle, bool, _>(handle, |_| true).unwrap_or(false)
+    let signs = with_handle::<SignHandle, bool, _>(handle, |_| true).unwrap_or(false)
+        || with_handle::<VerifyHandle, bool, _>(handle, |_| true).unwrap_or(false);
+    signs && !UNIMPLEMENTED_INHERITED.contains(&name)
         || with_handle::<EcdhHandle, bool, _>(handle, |_| true).unwrap_or(false)
         || with_handle::<DiffieHellmanHandle, bool, _>(handle, |_| true).unwrap_or(false)
         || with_handle::<X509Handle, bool, _>(handle, |_| true).unwrap_or(false)
@@ -917,7 +919,7 @@ pub(super) fn install_tls() {
 }
 
 #[cfg(feature = "external-http-client-pump")]
-unsafe fn is_http_agent(handle: i64) -> bool {
+unsafe fn is_http_agent(handle: i64, _name: &str) -> bool {
     js_ext_http_agent_is_handle(handle) != 0
 }
 #[cfg(feature = "external-http-client-pump")]
@@ -940,7 +942,7 @@ pub(super) fn install_external_net() {
     ARM_EXTERNAL_NET.set(arm_external_net);
 }
 #[cfg(feature = "web-fetch")]
-unsafe fn is_fetch_kind(handle: i64) -> bool {
+unsafe fn is_fetch_kind(handle: i64, _name: &str) -> bool {
     usize::try_from(handle).is_ok_and(|id| crate::fetch::js_fetch_handle_kind(id) != 0)
 }
 #[cfg(feature = "web-fetch")]

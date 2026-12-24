@@ -504,8 +504,9 @@ pub unsafe extern "C" fn js_register_handle_method_missing_probe(f: HandleMethod
 
 /// Does the registered probe say `handle` has no method `name`, and does the
 /// name read as undefined? The probe knows the stdlib's members only; the read
-/// asks the extension crates too, as `handle.name` does. `false` when it
-/// cannot tell.
+/// asks the extension crates too, as `handle.name` does. An own property was
+/// set by the call itself (a `forEach` callback that assigns `form.forEach`):
+/// one from before the call would have been called. `false` when it cannot tell.
 pub(crate) unsafe fn handle_lacks_method(handle: i64, name: &str) -> bool {
     let p = HANDLE_METHOD_MISSING_PTR.load(Ordering::Acquire);
     if p.is_null() {
@@ -513,6 +514,8 @@ pub(crate) unsafe fn handle_lacks_method(handle: i64, name: &str) -> bool {
     }
     let probe = std::mem::transmute::<*mut (), HandleMethodMissingFn>(p);
     probe(handle, name.as_ptr(), name.len()) != 0
+        && super::handle_expando::handle_own_property_get(handle, name.as_ptr(), name.len())
+            .is_none()
         && handle_property_dispatch()
             .is_none_or(|read| read(handle, name.as_ptr(), name.len()).to_bits() == TAG_UNDEFINED)
 }

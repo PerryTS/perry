@@ -93,22 +93,38 @@ unsafe fn is_missing_ui_method(handle_id: usize, method_name: &str) -> bool {
         })
 }
 
-/// Call the method `method_name` that every object inherits from
-/// `%Object.prototype%` (`request.toString()`) on a native object whose own
-/// tables do not list it. `None` when the prototype has no such method.
+/// Call the method `method_name` that a native object inherits and its own
+/// tables do not list: one the program added to its prototype, or one of
+/// `%Object.prototype%` (`request.toString()`). `None` when its prototype
+/// chain has no such method.
 ///
 /// # Safety
 /// `args_ptr` names `args_len` rooted values; `method_name` is no heap
 /// string's bytes.
-pub(super) unsafe fn call_object_prototype_method(
+pub(super) unsafe fn call_inherited_method(
     object: f64,
     method_name: &str,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
+    use crate::object::prototype_chain;
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(object);
-    let method = builtin_proto_user_value(b"Object", method_name, object.get_nanbox_f64())?;
+    let address = || (object.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
+    let mut proto = crate::object::js_object_get_prototype_of(object.get_nanbox_f64());
+    // `null` also stands for a kind of handle whose prototype nothing gives.
+    if JSValue::from_bits(proto.to_bits()).is_null()
+        && prototype_chain::object_static_prototype(address()).is_none()
+    {
+        proto = crate::object::builtin_prototype_value("Object");
+    }
+    let proto = scope.root_nanbox_f64(proto);
+    let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
+    let method = prototype_chain::resolve_inherited_field_from_prototype(
+        address(),
+        proto.get_nanbox_u64(),
+        key,
+    )?;
     let method = f64::from_bits(method.bits());
     if !crate::object::value_is_callable(method) {
         return None;
@@ -166,9 +182,7 @@ pub(in crate::object) unsafe fn dispatch_handle_native_method(
             let lacks = key.is_some()
                 && crate::object::class_handles::handle_lacks_method(raw_ptr as i64, method_name);
             if lacks {
-                if let Some(v) =
-                    call_object_prototype_method(object, method_name, args_ptr, args_len)
-                {
+                if let Some(v) = call_inherited_method(object, method_name, args_ptr, args_len) {
                     return v;
                 }
             }
