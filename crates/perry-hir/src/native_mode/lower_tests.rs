@@ -3,7 +3,7 @@ use super::{call_native_object, interface, lower_module};
 
 const HEADER: &str = "\"use native\"\nimport { type u8, type i32, type u32, type u64, type i64 } from \"@perryts/native\"\n";
 
-fn hir(body: &str) -> crate::Module {
+pub(super) fn hir(body: &str) -> crate::Module {
     let source = format!("{HEADER}{body}");
     let module = perry_parser::parse_typescript(&source, "a.ts").expect("the source parses");
     crate::lower_module(&module, "a", "a.ts").expect("the file is native")

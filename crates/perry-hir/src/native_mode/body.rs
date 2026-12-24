@@ -51,6 +51,7 @@ pub fn lower_module<'i>(
     let mut file = File::new(module, &no_variables);
     let imports = file.add_imports(module, resolve);
     let globals = file.lower_globals(module)?;
+    let structs = super::layout::structs(module, &file.types)?;
     if let Some(class) = module.classes.first() {
         lower_bail!(
             position(module.byte_offset),
@@ -69,6 +70,7 @@ pub fn lower_module<'i>(
         .map(|function| lower_function(&file, function))
         .collect::<Result<_>>()?;
     Ok(NativeModule {
+        structs,
         globals,
         functions,
         imports,
