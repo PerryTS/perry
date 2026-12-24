@@ -1214,7 +1214,12 @@ fn install_pipe_destination_listeners(src: f64, dest: f64) {
     }
 }
 
+/// A destroyed source never resumes, and its `pause()` does nothing: each chunk
+/// it still hands out to a full destination would add one more listener.
 fn add_pipe_drain_listener(src: f64, dest: f64) {
+    if stream_destroyed(src) {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(src);
     let dest = scope.root_nanbox_f64(dest);

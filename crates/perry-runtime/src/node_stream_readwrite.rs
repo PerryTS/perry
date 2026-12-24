@@ -580,8 +580,12 @@ pub(super) fn schedule_readable_resume(stream: f64) {
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
+/// node's `pause()` does nothing on a destroyed stream, so a listener or a full
+/// pipe destination cannot stop the rest a failed `_read` left in the buffer.
 pub(super) fn pause_readable_stream(stream: f64) -> f64 {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() && !readable_is_paused(stream)
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_some()
+        && !readable_is_paused(stream)
+        && !stream_destroyed(stream)
     {
         set_readable_flowing(stream, f64::from_bits(TAG_FALSE));
         let _ = emit_stream_event(stream, literal_string_value(b"pause"), &[]);
