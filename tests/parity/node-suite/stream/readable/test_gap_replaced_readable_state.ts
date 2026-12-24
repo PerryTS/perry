@@ -215,6 +215,60 @@ await show("a writable state", async () => {
   return [destroyed, writable.writableEnded, writable.writableFinished, state.ended, state.finished];
 });
 
+// The stream's layout can change between two uses of the same state.
+class Fields extends Readable {
+  a = 1;
+  kept: any = null;
+  b = 2;
+  _read() {}
+}
+const make = (own: boolean, ...parts: any[]) => {
+  const stream: any = own ? new Fields() : new Readable({ read() {} });
+  for (const part of parts) stream.push(part);
+  stream.push(null);
+  return stream;
+};
+for (const own of [false, true]) {
+  const kind = own ? "subclass" : "plain";
+  await show(`${kind}, a property added before and after`, async () => {
+    const stream = make(own, "a");
+    stream.kept = stream._readableState;
+    const first = flags(stream);
+    stream._readableState = make(own, "x", "y")._readableState;
+    const second = flags(stream);
+    stream.later = stream.kept;
+    stream._readableState = stream.kept;
+    return [first, second, flags(stream), await iterate(stream)];
+  });
+  await show(`${kind}, deleted and put back`, async () => {
+    const stream = make(own, "a");
+    const first = flags(stream);
+    const kept = stream._readableState;
+    delete stream._readableState;
+    stream.kept = kept;
+    stream.other = kept;
+    stream._readableState = make(own, "x", "y")._readableState;
+    return [first, flags(stream), await iterate(stream)];
+  });
+  await show(`${kind}, redefined`, async () => {
+    const stream = make(own, "a");
+    const first = flags(stream);
+    const next = make(own, "x", "y")._readableState;
+    Object.defineProperty(stream, "_readableState", { value: next, enumerable: false, configurable: true, writable: true });
+    return [first, flags(stream), await events(stream)];
+  });
+  await show(`${kind}, many streams`, async () => {
+    let text = "";
+    for (let i = 0; i < 50; i++) {
+      const stream = make(own, `${i}`, "-");
+      if (i % 3 === 0) stream._readableState = make(!own, `n${i}`)._readableState;
+      if (i % 3 === 1) stream[`extra${i % 2}`] = i;
+      text += await read(stream);
+    }
+    return text;
+  });
+}
+
 const ways: Record<string, (request: any) => any> = {
   "one pass": async (request) => {
     const body = cloneable(request);

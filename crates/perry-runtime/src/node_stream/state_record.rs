@@ -149,6 +149,8 @@ stream_slots! {
     NativeRunning,
     /// The `_readableState` object whose flags the record holds.
     HeldReadableState,
+    /// Where the stream has that object: `(layout word << 16) | slot`.
+    HeldReadableStatePlace,
 }
 
 /// `stream`'s record, when it has one. Never allocates.
@@ -156,13 +158,21 @@ stream_slots! {
 fn record_of(stream: f64) -> Option<*mut ArrayHeader> {
     let obj = crate::object::field_get_set::runtime_read_site::object_receiver(stream)?;
     // SAFETY: a live ordinary object (checked above).
-    // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
-    let meta = unsafe { crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _)) };
-    if meta.is_null() {
-        return None;
+    unsafe { record_of_object(obj) }
+}
+
+/// # Safety
+/// `obj` is a live ordinary object.
+#[inline]
+unsafe fn record_of_object(obj: *mut ObjectHeader) -> Option<*mut ArrayHeader> {
+    unsafe {
+        // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
+        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+        if meta.is_null() {
+            return None;
+        }
+        record_in_word((*meta).native_state)
     }
-    // SAFETY: the meta record of a live object.
-    record_in_word(unsafe { (*meta).native_state })
 }
 
 /// The record a `native_state` word names, when it names one.
@@ -509,14 +519,56 @@ pub(super) fn hold_readable_state(stream: f64, state: f64) {
 /// Allocates nothing. Answers whether an exchange took place.
 #[inline]
 pub(crate) fn follow_replaced_state(stream: f64) -> bool {
-    // An emitter that is no stream has no record: it pays one load.
-    let Some(state) = record_of(stream).and_then(|_| state_data_object(stream, true)) else {
+    let Some(object) = crate::object::field_get_set::runtime_read_site::object_receiver(stream)
+    else {
         return false;
     };
-    if let Some(owner) = super::state_view::state_owner(state)
-        && !same_object(owner, stream)
-    {
+    // SAFETY: a live ordinary object (checked above), its record, and no call
+    // that can move either.
+    unsafe {
+        let Some(record) = record_of_object(object) else {
+            return false;
+        };
+        let words = crate::array::array_elements_ptr(record);
+        let word = |slot: Slot| *words.add(slot as usize);
+        if word(Slot::ReadableFlag) == crate::value::TAG_UNDEFINED {
+            return false;
+        }
+        // The same layout has the property at the same slot.
+        let place = f64::from_bits(word(Slot::HeldReadableStatePlace)) as u64;
+        if place >> 16 == u64::from((*object).parent_class_id)
+            && *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(object as *mut _))
+                as *const u64)
+                .add((place & 0xffff) as usize)
+                == word(Slot::HeldReadableState)
+        {
+            return false;
+        }
+    }
+    look_for_replaced_state(stream, object)
+}
+
+#[inline(never)]
+fn look_for_replaced_state(stream: f64, object: *mut ObjectHeader) -> bool {
+    let Some(state) = state_data_object(stream, true) else {
+        return false;
+    };
+    let Some(owner) = super::state_view::state_owner(state) else {
+        return false;
+    };
+    if !same_object(owner, stream) {
         return exchange_states(stream, state, owner);
+    }
+    // SAFETY: a live ordinary object, checked by the caller; nothing ran since.
+    unsafe {
+        let layout = (*object).parent_class_id;
+        if crate::object::shapes::is_layout_word(layout)
+            && let Some(slot) = crate::runtime_state_key!(b"_readableState").own_inline_slot(object)
+            && slot <= 0xffff
+        {
+            let place = u64::from(layout) << 16 | u64::from(slot);
+            write_slot(stream, Slot::HeldReadableStatePlace, place as f64);
+        }
     }
     false
 }
