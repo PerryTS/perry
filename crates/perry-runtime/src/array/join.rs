@@ -27,32 +27,13 @@ fn throw_invalid_string_length() -> ! {
     crate::exception::throw_core(crate::error::CoreError::range_error(string))
 }
 
-/// Read one exotic element while keeping the receiver current across a getter
-/// or prototype lookup that can allocate and move it.
+/// Run an allocating element conversion with the value rooted; the caller
+/// roots the receiver.
 #[cold]
 #[optimize(size)]
 #[inline(never)]
-fn exotic_element(arr: *const ArrayHeader, index: u32) -> Option<u64> {
+fn element_to_string(element_bits: u64) -> *const StringHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let arr_handle = scope.root_raw_const_ptr(arr);
-    let present = arr_handle.with_const_ptr(|arr| crate::array::array_spec_has_index(arr, index));
-    if !present {
-        return None;
-    }
-    Some(
-        arr_handle
-            .with_const_ptr(|arr| crate::array::array_spec_get(arr, index))
-            .to_bits(),
-    )
-}
-
-/// Run an allocating element conversion with the receiver and value rooted.
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-fn element_to_string(arr: *const ArrayHeader, element_bits: u64) -> *const StringHeader {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let _arr_handle = scope.root_raw_const_ptr(arr);
     let element_handle = scope.root_nanbox_u64(element_bits);
     crate::value::js_jsvalue_to_string(element_handle.get_nanbox_f64())
 }
@@ -607,7 +588,7 @@ impl<'scope> DirectJoinBuilder<'scope> {
 
     fn append_array_string(
         &mut self,
-        array: RuntimeHandle<'scope>,
+        array: &RootedIterArray<'_>,
         index: usize,
         source: *const StringHeader,
     ) {
@@ -618,8 +599,8 @@ impl<'scope> DirectJoinBuilder<'scope> {
 
         // Growth may move both the array and the string in its slot. Re-read
         // the slot after reserving instead of retaining the old payload ptr.
-        array.with_const_ptr(|array| unsafe {
-            let bits = (*array_elements_ptr(array).add(index)).to_bits();
+        unsafe {
+            let bits = (*array_elements_ptr(array.arr()).add(index)).to_bits();
             let source = direct_string(bits)
                 .expect("direct join string slot changed during a GC-only window");
             debug_assert_eq!((*source).byte_len, byte_len);
@@ -629,7 +610,7 @@ impl<'scope> DirectJoinBuilder<'scope> {
                 utf16_len,
                 flags,
             )
-        });
+        }
     }
 
     fn finish(self) -> *mut StringHeader {
@@ -745,16 +726,19 @@ pub(super) fn join_array_like(
     result.finish()
 }
 
+/// `live`: the elements are read by [`RootedIterArray::get`]. Set from the
+/// start for an array with accessors or an indexed prototype, and from the
+/// first conversion that can run program code, which can change the array.
 fn join_values(
     arr: *const ArrayHeader,
     separator: *const StringHeader,
     length: u32,
-    exotic: bool,
+    mut live: bool,
 ) -> *mut StringHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let arr_handle = scope.root_raw_const_ptr(arr);
+    let array = RootedIterArray::new(&scope, arr);
     let separator_handle = (!separator.is_null()).then(|| scope.root_string_ptr(separator));
-    let initial_capacity = unsafe { estimate_initial_capacity(arr, separator, length, exotic) };
+    let initial_capacity = unsafe { estimate_initial_capacity(arr, separator, length, live) };
     let mut result = DirectJoinBuilder::new(&scope, initial_capacity);
 
     for index in 0..length as usize {
@@ -766,15 +750,12 @@ fn join_values(
             }
         }
 
-        let element_bits = if exotic {
-            let bits = arr_handle
-                .with_const_ptr(|arr| exotic_element(arr, index as u32))
-                .unwrap_or(TAG_UNDEFINED);
+        let element_bits = if live {
+            let bits = unsafe { array.get(index as u32) }.to_bits();
             result.refresh_after_gc();
             bits
         } else {
-            arr_handle
-                .with_const_ptr(|arr| unsafe { (*array_elements_ptr(arr).add(index)).to_bits() })
+            unsafe { (*array_elements_ptr(array.arr()).add(index)).to_bits() }
         };
         if element_bits == TAG_HOLE {
             continue;
@@ -787,10 +768,10 @@ fn join_values(
         if value.is_short_string() {
             result.append_sso(element_bits);
         } else if let Some(string) = unsafe { direct_string(element_bits) } {
-            if exotic {
+            if live {
                 result.append_rooted_string(string);
             } else {
-                result.append_array_string(arr_handle, index, string);
+                result.append_array_string(&array, index, string);
             }
         } else if value.is_bool() {
             result.append_static(if value.as_bool() { b"true" } else { b"false" });
@@ -798,7 +779,8 @@ fn join_values(
             result.append_number(value.as_number());
         } else {
             crate::builtins::reject_symbol_to_string(f64::from_bits(element_bits));
-            let string = arr_handle.with_const_ptr(|arr| element_to_string(arr, element_bits));
+            let string = element_to_string(element_bits);
+            live = true;
             result.refresh_after_gc();
             if crate::string::is_valid_string_ptr(string) {
                 result.append_rooted_string(string);
@@ -866,9 +848,16 @@ pub extern "C" fn js_array_join_value(
     if let Some(joined) = join_view(arr, separator_value) {
         return joined;
     }
-    // Separator ToString can run user code and collect.
+    // Separator ToString can run user code and collect. The length is read
+    // before it, each element after it.
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr_handle = scope.root_raw_const_ptr(arr);
+    let length_before = JSValue::from_bits(separator_value.to_bits())
+        .is_pointer()
+        .then(|| normalize_array_receiver(arr))
+        .filter(|arr| !arr.is_null())
+        // SAFETY: a normalized receiver is a live array head.
+        .map(|arr| unsafe { (*arr).length });
     let separator = if separator_value.to_bits() == TAG_UNDEFINED {
         ptr::null()
     } else {
@@ -877,7 +866,11 @@ pub extern "C" fn js_array_join_value(
         }
         crate::value::js_jsvalue_to_string(separator_value) as *const StringHeader
     };
-    arr_handle.with_const_ptr(|arr| join_array(arr, separator))
+    match length_before {
+        Some(0) => crate::string::js_string_from_bytes(ptr::null(), 0),
+        Some(length) => arr_handle.with_const_ptr(|arr| join_values(arr, separator, length, true)),
+        None => arr_handle.with_const_ptr(|arr| join_array(arr, separator)),
+    }
 }
 
 // Codegen lowers `arr.join(sep)` to this symbol. Keep it alive through the
