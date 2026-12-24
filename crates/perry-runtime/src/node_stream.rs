@@ -784,6 +784,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         return f64::from_bits(TAG_FALSE);
     }
     if has_truthy_hidden(stream, hidden_ended_key()) {
+        if readable_object_mode(stream) || chunk_byte_len(chunk) > 0 {
+            proto_methods::push_after_eof(stream);
+        }
         return f64::from_bits(TAG_FALSE);
     }
     let Some(chunk) = decode_readable_chunk_for_encoding(stream, chunk) else {
