@@ -379,10 +379,11 @@ fn pump_and_flush(socket_id: i64, conn: &mut Conn) {
         {
             return;
         }
-        // A failed submission is also reported by the handle's own error or
-        // close completion, which is where the socket is torn down.
-        let _ = tl::write(tl_id(socket_id), bytes, conn.taken);
-        conn.submitted = conn.taken;
+        // Nothing after bytes the peer never gets can be sent either.
+        match tl::write(tl_id(socket_id), bytes, conn.taken) {
+            Ok(_) => conn.submitted = conn.taken,
+            Err(error) => fail(socket_id, conn, os_error_text(&error)),
+        }
     } else if conn.sent == conn.submitted && conn.sent < conn.taken {
         wrote(socket_id, conn, conn.taken);
     }

@@ -568,6 +568,47 @@ fn a_client_that_ends_mid_handshake_hung_up() {
     assert_nothing_is_kept();
 }
 
+/// Bytes the loop refuses fail the connection: a later write must not report
+/// them as sent.
+#[test]
+fn a_write_the_loop_refuses_fails_the_connection() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let client = std::thread::spawn(move || {
+        let mut tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut tls = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        while tls.is_handshaking() {
+            tls.complete_io(&mut tcp).unwrap();
+        }
+        let _ = tcp.read_to_end(&mut Vec::new());
+    });
+    let mut seen = Vec::new();
+    let mut sent = false;
+    drive_until(
+        &mut seen,
+        |event| {
+            if let Some(id) = event.strip_prefix("secure:") {
+                let id = id.parse().unwrap();
+                // A closing handle takes no write.
+                perry_runtime::turnloop_net::close(turnloop_server::tl_id(id)).unwrap();
+                turnloop_server::write(id, b"lost".to_vec(), 1);
+                let pending = pending_events().lock().unwrap();
+                sent = pending
+                    .iter()
+                    .any(|event| matches!(event, PendingTlsEvent::SocketWrote(..)));
+            }
+        },
+        |seen| seen.iter().any(|e| e == "close"),
+    );
+    assert!(!sent, "the write was reported as sent");
+    let errors = seen.iter().filter(|e| e.starts_with("error:")).count();
+    assert_eq!(errors, 1, "{seen:?}");
+    client.join().unwrap();
+    close_server(server);
+    assert_nothing_is_kept();
+}
+
 /// Neither the connection nor the socket a listener was given stays behind.
 fn assert_nothing_is_kept() {
     drive_until(

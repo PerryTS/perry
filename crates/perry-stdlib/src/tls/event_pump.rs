@@ -80,6 +80,11 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                 if matches!(event, PendingTlsEvent::SocketClose(_)) {
                     flow::on_close(socket_id);
                     notify(socket_id, &"close".into(), &[]);
+                    run_poll_callback_checkpoint();
+                }
+                if flow::owes_callbacks(socket_id) {
+                    push_tls_event(PendingTlsEvent::SocketGone(socket_id));
+                    continue;
                 }
                 if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
                     liveness::step(liveness::socket_keeps_alive(&socket), false);

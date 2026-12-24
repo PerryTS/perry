@@ -108,8 +108,10 @@ const cases: [string, (socket: any, log: Log) => void, any?][] = [
 for (const [name, act, how = {}] of cases) {
   const lines: string[] = [];
   const log: Log = (...parts) => { lines.push(parts.map(String).join(" ")); };
+  let accepted: Promise<void> | undefined;
   const server = tls.createServer({ key, cert, allowHalfOpen: how.allowHalfOpen }, (socket: any) => {
     socket.on("error", () => {});
+    accepted = new Promise((done) => socket.on("close", () => done()));
     socket.on("close", () => log("close"));
     act(socket, log);
   });
@@ -135,6 +137,7 @@ for (const [name, act, how = {}] of cases) {
   client.on("error", () => {});
   client.on("data", (d: Buffer) => { text += d; });
   await new Promise<void>((done) => client.on("close", () => done()));
+  await accepted;
   server.close();
   await once(server, "close");
   if (how.reset) relay.close();

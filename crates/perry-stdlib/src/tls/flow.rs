@@ -33,6 +33,8 @@ pub(super) struct Flow {
     end_held: bool,
     destroyed: bool,
     ended: bool,
+    /// Everything written was sent, `end()` included.
+    finished: bool,
     last_write: u64,
     queued: usize,
     need_drain: bool,
@@ -46,9 +48,20 @@ struct Write {
     len: usize,
     /// 0 for none.
     callback: i64,
-    /// Refused because the write side had ended.
-    late: bool,
+    /// Why it came too late to be sent.
+    refused: Option<Refusal>,
 }
+
+type Refusal = (&'static str, &'static str);
+const AFTER_END: Refusal = ("ERR_STREAM_WRITE_AFTER_END", "write after end");
+const FINISHED: Refusal = (
+    "ERR_STREAM_ALREADY_FINISHED",
+    "Cannot call end after a stream was finished",
+);
+const DESTROYED: Refusal = (
+    "ERR_STREAM_DESTROYED",
+    "Cannot call write after a stream was destroyed",
+);
 
 impl Flow {
     fn full(&self) -> bool {
@@ -76,6 +89,25 @@ impl Flow {
         }
         self.held_len -= size;
         bytes
+    }
+
+    fn push(&mut self, id: u64, len: usize, callback: i64) {
+        self.queued += len;
+        self.writes.push_back(Write {
+            id,
+            len,
+            callback,
+            refused: None,
+        });
+    }
+
+    fn refuse(&mut self, callback: i64, refusal: Refusal) {
+        self.writes.push_back(Write {
+            id: END,
+            len: 0,
+            callback,
+            refused: Some(refusal),
+        });
     }
 
     pub(super) fn scan(&mut self, visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
@@ -302,43 +334,40 @@ fn write_args(args: &[f64]) -> (Vec<u8>, i64) {
 fn write(handle: i64, args: &[f64]) -> f64 {
     let (bytes, callback) = write_args(args);
     let accepted = with_flow(handle, |flow| {
-        let late = flow.ended || flow.destroyed;
+        if flow.ended || flow.destroyed {
+            refuse(handle, flow, callback);
+            return None;
+        }
         flow.last_write += 1;
-        let len = if late { 0 } else { bytes.len() };
-        flow.writes.push_back(Write {
-            id: flow.last_write,
-            len,
-            callback,
-            late: flow.ended && !flow.destroyed,
-        });
-        flow.queued += len;
-        flow.need_drain |= !late && flow.queued >= HIGH_WATER_MARK;
-        (late, flow.last_write, flow.queued < HIGH_WATER_MARK)
+        flow.push(flow.last_write, bytes.len(), callback);
+        flow.need_drain |= flow.queued >= HIGH_WATER_MARK;
+        Some((flow.last_write, flow.queued < HIGH_WATER_MARK))
     });
-    match accepted {
-        // Its callback gets the error in a later turn.
-        Some((true, ..)) => {
-            push_tls_event(PendingTlsEvent::SocketLateWrite(handle));
-            boolean(false)
-        }
-        Some((false, id, below)) => {
-            turnloop_server::write(handle, bytes, id);
-            boolean(below)
-        }
-        None => boolean(false),
-    }
+    let Some((id, below)) = accepted.flatten() else {
+        return boolean(false);
+    };
+    turnloop_server::write(handle, bytes, id);
+    boolean(below)
+}
+
+/// Its callback gets the error in a later turn.
+fn refuse(handle: i64, flow: &mut Flow, callback: i64) {
+    let refusal = if flow.destroyed { DESTROYED } else { AFTER_END };
+    flow.refuse(callback, refusal);
+    push_tls_event(PendingTlsEvent::SocketLateWrite(handle));
 }
 
 fn end(handle: i64, args: &[f64]) -> f64 {
     let (bytes, callback) = write_args(args);
     let first = with_flow(handle, |flow| {
-        if callback != 0 {
-            flow.writes.push_back(Write {
-                id: END,
-                len: 0,
-                callback,
-                late: false,
-            });
+        if flow.ended && !bytes.is_empty() {
+            refuse(handle, flow, callback);
+        } else if flow.finished || flow.destroyed {
+            let refusal = if flow.finished { FINISHED } else { DESTROYED };
+            flow.refuse(callback, refusal);
+            push_tls_event(PendingTlsEvent::SocketLateWrite(handle));
+        } else {
+            flow.push(END, bytes.len(), callback);
         }
         !std::mem::replace(&mut flow.ended, true)
     });
@@ -366,7 +395,9 @@ fn destroy(handle: i64, error: f64) -> f64 {
 /// last one.
 pub(super) unsafe fn on_wrote(handle: i64, id: u64) {
     while let Some((callback, drained)) = with_flow(handle, |flow| {
-        let write = flow.writes.pop_front_if(|w| w.id <= id && !w.late)?;
+        let write = flow
+            .writes
+            .pop_front_if(|w| w.id <= id && w.refused.is_none())?;
         flow.queued -= write.len;
         let drained = flow.queued == 0 && !flow.ended && !flow.destroyed;
         let drained = drained && std::mem::take(&mut flow.need_drain);
@@ -387,66 +418,55 @@ pub(super) unsafe fn on_wrote(handle: i64, id: u64) {
 /// The write side closed after everything written: `end()`'s callbacks, then
 /// `'finish'`.
 pub(super) unsafe fn on_finish(handle: i64) {
+    with_flow(handle, |flow| flow.finished = true);
     on_wrote(handle, END);
     notify(handle, &"finish".into(), &[]);
 }
 
-/// A `write()` after `end()` fails, and the socket with it.
+/// What came too late fails, and a `write()` after `end()` fails the socket.
 pub(super) unsafe fn on_late_write(handle: i64) {
-    let late = fail_writes(
-        handle,
-        |write| write.late,
-        ("ERR_STREAM_WRITE_AFTER_END", "write after end"),
-    );
-    if let Some(error) = late {
+    if let Some(error) = fail_writes(handle, |write| write.refused.is_some()) {
         destroy(handle, error);
     }
-    if with_flow(handle, |flow| flow.destroyed) == Some(true) {
-        fail_unsent(handle);
-    }
-}
-
-unsafe fn fail_unsent(handle: i64) {
-    fail_writes(
-        handle,
-        |_| true,
-        (
-            "ERR_STREAM_DESTROYED",
-            "Cannot call write after a stream was destroyed",
-        ),
-    );
 }
 
 /// Before `'close'`: the writes that were not sent, and `destroy()`'s error.
 pub(super) unsafe fn on_close(handle: i64) {
-    fail_unsent(handle);
+    with_flow(handle, |flow| flow.destroyed = true);
+    fail_writes(handle, |_| true);
     if let Some(error) = with_flow(handle, |flow| flow.error.take()).flatten() {
         notify(handle, &"error".into(), &[error]);
     }
 }
 
-/// Call the callbacks of these writes with an error, which it returns if there
-/// was such a write.
-unsafe fn fail_writes(
-    handle: i64,
-    which: impl Fn(&Write) -> bool,
-    (code, message): (&str, &str),
-) -> Option<f64> {
+/// Whether a listener of `'close'` wrote, whose callback is still to run.
+pub(super) fn owes_callbacks(handle: i64) -> bool {
+    with_flow(handle, |flow| !flow.writes.is_empty()) == Some(true)
+}
+
+/// Call the callbacks of these writes with their error. Returns the one of a
+/// `write()` after `end()`.
+unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) -> Option<f64> {
     let scope = RuntimeHandleScope::new();
     let failed = with_flow(handle, |flow| {
-        let (failed, kept) = flow.writes.drain(..).partition::<VecDeque<_>, _>(&which);
-        flow.writes = kept;
+        let (failed, kept) = flow.writes.drain(..).partition::<Vec<_>, _>(&which);
+        flow.writes = kept.into();
         failed
             .iter()
-            .map(|w| scope.root_nanbox_f64(boxed(w.callback)))
+            .map(|w| (scope.root_nanbox_f64(boxed(w.callback)), w.len, w.refused))
             .collect::<Vec<_>>()
-    })
-    .filter(|failed| !failed.is_empty())?;
-    let error = scope.root_nanbox_f64(build_error_object_with_code(message, Some(code)));
-    for callback in failed {
+    })?;
+    let mut after_end = None;
+    for (callback, len, refused) in failed {
+        with_flow(handle, |flow| flow.queued -= len);
+        let (code, message) = refused.unwrap_or(DESTROYED);
+        let error = scope.root_nanbox_f64(build_error_object_with_code(message, Some(code)));
+        if refused == Some(AFTER_END) {
+            after_end = Some(error);
+        }
         call(handle, callback.get_nanbox_f64(), &[error.get_nanbox_f64()]);
     }
-    Some(error.get_nanbox_f64())
+    after_end.map(|error| error.get_nanbox_f64())
 }
 
 fn boxed(callback: i64) -> f64 {
@@ -506,7 +526,7 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
         }),
         "readableLength" => Some(flow.held_len as f64),
         "writableLength" => Some(flow.queued as f64),
-        "writableNeedDrain" => Some(boolean(flow.need_drain)),
+        "writableNeedDrain" => Some(boolean(flow.need_drain && !flow.ended && !flow.destroyed)),
         "destroyed" => Some(boolean(flow.destroyed)),
         _ => None,
     })

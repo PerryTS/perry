@@ -49,6 +49,25 @@ const cases: [string, (socket: any, log: Log) => void, any?][] = [
     s.end("bye");
     log(s.write("late", outcome(log, "late")));
   }],
+  ["a chunk after the end", (s, log) => {
+    s.on("error", () => {});
+    s.end("bye");
+    s.end("late", outcome(log, "late"));
+  }],
+  ["destroy with writes left", (s, log) => {
+    for (const n of [1, 2]) s.write(big, (error: any) => log(n, Boolean(error), s.writableLength, s.writableNeedDrain));
+    s.destroy();
+    log(s.writableLength, s.writableNeedDrain);
+  }],
+  ["destroy and write in 'close'", (s, log) => {
+    s.on("close", () => s.write("late", (error: any) => { outcome(log, "late")(error); s.write("later", outcome(log, "later")); }));
+    s.destroy();
+  }],
+  ["length of the last chunk", (s, log) => {
+    s.end(Buffer.alloc(131_072), () => log("ended", s.writableLength));
+    log(s.writableLength, s.writableNeedDrain);
+  }],
+  ["end after 'finish'", (s, log) => { s.on("finish", () => s.end(outcome(log, "again"))); s.end("bye"); }],
   ["peer resets", (s, log) => {
     s.on("error", () => {});
     // More than the kernel can take before the reset.
@@ -67,7 +86,9 @@ process.on("uncaughtException", (error) => console.log("uncaught", error.message
 for (const [name, act, how = {}] of cases) {
   const lines: string[] = [];
   const log: Log = (...parts) => { lines.push(parts.join(" ")); };
+  let accepted: Promise<void> | undefined;
   const server = tls.createServer({ key, cert }, (socket: any) => {
+    accepted = closed(socket);
     socket.on("close", () => log("close"));
     act(socket, log);
     // The end of the client is heard only by a socket that is read.
@@ -96,12 +117,13 @@ for (const [name, act, how = {}] of cases) {
   });
   if (how.reset) setTimeout(() => client.destroy(), 300);
   await closed(client);
+  await accepted;
   server.close();
   await once(server, "close");
   if (how.reset) relay.close();
   await wait(10);
   // How much of it was sent, and read before the reset, is a race.
-  if (how.reset || name.startsWith("destroy ") || name === "after the end") got = -1;
+  if (how.reset || name.startsWith("destroy ") || name.endsWith("after the end")) got = -1;
   console.log(`${name}:`, lines.join(" | "), "| client", got);
 }
 
