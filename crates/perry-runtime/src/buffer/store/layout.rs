@@ -706,9 +706,19 @@ pub fn buffer_alloc(capacity: u32) -> *mut BufferHeader {
     ptr
 }
 
+/// The one birth of a byte cell in this process's heap. The cell stays at the
+/// returned address (`codegen_abi::BYTE_CELLS_MOVE`): it is not young.
+pub(crate) fn alloc_cell(payload: usize, brand: u8) -> *mut u8 {
+    let ptr = crate::arena::arena_alloc_gc_old(payload, 8, brand);
+    debug_assert!(
+        !crate::arena::pointer_in_nursery(ptr as usize),
+        "a byte cell is born where a minor collection could move it"
+    );
+    ptr
+}
+
 pub(crate) fn alloc_inline(brand: u8, capacity: u32, length: u32) -> *mut BufferHeader {
-    let ptr = crate::arena::arena_alloc_gc_old(buffer_payload_size(capacity as usize), 8, brand)
-        as *mut BufferHeader;
+    let ptr = alloc_cell(buffer_payload_size(capacity as usize), brand) as *mut BufferHeader;
     unsafe {
         (*ptr).length = length;
         (*ptr).capacity = capacity;
@@ -747,8 +757,7 @@ pub(crate) fn alloc_foreign(brand: u8, data: *mut u8, length: u32) -> *mut Buffe
         "BufferHeader::capacity (foreign span)",
         length,
     );
-    let ptr = crate::arena::arena_alloc_gc_old(std::mem::size_of::<ForeignBuffer>(), 8, brand)
-        as *mut ForeignBuffer;
+    let ptr = alloc_cell(std::mem::size_of::<ForeignBuffer>(), brand) as *mut ForeignBuffer;
     unsafe {
         let gc = (ptr as *mut u8).sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
         (*gc)._reserved |= crate::gc::GC_BUFFER_FOREIGN_DATA;

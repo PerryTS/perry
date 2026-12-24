@@ -1948,8 +1948,8 @@ pub(super) fn compile_function(
     // data pointer stays valid because the HEADER itself never moves —
     // `typed_array_alloc` allocates header + inline payload in the OLD arena
     // (`arena_alloc_gc_old`, `GC_FLAG_TENURED`), which the nursery copying
-    // minor never relocates, and old-page defrag skips it because
-    // `gc_type_is_movable(GC_TYPE_TYPED_ARRAY)` is `false`. Note the reason is
+    // minor never relocates, and old-page defrag skips its type
+    // (`BYTE_CELLS_MOVE`, asserted in `spec_abi.rs`). Note the reason is
     // header residency, not "storage is non-movable": the value in `%arg` is
     // the header, and hoisting data+length reads THROUGH it (#6981). The
     // data pointer and length stay valid only because every call site passes

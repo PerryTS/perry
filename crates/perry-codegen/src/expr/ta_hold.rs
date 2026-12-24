@@ -114,7 +114,7 @@
 //! `tests/parity/language/typed-array/ta-hold-rebind.ts`, whose held global
 //! is replaced by a valueOf running inside a call of the loop, must then
 //! differ from node. A collection alone never makes a held pair stale: byte
-//! cells are old-arena cells and never move (`ta-hold-gc.ts` is a stress case).
+//! cells never move (`BYTE_CELLS_MOVE`; `ta-hold-gc.ts` is a stress case).
 use std::collections::BTreeMap;
 
 use perry_hir::{Expr, Stmt};
@@ -130,6 +130,7 @@ const EMPTY_HANDLE_OFFSET: i64 = 16;
 const EMPTY_BYTES: u32 = 64;
 /// Name prefix of the module's constant empty cell ([`empty_cell_global`]).
 const EMPTY_CELL: &str = "perry_ta_hold_empty";
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
 const _: () = assert!(crate::target_layout::GC_HEADER_SIZE_BYTES as i64 <= EMPTY_HANDLE_OFFSET);
 const _: () =
     assert!(crate::runtime_abi::BYTES_STORE as i64 + 8 + EMPTY_HANDLE_OFFSET <= EMPTY_BYTES as i64);
@@ -1175,9 +1176,16 @@ fn empty_cell_global(module_prefix: &str) -> String {
 ///
 /// It is a constant: nothing may write it. The held base of a non-owner lies
 /// inside the cell (its flags are zero, so the elements count as inline), and
-/// its held length is 0. A store through a held base therefore either tested
-/// its index below that length, or is an in-bounds site (R-TA-INBOUNDS),
-/// whose binding holds an owner of its fixed length at every access.
+/// its held length is 0. A store through a held base therefore
+/// - tested its index below that length, or
+/// - is an in-bounds site (R-TA-INBOUNDS), or
+/// - tested its index below a constant length (R-TA-LEN-CONST).
+///
+/// The last two do not see a held length of 0. Their site's proof carries
+/// them: every value of the binding is an owner of that length. A `var` or an
+/// unassigned `let` keeps `undefined` among its values and has no such proof,
+/// and a `const` or `let` read before its declaration ran throws in front of
+/// the access (`typed-array/fixed-length-before-birth.ts`).
 pub(crate) fn define_empty_cell(module: &mut crate::module::LlModule, module_prefix: &str) {
     if constant_empty_cell() {
         module.add_raw_global(format!(
