@@ -294,7 +294,7 @@ fn a_dom_exception_keeps_its_name_and_message_across_a_moving_collection() {
         let usages = strings(&scope, &["verify"]);
         ARMED.set(true);
         let error = perry_runtime::exception::catch_js_throw(|| unsafe {
-            js_webcrypto_key_object_to_crypto_key(
+            to_crypto_key::js_webcrypto_key_object_to_crypto_key(
                 key.get_nanbox_f64(),
                 algorithm.get_nanbox_f64(),
                 f64::from_bits(TAG_TRUE),

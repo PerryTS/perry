@@ -100,7 +100,6 @@ pub(super) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 #[allow(dead_code)]
 pub(super) const SHORT_STRING_TAG: u64 = 0x7FF9_0000_0000_0000;
 pub(super) const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-pub(super) const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum HashAlgo {

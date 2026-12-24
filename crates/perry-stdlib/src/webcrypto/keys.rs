@@ -33,7 +33,7 @@ unsafe fn rsa_key_gen_params(algorithm: &perry_runtime::gc::RuntimeHandle<'_>) -
 }
 
 /// Web IDL's `[EnforceRange] unsigned long`.
-unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
+pub(super) unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
     use perry_runtime::fs::validate::throw_type_error_with_code;
 
     let fail = |problem: &str, code: &'static str| -> ! {

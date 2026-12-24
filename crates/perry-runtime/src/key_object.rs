@@ -139,6 +139,11 @@ pub fn secret_key_bytes(value: f64) -> Option<Zeroizing<Vec<u8>>> {
     unsafe { borrow_secret(value) }.map(|key| key.bytes.clone())
 }
 
+/// The number of bytes of a secret `KeyObject`; `None` for every other value.
+pub fn secret_key_size(value: f64) -> Option<usize> {
+    unsafe { borrow_secret(value) }.map(|key| key.bytes.len())
+}
+
 /// Whether `value` is a secret `KeyObject`.
 pub fn is_secret_key(value: f64) -> bool {
     unsafe { borrow_secret(value) }.is_some()
@@ -329,9 +334,6 @@ extern "C" fn to_crypto_key(
 ) -> f64 {
     let key = receiver(this);
     let args = [key, algorithm, extractable, usages];
-    if is_secret_key(key) {
-        return secret_to_crypto_key(key, algorithm);
-    }
     dispatch("keyObjectToCryptoKey", &args)
 }
 
@@ -422,58 +424,6 @@ fn string_of(value: f64) -> Option<String> {
 
 fn field_string(object: f64, name: &str) -> Option<String> {
     string_of(field(object, name))
-}
-
-/// `secretKeyObject.toCryptoKey(algorithm)`: a new `CryptoKey` over a copy of
-/// the key.
-fn secret_to_crypto_key(key: f64, algorithm: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let key = scope.root_nanbox_f64(key);
-    let algorithm = scope.root_nanbox_f64(algorithm);
-    let name = string_of(algorithm.get_nanbox_f64())
-        .or_else(|| field_string(algorithm.get_nanbox_f64(), "name"))
-        .unwrap_or_default();
-    let upper = name.to_ascii_uppercase();
-    let algo_id = match upper.as_str() {
-        "HMAC" => 1,
-        "AES-GCM" => 2,
-        "AES-KW" => 3,
-        "AES-CBC" => 4,
-        "AES-CTR" => 5,
-        "HKDF" => 6,
-        "PBKDF2" => 7,
-        "CHACHA20-POLY1305" => 15,
-        "KMAC128" => 23,
-        "KMAC256" => 24,
-        "AES-OCB" => 25,
-        _ => return undefined(),
-    };
-    let hash = scope.root_nanbox_f64(field(algorithm.get_nanbox_f64(), "hash"));
-    let hash_name = string_of(hash.get_nanbox_f64())
-        .or_else(|| field_string(hash.get_nanbox_f64(), "name"))
-        .unwrap_or_else(|| "SHA-256".to_string());
-    let hash_id = match hash_name.to_ascii_uppercase().replace('-', "").as_str() {
-        "SHA1" => 1,
-        "SHA256" => 2,
-        "SHA384" => 3,
-        "SHA512" => 4,
-        _ => 2,
-    };
-    // Copied last: a getter of `algorithm` can throw.
-    let Some(bytes) = secret_key_bytes(key.get_nanbox_f64()) else {
-        return undefined();
-    };
-    crate::crypto_key::new_crypto_key(crate::crypto_key::CryptoKey {
-        bytes,
-        meta: crate::crypto_key::CryptoKeyMeta {
-            algo: algo_id,
-            hash: hash_id,
-            kind: 1,
-            extractable: true,
-            usages: crate::crypto_key::default_usages(algo_id, 1),
-            bit_length: 0,
-        },
-    })
 }
 
 macro_rules! builtin {
