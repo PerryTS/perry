@@ -106,6 +106,10 @@ pub(crate) fn detect_kept_generic_calls(
     ctx.native_modules = modules;
 }
 
+/// The runtime-only modules that hand a program Dates it need not name: a
+/// `Stats`, a deserialized value. `native_module_imports` never lists them.
+const DATE_MODULES: &[&str] = &["fs", "fs/promises", "v8"];
+
 /// The modules that hand a program Buffers it need not name.
 const BYTE_MODULES: &[&str] = &[
     "buffer",
@@ -146,6 +150,18 @@ const BYTE_MODULES: &[&str] = &[
     // tty.ReadStream reads.
     "tty",
 ];
+
+/// The modules this one re-exports whole (`export * [as ns] from "node:fs"`),
+/// without `node:`. A re-export of single names is an import too; these are not.
+fn star_exports(hir_module: &perry_hir::Module) -> impl Iterator<Item = &str> {
+    hir_module.exports.iter().filter_map(|export| match export {
+        perry_hir::Export::ExportAll { source }
+        | perry_hir::Export::NamespaceReExport { source, .. } => {
+            Some(source.strip_prefix("node:").unwrap_or(source))
+        }
+        _ => None,
+    })
+}
 
 fn imports_create_require(hir_module: &perry_hir::Module) -> bool {
     hir_module.imports.iter().any(|import| {
@@ -290,6 +306,24 @@ fn detect_optional_feature_usage_with_capabilities(
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
+    let loads_module = |modules: &[&str]| {
+        hir_module.imports.iter().any(|import| {
+            !import.type_only
+                && modules.contains(
+                    &import
+                        .source
+                        .strip_prefix("node:")
+                        .unwrap_or(&import.source),
+                )
+        })
+        || star_exports(hir_module).any(|source| modules.contains(&source))
+        // `createRequire(..)("child_process")` names the module in the call.
+        || (imports_create_require(hir_module)
+            && modules.iter().any(|name| {
+                hir_debug.contains(&format!("String(\"{name}\")"))
+                    || hir_debug.contains(&format!("String(\"node:{name}\")"))
+            }))
+    };
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
@@ -316,21 +350,7 @@ fn detect_optional_feature_usage_with_capabilities(
         ]
         .iter()
         .any(|name| hir_debug.contains(name))
-        || hir_module.imports.iter().any(|import| {
-            !import.type_only
-                && BYTE_MODULES.contains(
-                    &import
-                        .source
-                        .strip_prefix("node:")
-                        .unwrap_or(&import.source),
-                )
-        })
-        // `createRequire(..)("child_process")` names the module in the call.
-        || (imports_create_require(hir_module)
-            && BYTE_MODULES.iter().any(|name| {
-                hir_debug.contains(&format!("String(\"{name}\")"))
-                    || hir_debug.contains(&format!("String(\"node:{name}\")"))
-            }));
+        || loads_module(BYTE_MODULES);
     ctx.uses_event_target |= global_object::may_escape(hir_module)
         || [
             "Event",
@@ -339,6 +359,7 @@ fn detect_optional_feature_usage_with_capabilities(
             "DOMException",
             "AbortSignal",
             "AbortController",
+            "transferableAbortController",
             "MessageEvent",
             "CloseEvent",
             "ProgressEvent",
@@ -440,7 +461,8 @@ fn detect_optional_feature_usage_with_capabilities(
             .windows(5)
             .any(|w| &w[..4] == b"Date" && w[4].is_ascii_uppercase());
     ctx.uses_date_named |= date_named;
-    ctx.uses_date |= global_object::may_escape(hir_module) || date_named;
+    ctx.uses_date |=
+        global_object::may_escape(hir_module) || date_named || loads_module(DATE_MODULES);
     ctx.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
     ctx.uses_thread_codec |= global_object::may_escape(hir_module)
         || performance_beyond_now
@@ -549,7 +571,14 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.uses_json_engine = true;
     }
 
-    // Web Streams constructors, FileHandle.readableWebStream and the streams of
+    for module in star_exports(hir_module) {
+        if perry_hir::is_node_builtin_module(module) && perry_hir::requires_stdlib(module) {
+            ctx.needs_stdlib = true;
+            ctx.native_module_imports.insert(module.to_string());
+        }
+    }
+
+    // Web Streams constructors, `toWeb`, FileHandle.readableWebStream and the streams of
     // openAsBlob's and getAssetAsBlob's blobs call the stdlib factories. Select them when an API is named, including extracted
     // methods and uses in class/function bodies, rather than for every
     // fs/promises import. The FileHandle reaches the factory through its slot.
@@ -560,6 +589,7 @@ fn detect_optional_feature_usage_with_capabilities(
             "TextEncoderStream",
             "TextDecoderStream",
             "readableWebStream",
+            "\"toWeb\"",
             "openAsBlob",
             "getAssetAsBlob",
         ]
