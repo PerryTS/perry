@@ -314,6 +314,12 @@ impl Model {
         {
             crate::builtins::interpreted_code_runs(self);
         }
+        // Unknown code may call the `syncBuiltinESMExports` it holds.
+        if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize]
+            && identity == crate::builtins::SYNC_BUILTIN_ESM_EXPORTS
+        {
+            crate::builtins::esm_sync_may_run(self);
+        }
         // Another unit's function the census broke, forwarded where no
         // contract describes it: its owner already lets unknown code call it
         // (any receiver, any arguments, DECISIONS 209), so its leaving tells

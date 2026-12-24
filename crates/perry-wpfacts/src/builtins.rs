@@ -19,6 +19,7 @@ mod call_effects;
 mod collections;
 mod constructors;
 mod effects;
+mod esm_exports;
 mod gen_members;
 mod global_copy;
 pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_tokens};
@@ -108,6 +109,7 @@ pub(crate) use effects::{
 pub(crate) use effects::{declares_open, getter_load, interpretable, setter_run};
 pub(crate) use effects::{host_construct_birth, run_host_construct};
 pub(crate) use effects::{internal_atom, DeclaredArm};
+pub(crate) use esm_exports::{esm_sync_may_run, SYNC_BUILTIN_ESM_EXPORTS};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 #[cfg(test)]

@@ -140,6 +140,26 @@ impl Model {
             let n = self.import_hook_url;
             self.add_prim(n, prim::STR);
         }
+        // `module.syncBuiltinESMExports()`: every module namespace takes
+        // what the module's `default` export holds. It reads no argument and
+        // returns undefined; a getter it reads may throw.
+        if identity == builtins::SYNC_BUILTIN_ESM_EXPORTS {
+            if self.bind_done.insert((call, t, u32::MAX - 7)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, c| {
+                    builtins::esm_sync_may_run(m);
+                    let (ret, region) = (m.calls[c as usize].ret, m.calls[c as usize].region);
+                    m.add_prim(ret, prim::UNDEF);
+                    m.raise_top(
+                        region,
+                        ret,
+                        "a getter of a builtin module's exports may throw",
+                        None,
+                    );
+                });
+            }
+            return true;
+        }
         // BUFCALL: a static of the realm's `Buffer` constructor called as a
         // value (`Buffer.allocUnsafe(n)` on a global reference, `const B =
         // Buffer; B.alloc(n)`): the model of the HIR's by-name fold. No

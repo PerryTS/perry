@@ -1996,6 +1996,7 @@ mod host_performance_intl;
 mod host_stream_effects;
 mod http_layout_birth;
 mod http_server_object;
+mod module_esm_sync;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
