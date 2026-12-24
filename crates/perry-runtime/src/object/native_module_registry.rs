@@ -281,6 +281,7 @@ pub extern "C" fn js_nm_install_fs() {
     // The root scanners belong to the calling thread, the rest to the process.
     crate::fs::register_roots();
     if nm_attached(NmBucket::Fs) {
+        js_nm_install_stream();
         return;
     }
     super::native_module::constant_getters::fs();
@@ -500,6 +501,9 @@ pub extern "C" fn js_nm_install_sqlite() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_stream() {
     if nm_attached(NmBucket::Stream) {
+        // A thread older than the first run of `js_nm_install_async_hooks` has
+        // no root scanner for it from `gc_init`.
+        crate::async_hook_slots::register_installed_roots();
         return;
     }
     super::native_module::constant_getters::stream();
@@ -938,6 +942,34 @@ fn nm_register_const(b: NmBucket, f: NmConstFn) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A later setup of `fs` or `stream` stores nothing again, but it still
+    /// registers the root scanners of the thread it runs on. A thread that ran
+    /// `gc_init` before the first setup has none of them. The installs of a
+    /// test build are per thread, so this one stands in for such a thread by
+    /// dropping its scanners after the first setup.
+    #[test]
+    fn a_later_fs_or_stream_setup_registers_the_thread_scanners() {
+        const ASYNC_HOOKS: &str = "async_hooks_mutable_root_scanner";
+        const FS: &str = "crate::fs::scan_fs_handle_roots_mut";
+        std::thread::spawn(|| {
+            js_nm_install_fs();
+            for (setup, scanners) in [
+                (js_nm_install_stream as extern "C" fn(), &[ASYNC_HOOKS][..]),
+                (js_nm_install_fs, &[ASYNC_HOOKS, FS][..]),
+            ] {
+                assert!(nm_attached(NmBucket::Fs) && nm_attached(NmBucket::Stream));
+                crate::gc::drop_mutable_root_scanners_for_test();
+                setup();
+                let names = crate::gc::mutable_root_scanner_names_for_test();
+                for name in scanners {
+                    assert!(names.contains(name), "{name} is missing after the setup");
+                }
+            }
+        })
+        .join()
+        .unwrap();
+    }
 
     /// #6924 acceptance: minting the global `Buffer` constructor value must arm
     /// the buffer dispatch bucket ITSELF. `Buffer` is a global — a program that
