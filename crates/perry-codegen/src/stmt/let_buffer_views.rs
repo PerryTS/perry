@@ -9,6 +9,9 @@ use crate::native_value::{
 };
 use crate::types::{I32, I64, PTR};
 
+// A view slot keeps a pointer to the elements behind the header.
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
+
 pub(super) struct BufferViewInit {
     elem: BufferElem,
     element_width_bytes: u32,

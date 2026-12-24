@@ -68,6 +68,7 @@ fn lane_ir_for(target: Option<&str>, kind: u8, value: Box<Expr>, key: Expr) -> S
             min_len: 0,
             exact_len: None,
             fixed_len: None,
+            entry_born: true,
             allocations: vec!["birth:a".into()],
             named: false,
         },

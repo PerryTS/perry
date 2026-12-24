@@ -3284,8 +3284,10 @@ impl Expr {
                 byte_offset,
                 ..
             } => match callee.as_ref() {
-                Expr::PropertyGet { property, .. }
-                    if crate::crypto_chain::returns_chain_state(property) =>
+                Expr::PropertyGet {
+                    object, property, ..
+                } if crate::crypto_chain::returns_chain_state(property)
+                    && matches!(object.as_ref(), Expr::NativeModuleRef(m) if m == "crypto") =>
                 {
                     return None;
                 }

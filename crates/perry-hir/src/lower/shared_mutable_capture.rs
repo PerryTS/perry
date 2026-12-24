@@ -28,7 +28,7 @@ use crate::ir::*;
 use crate::walker::{walk_expr_children, walk_expr_children_mut};
 
 use super::capture_census::{retain_unambiguous, CensusWalker, DeclCensus};
-use super::late_capture_cells::{declare_early, guard, guard_expr, DeadNames};
+use super::late_capture_cells::{declare_early, guard, guard_expr, is_capture_refresh, DeadNames};
 use super::loop_head_cells::{each_part_mut, Part};
 
 /// Collect every locally-assigned id in `stmt`, DESCENDING into closure bodies
@@ -413,40 +413,59 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
     all_shared
 }
 
-/// Remove each `RefreshClassExprCaptures` whose captures are all settled.
+/// Remove each refresh of a class's captures that writes what the class has:
+/// all its captures are settled. A class declaration has one refresh for each
+/// assignment to a binding it captures, and each refresh names every capture,
+/// so a factory of many classes that name each other is quadratic in the
+/// captures of each class when they stay.
 fn drop_settled_refreshes(stmts: &mut Vec<Stmt>, shared: &BodySharedCaptures) {
     if shared.census.sites.is_empty() {
         return;
     }
-    let settled = |e: &Expr| {
-        matches!(e, Expr::RefreshClassExprCaptures { captures, .. }
-        if captures.iter().all(|capture| match capture {
+    let settled = |captures: &[Expr]| {
+        captures.iter().all(|capture| match capture {
             Expr::LocalGet(id) => shared.is_settled(*id),
             // What the object holds already (`class_capture_scope`).
             _ => true,
-        }))
+        })
     };
-    drop_from_list(stmts, &settled);
+    let mut registered = HashSet::new();
+    drop_from_list(stmts, &mut |e| match e {
+        Expr::RefreshClassExprCaptures { captures, .. } => settled(captures),
+        Expr::Conditional { then_expr, .. } if is_capture_refresh(e) => {
+            matches!(then_expr.as_ref(), Expr::RegisterClassCaptures { captures, .. }
+                if settled(captures))
+        }
+        // The first one is the class's own snapshot.
+        Expr::RegisterClassCaptures {
+            class_name,
+            captures,
+        } => settled(captures) && !registered.insert(class_name.clone()),
+        _ => false,
+    });
 }
 
-fn drop_from_list(stmts: &mut Vec<Stmt>, settled: &dyn Fn(&Expr) -> bool) {
-    stmts.retain(|s| !matches!(s, Stmt::Expr(e) if settled(e)));
-    for s in stmts {
+fn drop_from_list(stmts: &mut Vec<Stmt>, drop: &mut dyn FnMut(&Expr) -> bool) {
+    stmts.retain_mut(|s| {
+        if matches!(s, Stmt::Expr(e) if drop(e)) {
+            return false;
+        }
         each_part_mut(s, &mut |part| match part {
-            Part::List(list) => drop_from_list(list, settled),
-            Part::Expr(e) => drop_from_expr(e, settled),
+            Part::List(list) => drop_from_list(list, drop),
+            Part::Expr(e) => drop_from_expr(e, drop),
         });
-    }
+        true
+    });
 }
 
-fn drop_from_expr(e: &mut Expr, settled: &dyn Fn(&Expr) -> bool) {
+fn drop_from_expr(e: &mut Expr, drop: &mut dyn FnMut(&Expr) -> bool) {
     match e {
-        Expr::Closure { body, .. } => drop_from_list(body, settled),
+        Expr::Closure { body, .. } => drop_from_list(body, drop),
         // `(x = v, <refresh>, x)`: a refresh is never the value.
-        Expr::Sequence(items) => items.retain(|item| !settled(item)),
+        Expr::Sequence(items) => items.retain(|item| !drop(item)),
         _ => {}
     }
-    walk_expr_children_mut(e, &mut |child| drop_from_expr(child, settled));
+    walk_expr_children_mut(e, &mut |child| drop_from_expr(child, drop));
 }
 
 /// Rewrite the function that declares `shared.ids`, with only those ids.

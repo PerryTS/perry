@@ -72,26 +72,15 @@ pub extern "C" fn js_array_splice(
         // read-only: the spec steps, each throwing where it fails
         // (`generic_object::restricted_array_value`).
         if let Some(recv) = super::generic_object::restricted_array_value(arr) {
-            let mut args: Vec<f64> = vec![
-                start as f64,
-                if delete_count == i32::MAX {
-                    f64::INFINITY
-                } else {
-                    delete_count as f64
-                },
-            ];
-            if !items.is_null() {
-                args.extend_from_slice(std::slice::from_raw_parts(items, items_count as usize));
-            }
-            // Accessors on the receiver may collect: report it from its root (#15217).
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let receiver = scope.root_raw_mut_ptr(arr);
-            let (removed, receiver) = receiver
-                .across_mut(|| crate::array::object_splice(recv, args.as_ptr(), args.len()));
-            if !out_arr.is_null() {
-                *out_arr = receiver;
-            }
-            return crate::value::js_nanbox_get_pointer(removed) as *mut ArrayHeader;
+            return splice_by_spec_steps(
+                arr,
+                recv,
+                start,
+                delete_count,
+                items,
+                items_count,
+                out_arr,
+            );
         }
         if (*arr).length > (*arr).capacity {
             // A sparse Array keeps a short store under its length: the reads
@@ -115,6 +104,20 @@ pub extern "C" fn js_array_splice(
                 delete_count,
                 items_ptr,
                 items.len() as u32,
+                out_arr,
+            );
+        }
+        // An element with an accessor or attributes: the raw moves below read
+        // the slot under a getter and overwrite a read-only element. (After
+        // the store covers the length, so the steps below stay bounded by it.)
+        if array_has_element_descriptors_resolved(arr) {
+            return splice_by_spec_steps(
+                arr,
+                super::generic::nanbox_arr(arr),
+                start,
+                delete_count,
+                items,
+                items_count,
                 out_arr,
             );
         }
@@ -348,6 +351,46 @@ pub extern "C" fn js_array_splice(
 
         crate::value::js_nanbox_get_pointer(deleted_handle.get_nanbox_f64()) as *mut ArrayHeader
     }
+}
+
+/// `splice` on a real Array through the spec's own steps (`Get`, a `Set` and a
+/// `DeletePropertyOrThrow` that throw), with [`js_array_splice`]'s operands and
+/// results. `recv` is `arr` as a value.
+///
+/// # Safety
+/// `arr` is a live resolved head; `items` points at `items_count` values or is
+/// null; `out_arr` is writable or null.
+#[cold]
+#[inline(never)]
+unsafe fn splice_by_spec_steps(
+    arr: *mut ArrayHeader,
+    recv: f64,
+    start: i32,
+    delete_count: i32,
+    items: *const f64,
+    items_count: u32,
+    out_arr: *mut *mut ArrayHeader,
+) -> *mut ArrayHeader {
+    let mut args: Vec<f64> = vec![
+        start as f64,
+        if delete_count == i32::MAX {
+            f64::INFINITY
+        } else {
+            delete_count as f64
+        },
+    ];
+    if !items.is_null() {
+        args.extend_from_slice(std::slice::from_raw_parts(items, items_count as usize));
+    }
+    // Accessors on the receiver may collect: report it from its root (#15217).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_raw_mut_ptr(arr);
+    let (removed, receiver) =
+        receiver.across_mut(|| crate::array::object_splice(recv, args.as_ptr(), args.len()));
+    if !out_arr.is_null() {
+        *out_arr = receiver;
+    }
+    crate::value::js_nanbox_get_pointer(removed) as *mut ArrayHeader
 }
 
 /// Give a sparse Array (`length > capacity`) a store that covers its length,

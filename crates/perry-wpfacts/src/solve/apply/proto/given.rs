@@ -133,9 +133,12 @@ impl Model {
     }
     /// GP1: `t` is one built-in object (not ⊤, not a built-in prototype
     /// every object of a family inherits from): a prototype given to it
-    /// is read through its lookups exactly.
+    /// is read through its lookups exactly. Not one whose entries the
+    /// runtime reads too.
     pub(crate) fn gives_exactly(&self, t: Tok) -> bool {
-        t != TOP && matches!(self.toks[t as usize], TokKind::Builtin(_))
+        t != TOP
+            && matches!(self.toks[t as usize], TokKind::Builtin(_))
+            && !builtins::realm_reads_every_key(self, t)
     }
     /// Both prototype-change spellings contribute the same chain relation.
     /// Only an object (or `null`) is given: `src` is filtered first.

@@ -160,6 +160,25 @@ fn a_proven_loop_holds_and_refreshes_after_every_collecting_call() {
     );
 }
 
+/// R-TA-HOLD-EMPTY: the cell a non-owner addresses is one constant of the
+/// module, so a function with a hold zeroes nothing at its entry.
+#[test]
+fn the_empty_cell_is_a_constant_of_the_module() {
+    let ir = ir(&scan(Vec::new(), &[READ_A, READ_B], params(), |_| {}));
+    let cell = ir
+        .lines()
+        .find(|l| l.starts_with("@perry_ta_hold_empty_"))
+        .unwrap_or_else(|| panic!("no empty cell:\n{ir}"));
+    assert!(
+        cell.ends_with("= internal constant [64 x i8] zeroinitializer, align 8"),
+        "{cell}"
+    );
+    let name = cell.split(' ').next().expect("name");
+    let f = body(&ir, "scan");
+    assert!(f.contains(&format!("ptrtoint ptr {name} to i64")), "{f}");
+    assert!(!f.contains("[64 x i8]"), "a cell in the frame:\n{f}");
+}
+
 /// The region proof (`ta_hold::prove_region`) runs on the emitted IR: a raw
 /// collecting call line put into a live region with no refresh behind it
 /// refuses the function.

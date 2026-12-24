@@ -252,7 +252,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                             crate::commands::compile::cjs_wrap::static_edge_target(
                                 specifier,
                                 source_path,
-                                Some(compile_packages),
+                                Some(compile_packages.into()),
                                 None,
                             )
                         {

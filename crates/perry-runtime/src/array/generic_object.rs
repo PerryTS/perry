@@ -47,16 +47,27 @@ pub(crate) fn restricted_array_value(arr: *mut ArrayHeader) -> Option<f64> {
     // `arr` is a resolved head (the callers ran `clean_arr_ptr_mut`): one
     // header read for the integrity flags; a non-writable `length` is a key
     // of the named layout, whose presence is a header bit.
-    let integrity =
-        crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
     // SAFETY: a resolved head of a live array, or null (no header).
     let flags = unsafe { super::header::array_gc_header(arr) }
         .map_or(0, |header| unsafe { (*header)._reserved });
-    let restricted = flags & integrity != 0
+    let restricted = flags & INTEGRITY_FLAGS != 0
         || (unsafe { array_has_element_descriptors_resolved(arr) }
             && crate::object::get_property_attrs(arr as usize, "length")
                 .is_some_and(|a| !a.writable()));
     restricted.then(|| nanbox_arr(arr))
+}
+
+const INTEGRITY_FLAGS: u16 =
+    crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
+
+/// [`restricted_array_value`] for an array without element descriptors, whose
+/// `length` is therefore writable: one header read.
+///
+/// # Safety
+/// `arr` is a live resolved head.
+#[inline(always)]
+pub(super) unsafe fn array_has_integrity_level(arr: *const ArrayHeader) -> bool {
+    crate::array::array_object_flags_resolved(arr) & INTEGRITY_FLAGS != 0
 }
 
 /// `Set(O, ToString(k), v, true)` for an array-like object receiver (and a
@@ -75,7 +86,7 @@ fn al_set(recv: f64, k: i64, v: f64) {
 }
 
 /// `DeletePropertyOrThrow(O, ToString(k))` for an array-like object receiver.
-fn al_delete(recv: f64, k: i64) {
+pub(super) fn al_delete(recv: f64, k: i64) {
     if crate::proxy_hooks::proxy_is_proxy(recv) != 0 {
         unsafe { super::push_pop::proxy_delete_str_key_or_throw(recv, k.to_string().as_bytes()) };
         return;
@@ -369,6 +380,17 @@ pub(crate) fn object_splice(recv: f64, args_ptr: *const f64, args_len: usize) ->
     if delete_count > u32::MAX as i64 {
         crate::array::array_length_range_error();
     }
+    // A real Array's `constructor` / `@@species` picks the result
+    // (ArraySpeciesCreate); the default is the plain array below.
+    let species = if as_real_array(recv()).is_null() {
+        None
+    } else {
+        // SAFETY: `recv` is a live Array; it stays rooted across the call.
+        let (result, is_plain) = unsafe {
+            crate::array::species::array_species_create(recv(), delete_count.max(0) as usize)
+        };
+        (!is_plain).then(|| scope.root_nanbox_f64(result))
+    };
     let removed = super::sort::RootedArrayElems::new(
         &scope,
         js_array_alloc_with_length(delete_count.max(0) as u32),
@@ -377,7 +399,30 @@ pub(crate) fn object_splice(recv: f64, args_ptr: *const f64, args_len: usize) ->
         let from = actual_start + k;
         if al_has(recv(), from) {
             let v = al_get(recv(), from);
-            unsafe { removed.set(k as usize, v) };
+            match &species {
+                Some(result) => {
+                    let item = crate::gc::RuntimeHandleScope::new();
+                    let v = item.root_nanbox_f64(v);
+                    // SAFETY: the result and the value are rooted.
+                    unsafe {
+                        crate::array::species::species_result_define(
+                            result.get_nanbox_f64(),
+                            k as usize,
+                            v.get_nanbox_f64(),
+                        );
+                    }
+                }
+                None => unsafe { removed.set(k as usize, v) },
+            }
+        }
+    }
+    if let Some(result) = &species {
+        // SAFETY: the result is rooted.
+        unsafe {
+            crate::array::species::species_result_set_length(
+                result.get_nanbox_f64(),
+                delete_count.max(0) as usize,
+            );
         }
     }
     let item_count = args_len.saturating_sub(2) as i64;
@@ -421,7 +466,10 @@ pub(crate) fn object_splice(recv: f64, args_ptr: *const f64, args_len: usize) ->
         al_set(recv(), actual_start + j, arg(2 + j as usize));
     }
     al_set_length(recv(), len - delete_count + item_count);
-    nanbox_arr(removed.arr())
+    match &species {
+        Some(result) => result.get_nanbox_f64(),
+        None => nanbox_arr(removed.arr()),
+    }
 }
 
 /// `Array.prototype.sort` over an array-like (non-real-array) receiver:

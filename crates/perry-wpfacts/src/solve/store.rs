@@ -1831,17 +1831,21 @@ impl Model {
         // static the realm itself reads (`realm_reads_store`). Every other
         // key is a field of the function graph (above), which program
         // reads and the protocols run on it read.
-        let namespace = matches!(self.toks[t as usize], TokKind::Builtin(ns)
-            if !matches!(ns, BuiltinNs::ObjectProtoOwn(_) | BuiltinNs::ObjectProtoMethod));
+        let described = !matches!(
+            self.toks[t as usize],
+            TokKind::Builtin(BuiltinNs::ObjectProtoOwn(_) | BuiltinNs::ObjectProtoMethod)
+        );
         // A number key names no declared static (the realm declares no
         // index) and the runtime reads no index of a built-in function or
         // namespace: an element store there writes that object's own
         // numeric field (above), which its reads see; no E20 sink. Not the
         // global object's (its indices are globals unmodeled code reads),
+        // not one whose every key the runtime reads,
         // not a prototype's (the lock's, `note_native_write`).
         let own_index = elem
             && match self.toks[t as usize] {
                 _ if builtins::global_object(self, t) => false,
+                _ if builtins::realm_reads_every_key(self, t) => false,
                 TokKind::Builtin(_) | TokKind::BuiltinFn(_) => true,
                 _ => false,
             };
@@ -1855,7 +1859,7 @@ impl Model {
         // program's (no E20 sink, no `hold_realm`).
         let plain_ns = !elem && builtins::plain_namespace_own_store(self, t, key);
         if (!builtins::builtin_function(self, t)
-            || (namespace && builtins::realm_reads_store(self, t, key)))
+            || (described && builtins::realm_reads_store(self, t, key)))
             && !own_index
             && !plain_ns
         {

@@ -42,6 +42,9 @@ pub(crate) use super::param_guard::SpecParamGuard;
 pub(crate) use crate::collectors::SpecParamRep;
 use crate::types::{LlvmType, DOUBLE, I32, I64};
 
+// A `TaPtr` parameter and what its entry reads through it.
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
+
 /// `PERRY_SPECIALIZED_ABI` gate. Default on; `0`/`off`/`false` disables the
 /// whole phase (no specialized entries, no static dispatch). Keyed into the
 /// object cache (`object_cache.rs`) so A/B arms never share objects.

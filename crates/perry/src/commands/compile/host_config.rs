@@ -980,6 +980,10 @@ pub(super) fn apply_pkg_and_toml_config(
         .iter()
         .filter_map(|p| p.strip_suffix("/*").map(|s| s.to_string()))
         .collect();
+    ctx.package_wildcard = super::package_wildcard::PackageWildcard::of(
+        &ctx.compile_packages,
+        &ctx.allow_compile_packages,
+    );
     if has_universal || !scope_wildcards.is_empty() {
         // Preserve exact entries when they are combined with a wildcard. An
         // exact opt-in must still receive the native-addon hard error; only

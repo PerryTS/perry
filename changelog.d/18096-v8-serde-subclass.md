@@ -1,0 +1,1 @@
+**A class can extend `v8.Serializer`, `v8.Deserializer` and their `Default` forms.** `super()` of such a class threw `ERR_CONSTRUCT_CALL_REQUIRED`, and so did `new` on an alias of one of these classes and `Reflect.construct`. The instance now keeps its own class and carries the state of the codec.

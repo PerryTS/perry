@@ -134,10 +134,19 @@ fn listening_server() -> (i64, u16) {
 }
 
 fn listening_server_with(tls: Arc<ServerTls>) -> (i64, u16) {
+    listening_server_half_open(tls, false)
+}
+
+fn listening_server_half_open(tls: Arc<ServerTls>, allow_half_open: bool) -> (i64, u16) {
     let undefined = TAG_UNDEFINED_BITS as i64;
     // SAFETY: undefined options/callbacks are valid API arguments.
     let server = unsafe { js_tls_create_server(undefined, undefined) };
-    servers().lock().unwrap().get_mut(&server).unwrap().tls = tls;
+    {
+        let mut servers = servers().lock().unwrap();
+        let state = servers.get_mut(&server).unwrap();
+        state.tls = tls;
+        state.allow_half_open = allow_half_open;
+    }
     // SAFETY: as above; `server` came from `js_tls_create_server`.
     unsafe { js_tls_server_listen(server, 0.0, undefined, undefined) };
     let port = servers().lock().unwrap().get(&server).unwrap().bound_port;
@@ -223,6 +232,49 @@ fn handshake_data_both_ways_and_close_notify_end_then_close() {
         ]
     );
     close_server(server);
+}
+
+/// The client ends first and keeps its TCP connection open to the last.
+#[test]
+fn the_write_side_outlives_the_clients_end() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    for allow_half_open in [false, true] {
+        let (server, port) = listening_server_half_open(server_tls(), allow_half_open);
+        let (closed, wait) = std::sync::mpsc::channel::<()>();
+        let client = std::thread::spawn(move || {
+            let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let name = ServerName::try_from("localhost").unwrap();
+            let conn = rustls::ClientConnection::new(client_config(true), name).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            tls.write_all(b"hello").unwrap();
+            tls.conn.send_close_notify();
+            tls.flush().unwrap();
+            let mut answer = Vec::new();
+            tls.read_to_end(&mut answer).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+            answer
+        });
+        let mut seen = Vec::new();
+        let mut socket_id = 0;
+        drive_until(
+            &mut seen,
+            |event| {
+                if let Some(id) = event.strip_prefix("secure:") {
+                    socket_id = id.parse().unwrap();
+                }
+                // `react` runs after the listeners of `'end'` would have.
+                if event == "end" {
+                    turnloop_server::end(socket_id, Some(vec![b'y'; 1_000_000]));
+                }
+            },
+            |seen| seen.iter().any(|event| event == "close"),
+        );
+        closed.send(()).unwrap();
+        let expected = if allow_half_open { 1_000_000 } else { 0 };
+        assert_eq!(client.join().unwrap().len(), expected);
+        assert_eq!(seen[2..], ["data:hello", "end", "close"]);
+        close_server(server);
+    }
 }
 
 #[test]

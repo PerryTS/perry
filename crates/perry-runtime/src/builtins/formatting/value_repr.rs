@@ -16,6 +16,7 @@
 //! same array once it is a field of an object), is a half-fix that reads as a
 //! working one.
 
+use super::colors::{special, styled};
 use crate::value::JSValue;
 
 /// `[class …]` for a resolved class id.
@@ -65,11 +66,12 @@ pub(crate) fn is_array_hole(value: f64) -> bool {
 
 /// Node's label for a run of `count` consecutive array holes.
 fn empty_items_label(count: usize) -> String {
-    if count == 1 {
+    let label = if count == 1 {
         "<1 empty item>".to_string()
     } else {
         format!("<{} empty items>", count)
-    }
+    };
+    styled(label, "undefined")
 }
 
 /// Node's label for the `count` items past `maxArrayLength`.
@@ -105,6 +107,8 @@ struct EntryRuns {
     next: usize,
     /// How many entries fit; the slots past them are only counted.
     limit: usize,
+    /// An absent index was seen before a present one.
+    holed: bool,
 }
 
 impl EntryRuns {
@@ -113,7 +117,14 @@ impl EntryRuns {
             parts: Vec::new(),
             next: 0,
             limit,
+            holed: false,
         }
+    }
+
+    /// Whether an absent index comes before the present `index`.
+    fn past_hole(&mut self, index: usize) -> bool {
+        self.holed |= index > self.next;
+        self.holed
     }
 
     /// Reports whether another element can follow this one.
@@ -150,13 +161,20 @@ impl EntryRuns {
 /// A sparse Array (`length > capacity`) keeps its far elements in its named
 /// layout: they are read from there, never as slots past the store
 /// (`array_for_each_own_element`), so `[]; a[3000000] = 1` is
-/// `[ <3000000 empty items>, 1 ]`.
+/// `[ <3000000 empty items>, 1 ]`. An element with an accessor prints its
+/// label (`[Getter]`), as any other property does; `depth` is the Array's.
+///
+/// From the first hole on, Node walks `Object.keys` and starts at the entry
+/// with the hole's index. So an element that is not enumerable counts as empty
+/// there, and each one before the hole hides one more element after it. The
+/// keys are those at that moment: a getter that runs later changes none.
 ///
 /// # Safety
 ///
 /// `arr` roots a live, forwarding-resolved plain Array.
 pub(crate) unsafe fn array_entries<F>(
     arr: &crate::gc::RuntimeHandle<'_>,
+    depth: usize,
     mut render: F,
 ) -> Vec<ArrayEntry>
 where
@@ -166,12 +184,75 @@ where
     let len = (*current()).length as usize;
     let limit = super::inspect_settings().max_array_length;
     let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
-    crate::array::array_for_each_own_element_at(current, |index, elem| {
-        runs.present(index as usize, || render(elem))
+    // The hidden indices at the first hole, and how many more entries to skip.
+    let mut past_hole: Option<(Vec<u32>, usize)> = None;
+    crate::array::array_for_each_own_slot_at(current, |index, elem| {
+        // Styling the hole before this element can run the program's code.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let elem = scope.root_nanbox_f64(elem);
+        if runs.past_hole(index as usize) {
+            let (hidden, skip) = past_hole.get_or_insert_with(|| {
+                let enough = limit.unwrap_or(usize::MAX).saturating_add(index as usize);
+                let hidden = hidden_indices(current, enough);
+                let skip = hidden.partition_point(|&other| other < index);
+                (hidden, skip)
+            });
+            if hidden.binary_search(&index).is_ok() {
+                return true;
+            }
+            if *skip > 0 {
+                *skip -= 1;
+                return true;
+            }
+        }
+        runs.present(index as usize, || {
+            // Asked for each entry: a getter that ran under `getters` may have
+            // changed the ones after it.
+            let live = current();
+            let accessor = if crate::array::array_has_element_descriptors_resolved(live) {
+                crate::object::get_accessor_descriptor(live as usize, &index.to_string())
+            } else {
+                None
+            };
+            match accessor {
+                Some(accessor) => ArrayEntry::new(
+                    super::format_accessor_property(accessor, arr.get_nanbox_f64(), depth),
+                    false,
+                ),
+                None => render(elem.get_nanbox_f64()),
+            }
+        })
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
     runs.finish(len.min((*current()).length as usize))
+}
+
+/// The indices of an Array's elements that are not enumerable, in order, as far
+/// as its first `enough` enumerable ones. Runs no program code.
+///
+/// # Safety
+///
+/// `current` answers a live, forwarding-resolved plain Array.
+unsafe fn hidden_indices(
+    current: impl Fn() -> *const crate::array::ArrayHeader,
+    enough: usize,
+) -> Vec<u32> {
+    let mut hidden = Vec::new();
+    if !crate::array::array_has_element_descriptors_resolved(current()) {
+        return hidden;
+    }
+    let mut visible = 0usize;
+    crate::array::array_for_each_own_slot_at(&current, |index, _| {
+        let attrs = crate::object::get_property_attrs(current() as usize, &index.to_string());
+        if attrs.is_some_and(|attrs| !attrs.enumerable()) {
+            hidden.push(index);
+        } else {
+            visible += 1;
+        }
+        visible < enough
+    });
+    hidden
 }
 
 /// The Array `arr` roots, at its address now: a collection moves it, and an
@@ -210,7 +291,10 @@ pub(crate) fn entry_is_numeric(elem: f64) -> bool {
 /// `util.format("%o", [1,2,3])` → `[ 1, 2, 3, [length]: 3 ]`, and `%o` on `[]`
 /// → `[ [length]: 0 ]` where `%O` gives a bare `[]`).
 pub(crate) fn hidden_length_entry(length: usize) -> ArrayEntry {
-    ArrayEntry::new(format!("[length]: {}", length), false)
+    ArrayEntry::new(
+        format!("[length]: {}", styled(length.to_string(), "number")),
+        false,
+    )
 }
 
 /// Lay out rendered entries as Node's `util.inspect` array body at nesting
@@ -242,14 +326,16 @@ pub(crate) unsafe fn promise_inspect<F>(ptr: *const crate::promise::Promise, mut
 where
     F: FnMut(f64) -> String,
 {
+    let pending = || format!("Promise {{ {} }}", special("<pending>"));
     if ptr.is_null() {
-        return "Promise { <pending> }".to_string();
+        return pending();
     }
     match (*ptr).state {
-        crate::promise::PromiseState::Pending => "Promise { <pending> }".to_string(),
+        crate::promise::PromiseState::Pending => pending(),
         crate::promise::PromiseState::Fulfilled => format!("Promise {{ {} }}", fmt((*ptr).value)),
         crate::promise::PromiseState::Rejected => {
-            format!("Promise {{ <rejected> {} }}", fmt((*ptr).reason))
+            let reason = fmt((*ptr).reason);
+            format!("Promise {{ {} {reason} }}", special("<rejected>"))
         }
     }
 }

@@ -233,7 +233,8 @@ pub(crate) use proto_chain::seeds::{
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
-    plain_namespace_own_store, program_global_key, realm_reads_store, undeclared,
+    plain_namespace_own_store, program_global_key, realm_reads_every_key, realm_reads_store,
+    undeclared,
 };
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).

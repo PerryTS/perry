@@ -217,7 +217,7 @@ fn inspect_format_arg(val: f64) -> String {
     let jv = crate::value::JSValue::from_bits(val.to_bits());
     if jv.is_any_string() {
         let s = jsvalue_string_content(val).unwrap_or_default();
-        super::array_layout::quote_inspect_string(&s)
+        styled(super::array_layout::quote_inspect_string(&s), "string")
     } else {
         format_jsvalue(val, 0)
     }
@@ -372,6 +372,7 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                         let _settings = InspectSettingsGuard::with_options(
                             InspectSettings {
                                 depth: 0,
+                                colors: false,
                                 ..inspect_settings()
                             },
                             overlay_user_options(&[
@@ -523,14 +524,17 @@ pub extern "C" fn js_util_format_with_options(
     let custom_inspect =
         unsafe { crate::builtins::console::decode_dir_bool_option(options, "customInspect") }
             .unwrap_or(true);
-    let getters = unsafe { crate::builtins::console::decode_dir_bool_option(options, "getters") }
-        .unwrap_or(false);
+    let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
+        .map_or(Getters::None, Getters::from_option);
     let sorted = unsafe { crate::builtins::console::decode_dir_bool_option(options, "sorted") }
         .unwrap_or(false);
     let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
         .unwrap_or(true);
+    let colors = unsafe { crate::builtins::console::decode_dir_bool_option(options, "colors") }
+        .unwrap_or(false);
     let settings = InspectSettings {
         depth: max_depth,
+        colors,
         show_hidden,
         show_proxy,
         custom_inspect,
@@ -556,11 +560,17 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     // symbol property. Refs #1201.
     let custom_inspect =
         inspect_bool_option(options, default_options, "customInspect").unwrap_or(true);
-    let getters = inspect_bool_option(options, default_options, "getters").unwrap_or(false);
+    let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
+        .or_else(|| unsafe {
+            crate::builtins::console::decode_dir_option(default_options, "getters")
+        })
+        .map_or(Getters::None, Getters::from_option);
     let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
+    let colors = inspect_bool_option(options, default_options, "colors").unwrap_or(false);
     let settings = InspectSettings {
         depth: max_depth,
+        colors,
         show_hidden,
         show_proxy,
         custom_inspect,
@@ -573,7 +583,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     let out = if jv.is_any_string() {
         let s = jsvalue_string_content(value).unwrap_or_default();
-        super::array_layout::quote_inspect_string(&s)
+        styled(super::array_layout::quote_inspect_string(&s), "string")
     } else {
         format_jsvalue(value, 0)
     };

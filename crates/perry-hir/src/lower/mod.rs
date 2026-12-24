@@ -264,6 +264,7 @@ mod typed_for_of_admission_tests;
 mod wtf8_key_tests;
 
 pub(crate) mod dynamic_eval;
+mod early_class_use;
 
 #[cfg(feature = "native-frontend-host")]
 mod native_script_completion;

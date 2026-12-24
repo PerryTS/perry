@@ -105,7 +105,48 @@ fn tokens(source: &str) -> Vec<String> {
     out
 }
 
-fn env_reads(source: &str) -> Vec<String> {
+/// The functions and closures of `source` that read the variable their first
+/// parameter names: `fn switch_on(name: &str) -> bool { .. env::var(name) .. }`.
+fn env_readers(source: &str) -> BTreeSet<String> {
+    let tokens = tokens(source);
+    let is = |i: usize, t: &str| tokens.get(i).map(String::as_str) == Some(t);
+    let mut readers = BTreeSet::new();
+    for i in 0..tokens.len() {
+        // `fn NAME ( P : & str` or `let NAME = | P : & str`.
+        let (name, param) = if is(i, "fn") && is(i + 2, "(") {
+            (i + 1, i + 3)
+        } else if is(i, "let") && is(i + 2, "=") && is(i + 3, "|") {
+            (i + 1, i + 4)
+        } else {
+            continue;
+        };
+        if !(is(param + 1, ":") && is(param + 2, "&") && is(param + 3, "str")) {
+            continue;
+        }
+        // Its body: up to the brace that closes the first one, or a closure's
+        // semicolon without any.
+        let (mut depth, mut j) = (0, param + 4);
+        while j < tokens.len() {
+            match tokens[j].as_str() {
+                "{" => depth += 1,
+                "}" if depth <= 1 => break,
+                "}" => depth -= 1,
+                ";" if depth == 0 => break,
+                "var" | "var_os"
+                    if is(j + 1, "(") && is(j + 2, &tokens[param]) && is(j + 3, ")") =>
+                {
+                    readers.insert(tokens[name].clone());
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+    }
+    readers
+}
+
+/// The `PERRY_*` names `source` reads, directly or through one of `readers`.
+fn env_reads(source: &str, readers: &BTreeSet<String>) -> Vec<String> {
     let tokens = tokens(source);
     let mut found = Vec::new();
     // Resolve simple named string constants used as env-read arguments too.
@@ -136,6 +177,7 @@ fn env_reads(source: &str) -> Vec<String> {
             "env" | "option_env" if tokens.get(j).map(String::as_str) == Some("!") => {
                 j += 1;
             }
+            reader if readers.contains(reader) => {}
             _ => continue,
         }
         if !matches!(tokens.get(j).map(String::as_str), Some("(" | "{" | "[")) {
@@ -229,9 +271,17 @@ fn env_read_scanner_handles_all_read_forms_without_scanning_examples() {
         let quote = '"'; let escaped = '\''; let byte_quote = b'"';
         env::var("OTHER_NAME"); env::var("PERRY_TEN");
         env_count("PERRY_ELEVEN"); env("PERRY_TWELVE"); env_os("PERRY_THIRTEEN");
+        fn switch_on(name: &str) -> bool { if a { b } !matches!(env::var(name), Ok("0")) }
+        super::switch_on("PERRY_FOURTEEN");
+        let num = |key: &str, default: usize| { std::env::var(key).map_or(default, parse) };
+        num("PERRY_FIFTEEN", 4);
+        fn symbol(name: &str) -> String { env::var("HOME"); name.to_owned() }
+        symbol("PERRY_NO_READ");
     "####;
+    let readers = env_readers(source);
+    assert_eq!(readers.iter().collect::<Vec<_>>(), ["num", "switch_on"]);
     assert_eq!(
-        env_reads(source),
+        env_reads(source, &readers),
         [
             "PERRY_ONE",
             "PERRY_TWO",
@@ -245,7 +295,9 @@ fn env_read_scanner_handles_all_read_forms_without_scanning_examples() {
             "PERRY_TEN",
             "PERRY_ELEVEN",
             "PERRY_TWELVE",
-            "PERRY_THIRTEEN"
+            "PERRY_THIRTEEN",
+            "PERRY_FOURTEEN",
+            "PERRY_FIFTEEN"
         ]
     );
 }
@@ -263,17 +315,24 @@ fn codegen_env_vars_are_build_cache_inputs() {
     );
     let mut found = BTreeSet::new();
     let mut reads = 0;
+    let mut sources = Vec::new();
     for root in roots {
         let mut stack = vec![root.join("src"), root.join("build.rs")];
         while let Some(path) = stack.pop() {
             if path.is_dir() {
                 stack.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
             } else if path.extension().and_then(|e| e.to_str()) == Some("rs") && path.is_file() {
-                let names = env_reads(&std::fs::read_to_string(&path).unwrap());
-                reads += names.len();
-                found.extend(names);
+                sources.push(std::fs::read_to_string(&path).unwrap());
             }
         }
+    }
+    // A reader may stand in another file than the call that names a switch.
+    let readers: BTreeSet<_> = sources.iter().flat_map(|s| env_readers(s)).collect();
+    assert!(readers.contains("switch_on"), "{readers:?}");
+    for source in &sources {
+        let names = env_reads(source, &readers);
+        reads += names.len();
+        found.extend(names);
     }
     // Experiments and compiler dependencies can be removed legitimately.
     // Check representative live reads (including the new diagnostic reader)

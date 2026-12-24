@@ -65,6 +65,9 @@ stream_slots! {
     TransformFlag,
     ReadableSourceIterator,
     ReadableError,
+    /// The error `destroy(err)` was given, until 'error' is emitted: `errored`
+    /// reads it, and whoever waits for the event does not see it yet.
+    DestroyError,
     ReadableSignal,
     ReadableRead,
     ReadableReadInvoked,
