@@ -1,0 +1,1 @@
+Whole-program facts: an `if` arm that cannot run no longer constructs a class, calls a method through a name the source fixes (`C.s()`, `super.m()`) or throws. Code reached only from such an arm is not analysed; three.js programs take about a third less solver work.

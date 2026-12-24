@@ -153,7 +153,8 @@ impl<'a> Gen<'a> {
                 self.new_callees_at.push((fx.module, *byte_offset, c));
                 let a = self.evaluate_all(fx, args);
                 let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-                self.m.cons(c, Cons::New { call });
+                let at = self.callee_gate(fx, c);
+                self.m.cons(at, Cons::New { call });
                 ret
             }
             Expr::NewDynamicSpread { callee, args, .. } => {
@@ -161,7 +162,8 @@ impl<'a> Gen<'a> {
                 self.new_callees_at.push((fx.module, 0, c));
                 let (a, s) = self.call_args(fx, args);
                 let (call, ret) = self.new_call(ThisArg::Undef, a, s);
-                self.m.cons(c, Cons::New { call });
+                let at = self.callee_gate(fx, c);
+                self.m.cons(at, Cons::New { call });
                 ret
             }
             Expr::NewTarget => self.new_target_value(fx),
