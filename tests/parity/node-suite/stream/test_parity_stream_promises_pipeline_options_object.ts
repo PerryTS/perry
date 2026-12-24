@@ -2,9 +2,13 @@
 // object (effect platform-node raw bodies): the object is options, not a stage.
 import * as http from "node:http";
 import * as NFS from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-NFS.writeFileSync("img.bin", Buffer.alloc(184, 3));
+const dir = NFS.mkdtempSync(join(tmpdir(), "pipeline-options-"));
+const image = join(dir, "img.bin");
+NFS.writeFileSync(image, Buffer.alloc(184, 3));
 const lazyReadable = (evaluate: () => any, onDestroy?: () => void) => {
   let source: any;
   return new Readable({
@@ -24,7 +28,7 @@ const lazyReadable = (evaluate: () => any, onDestroy?: () => void) => {
 const server = http.createServer((req, res) => {
   const mode = req.url.slice(1);
   const start = mode === "undef" ? undefined : 0;
-  const body = lazyReadable(() => NFS.createReadStream("img.bin", { start, end: undefined }));
+  const body = lazyReadable(() => NFS.createReadStream(image, { start, end: undefined }));
   res.writeHead(200, { "content-type": "image/png", "content-length": "184" });
   const ac = new AbortController();
   pipeline(body, res, { signal: ac.signal, end: true }).catch((err: any) => console.log("pipeline err", err.message));
@@ -37,5 +41,5 @@ server.listen(0, "127.0.0.1", async () => {
     catch (e: any) { console.log(m, "failed", e.name); }
     clearTimeout(t);
   }
-  server.close(); process.exit(0);
+  server.close(); NFS.rmSync(dir, { recursive: true }); process.exit(0);
 });
