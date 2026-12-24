@@ -1639,3 +1639,4 @@ export function make(k: number) {
 }
 
 mod imported_class_new_spread;
+mod spread_new_callees;

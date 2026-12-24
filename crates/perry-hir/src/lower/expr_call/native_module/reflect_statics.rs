@@ -108,15 +108,24 @@ pub(super) fn try_reflect_statics(
                     // `ReflectConstruct` (runtime `js_reflect_construct`,
                     // which runs `js_new_function_construct_with_new_target`
                     // and the non-constructor `newTarget` TypeError check).
+                    //
+                    // Only a list of plain elements folds: a spread has no
+                    // position, and a hole is the argument `undefined`.
                     if call.args.len() == 2 {
                         if let ast::Expr::Ident(cls_ident) = call.args[0].expr.as_ref() {
                             let cls_name = cls_ident.sym.to_string();
                             if ctx.lookup_class(&cls_name).is_some() {
-                                if let ast::Expr::Array(arr_lit) = call.args[1].expr.as_ref() {
-                                    let new_args: Vec<Expr> = arr_lit
+                                let plain = match call.args[1].expr.as_ref() {
+                                    ast::Expr::Array(list) => list
                                         .elems
                                         .iter()
-                                        .filter_map(|e| e.as_ref())
+                                        .map(|e| e.as_ref().filter(|e| e.spread.is_none()))
+                                        .collect::<Option<Vec<_>>>(),
+                                    _ => None,
+                                };
+                                if let Some(plain) = plain {
+                                    let new_args: Vec<Expr> = plain
+                                        .into_iter()
                                         .map(|e| lower_expr(ctx, &e.expr))
                                         .collect::<Result<Vec<_>>>()?;
                                     return Ok(Ok(Expr::New {
