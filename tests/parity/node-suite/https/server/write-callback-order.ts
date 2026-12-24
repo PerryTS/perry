@@ -1,6 +1,7 @@
 // Over TLS too, the callback of an empty write and that of an end() with nothing
 // left to send wait for the callbacks ahead of them, and always come: the
-// connection stays open and sends no later record.
+// connection stays open and sends no later record. An empty write on a socket
+// with nothing on its way is done by itself.
 import https from "node:https";
 
 const CERT = `-----BEGIN CERTIFICATE-----
@@ -53,6 +54,7 @@ aNYjvX+bUs4Mc/bgNkO51P9sH6YoKsuFzTTx4eR5ZS+dtfoiZMfzKkRBK4Baggrv
 
 const big = Buffer.alloc(8 * 1024 * 1024, 97);
 const log: string[] = [];
+let emptyDone = 0;
 const cases: Record<string, (response: any, body: any) => void> = {
   end: (r, body) => (r.write(body, () => log.push("write")), r.end(() => log.push("end"))),
   "empty write": (r, body) => {
@@ -63,6 +65,13 @@ const cases: Record<string, (response: any, body: any) => void> = {
   "from a callback": (r, body) => {
     r.write(body.subarray(1), () => r.end(() => log.push("end")));
     r.write(body.subarray(0, 1), () => log.push("write"));
+  },
+  "idle socket": (r, body) => {
+    const later = () => {
+      r.socket.write("", () => emptyDone++);
+      r.end(() => log.push("end"));
+    };
+    r.write(body, () => (log.push("write"), setImmediate(later)));
   },
 };
 const server = https.createServer({ cert: CERT, key: KEY }, (q, r) => {
@@ -89,5 +98,6 @@ for (const size of ["small", "big"]) {
     console.log(size, name, log.join(", "));
   }
 }
+console.log("empty writes on an idle socket", emptyDone);
 agent.destroy();
 server.close();

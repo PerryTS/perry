@@ -4,11 +4,12 @@ use super::payload_transport::{self as p, TlsLayer, TlsWrite};
 use super::{payload_events as events, payload_io as io, payload_socket as socket};
 use perry_ffi::native_payload::OwnerLink;
 use perry_ffi::turnloop_net as tl;
-use perry_ffi::{JsValue, TransientRootScope};
+use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::collections::VecDeque;
 
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
+    fn js_queue_next_tick(callback: i64);
 }
 
 impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
@@ -405,9 +406,50 @@ pub(crate) unsafe fn write_proven(
                 return tl::link_write(&mut payload.core, link, bytes, user);
             }
         };
-        drive(owner);
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner);
+        drive(owner.get());
+        if bytes.is_empty() {
+            retire_acked_later(owner.get(), link);
+        }
         Ok(queued(link))
     }
+}
+
+/// An empty write behind bytes that all left gets no transport ack of its own.
+/// Its callback runs on the next tick, never inside `write()`.
+fn retire_acked_later(owner: f64, link: OwnerLink) {
+    // SAFETY: the projection ends before the allocation below.
+    let done = unsafe {
+        p::socket_ptr(link)
+            .ok()
+            .and_then(|payload| (*payload).ext.tls.as_ref())
+            .is_some_and(|layer| {
+                let first = layer.pending.front().and_then(|write| write.mark);
+                first.is_some_and(|mark| mark <= layer.cipher_acked)
+            })
+    };
+    if !done {
+        return;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let info = perry_ffi::js_function_info!(retire_tick, 0; with_flags(perry_ffi::FN_BUILTIN));
+    let tick = perry_ffi::alloc_closure(info, 1);
+    // SAFETY: the fresh closure has one capture slot; nothing allocates before it is filled.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(tick, 0, owner.get());
+        js_queue_next_tick(tick as i64);
+    }
+}
+
+unsafe extern "C" fn retire_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: the closure was allocated with one capture slot.
+    let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    if socket::transport_link(owner).is_ok() {
+        wrote(owner, 0);
+    }
+    p::undefined()
 }
 
 pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
