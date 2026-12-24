@@ -18,6 +18,7 @@ pub(super) fn settle(ctx: &mut CompilationContext) -> anyhow::Result<()> {
     for hir_module in ctx.native_modules.values_mut() {
         super::cjs_link::resolve_open_sites(hir_module, ctx.cjs_closed)?;
     }
+    super::loader_sites::link_builtins_loaded_by_value(ctx);
     // reflect-metadata patches the realm's Reflect, which any module can read
     // while it loads, so every module starts with the install.
     if ctx
