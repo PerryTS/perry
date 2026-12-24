@@ -114,6 +114,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             | "_getActiveHandles"
             | "_getActiveRequests"
             | "openStdin"
+            | "loadEnvFile"
             | "_kill",
         ) => Some(0),
         ("process", "_fatalException") => Some(2),
@@ -599,6 +600,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             ("execve", realm_native_process_execve_metadata!(length)),
             ("getBuiltinModule", 1),
             ("hasUncaughtExceptionCaptureCallback", 0),
+            ("loadEnvFile", 0),
             ("openStdin", 0),
             ("reallyExit", 0),
             ("ref", realm_native_process_ref_metadata!(length)),
