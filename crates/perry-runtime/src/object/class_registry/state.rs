@@ -1480,7 +1480,7 @@ fn class_parent_prototype_bits(value: f64) -> Option<u64> {
 /// constructor, so the edge is what Get(%N%, "prototype") answered.
 fn reserved_global_builtin_parent_prototype_bits(parent_id: u32) -> Option<u64> {
     let name = reserved_global_builtin_parent_name(parent_id)?;
-    class_parent_prototype_bits(super::super::builtin_prototype_value(name))
+    class_parent_prototype_bits(super::crate::object::builtin_prototype_value(name))
 }
 
 /// The global builtin constructor family whose reserved class id is
@@ -1545,7 +1545,7 @@ pub(crate) fn reserved_native_parent_prototype_bits(parent_id: u32) -> Option<u6
         _ => None,
     };
     if let Some(name) = web {
-        return class_parent_prototype_bits(super::super::builtin_prototype_value(name));
+        return class_parent_prototype_bits(super::crate::object::builtin_prototype_value(name));
     }
     let constructor = reserved_native_parent_constructor_value(parent_id)?;
     let parent_proto = super::function_prototype::js_function_prototype_value_for_read(constructor);
@@ -1648,6 +1648,17 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
         return (!proto.is_null())
             .then(|| crate::value::js_nanbox_pointer(proto as i64))
             .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+    }
+    // A WeakMap's or WeakSet's id is a brand: its prototype is the intrinsic
+    // one, which a declared holder would hide from every later instance.
+    match class_id {
+        crate::weakref::CLASS_ID_WEAKMAP => {
+            return crate::object::builtin_prototype_value("WeakMap")
+        }
+        crate::weakref::CLASS_ID_WEAKSET => {
+            return crate::object::builtin_prototype_value("WeakSet")
+        }
+        _ => {}
     }
     // A runtime-native class has no compiler declaration; its prototype is
     // the object the runtime registered for it (`tty.WriteStream.prototype`;

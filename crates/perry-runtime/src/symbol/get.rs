@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::string::js_string_from_bytes;
-use crate::weakref::{CLASS_ID_WEAKMAP, CLASS_ID_WEAKSET};
 
 /// Does `obj` carry an OWN symbol-keyed property under `sym`, **without
 /// invoking** an accessor for it?
@@ -809,12 +808,7 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             let ptr = jsval.as_pointer::<crate::object::ObjectHeader>();
             if !ptr.is_null() && crate::object::is_valid_obj_ptr(ptr as *const u8) {
                 let class_id = crate::object::js_object_get_class_id(ptr);
-                // The id of a WeakMap or WeakSet is a brand, not a class: minting a
-                // class prototype for it would hide the intrinsic one.
-                if class_id != 0
-                    && !matches!(class_id, CLASS_ID_WEAKMAP | CLASS_ID_WEAKSET)
-                    && crate::object::shapes::receiver_has_class_identity(ptr)
-                {
+                if class_id != 0 && crate::object::shapes::receiver_has_class_identity(ptr) {
                     // An evaluation's recorded prototype is its complete surface.
                     if let Some(value) = resolve_explicit_object_prototype_symbol(
                         obj_h.get_nanbox_f64(),
@@ -864,17 +858,15 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             receiver_h.get_nanbox_f64(),
         );
     }
-    // A Map, a Set or a weak one holds no symbol member of its own beyond the
-    // ones read above: the read continues on its [[Prototype]] (%Map.prototype%
-    // / %Set.prototype%, or the prototype it was constructed with), so a member
+    // A Map or Set holds no symbol member of its own beyond the ones read
+    // above: the read continues on its [[Prototype]] (%Map.prototype% /
+    // %Set.prototype%, or the prototype it was constructed with), so a member
     // the program added there (`Map.prototype[sym] = v`; DEC 250 admits adds
     // on the collection prototypes) is found, with the original receiver.
     // Their own `@@iterator` / `@@toStringTag` are found there too; a miss
     // goes on to the default-iterator arms below.
     if raw_view >= 0x10000
-        && (crate::map::is_registered_map(raw_view)
-            || crate::set::is_registered_set(raw_view)
-            || crate::object::weak_class_id_from_receiver(obj_h.get_nanbox_f64()).is_some())
+        && (crate::map::is_registered_map(raw_view) || crate::set::is_registered_set(raw_view))
     {
         // Materializing the intrinsic prototype can allocate; `obj_h`,
         // `sym_h` and `receiver_h` keep the operands rooted across it.
