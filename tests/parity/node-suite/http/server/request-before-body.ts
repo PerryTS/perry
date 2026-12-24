@@ -18,7 +18,7 @@ let log: string[] = [];
 let changed = () => {};
 const note = (text: string) => { log.push(text); changed(); };
 async function until(text: string) {
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + 15000;
   while (!log.includes(text)) {
     if (Date.now() > deadline) { note(`no "${text}"`); return; }
     await new Promise<void>((done) => { changed = done; setTimeout(done, 100); });
@@ -114,25 +114,28 @@ async function run(name: string, server: http.Server, open: Open) {
   report(`${name} expect, refused:`);
   turnedAway.destroy();
 
-  // 200 MB, sent as fast as the server takes them. A server that kept them
-  // would grow by at least that much.
+  // 400 MB, sent as fast as the server takes them. A server that kept them
+  // would grow by at least that much; collected late, Node grows by up to 150 MB.
   const part = Buffer.alloc(MB, 0x61);
   const sender = await client(open);
   const before = process.memoryUsage().rss;
   let peak = before;
   dropped = 0;
-  sender.write(`POST /drop HTTP/1.1\r\nHost: x\r\nContent-Length: ${200 * MB}\r\n\r\n`);
-  for (let i = 0; i < 200; i++) {
-    if (!sender.write(part)) await new Promise<void>((done) => sender.once("drain", () => done()));
+  let wake = () => {};
+  sender.on("drain", () => wake());
+  sender.on("close", () => wake());
+  sender.write(`POST /drop HTTP/1.1\r\nHost: x\r\nContent-Length: ${400 * MB}\r\n\r\n`);
+  for (let i = 0; i < 400 && !sender.destroyed; i++) {
+    if (!sender.write(part)) await new Promise<void>((done) => { wake = done; });
     peak = Math.max(peak, process.memoryUsage().rss);
   }
   await until("answer 200");
-  await until("dropped 200 MB");
+  await until("dropped 400 MB");
   sender.destroy();
   await until("closed");
   const grown = (peak - before) / MB;
   if (process.env.SHOW_MEMORY) console.error(name, "grew by", Math.round(grown), "MB");
-  report(`${name} 200 MB, grew by less than 150 MB ${grown < 150}:`);
+  report(`${name} 400 MB, grew by less than 300 MB ${grown < 300}:`);
 }
 
 const listen = (server: net.Server) => new Promise<number>((done) =>
