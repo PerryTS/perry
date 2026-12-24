@@ -1202,8 +1202,7 @@ js_crypto_random_bytes_buffer	ptr	f64
 js_crypto_random_bytes_hex	ptr	f64
 js_crypto_random_fill_async	f64	f64,f64,f64,f64
 js_crypto_random_fill_sync	f64	f64,f64,f64
-js_crypto_random_int	f64	f64,f64
-js_crypto_random_int_async	f64	f64,f64,f64
+js_crypto_random_int_call	f64	f64,f64,f64
 js_crypto_random_nonce	ptr	
 js_crypto_random_uuid	ptr	f64
 js_crypto_random_uuidv7	ptr	

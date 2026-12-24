@@ -1,6 +1,6 @@
 use super::*;
 
-use perry_runtime::validators::validate_string;
+use perry_runtime::validators::{throw_invalid_arg_type, validate_function, validate_string};
 
 /// The `crypto.randomBytes` size check (perry-runtime
 /// `random_bytes_size`), shared by the hex form.
@@ -214,45 +214,19 @@ unsafe fn validate_random_uuid_options(options_bits: f64) -> bool {
 const RANDOM_INT_MAX_RANGE: i64 = (1i64 << 48) - 1;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// Issue #2013 — validate one of `randomInt`'s integer arguments
-/// (min/max). Non-number → ERR_INVALID_ARG_TYPE; non-finite /
-/// fractional / unsafe integer → ERR_OUT_OF_RANGE. Mirrors
-/// `validate_random_bytes_size` but with the wider int bound Node
-/// accepts for randomInt's `min`/`max`.
+/// One of `randomInt`'s bounds: node takes a safe integer and nothing else
+/// (`Number.isSafeInteger`, no conversion).
 fn validate_random_int_arg(value: f64, arg_name: &str) -> i64 {
-    let jv = JSValue::from_bits(value.to_bits());
-    if !jv.is_number() {
-        let message = format!(
-            "The \"{}\" argument must be of type number. Received {}",
-            arg_name,
-            perry_runtime::fs::validate::describe_received(value)
-        );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+    let is_number = JSValue::from_bits(value.to_bits()).is_number();
+    if !is_number || value.fract() != 0.0 || value.abs() > MAX_SAFE_INTEGER {
+        throw_invalid_arg_type(arg_name, "a safe integer", value);
     }
-    let n = value;
-    if !n.is_finite() || n.fract() != 0.0 {
-        let message = format!(
-            "The \"{}\" argument must be a safe integer. Received {}",
-            arg_name,
-            perry_runtime::fs::validate::describe_received(value)
-        );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    }
-    if !(-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&n) {
-        let message = format!(
-            "The value of \"{}\" is out of range. It must be a safe integer type number. Received {}",
-            arg_name, n
-        );
-        perry_runtime::fs::validate::throw_range_error_with_code(&message);
-    }
-    n as i64
+    value as i64
 }
 
-/// `crypto.randomInt(max)` / `crypto.randomInt(min, max)` synchronous form.
-/// Returns a uniformly distributed integer in `[min, max)`.
-#[unsafe(no_mangle)]
+/// A uniformly distributed integer in `[min, max)`.
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
-pub extern "C" fn js_crypto_random_int(min_bits: f64, max_bits: f64) -> f64 {
+fn random_int(min_bits: f64, max_bits: f64) -> f64 {
     perry_runtime::census_inputs! {
         return perry_runtime::snap_census::input_call(
             "random.crypto.int",
@@ -549,20 +523,8 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
                 js_crypto_scrypt_bytes(bytes_ptr(0), bytes_ptr(1), arg(2), options) as *mut u8,
             )
         }
-        // Node callback forms are randomInt(max, callback) and
-        // randomInt(min, max, callback); both complete asynchronously.
-        "randomInt" if args_len >= 3 => js_crypto_random_int_async(arg(0), arg(1), arg(2)),
-        "randomInt"
-            if args_len == 2
-                && perry_runtime::closure::is_closure_ptr(
-                    perry_runtime::value::js_nanbox_get_pointer(arg(1)) as usize,
-                ) =>
-        {
-            js_crypto_random_int_async(0.0, arg(0), arg(1))
-        }
-        // Node: randomInt(max) → [0,max); randomInt(min,max) → [min,max).
-        "randomInt" if args_len >= 2 => js_crypto_random_int(arg(0), arg(1)),
-        "randomInt" => js_crypto_random_int(0.0, arg(0)),
+        "randomInt" => js_crypto_random_int_call(arg(0), arg(1), arg(2)),
+        "randomFill" => js_crypto_random_fill_async(arg(0), arg(1), arg(2), arg(3)),
         "timingSafeEqual" => js_crypto_timing_safe_equal(arg(0), arg(1)),
         "Certificate.verifySpkac" => js_crypto_certificate_verify_spkac(arg(0)),
         "Certificate.exportPublicKey" => js_crypto_certificate_export_public_key(arg(0)),
@@ -571,22 +533,26 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
     }
 }
 
-/// `crypto.randomInt(min, max, callback)` callback form. The random value is
-/// generated through the synchronous helper and delivered as `(err, n)`.
+/// `crypto.randomInt([min, ]max[, callback])` with the arguments where the
+/// program put them: node drops `min` when the second argument is undefined or
+/// a function. Without a callback the result is the integer; with one it is
+/// undefined, and the callback gets `(undefined, n)` later.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_random_int_async(
-    min_bits: f64,
-    max_bits: f64,
-    callback_bits: f64,
-) -> f64 {
-    let n = js_crypto_random_int(min_bits, max_bits);
-    schedule_node_style_callback2(
-        callback_bits,
-        f64::from_bits(JSValue::null().bits()),
-        n,
-        "RANDOMBYTESREQUEST",
-    );
-    f64::from_bits(JSValue::undefined().bits())
+pub unsafe extern "C" fn js_crypto_random_int_call(min: f64, max: f64, callback: f64) -> f64 {
+    let is_undefined = |value: f64| JSValue::from_bits(value.to_bits()).is_undefined();
+    let (min, max, callback) = if is_undefined(max) || js_is_function(max) {
+        (0.0, min, max)
+    } else {
+        (min, max, callback)
+    };
+    if is_undefined(callback) {
+        return random_int(min, max);
+    }
+    validate_function(callback, "callback");
+    let n = random_int(min, max);
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    schedule_node_style_callback2(callback, undefined, n, "RANDOMBYTESREQUEST");
+    undefined
 }
 
 /// `crypto.randomFillSync(buffer, offset?, size?)` — fills the given
@@ -609,14 +575,7 @@ pub extern "C" fn js_crypto_random_fill_sync(
     size_bits: f64,
 ) -> f64 {
     let raw = raw_addr_from_value(buf_bits);
-    let elem_size =
-        if let Some(kind) = perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(raw) {
-            perry_runtime::typedarray_hook_slots::elem_size_for_kind(kind).max(1)
-        } else if perry_runtime::buffer::is_registered_buffer(raw) {
-            1
-        } else {
-            throw_invalid_random_fill_buffer(buf_bits);
-        };
+    let elem_size = random_fill_element_size(buf_bits);
     let value = f64::from_bits(JSValue::pointer(raw as *const u8).bits());
     let byte_len = perry_runtime::buffer::bytes::no_gc(|scope| {
         perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::len)
@@ -656,6 +615,18 @@ pub extern "C" fn js_crypto_random_fill_sync(
     buf_bits
 }
 
+/// The element size of `randomFill`'s target; a TypeError when it holds no bytes.
+fn random_fill_element_size(buf: f64) -> usize {
+    let raw = raw_addr_from_value(buf);
+    if let Some(kind) = perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(raw) {
+        perry_runtime::typedarray_hook_slots::elem_size_for_kind(kind).max(1)
+    } else if perry_runtime::buffer::is_registered_buffer(raw) {
+        1
+    } else {
+        throw_invalid_random_fill_buffer(buf)
+    }
+}
+
 fn raw_addr_from_value(value: f64) -> usize {
     let bits = value.to_bits();
     if (bits >> 48) >= 0x7FF8 {
@@ -667,7 +638,7 @@ fn raw_addr_from_value(value: f64) -> usize {
 
 fn throw_invalid_random_fill_buffer(value: f64) -> ! {
     let message = format!(
-        "The \"buf\" argument must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received {}",
+        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received {}",
         perry_runtime::fs::validate::describe_received(value)
     );
     perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
@@ -723,24 +694,39 @@ fn validate_random_fill_range(total: usize, offset_bits: f64, size_bits: f64) ->
     (offset, size)
 }
 
-/// `crypto.randomFill(buffer[, offset][, size], callback)` — async callback
-/// form. Fills in-place using the same implementation as `randomFillSync`,
-/// then invokes `(err, buffer)`.
+/// `crypto.randomFill(buffer[, offset][, size], callback)` with the arguments
+/// where the program put them: node takes the callback from the first of them
+/// that is a function. Fills in place as `randomFillSync` does and schedules
+/// `callback(null, buffer)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_fill_async(
-    buf_bits: f64,
-    offset_bits: f64,
-    size_bits: f64,
-    callback_bits: f64,
+    buf: f64,
+    offset: f64,
+    size: f64,
+    callback: f64,
 ) -> f64 {
-    let value = js_crypto_random_fill_sync(buf_bits, offset_bits, size_bits);
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    random_fill_element_size(buf);
+    let (offset, size, callback) = if js_is_function(offset) {
+        (0.0, undefined, offset)
+    } else if js_is_function(size) {
+        (offset, undefined, size)
+    } else {
+        validate_function(callback, "callback");
+        (offset, size, callback)
+    };
+    // Only `randomFillSync` has a default for an offset given as undefined.
+    if JSValue::from_bits(offset.to_bits()).is_undefined() {
+        throw_invalid_arg_type("offset", "of type number", offset);
+    }
+    let value = js_crypto_random_fill_sync(buf, offset, size);
     schedule_node_style_callback2(
-        callback_bits,
+        callback,
         f64::from_bits(JSValue::null().bits()),
         value,
         "RANDOMBYTESREQUEST",
     );
-    f64::from_bits(JSValue::undefined().bits())
+    undefined
 }
 
 #[cfg(test)]

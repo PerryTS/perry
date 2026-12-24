@@ -53,7 +53,7 @@ fn range(total: usize, offset_bits: f64, size_bits: f64) -> (usize, usize) {
 
 fn invalid_buf(value: f64) -> ! {
     let message = format!(
-        "The \"buf\" argument must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received {}",
+        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received {}",
         crate::fs::validate::describe_received(value)
     );
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
