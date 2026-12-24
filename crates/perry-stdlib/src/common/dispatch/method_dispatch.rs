@@ -236,7 +236,8 @@ fn static_stream_method_name(handle: i64, name: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Dispatch a method call on a handle-based object.
+/// Dispatch a method call on a handle-based object. `HANDLE_METHOD_NOT_RUN`
+/// when no arm runs the name: an arm answers only for a name its kind has.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_method_dispatch(
     handle: i64,
@@ -348,8 +349,7 @@ pub unsafe extern "C" fn js_handle_method_dispatch(
         return crate::string_decoder::dispatch_string_decoder(handle, method_name, &args);
     }
 
-    // Unknown handle type - return undefined
-    TAG_UNDEFINED_F64
+    f64::from_bits(perry_ffi::HANDLE_METHOD_NOT_RUN)
 }
 
 #[cfg(feature = "bundled-streams")]
@@ -467,15 +467,6 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
         ));
     }
 
-    // crypto Sign/Verify handle: createSign(alg)/createVerify(alg) followed by
-    // .update(...).sign(key) / .verify(key, sig) — issue #1364. Method-gated
-    // like the Hash/Cipher handles. `sign`/`verify` are distinctive enough to
-    // disambiguate from other registries sharing a handle id.
-    if matches!(method_name, "update" | "write" | "end" | "sign" | "verify")
-        && with_handle::<crate::crypto::SignHandle, bool, _>(handle, |_| true).unwrap_or(false)
-    {
-        return Some(crate::crypto::dispatch_sign(handle, method_name, &args));
-    }
     None
 }
 

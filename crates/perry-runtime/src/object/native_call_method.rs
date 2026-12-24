@@ -742,11 +742,11 @@ unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::
 /// that shares the class id of the modules' objects? No module's dispatcher
 /// answers one, and the arms for an ordinary object do not know the receiver.
 unsafe fn is_module_instance_inherited(recv: f64, name: &[u8]) -> bool {
-    std::str::from_utf8(name).is_ok_and(is_namespace_inherited_method)
-        && crate::value::addr_class::pointer_value_header(recv.to_bits())
-            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+    crate::value::addr_class::pointer_value_header(recv.to_bits())
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
         && (*JSValue::from_bits(recv.to_bits()).as_pointer::<ObjectHeader>()).class_id
             == crate::object::native_module::NATIVE_MODULE_CLASS_ID
+        && std::str::from_utf8(name).is_ok_and(is_namespace_inherited_method)
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not
@@ -1610,7 +1610,8 @@ unsafe fn native_call_method_tower_keyed(
             let method_name = kept.as_str();
             // A method the program REPLACED on the instance (`h.record = f` on a
             // histogram) wins over the native one, as every read of it does.
-            if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
+            let module = crate::object::native_module::read_native_module_name(ns_ptr);
+            if let Some(module) = module.as_deref() {
                 if let Some(result) = namespace_override::call_native_namespace_override(
                     &root_scope,
                     object(),
@@ -1631,7 +1632,14 @@ unsafe fn native_call_method_tower_keyed(
                 ns_args.as_ptr(),
                 ns_args.len(),
             );
+            // A name in the static export table is a member: no need to read it.
             if result.to_bits() == crate::value::TAG_UNDEFINED
+                && !module.is_some_and(|module| {
+                    crate::object::native_module::is_native_module_callable_export(
+                        &module,
+                        method_name,
+                    )
+                })
                 && namespace_lacks_method(object(), method_name)
             {
                 throw_member_not_a_function(&key, "", method_name);
@@ -2580,8 +2588,8 @@ unsafe fn native_call_method_tower_keyed(
     {
         let args = refreshed_args();
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {
-            if result.to_bits() == crate::value::TAG_UNDEFINED
-                && key.callee_text().is_some()
+            if super::class_handles::is_handle_method_not_run(result)
+                && !key.callee_text.is_null()
                 && super::native_this_alias::alias_lacks_method(object(), method_name)
             {
                 if let Some(result) =
@@ -2591,7 +2599,7 @@ unsafe fn native_call_method_tower_keyed(
                 }
                 throw_member_not_a_function(&key, "", method_name);
             }
-            return result;
+            return super::class_handles::handle_method_result(result);
         }
     }
 

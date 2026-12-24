@@ -8,6 +8,8 @@ use std::sync::Mutex;
 /// Function pointer type for dispatching method calls on handle-based objects.
 /// Handle-based objects use small integer IDs (1, 2, 3...) instead of real heap pointers.
 /// This is registered by perry-stdlib to dispatch to Fastify, etc.
+/// The result is no JS value when it is `HANDLE_METHOD_NOT_RUN`: a caller that
+/// does not ask passes it through [`handle_method_result`].
 pub type HandleMethodDispatchFn = unsafe extern "C" fn(
     handle: i64,
     method_name_ptr: *const u8,
@@ -335,7 +337,7 @@ unsafe extern "C" fn composite_handle_method_dispatch(
 
     let p = HANDLE_METHOD_DISPATCH_PTR.load(Ordering::Acquire);
     if p.is_null() {
-        f64::from_bits(TAG_UNDEFINED)
+        f64::from_bits(perry_abi::HANDLE_METHOD_NOT_RUN)
     } else {
         let f = std::mem::transmute::<*mut (), HandleMethodDispatchFn>(p);
         f(handle, method_name_ptr, method_name_len, args_ptr, args_len)
@@ -389,6 +391,22 @@ unsafe extern "C" fn composite_handle_property_set_dispatch(
     if !p.is_null() {
         let f = std::mem::transmute::<*mut (), HandlePropertySetDispatchFn>(p);
         f(handle, property_name_ptr, property_name_len, value);
+    }
+}
+
+/// Did the dispatcher that gave `result` run no method?
+#[inline]
+pub(crate) fn is_handle_method_not_run(result: f64) -> bool {
+    result.to_bits() == perry_abi::HANDLE_METHOD_NOT_RUN
+}
+
+/// A dispatcher's `result` as a JS value: `undefined` when it ran no method.
+#[inline]
+pub(crate) fn handle_method_result(result: f64) -> f64 {
+    if is_handle_method_not_run(result) {
+        f64::from_bits(TAG_UNDEFINED)
+    } else {
+        result
     }
 }
 

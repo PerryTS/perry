@@ -157,7 +157,7 @@ fn a_member_an_extension_gives_is_not_missing() {
 }
 
 per_test_global! {
-    // The name the probe was asked for after the call.
+    // The name the probe was asked for after the call, empty when it was not.
     static ASKED: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 }
 
@@ -169,11 +169,15 @@ unsafe extern "C" fn collecting_ext(
     _: usize,
     out: *mut f64,
 ) -> i32 {
+    if handle == BASE + N + 2 {
+        *out = f64::from_bits(TAG_UNDEFINED);
+        return 1;
+    }
     if handle != BASE + N + 1 {
         return 0;
     }
     crate::gc::gc_collect_minor();
-    *out = f64::from_bits(TAG_UNDEFINED);
+    *out = f64::from_bits(perry_abi::HANDLE_METHOD_NOT_RUN);
     1
 }
 
@@ -213,7 +217,22 @@ fn a_name_read_from_a_heap_string_survives_the_method() {
             0,
         )
     };
+    assert_eq!(result.to_bits(), TAG_UNDEFINED);
+    let asked = std::mem::take(&mut *ASKED.lock().unwrap());
+    assert_eq!(std::str::from_utf8(&asked), Ok(NAME));
+
+    // A method that ran and returned `undefined` is not looked up.
+    let result = unsafe {
+        handle_methods::dispatch_handle_native_method(
+            (BASE + N + 2) as usize,
+            f64::from_bits(TAG_UNDEFINED),
+            NAME,
+            Some(&MethodKey::bytes(NAME.as_bytes())),
+            ptr::null(),
+            0,
+        )
+    };
     HANDLE_METHOD_MISSING_PTR.store(before, Ordering::Release);
     assert_eq!(result.to_bits(), TAG_UNDEFINED);
-    assert_eq!(std::str::from_utf8(&ASKED.lock().unwrap()), Ok(NAME));
+    assert!(ASKED.lock().unwrap().is_empty());
 }

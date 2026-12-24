@@ -169,6 +169,8 @@ pub(in crate::object) unsafe fn dispatch_handle_native_method(
             args_ptr,
             args_len,
         );
+        let not_run = crate::object::class_handles::is_handle_method_not_run(r);
+        let r = crate::object::class_handles::handle_method_result(r);
         // Wall 10 — when the native handle dispatch doesn't recognise the
         // method (returns `undefined`), the call may target a method that
         // a framework attached via `Object.setPrototypeOf(handle, proto)`
@@ -184,7 +186,8 @@ pub(in crate::object) unsafe fn dispatch_handle_native_method(
             {
                 return v;
             }
-            let lacks = key.is_some()
+            let lacks = not_run
+                && key.is_some()
                 && crate::object::class_handles::handle_lacks_method(raw_ptr as i64, method_name);
             if lacks {
                 if let Some(v) = call_inherited_method(object, method_name, args_ptr, args_len) {

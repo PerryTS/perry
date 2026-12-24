@@ -400,6 +400,7 @@ pub(crate) fn alias_lacks_method(receiver: f64, method_name: &str) -> bool {
 }
 
 /// Preserve the receiver for chainable methods that return the aliased value.
+/// `HANDLE_METHOD_NOT_RUN` when the native object ran no method of that name.
 pub(crate) fn alias_forward_method_call(
     receiver: f64,
     method_name: &str,
