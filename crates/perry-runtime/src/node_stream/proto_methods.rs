@@ -631,10 +631,8 @@ fn error_or_destroy(stream: f64, err: f64) {
         destroy_stream(stream, err);
         return;
     }
-    // Only the first error is emitted.
-    if get_hidden_value(stream, hidden_error_key())
-        .is_some_and(|error| error.to_bits() != TAG_UNDEFINED)
-    {
+    // Only the first error is emitted; an `emit('error')` of the program is none.
+    if stream_errored(stream) {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -642,7 +640,7 @@ fn error_or_destroy(stream: f64, err: f64) {
     let err = scope.root_nanbox_f64(err);
     set_hidden_value(
         stream.get_nanbox_f64(),
-        hidden_error_key(),
+        Slot::DestroyError,
         err.get_nanbox_f64(),
     );
     let error = literal_string_value(b"error");

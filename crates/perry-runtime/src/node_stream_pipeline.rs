@@ -1258,6 +1258,13 @@ pub(super) fn run_collected_pipeline(
                 Ok(next_chunks) => chunks.set_nanbox_f64(next_chunks),
                 Err(err) => return fail(err),
             }
+            // One that ended its output early still takes data, and can fail.
+            if pipeline_stage_unfinished(rooted_array_at(stages, idx)) {
+                drain_compose_stream_stage(rooted_array_at(stages, idx));
+            }
+            if let Some(err) = errored_value(rooted_array_at(stages, idx)) {
+                return fail(err);
+            }
         } else {
             match collect_pipeline_chunks(stage) {
                 Ok(next_chunks) => chunks.set_nanbox_f64(next_chunks),

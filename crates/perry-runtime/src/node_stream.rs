@@ -366,7 +366,7 @@ extern "C" fn ns_readable_resume_tick(
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream.get_nanbox_f64()) {
+    if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
         // of the 'finish' listener gets here: 'resume' is still due before
         // 'close', paused again or not, and nothing is left to read or deliver.
@@ -502,9 +502,11 @@ extern "C" fn ns_writable_finish_microtask(
     // `finish`, unless a `_final` (a Transform always has one) completed.
     let errored =
         destroyed || (!stream_auto_destroy_enabled(stream) && errored_value(stream).is_some());
-    let cancelled = errored
-        && !is_transform_stream(stream)
-        && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
+    // One before `_final` completed cancels it for them too.
+    let cancelled = js_closure_get_capture_ptr(closure, 2) != 0
+        || errored
+            && !is_transform_stream(stream)
+            && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
     if cancelled {
         if is_callable_value(callback) {
             let scope = crate::gc::RuntimeHandleScope::new();

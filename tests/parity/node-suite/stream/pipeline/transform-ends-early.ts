@@ -95,20 +95,24 @@ for (const ends of [false, true]) {
 // The stages behind the function are waited for.
 async function* one(input: any) { for await (const chunk of input) { yield chunk; break; } }
 async function* all(input: any) { for await (const chunk of input) yield chunk; }
-// Not `Readable.from(array)`: with a function stage Perry collects its chunks
-// before it writes them, and does not see an error that comes later.
 function readSource() {
   let left = 5;
   return new Readable({ read() { this.push(left-- > 0 ? Buffer.alloc(100) : null); } });
 }
 async function withFunction(name: string, ...stages: any[]) {
+  return withSource(name, readSource(), ...stages);
+}
+async function withSource(name: string, ...stages: any[]) {
   const to = sink();
   const result = await new Promise((resolve) => {
     const timer = setTimeout(resolve, 500, "never settled");
-    (pipeline as any)(readSource(), ...stages, to.stream, (error: any) => { clearTimeout(timer); resolve(error ? error.code : "success"); });
+    (pipeline as any)(...stages, to.stream, (error: any) => { clearTimeout(timer); resolve(error ? error.code : "success"); });
   });
   console.log(name, result, to.got);
 }
 await withFunction("function leaves its stream:", new PassThrough(), one);
 await withFunction("early end behind a function:", all, endsEarly());
 await withFunction("function in front of a whole stage:", all, new PassThrough());
+await withSource("early end behind a generator source:", async function* () { yield* source(5); }, endsEarly());
+await withSource("early end behind an array:", source(5), all, endsEarly());
+await withSource("early end in the middle:", source(5), all, endsEarly(), new PassThrough());
