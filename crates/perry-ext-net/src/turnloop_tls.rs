@@ -11,7 +11,7 @@
 //! error-code mapping). `turnloop_tls::asynchronous::TlsStream` is the
 //! futures-io shape of the identical state machine; it is not used here
 //! because it needs a `turnloop_io::ExecutorHandle`, and Perry drives its own
-//! `turnloop::Loop` (see `docs/turnloop/p5-report.md`, "Why sans-I/O").
+//! `turnloop::Loop`.
 //!
 //! # Why this unblocks `socket.upgradeToTLS`
 //!

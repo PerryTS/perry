@@ -3,8 +3,7 @@
 //! # Why this is here instead of `turnloop-websocket`
 //!
 //! `turnloop-websocket` is the right long-term home and this module should be
-//! deleted in its favour. Two things stop that today, and both are recorded in
-//! `docs/turnloop/p11-report.md` rather than worked around:
+//! deleted in its favour. Two things stop that today:
 //!
 //! 1. **The soak window.** This repository refuses any crate release younger
 //!    than `SOAK_DAYS` (`scripts/soak/constants.mts`, enforced by cargo's

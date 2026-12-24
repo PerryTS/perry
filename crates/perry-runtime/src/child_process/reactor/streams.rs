@@ -3,9 +3,6 @@
 //! Split out of `reactor.rs` only to keep that file under the repository's
 //! 2000-line cap (`scripts/check_file_size.sh`); the reader call sites are
 //! still there and this is the same subject.
-//!
-//! See `docs/turnloop/p2-report.md` for what this deletes: two threads per
-//! child with piped stdio, plus one per extra `stdio` descriptor.
 
 #[cfg(windows)]
 use std::fs::File as ChildStdout;
