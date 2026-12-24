@@ -98,6 +98,9 @@ fn lower_constructor_in_scope(
     // Add 'this' as a special local
     let _this_id = ctx.define_local("this".to_string(), Type::Any);
 
+    // Before the parameters: an arrow in a default reads it too.
+    let home = super::class_home::begin_for_arrows(ctx, ctor, field_inits);
+
     // Lower parameters with type extraction (using context for class type param resolution)
     let mut params = Vec::new();
     // Track TsParamProp params so we can synthesize `this.field = param` assignments
@@ -222,8 +225,6 @@ fn lower_constructor_in_scope(
             destructuring_stmts.extend(stmts);
         }
     }
-
-    let home = super::class_home::begin_for_arrows(ctx, ctor, field_inits);
 
     // Assigned field initializers (`class_field_assign`), in the
     // constructor's scope, as the `this.x = v` TypeScript emits.
