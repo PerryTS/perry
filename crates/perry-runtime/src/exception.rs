@@ -773,10 +773,8 @@ pub(crate) unsafe fn uncaught_native_error_report(eh: *mut crate::error::ErrorHe
 
 /// The text of a thrown object's `message` or `stack`.
 fn uncaught_member_text(value: f64) -> String {
-    crate::builtins::inspected_key(value).unwrap_or_else(|| {
-        let text = crate::value::js_jsvalue_to_string(value);
-        unsafe { string_header_to_string(text) }
-    })
+    let text = crate::value::js_jsvalue_to_string(crate::builtins::key_as_text(value));
+    unsafe { string_header_to_string(text) }
 }
 
 /// Best-effort display of a thrown value for uncaught-exception reporting.
@@ -785,11 +783,8 @@ fn uncaught_member_text(value: f64) -> String {
 /// through the generic `js_jsvalue_to_string` (which handles strings,
 /// numbers, booleans, arrays, user `[Symbol.toPrimitive]`, etc.).
 pub(crate) fn print_uncaught(value: f64) {
+    let value = crate::builtins::key_as_text(value);
     let bits = value.to_bits();
-    if let Some(text) = crate::builtins::inspected_key(value) {
-        crate::agent_eprintln!("Uncaught exception: {}", text);
-        return;
-    }
     let top16 = bits >> 48;
 
     if top16 == 0x7FFD {

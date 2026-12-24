@@ -43,7 +43,8 @@ pub use native_object::{NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM}
 mod hook_arguments;
 mod key_object;
 pub(crate) use hook_arguments::primitive_options;
-pub(crate) use key_object::{inspected_key, is_key};
+pub use key_object::install_key_printer;
+pub(crate) use key_object::{is_key, key_as_text};
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, Getters, InspectSettings, InspectSettingsGuard,
