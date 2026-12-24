@@ -93,16 +93,19 @@ fn pkcs8(oid: &[u8], params: &[u8], key: &[u8]) -> Zeroizing<Vec<u8>> {
 }
 
 /// `ECPrivateKey ::= SEQUENCE { 1, privateKey, [0] parameters, [1] publicKey }`.
+/// The version can be any number, as in OpenSSL.
 struct EcKey<'a> {
+    version: &'a [u8],
     secret: &'a [u8],
     params: Option<Value<'a>>,
     public: &'a [u8],
 }
 
 fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
-    take(&mut fields, INTEGER).filter(|version| *version == [1])?;
+    let version = next(&mut fields).filter(|value| value.tag == INTEGER)?;
     let secret = next(&mut fields).filter(|value| value.tag == OCTET_STRING)?;
     let mut key = EcKey {
+        version: version.encoded,
         secret: secret.encoded,
         params: None,
         public: &[],
@@ -121,6 +124,12 @@ fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
 /// The `asymmetricKeyType` of a key on a curve that OpenSSL knows, or whose
 /// parameters are given in full.
 fn ec_type(params: &Value) -> Option<&'static str> {
+    // The coefficient b of SM2.
+    const SM2_B: &[u8] = &[
+        0x28, 0xe9, 0xfa, 0x9e, 0x9d, 0x9f, 0x5e, 0x34, 0x4d, 0x5a, 0x9e, 0x4b, 0xcf, 0x65, 0x09,
+        0xa7, 0xf3, 0x97, 0x89, 0xf5, 0x15, 0xab, 0x8f, 0x92, 0xdd, 0xbc, 0xbd, 0x41, 0x4d, 0x94,
+        0x0e, 0x93,
+    ];
     match (params.tag, params.content) {
         // SM2, which Node gives no name.
         (OID, [0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x82, 0x2d]) => Some(""),
@@ -129,11 +138,11 @@ fn ec_type(params: &Value) -> Option<&'static str> {
         | (OID, [0x2b, 0x81, 0x04, 0x00, ..])
         | (OID, [0x2b, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, ..])
         | (OID, [0x67, 0x2b, 0x01, 0x04, ..]) => Some("ec"),
-        (SEQUENCE, params) => starts_with(
-            params,
-            &[INTEGER, SEQUENCE, SEQUENCE, OCTET_STRING, INTEGER],
-        )
-        .then_some("ec"),
+        (SEQUENCE, params) => {
+            let tags = [INTEGER, SEQUENCE, SEQUENCE, OCTET_STRING, INTEGER];
+            let is_sm2 = params.windows(SM2_B.len()).any(|bytes| bytes == SM2_B);
+            starts_with(params, &tags).then_some(if is_sm2 { "" } else { "ec" })
+        }
         _ => None,
     }
 }
@@ -144,12 +153,12 @@ fn is_rsa_key(key: &[u8]) -> bool {
     };
     let version = take(&mut fields, INTEGER);
     let numbers = (0..8).all(|_| take(&mut fields, INTEGER).is_some());
-    // Version 1 has the primes after the second.
+    // Version 1 must have the primes after the second; OpenSSL does not check any
+    // other version.
     numbers
-        && match version {
-            Some([0]) => fields.is_empty(),
-            Some([1]) => only(fields, SEQUENCE).is_some(),
-            _ => false,
+        && match fields {
+            [] => version.is_some_and(|version| version != [1]),
+            _ => only(fields, SEQUENCE).is_some(),
         }
 }
 
@@ -171,7 +180,7 @@ fn is_ml_key(length: usize, seed: usize, expanded: usize, public: usize) -> bool
 /// name. `None` when it is no key of a type that Node reads.
 fn pkcs8_type(mut der: &[u8]) -> Option<&'static str> {
     let mut info = take(&mut der, SEQUENCE)?;
-    take(&mut info, INTEGER)?;
+    take(&mut info, INTEGER).filter(|version| matches!(version, [0 | 1]))?;
     let mut algorithm = take(&mut info, SEQUENCE)?;
     let key = take(&mut info, OCTET_STRING)?;
     let oid = take(&mut algorithm, OID)?;
@@ -179,7 +188,7 @@ fn pkcs8_type(mut der: &[u8]) -> Option<&'static str> {
     let has_length = |length| bare && only(key, OCTET_STRING).is_some_and(|k| k.len() == length);
     // The numbers of DSA and DH parameters, and the one of the key.
     let numbers = |count| {
-        only(key, INTEGER).is_some()
+        starts_with(key, &[INTEGER])
             && only(algorithm, SEQUENCE).is_some_and(|p| starts_with(p, &[INTEGER; 3][..count]))
     };
     let (valid, name) = match oid {
@@ -242,7 +251,7 @@ pub(super) fn unsupported_private_key(pem: &str) -> Option<Zeroizing<String>> {
             const EC: &[u8] = b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01";
             let key = ec_key(key.content)?;
             // The curve goes from the key to the algorithm.
-            let bare = encode(SEQUENCE, &[&[INTEGER, 1, 1], key.secret, key.public]);
+            let bare = encode(SEQUENCE, &[key.version, key.secret, key.public]);
             pkcs8(EC, key.params?.encoded, &bare)
         }
         "DSA PRIVATE KEY" => {
@@ -250,7 +259,7 @@ pub(super) fn unsupported_private_key(pem: &str) -> Option<Zeroizing<String>> {
             // Version, p, q, g, public key, private key.
             let mut fields = key.content;
             let mut number = || next(&mut fields).filter(|value| value.tag == INTEGER);
-            number().filter(|version| *version.content == [0])?;
+            number()?;
             let params = [number()?, number()?, number()?].map(|value| value.encoded);
             number()?;
             pkcs8(DSA, &encode(SEQUENCE, &params), number()?.encoded)

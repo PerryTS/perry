@@ -84,6 +84,15 @@ const keys: Record<string, [string, string]> = {
       "1xxW4S2hRANCAATxzZ+W7wxf4+PDmJc4beEDixmplMxOF07OqtGZ3ZXvhiNND0byZ7gil/QTgs9cI6YZ3qQf" +
       "5Ha9bB2HUF3INpJr",
   ],
+  "SM2 curve, explicit": [
+    "PRIVATE KEY",
+    "MIIBYQIBADCB7AYHKoZIzj0CATCB4AIBATAsBgcqhkjOPQEBAiEA/////v////////////////////8AAAAA" +
+      "//////////8wRAQg/////v////////////////////8AAAAA//////////wEICjp+p6dn140TVqeS89lCafz" +
+      "l4n1FauPkt28vUFNlA6TBEEEMsSuLB8ZgRlfmQRGajnJlI/jC7/yZgvhcVpFiTNMdMe8Nzai9PZ3nFm9zuNr" +
+      "aSFT0KmHfMYqR0AC3zLlITnwoAIhAP////7///////////////9yA99rIcYFK1O79Ak51UEjAgEBBG0wawIB" +
+      "AQQg3423JYhw+5HVB6IOl6puQRJf7aWinvk58c+f8aQmc0WhRANCAASLWPcMJx+21S/3V1E4tmWb1XAFvvSP" +
+      "xMaP8gCwdryfsNB2mt4V6XLM+jLhxSzo9T2BPx0giv67waFgPFKfEGBd",
+  ],
   "three primes": [
     "RSA PRIVATE KEY",
     "MCgCAQECAWkCAQUCAQUCAQMCAQUCAQECAQECAQIwCzAJAgEHAgEFAgEB",
@@ -165,6 +174,19 @@ const der = (tag: number, ...parts: Uint8Array[]) => {
 const zero = Buffer.from([2, 1, 0]);
 const pkcs8 = (oid: number[], key: Buffer) =>
   der(0x30, zero, der(0x30, der(6, Buffer.from(oid))), der(4, key));
+const small = [105, 5, 5, 3, 5, 1, 1, 2].map((n) => Buffer.from([2, 1, n]));
+const version = (n: number) => Buffer.from([2, 1, n]);
+const p224 = der(0xa0, der(6, Buffer.from([0x2b, 0x81, 4, 0, 0x21])));
+// OpenSSL reads the version inside a key and does not check most of them.
+const versions: Record<string, [string, Buffer]> = {
+  "RSA, version 5": ["RSA PRIVATE KEY", der(0x30, version(5), ...small)],
+  "P-224, version 2": ["EC PRIVATE KEY", der(0x30, version(2), der(4, Buffer.alloc(28, 1)), p224)],
+  "DSA, version 1": ["DSA PRIVATE KEY", der(0x30, version(1), ...small.slice(0, 5))],
+  "RSA, version 1 with two primes": ["RSA PRIVATE KEY", der(0x30, version(1), ...small)],
+};
+for (const [name, [label, key]] of Object.entries(versions)) {
+  attempt(name, () => crypto.createPrivateKey(pem(label, key.toString("base64"))));
+}
 const refused: Record<string, [string, Buffer]> = {
   "no key": ["PRIVATE KEY", der(0x30, zero, zero)],
   "unknown algorithm": ["PRIVATE KEY", pkcs8([0x2a, 3, 4, 5], der(4, Buffer.alloc(32, 1)))],

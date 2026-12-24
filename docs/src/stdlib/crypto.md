@@ -84,9 +84,8 @@ key throws `ERR_OSSL_UNSUPPORTED`.
 **Compatibility limits:** DSA, DH, Ed448, X448 and SLH-DSA keys, RSA keys with
 more than two primes, and EC keys on curves other than P-256, P-384, P-521 and
 secp256k1 or with explicit parameters can be imported and exported as `pkcs8`,
-but not used: every other call throws `The key type is not supported`. Their
-`asymmetricKeyDetails` is empty. Keys encrypted with `Proc-Type` and `DEK-Info`
-are not read.
+but not used: every other use throws. Their `asymmetricKeyDetails` is empty.
+Keys encrypted with `Proc-Type` and `DEK-Info` are not read.
 
 ### Ed25519 and X25519 JWK keys
 

@@ -76,6 +76,18 @@ for (const [kind, generate, type] of kinds) {
   attempt(`${kind} ${type}, two keys`, () =>
     crypto.createPublicKey(crypto.createPrivateKey(key + encode(other))).equals(publicKey),
   );
+  // A Buffer that is not UTF-8: the name has a Latin-1 letter.
+  const latin1 = (text: string) => Buffer.from(text, "latin1");
+  const bytes: Record<string, Buffer> = {
+    "Latin-1 before": Buffer.concat([latin1("friendlyName: caf\xe9\n"), Buffer.from(key)]),
+    "Latin-1 after": Buffer.concat([Buffer.from(key), latin1("caf\xe9\n")]),
+    "Latin-1 inside": latin1(key.replace("\n", "\n\xe9")),
+  };
+  for (const [form, buffer] of Object.entries(bytes)) {
+    attempt(`${kind} ${type}, ${form}`, () =>
+      crypto.createPublicKey(crypto.createPrivateKey(buffer)).equals(publicKey),
+    );
+  }
   const algorithm = kind === "Ed25519" ? null : "sha256";
   attempt(`${kind} ${type}, sign with the text`, () => {
     const signature = crypto.sign(algorithm, Buffer.from("a"), certificate + key);

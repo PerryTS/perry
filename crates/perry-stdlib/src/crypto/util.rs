@@ -488,6 +488,7 @@ pub(super) fn curve25519_surrogate_from_pem(pem: &str) -> Option<(String, bool)>
     const ED25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.112");
     const X25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.110");
     let (label, der) = pkcs8::der::pem::decode_vec(pem.trim().as_bytes()).ok()?;
+    let der = Zeroizing::new(der);
     match label {
         "PRIVATE KEY" => {
             let info = pkcs8::PrivateKeyInfoRef::from_der(&der).ok()?;
@@ -1218,12 +1219,25 @@ fn ec_jwk_pem(
     pem.map(Zeroizing::new).ok_or(INVALID_EC_JWK)
 }
 
-/// Owned UTF-8 text of secret bytes; invalid UTF-8 is cleared before it drops.
-pub(super) fn secret_utf8(bytes: Vec<u8>) -> Option<Zeroizing<String>> {
-    String::from_utf8(bytes)
-        .map_err(|error| Zeroizing::new(error.into_bytes()))
-        .ok()
-        .map(Zeroizing::new)
+/// The text of a key file. In bytes that are no UTF-8, such as a Latin-1 name
+/// before the key, `?` stands for each byte that is not ASCII; no key has one.
+/// The bytes are changed in place, so that no copy of a key is left.
+pub(super) fn secret_text(bytes: Vec<u8>) -> Zeroizing<String> {
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+        let mut bytes = error.into_bytes();
+        let start = if bytes.starts_with(b"\xef\xbb\xbf") {
+            3
+        } else {
+            0
+        };
+        for byte in &mut bytes[start..] {
+            if !byte.is_ascii() {
+                *byte = b'?';
+            }
+        }
+        String::from_utf8(bytes).unwrap_or_default()
+    });
+    Zeroizing::new(text)
 }
 
 /// The Curve25519 surrogate PEM of an Ed25519/X25519 key, or `pem` itself.
@@ -1479,9 +1493,7 @@ fn open_pem(
     passphrase: Option<Zeroizing<Vec<u8>>>,
     private: bool,
 ) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
-    let Some(pem) = secret_utf8(text) else {
-        return Ok(None);
-    };
+    let pem = secret_text(text);
     let block = if private {
         private_key_block(&pem, passphrase.is_some())?
     } else {
