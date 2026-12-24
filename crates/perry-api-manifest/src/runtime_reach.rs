@@ -144,6 +144,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_perry_net_link_dispatch_plaintext", Program),
     ("js_perry_net_link_handle_matches", Program),
     ("js_perry_net_link_handle_parts", Program),
+    ("js_perry_net_link_has_pending_read", Program),
     ("js_perry_net_link_install_accepted", Program),
     ("js_perry_net_link_local_address", Program),
     ("js_perry_net_link_peer_address", Program),

@@ -45,6 +45,12 @@ pub fn function(prefix: &str, name: &str) -> String {
     format!("perry_fn_{prefix}__{}", encode_identifier(name))
 }
 
+/// The getter of an exported append target that does not mark the string held:
+/// for an importer's read that keeps nothing (`s.length`).
+pub fn unmarked_getter(prefix: &str, name: &str) -> String {
+    format!("perry_unmarked_{prefix}__{}", encode_identifier(name))
+}
+
 pub fn method(prefix: &str, class: &str, name: &str) -> String {
     format!(
         "perry_method_{prefix}__{}__{}",

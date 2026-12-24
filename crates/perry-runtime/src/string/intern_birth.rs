@@ -57,8 +57,8 @@ impl AtomTable {
             }
         }
         // Codegen writes a key record only for a string of 1..=64 bytes
-        // without lone surrogates (`string_pool/image.rs`); zero words are
-        // the sentinel, COFF's markers and padding.
+        // (`string_pool/image.rs`); zero words are the sentinel, COFF's
+        // markers and padding.
         for &string in keys.iter().filter(|s| !s.is_null()) {
             let bytes =
                 std::slice::from_raw_parts(string_data(string), (*string).byte_len as usize);

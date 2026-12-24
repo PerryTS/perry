@@ -721,12 +721,19 @@ pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
 }
 
 /// Is `recv.name(..)`'s [[Get]] one the tower performs before every by-name
-/// arm: it can run a getter, and `name` is a property key?
+/// arm: it can run a getter, or `recv` is a node module's object, and `name`
+/// is a property key? Of a module's object only the names its exports do not
+/// answer come here (`try_namespace_member_call`), and the module's dispatcher
+/// answers a name it does not know with `undefined`.
 unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::ReadCode> {
+    use super::method_call::{member_read_code, ReadCode};
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
-    super::method_call::member_read_code(recv, name)
+    if super::native_module::is_module_namespace_value(recv) {
+        return Some(ReadCode::Chain);
+    }
+    member_read_code(recv, name)
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not
@@ -750,90 +757,15 @@ fn throw_member_not_a_function(key: &class_holder::MethodKey<'_>, kind: &str, na
     )
 }
 
-/// Names a Node module's dispatch table answers that its value does not list,
-/// or lists only for some imports of it: a call of one is never a missing
-/// method, whatever it returns.
-const DISPATCHED_BUT_UNLISTED: &[(&str, &[&str])] = &[
-    ("bigint", &["asIntN", "asUintN"]),
-    (
-        "cluster",
-        &[
-            "addListener",
-            "emit",
-            "eventNames",
-            "getMaxListeners",
-            "listenerCount",
-            "listeners",
-            "off",
-            "on",
-            "once",
-            "prependListener",
-            "prependOnceListener",
-            "rawListeners",
-            "removeAllListeners",
-            "removeListener",
-            "setMaxListeners",
-        ],
-    ),
-    ("fs", &["isDirectory"]),
-    ("os", &["eol"]),
-    // `send` and `disconnect` exist only in a process with an IPC channel.
-    (
-        "process",
-        &["disconnect", "hrtime.bigint", "loadEnvFile", "send"],
-    ),
-    // The `util.types` predicates, which `util` itself also answers.
-    (
-        "util",
-        &[
-            "isAnyArrayBuffer",
-            "isArrayBuffer",
-            "isArrayBufferView",
-            "isFloat32Array",
-            "isFloat64Array",
-            "isInt16Array",
-            "isInt32Array",
-            "isInt8Array",
-            "isMap",
-            "isPromise",
-            "isSet",
-            "isSharedArrayBuffer",
-            "isTypedArray",
-            "isUint16Array",
-            "isUint32Array",
-            "isUint8Array",
-            "isUint8ClampedArray",
-        ],
-    ),
-];
-
-/// Is `name` no member of the Node module value `namespace`? Asked after its
-/// by-name dispatch gave `undefined`, which a method may do too (#17631).
-/// Every name a Node module's dispatch table answers reads as a member or is
-/// in [`DISPATCHED_BUT_UNLISTED`]: `namespace_dispatch_names_tests` compares
-/// the tables with the reads. A module of Perry's own may dispatch a name it
-/// does not list.
-unsafe fn namespace_lacks_method(namespace: f64, name: &str) -> bool {
-    use crate::object::native_module::read_native_module_name;
-    let object = JSValue::from_bits(namespace.to_bits()).as_pointer::<ObjectHeader>();
-    let Some(module) = read_native_module_name(object) else {
-        return false;
-    };
-    let module = module.strip_prefix("node:").unwrap_or(&module);
-    let module = module.strip_suffix(".default").unwrap_or(module);
-    let perrys_own = ["bun", "perry", "node-pty"]
-        .iter()
-        .any(|prefix| module.starts_with(prefix));
-    let unlisted = DISPATCHED_BUT_UNLISTED
-        .iter()
-        .any(|(owner, names)| *owner == module && names.contains(&name));
-    if perrys_own || unlisted {
-        return false;
-    }
+/// Is `name` no member of `instance`, a native object that a node module's
+/// dispatcher answers? Asked after the dispatch gave `undefined`, which a
+/// method may do too (#17631). Every name a dispatch table answers for such an
+/// object reads as a member (`namespace_dispatch_names_tests`).
+unsafe fn namespace_lacks_method(instance: f64, name: &str) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let namespace = scope.root_nanbox_f64(namespace);
+    let instance = scope.root_nanbox_f64(instance);
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let object = JSValue::from_bits(namespace.get_nanbox_u64()).as_pointer::<ObjectHeader>();
+    let object = JSValue::from_bits(instance.get_nanbox_u64()).as_pointer::<ObjectHeader>();
     crate::object::js_object_get_field_by_name(object, key).is_undefined()
 }
 
@@ -1638,16 +1570,11 @@ unsafe fn native_call_method_tower_keyed(
     // Call (ECMA-262 13.3.6). Runaway recursion passes a compiled body prologue
     // on every cycle and throws RangeError there (`crate::stack_guard`).
 
-    // #6230: a native-module namespace object (globalThis.process, console, or an
-    // imported node module) reached as a dynamic value — `const p = process;
-    // p.exit(1)`, `process["exit"](1)`, `p.cwd()`, `p.nextTick(cb)`, dynamic
-    // `console.log` — lands here rather than the codegen intrinsic used for the
-    // bare `process.exit(...)` form. Route the call to the native-module dispatch
-    // with the actual args, so `exit` keeps its code and `cwd()`, dynamic `nextTick` and
-    // `console.log` work. Exclude the generic Object.prototype methods and perry-internal
-    // (`__perry_*`) hooks so they keep using the shared object dispatch below; everything else
-    // is a genuine module method whose result (incl. a legitimate `undefined`) is returned
-    // directly — returning unconditionally avoids double-invoking a void method.
+    // A method of an instance that shares the class id of the modules' objects
+    // (an `assert.Assert`, a performance entry list, a histogram, a `v8`
+    // serializer) is answered by its module's dispatcher. A module's own object
+    // was answered above. The result is returned as it is, `undefined`
+    // included: asking again would run a void method twice.
     if jsval().is_pointer()
         && !method_name.starts_with("__perry_")
         && !is_namespace_inherited_method(method_name)
@@ -1668,11 +1595,8 @@ unsafe fn native_call_method_tower_keyed(
             // The name can be a heap string's bytes, and the method can collect.
             let kept = key.keep(method_name);
             let method_name = kept.as_str();
-            // #10848: a method the program REPLACED on the namespace
-            // (`console.error = f`, `console[m] = f`) wins over the native
-            // implementation — every read of `console.error` already sees it
-            // (`native_namespace_user_value` consults both stores a user write
-            // can land in); the call must too.
+            // A method the program REPLACED on the instance (`h.record = f` on a
+            // histogram) wins over the native one, as every read of it does.
             if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
                 if let Some(result) = namespace_override::call_native_namespace_override(
                     &root_scope,
@@ -1685,7 +1609,7 @@ unsafe fn native_call_method_tower_keyed(
                 }
             }
             // Re-read: the override probe above can allocate (and so move the
-            // namespace object).
+            // instance).
             let ns_ptr = jsval().as_pointer::<ObjectHeader>();
             let ns_args = refreshed_args();
             let result = crate::object::dispatch_native_module_method(

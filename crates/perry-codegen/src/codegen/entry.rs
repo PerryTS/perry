@@ -9,11 +9,11 @@ use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, I32, I64, I8, PTR, VOID};
 
 use super::helpers::{
     emit_namespace_populator, enable_module_init_shadow_frame, init_static_fields_early,
-    init_static_fields_late, is_macos_triple, write_barriers_enabled,
+    is_macos_triple, write_barriers_enabled,
 };
 use super::opts::CrossModuleCtx;
 
@@ -1277,6 +1277,7 @@ pub(super) fn compile_module_entry(
             loop_pushed_arrays: &cross_module.loop_pushed_arrays,
             pushed_array_birth: 0,
             non_escaping_read_of: None,
+            non_escaping_import: None,
             closure_rest_params,
             local_closure_func_ids: HashMap::new(),
             guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -1661,7 +1662,6 @@ pub(super) fn compile_module_entry(
                 "a checked loop copy was left open"
             );
             crate::expr::agent_ptr::finish_activation(&mut ctx);
-            init_static_fields_late(&mut ctx, hir)?;
 
             // Issue #100: populate `@__perry_ns_<module_prefix>` from the
             // namespace_entries list AFTER user init has run (so every
@@ -1739,11 +1739,6 @@ pub(super) fn compile_module_entry(
                 // #9441: the post-body liveness re-check and the park it
                 // guards. See the comment on `body_check` below.
                 let body_check_idx = ctx.new_block("event_loop.body_check");
-                let body_wait_idx = ctx.new_block("event_loop.body_wait");
-                // NXH13: the zero-timeout poll, and the poll-callback + check
-                // half that both poll arms join.
-                let body_poll_now_idx = ctx.new_block("event_loop.body_poll_now");
-                let body_after_poll_idx = ctx.new_block("event_loop.body_after_poll");
                 let exit_idx = ctx.new_block("event_loop.exit");
                 let finalize_idx = ctx.new_block("event_loop.finalize");
                 let header_label = ctx.block_label(header_idx);
@@ -1751,9 +1746,6 @@ pub(super) fn compile_module_entry(
                 let host_ret_label = ctx.block_label(host_ret_idx);
                 let body_label = ctx.block_label(body_idx);
                 let body_check_label = ctx.block_label(body_check_idx);
-                let body_wait_label = ctx.block_label(body_wait_idx);
-                let body_poll_now_label = ctx.block_label(body_poll_now_idx);
-                let body_after_poll_label = ctx.block_label(body_after_poll_idx);
                 let exit_label = ctx.block_label(exit_idx);
                 let finalize_label = ctx.block_label(finalize_idx);
 
@@ -1810,93 +1802,27 @@ pub(super) fn compile_module_entry(
                 let cmp = ctx.block().icmp_ne(I32, &any, &zero);
                 ctx.block().cond_br(&cmp, &body_label, &exit_label);
 
-                // loop_body: one event-loop iteration in Node's phase order
-                // (turnloop P3; DESIGN §9): checkpoint (nextTick + microtasks +
-                // the unhandled-rejection report, which no longer fires
-                // timers), timers, cron, the stdlib pumps, then POLL — the
-                // turnloop turn that delivers socket and http I/O callbacks —
-                // then the native completion callbacks, then check
-                // (setImmediate). The poll turn sits BETWEEN timers and check,
-                // as libuv's does: an I/O callback's `setImmediate` runs in the
-                // same iteration, ahead of a `setTimeout(…, 0)` scheduled beside
-                // it, which waits for the next iteration's timers phase. Until
-                // NXH13 the turn was the iteration's last block (after check),
-                // so every I/O callback's immediate waited a whole iteration
-                // and ran after that timeout — the reverse of Node.
+                // loop_body: both halves of a turn are runtime functions, shared
+                // with the loop of a top-level await.
                 ctx.current_block = body_idx;
-                let _ = ctx
-                    .block()
-                    .call(I32, "js_promise_run_microtasks_event_loop", &[]);
+                ctx.block().call_void("js_event_loop_due_phases", &[]);
                 crate::verify_facts::life_measure::turn(&mut ctx);
-                let _ = ctx.block().call(I32, "js_event_loop_timers_phase", &[]);
                 if cross_module.needs_stdlib {
                     let _ = ctx.block().call(I32, "js_cron_timer_tick", &[]);
                 }
-                ctx.block().call_void("js_run_stdlib_pump", &[]);
                 ctx.block().br(&body_check_label);
 
                 // #9441 — body_check: ask the liveness question AGAIN before
-                // the poll wait.
-                //
-                // `js_wait_for_event` parks for up to `IDLE_CAP_MS` (1 s) when no timer deadline is
-                // nearer, even on the iteration that CONSUMED the last event source; this look skips the
-                // wait.
-                //
-                // No wake can shorten that sleep, which is why the fix is a
-                // look and not a notify: the removals left unserved are the ones
-                // the MAIN thread performed itself, inside the very iteration
-                // that then parks. Asking here rather than inside
-                // `js_wait_for_event` is what makes the question EXACT:
+                // the poll parks for up to a second. This very turn may have
+                // consumed the last event source, and no wake would come. Asked
+                // here and not in the runtime, the question is EXACT:
                 // `has_cron` is a stdlib symbol the runtime cannot call, so a
                 // runtime-side predicate would omit cron and spin on a
-                // cron-only program instead of parking. Here the predicate is
-                // literally the header's, by construction.
+                // cron-only program instead of parking.
                 ctx.current_block = body_check_idx;
-                // The wait is taken only when something is still live AND
-                // nothing must run in this iteration's check phase. A queued
-                // immediate (or a native completion awaiting the poll-callback
-                // half) makes Node compute a ZERO poll timeout: it still polls,
-                // and still runs the ready I/O callbacks before check, but does
-                // not block. That is `body_poll_now`.
-                let check_queued = ctx.block().call(I32, "js_immediate_has_pending", &[]);
                 let still_live = emit_event_loop_liveness(&mut ctx, cross_module.needs_stdlib);
-                let check_cmp = ctx.block().icmp_ne(I32, &check_queued, &zero);
-                let still_live_cmp = ctx.block().icmp_ne(I32, &still_live, &zero);
-                // `xor …, true` rather than an `icmp eq i32` against zero:
-                // `expr::property_get`'s PIC test counts `icmp eq i32 %` across
-                // the whole of `main` as its proxy for "the miss block
-                // re-derived the receiver header", so an equality emitted
-                // anywhere else in the entry trips a test about something else
-                // entirely.
-                let no_check_work = ctx.block().xor(I1, &check_cmp, "true");
-                let may_park = ctx.block().and(I1, &no_check_work, &still_live_cmp);
                 ctx.block()
-                    .cond_br(&may_park, &body_wait_label, &body_poll_now_label);
-
-                // body_wait: something is still live, so park until it moves
-                // (the poll phase with a timeout). Issue #84: returns
-                // immediately when a worker notifies after pushing to its
-                // queue; otherwise blocks until the next timer deadline or a
-                // 1 s safety cap. The turn it takes dispatches the ready I/O
-                // callbacks before returning.
-                ctx.current_block = body_wait_idx;
-                ctx.block().call_void("js_event_loop_poll_wait", &[]);
-                ctx.block().br(&body_after_poll_label);
-
-                // body_poll_now: the zero-timeout poll — collect and dispatch
-                // the I/O that is already ready, without blocking.
-                ctx.current_block = body_poll_now_idx;
-                ctx.block().call_void("js_event_loop_poll_nowait", &[]);
-                ctx.block().br(&body_after_poll_label);
-
-                // body_after_poll: the native completion callbacks (the rest of
-                // poll), then check (setImmediate), then the next iteration.
-                ctx.current_block = body_after_poll_idx;
-                let _ = ctx.block().call(I32, "js_event_loop_poll_callbacks", &[]);
-                let _ = ctx.block().call(I32, "js_event_loop_check_phase", &[]);
-                // The close phase: the `'close'` callbacks of the handles
-                // whose close this poll received (libuv's closing handles).
-                ctx.block().call_void("js_event_loop_close_phase", &[]);
+                    .call_void("js_event_loop_poll_phases", &[(I32, &still_live)]);
                 ctx.block().br(&header_label);
 
                 // loop_exit: fire beforeExit with the would-be exit code,

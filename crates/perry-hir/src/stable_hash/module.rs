@@ -22,6 +22,7 @@ impl SH for Module {
         let Module {
             native_class_image,
             native_module_facts,
+            native_mode,
             browser_code_type,
             native_script_completion_local,
             native_function_sources,
@@ -79,6 +80,16 @@ impl SH for Module {
         } = self;
         native_class_image.hash(h);
         native_module_facts.hash(h);
+        let mut typed_variables: Option<Vec<_>> =
+            native_mode.as_ref().map(|names| names.iter().collect());
+        if let Some(names) = &mut typed_variables {
+            names.sort_unstable();
+        }
+        typed_variables.is_some().hash(h);
+        for (at, name) in typed_variables.into_iter().flatten() {
+            at.hash(h);
+            name.hash(h);
+        }
         browser_code_type.map(|kind| kind as u32).hash(h);
         native_script_completion_local.hash(h);
         let mut native_sources: Vec<_> = native_function_sources.iter().collect();

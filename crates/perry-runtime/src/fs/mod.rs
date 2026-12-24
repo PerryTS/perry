@@ -2285,5 +2285,5 @@ mod sso_tests_1781 {
 }
 
 mod roots;
-pub(crate) use roots::install_roots;
 pub(crate) use roots::{install_handle_roots, install_stream_roots, install_watcher_roots};
+pub(crate) use roots::{install_roots, register_roots};

@@ -751,7 +751,7 @@ pub(crate) unsafe fn desc_read_field(descriptor_value: f64, name: &[u8]) -> crat
 pub(crate) unsafe fn enforce_define_property_invariants(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,
-    key_name: &str,
+    key_name: &[u8],
     descriptor: &DescView<'_>,
 ) -> bool {
     if obj.is_null() || (obj as usize) <= 0x10000 {
@@ -773,7 +773,7 @@ pub(crate) unsafe fn enforce_define_property_invariants(
     // descriptor side table: no entry ⇒ the default `{configurable: true}`
     // applies ⇒ any redefinition is permitted. Frozen/sealed objects and
     // explicit `{configurable: false}` defines both populate the table.
-    let Some(attrs) = get_property_attrs(obj as usize, key_name) else {
+    let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, key_name) else {
         return true;
     };
     if attrs.configurable() {
@@ -781,7 +781,7 @@ pub(crate) unsafe fn enforce_define_property_invariants(
     }
 
     // --- ValidateAndApplyPropertyDescriptor: current is non-configurable. ---
-    let cur_accessor = get_accessor_descriptor(obj as usize, key_name);
+    let cur_accessor = super::super::get_accessor_descriptor_bytes(obj as usize, key_name);
     let cur_value = if cur_accessor.is_none() {
         f64::from_bits(js_object_get_field_by_name(obj as *const ObjectHeader, key).bits())
     } else {

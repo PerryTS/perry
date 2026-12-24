@@ -1,0 +1,40 @@
+map assign | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map computed | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map defineProperty | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map accessor | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map defineProperties | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map Object.assign | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map __defineGetter__ | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map __defineSetter__ | TypeError: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+map Reflect.set | false | false 0
+map Reflect.defineProperty | false | false 0
+set assign | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set computed | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set defineProperty | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set accessor | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set defineProperties | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set Object.assign | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set __defineGetter__ | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set __defineSetter__ | TypeError: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+set Reflect.set | false | false 0
+set Reflect.defineProperty | false | false 0
+string assign | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string computed | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string defineProperty | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string accessor | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string defineProperties | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string Object.assign | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string __defineGetter__ | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string __defineSetter__ | TypeError: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+string Reflect.set | false | false 0
+string Reflect.defineProperty | false | false 0
+array assign | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array computed | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array defineProperty | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array accessor | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array defineProperties | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array Object.assign | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array __defineGetter__ | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array __defineSetter__ | TypeError: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program | false 0
+array Reflect.set | false | false 0
+array Reflect.defineProperty | false | false 0

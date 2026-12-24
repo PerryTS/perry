@@ -2,6 +2,7 @@
 //! `expr_new.rs` so the trunk stays under the file-size budget. Pure code move
 //! — no behavior change.
 
+use crate::lower::expr_new_builtins::is_reified_global_builtin_constructor;
 use crate::types::Type;
 use anyhow::{anyhow, Result};
 use swc_ecma_ast as ast;
@@ -195,32 +196,30 @@ pub(crate) fn lower_new_spread_args(
         .collect()
 }
 
-/// Constructor values without native argument marshalling use the spread-aware
-/// dynamic path. Native module constructors and built-ins keep their dedicated
-/// lowering. `callee` must already be peeled (see `peel_new_callee`).
-pub(crate) fn callee_is_generic_construct_shape(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
-    if let ast::Expr::Ident(ident) = callee {
-        if ctx.lookup_local(ident.sym.as_ref()).is_some()
-            || ctx.lookup_class(ident.sym.as_ref()).is_some()
-            || ctx.lookup_imported_func(ident.sym.as_ref()).is_some()
-        {
-            return true;
-        }
+/// Does `new <callee>(...args)` construct the callee's value? Every such `new`
+/// does: a spread has no positions a by-name construction could fill, so the
+/// constructor is evaluated and called with the argument list (ECMA-262
+/// 13.3.5.1.1 EvaluateNew). Two names keep their own spread lowering: a
+/// built-in global (constructed from the global object; `Function` also records
+/// its dynamic code) and `Worker` (its script is compiled with the program).
+/// `callee` must already be peeled (see `peel_new_callee`).
+pub(crate) fn spread_new_takes_the_value(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
+    let ast::Expr::Ident(ident) = callee else {
+        return true;
+    };
+    let name = ident.sym.as_ref();
+    if ctx.lookup_local(name).is_some()
+        || ctx.lookup_class(&ctx.resolve_class_name(name)).is_some()
+        || ctx.lookup_func(name).is_some()
+        || ctx.lookup_imported_func(name).is_some()
+        || global_name_has_user_binding(ctx, name)
+    {
+        return true;
     }
-    matches!(
-        callee,
-        ast::Expr::Fn(_)
-            | ast::Expr::Class(_)
-            | ast::Expr::Arrow(_)
-            | ast::Expr::Call(_)
-            // Member-expression callees (`new Temporal.Duration(...args)`,
-            // `new ns.Ctor(...args)`) also route through the generic
-            // construct path, whose argument lowering otherwise collapses a
-            // spread into a single array argument. The handful of specially
-            // lowered member constructors (URL, TextEncoder, …) are never
-            // invoked with a spread in practice.
-            | ast::Expr::Member(_)
-    )
+    if let Some((module, _)) = ctx.lookup_native_module(name) {
+        return !is_worker_threads_module_name(module);
+    }
+    name != "Worker" && !is_reified_global_builtin_constructor(name)
 }
 
 pub(crate) fn lower_url_encoding_constructor(

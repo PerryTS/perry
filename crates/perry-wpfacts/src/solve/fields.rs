@@ -570,6 +570,14 @@ impl Model {
                 (any, any)
             }
         };
+        // Values under keys the model does not name take no store of their own:
+        // on an object with an entry the runtime reads they are its to call.
+        if assign && builtins::realm_reads_entry(self, d, Key::any()) {
+            let r = self.reason("value copied on an object the runtime reads");
+            for n in [fa_d, idx_d, self.numeric_field(d)] {
+                self.sink_node(n, r);
+            }
+        }
         // A String wrapper's own indices are its characters (10.4.3.5).
         if !opaque && self.may_wrap_string(s) {
             self.add_prim(idx_d, prim::STR);

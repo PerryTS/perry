@@ -1,8 +1,61 @@
-//! `namespace_lacks_method` turns a call that gave `undefined` into a
-//! TypeError when the module value does not list the name. So every
+//! A call of a name that does not read as a member of a module's object, or of
+//! an instance its dispatcher answers, throws a TypeError. So every
 //! `(module, name)` arm of the dispatch tables must read as a member, or be
 //! named in `DISPATCHED_BUT_UNLISTED` (#17631).
 use super::*;
+
+/// Names a dispatch table answers that are no members of its module, or members
+/// of only some imports of it.
+const DISPATCHED_BUT_UNLISTED: &[(&str, &[&str])] = &[
+    ("bigint", &["asIntN", "asUintN"]),
+    (
+        "cluster",
+        &[
+            "addListener",
+            "emit",
+            "eventNames",
+            "getMaxListeners",
+            "listenerCount",
+            "listeners",
+            "off",
+            "on",
+            "once",
+            "prependListener",
+            "prependOnceListener",
+            "rawListeners",
+            "removeAllListeners",
+            "removeListener",
+            "setMaxListeners",
+        ],
+    ),
+    ("fs", &["isDirectory"]),
+    ("os", &["eol"]),
+    // `send` and `disconnect` exist only in a process with an IPC channel.
+    ("process", &["disconnect", "hrtime.bigint", "send"]),
+    // The `util.types` predicates, which `util` itself also answers.
+    (
+        "util",
+        &[
+            "isAnyArrayBuffer",
+            "isArrayBuffer",
+            "isArrayBufferView",
+            "isFloat32Array",
+            "isFloat64Array",
+            "isInt16Array",
+            "isInt32Array",
+            "isInt8Array",
+            "isMap",
+            "isPromise",
+            "isSet",
+            "isSharedArrayBuffer",
+            "isTypedArray",
+            "isUint16Array",
+            "isUint32Array",
+            "isUint8Array",
+            "isUint8ClampedArray",
+        ],
+    ),
+];
 
 const TABLES: &[&str] = &[
     include_str!("../native_module_dispatch/dispatch_a_c.rs"),
@@ -87,6 +140,12 @@ fn every_dispatched_name_reads_as_a_member_or_is_listed() {
     assert!(pairs.len() > 500, "the tables parse: {}", pairs.len());
     let mut unread = Vec::new();
     for (module, name) in pairs {
+        let unlisted = DISPATCHED_BUT_UNLISTED
+            .iter()
+            .any(|(owner, names)| *owner == module && names.contains(&name));
+        if unlisted {
+            continue;
+        }
         // A default import is an object of its own, dispatched the same way.
         let default = perry_dispatch::cjs_default_namespace_name(module);
         // Node leaves these two undefined where the system has no `lchmod`.
@@ -118,6 +177,4 @@ fn a_name_no_table_has_is_missing_from_a_module_and_a_default_import() {
         assert!(lacks(module, "nope"), "{module}.nope");
     }
     assert!(!lacks("fs", "accessSync") && !lacks("path.default", "join"));
-    // The list is per module: `on` is `cluster`'s, not `path`'s.
-    assert!(!lacks("cluster.default", "on") && lacks("path", "on"));
 }

@@ -1500,6 +1500,7 @@ pub struct WasmEhCheckpoint {
     pub private_member_access_hints: u64,
     pub to_primitive: u64,
     pub stringify: u64,
+    pub join_receivers: u64,
     pub ui_owner: u64,
 }
 

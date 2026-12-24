@@ -108,6 +108,7 @@ fn test_ir(nth: u32) -> String {
 const CLEAN: TempFilePolicy = TempFilePolicy {
     keep: false,
     debug_symbols: false,
+    for_speed: false,
 };
 
 fn compile_ll_to_object_in(
@@ -294,6 +295,7 @@ fn keep_ir_bypasses_the_failure_cap() {
     let policy = TempFilePolicy {
         keep: true,
         debug_symbols: false,
+        for_speed: false,
     };
     for ir in ["not LLVM IR: first\n", "not LLVM IR: second\n"] {
         let error =
@@ -433,6 +435,7 @@ fn keep_ir_retains_the_whole_scratch_dir() {
     let policy = TempFilePolicy {
         keep: true,
         debug_symbols: false,
+        for_speed: false,
     };
     compile_ll_to_object_in(&root, &test_ir(7), None, policy, false).expect("compile failed");
 
@@ -462,6 +465,7 @@ fn keep_ir_retains_the_whole_scratch_dir_under_native_roots() {
     let policy = TempFilePolicy {
         keep: true,
         debug_symbols: false,
+        for_speed: false,
     };
     if compile_ll_to_object_in(&root, &test_ir(11), None, policy, true).is_err() {
         // A host whose assembler cannot serve the compact-map rewrite is not a
@@ -498,6 +502,7 @@ fn debug_symbols_do_not_change_the_temp_file_lifetime() {
     let policy = TempFilePolicy {
         keep: false,
         debug_symbols: true,
+        for_speed: false,
     };
     for nth in 0..2 {
         compile_ll_to_object_in(&root, &test_ir(9 + nth), None, policy, false)

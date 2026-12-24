@@ -160,6 +160,7 @@ mod ui_styling;
 mod ui_tables;
 pub(crate) mod web_ffi;
 mod web_storage;
+mod written_member;
 
 use buffer_intrinsic::{try_emit_buffer_equals_intrinsic, try_emit_buffer_read_intrinsic};
 use builtin::lower_builtin_new;
@@ -222,9 +223,9 @@ pub(crate) use new_ctor_args::{
 // symbol instead of inlining). Refs class/subclass/builtin-objects/*/
 // super-must-be-called.
 pub(crate) use new_helpers::{
-    ctor_body_calls_super, ctor_body_closure_calls_super, ctor_body_has_value_return,
-    ctor_body_lexically_contains_arrow, ctor_body_uses_this, ctor_chain_can_replace_this,
-    ctor_chain_has_value_return, default_ctor_dynamic_parent_owner,
+    check_derived_completion, check_stored_this, ctor_body_calls_super,
+    ctor_body_closure_calls_super, ctor_body_has_value_return, ctor_body_lexically_contains_arrow,
+    ctor_chain_can_replace_this, ctor_chain_has_value_return, default_ctor_dynamic_parent_owner,
 };
 // #6325 / #6326: the class-chain walk to a native base whose surface perry
 // stamps onto the instance, plus its init emitter. Shared by the implicit
@@ -1071,6 +1072,19 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
 
     // #10501: `recv.#m(args)` — guard, then a direct vtable call.
     if let Some(v) = private_method::try_lower_private_method_call(ctx, callee, args)? {
+        return Ok(v);
+    }
+
+    // `recv.#f(args)` of a static private field: its value is called, never a
+    // method found by name.
+    if crate::expr::private_field_site::static_field_callee(ctx, callee).is_some() {
+        if let Some(v) = console_promise::try_lower_closure_call_fallthrough(ctx, callee, args)? {
+            return Ok(v);
+        }
+    }
+
+    // A member of a node module or of a builtin that the program writes.
+    if let Some(v) = written_member::try_lower_written_member_call(ctx, callee, args)? {
         return Ok(v);
     }
 

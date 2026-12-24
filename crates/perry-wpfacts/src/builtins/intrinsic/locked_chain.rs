@@ -186,7 +186,9 @@ pub(crate) fn locked_chain_read(m: &Model, t: Tok, a: Atom) -> bool {
     // A Map or Set iterator, a RegExp, a Date: past its own keys the chain
     // reaches `%MapIteratorPrototype%` / `%SetIteratorPrototype%` /
     // `RegExp.prototype` / `Date.prototype`, whose declared image members
-    // are locked (DEC 250); every other key may be added there: not final.
+    // are locked (DEC 250), and so is the absence of `return` on an iterator's
+    // (`LockHolder::close_locked`); every other key may be added there: not
+    // final.
     if let Some(holder) = what.and_then(members::image_locked_prototype) {
         return image_member(m, holder, &m.atoms[a as usize]);
     }
@@ -227,7 +229,7 @@ pub(crate) fn locked_chain_defines(m: &Model, t: Tok, a: Atom) -> bool {
 /// its lock holder; the lock's one decision (`perry_abi::lock::final_on`)
 /// classes the key ([`lock_key`]): `constructor` and a member its row declares
 /// replaceable stay writable, any other image member is locked, an absent key
-/// may be added.
+/// may be added (`return` not on every one: `LockHolder::close_locked`).
 fn image_member(m: &Model, (holder, lock): (&str, LockHolder), name: &str) -> bool {
     let image = m
         .declarations
@@ -245,7 +247,7 @@ pub(crate) fn lock_key(
     name: &str,
     image: bool,
 ) -> perry_abi::lock::LockKey {
-    use perry_abi::lock::{read_by_protocol, LockKey};
+    use perry_abi::lock::{read_by_close, read_by_protocol, LockKey};
     match image {
         _ if name == "constructor" => LockKey::Constructor,
         true if members::replaceable(holder, name)
@@ -254,6 +256,7 @@ pub(crate) fn lock_key(
             LockKey::Replaceable
         }
         true => LockKey::Image,
+        false if read_by_close(name) => LockKey::Close,
         false => LockKey::Absent,
     }
 }

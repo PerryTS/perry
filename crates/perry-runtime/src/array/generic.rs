@@ -1233,7 +1233,7 @@ pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
     let sep = scope.root_nanbox_f64(sep);
     let recv = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv.get_nanbox_f64());
-    let joined = super::join::join_array_like(len, sep.get_nanbox_f64(), |index| {
+    let joined = super::join::join_array_like(recv, len, sep.get_nanbox_f64(), |index| {
         al_get(recv.get_nanbox_f64(), index)
     });
     f64::from_bits(JSValue::string_ptr(joined).bits())

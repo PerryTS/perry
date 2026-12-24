@@ -770,11 +770,10 @@ pub(crate) fn set_field_by_name_object_tail(
         // honored), so the descriptor key string can never be consulted: skip
         // the per-store String allocation entirely.
         let needs_descriptor_key = !plan_fast && has_own_descriptors;
-        let incoming_key_str: Option<String> = if needs_descriptor_key && !key.is_null() {
+        let incoming_key: Option<Vec<u8>> = if needs_descriptor_key && !key.is_null() {
             let name_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let name_len = (*key).byte_len as usize;
-            let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
-            std::str::from_utf8(name_bytes).ok().map(|s| s.to_string())
+            Some(std::slice::from_raw_parts(name_ptr, name_len).to_vec())
         } else {
             None
         };
@@ -795,8 +794,8 @@ pub(crate) fn set_field_by_name_object_tail(
         // app-page-turbo runtime's `exports.Fragment = …`). A fresh allocation
         // has the flag clear, so it skips the stale lookup entirely.
         if !plan_fast && has_own_descriptors {
-            if let Some(ref k) = incoming_key_str {
-                if let Some(acc) = get_accessor_descriptor(obj as usize, k) {
+            if let Some(ref k) = incoming_key {
+                if let Some(acc) = super::super::get_accessor_descriptor_bytes(obj as usize, k) {
                     if acc.set != 0 {
                         let closure = (acc.set & crate::value::POINTER_MASK)
                             as *const crate::closure::ClosureHeader;
@@ -809,7 +808,7 @@ pub(crate) fn set_field_by_name_object_tail(
                             );
                         }
                     } else {
-                        crate::error::throw_immutable_write(0, k);
+                        crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
                     }
                     return;
                 }
@@ -827,7 +826,10 @@ pub(crate) fn set_field_by_name_object_tail(
                     if is_frozen {
                         crate::error::throw_frozen_write(obj, &name);
                     }
-                    if let Some(attrs) = get_property_attrs(obj as usize, &name) {
+                    let own_name = crate::string::OwnedStringBytes::copy_of_key(key);
+                    if let Some(attrs) =
+                        super::super::get_property_attrs_bytes(obj as usize, own_name.as_bytes())
+                    {
                         if !attrs.writable() {
                             crate::error::throw_immutable_write(0, &name);
                         }
@@ -1047,10 +1049,11 @@ pub(crate) fn set_field_by_name_object_tail(
                 // runtime's `exports.Fragment = …`). A fresh allocation has the
                 // flag clear, so it skips the lookup entirely.
                 if has_own_descriptors {
-                    if let Some(ref k) = incoming_key_str {
-                        if let Some(attrs) = get_property_attrs(obj as usize, k) {
+                    if let Some(ref k) = incoming_key {
+                        if let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, k)
+                        {
                             if !attrs.writable() {
-                                crate::error::throw_immutable_write(0, k);
+                                crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
                             }
                         }
                     }

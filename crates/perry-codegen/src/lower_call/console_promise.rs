@@ -1746,7 +1746,21 @@ pub fn try_lower_closure_call_fallthrough(
     // separate function only so that owning the release costs a wrapper rather
     // than a 260-line reindentation.
     with_rooted_group(ctx, args.len() + 2, |ctx, group| {
-        lower_closure_call_rooted(ctx, group, callee, args, call_byte_offset)
+        lower_closure_call_rooted(ctx, group, callee, args, call_byte_offset, None)
+    })
+}
+
+/// [`try_lower_closure_call_fallthrough`] of a member read off a module's
+/// namespace object by `member`.
+pub(super) fn lower_namespace_member_call(
+    ctx: &mut FnCtx<'_>,
+    member: &super::written_member::NamespaceMember<'_>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<Option<String>> {
+    let offset = ctx.strings.pending_call_offset();
+    with_rooted_group(ctx, args.len() + 2, |ctx, group| {
+        lower_closure_call_rooted(ctx, group, callee, args, offset, Some(member))
     })
 }
 
@@ -1760,25 +1774,29 @@ fn lower_closure_call_rooted<'a>(
     callee: &'a Expr,
     args: &'a [Expr],
     call_byte_offset: u32,
+    member: Option<&super::written_member::NamespaceMember<'_>>,
 ) -> Result<Option<String>> {
     let arg_collects: Vec<bool> = args.iter().map(|a| operand_may_collect(ctx, a)).collect();
     let any_arg_collects = arg_collects.iter().any(|&c| c);
     // Reading the callee off the receiver: a by-name property get walks a
     // prototype chain and can run an accessor, so it is a collection point in
     // the receiver's window (and only in the receiver's).
-    let callee_read_collects = operand_may_collect(ctx, callee);
+    let callee_read_collects = member.is_some() || operand_may_collect(ctx, callee);
 
     // Operands are recorded in the order their values are produced — receiver,
     // callee, then arguments — because the group roots each one BEFORE the next
     // is lowered. Rooting a finished list afterwards is worse than doing
     // nothing: by then an earlier operand may already have been swept and the
     // push publishes a dangling pointer into a slot the collector scans.
+    let static_private = crate::expr::private_field_site::static_field_callee(ctx, callee);
     let prelowered_recv: Option<(String, String)> =
         if let Expr::PropertyGet {
             object, property, ..
         } = callee
         {
-            if receiver_must_eval_once(object.as_ref()) {
+            if let Some(site) = &static_private {
+                Some((lower_expr(ctx, site.receiver)?, property.clone()))
+            } else if member.is_some() || receiver_must_eval_once(object.as_ref()) {
                 Some((lower_expr(ctx, object)?, property.clone()))
             } else {
                 None
@@ -1826,7 +1844,13 @@ fn lower_closure_call_rooted<'a>(
     let recv_slot = method_recv.as_ref().map(|_| 0usize);
     let callee_slot = if recv_slot.is_some() { 1 } else { 0 };
 
-    let recv_box = if let Some((ref obj_v, ref property)) = prelowered_recv {
+    let recv_box = if let (Some(site), Some((obj_v, _))) = (&static_private, &prelowered_recv) {
+        crate::expr::private_field_site::lower_static_get_operands(ctx, site, obj_v)?
+    } else if let (Some(member), Some((obj_v, _))) = (member, &prelowered_recv) {
+        // A getter or a nullish receiver throws from the read.
+        crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
+        member.emit(ctx, obj_v)
+    } else if let Some((ref obj_v, ref property)) = prelowered_recv {
         // Read `property` off the once-lowered receiver value via the
         // generic by-name getter (walks the prototype chain, so
         // `gen.next` etc. resolve). Mirrors the dynamic by-name read in

@@ -175,6 +175,7 @@ pub(crate) use scalar_methods::simple_scalar_method_summary;
 pub(crate) use shadow_slots::{
     collect_declared_shadow_slots_in_stmts, collect_shadow_slot_clear_points,
 };
+pub use spec_abi_sites::exported_append_targets;
 pub(crate) use spec_abi_sites::{
     callee_demoted_params, collect_spec_abi_facts_with, guarded_number_array_param_eligible,
     reassigned_locals, reassigned_locals_and_globals, reassigned_locals_in_module, rebound_locals,

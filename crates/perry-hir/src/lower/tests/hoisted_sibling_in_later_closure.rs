@@ -17,13 +17,16 @@ fn hoisted_class_constructs_sibling_declared_inside_a_later_closure() {
             }
         }
         const _cjs = (function () {
-            class SentinelNode {
-                constructor() {
-                    this.prev = null;
-                    this.next = null;
+            function __perry_cjs_factory() {
+                class SentinelNode {
+                    constructor() {
+                        this.prev = null;
+                        this.next = null;
+                    }
                 }
+                return { SentinelNode };
             }
-            return { SentinelNode };
+            return __perry_cjs_factory();
         })();
     "#;
     let module = perry_parser::parse_typescript(source, "lru-cache.js").expect("source parses");

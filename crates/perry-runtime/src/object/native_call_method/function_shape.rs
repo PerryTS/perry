@@ -258,6 +258,51 @@ unsafe fn function_member_call(
     None
 }
 
+/// `C.bind()` / `C.call()` / `C.apply()` on a class object: the value its
+/// chain holds for the key. The realm's own method runs as for every
+/// function; any other value is called with the class as `this`.
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn class_object_function_method_call(
+    object: f64,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(object);
+    let args = std::slice::from_raw_parts(
+        if args_len == 0 {
+            std::ptr::NonNull::dangling().as_ptr()
+        } else {
+            args_ptr
+        },
+        args_len,
+    );
+    let args_h: Vec<_> = args.iter().map(|&a| scope.root_nanbox_f64(a)).collect();
+    // The realm's canonical key: these three names are atoms.
+    let key = crate::string::canonical_key(name.as_bytes()) as *const crate::StringHeader;
+    let value = crate::object::js_object_get_field_by_name(
+        JSValue::from_bits(receiver_h.get_nanbox_f64().to_bits()).as_pointer(),
+        key,
+    );
+    // The read may have run a getter and collected.
+    let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args_h);
+    let object = receiver_h.get_nanbox_f64();
+    if value.is_pointer() && crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize) {
+        let func = crate::closure::get_valid_func_ptr(value.as_pointer::<ClosureHeader>());
+        if let Some(which) = crate::object::global_this::function_prototype_intrinsic_of(func) {
+            return super::common_methods::dispatch_function_proto_method(
+                object,
+                which,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
+    }
+    patched_slot_call(object, value, args.as_ptr(), args.len())
+}
+
 unsafe fn dictionary_function_proto_method_call(
     object: f64,
     addr: usize,

@@ -485,6 +485,21 @@ pub(crate) fn class_object_pinned_parent(obj: *const crate::object::ObjectHeader
     class_object_own_field_bytes(obj, CLASS_OBJECT_PARENT_KEY.as_bytes())
 }
 
+/// The `[[Prototype]]` a class object was created with: the class its
+/// evaluation extends, else `%Function.prototype%` (ECMA-262 15.7.14 step 8:
+/// a class without heritage, and one that extends `null`, is a function
+/// object of the realm). A later `Object.setPrototypeOf` is not asked here.
+pub(crate) fn class_object_birth_prototype(obj: *const crate::object::ObjectHeader) -> f64 {
+    class_object_pinned_parent(obj)
+        .filter(|parent| {
+            !matches!(
+                parent.to_bits(),
+                crate::value::TAG_NULL | crate::value::TAG_UNDEFINED
+            )
+        })
+        .unwrap_or_else(|| crate::object::class_value::base_function_prototype(Some(obj as usize)))
+}
+
 /// OWN-ONLY field read on a class object: scans the keys array directly and
 /// consults no prototype chain, no registry, and no pinned parent.
 ///

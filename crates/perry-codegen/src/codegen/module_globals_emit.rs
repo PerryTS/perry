@@ -193,6 +193,36 @@ fn emit_tdz_checked_return(
     getter.block_mut(2).unwrap().ret(DOUBLE, value);
 }
 
+/// Where the getters of an exported binding read it.
+struct ExportedSlot<'a> {
+    /// The global, or the accessor of a transferred one.
+    load: Result<String, String>,
+    /// The name to throw with while the binding is in its dead zone.
+    tdz_name: Option<&'a str>,
+}
+
+/// Emit the getter `name` of an exported binding. `mark_held`: the reader can
+/// keep the value, so a later append must not grow the string in place.
+fn emit_slot_getter(llmod: &mut LlModule, name: &str, slot: &ExportedSlot<'_>, mark_held: bool) {
+    // #11826: an importer reading a binding that is still in its dead zone (an
+    // import cycle) throws.
+    let tdz_name = slot.tdz_name.map(|name| llmod.add_string_constant(name));
+    let getter = llmod.define_function(name, DOUBLE, vec![]);
+    let _ = getter.create_block("entry");
+    let blk = getter.block_mut(0).unwrap();
+    let val = match &slot.load {
+        Ok(global) => blk.load(DOUBLE, global),
+        Err(accessor) => blk.call(DOUBLE, accessor, &[]),
+    };
+    if mark_held {
+        blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, &val)]);
+    }
+    match tdz_name {
+        Some(binding) => emit_tdz_checked_return(getter, &val, &binding),
+        None => blk.ret(DOUBLE, &val),
+    }
+}
+
 pub(crate) fn emit_module_globals(
     llmod: &mut LlModule,
     hir: &HirModule,
@@ -200,6 +230,7 @@ pub(crate) fn emit_module_globals(
     compile_time_constants: &HashMap<u32, f64>,
     module_prefix: &str,
     cjs_property_exports: &super::cjs_exports::PropertyExports,
+    string_appends: &crate::collectors::StringAppendLocals,
     thread_transfer: bool,
     cteval_weak: bool,
 ) -> ModuleGlobals {
@@ -453,6 +484,7 @@ pub(crate) fn emit_module_globals(
         counts
     });
     let reassigned = crate::collectors::reassigned_locals_in_module(hir);
+    let append_exports = crate::collectors::exported_append_targets(hir);
     #[cfg(test)]
     let admit_reassigned =
         std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("reassigned_admit");
@@ -623,6 +655,17 @@ pub(crate) fn emit_module_globals(
                         })
                         .collect();
 
+                    let appended = string_appends.is_append_target(id);
+                    let slot = ExportedSlot {
+                        load: match &transfer {
+                            Some(transfer) => Err(transfer.accessor.clone()),
+                            None => Ok(format!("@{global_name}")),
+                        },
+                        tdz_name: tdz_seeded.contains(id).then(|| {
+                            perry_hir::lower::class_tdz::class_of_binding(name)
+                                .unwrap_or(name.as_str())
+                        }),
+                    };
                     // #460: also emit a duplicate getter under any renamed
                     // export targeting this local. `export { _await as await }`
                     // means consumers compute the callee symbol from the
@@ -645,28 +688,13 @@ pub(crate) fn emit_module_globals(
                                     property,
                                 );
                             } else {
-                                // #11826: an importer reading a binding that is
-                                // still in its dead zone (an import cycle) throws.
-                                let tdz_name = tdz_seeded.contains(id).then(|| {
-                                    llmod.add_string_constant(
-                                        perry_hir::lower::class_tdz::class_of_binding(name)
-                                            .unwrap_or(name.as_str()),
-                                    )
-                                });
-                                let getter = llmod.define_function(&getter_name, DOUBLE, vec![]);
-                                let _ = getter.create_block("entry");
-                                let blk = getter.block_mut(0).unwrap();
-                                let val = match &transfer {
-                                    Some(transfer) => blk.call(DOUBLE, &transfer.accessor, &[]),
-                                    None => blk.load(DOUBLE, &format!("@{}", global_name)),
-                                };
-                                match tdz_name {
-                                    Some(binding) => {
-                                        emit_tdz_checked_return(getter, &val, &binding)
-                                    }
-                                    None => blk.ret(DOUBLE, &val),
-                                }
+                                emit_slot_getter(llmod, &getter_name, &slot, appended);
                             }
+                        }
+                        let unmarked =
+                            crate::symbol_names::unmarked_getter(module_prefix, public_name);
+                        if append_exports.contains(public_name) && !llmod.has_function(&unmarked) {
+                            emit_slot_getter(llmod, &unmarked, &slot, false);
                         }
 
                         // Re-export origin metadata can instead preserve the
@@ -720,9 +748,8 @@ pub(crate) fn emit_module_globals(
     for c in &hir.classes {
         for sf in &c.static_fields {
             // Computed-key static fields (`static [Symbol.for(...)] = init`)
-            // are stored in a runtime side table by
-            // `init_static_fields_late`; they don't get a string-named
-            // global. Refs #420, #894.
+            // are stored in a runtime side table at the class's evaluation;
+            // they don't get a string-named global. Refs #420, #894.
             if sf.key_expr.is_some() {
                 continue;
             }
