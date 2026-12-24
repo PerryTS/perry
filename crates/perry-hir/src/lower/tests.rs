@@ -1383,6 +1383,44 @@ fn a_call_is_no_generator_call_because_of_its_name() {
     }
 }
 
+/// A local that only ever holds sync generators is drained like a declaration;
+/// any other write of it asks for an iterator.
+#[test]
+fn a_local_that_only_holds_generators_needs_no_iterator() {
+    let drains = |body: &str| {
+        let source =
+            format!("function run(p) {{ {body} const a = [...g()]; const b = Array.from(g()); }}");
+        let parsed = perry_parser::parse_typescript(&source, "generator_local.ts").unwrap();
+        let hir = super::lower_module(&parsed, "generator_local", "generator_local.ts").unwrap();
+        let run = hir.functions.iter().find(|f| f.name == "run").unwrap();
+        format!("{:?}", run.body).matches("IteratorToArray").count()
+    };
+    for body in [
+        "function* g() { yield 1; }",
+        "function* g() { yield p; }",
+        "const g = function* () { yield 1; };",
+        "var g = function* () { yield 1; };",
+        "let g = function* () { yield 1; }; g = function* () { yield 2; };",
+    ] {
+        assert_eq!(drains(body), 2, "{body}");
+    }
+    for body in [
+        "function* g() { yield 1; } g = p;",
+        "function* g() { yield 1; } const later = () => { g = p; };",
+        "function* g() { yield 1; } [g] = p;",
+        "function* g() { yield 1; } g.prototype[Symbol.iterator] = p;",
+        "let g = function* () { yield 1; }; for (g of p) break;",
+        "async function* g() { yield 1; }",
+        "var g = p; var g = function* () { yield 1; };",
+    ] {
+        assert_eq!(drains(body), 0, "{body}");
+    }
+    let source = "function run(g, a = [...g()]) { function* g() { yield 1; } return a; }";
+    let parsed = perry_parser::parse_typescript(source, "generator_param.ts").unwrap();
+    let hir = super::lower_module(&parsed, "generator_param", "generator_param.ts").unwrap();
+    assert!(!format!("{:?}", hir.functions).contains("IteratorToArray"));
+}
+
 /// A nested generator and a module function of its name are two functions,
 /// also when the module function is lowered later.
 #[test]
