@@ -141,6 +141,71 @@ unsafe fn try_dispatch_external_http_client(
     super::super::dispatch_http::dispatch_client_incoming_method(handle, method_name, args)
 }
 
+/// Does this handle belong to a kind whose every method reads as a function
+/// ([`js_handle_method_missing`])? One slot per optional feature.
+type KindProbe = unsafe fn(i64) -> bool;
+static KIND_CRYPTO: Hook<KindProbe> = Hook::empty();
+static KIND_HTTP_CLIENT: Hook<KindProbe> = Hook::empty();
+static KIND_FETCH: Hook<KindProbe> = Hook::empty();
+
+/// The methods `Sign` and `Verify` inherit from `EventEmitter` and `Writable`
+/// in Node and Perry does not implement on them. A call of one still answers
+/// `undefined`: a TypeError would stop a program that attaches a listener.
+const UNIMPLEMENTED_INHERITED: &[&str] = &[
+    "addListener",
+    "cork",
+    "destroy",
+    "emit",
+    "eventNames",
+    "getMaxListeners",
+    "listenerCount",
+    "listeners",
+    "off",
+    "on",
+    "once",
+    "pipe",
+    "prependListener",
+    "prependOnceListener",
+    "rawListeners",
+    "removeAllListeners",
+    "removeListener",
+    "setDefaultEncoding",
+    "setMaxListeners",
+    "uncork",
+];
+
+/// Is `name` no method of `handle`? The runtime asks after a call gave
+/// `undefined`, which a method may do too. The kinds answered here (`Agent`,
+/// `Sign`, `Verify`, `ECDH`, `DiffieHellman`, `X509Certificate`, `Request`, `Response`, `Blob`,
+/// `File`, `FormData`, `StringDecoder`) expose every method they dispatch as a
+/// property (`method_names_tests` compares the two), so a name that reads
+/// `undefined` is none (#17631). `0` for any other handle.
+///
+/// # Safety
+/// `name_ptr`/`name_len` describe live bytes.
+pub unsafe extern "C" fn js_handle_method_missing(
+    handle: i64,
+    name_ptr: *const u8,
+    name_len: usize,
+) -> i32 {
+    if name_ptr.is_null() || name_len == 0 {
+        return 0;
+    }
+    let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) else {
+        return 0;
+    };
+    let known = [&KIND_FETCH, &KIND_HTTP_CLIENT, &KIND_CRYPTO]
+        .iter()
+        .any(|kind| kind.get().is_some_and(|probe| probe(handle)))
+        || crate::string_decoder::is_string_decoder_handle(handle);
+    i32::from(
+        known
+            && !UNIMPLEMENTED_INHERITED.contains(&name)
+            && super::js_handle_property_dispatch(handle, name_ptr, name_len).to_bits()
+                == TAG_UNDEFINED_F64.to_bits(),
+    )
+}
+
 /// Select a GC-stable spelling for known methods in the native stream id band.
 #[cfg(feature = "bundled-streams")]
 fn static_stream_method_name(handle: i64, name: &[u8]) -> Option<&'static str> {
@@ -829,8 +894,18 @@ pub(super) fn install_sqlite() {
     ARM_SQLITE.set(arm_sqlite);
 }
 #[cfg(feature = "crypto")]
+unsafe fn is_crypto_kind(handle: i64) -> bool {
+    use crate::crypto::{DiffieHellmanHandle, EcdhHandle, SignHandle, VerifyHandle, X509Handle};
+    with_handle::<SignHandle, bool, _>(handle, |_| true).unwrap_or(false)
+        || with_handle::<VerifyHandle, bool, _>(handle, |_| true).unwrap_or(false)
+        || with_handle::<EcdhHandle, bool, _>(handle, |_| true).unwrap_or(false)
+        || with_handle::<DiffieHellmanHandle, bool, _>(handle, |_| true).unwrap_or(false)
+        || with_handle::<X509Handle, bool, _>(handle, |_| true).unwrap_or(false)
+}
+#[cfg(feature = "crypto")]
 pub(super) fn install_crypto() {
     ARM_CRYPTO.set(arm_crypto);
+    KIND_CRYPTO.set(is_crypto_kind);
 }
 #[cfg(all(
     feature = "tls-runtime",
@@ -842,7 +917,12 @@ pub(super) fn install_tls() {
 }
 
 #[cfg(feature = "external-http-client-pump")]
+unsafe fn is_http_agent(handle: i64) -> bool {
+    js_ext_http_agent_is_handle(handle) != 0
+}
+#[cfg(feature = "external-http-client-pump")]
 pub(super) fn install_external_http_client() {
+    KIND_HTTP_CLIENT.set(is_http_agent);
     RAW_EXTERNAL_HTTP_CLIENT.set(try_dispatch_external_http_client);
     ARM_HTTP_CLIENT.set(arm_http_client);
     ARM_HTTP_CLIENT_PAUSE_RESUME.set(arm_http_client_pause_resume);
@@ -860,9 +940,18 @@ pub(super) fn install_external_net() {
     ARM_EXTERNAL_NET.set(arm_external_net);
 }
 #[cfg(feature = "web-fetch")]
+unsafe fn is_fetch_kind(handle: i64) -> bool {
+    usize::try_from(handle).is_ok_and(|id| crate::fetch::js_fetch_handle_kind(id) != 0)
+}
+#[cfg(feature = "web-fetch")]
 pub(super) fn install_fetch() {
+    KIND_FETCH.set(is_fetch_kind);
     ARM_FETCH.set(arm_fetch);
 }
+
+#[cfg(test)]
+#[path = "method_names_tests.rs"]
+mod method_names_tests;
 
 #[allow(unused_imports)]
 use crate::common::wrapper_imports::*;

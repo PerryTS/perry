@@ -391,6 +391,14 @@ pub(crate) fn alias_forward_property_read(receiver: f64, key: &str) -> Option<f6
     }
 }
 
+/// Is `method_name` no method of the handle `receiver` forwards to?
+pub(crate) fn alias_lacks_method(receiver: f64, method_name: &str) -> bool {
+    alias_handle_for_object(receiver).is_some_and(|(handle, _)| {
+        let handle = (handle.to_bits() & crate::value::POINTER_MASK) as i64;
+        unsafe { super::class_handles::handle_lacks_method(handle, method_name) }
+    })
+}
+
 /// Preserve the receiver for chainable methods that return the aliased value.
 pub(crate) fn alias_forward_method_call(
     receiver: f64,

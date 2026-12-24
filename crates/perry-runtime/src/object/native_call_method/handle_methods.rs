@@ -93,15 +93,52 @@ unsafe fn is_missing_ui_method(handle_id: usize, method_name: &str) -> bool {
         })
 }
 
-/// The native method `method_name` of the handle `raw_ptr` (the method its
-/// prototype supplies), never an own property of the handle.
-unsafe fn dispatch_handle_native_method(
-    raw_ptr: usize,
+/// Call the method `method_name` that every object inherits from
+/// `%Object.prototype%` (`request.toString()`) on a native object whose own
+/// tables do not list it. `None` when the prototype has no such method.
+///
+/// # Safety
+/// `args_ptr` names `args_len` rooted values; `method_name` is no heap
+/// string's bytes.
+pub(super) unsafe fn call_object_prototype_method(
     object: f64,
     method_name: &str,
     args_ptr: *const f64,
     args_len: usize,
+) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(object);
+    let method = builtin_proto_user_value(b"Object", method_name, object.get_nanbox_f64())?;
+    let method = f64::from_bits(method.bits());
+    if !crate::object::value_is_callable(method) {
+        return None;
+    }
+    Some(crate::object::method_call::js_method_call_value(
+        method,
+        object.get_nanbox_f64(),
+        args_ptr,
+        args_len,
+    ))
+}
+
+/// The native method `method_name` of the handle `raw_ptr` (the method its
+/// prototype supplies), never an own property of the handle.
+/// `key` is `None` for a method VALUE: it was read as a function, so it is no
+/// missing method, whatever internal spelling it calls by.
+pub(in crate::object) unsafe fn dispatch_handle_native_method(
+    raw_ptr: usize,
+    object: f64,
+    method_name: &str,
+    key: Option<&class_holder::MethodKey<'_>>,
+    args_ptr: *const f64,
+    args_len: usize,
 ) -> f64 {
+    // The name can be a heap string's bytes, and the method can collect.
+    let kept = match key {
+        Some(key) => key.keep(method_name),
+        None => class_holder::KeptName::new(method_name, false),
+    };
+    let method_name = kept.as_str();
     // This is a handle, not a real memory pointer - dispatch to stdlib
     if let Some(dispatch) = handle_method_dispatch() {
         let r = dispatch(
@@ -126,7 +163,19 @@ unsafe fn dispatch_handle_native_method(
             {
                 return v;
             }
-            if is_missing_ui_method(raw_ptr, method_name) {
+            let lacks = key.is_some()
+                && crate::object::class_handles::handle_lacks_method(raw_ptr as i64, method_name);
+            if lacks {
+                if let Some(v) =
+                    call_object_prototype_method(object, method_name, args_ptr, args_len)
+                {
+                    return v;
+                }
+            }
+            if lacks || is_missing_ui_method(raw_ptr, method_name) {
+                if let Some(key) = key.filter(|key| !key.callee_text.is_null()) {
+                    crate::closure::throw_not_callable_named(key.callee_text);
+                }
                 crate::error::js_throw_type_error_not_a_function(
                     std::ptr::null(),
                     0,
@@ -172,7 +221,7 @@ pub(crate) unsafe fn try_dispatch_handle_method_value(
     .ok()?;
     let raw_ptr = (jsval.bits() & crate::value::POINTER_MASK) as usize;
     Some(dispatch_handle_native_method(
-        raw_ptr, receiver, name, args_ptr, args_len,
+        raw_ptr, receiver, name, None, args_ptr, args_len,
     ))
 }
 
@@ -182,7 +231,7 @@ pub(super) unsafe fn dispatch_handle(
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    callee_text: *const std::ffi::c_char,
+    key: &class_holder::MethodKey<'_>,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
@@ -224,6 +273,7 @@ pub(super) unsafe fn dispatch_handle(
                 raw_ptr,
                 object,
                 method_name,
+                Some(key),
                 args_ptr,
                 args_len,
             ));
@@ -1064,7 +1114,7 @@ pub(super) unsafe fn dispatch_handle(
                                     object_handle.get_nanbox_f64(),
                                     args_ptr,
                                     args_len,
-                                    callee_text,
+                                    key.callee_text,
                                 ));
                             }
                         }

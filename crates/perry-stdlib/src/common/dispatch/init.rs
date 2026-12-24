@@ -100,6 +100,9 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
         fn js_register_handle_method_dispatch(
             f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize) -> f64,
         );
+        fn js_register_handle_method_missing_probe(
+            f: unsafe extern "C" fn(i64, *const u8, usize) -> i32,
+        );
         fn js_register_handle_property_dispatch(
             f: unsafe extern "C" fn(i64, *const u8, usize) -> f64,
         );
@@ -136,6 +139,7 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
         );
     }
     js_register_handle_method_dispatch(js_handle_method_dispatch);
+    js_register_handle_method_missing_probe(js_handle_method_missing);
     js_register_handle_property_dispatch(js_handle_property_dispatch);
     js_register_handle_property_set_dispatch(js_handle_property_set_dispatch);
     js_register_handle_own_property_names_dispatch(js_handle_own_property_names_dispatch);

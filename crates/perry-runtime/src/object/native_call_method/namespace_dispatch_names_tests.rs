@@ -1,0 +1,123 @@
+//! `namespace_lacks_method` turns a call that gave `undefined` into a
+//! TypeError when the module value does not list the name. So every
+//! `(module, name)` arm of the dispatch tables must read as a member, or be
+//! named in `DISPATCHED_BUT_UNLISTED` (#17631).
+use super::*;
+
+const TABLES: &[&str] = &[
+    include_str!("../native_module_dispatch/dispatch_a_c.rs"),
+    include_str!("../native_module_dispatch/dispatch_d_i.rs"),
+    include_str!("../native_module_dispatch/dispatch_m_p.rs"),
+    include_str!("../native_module_dispatch/dispatch_q_u.rs"),
+    include_str!("../native_module_dispatch/dispatch_util.rs"),
+    include_str!("../native_module_dispatch/dispatch_v_z.rs"),
+];
+
+/// `"a" | "b"` at the start of `text`, and what follows it.
+fn alternatives(text: &str) -> Option<(Vec<&str>, &str)> {
+    let mut names = Vec::new();
+    let mut rest = text.trim_start();
+    loop {
+        let (name, after) = rest.strip_prefix('"')?.split_once('"')?;
+        names.push(name);
+        rest = after.trim_start();
+        match rest.strip_prefix('|') {
+            Some(next) => rest = next.trim_start(),
+            None => return Some((names, rest)),
+        }
+    }
+}
+
+/// Every `("module", "name")` pattern of the tables.
+fn dispatched() -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    for table in TABLES {
+        for (at, _) in table.match_indices('(') {
+            let Some((modules, rest)) = alternatives(&table[at + 1..]) else {
+                continue;
+            };
+            let Some((names, rest)) = rest.strip_prefix(',').and_then(alternatives) else {
+                continue;
+            };
+            if rest.starts_with(')') {
+                // `("node:http", "http")` maps a specifier, it calls nothing.
+                for module in modules.iter().filter(|m| !m.starts_with("node:")) {
+                    out.extend(names.iter().map(|name| (*module, *name)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Functions of the `performance` object. It shares a dispatch table with the
+/// exports object of `node:perf_hooks`, which has none of them, as in Node.
+const PERFORMANCE_ONLY: &[&str] = &[
+    "clearMarks",
+    "clearMeasures",
+    "clearResourceTimings",
+    "getEntries",
+    "getEntriesByName",
+    "getEntriesByType",
+    "mark",
+    "markResourceTiming",
+    "measure",
+    "now",
+    "setResourceTimingBufferSize",
+    "toJSON",
+];
+
+fn lacks(module: &str, name: &str) -> bool {
+    // SAFETY: the module name outlives the call; the callers hold collection.
+    unsafe {
+        let namespace =
+            crate::object::js_create_native_module_namespace(module.as_ptr(), module.len());
+        namespace_lacks_method(namespace, name)
+    }
+}
+
+#[test]
+fn every_dispatched_name_reads_as_a_member_or_is_listed() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    crate::gc::initialize_runtime_fixture();
+    crate::object::js_get_global_this();
+    crate::object::native_module_registry::js_nm_install_all();
+    let pairs = dispatched();
+    assert!(pairs.len() > 500, "the tables parse: {}", pairs.len());
+    let mut unread = Vec::new();
+    for (module, name) in pairs {
+        // A default import is an object of its own, dispatched the same way.
+        let default = perry_dispatch::cjs_default_namespace_name(module);
+        // Node leaves these two undefined where the system has no `lchmod`.
+        let undefined_here = module == "fs"
+            && matches!(name, "lchmod" | "lchmodSync")
+            && !crate::fs::lchmod_is_callable_on_this_platform();
+        for module in std::iter::once(module).chain(default) {
+            let undefined_here = undefined_here
+                || (module == "perf_hooks.default" && PERFORMANCE_ONLY.contains(&name));
+            if lacks(module, name) != undefined_here {
+                unread.push(format!("{module}: {name}"));
+            }
+        }
+    }
+    assert!(
+        unread.is_empty(),
+        "these are undefined here and callable in Node, or the reverse: {unread:?}"
+    );
+}
+
+#[test]
+fn a_name_no_table_has_is_missing_from_a_module_and_a_default_import() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    crate::gc::initialize_runtime_fixture();
+    crate::object::js_get_global_this();
+    crate::object::native_module_registry::js_nm_install_all();
+    for module in ["fs", "path", "path.default", "process"] {
+        assert!(lacks(module, "nope"), "{module}.nope");
+    }
+    assert!(!lacks("fs", "accessSync") && !lacks("path.default", "join"));
+    // The list is per module: `on` is `cluster`'s, not `path`'s.
+    assert!(!lacks("cluster.default", "on") && lacks("path", "on"));
+}
