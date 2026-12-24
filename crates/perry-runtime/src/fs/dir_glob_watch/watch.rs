@@ -288,8 +288,8 @@ fn zero_stat_snapshot() -> StatSnapshot {
         is_symlink: false,
         size: 0,
         mode: 0,
-        uid: -1.0,
-        gid: -1.0,
+        uid: 0.0,
+        gid: 0.0,
         nlink: 0.0,
         atime_ms: 0.0,
         mtime_ms: 0.0,
@@ -951,6 +951,30 @@ extern "C" fn watch_file_poll_impl(
     });
     if let Some((object_value, callbacks, curr, prev, bigint)) = delivery {
         emit_watch_file_change(object_value, callbacks, &curr, &prev, bigint);
+    }
+    undefined_value()
+}
+
+/// The first stat of a watched file found nothing: node calls the listeners
+/// once for it, with two empty Stats. Not when a poll has seen the file since,
+/// or the watcher is gone.
+extern "C" fn watch_file_missing_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let id = js_closure_get_capture_f64(closure, 0) as usize;
+    let delivery = WATCH_FILE_STATES.with(|states| {
+        let mut states = states.borrow_mut();
+        let state = states.get_mut(&id)?;
+        if state.previous.is_some() {
+            return None;
+        }
+        let callbacks = take_event_listeners(&mut state.listeners, "change");
+        Some((state.object_value, callbacks, state.bigint))
+    });
+    if let Some((object_value, callbacks, bigint)) = delivery {
+        let empty = zero_stat_snapshot();
+        emit_watch_file_change(object_value, callbacks, &empty, &empty, bigint);
     }
     undefined_value()
 }
@@ -1694,6 +1718,8 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
     if !persistent {
         crate::timer::js_timer_unref(timer_id);
     }
+    let previous = stat_snapshot(&path);
+    let missing = previous.is_none();
     let mut listeners = HashMap::new();
     add_listener(&mut listeners, "change".to_string(), listener, false);
     WATCH_FILE_STATES.with(|states| {
@@ -1705,7 +1731,7 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
                 timer_id,
                 async_id,
                 bigint,
-                previous: stat_snapshot(&path),
+                previous,
                 listeners,
             },
         );
@@ -1713,7 +1739,16 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
     WATCH_FILE_PATHS.with(|paths| {
         paths.borrow_mut().insert(path, id);
     });
-    object_value
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object_handle = scope.root_nanbox_f64(object_value);
+    if missing {
+        let report = poll_closure_value(
+            crate::fn_info!(watch_file_missing_impl, 0; with_declared(0)),
+            id,
+        );
+        crate::timer::schedule_native_callback(report as i64, &[], "STATWATCHER");
+    }
+    object_handle.get_nanbox_f64()
 }
 
 // The listener is compared, never called or kept.
