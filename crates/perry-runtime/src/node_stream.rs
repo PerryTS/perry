@@ -1580,7 +1580,7 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
     let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
     if has_end_chunk(chunk) {
         let undefined = f64::from_bits(TAG_UNDEFINED);
-        let _ = write_program_chunk(rooted.get_nanbox_f64(), chunk, encoding, undefined);
+        let _ = write_program_chunk(stream, chunk, encoding, undefined);
     }
     flush_writable_buffered(rooted.get_nanbox_f64());
     let stream = rooted.get_nanbox_f64();

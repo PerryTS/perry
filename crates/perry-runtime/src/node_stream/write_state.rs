@@ -89,6 +89,14 @@ pub(super) fn writable_sync(stream: f64) -> bool {
 /// `writable.write(chunk, encoding, cb)` as the program calls it: node's
 /// `_write` checks its arguments before the state of the stream.
 pub(super) fn write_program_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
+    // What a loop writes: valid in every mode, no null and no key, and nothing
+    // here allocates.
+    if enc.to_bits() == TAG_UNDEFINED
+        && (JSValue::from_bits(chunk.to_bits()).is_any_string()
+            || crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE)
+    {
+        return write_checked_chunk(stream, chunk, enc, cb);
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let [stream, chunk, enc, cb] = [stream, chunk, enc, cb].map(|v| scope.root_nanbox_f64(v));
     check_write_arguments(
@@ -140,6 +148,10 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
     if !has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
         crate::validators::refuse_key_chunk(chunk);
     }
+    write_checked_chunk(stream, chunk, enc, cb)
+}
+
+fn write_checked_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
     if writable_side_ended(stream)
         || has_truthy_hidden(stream, hidden_transform_end_pending_key())
         || has_truthy_hidden(stream, hidden_transform_finishing_key())
@@ -273,11 +285,9 @@ fn error_buffer(stream: f64) {
             crate::array::js_array_get_f64(records as *const crate::array::ArrayHeader, i)
         };
         let count = buffered_record_count(s.get_nanbox_f64());
-        set_hidden_value(
-            s.get_nanbox_f64(),
-            hidden_writable_buffered_key(),
-            box_pointer(crate::array::js_array_alloc(0) as *const u8),
-        );
+        // Allocated first: the stream may move.
+        let empty = box_pointer(crate::array::js_array_alloc(0) as *const u8);
+        set_hidden_value(s.get_nanbox_f64(), hidden_writable_buffered_key(), empty);
         for record in 0..count {
             subtract_writable_length(s.get_nanbox_f64(), at(record * 4 + 2));
             let callback = at(record * 4 + 3);

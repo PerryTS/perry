@@ -532,7 +532,13 @@ extern "C" fn ns_readable_iter_on_close(
         && !iterator_stream_ended(iterator.get_nanbox_f64())
         && iterator_stored_error(iterator.get_nanbox_f64()).is_none()
     {
-        let reason = scope.root_nanbox_f64(pipeline_premature_close_error());
+        let reason = get_hidden_value(
+            iterator.get_nanbox_f64(),
+            crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+        )
+        .and_then(errored_value)
+        .unwrap_or_else(pipeline_premature_close_error);
+        let reason = scope.root_nanbox_f64(reason);
         iterator_set_error(iterator.get_nanbox_f64(), reason.get_nanbox_f64());
         if iterator_has_pending(iterator.get_nanbox_f64()) {
             iterator_mark_done(iterator.get_nanbox_f64());
@@ -674,12 +680,21 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
         && !has_truthy_hidden(stream, super::state_view::STREAM_CLOSE_EMITTED_KEY)
     {
         // 'error' and 'close' are still to come, and the listeners are there.
-        // Only a stream with `emitClose: false` and no error will emit neither.
-        if !stream_emit_close_enabled(stream) && errored_value(stream).is_none() {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let iterator = scope.root_nanbox_f64(iterator);
-            let reason = pipeline_premature_close_error();
-            iterator_set_error(iterator.get_nanbox_f64(), reason);
+        // Only a stream with `emitClose: false` may emit neither.
+        if !stream_emit_close_enabled(stream) {
+            if errored_value(stream).is_none() {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let iterator = scope.root_nanbox_f64(iterator);
+                let reason = pipeline_premature_close_error();
+                iterator_set_error(iterator.get_nanbox_f64(), reason);
+            } else if has_truthy_hidden(stream, Slot::Closed) {
+                // `_destroy` is done and may have dropped the error: settle as
+                // on 'close', after the 'error' that is queued if it did not.
+                let on_close = crate::runtime_state_key!(READABLE_ITERATOR_CLOSE_CB_KEY);
+                if let Some(listener) = get_hidden_value(iterator, on_close) {
+                    crate::builtins::js_queue_microtask(raw_ptr_from_value(listener) as i64);
+                }
+            }
         }
         return;
     }

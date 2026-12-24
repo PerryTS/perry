@@ -89,6 +89,18 @@ async function main(): Promise<void> {
     console.log("errored", s.errored?.message, s._readableState.errorEmitted);
     return s.toArray();
   });
+  // `_destroy` drops the error, so no 'error' comes, and without `emitClose`
+  // no 'close' either.
+  for (const emitClose of [true, false]) {
+    for (const how of ["next", "toArray"]) {
+      await report(`dropped error, emitClose ${emitClose}, ${how}`, async () => {
+        const s: any = new Readable({ read() {}, emitClose, destroy(_e, done) { done(); } });
+        s.destroy(new Error("x"));
+        const late = new Promise((r) => setTimeout(r, 50, "still waits"));
+        return Promise.race([how === "next" ? s[Symbol.asyncIterator]().next() : s.toArray(), late]);
+      });
+    }
+  }
   // The events are over, and there is still data that nobody read. A listener
   // that throws keeps 'close' from being emitted.
   const listeners: [string, ((e: Error) => void) | undefined][] = [
