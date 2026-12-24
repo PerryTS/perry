@@ -513,6 +513,7 @@ mod summary;
 mod super_async_home;
 mod super_heritage;
 mod super_home_proto;
+mod super_homes;
 mod super_key;
 mod super_native_callee;
 mod super_spread;

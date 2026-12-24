@@ -1,0 +1,52 @@
+//! ECMA-262 15.7.10, 15.7.14, 13.3.7.3: which home object a `super` property names.
+
+fn hir(source: &str) -> String {
+    let source = format!(
+        "class P {{ w: any; m(v?: any): any {{ return v; }} static m(v?: any): any {{ return v; }} }}\n{source}"
+    );
+    let parsed = perry_parser::parse_typescript(&source, "super-homes.ts").unwrap();
+    let module = crate::lower::lower_module(&parsed, "super-homes", "super-homes.ts").unwrap();
+    format!("{module:?}")
+}
+
+fn count(source: &str, what: &str) -> usize {
+    hir(source).matches(what).count()
+}
+
+#[test]
+fn a_static_element_names_its_home() {
+    for body in [
+        "static a = super.m(1);",
+        "static a = () => super.m(1);",
+        "static { super.m(1); }",
+        "static #a = super.m(1);",
+    ] {
+        let class = format!("class A extends P {{ {body} }}");
+        assert!(count(&class, "ObjectSuperMethodCall") > 0, "{body}");
+        assert_eq!(count(&class, " SuperMethodCall"), 0, "{body}");
+    }
+}
+
+#[test]
+fn code_that_is_not_the_members_own_reads_a_bound_home() {
+    let bound = |body: &str| {
+        count(
+            &format!("const k: any = 'm'; class A extends P {{ c: any; {body} }}"),
+            "init: Some(ClassMethodHome",
+        )
+    };
+    assert_eq!(bound("constructor() { super(); super.m(1); }"), 0);
+    for value in [
+        "() => super.m(1)",
+        "{ a: super.m(1), get q() { return 1; } }",
+        "class { [super.m(1)]() {} }",
+        "class extends super.w {}",
+    ] {
+        let body = format!("constructor() {{ super(); this.c = {value}; }}");
+        assert_eq!(bound(&body), 1, "{body}");
+    }
+    assert_eq!(
+        bound("constructor() { super(); this.c = { get q() { return super.w; } }; }"),
+        0
+    );
+}
