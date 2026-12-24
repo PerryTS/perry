@@ -753,20 +753,6 @@ fn file_blob_state(id: usize) -> Option<FileBlobState> {
     FILE_BLOBS.with(|blobs| blobs.borrow().get(&id).cloned())
 }
 
-fn validate_file_blob_state(state: &FileBlobState) -> Result<(), f64> {
-    let metadata = fs::metadata(&state.path).map_err(|_| not_readable_error_value())?;
-    if FileBlobFingerprint::from_metadata(&metadata) != state.fingerprint {
-        return Err(not_readable_error_value());
-    }
-    if !metadata.is_file() {
-        return Err(not_readable_error_value());
-    }
-    if crate::agent_state::fs::open_file(&state.path).is_err() {
-        return Err(not_readable_error_value());
-    }
-    Ok(())
-}
-
 fn read_file_blob_bytes(id: usize) -> Result<Vec<u8>, f64> {
     let state = file_blob_state(id).ok_or_else(not_readable_error_value)?;
     read_file_blob_range(&state, 0, state.length)
@@ -774,10 +760,18 @@ fn read_file_blob_bytes(id: usize) -> Result<Vec<u8>, f64> {
 
 /// The bytes from `start` to `end` of the blob, whose file must be unchanged.
 fn read_file_blob_range(state: &FileBlobState, start: u64, end: u64) -> Result<Vec<u8>, f64> {
-    validate_file_blob_state(state)?;
     let len = usize::try_from(end - start).map_err(|_| not_readable_error_value())?;
+    // Opening a FIFO that took the file's place would wait for a writer.
+    if !fs::metadata(&state.path).is_ok_and(|now| now.is_file()) {
+        return Err(not_readable_error_value());
+    }
     let mut file =
         crate::agent_state::fs::open_file(&state.path).map_err(|_| not_readable_error_value())?;
+    // The opened file is the one compared: the path can name another by now.
+    let metadata = file.metadata().map_err(|_| not_readable_error_value())?;
+    if !metadata.is_file() || FileBlobFingerprint::from_metadata(&metadata) != state.fingerprint {
+        return Err(not_readable_error_value());
+    }
     file.seek(SeekFrom::Start(state.offset + start))
         .map_err(|_| not_readable_error_value())?;
     let mut bytes = vec![0u8; len];

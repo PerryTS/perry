@@ -456,12 +456,6 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
         let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
-    if let Some(tag) = web_builtin_to_string_tag(value) {
-        let formatted = format!("[object {}]", tag);
-        let bytes = formatted.as_bytes();
-        let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
-    }
     if let Some(tag) = crate::builtins::boxed_primitive_to_string_tag(value) {
         let formatted = format!("[object {}]", tag);
         let bytes = formatted.as_bytes();
@@ -475,6 +469,13 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
     let value = receiver.get_nanbox_f64();
+    // After the property: a tag of the instance's own wins.
+    if let Some(tag) = web_builtin_to_string_tag(value) {
+        let formatted = format!("[object {}]", tag);
+        let bytes = formatted.as_bytes();
+        let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
+        return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
+    }
     let bits = value.to_bits();
     let jsv = JSValue::from_bits(bits);
     // Intrinsic primitive-wrapper prototypes carry the corresponding internal
