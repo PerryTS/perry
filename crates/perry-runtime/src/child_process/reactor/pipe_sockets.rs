@@ -87,11 +87,19 @@ pub(in crate::child_process) fn cp_watch_pipe_closes(handle: u64, sockets: &CpPi
     }
 }
 
-/// exec/execFile: buffer what the stdout/stderr sockets read into the pending
-/// callback's output (`maxBuffer` still kills the child).
+/// exec/execFile: give the stdout/stderr sockets the call's encoding, and
+/// collect what they read for the callback (`maxBuffer` kills the child).
 #[cfg(unix)]
-pub(in crate::child_process) fn cp_watch_exec_output(handle: u64, sockets: &CpPipeSockets<'_>) {
+pub(in crate::child_process) fn cp_watch_exec_output(
+    handle: u64,
+    sockets: &CpPipeSockets<'_>,
+    encoding: Option<&str>,
+) {
     for &fd in &sockets.readable {
+        if let Some(encoding) = encoding {
+            let encoding = cp_box_string(encoding);
+            cp_call_socket(sockets.slot(fd), "setEncoding", &[encoding]);
+        }
         let listener =
             js_closure_alloc(crate::fn_info!(cp_exec_socket_data, 1; with_declared(1)), 2);
         crate::closure::closure_set_capture_word(listener, 0, handle as i64);
@@ -108,15 +116,19 @@ fn cp_listen(socket: f64, event: &str, listener: f64) {
     let listener = scope.root_nanbox_f64(listener);
     let event = cp_box_string(event);
     let args = [event, listener.get_nanbox_f64()];
-    let socket = socket.get_nanbox_f64();
-    // SAFETY: `socket` is a live net.Socket; `on` is its EventEmitter method.
+    cp_call_socket(socket.get_nanbox_f64(), "on", &args);
+}
+
+#[cfg(unix)]
+fn cp_call_socket(socket: f64, method: &str, args: &[f64]) {
+    // SAFETY: `socket` is a live net.Socket and `method` one of its methods.
     unsafe {
         crate::object::js_native_call_method(
             socket,
-            b"on".as_ptr() as *const i8,
-            2,
+            method.as_ptr() as *const i8,
+            method.len(),
             args.as_ptr(),
-            2,
+            args.len(),
         );
     }
 }
@@ -139,16 +151,7 @@ extern "C" fn cp_exec_socket_data(
 ) -> f64 {
     let handle = js_closure_get_capture_ptr(closure, 0) as u64;
     let fd = js_closure_get_capture_ptr(closure, 1) as usize;
-    let mut bytes = Vec::new();
-    crate::node_stream::chunk_bytes(chunk, &mut bytes);
-    let kill = cp_live_lock()
-        .as_mut()
-        .and_then(|map| map.get_mut(&handle))
-        .and_then(|lc| lc.exec.as_mut())
-        .and_then(|exec| cp_exec_accumulate(exec, fd == 2, &bytes));
-    if let Some(signal) = kill {
-        cp_live_kill_signal(handle, signal);
-    }
+    cp_exec_collect(handle, fd == 2, chunk);
     cp_undefined()
 }
 

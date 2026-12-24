@@ -262,8 +262,8 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     // throws on non-zero exit. Returns DOUBLE. #1937/#1938.
     module.declare_function("js_child_process_exec_sync", DOUBLE, &[I64, DOUBLE]);
     // exec(cmd, options?, callback?): cmd string ptr (I64), options + callback
-    // as NaN-boxed f64 in either slot; returns undefined (callback form) or the
-    // stdout string (no-callback form). See `js_child_process_exec`.
+    // as NaN-boxed f64 in either slot; returns the ChildProcess, with or without
+    // a callback. See `js_child_process_exec`.
     module.declare_function("js_child_process_exec", DOUBLE, &[I64, DOUBLE, DOUBLE]);
     module.declare_function("js_child_process_get_process_status", I64, &[DOUBLE]);
     module.declare_function("js_child_process_kill_process", I32, &[DOUBLE]);

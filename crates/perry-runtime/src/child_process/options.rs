@@ -127,11 +127,6 @@ pub(crate) fn cp_read_abort_signal(opts_val: f64) -> Option<f64> {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
-pub(crate) fn cp_abort_signal_is_aborted(signal: f64) -> bool {
-    crate::event_target_hook_slots::abort_signal_ptr_from_value(signal)
-        .is_some_and(|ptr| crate::event_target_hook_slots::js_abort_signal_is_aborted(ptr) != 0)
-}
-
 pub(crate) fn cp_spawnargs_argv0(default: &str, opts_val: f64) -> String {
     cp_read_argv0(opts_val).unwrap_or_else(|| default.to_string())
 }
