@@ -1,0 +1,1 @@
+- `push`, `unshift`, `shift`, `splice` and `slice` follow the specification when a getter, a setter or a species constructor changes the array during the call.

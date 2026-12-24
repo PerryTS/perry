@@ -155,3 +155,70 @@ fn an_assignment_in_one_state_gives_the_next_call_no_view() {
     assert!(ir.contains("@js_uint8array_alloc("), "{ir}");
     assert!(!ir.contains(VIEW), "{ir}");
 }
+
+/// The IR of an entry module, lowered as the driver lowers it. With a
+/// top-level `await`, `const v = init` is a store in a step of the module body.
+fn module_ir(source: &str) -> String {
+    let ast = perry_parser::parse_typescript(source, "stored_once.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&ast, "stored_once", "stored_once.ts").unwrap();
+    perry_transform::lower_async_module_body(&mut hir);
+    perry_transform::transform_async_to_generator(&mut hir);
+    perry_transform::transform_generators_without_private_frames(&mut hir);
+    let options = CompileOptions {
+        is_entry_module: true,
+        emit_ir_only: true,
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&hir, options).unwrap()).unwrap()
+}
+
+fn views(source: &str) -> usize {
+    let ir = module_ir(source);
+    assert!(ir.contains("@js_uint8array_"), "{ir}");
+    ir.lines()
+        .filter(|line| line.contains(VIEW) && !line.starts_with("declare"))
+        .count()
+}
+
+const SUM: &str = "for (let i = 0; i < 16; i++) s += v[i];";
+
+#[test]
+fn the_only_store_of_a_module_binding_starts_a_view() {
+    let state = format!("let s = 0; await 0; const v = new Uint8Array(16); {SUM}");
+    assert_eq!(views(&format!("{state} export {{}};")), 1);
+    // Read in the next state too: that read takes the binding.
+    assert_eq!(views(&format!("{state} await 0; {SUM} export {{}};")), 1);
+    // A length that is a module binding of its own.
+    let sized = format!("let s = 0; await 0; const n = 16; const v = new Uint8Array(n); {SUM}");
+    assert_eq!(views(&format!("{sized} export {{}};")), 1);
+}
+
+#[test]
+fn a_store_the_read_does_not_follow_in_its_list_starts_no_view() {
+    let next_state = format!("let s = 0; await 0; const v = new Uint8Array(16); await 0; {SUM}");
+    assert_eq!(views(&format!("{next_state} export {{}};")), 0);
+    let after_try = format!(
+        "let s = 0; await 0; try {{ var v = new Uint8Array(16); }} finally {{ s = 1; }} {SUM}"
+    );
+    assert_eq!(views(&format!("{after_try} export {{}};")), 0);
+}
+
+#[test]
+fn a_binding_with_another_writer_or_a_repeatable_store_starts_no_view() {
+    let head = "let s = 0; await 0;";
+    for body in [
+        format!(
+            "let v = new Uint8Array(16); const f = () => {{ v = new Uint8Array(16); }}; f(); {SUM}"
+        ),
+        format!("let v = new Uint8Array(16); {SUM} v = new Uint8Array(16); {SUM}"),
+        format!("let v; function f(n) {{ v = new Uint8Array(16); if (n) f(n - 1); {SUM} }} f(2);"),
+        // A view of a buffer someone else can detach.
+        format!(
+            "const n = new ArrayBuffer(16); const v = new Uint8Array(n); {SUM} new Uint8Array(1);"
+        ),
+        // A closure can detach it between two reads.
+        format!("const v = new Uint8Array(16); const f = () => v.buffer.transfer(); f(); {SUM}"),
+    ] {
+        assert_eq!(views(&format!("{head} {body} export {{}};")), 0, "{body}");
+    }
+}

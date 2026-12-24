@@ -9517,8 +9517,11 @@ native	node:tls	getCertificateCompressionAlgorithms	node:tls.getCertificateCompr
 native	node:tls	getCiphers	node:tls.getCiphers
 native	node:tls	setDefaultCACertificates	node:tls.setDefaultCACertificates
 native	node:tls.SecureContext.prototype	constructor	node:tls.SecureContext
+native	node:tls.Server.prototype	_getServerData	node:tls.Server.prototype._getServerData
+native	node:tls.Server.prototype	_setServerData	node:tls.Server.prototype._setServerData
 native	node:tls.Server.prototype	addContext	node:tls.Server.prototype.addContext
 native	node:tls.Server.prototype	constructor	node:tls.Server
+native	node:tls.Server.prototype	getTicketKeys	node:tls.Server.prototype.getTicketKeys
 native	node:tls.Server.prototype	setSecureContext	node:tls.Server.prototype.setSecureContext
 native	node:tls.Server.prototype	setTicketKeys	node:tls.Server.prototype.setTicketKeys
 native	node:tls.TLSSocket.prototype	constructor	node:tls.TLSSocket

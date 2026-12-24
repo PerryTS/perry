@@ -141,7 +141,7 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
                 .unwrap_or_else(|| name.to_string()),
             verify: !options.accept_invalid_certs(),
             verifier,
-            certificate_pem: options.client_certificate_pem()?,
+            certificate_pem: options.context.certificate_pem().to_vec(),
         },
     })
 }

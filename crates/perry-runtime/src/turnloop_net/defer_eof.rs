@@ -131,6 +131,16 @@ pub(crate) fn pending() -> bool {
     DEFER.with(|d| d.try_borrow().is_ok_and(|d| !d.parked.is_empty()))
 }
 
+/// The generated loop's poll phase begins. Data the stdlib pump read before it
+/// is behind an earlier poll: with no immediate queued, nothing has to run
+/// between its handlers and an EOF this poll reads, which is delivered at once.
+/// A child's last output and its pipe's end, milliseconds apart, are that case.
+pub(crate) fn poll_phase_begin() {
+    if !crate::timer::immediate_queued() {
+        DEFER.with(|d| d.borrow_mut().fed.clear());
+    }
+}
+
 /// The check phase begins.
 pub(crate) fn check_phase_begin() {
     DEFER.with(|d| d.borrow_mut().phase += 1);

@@ -1966,10 +1966,10 @@ pub(super) fn compile_closure(
         llmod.declare_function(&name, ret, &params);
     }
     for ic_name in &ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
     }
     for raw in &typed_parse_rodata {
-        llmod.add_raw_global(raw.clone());
+        llmod.add_site_global(raw.clone());
     }
     // R-CLOSURE-INLINE (B): the ordinary body (its `C$sig` when it has one)
     // is a closed target of every guard-free direct call (`closed_targets`):

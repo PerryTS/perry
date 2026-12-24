@@ -211,6 +211,15 @@ impl TlsSession {
         }
     }
 
+    /// OpenSSL's name of the negotiated cipher and the standard one.
+    pub fn cipher(&self) -> Option<(String, String)> {
+        let suite = match &self.side {
+            Side::Client(c) => c.negotiated_cipher_suite(),
+            Side::Server(s) => s.negotiated_cipher_suite(),
+        }?;
+        Some(crate::cipher_names(suite.suite()))
+    }
+
     /// The SNI host name the client sent, normalised as rustls normalises it
     /// (lower-cased, trailing dot removed; an IP literal is not a name). Always
     /// `None` on a client session.
@@ -349,9 +358,9 @@ fn failure_of(error: &rustls::Error) -> Failure {
                 | rustls::PeerIncompatible::Tls12NotOfferedOrEnabled
                 | rustls::PeerIncompatible::SupportedVersionsExtensionRequired,
             ) => "ERR_SSL_UNSUPPORTED_PROTOCOL",
-            _ => turnloop_tls::node_error_code(error),
+            _ => crate::verify::node_code(error),
         },
-        message: error.to_string(),
+        message: crate::verify::node_text(error),
     }
 }
 

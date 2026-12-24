@@ -381,6 +381,8 @@ fn an_unknown_result_of_the_base_is_an_address() {
         ("%x = call i64 @llvm.umax.i64(i64 %at, i64 8)", true),
         ("%x = call ptr @llvm.ptrmask.p0.i64(ptr %at, i64 -8)", true),
         ("%x = addrspacecast ptr %at to ptr addrspace(1)", true),
+        ("%x = getelementptr i8, ptr %at, i64 -8", true),
+        ("%x = getelementptr nusw i8, ptr %at, i64 -8", true),
         ("%x = load i64, ptr %at", false),
         ("%x = icmp eq ptr %at, null", false),
         ("%x = call double @llvm.floor.f64(ptr %at)", false),

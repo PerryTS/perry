@@ -1448,9 +1448,13 @@ pub(super) fn on_timer(id: impl Into<Target>) {
 fn fail_tls(id: impl Into<Target>, failure: &str) {
     let id = id.into();
     if peek(id, |conn| conn.role == Role::Client).unwrap_or(false) {
-        let session = peek(id, |conn| conn.session_handle).unwrap_or(0);
+        let found = peek(id, |conn| {
+            let tls = conn.tls_session.as_ref();
+            (conn.session_handle, tls.and_then(|tls| tls.other_host()))
+        });
+        let (session, other_host) = found.unwrap_or_default();
         cancel_pending_requests(id, &perry_ext_net::turnloop_tls::node_failure(failure).1);
-        crate::server::http2_server::queue_turnloop_session_tls_error(session, failure);
+        crate::server::http2_server::queue_turnloop_session_tls_error(session, failure, other_host);
     }
     destroy_connection(id);
 }

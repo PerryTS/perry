@@ -416,13 +416,15 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
             ptr_to_f64(buf as *const u8)
         }
         ("buffer.Buffer", "allocUnsafe") => {
-            let buf = crate::buffer::js_buffer_alloc_unsafe(i32_arg(0));
+            let size = crate::buffer::js_buffer_validate_size(arg(0));
+            let buf = crate::buffer::js_buffer_alloc_unsafe(size);
             ptr_to_f64(buf as *const u8)
         }
         ("buffer.Buffer", "allocUnsafeSlow") => {
             ptr_to_f64(crate::buffer::js_buffer_alloc_unsafe_slow(arg(0)) as *const u8)
         }
         ("buffer.Buffer", "concat") => {
+            crate::buffer::js_buffer_validate_concat_list(arg(0));
             let arr = ptr_addr(arg(0)) as *const crate::array::ArrayHeader;
             let buf = if args_len >= 2 {
                 crate::buffer::js_buffer_concat_with_length(arr, arg(1))

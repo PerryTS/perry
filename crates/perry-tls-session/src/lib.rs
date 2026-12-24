@@ -42,6 +42,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod client;
 pub mod session;
+pub mod verify;
 pub use session::{needs_header, not_tls_code, TlsSession, NO_PEER_CERTIFICATE};
 
 use turnloop_tls::rustls::{
@@ -411,16 +412,33 @@ fn flush_scratch(b: &mut Buffers) {
     b.scratch_len = 0;
 }
 
-/// Node's cause code plus rustls's own text — the shape `net` / `tls` already
+/// Node's cause code plus Node's text, or rustls's own — the shape `net` / `tls` already
 /// reports for a handshake failure.
 pub(crate) fn node_message(error: &rustls::Error) -> String {
-    format!("{}: {error}", turnloop_tls::node_error_code(error))
+    let (code, text) = node_failure(error);
+    format!("{code}: {text}")
 }
 
 /// The same pair, kept apart so the code reaches `register_error_code_pub`
 /// (which takes a `&'static str`) without being re-parsed out of a message.
 fn node_failure(error: &rustls::Error) -> (&'static str, String) {
-    (turnloop_tls::node_error_code(error), error.to_string())
+    (verify::node_code(error), verify::node_text(error))
+}
+
+/// OpenSSL's name of a cipher suite and the standard one.
+pub fn cipher_names(suite: rustls::CipherSuite) -> (String, String) {
+    let standard = format!("{:?}", suite).replace("TLS13_", "TLS_");
+    let openssl = match standard.as_str() {
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" => "ECDHE-RSA-AES128-GCM-SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" => "ECDHE-RSA-AES256-GCM-SHA384",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" => "ECDHE-ECDSA-AES128-GCM-SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384" => "ECDHE-ECDSA-AES256-GCM-SHA384",
+        "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-RSA-CHACHA20-POLY1305",
+        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-ECDSA-CHACHA20-POLY1305",
+        other => other,
+    }
+    .to_owned();
+    (openssl, standard)
 }
 
 /// Parse a host into the rustls type, keeping Node's error text. An IP literal
