@@ -68,6 +68,7 @@ impl Names {
                     ast::Decl::Var(v) => v.decls.iter().for_each(|d| self.add_pat(&d.name)),
                     ast::Decl::Fn(f) => self.add(&f.ident.sym),
                     ast::Decl::Class(c) => self.add(&c.ident.sym),
+                    ast::Decl::TsEnum(e) if !e.declare => self.add(&e.id.sym),
                     _ => {}
                 },
                 ast::ModuleDecl::ExportNamed(e) if !e.type_only => {
@@ -213,11 +214,13 @@ mod tests {
             "export * from './star.mjs';",
             "export default 1; export * from './star.mjs';",
             "export default 1; export const { __esModule } = { __esModule: 0 };",
+            "export default 1; export enum __esModule { value = 7 }",
         ] {
             assert_eq!(binds(source), namespace, "{source}");
         }
         for source in [
             "export default 1;",
+            "export default 1; export declare enum __esModule { value = 7 }",
             "export default function f() {}",
             "const a = 1; export { a as default };",
             "export { __esModule as default } from './star.mjs';",
