@@ -3,9 +3,9 @@
 //! the provider names the object and lists its fields; the layout is here.
 
 use super::{
-    closure_ptr, format_inspect_property_key, format_jsvalue_for_json,
-    inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
-    run_inspect_custom_hook, InspectCustomHook, InspectSettings, InspectSettingsGuard,
+    closure_ptr, format_jsvalue_for_json, inherited_inspect_custom_closure, inspect_settings,
+    layout_object_parts, run_inspect_custom_hook, styled_property_key, InspectCustomHook,
+    InspectSettings, InspectSettingsGuard,
 };
 use crate::feature_hooks::Hook;
 
@@ -86,15 +86,17 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     let past_limit = depth > settings.depth;
     if !settings.custom_inspect {
         return Some(if past_limit {
-            format!("[{name}]")
+            super::special(format!("[{name}]"))
         } else {
             format!("{name} {{}}")
         });
     }
     let depth = match native.past_depth {
-        Some(text) if past_limit => return Some(text.to_string()),
+        Some(text) if past_limit => return Some(super::special(text)),
         // Node formats these fields afresh with a limit one lower.
-        Some(_) if settings.depth == 0 => return Some(format!("{name} [Object]")),
+        Some(_) if settings.depth == 0 => {
+            return Some(format!("{name} {}", super::special("[Object]")));
+        }
         Some(_) => 1,
         None => 0,
     };
@@ -102,7 +104,7 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     let mut entries: Vec<(String, String)> = Vec::new();
     (native.fields)(value, &mut |key, field| {
         let text = format_jsvalue_for_json(field, depth + 1);
-        let line = format!("{}: {text}", format_inspect_property_key(key));
+        let line = format!("{}: {text}", styled_property_key(key));
         entries.push((key.to_string(), line));
     });
     if entries.is_empty() {

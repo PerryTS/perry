@@ -703,3 +703,39 @@ throw new Error("top level");
         assert_eq!(stdout, expected);
     }
 }
+
+/// An image holds a large typed array behind its own header, a fresh one has
+/// its bytes in a native block: code that knows such an array's length still
+/// asks the header where they are (codegen `expr::fixed_owner`).
+#[test]
+fn a_large_typed_array_of_an_imaged_module_is_read_where_it_is() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let main = "import { get, put, sum } from \"./t.ts\";\nconsole.log(get(7), sum());\nput(9, 200);\nconsole.log(get(9), get(6000), sum());\n";
+    let table =
+        "const T = new Uint8Array(6000);\nfor (let i = 0; i < 6000; i++) T[i] = (i * 3) & 255;\n\
+export function get(i: number): number { return T[i]; }\n\
+export function put(i: number, v: number): void { T[i] = v; }\n\
+export function sum(): number { let s = 0; for (let i = 0; i < 6000; i++) s += T[i]; return s; }\n";
+    let (_tsv, _txt, stdout) = compile(dir.path(), &[("main.ts", main), ("t.ts", table)]);
+    assert_eq!(image_status(dir.path(), "t_ts"), "imaged");
+    assert_eq!(stdout, "21 762712\n200 undefined 762885\n");
+}
+
+/// In an import cycle a module's init calls the entry module, so an image can
+/// also hold what entry code makes: the entry asks the header there too.
+#[test]
+fn a_large_typed_array_that_entry_code_made_at_build_time() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let main = "import { table, one, at } from \"./dep.ts\";\n\
+export function make(): Uint8Array { const a = new Uint8Array(5000); a[1] = 7; return a; }\n\
+export function plain(): Uint8Array { return new Uint8Array(5000); }\n\
+const mine = table;\nconst own = one;\n\
+function read(i: number): number { return mine[i] + own[i]; }\n\
+let s = 0;\nfor (let i = 0; i < 5000; i++) s += read(i);\nconsole.log(s, read(130), at(4999));\n";
+    let dep = "import { make, plain } from \"./main.ts\";\nexport const table = make();\nexport const one = plain();\n\
+for (let i = 0; i < 5000; i++) table[i] = i & 127;\nexport function at(i: number): number { return table[i]; }\n";
+    let (tsv, _txt, stdout) = compile(dir.path(), &[("main.ts", main), ("dep.ts", dep)]);
+    assert_eq!(stdout, "317020 2 7\n");
+    assert_eq!(verdict(&tsv, "dep_ts")[1], "yes", "{tsv}");
+    assert_eq!(image_status(dir.path(), "dep_ts"), "imaged");
+}

@@ -367,7 +367,7 @@ impl Guard<'_> {
 }
 
 /// Is `e` what `guard_shared_first_capture_snapshot` makes?
-fn is_capture_refresh(e: &Expr) -> bool {
+pub(super) fn is_capture_refresh(e: &Expr) -> bool {
     matches!(e, Expr::Conditional { condition, then_expr, .. }
         if matches!(**condition, Expr::ClassIsFirstEvaluation { .. })
             && matches!(**then_expr, Expr::RegisterClassCaptures { .. }))

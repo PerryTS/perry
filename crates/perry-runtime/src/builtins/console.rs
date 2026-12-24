@@ -1782,8 +1782,10 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let getters = decode_dir_bool_option(options_value, "getters").unwrap_or(false);
     let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
+    let colors = decode_dir_bool_option(options_value, "colors").unwrap_or(false);
     let settings = InspectSettings {
         depth: max_depth,
+        colors,
         show_hidden,
         custom_inspect,
         getters,

@@ -1548,6 +1548,8 @@ fn elision_for(
                     min_len: o.min_len,
                     exact_len: o.exact_len,
                     fixed_len: o.fixed_len,
+                    // Of this module; `module_options` keeps it for the entry.
+                    entry_born: o.birth_module.as_deref() == Some(path),
                     allocations: o.allocations.clone(),
                     named: o.named,
                 },
