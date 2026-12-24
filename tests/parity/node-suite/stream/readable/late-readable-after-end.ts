@@ -35,3 +35,21 @@ ended.read();
 await wait(5);
 ended.on("readable", () => console.log("ended: not reached"));
 await wait(5);
+
+const destroyed: any = new Readable({ read() {} });
+watch("destroyed", destroyed);
+destroyed.push(null);
+await wait(5);
+destroyed.destroy();
+await wait(5);
+destroyed.on("readable", () => console.log("destroyed: not reached"));
+await wait(5);
+
+const destroyedLater: any = new Readable({ read() {} });
+watch("destroyed later", destroyedLater);
+destroyedLater.push(null);
+await wait(5);
+destroyedLater.on("readable", () => console.log("destroyed later: not reached"));
+destroyedLater.destroy();
+await wait(5);
+console.log("done");
