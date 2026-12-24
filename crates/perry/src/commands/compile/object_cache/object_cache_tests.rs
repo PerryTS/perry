@@ -854,6 +854,22 @@ fn key_changes_with_codegen_env_vars() {
     }
 }
 
+/// `--debug` reaches codegen as `PERRY_LL_OPT_LEVEL=0`: an unoptimized object
+/// must never be served to a normal build, nor the reverse.
+#[test]
+fn the_debug_build_level_keys_both_caches() {
+    assert!(COMPILE_ENV_VARS.contains(&"PERRY_LL_OPT_LEVEL"));
+    let opts = empty_opts();
+    let key = |level: Option<&str>| {
+        compute_object_cache_key_with_env(&opts, 1, "0.5.156", |name| {
+            (name == "PERRY_LL_OPT_LEVEL")
+                .then(|| level.map(str::to_string))
+                .flatten()
+        })
+    };
+    assert_ne!(key(None), key(Some("0")));
+}
+
 #[test]
 fn debug_init_participates_in_every_object_key() {
     let key = |opts: &CompileOptions, enabled: bool| {

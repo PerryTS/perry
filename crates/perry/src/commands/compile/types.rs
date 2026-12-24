@@ -424,6 +424,16 @@ pub struct CompileArgs {
     #[arg(long)]
     pub debug_symbols: bool,
 
+    /// Debug build: compile as fast as possible, at the cost of a slower
+    /// program. Generated code is not optimized (LLVM `-O0`); the program
+    /// behaves as in a normal build. `perry dev` builds this way. This is not
+    /// `--debug-symbols`, which keeps symbols and line tables and changes no
+    /// optimization; the two can be combined. Also `PERRY_DEBUG_BUILD=1` or
+    /// `debug = true` in perry.toml `[build]`. An explicit
+    /// `PERRY_LL_OPT_LEVEL` wins over all three.
+    #[arg(long)]
+    pub debug: bool,
+
     /// Write `<output>.size-report.md`: a per-crate/per-function size
     /// breakdown of the final linked binary, attributed from its own
     /// symbol table (real ELF sizes, or address-delta-within-section on

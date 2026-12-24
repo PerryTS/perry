@@ -21,6 +21,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 
@@ -1113,6 +1115,117 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
         });
     if let Some(march) = march {
         unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
+    }
+}
+
+/// `--debug`: resolve the debug build into the canonical `PERRY_LL_OPT_LEVEL`,
+/// which codegen and both cache keys read. Same discipline as
+/// [`promote_cpu_baseline_env`]: single-threaded, before the workers start.
+///
+/// Precedence: an explicit `PERRY_LL_OPT_LEVEL`, then `--debug`, then
+/// `PERRY_DEBUG_BUILD`, then perry.toml `[build] debug`.
+pub(super) fn promote_debug_build_env(args: &CompileArgs) {
+    let exported = std::env::var("PERRY_LL_OPT_LEVEL").ok();
+    let level = knob_level(exported.as_deref(), || {
+        let env = std::env::var("PERRY_DEBUG_BUILD").ok();
+        debug_build_requested(args.debug, env.as_deref(), || {
+            let root = find_project_root_for_resources(&args.input, true);
+            std::fs::read_to_string(root.join("perry.toml")).ok()
+        })
+    });
+    if let Some(level) = level {
+        unsafe { std::env::set_var("PERRY_LL_OPT_LEVEL", level) };
+        DEBUG_KNOB_SET_LEVEL.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The level the debug knob has to set: none over an exported one.
+fn knob_level(exported: Option<&str>, requested: impl FnOnce() -> bool) -> Option<&'static str> {
+    if exported.is_some_and(|v| !v.trim().is_empty()) {
+        return None;
+    }
+    requested().then_some("0")
+}
+
+/// Whether [`promote_debug_build_env`], not the user, put
+/// `PERRY_LL_OPT_LEVEL` into this process.
+static DEBUG_KNOB_SET_LEVEL: AtomicBool = AtomicBool::new(false);
+
+/// The variables the debug knob added to this process. A program Perry starts
+/// must not inherit them. A value the user exported is not listed.
+pub(crate) fn debug_knob_env() -> &'static [&'static str] {
+    knob_env(DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed))
+}
+
+fn knob_env(set_level: bool) -> &'static [&'static str] {
+    if set_level {
+        &["PERRY_LL_OPT_LEVEL"]
+    } else {
+        &[]
+    }
+}
+
+/// Keeps [`debug_knob_env`] out of the environment `command` passes on.
+pub(crate) fn remove_debug_knob_env(command: &mut Command) {
+    for name in debug_knob_env() {
+        command.env_remove(name);
+    }
+}
+
+fn debug_build_requested(
+    flag: bool,
+    env: Option<&str>,
+    perry_toml: impl FnOnce() -> Option<String>,
+) -> bool {
+    if flag {
+        return true;
+    }
+    match env.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(value) => !matches!(
+            value.to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+        None => perry_toml()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|doc| doc.get("build")?.get("debug")?.as_bool())
+            .unwrap_or(false),
+    }
+}
+
+#[cfg(test)]
+mod debug_build_tests {
+    use super::{debug_build_requested, knob_env, knob_level};
+
+    #[test]
+    fn an_exported_level_is_not_the_knobs_to_remove() {
+        assert_eq!(knob_level(Some("2"), || true), None);
+        assert_eq!(knob_level(Some("0"), || true), None);
+        assert!(knob_env(false).is_empty());
+    }
+
+    #[test]
+    fn a_level_the_knob_set_is_removed_from_children() {
+        assert_eq!(knob_level(None, || true), Some("0"));
+        assert_eq!(knob_level(Some(" "), || true), Some("0"));
+        assert_eq!(knob_level(None, || false), None);
+        assert_eq!(knob_env(true), ["PERRY_LL_OPT_LEVEL"]);
+    }
+
+    #[test]
+    fn flag_then_env_then_perry_toml() {
+        let toml = |text: &'static str| move || Some(text.to_string());
+        let on = "[build]\ndebug = true\n";
+        assert!(!debug_build_requested(false, None, || None));
+        assert!(debug_build_requested(true, Some("0"), || None));
+        assert!(debug_build_requested(false, Some("1"), || None));
+        assert!(!debug_build_requested(false, Some("0"), toml(on)));
+        assert!(debug_build_requested(false, None, toml(on)));
+        assert!(debug_build_requested(false, Some(""), toml(on)));
+        assert!(!debug_build_requested(
+            false,
+            None,
+            toml("[build]\ndebug = false\n")
+        ));
     }
 }
 
