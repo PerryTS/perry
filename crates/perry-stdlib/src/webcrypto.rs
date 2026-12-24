@@ -22,6 +22,8 @@ mod util;
 mod wrap;
 
 #[cfg(test)]
+mod reader_tests;
+#[cfg(test)]
 mod rooting_tests;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
