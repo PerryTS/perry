@@ -177,3 +177,16 @@ fn a_method_named_like_a_chain_call_has_a_claim() {
         "{claims:?}"
     );
 }
+
+/// A dead-zone operation (`js_tdz_check_binding`) is no read or call of the
+/// program, its operands (the binding and its name) no value of one.
+#[test]
+fn a_dead_zone_check_is_no_call_site() {
+    let src = "const f = () => mk(3);\nconst g: any = f;\nconst mk = (n: number) => [n];\n\
+               console.log(g());\n";
+    assert_eq!(kinds(src, "()"), K::ARRAY);
+    let src = "function r(i: number): any { return a[i]; }\nconst h: any = r;\n\
+               const a: any[] = [1, 2];\nconsole.log(h(0));\n";
+    let k = kinds(src, "()");
+    assert_eq!(k & (K::OBJECTS | K::STRING), 0, "{k:#x}");
+}
