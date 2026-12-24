@@ -66,6 +66,15 @@ pub(crate) fn push_active_class_evaluation(class_value: f64) -> ActiveClassEvalu
     ActiveClassEvaluation(())
 }
 
+/// Does the innermost frame name an evaluation (and not an empty frame)?
+#[inline]
+pub(crate) fn class_evaluation_is_active() -> bool {
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| {
+        let top = stack.borrow().last().copied();
+        top.is_some_and(|bits| bits != crate::value::TAG_UNDEFINED)
+    })
+}
+
 pub(crate) fn push_active_class_evaluation_at(mark: usize, class_value: f64) {
     let bits = if is_class_object_value(class_value) {
         class_value.to_bits()

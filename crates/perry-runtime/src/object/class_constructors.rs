@@ -1711,10 +1711,14 @@ pub(crate) unsafe fn construct_registered_class_resolved(
         return value;
     }
     // This constructor is the class value's own: an evaluation of the same
-    // template that constructs it must not answer for its `super`.
-    let _active_evaluation = super::class_registry::push_active_class_evaluation(f64::from_bits(
-        crate::value::TAG_UNDEFINED,
-    ));
+    // template that constructs it must not answer for its `super`. Without one
+    // there is no guard, so the constructor is a tail call and a throw has one
+    // frame less to walk.
+    if super::class_registry::class_evaluation_is_active() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let _hidden = super::class_registry::push_active_class_evaluation(undefined);
+        return construct_registered_class_resolved(class_cid, inst, args_ptr, args_len, entry);
+    }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
     // runs with the same argument list. `lookup_class_constructor` holds OWN
