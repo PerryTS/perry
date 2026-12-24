@@ -16,6 +16,7 @@ fn every_class_element_calls_the_member_of_its_parent() {
         "class P { m() { h.v = (this as any).b; } } class A extends P { b: any = w; a: any = { get q() { return 1; }, r: super.m() }; } new A();",
         "class P { m(x: any) { h.v = x; } } function f(Q: any): any { return class extends Q { a: any = super.m(w); }; } new (f(P))();",
         "class P { static m(x: any) { h.v = x; } } function f(Q: any): any { return class extends Q { static a: any = super.m(w); }; } f(P);",
+        "class P { set q(x: any) { h.v = x; } } class A extends P { a: any = ((super.q as any) ??= w); } new A();",
     ] {
         let pf = facts(&format!(
             r#"
