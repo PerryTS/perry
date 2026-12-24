@@ -25,8 +25,12 @@ impl Visit for SuperProperties {
 }
 
 fn arrow_reads_super<N: VisitWith<SuperProperties>>(code: &N) -> bool {
+    reads_super(code, false)
+}
+
+fn reads_super<N: VisitWith<SuperProperties>>(code: &N, outside_arrows: bool) -> bool {
     let mut scan = SuperProperties {
-        counts: false,
+        counts: outside_arrows,
         found: false,
     };
     code.visit_with(&mut scan);
@@ -56,16 +60,29 @@ pub(super) fn begin_for_arrows<N: VisitWith<SuperProperties>>(
     reads.then(|| declare(ctx))
 }
 
+/// Lowers a class member without the homes of the classes around it: its own
+/// `super` is never theirs.
+pub(super) fn outside_homes<T>(
+    ctx: &mut LoweringContext,
+    lower: impl FnOnce(&mut LoweringContext) -> T,
+) -> T {
+    let outer = std::mem::take(&mut ctx.object_super_home_stack);
+    let result = lower(ctx);
+    ctx.object_super_home_stack = outer;
+    result
+}
+
 /// Lowers a field initializer. An arrow in it that reads `super` captures the
-/// home, bound around the initializer.
+/// home, bound around the initializer, and so does all of a static one: it runs
+/// in the code around the class, whose own class is another.
 pub(super) fn lower_initializer(
     ctx: &mut LoweringContext,
     value: &ast::Expr,
     is_static: bool,
     lower: impl FnOnce(&mut LoweringContext) -> anyhow::Result<Expr>,
 ) -> anyhow::Result<Expr> {
-    if !arrow_reads_super(value) {
-        return lower(ctx);
+    if !reads_super(value, is_static) {
+        return outside_homes(ctx, lower);
     }
     // Never a module-level binding, which an arrow would not capture.
     let id = ctx.fresh_local();
@@ -76,8 +93,7 @@ pub(super) fn lower_initializer(
     if let Some(index) = ctx.locals.iter().rposition(|entry| entry.1 == id) {
         ctx.locals.remove(index);
     }
-    // A static initializer runs in the code around the class, with the class
-    // as `this`.
+    // `this` in a static initializer is the class.
     let home = if is_static {
         Expr::This
     } else {

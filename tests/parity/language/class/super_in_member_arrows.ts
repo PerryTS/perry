@@ -24,3 +24,14 @@ T("object method", () => { const s = 4; const o = { __proto__: { v() { return 9;
 T("class expression", () => { class V { v() { return 1; } } const s = "b"; return new (class extends V { m = () => s + super.v(); })().m(); });
 T("private field", () => { const s = 4; class B extends A { #v = () => super.v() + s; run() { return this.#v(); } } return new B().run(); });
 T("home of the class, not of the instance", () => { const s = 4; class B extends A { v() { return 50; } q = () => super.v() + s; } class C extends B { v() { return 90; } } return new C().q(); });
+// A class inside a member has its own `super`.
+class Outer { v() { return 1; } static v() { return 2; } }
+class Inner { v() { return 10; } static v() { return 20; } }
+class Nest extends Outer {
+  q = (() => { const u = () => super.v(); class C extends Inner { x = super.v(); y; constructor() { super(); this.y = super.v(); } static s = super.v(); static t; static { this.t = super.v(); } #p = super.v(); p() { return this.#p; } } const c = new C(); return [c.x, c.y, C.s, C.t, c.p(), u()].join(); })();
+  r;
+  constructor() { super(); const u = () => super.v(); class C extends Inner { x = super.v(); } this.r = [new C().x, u()].join(); }
+  static { const u = () => super.v(); class C extends Inner { static s = super.v(); } console.log(C.s, u()); }
+  m() { const u = super.v(); class C extends Inner { x = super.v(); y; constructor() { super(); this.y = super.v(); } static s = super.v(); } const c = new C(); return [c.x, c.y, C.s, u].join(); }
+}
+const b = new Nest(); console.log(b.q); console.log(b.r); console.log(b.m());
