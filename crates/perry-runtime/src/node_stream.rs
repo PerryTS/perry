@@ -366,7 +366,20 @@ extern "C" fn ns_readable_resume_tick(
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if readable_is_flowing(stream.get_nanbox_f64()) && !stream_destroyed(stream.get_nanbox_f64()) {
+    if stream_destroyed(stream.get_nanbox_f64()) {
+        // An unread request ends, and is destroyed for it, before a `resume()`
+        // of the 'finish' listener gets here: 'resume' is still due before
+        // 'close', paused again or not, and nothing is left to read or deliver.
+        if http_incoming::is_incoming_message(stream.get_nanbox_f64())
+            && !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseEmitted)
+        {
+            let _ = emit_stream_event(
+                stream.get_nanbox_f64(),
+                literal_string_value(b"resume"),
+                &[],
+            );
+        }
+    } else if readable_is_flowing(stream.get_nanbox_f64()) {
         // node's `resume_`: `read(0)` unless a `_read` is in flight, then
         // 'resume', the flow, and `read(0)` again while flowing.
         let hook = has_read_hook(stream.get_nanbox_f64());
@@ -718,7 +731,11 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         // `readable` learns of it with or without data still buffered; its
         // `read()` then finds the end.
         queue_readable_event(stream);
-        if JSValue::from_bits(readable_flowing_value(stream).to_bits()).is_null()
+        // A paused, unread request also waits for read(0). Scheduling the
+        // generic end job here would suppress the HTTP tick at response finish.
+        let flow = readable_flowing_value(stream);
+        if (flow.to_bits() == TAG_NULL
+            || (flow.to_bits() == TAG_FALSE && http_incoming::is_incoming_message(stream)))
             && !has_truthy_hidden(stream, hidden_disturbed_key())
         {
             return f64::from_bits(TAG_FALSE);
@@ -1278,13 +1295,15 @@ fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: 
     let enc = scope.root_nanbox_f64(enc);
     let callback = scope.root_nanbox_f64(callback);
     // The prototypes' `_write` is a builtin: a stream with no user hook
-    // writes through its hidden one (`proto_methods::is_builtin_hook`).
-    let write = crate::runtime_state_key!(b"_write").read_value(stream.get_nanbox_f64());
-    let write = scope.root_nanbox_f64(if user_hook_value(write).is_some() {
-        write
-    } else {
-        writable_hidden_write(stream.get_nanbox_f64()).unwrap_or(f64::from_bits(TAG_UNDEFINED))
-    });
+    // writes through its hidden one (`proto_methods::is_builtin_hook`), and
+    // with neither through the builtin, which asks `_writev`.
+    let write = scope
+        .root_nanbox_f64(crate::runtime_state_key!(b"_write").read_value(stream.get_nanbox_f64()));
+    if user_hook_value(write.get_nanbox_f64()).is_none() {
+        if let Some(hidden) = writable_hidden_write(stream.get_nanbox_f64()) {
+            write.set_nanbox_f64(hidden);
+        }
+    }
     if !is_callable_value(write.get_nanbox_f64()) {
         throw_missing_stream_method("The _write() method is not implemented");
     }
@@ -2042,8 +2061,8 @@ pub(crate) use proto_methods::{
 };
 use state_record::*;
 pub(crate) use state_record::{
-    is_stream_record_word, js_node_http_request_lean_flags, record_alias_word, response_own_state,
-    store_record_alias_word,
+    is_stream_record_word, js_node_http_request_lean_flags, mark_http_incoming, record_alias_word,
+    response_own_state, store_record_alias_word,
 };
 #[cfg(test)]
 pub(crate) use state_record::{

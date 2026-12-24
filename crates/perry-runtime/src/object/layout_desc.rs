@@ -1878,13 +1878,17 @@ pub(crate) fn word_is_class_family_layout(word: u32, class_id: u32) -> bool {
     !desc.is_null() && family_for_word(word) == Some(desc)
 }
 
-/// Is `word` a fill-last sibling of class `class_id`'s own family layout? An
+/// Is `word` a sibling of class `class_id`'s own family layout: a shape an
+/// object of the family steps to with every family key still at its slot? An
 /// out-of-order optional fill steps a family object to the family's key list
-/// with the filled key last, every key at its slot (`shapes::fill_last`), and
-/// later out-of-order fills step it on the same way. The sibling names no
+/// with the filled key last (`shapes::fill_last`); from there later fills, an
+/// index key, a symbol or a prototype mark step it on. The sibling names no
 /// family descriptor (its positions are not the descriptor's), so the object
-/// is told by the edges: `word` is reached from the family's own word by
-/// fill-last steps.
+/// is told by the steps from the family's own word
+/// (`shapes::family_steps_reach`).
+///
+/// A shape reached once stays reached (its list never changes and its word is
+/// never reissued), so the walk runs once per family and shape.
 pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
     let Some(declaration) = super::class_registry::declarations::class_declaration(class_id) else {
         return false;
@@ -1898,12 +1902,25 @@ fn word_is_family_sibling(word: u32, desc: *const PerryLayoutDesc) -> bool {
         return false;
     };
     let word = layout_id_of_word(word);
-    own != word && super::shapes::fill_last_reaches(LayoutWord(own), LayoutWord(word))
+    if own == word {
+        return false;
+    }
+    SIBLINGS.with(|known| {
+        known.borrow().contains(&(own, word))
+            || super::shapes::family_steps_reach(LayoutWord(own), LayoutWord(word))
+                && known.borrow_mut().insert((own, word))
+    })
+}
+
+crate::perry_thread_local! {
+    /// The `(family word, sibling word)` pairs the fact check has walked.
+    static SIBLINGS: std::cell::RefCell<std::collections::HashSet<(u32, u32)>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
 /// Is an object whose layout word is `word` on class `class_id`'s family
 /// for the runtime fact check (F4): on the family's own word
-/// ([`word_is_class_family_layout`]) or a fill-last sibling of it
+/// ([`word_is_class_family_layout`]) or a sibling of it
 /// ([`word_is_class_family_sibling`]), with or without the object's overflow
 /// table? An install shadows the word and keeps its layout id
 /// ([`layout_id_of_word`]), and a delete on a family object installs one

@@ -27,7 +27,7 @@ use perry_ffi::{
     StringHeader,
 };
 
-use crate::server::http2_server::{async_iterator, server_stream, Http2SecureServer};
+use crate::server::http2_server::{async_iterator, emitter, server_stream, Http2SecureServer};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
@@ -710,6 +710,9 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 return result;
             }
         }
+        if let Some(value) = emitter::dispatch(handle, &method, args) {
+            return value;
+        }
         let self_ref = handle_to_pointer_f64(handle);
 
         match method.as_str() {
@@ -879,6 +882,9 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             return undef;
         }
         let args = args_slice(args_ptr, args_len);
+        if let Some(value) = emitter::dispatch(handle, &method, args) {
+            return value;
+        }
 
         if server_response_method_bytes(&method).is_some()
             && server_response_method_bytes_for_handle(response_root.get(), &method).is_none()

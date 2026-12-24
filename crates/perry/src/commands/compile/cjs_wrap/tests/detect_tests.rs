@@ -315,3 +315,41 @@ fn module_syntax_and_other_names_do_not_select_commonjs() {
         );
     }
 }
+
+#[test]
+fn a_top_level_return_is_commonjs_unless_declared_esm() {
+    let plain = package(None);
+    let esm = package(Some("module"));
+    for source in [
+        "var q = 1; if (q) return;",
+        "for (const x of [1]) { try { return x; } finally {} }",
+    ] {
+        assert!(
+            is_commonjs_file(source, &plain.path().join("a.js")),
+            "{source}"
+        );
+        assert!(
+            is_commonjs_file(source, &esm.path().join("a.cjs")),
+            "{source}"
+        );
+        assert!(
+            !is_commonjs_file(source, &esm.path().join("a.js")),
+            "{source}"
+        );
+        assert!(
+            !is_commonjs_file(source, &plain.path().join("a.mjs")),
+            "{source}"
+        );
+    }
+    for source in [
+        "function f() { return 1; } class C { m() { return 2; } }",
+        "const f = () => { return 1; }; // return",
+        "export const a = 1; if (a) return;",
+        "return (",
+    ] {
+        assert!(
+            !is_commonjs_file(source, &plain.path().join("a.js")),
+            "{source}"
+        );
+    }
+}

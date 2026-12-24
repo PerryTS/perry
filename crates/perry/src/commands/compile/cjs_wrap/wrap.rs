@@ -48,7 +48,7 @@ fn resolved_native_addon(
     specifier: &str,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
 ) -> Option<(std::path::PathBuf, String)> {
-    let target = super::super::resolve::resolve_relative_import_path(specifier, source_path)?;
+    let target = super::super::resolve::resolve_relative_require_path(specifier, source_path)?;
     if target.extension().and_then(|extension| extension.to_str()) != Some("node") {
         return None;
     }
@@ -85,7 +85,7 @@ fn resolve_compiled_require_target(
     compile_packages: Option<&HashSet<String>>,
 ) -> Option<PathBuf> {
     if let Some(target) =
-        super::super::resolve::resolve_relative_import_path(specifier, source_path)
+        super::super::resolve::resolve_relative_require_path(specifier, source_path)
     {
         return Some(target);
     }
@@ -152,13 +152,22 @@ fn is_es_module_target(target: &Path) -> bool {
     }
 }
 
+/// The file of a relative `require` whose specifier names another file, or
+/// none, as an import: the import the wrapper writes for it needs the path.
+fn required_file_an_import_misses(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    let target = super::super::resolve::resolve_relative_require_path(specifier, source_path)?;
+    (super::super::resolve::resolve_relative_import_path(specifier, source_path).as_ref()
+        != Some(&target))
+    .then_some(target)
+}
+
 /// The ES module file a relative or absolute `require(specifier)` names.
 fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
     let absolute = Path::new(specifier);
     let target = if absolute.is_absolute() {
         absolute.to_path_buf()
     } else {
-        super::super::resolve::resolve_relative_import_path(specifier, source_path)?
+        super::super::resolve::resolve_relative_require_path(specifier, source_path)?
     };
     is_es_module_target(&target).then_some(target)
 }
@@ -347,6 +356,22 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     }
     wrap(false, messages, computed_require_warnings)
         .expect("the factory form has no module-scope collision")
+}
+
+/// The first number N such that `source` holds no `_req_M` or `_lazyreq_M` with
+/// M >= N: an import with that name is hidden by no name of the source.
+fn first_free_import_number(source: &str) -> usize {
+    ["_req_", "_lazyreq_"]
+        .iter()
+        .flat_map(|prefix| source.split(prefix).skip(1))
+        .filter_map(|rest| {
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            rest[..end].parse::<u32>().ok()
+        })
+        .max()
+        .map_or(0, |n| n as usize + 1)
 }
 
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
@@ -585,7 +610,7 @@ fn wrap_form(
     };
 
     let alias_is_safe = |alias: &str| -> bool {
-        if alias.starts_with("_req_") {
+        if alias.starts_with("_req_") || alias.starts_with("_lazyreq_") {
             return false;
         }
         if matches!(alias, "_cjs" | "module" | "exports" | "require") {
@@ -622,6 +647,11 @@ fn wrap_form(
     // the binding as an imported function (`import_function_prefixes`), which a
     // target with no default export never is — so a side-effect-only dependency
     // was deferred and then never evaluated at all.
+    // An alias the body declares again stays in the body (#17758).
+    let raw_aliases: Vec<_> = raw_aliases
+        .into_iter()
+        .filter(|(alias, _, _)| !require_sites.redeclared.contains(alias))
+        .collect();
     let mut lazy_specs = require_sites.deferred;
     // A requiring module's `children` gains records through its own static
     // edges (one flag per target) and, only if it can require by a computed
@@ -667,10 +697,10 @@ fn wrap_form(
             .and_then(|i| edge_fn[i])
     };
 
-    let mut import_local_names: Vec<String> = require_specs
-        .iter()
-        .enumerate()
-        .map(|(i, _)| format!("_req_{}", i))
+    let first_req = first_free_import_number(source);
+    let mut import_local_names: Vec<String> = (first_req..)
+        .take(require_specs.len())
+        .map(|n| format!("_req_{n}"))
         .collect();
     let mut chosen_alias_per_spec: std::collections::HashSet<String> =
         std::collections::HashSet::new();
@@ -708,11 +738,12 @@ fn wrap_form(
     // codegen can fire `<S>__init()` at the shim read site.
     if !lazy_specs.is_empty() {
         for (i, spec) in require_specs.iter().enumerate() {
-            if import_local_names[i] == format!("_req_{i}")
+            let n = first_req + i;
+            if import_local_names[i] == format!("_req_{n}")
                 && lazy_specs.contains(spec)
                 && edge_targets[i].is_none()
             {
-                import_local_names[i] = format!("_lazyreq_{i}");
+                import_local_names[i] = format!("_lazyreq_{n}");
             }
         }
     }
@@ -813,7 +844,7 @@ fn wrap_form(
                     )
                 })
             } else {
-                None
+                required_file_an_import_misses(spec, source_path)
             };
             // `require()` of an ES module yields its namespace object (Node
             // 22's require(esm)). A default import would instead yield the
@@ -992,8 +1023,10 @@ fn wrap_form(
                 // #11249: an eager import binding outlives require.cache
                 // deletion and replacement. Read the live record, and use
                 // the same cold re-evaluation path as a deferred require.
+                // A closed program deletes no entry and has no loader; a JSON
+                // file has no entry there, and its binding is the value.
                 format!(
-                    "const __perry_cached = __perry_cjs_c[{path:?}]; if (__perry_cached !== undefined) {{ __perry_cjs_link(module, __perry_cached); return __perry_cached.exports; }} if (!__perry_has_path_module({path:?})) return {local}; return __perry_cjs_reloader()({path:?});",
+                    "const __perry_cached = __perry_cjs_c[{path:?}]; if (__perry_cached !== undefined) {{ __perry_cjs_link(module, __perry_cached); return __perry_cached.exports; }} if (__perry_cjs_open()) {{ if (__perry_has_path_module({path:?})) return __perry_cjs_reloader()({path:?}); }} return {local};",
                     path = perry_hir::source_remap::baked_path_of(target),
                 )
             } else {
@@ -1074,7 +1107,8 @@ fn wrap_form(
         .join("\n");
     // The first, registry-backed require of a deferred target (see the case
     // above). `fallback` is a thunk: reading the import binding can initialize
-    // the target, so it is read only when the registry has no such module.
+    // the target, so it is read only when the registry has no such module. A JSON
+    // file has no cache entry in a closed program: the registry's value stands.
     let deferred_helper = if uses_deferred_helper.get() {
         r#"    function __perry_cjs_require_deferred(path, fallback, missing) {
         const childBefore = __perry_cjs_c[path];
@@ -1084,7 +1118,9 @@ fn wrap_form(
             required = __perry_require_path_module(path);
             const live = __perry_cjs_c[path];
             if (live !== undefined) required = live.exports;
-            else if (__perry_has_path_module(path)) required = __perry_cjs_reloader()(path);
+            else if (__perry_has_path_module(path)) {
+                if (__perry_cjs_open()) required = __perry_cjs_reloader()(path);
+            }
         } finally {
             __perry_cjs_set_pending(undefined);
         }
@@ -1263,7 +1299,7 @@ fn wrap_form(
         if export_star_specs.contains(spec) {
             continue;
         }
-        let Some(target) = super::super::resolve::resolve_relative_import_path(spec, source_path)
+        let Some(target) = super::super::resolve::resolve_relative_require_path(spec, source_path)
         else {
             continue;
         };
@@ -1490,7 +1526,7 @@ fn wrap_form(
         // require(spec)` lines so they don't shadow the hoisted import (#1721).
         (String::new(), adopted_alias_strip_ranges)
     } else {
-        let aliases = extract_require_aliases_with_ranges(source);
+        let aliases = raw_aliases.clone();
         let lines = aliases
             .iter()
             // #5006: a reassigned alias must keep its mutable `var alias =
@@ -1639,9 +1675,10 @@ fn wrap_form(
     };
 
     // #4872: ESM `export * from` declarations for every `__exportStar`
-    // call detected above.
+    // call detected above. A JSON file has no names to declare.
     let export_star_decls = export_star_specs
         .iter()
+        .filter(|spec| required_file_an_import_misses(spec, source_path).is_none())
         .map(|spec| format!("export * from '{}';", spec))
         .collect::<Vec<_>>()
         .join("\n");
@@ -2130,7 +2167,7 @@ fn cyclic_require_specs(
         .iter()
         .filter(|specifier| {
             let Some(target) =
-                super::super::resolve::resolve_relative_import_path(specifier, source_path)
+                super::super::resolve::resolve_relative_require_path(specifier, source_path)
             else {
                 return false;
             };
@@ -2155,7 +2192,7 @@ fn parent_sensitive_require_specs(
     require_specs
         .iter()
         .filter(|specifier| {
-            super::super::resolve::resolve_relative_import_path(specifier, source_path)
+            super::super::resolve::resolve_relative_require_path(specifier, source_path)
                 .and_then(|target| std::fs::read_to_string(target).ok())
                 .is_some_and(|dependency| dependency.contains("module.parent"))
         })
@@ -2183,7 +2220,7 @@ fn cyclic_missing_property_names(
     let cycle_at = extract_require_specifiers(&target_source)
         .into_iter()
         .filter(|required| {
-            super::super::resolve::resolve_relative_import_path(required, target_path).is_some_and(
+            super::super::resolve::resolve_relative_require_path(required, target_path).is_some_and(
                 |resolved| {
                     resolved.canonicalize().unwrap_or(resolved)
                         == source_path
@@ -2252,7 +2289,7 @@ fn require_graph_reaches(
     extract_require_specifiers(&source)
         .into_iter()
         .filter_map(|specifier| {
-            super::super::resolve::resolve_relative_import_path(&specifier, &path)
+            super::super::resolve::resolve_relative_require_path(&specifier, &path)
         })
         .any(|dependency| require_graph_reaches(&dependency, target, visited, unreachable))
 }

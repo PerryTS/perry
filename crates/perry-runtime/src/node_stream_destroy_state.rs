@@ -100,6 +100,11 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     }
     set_hidden_value(stream, Slot::Destroyed, f64::from_bits(TAG_TRUE));
     super::refresh_readable_aborted_flag(stream);
+    // node's `state.errored`, which cancels a request's queued 'end'. The
+    // `_destroy` callback comes too late: it waits for the socket.
+    if crate::value::js_is_truthy(err) != 0 && super::http_incoming::is_incoming_message(stream) {
+        set_hidden_value(stream, hidden_error_key(), err);
+    }
     // A native-payload stream releases its codec now, before any event is
     // queued: the native memory returns at once, not at the next sweep, and
     // a still-queued step finds the stream destroyed (STREAM-PAYLOAD §2).

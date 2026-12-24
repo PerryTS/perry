@@ -2,11 +2,11 @@
 
 use super::{
     box_promise, build_iter_result, byob, controller_value, error_readable_stream,
-    js_closure_alloc, js_closure_call0, js_closure_call1, js_promise_reject, js_promise_resolve,
-    js_promise_then, js_readable_stream_controller_close, js_readable_stream_controller_enqueue,
+    js_closure_alloc, js_closure_call0, js_closure_call1, js_promise_resolve, js_promise_then,
+    js_readable_stream_controller_close, js_readable_stream_controller_enqueue,
     js_readable_stream_controller_error, js_value_is_promise, native, readable_clear_algorithms,
-    tee, tee_source_of, transform_clear_algorithms, transform_writable_for_readable, ClosureHeader,
-    JsFunctionInfo, Promise, ReadableState, RsRef, TAG_UNDEFINED,
+    tee, tee_source_of, transform, ClosureHeader, JsFunctionInfo, JsThis, Promise, ReadableState,
+    RsRef, TsRef, TAG_UNDEFINED,
 };
 use super::{capture_stream, captured_stream, controller::error_if_open, objects, state, with_rs};
 use perry_runtime::promise::async_step::js_async_fn_result;
@@ -17,13 +17,14 @@ use perry_runtime::promise::async_step::js_async_fn_result;
 pub(super) unsafe fn invoke_start(stream_id: usize) -> usize {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id);
-    let cb = with_rs(RsRef(stream_id), |s| s.start_cb()).unwrap_or(0);
+    let (cb, source) = with_rs(RsRef(stream_id), |s| (s.start_cb(), s.source()))
+        .unwrap_or((0, f64::from_bits(TAG_UNDEFINED)));
     let result = if cb == 0 {
         f64::from_bits(TAG_UNDEFINED)
     } else {
         js_closure_call1(
             cb as *const ClosureHeader,
-            perry_runtime::closure::plain_call_receiver(),
+            JsThis::from_f64(source),
             controller_value(stream_id),
         )
     };
@@ -100,14 +101,19 @@ extern "C" fn readable_pull_microtask(
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// What a pull algorithm of the runtime returns when it calls [`pull_settled`]
+/// itself: the array hole, which no program value is.
+pub(super) const PULL_PARKED: u64 = 0x7FFC_0000_0000_0010;
+
 /// Call the source's `pull()` for a [`begin_pull`] that said yes. A stream
 /// that closed or errored since has no more use for it.
 unsafe fn run_pull(stream_id: usize) {
     let source = with_rs(RsRef(stream_id), |s| {
         s.pulling = s.pulling && s.state == ReadableState::Readable && s.pull_cb() != 0;
-        s.pulling.then(|| (s.pull_cb(), s.pull_returns_byte_chunk))
+        s.pulling
+            .then(|| (s.pull_cb(), s.source(), s.pull_returns_byte_chunk))
     });
-    let Some((cb, pull_returns_byte_chunk)) = source.flatten() else {
+    let Some((cb, source, pull_returns_byte_chunk)) = source.flatten() else {
         return;
     };
     // A Web Streams `pull()` that throws must ERROR the stream (its
@@ -127,12 +133,13 @@ unsafe fn run_pull(stream_id: usize) {
         } else {
             js_closure_call1(
                 cb as *const ClosureHeader,
-                perry_runtime::closure::plain_call_receiver(),
+                JsThis::from_f64(source),
                 controller_value(stream_id),
             )
         }
     });
     match pull_outcome {
+        Ok(result) if result.to_bits() == PULL_PARKED => {}
         Ok(result) if js_value_is_promise(result) != 0 => react(
             result,
             &held,
@@ -156,7 +163,7 @@ fn stream_closure(info: *const JsFunctionInfo, held: &state::Held<'_>) -> *mut C
 
 /// The source's `pull()` ended: it runs again only when something asked for
 /// more since it began.
-unsafe fn pull_settled(stream_id: usize) {
+pub(super) unsafe fn pull_settled(stream_id: usize) {
     if with_rs(RsRef(stream_id), |s| {
         s.pulling = false;
         std::mem::take(&mut s.pull_again)
@@ -204,6 +211,10 @@ pub(crate) unsafe fn maybe_pull(stream_id: usize) {
     if native::pull_native(stream_id) || !begin_pull(stream_id) {
         return;
     }
+    if let Some(owner) = with_rs(RsRef(stream_id), |s| s.owner_transform).flatten() {
+        transform::source_pull(TsRef(owner));
+        return;
+    }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id);
     let pull = stream_closure(
@@ -213,9 +224,9 @@ pub(crate) unsafe fn maybe_pull(stream_id: usize) {
     perry_runtime::builtins::js_queue_microtask(pull as i64);
 }
 
-/// The stream's iterable threw, or its transform was aborted, after the chunks
-/// just read: the stream errors once each of them reached the branches that
-/// wait for it. True when there is such an error, raised or not.
+/// The tee of the stream had a chunk on its way when the stream failed: it
+/// errors once that chunk reached the branches that wait for it. True when
+/// there is such an error, raised or not.
 pub(super) unsafe fn raise_error_after_chunks(stream_id: usize) -> bool {
     let waits = tee::tee_delivery_pending(stream_id);
     let error = with_rs(RsRef(stream_id), |s| {
@@ -240,20 +251,33 @@ pub(super) unsafe fn raise_error_after_chunks(stream_id: usize) -> bool {
 /// ReadableStreamDefaultControllerShouldCallPull: a waiting read justifies a
 /// pull, and so does a queue under the high water mark. A body consumer waits
 /// for every chunk, and a tee's source has a read waiting while a branch does.
+/// The settled `start()` asks again.
+pub(super) fn should_call_pull(stream_id: usize) -> bool {
+    let own = with_rs(RsRef(stream_id), |s| {
+        if s.state != ReadableState::Readable
+            || !s.started
+            || s.pending_error_after_chunks().is_some()
+        {
+            return Some(false);
+        }
+        (s.queue_total_size < s.high_water_mark
+            || s.body_consumer.is_some()
+            || s.read_request_count() != 0)
+            .then_some(true)
+    });
+    own.unwrap_or(Some(false))
+        .unwrap_or_else(|| byob::has_pending(stream_id) || tee::tee_source_read_waits(stream_id))
+}
+
 /// True marks the stream as pulling: the caller runs the pull, now or in a
 /// microtask, and the decision is not taken again there. A request made while
 /// a pull runs is remembered for [`pull_settled`].
 fn begin_pull(stream_id: usize) -> bool {
-    let read_waits = byob::has_pending(stream_id) || tee::tee_source_read_waits(stream_id);
+    let need = should_call_pull(stream_id);
     with_rs(RsRef(stream_id), |s| {
-        // The settled `start()` asks again.
-        if s.state != ReadableState::Readable || !s.started || s.pull_cb() == 0 {
+        if s.pull_cb() == 0 && s.owner_transform.is_none() {
             return false;
         }
-        let need = read_waits
-            || s.read_request_count() != 0
-            || s.body_consumer.is_some()
-            || s.queue_total_size < s.high_water_mark;
         if s.pulling {
             s.pull_again |= need;
             return false;
@@ -310,12 +334,16 @@ pub(super) unsafe fn settle_read_requests(stream_id: usize) {
         with_rs(RsRef(held.id()), |s| s.take_read_requests())
             .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
     );
-    for k in 0..objects::array_len(promises.get_nanbox_f64()) {
+    let count = objects::array_len(promises.get_nanbox_f64());
+    for k in 0..count {
         #[cfg(test)]
         super::pipe_gc::collect_at(super::pipe_gc::Point::IterResult);
         let result = build_iter_result(TAG_UNDEFINED, true);
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_resolve(p, f64::from_bits(result));
+    }
+    if count != 0 {
+        super::reader::release_ended_iterator(&held);
     }
 }
 
@@ -324,21 +352,11 @@ pub(super) unsafe fn error_pending(stream_id: usize, reason_bits: u64) {
     let reason = scope.root_nanbox_u64(reason_bits);
     let held = state::Held::new(&scope, stream_id);
     native::advance_body(stream_id);
-    // The detached batch, rooted as in close_pending.
-    let promises = scope.root_nanbox_f64(
-        with_rs(RsRef(held.id()), |s| s.take_read_requests())
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
-    );
-    for k in 0..objects::array_len(promises.get_nanbox_f64()) {
-        let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
-        js_promise_reject(p, f64::from_bits(reason.get_nanbox_u64()));
+    if super::reader::reject_read_requests(&held, &reason) {
+        super::reader::release_ended_iterator(&held);
     }
     byob::error_pending_byob(held.id(), reason.get_nanbox_u64());
     // ReadableStreamDefaultControllerError / ReadableByteStreamControllerError
-    // clear the source algorithms; on a TransformStream's readable side this
-    // is TransformStreamError, which clears the transformer's too.
+    // clear the source algorithms.
     readable_clear_algorithms(held.id());
-    if let Some(writable_id) = transform_writable_for_readable(held.id()) {
-        transform_clear_algorithms(writable_id);
-    }
 }

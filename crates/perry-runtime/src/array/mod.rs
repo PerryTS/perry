@@ -2,7 +2,7 @@
 mod alloc;
 mod append;
 pub use append::js_array_append_set;
-pub(crate) use append::try_append;
+pub(crate) use append::{try_append, try_fill_hole};
 #[cfg(test)]
 mod append_tests;
 mod buffer_receiver;
@@ -411,7 +411,8 @@ pub(crate) use self::alloc::{
     arraylike_has_no_indexed_properties, js_array_from_arraylike, js_array_from_string_codepoints,
 };
 pub(crate) use self::flat_clone::{
-    dense_spread_copy, dense_spread_source, flattenable_array_ptr, plain_call_spread_source,
+    dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
+    plain_call_spread_source,
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,

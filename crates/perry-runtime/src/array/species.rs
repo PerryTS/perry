@@ -109,11 +109,21 @@ pub(crate) unsafe fn default_species_is_certain(original: f64) -> bool {
     crate::gc_type_is_array!((*hdr).obj_type)
         && (*hdr)._reserved & crate::gc::GC_ARRAY_CUSTOM_PROTO == 0
         && !super::named_props::array_named_property_has_by_name(arr, "constructor")
-        && crate::object::get_accessor_descriptor(
-            crate::array::array_prototype_addr_if_resolved(),
-            "constructor",
-        )
-        .is_none()
+        // Unmodified prototypes still hold the realm's data properties.
+        && (crate::object::builtin_proto::pristine(
+            crate::object::builtin_proto::BuiltinProto::Array,
+        ) || inherited_constructor_is_data())
+}
+
+/// Neither `%Array.prototype%` nor `%Object.prototype%` holds `constructor`
+/// as an accessor, on prototypes the program has written.
+#[inline(never)]
+unsafe fn inherited_constructor_is_data() -> bool {
+    crate::object::get_accessor_descriptor(
+        crate::array::array_prototype_addr_if_resolved(),
+        "constructor",
+    )
+    .is_none()
         && !crate::object::descriptor_state::owner_key_is_accessor(
             crate::array::object_prototype_addr_if_resolved(),
             b"constructor",

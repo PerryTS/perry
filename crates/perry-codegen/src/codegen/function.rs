@@ -565,6 +565,10 @@ fn emit_public_spec_function_trampoline(
                     crate::collectors::SpecParamRep::F64 => guard.number = true,
                     crate::collectors::SpecParamRep::Boxed
                     | crate::collectors::SpecParamRep::NumberArray => {}
+                    // Only a static plan has this slot (`int_arg::raise`).
+                    crate::collectors::SpecParamRep::IntOrUndefined { .. } => {
+                        exact.push("false".to_string())
+                    }
                     // Guarded plans never carry TaPtr: its raw pointer contract is
                     // admitted only by construction at a direct call site.
                     crate::collectors::SpecParamRep::TaPtr { .. } => {
@@ -619,6 +623,9 @@ fn emit_public_spec_function_trampoline(
                     | crate::collectors::SpecParamRep::F64 => (DOUBLE, value.clone()),
                     crate::collectors::SpecParamRep::I32 => {
                         (I32, emit_typed_arg_to_raw(blk, TypedParamRep::I32, value))
+                    }
+                    crate::collectors::SpecParamRep::IntOrUndefined { .. } => {
+                        (I64, super::int_arg::encode(blk, value))
                     }
                     crate::collectors::SpecParamRep::TaPtr { .. } => {
                         let bits = blk.bitcast_double_to_i64(value);
@@ -786,16 +793,18 @@ pub(super) fn compile_function(
         // P2: `F$sig`'s registers take the signature's representations.
         Some(SpecFnPlan {
             signature: Some(sig),
+            reps,
             ..
         }) => f
             .params
             .iter()
-            .zip(sig.params.iter())
-            .map(|(p, rep)| {
-                (
-                    super::signature_entry::sig_llvm_ty(*rep),
-                    format!("%arg{}", p.id),
-                )
+            .zip(sig.params.iter().zip(reps))
+            .map(|(p, (rep, spec))| {
+                let ty = match spec {
+                    crate::collectors::SpecParamRep::IntOrUndefined { .. } => I64,
+                    _ => super::signature_entry::sig_llvm_ty(*rep),
+                };
+                (ty, format!("%arg{}", p.id))
             })
             .collect(),
         Some(plan) => f
@@ -1015,6 +1024,17 @@ pub(super) fn compile_function(
                     map.insert(p.id, slot);
                     continue;
                 }
+                Some(crate::collectors::SpecParamRep::IntOrUndefined { .. }) => {
+                    // An integer or `undefined`: no root, so the body's
+                    // integer copy folds onto the register.
+                    arg_name = super::int_arg::decode(blk, &arg_name);
+                    if !boxed_vars.contains(&p.id) {
+                        let slot = blk.alloca(DOUBLE);
+                        blk.store(DOUBLE, &arg_name, &slot);
+                        map.insert(p.id, slot);
+                        continue;
+                    }
+                }
                 _ => {}
             }
             let slot = super::arguments::store_param_slot(
@@ -1100,6 +1120,7 @@ pub(super) fn compile_function(
                 }
                 crate::collectors::SpecParamRep::Boxed
                 | crate::collectors::SpecParamRep::NumberArray
+                | crate::collectors::SpecParamRep::IntOrUndefined { .. }
                 | crate::collectors::SpecParamRep::F64 => {}
             }
         }
@@ -1191,6 +1212,7 @@ pub(super) fn compile_function(
                         (
                             None,
                             crate::collectors::SpecParamRep::Boxed
+                            | crate::collectors::SpecParamRep::IntOrUndefined { .. }
                             | crate::collectors::SpecParamRep::NumberArray,
                         ) => return None,
                     };
@@ -1685,7 +1707,11 @@ pub(super) fn compile_function(
         // i32 params (empty otherwise — identical to the pre-phase behavior).
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
-        iom: Default::default(),
+        iom: crate::expr::int_or_miss::State::with_registers(
+            spec_entry
+                .map(|plan| super::int_arg::registers(f, plan))
+                .unwrap_or_default(),
+        ),
         u8_lane_let: None,
         u8_miss_arm: None,
         exact_lane_locals: std::collections::HashMap::new(),
