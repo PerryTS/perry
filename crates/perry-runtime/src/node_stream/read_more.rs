@@ -32,6 +32,21 @@ pub(super) fn note_push(stream: f64) -> bool {
     false
 }
 
+/// The read marker of a stream whose `_read` threw: node's `errored`, which
+/// starts no `_read` again and emits no 'data', 'readable' or 'end'. It shows
+/// where `autoDestroy: false` keeps the stream. The program's own
+/// `emit("error")` does not set it.
+const READ_FAILED: f64 = 2.0;
+
+pub(super) fn mark_read_failed(stream: f64) {
+    set_hidden_value(stream, hidden_read_invoked_key(), READ_FAILED);
+}
+
+pub(super) fn read_failed(stream: f64) -> bool {
+    get_hidden_value(stream, hidden_read_invoked_key())
+        .is_some_and(|v| v.to_bits() == READ_FAILED.to_bits())
+}
+
 fn high_water_mark(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false))
 }

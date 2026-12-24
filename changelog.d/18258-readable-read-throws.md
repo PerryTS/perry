@@ -1,0 +1,1 @@
+An error thrown by a Readable's `read()` destroys the stream and is its `error` event, as in Node. It was thrown at whoever read the stream, which ended the program or left a `for await` or `pipeline()` without an answer.

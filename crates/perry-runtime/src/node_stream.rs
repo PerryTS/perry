@@ -328,6 +328,9 @@ extern "C" fn ns_readable_event_microtask(
         hidden_readable_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
     // automatic destroy can come before this tick, which node's never does.
     if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
@@ -791,6 +794,10 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         schedule_readable_end(stream);
         return f64::from_bits(TAG_FALSE);
     }
+    // node's `readableAddChunk` drops a chunk of an errored stream.
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_FALSE);
+    }
     if has_truthy_hidden(stream, hidden_ended_key()) {
         return f64::from_bits(TAG_FALSE);
     }
@@ -1058,6 +1065,9 @@ fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
     let jsval = JSValue::from_bits(chunk.to_bits());
     if jsval.is_null() || jsval.is_undefined() {
         return push_chunk(stream, chunk);
+    }
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_FALSE);
     }
     if has_truthy_hidden(stream, hidden_end_emitted_key()) {
         destroy_stream(stream, readable_unshift_after_end_error());

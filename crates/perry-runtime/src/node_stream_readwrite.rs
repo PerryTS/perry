@@ -411,6 +411,14 @@ pub(super) fn emit_readable_data_unchecked(stream: f64, chunk: f64) {
     write_chunk_to_pipe_destinations(stream.get_nanbox_f64(), chunk.get_nanbox_f64());
 }
 
+/// 'data' for a chunk taken from the buffer. After a failed `_read` node's
+/// `flow()` still takes the chunks, but emits none.
+fn emit_buffered_data(stream: f64, chunk: f64) {
+    if !super::read_more::read_failed(stream) {
+        emit_readable_data_unchecked(stream, chunk);
+    }
+}
+
 pub(super) fn flush_pending_readable_chunks(stream: f64) {
     let [flow, destroyed, ended, pending] = read_slots(
         stream,
@@ -489,7 +497,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             s.get_nanbox_f64(),
             chunk.get_nanbox_f64(),
         );
-        emit_readable_data_unchecked(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+        emit_buffered_data(s.get_nanbox_f64(), chunk.get_nanbox_f64());
         replaced |= super::follow_replaced_state(s.get_nanbox_f64());
     }
     if stream_hidden_ended(s.get_nanbox_f64())
@@ -910,7 +918,9 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
-    if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key()) {
+    if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key())
+        && !super::read_more::read_failed(s.get_nanbox_f64())
+    {
         if pending_readable_chunk_count(s.get_nanbox_f64()) > 0 {
             if !readable_is_paused(s.get_nanbox_f64()) {
                 flush_pending_readable_chunks(s.get_nanbox_f64());
@@ -1079,7 +1089,7 @@ pub(super) fn drain_readable_from_events(stream: f64) {
                 chunk,
             );
             let chunk = value_at(i);
-            emit_readable_data_unchecked(s.get_nanbox_f64(), chunk);
+            emit_buffered_data(s.get_nanbox_f64(), chunk);
             if stream_destroyed(s.get_nanbox_f64()) {
                 emit_destroyed_tail = true;
             }
@@ -1715,13 +1725,18 @@ fn invoke_read_once_inner(stream: f64, emit_default_error: bool) {
         Slot::ReadableSync,
         f64::from_bits(TAG_TRUE),
     );
-    unsafe {
-        let _ = crate::closure::native_call_value_this(
+    let args = [size];
+    let result = crate::exception::catch_js_throw(|| unsafe {
+        crate::closure::native_call_value_this(
             read.get_nanbox_f64(),
             crate::closure::JsThis::from_f64(s.get_nanbox_f64()),
-            [size].as_ptr(),
+            args.as_ptr(),
             1,
-        );
+        )
+    });
+    if let Err(error) = result {
+        super::read_more::mark_read_failed(s.get_nanbox_f64());
+        super::proto_methods::error_or_destroy(s.get_nanbox_f64(), error);
     }
     set_hidden_value(
         s.get_nanbox_f64(),

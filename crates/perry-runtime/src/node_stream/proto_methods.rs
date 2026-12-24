@@ -606,8 +606,35 @@ extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsTh
     }
     set_hidden_value(stream, hidden_error_key(), f64::from_bits(TAG_UNDEFINED));
     set_hidden_value(stream, Slot::DestroyError, f64::from_bits(TAG_UNDEFINED));
+    set_hidden_value(
+        stream,
+        hidden_read_invoked_key(),
+        f64::from_bits(TAG_UNDEFINED),
+    );
     refresh_readable_aborted_flag(stream);
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// node's `errorOrDestroy(stream, err)`: destroy the stream with the error, or
+/// only emit it when `autoDestroy` is off. A stream that is destroyed already
+/// keeps its first outcome.
+pub(super) fn error_or_destroy(stream: f64, err: f64) {
+    if stream_destroyed(stream) {
+        return;
+    }
+    if stream_auto_destroy_enabled(stream) {
+        destroy_stream(stream, err);
+    } else {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        let err = scope.root_nanbox_f64(err);
+        let error = literal_string_value(b"error");
+        let _ = event_emitter::emit_stream_event(
+            stream.get_nanbox_f64(),
+            error,
+            &[err.get_nanbox_f64()],
+        );
+    }
 }
 
 /// `Writable.prototype.pipe()`: node's `errorOrDestroy(this,
@@ -621,16 +648,7 @@ extern "C" fn ns_cannot_pipe0(_c: *const ClosureHeader, this: crate::closure::Js
     let err = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::error::js_error_new_with_message(s) as i64,
     ));
-    if stream_auto_destroy_enabled(stream.get_nanbox_f64()) {
-        destroy_stream(stream.get_nanbox_f64(), err.get_nanbox_f64());
-    } else {
-        let error = literal_string_value(b"error");
-        let _ = event_emitter::emit_stream_event(
-            stream.get_nanbox_f64(),
-            error,
-            &[err.get_nanbox_f64()],
-        );
-    }
+    error_or_destroy(stream.get_nanbox_f64(), err.get_nanbox_f64());
     f64::from_bits(TAG_UNDEFINED)
 }
 
