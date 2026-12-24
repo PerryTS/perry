@@ -36,13 +36,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http/incoming-message/client-set-encoding": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http/incoming-message/constructor-defaults": {
       "status": "parity_fail",
       "issue": null,
