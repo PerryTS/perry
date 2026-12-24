@@ -56,6 +56,19 @@ impl Model {
     }
 
     pub fn call_tok(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) {
+        self.call_tok_as(call, t, this_tok, false)
+    }
+
+    /// GeneratorResume / GeneratorResumeAbrupt (ECMA-262 27.5.3.3,
+    /// 27.5.3.4; AsyncGeneratorResume 27.6.3.x) of generator object `t`,
+    /// reached by its prototype's `next` / `return` / `throw` at `call`:
+    /// the one run of its body, with the generator as receiver. Every
+    /// other call of `t` is refused (R-GEN-NOT-CALLABLE, `call_tok`).
+    pub(crate) fn resume_generator(&mut self, call: CallId, t: Tok) {
+        self.call_tok_as(call, t, Some(t), true)
+    }
+
+    fn call_tok_as(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>, resume: bool) {
         // Rule R-FAM: a call of a family summary is the call of each member
         // it denotes, on the same receiver and arguments (ECMA-262 7.3.14:
         // the [[Call]] of the one member the key named), each through its
@@ -95,6 +108,21 @@ impl Model {
         }
         if self.is_native_value(t) {
             return self.foreign_call(call, t, this_tok);
+        }
+        // Rule R-GEN-NOT-CALLABLE: a generator object has no [[Call]]
+        // (`Model::generator_object`): the call throws a TypeError (7.3.13
+        // Call step 2) whatever its receiver, the generator itself too
+        // (`g.call(g)`); it binds nothing and its body does not run. Only
+        // the protocol's own entry resumes it (`resume_generator`), and the
+        // runtime's own run of a step (`Model::step_calls`).
+        if !resume && self.generator_object(t) && !self.step_calls.contains(&call) {
+            // Array.prototype.toString (23.1.3.36 step 3) calls `join`
+            // only if IsCallable: otherwise a String, no throw.
+            if self.tostring_join_calls.contains(&call) {
+                let ret = self.calls[call as usize].ret;
+                self.add_prim(ret, prim::STR);
+            }
+            return;
         }
         self.diagnostic_callee(call, t);
         if !self.named_own_member(call, t, this_tok) {
@@ -1372,6 +1400,10 @@ impl Model {
             // unit runs the body (a receiver of this unit escaped the
             // function through the `.constructor` rule and broke it). Until
             // the owner publishes the layout the result is unknown.
+            // Rule R-GEN-NOT-CALLABLE: a generator object has no
+            // [[Construct]] (7.3.15 Construct needs IsConstructor): `new`
+            // of it throws a TypeError, no instance is made.
+            TokKind::Func(..) if self.generator_object(t) => {}
             TokKind::Func(f, _) if self.foreign_ctor.contains_key(&f) => {
                 self.constructed.insert(f);
                 self.ctor_calls.insert(call);

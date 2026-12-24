@@ -141,7 +141,22 @@ impl Model {
         matches!(
             self.toks[t as usize],
             TokKind::Func(..) | TokKind::ClassObj(_) | TokKind::Bound(_) | TokKind::BuiltinFn(_)
-        )
+        ) && !self.generator_object(t)
+    }
+
+    /// Rule R-GEN-NOT-CALLABLE: `t` is a generator object (the model's
+    /// token of it is its step closure, `FuncInfo::gen_step`). It is an
+    /// ordinary object made by OrdinaryCreateFromConstructor (ECMA-262
+    /// 27.5.3.1 GeneratorStart's caller, 15.5.2 EvaluateGeneratorBody;
+    /// 27.6 for an async one): it has no [[Call]] and no [[Construct]], so
+    /// Call (7.3.13 step 2) and Construct of it throw a TypeError and
+    /// IsCallable (7.2.3) is false. Its body resumes only through
+    /// GeneratorResume / GeneratorResumeAbrupt (27.5.3.3, 27.5.3.4;
+    /// 27.6.3.x), which the prototype's `next` / `return` / `throw` reach
+    /// with the generator as their `this` (`Model::resume_generator`).
+    pub(crate) fn generator_object(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Func(f, _) if self.funcs[f as usize].gen_step())
+            && !self.gencall_sabotage
     }
 
     /// Rule TYPEOF-CALL: `typeof` of token `t` is surely "function" (an
