@@ -1812,9 +1812,8 @@ pub(super) fn emit_callee_binding_resolutions(
                 continue;
             }
             if ctx.boxed_vars.contains(&id) {
-                // The outer body can run the `var` again while this one runs:
-                // a generator that this body steps.
-                if module_rebinds.is_some_and(|rebinds| rebinds.initialized_vars.contains(&id)) {
+                // This body can step the generator that declares the `var`.
+                if module_rebinds.is_some_and(|rebinds| rebinds.resumed_vars.contains(&id)) {
                     continue;
                 }
                 let cell_bits =
