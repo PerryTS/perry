@@ -148,7 +148,11 @@ unsafe fn string_piece_for<const KEY: bool>(bits: u64) -> Option<Piece> {
     let escaped = super::simd::short_string_needs_escape(bytes);
     let heap = bits & crate::value::TAG_MASK == STRING_TAG;
     let units = if heap {
-        (*((bits & POINTER_MASK) as *const StringHeader)).utf16_len
+        let header = (bits & POINTER_MASK) as *const StringHeader;
+        if !KEY && crate::string::header_is_key_object(header) {
+            return None;
+        }
+        (*header).utf16_len
     } else {
         // The inline representation's length is a byte count. Non-ASCII
         // synthetic SSO values use the general path's decoding semantics.

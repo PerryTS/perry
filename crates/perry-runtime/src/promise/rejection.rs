@@ -466,6 +466,10 @@ fn report_unhandled(promise: *mut Promise) {
 /// the synchronous uncaught-throw handler (`exception::print_uncaught`). Falls back to ToString
 /// for non-Error reasons / empty stacks.
 fn print_unhandled_diagnostic(reason: f64) {
+    if let Some(text) = crate::builtins::inspected_key(reason) {
+        crate::agent_eprintln!("Uncaught (in promise) {text}");
+        return;
+    }
     let bits = reason.to_bits();
     if (bits >> 48) == 0x7FFD {
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;

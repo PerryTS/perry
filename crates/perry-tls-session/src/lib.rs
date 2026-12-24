@@ -442,8 +442,42 @@ pub fn cipher_names(suite: rustls::CipherSuite) -> (String, String) {
 }
 
 /// Parse a host into the rustls type, keeping Node's error text. An IP literal
-/// is a valid `ServerName`; rustls declines to send it as SNI itself.
+/// (including a URL-bracketed IPv6 literal such as `[::1]`) is a valid
+/// `ServerName`; rustls declines to send it as SNI itself.
 pub fn server_name(name: &str) -> Result<rustls::pki_types::ServerName<'static>, String> {
-    rustls::pki_types::ServerName::try_from(name.to_string())
+    let host = name
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .filter(|s| s.parse::<std::net::Ipv6Addr>().is_ok())
+        .unwrap_or(name);
+    rustls::pki_types::ServerName::try_from(host.to_string())
         .map_err(|_| format!("ERR_TLS_CERT_ALTNAME_INVALID: invalid servername {name:?}"))
+}
+
+#[cfg(test)]
+mod server_name_tests {
+    use super::rustls::pki_types::{IpAddr, Ipv6Addr, ServerName};
+    use super::server_name;
+
+    #[test]
+    fn bracketed_ipv6_url_host_parses_as_ip_server_name() {
+        let parsed = server_name("[::1]").expect("bracketed IPv6 literal should parse");
+        assert_eq!(
+            parsed,
+            ServerName::IpAddress(IpAddr::V6(Ipv6Addr::from(std::net::Ipv6Addr::LOCALHOST)))
+        );
+        assert_eq!(
+            server_name("::1").expect("bare IPv6 literal should parse"),
+            parsed
+        );
+    }
+
+    #[test]
+    fn non_ipv6_bracketed_host_is_still_rejected() {
+        let err = server_name("[not-an-ip]").unwrap_err();
+        assert_eq!(
+            err,
+            r#"ERR_TLS_CERT_ALTNAME_INVALID: invalid servername "[not-an-ip]""#
+        );
+    }
 }

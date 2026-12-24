@@ -174,7 +174,7 @@ pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value:
 
 /// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
 /// string that holds its key, and is an object to one.
-fn is_string(value: f64) -> bool {
+pub(crate) fn is_string(value: f64) -> bool {
     jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
 }
 
@@ -315,6 +315,17 @@ fn key_type(value: f64) -> Option<&'static str> {
 /// Whether `value` is a KeyObject or CryptoKey.
 pub fn is_key(value: f64) -> bool {
     key_type(value).is_some()
+}
+
+/// `String(value)` of a KeyObject or CryptoKey, for a body that takes the
+/// string of any object. `None` for any other value.
+pub fn key_string(value: f64) -> Option<&'static str> {
+    let addr = jv(value).is_pointer().then(|| jv(value).as_pointer::<u8>());
+    let crypto = addr.and_then(|addr| crate::buffer::crypto_key_meta(addr as usize));
+    is_key(value).then_some(match crypto {
+        Some(_) => "[object CryptoKey]",
+        None => "[object KeyObject]",
+    })
 }
 
 /// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A

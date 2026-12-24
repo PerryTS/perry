@@ -103,6 +103,10 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     if jsval.is_undefined() || jsval.is_null() {
         return 0;
     }
+    if let Some(text) = perry_runtime::validators::key_string(value) {
+        set_pending_fetch_body_content_type(Some(BODY_CONTENT_TYPE_TEXT_PLAIN.into()));
+        return js_string_from_bytes(text.as_ptr(), text.len() as u32) as i64;
+    }
     if jsval.is_any_string() {
         set_pending_fetch_body_content_type(Some(BODY_CONTENT_TYPE_TEXT_PLAIN.into()));
         return js_get_string_pointer_unified(value);

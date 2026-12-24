@@ -771,6 +771,14 @@ pub(crate) unsafe fn uncaught_native_error_report(eh: *mut crate::error::ErrorHe
     }
 }
 
+/// The text of a thrown object's `message` or `stack`.
+fn uncaught_member_text(value: f64) -> String {
+    crate::builtins::inspected_key(value).unwrap_or_else(|| {
+        let text = crate::value::js_jsvalue_to_string(value);
+        unsafe { string_header_to_string(text) }
+    })
+}
+
 /// Best-effort display of a thrown value for uncaught-exception reporting.
 /// Matches Node semantics roughly: Errors print `name: message` + stack,
 /// regular objects probe for `.message`/`.stack`, everything else goes
@@ -778,6 +786,10 @@ pub(crate) unsafe fn uncaught_native_error_report(eh: *mut crate::error::ErrorHe
 /// numbers, booleans, arrays, user `[Symbol.toPrimitive]`, etc.).
 pub(crate) fn print_uncaught(value: f64) {
     let bits = value.to_bits();
+    if let Some(text) = crate::builtins::inspected_key(value) {
+        crate::agent_eprintln!("Uncaught exception: {}", text);
+        return;
+    }
     let top16 = bits >> 48;
 
     if top16 == 0x7FFD {
@@ -811,8 +823,7 @@ pub(crate) fn print_uncaught(value: f64) {
                     ptr as *const crate::object::ObjectHeader,
                     stack_key as *const crate::string::StringHeader,
                 );
-                let msg_str_ptr = crate::value::js_jsvalue_to_string(msg_val);
-                let msg_str = unsafe { string_header_to_string(msg_str_ptr) };
+                let msg_str = uncaught_member_text(msg_val);
                 if !msg_str.is_empty() && msg_str != "undefined" {
                     crate::agent_eprintln!("Uncaught exception: {}", msg_str);
                 } else {
@@ -827,8 +838,7 @@ pub(crate) fn print_uncaught(value: f64) {
                         crate::agent_eprintln!("Uncaught exception: {}", obj_str);
                     }
                 }
-                let stack_str_ptr = crate::value::js_jsvalue_to_string(stack_val);
-                let stack_str = unsafe { string_header_to_string(stack_str_ptr) };
+                let stack_str = uncaught_member_text(stack_val);
                 if !stack_str.is_empty() && stack_str != "undefined" {
                     crate::agent_eprintln!("{}", stack_str);
                 }

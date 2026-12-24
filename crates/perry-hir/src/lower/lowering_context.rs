@@ -915,14 +915,13 @@ pub struct LoweringContext {
     /// symbol in the importer and drop every namespace member. Closes the zod
     /// `import { z }` breakage (zod's index does `import * as z; export { z }`).
     pub(crate) namespace_import_sources: std::collections::HashMap<String, String>,
-    /// Names of functions declared with `function*` — used to detect generator
-    /// calls in `for...of` so the iterator protocol loop is emitted instead of
-    /// the array-index loop.
+    /// Names bound to a `function*` somewhere in the module: a hint that a call
+    /// may return a generator. Another binding of the same name may be any
+    /// function, so a use must hold for every return value.
     pub(crate) generator_func_names: HashSet<String>,
-    /// Subset of `generator_func_names` that were `async function*`. Used by
-    /// the for-of generator-call path so it can wrap `__iter.next()` in
-    /// `await` (async generators always return `Promise<{value, done}>`).
-    pub(crate) async_generator_func_names: HashSet<String>,
+    /// The `function*` declarations, `true` for an `async` one. A call of such
+    /// a `FuncRef` does return a generator.
+    pub(crate) generator_func_ids: HashMap<FuncId, bool>,
     /// Names of nested `function*` declarations that are referenced by an
     /// EARLIER sibling statement in the same enclosing function/IIFE body
     /// (forward reference). Such a generator cannot use the top-level-Function

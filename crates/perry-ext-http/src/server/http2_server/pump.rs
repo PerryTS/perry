@@ -532,6 +532,7 @@ mod tests {
             session_handle,
             message: message.to_string(),
             code: None,
+            other_host: None,
         };
         let (closing, other) = (-71, -72);
         crate::server::http2_server::H2_DRAINED_EVENTS.with(|d| {

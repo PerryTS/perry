@@ -640,6 +640,29 @@ fn a_tunnelled_tls_session_names_the_target_not_the_proxy() {
     );
 }
 
+#[test]
+fn ipv6_url_strips_brackets_for_tls_servername() {
+    let target = url::Url::parse("https://[::1]:8443/x").expect("ipv6 target url");
+    let proxy = url::Url::parse("http://127.0.0.1:3128").expect("proxy url");
+    let ipv6_proxy = url::Url::parse("http://[::1]:3128").expect("ipv6 proxy url");
+
+    let (direct_peer, port, tls_host) = super::exchange::peer_and_tls_host(&target, None);
+    assert_eq!(direct_peer, "::1");
+    assert_eq!(port, 8443);
+    assert_eq!(tls_host, "::1");
+    assert!(crate::turnloop_tls_client::server_name(&tls_host).is_ok());
+
+    let (peer, proxy_port, proxied_tls_host) =
+        super::exchange::peer_and_tls_host(&target, Some(&proxy));
+    assert_eq!((peer.as_str(), proxy_port), ("127.0.0.1", 3128));
+    assert_eq!(proxied_tls_host, "::1");
+
+    let (ipv6_peer, ipv6_proxy_port, ipv6_proxied_tls_host) =
+        super::exchange::peer_and_tls_host(&target, Some(&ipv6_proxy));
+    assert_eq!((ipv6_peer.as_str(), ipv6_proxy_port), ("::1", 3128));
+    assert_eq!(ipv6_proxied_tls_host, "::1");
+}
+
 /// An `http` target behind the same proxy must NOT tunnel: it goes to the proxy
 /// as an ordinary request with an absolute-form line. Getting this wrong is
 /// invisible in a green build — the request still reaches somewhere.

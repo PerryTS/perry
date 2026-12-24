@@ -1202,8 +1202,7 @@ js_crypto_random_bytes_buffer	ptr	f64
 js_crypto_random_bytes_hex	ptr	f64
 js_crypto_random_fill_async	f64	f64,f64,f64,f64
 js_crypto_random_fill_sync	f64	f64,f64,f64
-js_crypto_random_int	f64	f64,f64
-js_crypto_random_int_async	f64	f64,f64,f64
+js_crypto_random_int_call	f64	f64,f64,f64
 js_crypto_random_nonce	ptr	
 js_crypto_random_uuid	ptr	f64
 js_crypto_random_uuidv7	ptr	
@@ -3821,6 +3820,7 @@ js_run_agent_pumps	i32s
 js_run_entry	void	i64,i32s
 js_run_module_init_catching	void	i64
 js_run_module_init_guarded	void	i64,i64
+js_run_native_callback_checkpoint	i32s	
 js_run_stdlib_pump	void	
 js_runtime_component_io_ops	ptr	
 js_runtime_describe_received	f64	f64

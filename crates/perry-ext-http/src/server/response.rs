@@ -1150,8 +1150,9 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
         }
         return server_stream::chunk_buffer(chunk, Some(encoding));
     }
-    if value.is_any_string() || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE
-    {
+    let is_bytes = value.is_any_string()
+        || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE;
+    if is_bytes && !crate::client_incoming_emitter::is_key(chunk) {
         return chunk;
     }
     if ends && (!open || !heap::truthy(chunk)) {

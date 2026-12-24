@@ -109,18 +109,25 @@ fn route_for(request: &tlc::Request, proxy: Option<&url::Url>) -> tlc::Route {
 /// just becomes absolute-form, which `Route::request_head` handles. TLS runs
 /// with the ORIGIN inside the tunnel, so its name is always the target's host,
 /// never the proxy's (#15624).
+fn unbracketed_host(url: &url::Url) -> String {
+    match url.host() {
+        Some(url::Host::Ipv6(addr)) => addr.to_string(),
+        _ => url.host_str().unwrap_or("").to_string(),
+    }
+}
+
 pub(super) fn peer_and_tls_host(url: &url::Url, proxy: Option<&url::Url>) -> (String, u16, String) {
-    let origin = url.host_str().unwrap_or("").to_string();
+    let origin_host = unbracketed_host(url);
     match proxy {
         Some(p) => (
-            p.host_str().unwrap_or("").to_string(),
+            unbracketed_host(p),
             p.port_or_known_default().unwrap_or(80),
-            origin,
+            origin_host,
         ),
         None => (
-            origin.clone(),
+            origin_host.clone(),
             url.port_or_known_default().unwrap_or(80),
-            origin,
+            origin_host,
         ),
     }
 }

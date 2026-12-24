@@ -182,6 +182,7 @@ pub extern "C" fn js_fs_write_file_callback(
         f64::from_bits(TAG_UNDEFINED)
     };
     let cb = callback_from_options_arg(arg2, arg3);
+    crate::fs::validate::refuse_key_data(content_value);
     unsafe {
         if let Some(err_val) = fs_callback_write_parent_error(path_value, "open") {
             call_cb_err1(cb, err_val);
@@ -211,6 +212,7 @@ pub extern "C" fn js_fs_append_file_callback(
         f64::from_bits(TAG_UNDEFINED)
     };
     let cb = callback_from_options_arg(arg2, arg3);
+    crate::fs::validate::refuse_key_data(content_value);
     unsafe {
         if let Some(err_val) = fs_callback_write_parent_error(path_value, "open") {
             call_cb_err1(cb, err_val);
