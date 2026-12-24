@@ -1,0 +1,76 @@
+//! A module or LLVM unit that fails says so in the progress lines when it
+//! fails, not only in the summary after the last module.
+
+use std::process::Command;
+
+fn compile_over_budget(units: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.ts");
+    std::fs::write(
+        dir.path().join("dep.ts"),
+        "export function pad(x: any) { return [x, String(x)]; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &entry,
+        "import { pad } from './dep';\n\
+         function twice(x: any) { return [pad(x), pad(x)]; }\n\
+         console.log(twice('a').length);\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .arg("compile")
+        .arg(&entry)
+        .args(["--no-cache", "--no-link", "-o"])
+        .arg(dir.path().join("out"))
+        .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+        .env("PERRY_MODULE_JOBS", "1")
+        .env("PERRY_CODEGEN_PROGRESS", "all")
+        .env("PERRY_CODEGEN_UNIT_TIMINGS", "1")
+        .env("PERRY_CODEGEN_UNITS", units)
+        // Every function that can collect is over this budget.
+        .env("PERRY_LL_RS4GC_MAX_INSTRS", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "the budget refuses the program");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn a_failed_module_is_named_before_the_last_module_finishes() {
+    let stderr = compile_over_budget("1");
+    let line = |found: &dyn Fn(&str) -> bool, what: &str| {
+        stderr
+            .lines()
+            .position(found)
+            .unwrap_or_else(|| panic!("no {what}:\n{stderr}"))
+    };
+    let failed = line(
+        &|l| l.starts_with("[perry] codegen: module ") && l.contains(" FAILED: "),
+        "failed module",
+    );
+    let last = line(&|l| l.contains("modules finished 2/2"), "last module");
+    assert!(failed < last, "{stderr}");
+    assert!(
+        !stderr
+            .lines()
+            .any(|l| l.contains("module job ") && l.contains(" finished in ")),
+        "both modules are over the budget:\n{stderr}"
+    );
+}
+
+#[test]
+fn a_failed_unit_is_not_reported_as_finished() {
+    let stderr = compile_over_budget("2");
+    let lines: Vec<&str> = stderr.lines().collect();
+    let failed = lines
+        .iter()
+        .position(|l| l.contains(": LLVM unit ") && l.contains(" FAILED ("))
+        .unwrap_or_else(|| panic!("no failed unit:\n{stderr}"));
+    let unit = lines[failed].split(" FAILED (").next().unwrap();
+    assert!(
+        !lines[failed + 1].starts_with(&format!("{unit} finished")),
+        "{stderr}"
+    );
+    assert!(stderr.contains("no object: codegen FAILED"), "{stderr}");
+}
