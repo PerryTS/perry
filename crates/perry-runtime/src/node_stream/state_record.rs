@@ -164,7 +164,7 @@ fn record_of(stream: f64) -> Option<*mut ArrayHeader> {
 
 /// # Safety
 /// `obj` is a live ordinary object.
-#[inline]
+#[inline(always)]
 unsafe fn record_of_object(obj: *mut ObjectHeader) -> Option<*mut ArrayHeader> {
     unsafe {
         // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
@@ -177,7 +177,7 @@ unsafe fn record_of_object(obj: *mut ObjectHeader) -> Option<*mut ArrayHeader> {
 }
 
 /// The record a `native_state` word names, when it names one.
-#[inline]
+#[inline(always)]
 fn record_in_word(word: u64) -> Option<*mut ArrayHeader> {
     is_stream_record_word(word).then(|| (word & crate::value::POINTER_MASK) as *mut ArrayHeader)
 }
@@ -509,7 +509,7 @@ const SHARED_STATE_SLOTS: [Slot; 6] = [
 
 /// Name the `_readableState` made for `stream` in its record.
 pub(super) fn hold_readable_state(stream: f64, state: f64) {
-    write_slot(stream, Slot::HeldReadableState, state);
+    initialize_slots(stream, &[(Slot::HeldReadableState, state)], &[]);
 }
 
 /// A program can give a stream the `_readableState` of another one (Next puts
@@ -536,17 +536,19 @@ pub(crate) fn follow_replaced_state(stream: f64) -> bool {
             return false;
         }
         // The same layout has the property at the same slot.
-        let slot =
-            super::constructors::instance_birth::state_object_slot(object, true).or_else(|| {
-                let place = f64::from_bits(word(Slot::HeldReadableStatePlace)) as u64;
-                (place >> 16 == u64::from((*object).parent_class_id))
-                    .then_some(place as u32 & 0xffff)
-            });
-        if let Some(slot) = slot
-            && *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(object as *mut _))
-                as *const u64)
-                .add(slot as usize)
-                == word(Slot::HeldReadableState)
+        let place = f64::from_bits(word(Slot::HeldReadableStatePlace)) as u64;
+        let slot = if place >> 16 == u64::from((*object).parent_class_id) {
+            place as usize & 0xffff
+        } else if let Some(slot) =
+            super::constructors::instance_birth::state_object_slot(object, true)
+        {
+            slot as usize
+        } else {
+            return look_for_replaced_state(stream, object);
+        };
+        if *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(object as *mut _)) as *const u64)
+            .add(slot)
+            == word(Slot::HeldReadableState)
         {
             return false;
         }
