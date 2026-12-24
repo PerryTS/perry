@@ -1075,7 +1075,8 @@ fn wrap_form(
         .join("\n");
     // The first, registry-backed require of a deferred target (see the case
     // above). `fallback` is a thunk: reading the import binding can initialize
-    // the target, so it is read only when the registry has no such module.
+    // the target, so it is read only when the registry has no such module. A JSON
+    // file has no cache entry in a closed program: the registry's value stands.
     let deferred_helper = if uses_deferred_helper.get() {
         r#"    function __perry_cjs_require_deferred(path, fallback, missing) {
         const childBefore = __perry_cjs_c[path];
@@ -1085,7 +1086,9 @@ fn wrap_form(
             required = __perry_require_path_module(path);
             const live = __perry_cjs_c[path];
             if (live !== undefined) required = live.exports;
-            else if (__perry_has_path_module(path)) required = __perry_cjs_reloader()(path);
+            else if (__perry_has_path_module(path)) {
+                if (__perry_cjs_open()) required = __perry_cjs_reloader()(path);
+            }
         } finally {
             __perry_cjs_set_pending(undefined);
         }
