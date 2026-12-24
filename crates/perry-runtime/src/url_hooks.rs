@@ -473,16 +473,17 @@ pub(crate) fn url_search_params_iterates_by_default(value: *const ObjectHeader) 
         .is_some_and(|f| f(value))
 }
 
-static URL_SEARCH_PARAMS_DEFAULT_ENTRIES: Hook<
-    fn(*mut ObjectHeader) -> Option<*mut crate::ArrayHeader>,
-> = Hook::empty();
-#[inline]
+/// The pairs an iteration of `value` yields when no program code sees it:
+/// its `[Symbol.iterator]` and the `next` of its iterator are the builtin ones.
 pub(crate) fn url_search_params_default_entries(
     value: *mut ObjectHeader,
 ) -> Option<*mut crate::ArrayHeader> {
-    URL_SEARCH_PARAMS_DEFAULT_ENTRIES
-        .get()
-        .and_then(|f| f(value))
+    (url_search_params_iterates_by_default(value)
+        && crate::object::iterator_prototypes::url_search_params_iterator_next_is_canonical())
+    .then(|| {
+        crate::value::js_nanbox_get_pointer(url_search_params_entries_arr(value))
+            as *mut crate::ArrayHeader
+    })
 }
 
 static TRY_READ_AS_SEARCH_PARAMS: Hook<fn(*mut ObjectHeader) -> Option<Vec<(String, String)>>> =
@@ -564,7 +565,6 @@ pub(crate) fn install_values() {
     JS_URL_TO_HTTP_OPTIONS.set(crate::url::node_compat::js_url_to_http_options);
     SHAPE_IS_URL_SEARCH_PARAMS.set(crate::url::search_params::shape_is_url_search_params);
     URL_SEARCH_PARAMS_ITERATES_BY_DEFAULT.set(crate::url::search_params::iterates_by_default);
-    URL_SEARCH_PARAMS_DEFAULT_ENTRIES.set(crate::url::search_params::default_entries);
     TRY_READ_AS_SEARCH_PARAMS.set(crate::url::search_params::try_read_as_search_params);
     TRY_URL_SEARCH_PARAMS_DYNAMIC_DISPATCH
         .set(crate::url::search_params::try_url_search_params_dynamic_dispatch);

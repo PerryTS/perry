@@ -627,8 +627,11 @@ fn append_pair(params: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
     let list = scope.root_nanbox_f64(
         params.with_mut_ptr::<ObjectHeader, _>(|params| entries_value(entries_array(params))),
     );
+    let before = list.get_nanbox_u64();
     push_entry(list, name, value);
-    set_list(params, list.get_nanbox_f64());
+    if list.get_nanbox_u64() != before {
+        set_list(params, list.get_nanbox_f64());
+    }
 }
 
 /// The entries array an `init` that is no object describes.
@@ -750,9 +753,14 @@ fn append_object_init(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64
     // Node compares with the method `this` has now, not with the intrinsic, and
     // reads it whatever `init` is: a replaced one still copies the list and is
     // never called.
-    let own = iterator_method_of(this.get_nanbox_f64());
+    let own = crate::value::js_nanbox_get_pointer(this.get_nanbox_f64()) as *mut ObjectHeader;
+    let same_method = if iterates_by_default(own) {
+        is_builtin_iterator(method.get_nanbox_f64())
+    } else {
+        iterator_method_of(this.get_nanbox_f64()).to_bits() == method.get_nanbox_u64()
+    };
     let source = crate::value::js_nanbox_get_pointer(init.get_nanbox_f64()) as *mut ObjectHeader;
-    if own.to_bits() == method.get_nanbox_u64()
+    if same_method
         && (shape_is_url_search_params(source)
             || url_search_params_backing_of(init.get_nanbox_f64()).is_some())
     {
@@ -1186,43 +1194,46 @@ pub extern "C" fn js_url_search_params_get_all(params: *mut ObjectHeader, name_v
     f64::from_bits(i64::cast_unsigned(result as i64))
 }
 
-/// Is `value` a URLSearchParams whose `[Symbol.iterator]` is the builtin one?
-/// The layout word it was born with says that it has no own member and kept
-/// its prototype, so only the prototype's member is read. A `false` proves
-/// nothing: the caller asks the method. Runs no code and allocates nothing.
+/// Is `value` a native params object, of a subclass or not, whose
+/// `[Symbol.iterator]` is the builtin one? A `false` proves nothing: the caller
+/// asks the method. Reads the own members of `value` and of its prototypes;
+/// runs no code and allocates nothing.
 pub(crate) fn iterates_by_default(value: *const ObjectHeader) -> bool {
-    // SAFETY: the header read classifies any address; the word is read only of
-    // an ordinary object, and the prototype it names is live.
+    if !shape_is_url_search_params(value) {
+        return false;
+    }
+    let symbol = crate::symbol::well_known_symbol("iterator") as usize;
+    let mut holder = value;
+    // SAFETY: `value` is a live ordinary object and so is each prototype the
+    // loop goes on to; nothing here can move them.
     unsafe {
-        if !crate::value::addr_class::try_read_gc_header(value as usize)
-            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
-            || (*value).parent_class_id != crate::object::runtime_layouts::URL_SEARCH_PARAMS::WORD
-        {
-            return false;
+        // The layout word of its birth says that `value` has no own member.
+        let mut own =
+            (*value).parent_class_id != crate::object::runtime_layouts::URL_SEARCH_PARAMS::WORD;
+        loop {
+            if own && let Some(method) = crate::object::shaped_symbols::own_private(holder, symbol)
+            {
+                return is_builtin_iterator(f64::from_bits(method));
+            }
+            own = true;
+            let prototype = crate::object::shapes::object_prototype_word(holder);
+            if !crate::value::JSValue::from_bits(prototype).is_pointer() {
+                return false;
+            }
+            holder = crate::value::js_nanbox_get_pointer(f64::from_bits(prototype)) as *const _;
+            if !crate::value::addr_class::try_read_gc_header(holder as usize)
+                .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+            {
+                return false;
+            }
         }
-        let prototype = crate::object::shapes::object_prototype_word(value);
-        if !crate::value::JSValue::from_bits(prototype).is_pointer() {
-            return false;
-        }
-        let prototype = crate::value::js_nanbox_get_pointer(f64::from_bits(prototype));
-        let symbol = crate::symbol::well_known_symbol("iterator") as usize;
-        crate::object::shaped_symbols::own_private(prototype as *const ObjectHeader, symbol)
-            .is_some_and(|method| {
-                crate::closure::is_closure_bits(method)
-                    && crate::closure::get_valid_func_ptr(crate::value::js_nanbox_get_pointer(
-                        f64::from_bits(method),
-                    ) as *const _)
-                        == usp_proto_entries as *const u8
-            })
     }
 }
 
-/// The `[name, value]` pairs of `value` when walking its iterator is
-/// unobservable: [`iterates_by_default`], and `next` is the builtin.
-pub(crate) fn default_entries(value: *mut ObjectHeader) -> Option<*mut ArrayHeader> {
-    (iterates_by_default(value)
-        && crate::object::iterator_prototypes::url_search_params_iterator_next_is_canonical())
-    .then(|| entries_array_of(pairs_array(value)))
+/// Is `method` the builtin `URLSearchParams.prototype[Symbol.iterator]`?
+fn is_builtin_iterator(method: f64) -> bool {
+    let method = crate::value::js_nanbox_get_pointer(method) as *const _;
+    crate::closure::get_valid_func_ptr(method) == usp_proto_entries as *const u8
 }
 
 // ---- #5961: the method surface for type-erased receivers ----
@@ -1625,6 +1636,25 @@ mod constructor_list_tests {
         let list = params.with_mut_ptr(get_url_search_params_entries);
         let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
         assert_eq!(list, [pair("mid", "1"), pair("b", "2")]);
+    }
+}
+
+#[cfg(test)]
+mod default_iteration_tests {
+    use super::*;
+
+    #[test]
+    fn an_own_iterator_ends_the_direct_walk() {
+        let _live = crate::gc::GcSuppressScope::new();
+        let params = js_url_search_params_new_empty();
+        assert!(iterates_by_default(params));
+        let value = crate::value::js_nanbox_pointer(params as i64);
+        let symbol = crate::symbol::well_known_symbol("iterator");
+        let symbol = crate::value::js_nanbox_pointer(symbol as i64);
+        let method = f64::from_bits(crate::value::TAG_UNDEFINED);
+        unsafe { crate::symbol::js_object_set_symbol_property(value, symbol, method) };
+        assert!(!iterates_by_default(params));
+        assert!(!iterates_by_default(crate::object::js_object_alloc(0, 0)));
     }
 }
 

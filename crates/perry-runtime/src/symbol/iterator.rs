@@ -268,6 +268,17 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     {
         return unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) };
     }
+    // A URLSearchParams whose method is the builtin one: what it would return.
+    {
+        let jsv = crate::value::JSValue::from_bits(val_h.get_nanbox_u64());
+        let params = jsv.as_pointer::<crate::object::ObjectHeader>();
+        if jsv.is_pointer() && crate::url_hooks::url_search_params_iterates_by_default(params) {
+            return crate::url_hooks::url_search_params_iterator(
+                params as *mut crate::object::ObjectHeader,
+                crate::url_hooks::USP_ITER_ENTRIES,
+            );
+        }
+    }
     // An arguments object is born with an own `@@iterator`,
     // %Array.prototype.values% (10.4.4.6 step 7). While it holds that value
     // the live arguments iterator is what the call returns; a replaced,
@@ -318,17 +329,6 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
             );
         }
         None => {}
-    }
-    // A URLSearchParams whose method is the builtin one: what it would return.
-    {
-        let jsv = crate::value::JSValue::from_bits(val_h.get_nanbox_u64());
-        let params = jsv.as_pointer::<crate::object::ObjectHeader>();
-        if jsv.is_pointer() && crate::url_hooks::url_search_params_iterates_by_default(params) {
-            return crate::url_hooks::url_search_params_iterator(
-                params as *mut crate::object::ObjectHeader,
-                crate::url_hooks::USP_ITER_ENTRIES,
-            );
-        }
     }
     // `class X extends Map | Set` instance — its default `[Symbol.iterator]`
     // yields the hidden backing collection's entries (Map) / values (Set),

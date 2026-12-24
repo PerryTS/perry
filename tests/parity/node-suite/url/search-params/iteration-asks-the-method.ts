@@ -62,6 +62,8 @@ delete prototype[Symbol.iterator];
 try { console.log([...(typed as any)]); } catch (error: any) { console.log("deleted", error.name); }
 Object.defineProperty(prototype, Symbol.iterator, removed);
 pairs("defined again", typed);
+(Inherits.prototype as any)[Symbol.iterator] = function* () { yield ["late", "4"]; };
+pairs("late on a subclass", new Inherits("a=1"));
 
 // The step is `next` of the iterator prototype.
 const steps: any = Object.getPrototypeOf(typed.entries());
