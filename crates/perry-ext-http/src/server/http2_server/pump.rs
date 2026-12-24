@@ -3,6 +3,8 @@
 
 use super::*;
 
+use std::collections::VecDeque;
+
 use perry_ffi::{get_handle, get_handle_mut};
 
 use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
@@ -219,26 +221,32 @@ pub(crate) fn process_pending_h2_events() -> i32 {
 /// Dispatch the events queued for `session_handle`, ahead of every other
 /// session's, which keep their place in the queue.
 fn process_session_h2_events(session_handle: i64) {
-    let events: Vec<Http2PendingEvent> = match H2_PENDING_EVENTS.lock() {
-        Ok(mut q) => q
-            .extract_if(.., |event| event_session(event) == Some(session_handle))
-            .collect(),
+    let count = match H2_PENDING_EVENTS.lock() {
+        Ok(mut pending) => session_events_first(session_handle, &mut pending),
         Err(_) => return,
     };
-    let count = events.len();
-    // In the scanned queue's front for the same reason as above.
-    super::H2_DRAINED_EVENTS.with(|d| {
-        let mut d = d.borrow_mut();
-        for event in events.into_iter().rev() {
-            d.push_front(event);
-        }
-    });
     for _ in 0..count {
         let Some(event) = super::H2_DRAINED_EVENTS.with(|d| d.borrow_mut().pop_front()) else {
             break;
         };
         dispatch_h2_event(event);
     }
+}
+
+/// Move the events of `session_handle` to the front of the scanned queue and
+/// count them. A listener the pump called can close the session while its later
+/// events wait there, ahead of those still pending.
+fn session_events_first(session_handle: i64, pending: &mut Vec<Http2PendingEvent>) -> usize {
+    let own = |event: &Http2PendingEvent| event_session(event) == Some(session_handle);
+    super::H2_DRAINED_EVENTS.with(|d| {
+        let mut d = d.borrow_mut();
+        let (mut first, rest): (VecDeque<_>, VecDeque<_>) = d.drain(..).partition(own);
+        first.extend(pending.extract_if(.., |event| own(event)));
+        let count = first.len();
+        first.extend(rest);
+        *d = first;
+        count
+    })
 }
 
 /// The session an event belongs to.
@@ -287,7 +295,8 @@ fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     });
 }
 
-/// Run one queued event and the microtasks its listeners left.
+/// Run one queued event and the microtasks its listeners left. The timer, poll
+/// and check phases wait for the loop: they can deliver the session's close.
 fn dispatch_h2_event(event: Http2PendingEvent) {
     let session_listeners = |session_handle: i64, event: &str| {
         get_handle::<Http2SessionHandle>(session_handle)
@@ -437,7 +446,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             perry_ext_net::socket_error_value(&syscall, &code, target.as_ref())
         }),
     }
-    unsafe { js_promise_run_microtasks() };
+    unsafe { js_promise_run_microtasks_await_loop() };
 }
 
 #[cfg(test)]
@@ -507,5 +516,36 @@ mod tests {
         // Keep the handles visibly used so future cleanup instrumentation
         // cannot optimize this into a single-pair test.
         assert_ne!(client_a, client_b);
+    }
+
+    /// A close delivered while the pump is between two events of the session
+    /// finds the later one in the drained queue.
+    #[test]
+    fn a_session_takes_its_drained_events_before_its_pending_ones() {
+        let event = |session_handle: i64, message: &str| Http2PendingEvent::ClientError {
+            session_handle,
+            message: message.to_string(),
+            code: None,
+        };
+        let (closing, other) = (-71, -72);
+        crate::server::http2_server::H2_DRAINED_EVENTS.with(|d| {
+            let mut d = d.borrow_mut();
+            d.clear();
+            d.extend([event(other, "other"), event(closing, "drained")]);
+        });
+        let mut pending = vec![event(other, "waiting"), event(closing, "pending")];
+
+        assert_eq!(session_events_first(closing, &mut pending), 2);
+        assert_eq!(pending.len(), 1);
+        let order: Vec<String> = crate::server::http2_server::H2_DRAINED_EVENTS.with(|d| {
+            d.borrow_mut()
+                .drain(..)
+                .filter_map(|event| match event {
+                    Http2PendingEvent::ClientError { message, .. } => Some(message),
+                    _ => None,
+                })
+                .collect()
+        });
+        assert_eq!(order, ["drained", "pending", "other"]);
     }
 }
