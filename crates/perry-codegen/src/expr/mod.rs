@@ -611,9 +611,11 @@ pub(crate) struct FnCtx<'a> {
     /// This one is **taken** (`mem::take`) at the top of
     /// [`dispatch::lower_expr`], so it reaches exactly one expression — the one
     /// the statement is made of — and every operand lowered beneath it reads
-    /// `false`. Handlers that need it receive it as a parameter rather than
-    /// reading the field, because they consult it *after* lowering their
-    /// operands, by which point the field has been taken again.
+    /// `false`, but for an operand whose value would only be that discarded
+    /// value: `&&`, `||`, `??`, `?:` and `,` set it again for that operand, and
+    /// `void` sets it always. Handlers that need it receive it as a parameter
+    /// rather than reading the field, because they consult it *after* lowering
+    /// their operands, by which point the field has been taken again.
     pub discard_this_expr: bool,
     /// SNAP census frame: the two innermost expressions `lower_expr` is
     /// lowering, saved and restored by each lowering. A `process.env` /

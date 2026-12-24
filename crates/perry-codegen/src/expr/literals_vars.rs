@@ -448,6 +448,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // undefined. Used both as `void 0` (a common idiom for `undefined`)
         // and `void (sideEffect = 42)` for discarding an assignment value.
         Expr::Void(operand) => {
+            ctx.discard_this_expr = true;
             let _ = lower_expr(ctx, operand)?;
             Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
         }

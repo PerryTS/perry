@@ -249,7 +249,7 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
     )
 }
 
-pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     match expr {
         Expr::PrivateLexicalBrand(value) => {
             let value = lower_expr(ctx, value)?;
@@ -305,7 +305,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     return Ok(v);
                 }
             }
-            lower_logical(ctx, *op, left, right)
+            lower_logical(ctx, *op, left, right, value_discarded)
         }
 
         // -------- arr.filter(callback) --------

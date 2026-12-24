@@ -242,7 +242,7 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 super::property_get::lower(ctx, expr)
             }
         },
-        Expr::Conditional { .. } => super::conditional::lower(ctx, expr),
+        Expr::Conditional { .. } => super::conditional::lower(ctx, expr, value_discarded),
         Expr::ArrayPush { .. } | Expr::ArrayPushSpread { .. } => {
             super::array_push::lower(ctx, expr, value_discarded)
         }
@@ -329,7 +329,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::RegExpDynamic { .. }
         | Expr::ObjectSpread { .. }
         | Expr::ObjectAssign { .. }
-        | Expr::SetNewFromArray(..) => super::logical_collections::lower(ctx, expr),
+        | Expr::SetNewFromArray(..) => {
+            super::logical_collections::lower(ctx, expr, value_discarded)
+        }
         Expr::StaticMethodCall { .. } => super::static_method::lower(ctx, expr),
         Expr::ClassMethodHome { .. }
         | Expr::SuperMethodCall { .. }
@@ -381,7 +383,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::JsonIsRawJson(..)
         | Expr::JsonParseTyped { .. }
         | Expr::JsonParseReviver { .. }
-        | Expr::JsonParseWithReviver(..) => super::instance_misc1::lower(ctx, expr),
+        | Expr::JsonParseWithReviver(..) => {
+            super::instance_misc1::lower(ctx, expr, value_discarded)
+        }
         Expr::DateNew(..)
         | Expr::BoxedPrimitiveNew { .. }
         | Expr::ArrayFind { .. }

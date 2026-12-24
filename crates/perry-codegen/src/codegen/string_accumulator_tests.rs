@@ -14,7 +14,7 @@
 
 use crate::{compile_module, CompileOptions};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Stmt};
+use perry_hir::{BinaryOp, Expr, Function, LogicalOp, Module, ModuleInitKind, Stmt};
 
 const ACC: u32 = 10;
 
@@ -134,7 +134,11 @@ fn probe_ir(module: Module) -> String {
 }
 
 fn self_append(rhs: Expr) -> Stmt {
-    Stmt::Expr(Expr::LocalSet(
+    Stmt::Expr(append_expr(rhs))
+}
+
+fn append_expr(rhs: Expr) -> Expr {
+    Expr::LocalSet(
         ACC,
         Box::new(Expr::Binary {
             byte_offset: 0,
@@ -142,7 +146,33 @@ fn self_append(rhs: Expr) -> Stmt {
             left: Box::new(Expr::LocalGet(ACC)),
             right: Box::new(rhs),
         }),
-    ))
+    )
+}
+
+/// `output += "tok"` as an operand whose value is the whole expression's.
+fn operand_forms() -> Vec<(&'static str, Expr)> {
+    let append = || Box::new(append_expr(Expr::String("tok".to_string())));
+    let logical = |op| Expr::Logical {
+        op,
+        left: Box::new(Expr::MathRandom),
+        right: append(),
+        byte_offset: 0,
+    };
+    vec![
+        ("&&", logical(LogicalOp::And)),
+        ("||", logical(LogicalOp::Or)),
+        ("??", logical(LogicalOp::Coalesce)),
+        (
+            "?:",
+            Expr::Conditional {
+                condition: Box::new(Expr::MathRandom),
+                then_expr: append(),
+                else_expr: append(),
+                byte_offset: 0,
+            },
+        ),
+        (",", Expr::Sequence(vec![Expr::MathRandom, *append()])),
+    ]
 }
 
 const APPEND: &str = "call i64 @js_string_append_known_heap(";
@@ -213,4 +243,57 @@ fn a_length_read_of_the_accumulator_does_not_demote() {
         "`output.length` cannot hand the string anywhere; demoting there makes the \
          next append copy the whole accumulator:\n{ir}"
     );
+}
+
+#[test]
+fn an_append_whose_value_no_one_reads_keeps_its_owner_in_every_operand_position() {
+    let mut forms = operand_forms();
+    let nested = Expr::Logical {
+        op: LogicalOp::And,
+        left: Box::new(Expr::MathRandom),
+        right: Box::new(Expr::Sequence(
+            forms.iter().map(|(_, form)| form.clone()).collect(),
+        )),
+        byte_offset: 0,
+    };
+    forms.push(("nested", nested));
+    for (form, expr) in forms {
+        let ir = probe_ir(module(
+            Expr::String(String::new()),
+            vec![Stmt::Expr(expr), Stmt::Return(None, 0)],
+        ));
+        assert!(ir.contains(APPEND), "`{form}`:\n{ir}");
+        assert_eq!(
+            ir.matches(DEMOTE).count(),
+            0,
+            "`{form}` as a statement hands the string to no one; marking it held makes \
+             the next append copy the whole accumulator:\n{ir}"
+        );
+    }
+}
+
+#[test]
+fn void_reads_no_value_so_its_append_keeps_its_owner_even_when_void_is_used() {
+    let append = append_expr(Expr::String("tok".to_string()));
+    let ir = probe_ir(module(
+        Expr::String(String::new()),
+        vec![Stmt::Return(Some(Expr::Void(Box::new(append))), 0)],
+    ));
+    assert!(ir.contains(APPEND), "{ir}");
+    assert_eq!(ir.matches(DEMOTE).count(), 0, "{ir}");
+}
+
+#[test]
+fn an_append_whose_value_is_read_through_an_operand_marks_the_string_held() {
+    for (form, expr) in operand_forms() {
+        let ir = probe_ir(module(
+            Expr::String(String::new()),
+            vec![Stmt::Return(Some(expr), 0)],
+        ));
+        assert!(
+            ir.contains(DEMOTE),
+            "returning `{form}` names the accumulator a second time; the next append \
+             would rewrite the returned string:\n{ir}"
+        );
+    }
 }
