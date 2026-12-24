@@ -35,3 +35,18 @@ t("selfnew", () => { const mk = (B: any) => { class Z extends B { x: any; n: any
 t("callother", () => { const mk = (B: any) => class extends B { x: any; m() { return super.v(); } constructor(o: any) { super(); this.x = [super.v(), o ? o.m() : 0, o ? (this as any).m.call(o) : 0, super.v()]; } }; const A: any = mk(B1), B: any = mk(B2); const a = new A(), b = new B(); return [new A(b).x, new B(a).x]; });
 t("spread", () => { const mk = (B: any) => class extends B { x: any; constructor(...a: any[]) { super(); this.x = super.sum(...a); } }; class U { sum(...a: number[]) { return a.length; } } class W { sum(...a: number[]) { return -a.length; } } return [new (mk(U) as any)(1, 2).x, new (mk(W) as any)(1, 2).x]; });
 D.z().then((v) => console.log("z", v));
+
+// The first evaluation, constructed inside the constructor of a later one.
+function nest(Base: any, other?: any): any {
+  return class Nested extends Base {
+    inner: any = other ? new other() : null;
+    kind = super.v();
+  };
+}
+class Named1 { name = "one"; v() { return "v1"; } }
+class Named2 { name = "two"; v() { return "v2"; } }
+const first = nest(Named1);
+const second = nest(Named2, first);
+const outer = new (nest(Named1, second))();
+console.log(outer.name, outer.kind, outer.inner.name, outer.inner.kind);
+console.log(outer.inner.inner.name, outer.inner.inner.kind);

@@ -458,6 +458,9 @@ pub use class_meta_registry::{
     js_register_class_extends_error, js_register_class_generic_origin,
     js_register_class_has_instance, js_register_class_to_string_tag,
 };
+pub(crate) use class_registry::evaluation_heritage::{
+    active_class_evaluations_check_marks, active_class_evaluations_unwind_to,
+};
 #[cfg(test)]
 pub(crate) use descriptor_state::test_may_have_descriptor_entry;
 pub(crate) use descriptor_state::{
@@ -2179,6 +2182,13 @@ mod address_free_slots_tests;
 pub(crate) mod property_ops;
 
 pub(crate) mod url_layout;
+
+#[cfg(any(test, target_os = "wasi"))]
+pub(crate) use class_registry::evaluation_heritage::active_class_evaluations_restore_depth;
+#[cfg(test)]
+pub(crate) use class_registry::evaluation_heritage::{
+    active_class_evaluations_depth, push_active_class_evaluation_at,
+};
 
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use this_binding::{
