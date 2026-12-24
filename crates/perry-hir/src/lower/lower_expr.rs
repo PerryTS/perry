@@ -38,7 +38,9 @@ mod stream_module_value_tests;
 pub(crate) use arm_bin::lower_bin_expr;
 pub(crate) use arm_class::lower_class_expr;
 pub(crate) use arm_ident::{class_binding_read, lower_ident_expr};
-pub(crate) use arm_optchain::lower_opt_chain_expr;
+pub(crate) use arm_optchain::{
+    lower_chain_reference_call, lower_opt_chain_expr, parenthesized_chain_member,
+};
 pub(crate) use arm_unary::lower_unary_expr;
 pub(crate) use assignment::lower_expr_assignment;
 #[cfg(test)]
@@ -512,6 +514,13 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
                     let args = call_args.into_iter().map(CallArg::Expr).collect();
                     let at = tagged.span.lo.0;
                     return expr_call::lower_super_member_call(ctx, super_prop, home, args, at);
+                }
+            }
+
+            if let Some(chain) = parenthesized_chain_member(&tagged.tag) {
+                let args = call_args.iter().cloned().map(CallArg::Expr).collect();
+                if let Some(call) = lower_chain_reference_call(ctx, chain, args)? {
+                    return Ok(call);
                 }
             }
 

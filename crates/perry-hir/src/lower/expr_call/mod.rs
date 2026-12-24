@@ -21,6 +21,7 @@ use crate::ir::*;
 use crate::lower_types::extract_ts_type_with_ctx;
 use crate::types::Type;
 
+use super::lower_expr::{lower_chain_reference_call, parenthesized_chain_member};
 use super::{lower_expr, LoweringContext};
 
 /// A remaining qualified name does not establish an Array receiver.
@@ -656,6 +657,14 @@ fn lower_call_inner(
             Ok(Expr::SuperCall(args, call.span.lo.0))
         }
         ast::Callee::Expr(expr) => {
+            if let Some(chain) = parenthesized_chain_member(expr) {
+                let args = spread_args
+                    .clone()
+                    .unwrap_or_else(|| args.iter().cloned().map(CallArg::Expr).collect());
+                if let Some(call) = lower_chain_reference_call(ctx, chain, args)? {
+                    return Ok(call);
+                }
+            }
             // Check for super.method() call
             if let ast::Expr::SuperProp(super_prop) = unwrap_call_callee_ts_wrappers(expr) {
                 if let Some(home) = super_call_home(ctx, &super_prop.prop) {
