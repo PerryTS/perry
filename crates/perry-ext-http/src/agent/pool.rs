@@ -310,7 +310,7 @@ fn position(values: &[f64], value: f64) -> Option<usize> {
         .position(|other| other.to_bits() == value.to_bits())
 }
 
-fn has(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
+fn holds(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
     if let Some(unread) = unread(agent, list) {
         return values(unread, key).is_some_and(|values| position(values, value).is_some());
     }
@@ -490,7 +490,7 @@ unsafe extern "C" fn on_timeout(closure: *const RawClosureHeader, _: JsThis) -> 
     let [agent, socket] = [0, 1].map(|index| scope.root_nanbox(capture(closure, index)));
     let idle = keys(&agent, List::Free)
         .iter()
-        .any(|key| has(&agent, List::Free, key, socket.get()));
+        .any(|key| holds(&agent, List::Free, key, socket.get()));
     if idle {
         unsafe { call_method(socket.get(), "destroy", &[]) };
     }
