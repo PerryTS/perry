@@ -132,6 +132,8 @@ A program can open the connections itself, as in Node:
   `agent.removeAllListeners("free")` takes it off. When a socket closes, the
   Agent's `removeSocket` runs. A socket serves the next request only after the
   program read the response before it.
+- On WASI, before reusing a socket the Agent checks for unread data, an
+  end of stream or a socket error. If any is pending, it discards the socket.
 - A request that takes a kept socket just as the server closes it fails with
   `ECONNRESET`; it is not sent again. `req.reusedSocket` tells the program that
   it may retry.
