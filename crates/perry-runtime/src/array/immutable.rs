@@ -481,10 +481,8 @@ pub extern "C" fn js_array_copy_within(
     let scope = crate::gc::RuntimeHandleScope::new();
     let args = scope.root_args(&[target, start, end]);
     let arr_h = scope.root_raw_mut_ptr(arr);
-    let (t, _) =
-        arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(args.at(0), len_i64));
-    let (s, _) =
-        arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(args.at(1), len_i64));
+    let t = copy_within_relative_index(args.at(0), len_i64);
+    let s = copy_within_relative_index(args.at(1), len_i64);
     let (e, arr) = arr_h.across_mut::<ArrayHeader, _>(|| {
         if has_end != 0 && !crate::value::JSValue::from_bits(end.to_bits()).is_undefined() {
             copy_within_relative_index(args.at(2), len_i64)
