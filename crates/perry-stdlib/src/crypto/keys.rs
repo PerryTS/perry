@@ -62,7 +62,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     alg_ptr: i64,
     options_bits: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let alg = String::from_utf8(bytes_from_ptr(alg_ptr))
+    let alg = String::from_utf8(name_bytes_from_ptr(alg_ptr))
         .unwrap_or_default()
         .to_ascii_lowercase();
     let aes = match alg.as_str() {

@@ -121,7 +121,7 @@ pub(super) unsafe fn create_cipher_handle(
     encrypt: bool,
 ) -> f64 {
     // A throw skips Rust drops, so every copied input is released first.
-    let alg_bytes = bytes_from_ptr(alg_ptr);
+    let alg_bytes = name_bytes_from_ptr(alg_ptr);
     let kind = CipherKind::parse(std::str::from_utf8(&alg_bytes).unwrap_or(""));
     drop(alg_bytes);
     let Some(kind) = kind else {
@@ -131,7 +131,12 @@ pub(super) unsafe fn create_cipher_handle(
             "ERR_CRYPTO_UNKNOWN_CIPHER",
         );
     };
-    let iv = utf8_bytes_from_ptr(iv_ptr);
+    // `null` stands for no IV.
+    let iv = if is_absent(iv_ptr) {
+        Vec::new()
+    } else {
+        utf8_bytes_from_ptr(iv_ptr)
+    };
     // node validates the IV before the key. GCM accepts any non-empty IV,
     // ChaCha20-Poly1305 a 96-bit nonce (RFC 8439), ECB none, key wrap 8
     // bytes and CBC one block.
@@ -396,11 +401,11 @@ unsafe fn create_checked_cipher(alg: f64, key: f64, iv: f64, options: f64, encry
     let iv_root = iv;
     let iv = iv_root.get_nanbox_f64();
     let iv_value = JSValue::from_bits(iv.to_bits());
-    let iv_addr = (iv.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
     if !iv_value.is_null()
         && !iv_value.is_any_string()
         && !perry_runtime::validators::is_buffer_like(iv)
-        && !(iv_addr >= 0x1000 && perry_runtime::buffer::is_any_array_buffer(iv_addr))
+        && !perry_runtime::buffer::object_address(iv)
+            .is_some_and(perry_runtime::buffer::is_any_array_buffer)
     {
         perry_runtime::validators::throw_invalid_arg_type(
             "iv",

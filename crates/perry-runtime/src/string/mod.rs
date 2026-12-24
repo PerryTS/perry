@@ -488,6 +488,19 @@ pub extern "C" fn js_get_empty_string() -> *const StringHeader {
     &PERRY_EMPTY_STRING as *const StringHeader
 }
 
+/// Whether the address `addr` of a native argument, as `js_ffi_arg_ptr` returns
+/// it, is that of a string.
+///
+/// # Safety
+/// `addr` comes from a reference or a string, not from a number, and is not
+/// that of a buffer: a small one has no header.
+pub unsafe fn is_string_argument(addr: usize) -> bool {
+    addr == js_get_empty_string() as usize
+        || !crate::value::addr_class::is_handle_band(addr)
+            && unsafe { (*crate::gc::header_from_trusted_user_ptr(addr as *const u8)).obj_type }
+                == crate::gc::GC_TYPE_STRING
+}
+
 /// Check if a pointer is valid (not null and not a small invalid value from bad NaN-unboxing).
 /// When codegen extracts a "pointer" from TAG_UNDEFINED (0x7FFC_0000_0000_0001), the lower
 /// 48-bit AND yields 1, which passes is_null() but crashes on dereference.

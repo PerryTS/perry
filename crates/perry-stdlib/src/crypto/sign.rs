@@ -45,8 +45,9 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
     use hmac::{Hmac, KeyInit, Mac};
     type HmacSha256 = Hmac<Sha256>;
 
-    let key = secret_bytes_from_ptr(key_ptr);
+    // The key last: a throw skips destructors.
     let data = utf8_bytes_from_ptr(data_ptr);
+    let key = secret_bytes_from_ptr(key_ptr);
     let mut mac = match HmacSha256::new_from_slice(&key) {
         Ok(m) => m,
         Err(_) => return alloc_buffer_from_slice(&[]),
@@ -196,8 +197,11 @@ impl NamedDigest {
     }
 }
 
-/// The checked bytes of [`ml_dsa_context`].
+/// The checked bytes of [`ml_dsa_context`]; none when it was not given.
 unsafe fn context_bytes(context: f64) -> Result<Vec<u8>, OneShotError> {
+    if JSValue::from_bits(context.to_bits()).is_undefined() {
+        return Ok(Vec::new());
+    }
     let context = argument_bytes(context);
     if context.len() > 255 {
         return Err(OneShotError::ContextTooLong);
@@ -249,7 +253,10 @@ unsafe fn sign_one_shot(
 unsafe fn ml_dsa_context(key: &perry_runtime::gc::RuntimeHandle) -> f64 {
     let context = object_field_value(key.get_nanbox_f64().to_bits(), b"context");
     let value = f64::from_bits(context.bits());
-    if !context.is_undefined() && (context.is_any_string() || !is_byte_source(value)) {
+    if !context.is_undefined()
+        && (!perry_runtime::validators::is_buffer_like(value)
+            || perry_runtime::validators::is_key(value))
+    {
         perry_runtime::validators::throw_invalid_arg_type(
             "options.context",
             "an instance of Buffer, TypedArray, or DataView",

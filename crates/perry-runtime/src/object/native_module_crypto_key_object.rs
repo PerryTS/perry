@@ -1,4 +1,3 @@
-use crate::value::value_addr;
 use crate::JSValue;
 
 fn invalid_key(value: f64) -> ! {
@@ -39,7 +38,7 @@ fn conversion_failed(detail: &str) -> ! {
 /// secret CryptoKey whose backing buffer is not in this thread's buffer registry, also
 /// convert (#6302).
 pub(super) unsafe fn key_object_from(value: f64) -> f64 {
-    let addr = value_addr(value);
+    let addr = crate::buffer::object_address(value).unwrap_or_else(|| invalid_key(value));
     let Some((_algo, _hash, kind, _extractable, _usages, _bit_length)) =
         crate::buffer::crypto_key_meta(addr)
     else {

@@ -56,35 +56,51 @@ pub(super) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<Vec<
 }
 
 /// Copy a byte value through the scoped API, or read a crypto string argument
-/// as it is stored: a caller that knows its encoding decodes it.
+/// as it is stored: a caller that knows its encoding decodes it. Any other
+/// value throws, as an empty copy would be used like the bytes of an argument.
 pub(super) unsafe fn bytes_from_ptr(ptr: i64) -> Vec<u8> {
-    argument_from_ptr(ptr, <[u8]>::to_vec)
+    argument_from_ptr(ptr, "data", <[u8]>::to_vec)
+}
+
+/// [`bytes_from_ptr`] of an argument that names something: empty when it is
+/// absent, which its caller refuses like any unknown name.
+pub(super) unsafe fn name_bytes_from_ptr(ptr: i64) -> Vec<u8> {
+    if is_absent(ptr) {
+        return Vec::new();
+    }
+    argument_from_ptr(ptr, "name", <[u8]>::to_vec)
+}
+
+/// Whether the argument `ptr` is `null`, `undefined` or no reference at all.
+pub(super) fn is_absent(ptr: i64) -> bool {
+    (ptr as usize) < 0x1000
 }
 
 /// [`bytes_from_ptr`] for an argument without an encoding: a string is UTF-8,
 /// where a lone surrogate is U+FFFD.
 pub(super) unsafe fn utf8_bytes_from_ptr(ptr: i64) -> Vec<u8> {
-    argument_from_ptr(ptr, |text| {
+    argument_from_ptr(ptr, "data", |text| {
         decode_string_bytes_with_tag(text, EncodingTag::Utf8)
     })
 }
 
-unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+unsafe fn argument_from_ptr(
+    ptr: i64,
+    name: &str,
+    read_text: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     let addr = ptr as usize;
-    if addr < 0x1000 {
-        return Vec::new();
+    if is_absent(ptr) {
+        throw_not_bytes(f64::from_bits(JSValue::undefined().bits()), name);
     }
+    let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
     if perry_runtime::buffer::is_registered_buffer(addr)
         || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
     {
         let data = perry_runtime::buffer::bytes::no_gc(|scope| {
-            perry_runtime::buffer::bytes::bytes(
-                f64::from_bits(JSValue::pointer(addr as *const u8).bits()),
-                scope,
-            )
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default()
-        });
+            perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::to_vec)
+        })
+        .unwrap_or_else(|_| throw_not_bytes(value, name));
         #[cfg(test)]
         let data = if b2c_sabotage("crypto_borrow") && !data.is_empty() {
             let mut data = data;
@@ -95,8 +111,9 @@ unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) 
         };
         return data;
     }
-    // Fall back to StringHeader layout — the common case for literal
-    // strings passed to crypto functions.
+    if !perry_runtime::string::is_string_argument(addr) {
+        throw_not_bytes(value, name);
+    }
     let hdr = ptr as *const StringHeader;
     let len = (*hdr).byte_len as usize;
     let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
@@ -106,7 +123,9 @@ unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) 
 /// [`utf8_bytes_from_ptr`] for an argument that carries key material: the native
 /// copy is cleared when it drops.
 pub(super) unsafe fn secret_bytes_from_ptr(ptr: i64) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(utf8_bytes_from_ptr(ptr))
+    Zeroizing::new(argument_from_ptr(ptr, "key", |text| {
+        decode_string_bytes_with_tag(text, EncodingTag::Utf8)
+    }))
 }
 
 /// Allocate a new Buffer, copy `bytes` into it, return the registered pointer.
@@ -703,10 +722,12 @@ pub(super) unsafe fn encoded_argument_bytes(
     value: f64,
     tag: Option<EncodingTag>,
 ) -> Zeroizing<Vec<u8>> {
-    let bytes = Zeroizing::new(bytes_from_ptr(perry_runtime::value::js_ffi_arg_ptr(value)));
+    let Some(text) = js_string_bytes(value.to_bits()).map(Zeroizing::new) else {
+        return Zeroizing::new(argument_bytes(value));
+    };
     match tag {
-        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&bytes, tag)),
-        None => bytes,
+        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&text, tag)),
+        None => text,
     }
 }
 
@@ -828,15 +849,18 @@ pub(super) unsafe fn name_bytes(value: f64) -> Option<Vec<u8>> {
 /// The bytes of a string argument `name` that arrives as a pointer. A KeyObject
 /// or a buffer is refused.
 pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
-    if ptr as usize >= 0x1000 {
-        let value = if perry_runtime::buffer::is_registered_buffer(ptr as usize) {
+    let addr = ptr as usize;
+    if !is_absent(ptr) {
+        let value = if perry_runtime::buffer::is_registered_buffer(addr)
+            || !perry_runtime::string::is_string_argument(addr)
+        {
             JSValue::pointer(ptr as *const u8)
         } else {
             JSValue::string_ptr(ptr as *mut StringHeader)
         };
         perry_runtime::validators::validate_string(f64::from_bits(value.bits()), name);
     }
-    bytes_from_ptr(ptr)
+    name_bytes_from_ptr(ptr)
 }
 
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
@@ -947,9 +971,10 @@ pub(super) unsafe fn check_bytes_argument(value: f64, name: &str) {
     }
 }
 
-/// [`bytes_from_value_bits`] of a checked argument.
+/// [`bytes_from_value_bits`] of a checked argument; one that was not checked
+/// throws here.
 pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
-    bytes_from_value_bits(value.to_bits()).unwrap_or_default()
+    bytes_from_value_bits(value.to_bits()).unwrap_or_else(|| throw_not_bytes(value, "data"))
 }
 
 pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
