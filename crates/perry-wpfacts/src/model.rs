@@ -4495,6 +4495,12 @@ pub struct Model {
     /// `registerHooks` call is reached.
     pub import_hook_url: NodeId,
     pub cjs_main: NodeId,
+    /// `syncBuiltinESMExports` may run (`builtins::esm_sync_may_run`): a
+    /// node module's namespace then also reads what its `default` export
+    /// holds. Per namespace token read so far, the node that holds that
+    /// export from then on (empty before).
+    pub esm_sync_runs: bool,
+    pub esm_synced_exports: FxHashMap<Tok, NodeId>,
     /// The keys of `process` the realm declares as host arrays of strings
     /// (`argv`, `execArgv`) or a host object of strings (`env`): per key,
     /// what the property holds (the one array / object the runtime makes,
