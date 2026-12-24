@@ -54,3 +54,8 @@ for (const [wrap, from] of wraps) {
   await wait(10);
   console.log(wrap, "reads nothing:", events, stream.readableEnded);
 }
+
+// In object mode any size takes one whole chunk, whoever made the stream.
+const pushed = new Readable({ objectMode: true, read() {} });
+for (const chunk of ["first", { second: 2 }, ["third"], null]) pushed.push(chunk);
+console.log("pushed:", pushed.read(2), pushed.read(50), pushed.read(1), pushed.read(3));
