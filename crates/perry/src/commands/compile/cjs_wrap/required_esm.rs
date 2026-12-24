@@ -135,9 +135,18 @@ pub(super) fn stands_for_module_exports(target: &Path, published: &Path) -> bool
     let Ok(source) = std::fs::read_to_string(published) else {
         return false;
     };
+    if !super::detect::is_commonjs_file(&source, published) {
+        return false;
+    }
+    // Blank where `source` has a comment or a string, at the same offsets.
+    let code = super::detect::strip_comments_and_strings(&source);
     let assigns = |value: &str| {
-        perry_perex::tooling::Regex::new(&format!(r"\bmodule\.exports\s*=\s*{value}"))
-            .is_ok_and(|re| re.is_match(&source))
+        let value = perry_perex::tooling::Regex::new(&format!(r"^\s*{value}"));
+        perry_perex::tooling::Regex::new(r"\bmodule\.exports\s*=").is_ok_and(|re| {
+            re.find_iter(&code)
+                .filter_map(|m| source.get(m.end()..))
+                .any(|rest| value.as_ref().is_ok_and(|value| value.is_match(rest)))
+        })
     };
     if !assigns(r#"exports(?:\.default|\[["']default["']\])"#)
         && (source.contains("__esModule") || !assigns("[^=\\s]"))
@@ -252,7 +261,28 @@ mod tests {
             "export const a = 1;",
             "module.exports = { a: 1 };"
         ));
+        for js in [
+            "// module.exports = f;\nexports.default = f;",
+            "/* module.exports = exports.default; */ exports.default = f;",
+            "exports.help = 'module.exports = f';",
+        ] {
+            assert!(!default(source, js), "{js}");
+        }
+        for js in [
+            "// é module.exports =\nmodule.exports = f;",
+            "module.exports = 'é';",
+        ] {
+            assert!(default(source, js), "{js}");
+        }
         assert!(!stands_for_module_exports(&published, &published));
+        let module = dir.path().join("i.mjs");
+        for js in [
+            "// module.exports = f;\nexport default function f() {}",
+            "const c = (module) => { module.exports = 1; }; export default c;",
+        ] {
+            std::fs::write(&module, js).unwrap();
+            assert!(!stands_for_module_exports(&target, &module), "{js}");
+        }
     }
 
     #[test]
