@@ -77,13 +77,15 @@ fn snapshot_events() -> Vec<String> {
         .unwrap()
         .iter()
         .filter(|event| {
-            !matches!(
-                event,
-                PendingTlsEvent::SocketFlow(_)
-                    | PendingTlsEvent::SocketWrote(..)
-                    | PendingTlsEvent::SocketFinish(_)
-                    | PendingTlsEvent::SocketLateWrite(_)
-            )
+            matches!(event, PendingTlsEvent::SocketFlow(_, flow::Tick::End))
+                || !matches!(
+                    event,
+                    PendingTlsEvent::SocketFlow(..)
+                        | PendingTlsEvent::SocketEnd(_)
+                        | PendingTlsEvent::SocketWrote(..)
+                        | PendingTlsEvent::SocketFinish(_)
+                        | PendingTlsEvent::SocketLateWrite(_)
+                )
         })
         .map(|event| match event {
             PendingTlsEvent::ServerListening(_) => "listening".to_string(),
@@ -99,7 +101,8 @@ fn snapshot_events() -> Vec<String> {
             PendingTlsEvent::SocketData(_, bytes) => {
                 format!("data:{}", String::from_utf8_lossy(bytes))
             }
-            PendingTlsEvent::SocketEnd(_) => "end".to_string(),
+            // The turn that `'end'` is heard in.
+            PendingTlsEvent::SocketFlow(..) => "end".to_string(),
             PendingTlsEvent::SocketClose(_) => "close".to_string(),
             PendingTlsEvent::SocketGone(_) => "gone".to_string(),
             PendingTlsEvent::SocketError(_, message) => format!("error:{message}"),

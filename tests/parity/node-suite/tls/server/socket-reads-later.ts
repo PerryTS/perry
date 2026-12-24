@@ -43,6 +43,28 @@ const cases: [string, (socket: any, log: Log) => void, any?][] = [
     s.on("readable", () => { for (let d; (d = s.read()) !== null;) text += d; });
     s.on("end", () => log("end", text));
   }],
+  ["resume() with a 'readable' listener", (s, log) => {
+    let text = "";
+    s.on("readable", () => { for (let d; (d = s.read()) !== null;) text += d; });
+    s.on("end", () => log("end", text));
+    s.resume();
+    log(s.readableFlowing);
+  }],
+  ["'readable' removed, 'data' stays", (s, log) => {
+    const readable = () => log("unexpected readable");
+    s.on("readable", readable);
+    count(s, log);
+    s.off("readable", readable);
+  }],
+  ["'readable' removed, 'data' later", (s, log) => {
+    s.on("readable", () => log("unexpected readable"));
+    s.removeAllListeners("readable");
+    setTimeout(() => count(s, log), 40);
+  }],
+  ["'data' after once('readable')", (s, log) => s.once("readable", () => {
+    log("readable", length(s.read(2)));
+    count(s, log);
+  })],
   ["read(size) above the mark", sized(2_000_000), { size: 4_000_000 }],
   ["read(size) above the mark, late", sized(150_000, 60), { size: 400_000 }],
   ["read(size) above all", sized(16)],

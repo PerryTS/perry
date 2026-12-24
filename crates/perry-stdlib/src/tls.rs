@@ -137,8 +137,7 @@ enum PendingTlsEvent {
     ServerTlsClientError(i64, i64, String, Option<String>),
     SocketData(i64, Vec<u8>),
     SocketEnd(i64),
-    /// The program reads again: deliver what is held.
-    SocketFlow(i64),
+    SocketFlow(i64, flow::Tick),
     /// Every write up to this one was sent.
     SocketWrote(i64, u64),
     SocketFinish(i64),

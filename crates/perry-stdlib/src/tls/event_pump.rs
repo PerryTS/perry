@@ -71,7 +71,7 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
             PendingTlsEvent::SocketEnd(id) => {
                 flow::on_end(id);
             }
-            PendingTlsEvent::SocketFlow(id) => flow::on_flow(id),
+            PendingTlsEvent::SocketFlow(id, tick) => flow::on_tick(id, tick),
             PendingTlsEvent::SocketWrote(id, write) => flow::on_wrote(id, write),
             PendingTlsEvent::SocketFinish(id) => flow::on_finish(id),
             PendingTlsEvent::SocketLateWrite(id) => flow::on_late_write(id),

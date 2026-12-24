@@ -4,6 +4,9 @@
 //! Data stays in `held` until the program reads, and `'end'` stays behind it.
 //! The socket's own write side ends after `'end'` was heard, so a reader that
 //! comes late still gets every byte.
+//!
+//! The reading half is Node's `Readable` (`lib/internal/streams/readable.js`),
+//! with its state under the same names. A [`Tick`] is one of its `nextTick`s.
 
 use super::*;
 use perry_runtime::closure::{call_value, JsThis};
@@ -18,19 +21,39 @@ const MAX_READ: f64 = 1_073_741_824.0;
 /// The callback of `end()`, which follows every write.
 const END: u64 = u64::MAX;
 
+/// What the stream left for a later turn.
+#[derive(Clone, Copy)]
+pub(super) enum Tick {
+    Resume,
+    Readable,
+    /// `read(0)`, after a first `'readable'` listener.
+    Read,
+    /// A `'readable'` listener was removed.
+    Listening,
+    End,
+}
+
 #[derive(Default)]
 pub(super) struct Flow {
     /// `readableFlowing`: `None` until the program reads or pauses.
     flowing: Option<bool>,
+    /// The last of `pause()` and `resume()`.
+    paused: Option<bool>,
+    readable_listening: bool,
+    resume_scheduled: bool,
+    need_readable: bool,
+    emitted_readable: bool,
     held: VecDeque<Vec<u8>>,
     /// What the program already took of the first chunk.
     taken: usize,
     held_len: usize,
-    /// The largest `read(size)`, which may wait for more than the mark.
+    /// Of `read(size)`, which may wait for more than the mark.
     largest_read: usize,
     read_stopped: bool,
-    /// The peer ended and `'end'` was not heard yet.
-    end_held: bool,
+    /// The peer ended; `'end'` follows the last byte.
+    read_ended: bool,
+    end_scheduled: bool,
+    end_emitted: bool,
     destroyed: bool,
     ended: bool,
     /// Everything written was sent, `end()` included.
@@ -65,7 +88,7 @@ const DESTROYED: Refusal = (
 
 impl Flow {
     fn full(&self) -> bool {
-        self.held_len >= HIGH_WATER_MARK.max(self.largest_read)
+        self.held_len >= self.mark()
     }
 
     fn first_chunk(&self) -> usize {
@@ -154,50 +177,130 @@ fn boolean(value: bool) -> f64 {
     f64::from_bits(JSValue::bool(value).bits())
 }
 
-/// Deliver what is held in a turn of its own, as Node's `resume()` does.
-fn schedule(handle: i64) {
-    push_tls_event(PendingTlsEvent::SocketFlow(handle));
+fn tick(handle: i64, tick: Tick) {
+    push_tls_event(PendingTlsEvent::SocketFlow(handle, tick));
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 
+impl Flow {
+    fn mark(&self) -> usize {
+        HIGH_WATER_MARK.max(self.largest_read)
+    }
+
+    fn emit_readable(&mut self, handle: i64) {
+        self.need_readable = false;
+        if !std::mem::replace(&mut self.emitted_readable, true) {
+            tick(handle, Tick::Readable);
+        }
+    }
+
+    fn end_readable(&mut self, handle: i64) {
+        if !self.end_emitted && !std::mem::replace(&mut self.end_scheduled, true) {
+            tick(handle, Tick::End);
+        }
+    }
+
+    fn resume(&mut self, handle: i64) {
+        if self.destroyed {
+            return;
+        }
+        if self.flowing != Some(true) {
+            self.flowing = Some(!self.readable_listening);
+            if !std::mem::replace(&mut self.resume_scheduled, true) {
+                tick(handle, Tick::Resume);
+            }
+        }
+        self.paused = Some(false);
+    }
+
+    /// `Readable.prototype.read`; `None` is a whole chunk.
+    fn read(&mut self, handle: i64, size: Option<usize>) -> Option<Vec<u8>> {
+        self.largest_read = self
+            .largest_read
+            .max(size.map_or(0, usize::next_power_of_two));
+        if size != Some(0) {
+            self.emitted_readable = false;
+        } else if self.need_readable && self.held_len > 0 && (self.full() || self.read_ended) {
+            self.emit_readable(handle);
+            return None;
+        }
+        let len = match size.unwrap_or_else(|| self.first_chunk()) {
+            // What is left after the end is all there will be.
+            size if size > self.held_len && !self.read_ended => 0,
+            size => size.min(self.held_len),
+        };
+        let bytes = (len > 0).then(|| self.take(len));
+        if self.read_stopped && !self.full() {
+            self.read_stopped = false;
+            turnloop_server::read(handle, true);
+        }
+        if self.read_ended {
+            if self.held.is_empty() && size.filter(|size| *size > 0) != Some(len) {
+                self.end_readable(handle);
+            }
+        } else {
+            self.need_readable |=
+                self.held.is_empty() || (bytes.is_none() && self.held_len <= self.mark());
+        }
+        bytes
+    }
+}
+
 /// A listener for `name` was added: `'data'` starts the flow unless the program
 /// paused it, and `'readable'` takes it over.
 pub(super) fn listener_added(handle: i64, name: &EventName) {
-    let data = *name == "data".into();
-    if !data && *name != "readable".into() {
-        return;
+    if *name == "data".into() {
+        with_flow(handle, |flow| {
+            if flow.flowing != Some(false) {
+                flow.resume(handle);
+            }
+        });
+    } else if *name == "readable".into() {
+        with_flow(handle, |flow| {
+            if flow.end_emitted || std::mem::replace(&mut flow.readable_listening, true) {
+                return;
+            }
+            flow.need_readable = true;
+            flow.flowing = Some(false);
+            flow.emitted_readable = false;
+            if flow.held.is_empty() {
+                tick(handle, Tick::Read);
+            } else {
+                flow.emit_readable(handle);
+            }
+        });
     }
-    let changed = with_flow(handle, |flow| {
-        if data && flow.flowing == Some(false) {
-            return false;
-        }
-        flow.flowing = Some(data);
-        !flow.held.is_empty()
-    });
-    if changed == Some(true) {
-        schedule(handle);
+}
+
+/// Listeners for `name`, or for every event, were removed.
+pub(super) fn listener_removed(handle: i64, name: Option<&EventName>) {
+    if name.is_none_or(|name| *name == "readable".into()) {
+        with_flow(handle, |_| tick(handle, Tick::Listening));
     }
 }
 
 pub(super) fn resume(handle: i64) {
-    if with_flow(handle, |flow| flow.flowing = Some(true)).is_some() {
-        schedule(handle);
-    }
+    with_flow(handle, |flow| flow.resume(handle));
 }
 
 fn pause(handle: i64) {
-    with_flow(handle, |flow| flow.flowing = Some(false));
+    with_flow(handle, |flow| {
+        if !flow.destroyed {
+            flow.flowing = Some(false);
+            flow.paused = Some(true);
+        }
+    });
 }
 
 /// `'data'`, or keep it until the program reads.
 pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
-    let kept = with_flow(handle, |flow| {
+    let now = with_flow(handle, |flow| {
         if flow.destroyed {
             return None;
         }
         if flow.flowing == Some(true) && flow.held.is_empty() {
-            return Some(Some(bytes));
+            return Some(bytes);
         }
         flow.held_len += bytes.len();
         flow.held.push_back(bytes);
@@ -205,73 +308,96 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
             flow.read_stopped = true;
             turnloop_server::read(handle, false);
         }
-        Some(None)
+        if flow.need_readable {
+            flow.emit_readable(handle);
+        }
+        None
     });
-    match kept.flatten() {
-        Some(Some(bytes)) => {
-            notify(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
-        }
-        Some(None) => {
-            notify(handle, &"readable".into(), &[]);
-        }
-        None => {}
+    if let Some(bytes) = now.flatten() {
+        notify(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
     }
 }
 
 /// The peer ended: a last `'readable'`, for a reader that waited for more.
 pub(super) unsafe fn on_end(handle: i64) {
-    let open = with_flow(handle, |flow| {
-        flow.end_held = true;
-        !flow.destroyed
+    with_flow(handle, |flow| {
+        flow.read_ended = true;
+        flow.need_readable = false;
+        flow.emitted_readable = true;
     });
-    if open == Some(true) {
-        notify(handle, &"readable".into(), &[]);
-        run_poll_callback_checkpoint();
-        end_if_read(handle);
+    readable(handle);
+    with_flow(handle, |flow| flow.read(handle, Some(0)));
+}
+
+pub(super) unsafe fn on_tick(handle: i64, tick: Tick) {
+    match tick {
+        Tick::Read => {
+            with_flow(handle, |flow| flow.read(handle, Some(0)));
+        }
+        Tick::Readable => readable(handle),
+        Tick::Resume => {
+            with_flow(handle, |flow| {
+                flow.read(handle, Some(0));
+                flow.resume_scheduled = false;
+            });
+            flow(handle);
+        }
+        Tick::Listening => {
+            let readable = listens(handle, &"readable".into());
+            let data = listens(handle, &"data".into());
+            with_flow(handle, |flow| {
+                flow.readable_listening = readable;
+                if flow.resume_scheduled && flow.paused == Some(false) {
+                    flow.flowing = Some(true);
+                } else if data {
+                    flow.resume(handle);
+                } else if !readable {
+                    flow.flowing = None;
+                }
+            });
+        }
+        Tick::End => {
+            let heard = with_flow(handle, |flow| {
+                flow.end_scheduled = false;
+                flow.end_emitted = flow.held.is_empty() && !flow.destroyed;
+                flow.end_emitted
+            });
+            if heard == Some(true) {
+                notify(handle, &"end".into(), &[]);
+                // What a tick or a microtask of a listener writes is sent too.
+                run_poll_callback_checkpoint();
+                turnloop_server::after_end(handle);
+            }
+        }
     }
 }
 
-/// `'end'`, once nothing is held.
-unsafe fn end_if_read(handle: i64) {
-    let heard = with_flow(handle, |flow| {
-        let heard = flow.end_held && flow.held.is_empty() && !flow.destroyed;
-        flow.end_held &= !heard;
-        heard
+unsafe fn readable(handle: i64) {
+    let due = with_flow(handle, |flow| {
+        !flow.destroyed && (flow.read_ended || !flow.held.is_empty())
     });
-    if heard == Some(true) {
-        notify(handle, &"end".into(), &[]);
-        // What a tick or a microtask of a listener writes is sent too.
+    if due == Some(true) {
+        notify(handle, &"readable".into(), &[]);
         run_poll_callback_checkpoint();
-        turnloop_server::after_end(handle);
     }
+    with_flow(handle, |flow| {
+        flow.emitted_readable &= due != Some(true);
+        let more = !flow.read_ended && flow.held_len <= flow.mark();
+        flow.need_readable |= more && flow.flowing != Some(true);
+    });
+    flow(handle);
 }
 
 /// Everything held goes to the reader for as long as it keeps reading.
-pub(super) unsafe fn on_flow(handle: i64) {
-    loop {
-        let next = with_flow(handle, |flow| {
-            let ready = flow.flowing == Some(true) && !flow.destroyed && !flow.held.is_empty();
-            ready.then(|| flow.take(flow.first_chunk()))
-        });
-        let Some(bytes) = next.flatten() else { break };
+unsafe fn flow(handle: i64) {
+    while let Some(bytes) = with_flow(handle, |flow| {
+        let flowing = flow.flowing == Some(true) && !flow.destroyed;
+        flowing.then(|| flow.read(handle, None)).flatten()
+    })
+    .flatten()
+    {
         notify(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
         run_poll_callback_checkpoint();
-    }
-    let held = with_flow(handle, |flow| {
-        read_again(handle, flow);
-        !flow.held.is_empty() && !flow.destroyed
-    });
-    if held == Some(true) {
-        notify(handle, &"readable".into(), &[]);
-    } else {
-        end_if_read(handle);
-    }
-}
-
-fn read_again(handle: i64, flow: &mut Flow) {
-    if flow.read_stopped && !flow.full() {
-        flow.read_stopped = false;
-        turnloop_server::read(handle, true);
     }
 }
 
@@ -292,24 +418,9 @@ fn read_size(size: f64) -> Option<usize> {
 /// `socket.read([size])`.
 unsafe fn read(handle: i64, size: f64) -> f64 {
     let size = read_size(size);
-    let taken = with_flow(handle, |flow| {
-        let size = size.unwrap_or_else(|| flow.first_chunk());
-        flow.largest_read = flow.largest_read.max(size);
-        let size = match size {
-            // What is left after the end is all there will be.
-            size if size > flow.held_len && !flow.end_held => 0,
-            size => size.min(flow.held_len),
-        };
-        let bytes = flow.take(size);
-        read_again(handle, flow);
-        (bytes, flow.end_held && flow.held.is_empty())
-    });
-    let Some((bytes, end)) = taken.filter(|(bytes, _)| !bytes.is_empty()) else {
+    let Some(bytes) = with_flow(handle, |flow| flow.read(handle, size)).flatten() else {
         return null();
     };
-    if end {
-        schedule(handle);
-    }
     let scope = RuntimeHandleScope::new();
     let chunk = scope.root_nanbox_f64(buffer_from_bytes(&bytes));
     emit(handle, &"data".into(), &[chunk.get_nanbox_f64()]);
@@ -511,7 +622,10 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
         "end" => end(handle, args),
         "destroy" => destroy(handle, first),
         "read" => read(handle, first),
-        "isPaused" => boolean(with_flow(handle, |f| f.flowing) == Some(Some(false))),
+        "isPaused" => {
+            let paused = |f: &mut Flow| f.paused == Some(true) || f.flowing == Some(false);
+            boolean(with_flow(handle, paused) == Some(true))
+        }
         "pause" => {
             pause(handle);
             nanbox_handle(handle)
