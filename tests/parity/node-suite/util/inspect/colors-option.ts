@@ -40,6 +40,8 @@ const cycle: any = { name: "loop" };
 cycle.self = cycle;
 show("cycle", cycle);
 show("hidden length", [1], { colors: true, showHidden: true });
+class SelfHook { a = [1]; [inspect.custom]() { return this; } }
+show("proxy whose hook returns this", new Proxy(new SelfHook(), {}));
 show("hook", { [inspect.custom]: (_: any, options: any) => options.stylize("hooked", "number") });
 
 // The codes do not count for the line length and the columns.

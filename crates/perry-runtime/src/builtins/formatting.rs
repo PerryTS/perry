@@ -923,7 +923,7 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
                     // its hook. The hooks of the values it holds still run.
                     // SAFETY: as above.
                     let text = unsafe { format_object_without_hook(obj, depth) };
-                    return format!("Proxy({text})");
+                    return format!("{}{text}{}", special("Proxy("), special(")"));
                 }
                 target = crate::value::js_nanbox_pointer(obj as i64);
             }
