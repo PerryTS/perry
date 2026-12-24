@@ -563,7 +563,8 @@ fn look_for_replaced_state(stream: f64, object: *mut ObjectHeader) -> bool {
     unsafe {
         let layout = (*object).parent_class_id;
         if crate::object::shapes::is_layout_word(layout)
-            && let Some(slot) = crate::runtime_state_key!(b"_readableState").own_inline_slot(object)
+            && let Some(slot) = super::constructors::instance_birth::state_object_slot(object, true)
+                .or_else(|| crate::runtime_state_key!(b"_readableState").own_inline_slot(object))
             && slot <= 0xffff
         {
             let place = u64::from(layout) << 16 | u64::from(slot);
