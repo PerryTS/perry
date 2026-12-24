@@ -62,6 +62,10 @@ fn small_native_handle_id(value: f64) -> Option<i64> {
     None
 }
 
+/// The most Proxies of Proxies `instanceof` looks through to the target. Each
+/// is older than the one around it, so the limit only stops a damaged chain.
+const MAX_PROXY_LAYERS: usize = 1 << 16;
+
 /// OrdinaryHasInstance step 3 (ECMA-262 7.3.21) for the `instanceof` entry
 /// points: "If Type(O) is not Object, return false." Checked AFTER a
 /// user-defined `@@hasInstance` has had its turn (that hook may legitimately
