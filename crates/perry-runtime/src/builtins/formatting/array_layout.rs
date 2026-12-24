@@ -175,6 +175,14 @@ pub(crate) fn reduce_array_entries(
     array_body(entries, depth, pad_start, compact, 0, 0)
 }
 
+/// A view that lies below the depth shown is only named. Not part of
+/// `format_view`, of which there is one per element kind.
+#[inline(never)]
+fn view_past_depth(name: &str, len: usize, depth: usize) -> Option<String> {
+    (len > 0 && depth > super::inspect_settings().depth)
+        .then(|| super::special(format!("[{name}]")))
+}
+
 pub(crate) fn format_view(
     owner: usize,
     name: &str,
@@ -182,8 +190,8 @@ pub(crate) fn format_view(
     depth: usize,
     element: impl Fn(usize) -> String,
 ) -> String {
-    if len > 0 && depth > super::inspect_settings().depth {
-        return super::special(format!("[{name}]"));
+    if let Some(named) = view_past_depth(name, len, depth) {
+        return named;
     }
     let mut prefix = format!("{name}({len}) ");
     let max = super::inspect_settings().max_array_length;

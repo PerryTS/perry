@@ -187,10 +187,10 @@ pub use fn_metadata::{function_source_for_func_ptr, function_source_for_info_or_
 pub use fn_metadata_owner::js_register_function_metadata;
 
 pub use formatting::{
-    js_array_print, js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new,
-    js_boxed_string_new, js_boxed_symbol_new, js_util_format, js_util_format_with_options,
-    js_util_inspect, js_util_strip_vt_control_characters, NativeInspect, INSPECT_FETCH_OBJECT,
-    INSPECT_WEB_STREAM,
+    install_key_printer, js_array_print, js_boxed_bigint_new, js_boxed_boolean_new,
+    js_boxed_number_new, js_boxed_string_new, js_boxed_symbol_new, js_util_format,
+    js_util_format_with_options, js_util_inspect, js_util_strip_vt_control_characters,
+    NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM,
 };
 
 #[cfg(test)]
@@ -198,7 +198,7 @@ pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
-    inspected_key, is_array_hole, is_key, is_negative_zero, jsvalue_string_content, Getters,
+    is_array_hole, is_key, is_negative_zero, jsvalue_string_content, key_as_text, Getters,
     InspectSettings, InspectSettingsGuard, INT_EXACT_FASTPATH_LIMIT,
 };
 #[cfg(feature = "native-host-objects")]
