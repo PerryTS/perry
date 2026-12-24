@@ -7,6 +7,8 @@ const report = (name: string, p: Promise<unknown>) =>
     (e: any) => console.log(name, e.name, e.message),
   );
 
+const sleep: any = promisify(setTimeout);
+console.log(promisify(sleep) === sleep);
 await report("setTimeout", promisify(setTimeout)(1));
 await report("setTimeout value", (promisify(setTimeout) as any)(1, "v"));
 await report("setImmediate", (promisify(setImmediate) as any)("x"));

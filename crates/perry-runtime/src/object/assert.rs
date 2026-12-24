@@ -1454,19 +1454,17 @@ pub extern "C" fn js_assert_assert_ctor(options: f64) -> f64 {
 }
 
 /// `super(options)` in a class extending `Assert`: node's constructor on the
-/// derived receiver, whose methods come from `Assert.prototype`.
+/// derived receiver, whose methods come from its prototype chain. Those take no
+/// notice of `skipPrototype`, which only a direct `Assert` instance honours.
 pub(crate) fn js_assert_assert_init_receiver(receiver: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let options = scope.root_nanbox_f64(options);
-    let strict = assert_option_bool(options.get_nanbox_f64(), "strict").unwrap_or(true);
-    let skip_prototype =
-        assert_option_bool(options.get_nanbox_f64(), "skipPrototype").unwrap_or(false);
+    let strict = assert_option_bool(options, "strict").unwrap_or(true);
     let object = || {
         crate::value::JSValue::from_bits(receiver.get_nanbox_u64()).as_pointer::<ObjectHeader>()
             as *mut ObjectHeader
     };
-    let define = |name: &str, value: f64, enumerable: bool| {
+    let define = |name: &str, value: f64| {
         let value = scope.root_nanbox_f64(value);
         let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
         super::define_builtin_data_property(
@@ -1474,22 +1472,11 @@ pub(crate) fn js_assert_assert_init_receiver(receiver: f64, options: f64) -> f64
             key,
             value.get_nanbox_f64(),
             name.to_string(),
-            super::PropertyAttrs::new(true, enumerable, true),
+            super::PropertyAttrs::new(true, true, true),
         );
     };
     let error = super::native_module::assert_assertion_error_export(0);
-    define("AssertionError", error, true);
-    if skip_prototype {
-        // The option is a fact of the module name these methods are bound to.
-        let module = "assert.instance.skip";
-        let methods = scope.root_nanbox_f64(js_create_native_module_namespace(
-            module.as_ptr(),
-            module.len(),
-        ));
-        for name in ["deepStrictEqual", "notDeepStrictEqual"] {
-            define(name, read_property(methods.get_nanbox_f64(), name), false);
-        }
-    }
+    define("AssertionError", error);
     if strict {
         for (name, strict_name) in [
             ("equal", "strictEqual"),
@@ -1497,11 +1484,7 @@ pub(crate) fn js_assert_assert_init_receiver(receiver: f64, options: f64) -> f64
             ("notEqual", "notStrictEqual"),
             ("notDeepEqual", "notDeepStrictEqual"),
         ] {
-            define(
-                name,
-                read_property(receiver.get_nanbox_f64(), strict_name),
-                true,
-            );
+            define(name, read_property(receiver.get_nanbox_f64(), strict_name));
         }
     }
     receiver.get_nanbox_f64()

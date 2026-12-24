@@ -32,5 +32,9 @@ class Plain extends Assert {
   constructor() {
     super({ skipPrototype: true });
   }
+  deepStrictEqual() {
+    return "own";
+  }
 }
 failure(() => (new Plain() as any).strictEqual(1, 2));
+console.log((new Plain() as any).deepStrictEqual(1, 2), (new Plain() as any).deepEqual(1, 2));
