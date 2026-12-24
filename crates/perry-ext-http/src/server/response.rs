@@ -390,6 +390,16 @@ impl ResponseState {
         if self.header_committed || !self.trailers.is_empty() {
             return false;
         }
+        // HTTP/2 frames the body, and Node says no length there.
+        if matches!(
+            self.turnloop,
+            Some((
+                crate::server::turnloop_route::ResponseConnection::H2Session(_),
+                _
+            ))
+        ) {
+            return false;
+        }
         if !self.native_headers.contains_key("content-length")
             && !self.native_headers.contains_key("transfer-encoding")
         {
@@ -1727,6 +1737,18 @@ pub unsafe extern "C" fn js_node_http_res_once(
         // A heap response is node's emitter: its listeners live in its
         // `_events`, through `EventEmitter.prototype.once`.
         return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
+    }
+    let compat =
+        get_handle::<ServerResponse>(response_root.get()).is_some_and(|sr| sr.http2_compat);
+    if compat {
+        crate::server::http2_server::emitter::add(
+            response_root.get(),
+            &event,
+            callback_root.get(),
+            true,
+            false,
+        );
+        return handle_to_pointer_f64(response_root.get());
     }
     let mut should_fire_now = false;
     if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {

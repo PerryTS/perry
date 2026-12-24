@@ -72,7 +72,7 @@ unsafe fn release(owner: f64) {
         codec.destroyed = true;
         let streams: Vec<_> = codec.streams.iter().map(|stream| stream.h2_id).collect();
         for stream in streams {
-            super::stream::terminate(codec, stream, Some("ECONNRESET"));
+            super::stream::terminate(codec, stream, true);
         }
         codec.session_handle
     });
@@ -143,7 +143,8 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 closing: false,
                 read_eof: false,
                 destroyed: false,
-                queued_opens: Vec::new(),
+                shutdown_due: false,
+                last_pending: 0,
                 allow_http1,
                 settings,
                 preface_done: false,

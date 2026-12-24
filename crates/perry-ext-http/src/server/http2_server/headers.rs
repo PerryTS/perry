@@ -1,0 +1,531 @@
+//! Header blocks between JS objects and the wire, by the rules of Node's
+//! `lib/internal/http2/util.js`.
+
+use perry_ffi::{js_array_get, js_array_length, ArrayHeader, ErrorKind, JsValue};
+use perry_ffi::{throw_with_code, TransientRootScope, TransientRootedNanbox};
+use turnloop_http::http1::Header;
+
+use super::server_stream::{is_array, throw_invalid_type, truthy};
+use super::*;
+
+unsafe extern "C-unwind" {
+    fn js_object_assign_one(target: f64, source: f64) -> f64;
+}
+unsafe extern "C" {
+    fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
+    fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64;
+    fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    fn js_object_alloc_null_proto_entries(
+        keys: *const *const u8,
+        key_lengths: *const usize,
+        values: *const f64,
+        count: u32,
+    ) -> *mut ObjectHeader;
+}
+
+/// The names in lowercase and the values of a block, in the program's order.
+pub(crate) type Fields = Vec<(String, Vec<String>)>;
+
+/// A header of a [`headers_object`].
+enum Value {
+    Number(f64),
+    Text(String),
+    List(Vec<String>),
+}
+
+/// Node's `toHeaderObject`: what a program gets for a block it received.
+pub(crate) fn headers_object(block: &[(String, String)]) -> f64 {
+    let mut out: Vec<(&str, Value)> = Vec::with_capacity(block.len());
+    for (name, value) in block {
+        let known = out.iter_mut().find(|(key, _)| key == name);
+        match known.map(|(_, known)| known) {
+            None => {
+                let value = match name.as_str() {
+                    ":status" => Value::Number(value.parse().unwrap_or(0.0)),
+                    "set-cookie" => Value::List(vec![value.clone()]),
+                    _ => Value::Text(value.clone()),
+                };
+                out.push((name, value));
+            }
+            Some(Value::List(list)) => list.push(value.clone()),
+            Some(Value::Text(text)) if !is_single_value(name) => {
+                text.push_str(if name == "cookie" { "; " } else { ", " });
+                text.push_str(value);
+            }
+            Some(_) => {}
+        }
+    }
+    object_of(&out)
+}
+
+fn object_of(entries: &[(&str, Value)]) -> f64 {
+    let scope = TransientRootScope::enter();
+    let values: Vec<_> = entries
+        .iter()
+        .map(|(_, value)| {
+            scope.root_nanbox(match value {
+                Value::Number(number) => *number,
+                Value::Text(text) => string_value(text),
+                Value::List(list) => string_array(list),
+            })
+        })
+        .collect();
+    let keys: Vec<*const u8> = entries.iter().map(|(key, _)| key.as_ptr()).collect();
+    let lengths: Vec<usize> = entries.iter().map(|(key, _)| key.len()).collect();
+    let values: Vec<f64> = values.iter().map(|value| value.get()).collect();
+    // SAFETY: The keys are distinct UTF-8, and nothing collects between the
+    // values' last read from their roots and the birth.
+    let object = unsafe {
+        js_object_alloc_null_proto_entries(
+            keys.as_ptr(),
+            lengths.as_ptr(),
+            values.as_ptr(),
+            keys.len() as u32,
+        )
+    };
+    f64::from_bits(JsValue::from_object_ptr(object).bits())
+}
+
+/// `[name, value, ...]`: the `rawHeaders` of a block.
+pub(crate) fn raw_headers(block: &[(String, String)]) -> f64 {
+    let flat: Vec<String> = block
+        .iter()
+        .flat_map(|(name, value)| [name.clone(), value.clone()])
+        .collect();
+    string_array(&flat)
+}
+
+fn string_array(items: &[String]) -> f64 {
+    let scope = TransientRootScope::enter();
+    let items: Vec<_> = items
+        .iter()
+        .map(|item| scope.root_nanbox(string_value(item)))
+        .collect();
+    array(&items)
+}
+
+/// An array of rooted values.
+pub(super) fn array(items: &[TransientRootedNanbox]) -> f64 {
+    let scope = TransientRootScope::enter();
+    let array = scope.root_addr(unsafe { perry_ffi::js_array_alloc(items.len() as u32) } as i64);
+    for item in items {
+        let item = JsValue::from_bits(item.get().to_bits());
+        // Born with the room it needs, the array stays where it is.
+        unsafe { perry_ffi::js_array_push(array.get() as *mut ArrayHeader, item) };
+    }
+    f64::from_bits(JsValue::from_object_ptr(array.get() as *mut u8).bits())
+}
+
+/// Node's `kSingleValueFields`.
+fn is_single_value(name: &str) -> bool {
+    name.starts_with(':')
+        || matches!(
+            name,
+            "access-control-allow-credentials"
+                | "access-control-max-age"
+                | "access-control-request-method"
+                | "age"
+                | "authorization"
+                | "content-encoding"
+                | "content-language"
+                | "content-length"
+                | "content-location"
+                | "content-md5"
+                | "content-range"
+                | "content-type"
+                | "date"
+                | "dnt"
+                | "etag"
+                | "expires"
+                | "from"
+                | "host"
+                | "if-match"
+                | "if-modified-since"
+                | "if-none-match"
+                | "if-range"
+                | "if-unmodified-since"
+                | "last-modified"
+                | "location"
+                | "max-forwards"
+                | "proxy-authorization"
+                | "range"
+                | "referer"
+                | "retry-after"
+                | "tk"
+                | "upgrade-insecure-requests"
+                | "user-agent"
+                | "x-content-type-options"
+        )
+}
+
+/// `Object.assign({ __proto__: null }, source)`, what `sentHeaders` answers
+/// with, and the fields of `source`, an object or a flat array.
+pub(super) fn read(scope: &TransientRootScope, source: f64) -> (TransientRootedNanbox, Fields) {
+    let source = scope.root_nanbox(source);
+    if is_array(source.get()) {
+        let fields = read_flat(source.get());
+        let entries: Vec<(&str, Value)> = fields
+            .iter()
+            .map(|(name, values)| {
+                let value = match &values[..] {
+                    [one] => Value::Text(one.clone()),
+                    all => Value::List(all.to_vec()),
+                };
+                (name.as_str(), value)
+            })
+            .collect();
+        return (scope.root_nanbox(object_of(&entries)), fields);
+    }
+    let copy = scope.root_nanbox(object_of(&[]));
+    if source.get().to_bits() != TAG_UNDEFINED {
+        unsafe { js_object_assign_one(copy.get(), source.get()) };
+    }
+    let fields = fields_of(copy.get());
+    (copy, fields)
+}
+
+/// The fields of `object`: `undefined` ones and those without a name are not
+/// sent.
+pub(super) fn fields_of(object: f64) -> Fields {
+    let scope = TransientRootScope::enter();
+    let object = scope.root_nanbox(object);
+    let keys = scope.root_addr(unsafe { js_object_keys_value(object.get()) } as i64);
+    let length = unsafe { js_array_length(keys.get() as *const ArrayHeader) };
+    let mut fields = Fields::new();
+    for index in 0..length {
+        let key = unsafe { js_array_get(keys.get() as *const ArrayHeader, index) };
+        let key = key.to_owned_string().unwrap_or_default();
+        let value = unsafe { js_get_property(object.get(), key.as_ptr() as i64, key.len() as i64) };
+        push_field(&mut fields, key, value);
+    }
+    fields
+}
+
+fn read_flat(source: f64) -> Fields {
+    let scope = TransientRootScope::enter();
+    let source = scope.root_nanbox(source);
+    let item = |index| {
+        let array = JsValue::from_bits(source.get().to_bits()).as_pointer::<ArrayHeader>();
+        match index < unsafe { js_array_length(array) } {
+            true => f64::from_bits(unsafe { js_array_get(array, index) }.bits()),
+            false => f64::from_bits(TAG_UNDEFINED),
+        }
+    };
+    let length = unsafe {
+        js_array_length(JsValue::from_bits(source.get().to_bits()).as_pointer::<ArrayHeader>())
+    };
+    let mut fields = Fields::new();
+    for index in (0..length).step_by(2) {
+        let name = text(item(index));
+        let known = fields.len();
+        push_field(&mut fields, name, item(index + 1));
+        // A repeated name is one field of several values.
+        if let Some((name, values)) = fields.get(known).cloned() {
+            if let Some(first) = fields[..known].iter().position(|(key, _)| *key == name) {
+                fields[first].1.extend(values);
+                fields.pop();
+            }
+        }
+    }
+    fields
+}
+
+fn push_field(fields: &mut Fields, name: String, value: f64) {
+    if name.is_empty() || value.to_bits() == TAG_UNDEFINED {
+        return;
+    }
+    let values = if is_array(value) {
+        let scope = TransientRootScope::enter();
+        let value = scope.root_nanbox(value);
+        let array = || JsValue::from_bits(value.get().to_bits()).as_pointer::<ArrayHeader>();
+        let length = unsafe { js_array_length(array()) };
+        let item = |index| f64::from_bits(unsafe { js_array_get(array(), index) }.bits());
+        (0..length).map(|index| text(item(index))).collect()
+    } else {
+        vec![text(value)]
+    };
+    if !values.is_empty() {
+        fields.push((name.to_ascii_lowercase(), values));
+    }
+}
+
+/// `String(value)`.
+fn text(value: f64) -> String {
+    let text = unsafe { js_jsvalue_to_string(value) };
+    crate::server::types::read_string_header(text).unwrap_or_default()
+}
+
+/// The checks of Node's `buildNgHeaderString`, which throw.
+pub(super) fn validate(fields: &Fields, pseudo_headers: &[&str]) {
+    for (name, values) in fields {
+        let (message, code) = if name.starts_with(':') && !pseudo_headers.contains(&name.as_str()) {
+            (
+                format!("\"{name}\" is an invalid pseudoheader or is used incorrectly"),
+                "ERR_HTTP2_INVALID_PSEUDOHEADER",
+            )
+        } else if values.len() > 1 && is_single_value(name) {
+            (
+                format!("Header field \"{name}\" must only have a single value"),
+                "ERR_HTTP2_HEADER_SINGLE_VALUE",
+            )
+        } else if !name.starts_with(':') && !crate::validation::is_valid_token(name) {
+            (
+                format!("Header name must be a valid HTTP token [\"{name}\"]"),
+                "ERR_INVALID_HTTP_TOKEN",
+            )
+        } else if CONNECTION_HEADERS.contains(&name.as_str())
+            || (name == "te" && *values != ["trailers"])
+        {
+            (
+                format!("HTTP/1 Connection specific headers are forbidden: \"{name}\""),
+                "ERR_HTTP2_INVALID_CONNECTION_HEADERS",
+            )
+        } else {
+            continue;
+        };
+        throw_with_code(&message, code, ErrorKind::TypeError);
+    }
+}
+
+const CONNECTION_HEADERS: [&str; 6] = [
+    "connection",
+    "upgrade",
+    "http2-settings",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+];
+
+/// What `session.request(headers, options)` sends.
+pub(super) struct RequestHead {
+    /// `stream.sentHeaders`.
+    pub(super) sent: TransientRootedNanbox,
+    pub(super) block: Vec<Header>,
+    pub(super) method: String,
+}
+
+/// Node's `prepareRequestHeadersObject` and `prepareRequestHeadersArray`, which
+/// add the pseudo-headers the program left out.
+pub(super) fn request_head(
+    scope: &TransientRootScope,
+    source: f64,
+    authority: &str,
+    secure: bool,
+) -> RequestHead {
+    let undefined = source.to_bits() == TAG_UNDEFINED;
+    if !undefined
+        && (!JsValue::from_bits(source.to_bits()).is_pointer() || closure_arg(Some(source)) != 0)
+    {
+        throw_invalid_type("headers", "an instance of Object or Array", source);
+    }
+    let (sent, mut fields) = read(scope, source);
+    let find = |fields: &Fields, name: &str| {
+        let field = fields.iter().find(|(key, _)| key == name);
+        field.map(|(_, values)| values.join(", "))
+    };
+    let add = |fields: &mut Fields, name: &'static str, value: &str| {
+        let value_js = string_value(value);
+        // SAFETY: `sent` is a live object, and the value was just made.
+        unsafe { perry_ffi::runtime_set(sent.get(), name.as_bytes(), value_js) };
+        fields.push((name.to_string(), vec![value.to_string()]));
+    };
+    if find(&fields, ":method").is_none() {
+        add(&mut fields, ":method", "GET");
+    }
+    let method = find(&fields, ":method").unwrap_or_default();
+    if method != "CONNECT" || find(&fields, ":protocol").is_some() {
+        if find(&fields, ":authority").is_none() && find(&fields, "host").is_none() {
+            add(&mut fields, ":authority", authority);
+        }
+        if find(&fields, ":scheme").is_none() {
+            add(
+                &mut fields,
+                ":scheme",
+                if secure { "https" } else { "http" },
+            );
+        }
+        if find(&fields, ":path").is_none() {
+            add(&mut fields, ":path", "/");
+        }
+    } else {
+        for (name, present, message, code) in [
+            (
+                ":authority",
+                true,
+                ":authority header is required for CONNECT requests",
+                "ERR_HTTP2_CONNECT_AUTHORITY",
+            ),
+            (
+                ":scheme",
+                false,
+                "The :scheme header is forbidden for CONNECT requests",
+                "ERR_HTTP2_CONNECT_SCHEME",
+            ),
+            (
+                ":path",
+                false,
+                "The :path header is forbidden for CONNECT requests",
+                "ERR_HTTP2_CONNECT_PATH",
+            ),
+        ] {
+            if find(&fields, name).is_some() != present {
+                throw_with_code(message, code, ErrorKind::Error);
+            }
+        }
+    }
+    let pseudo_headers = [":method", ":authority", ":scheme", ":path", ":protocol"];
+    validate(&fields, &pseudo_headers);
+    let mut block = Vec::with_capacity(fields.len());
+    for pseudo in [true, false] {
+        for (name, values) in fields
+            .iter()
+            .filter(|(name, _)| name.starts_with(':') == pseudo)
+        {
+            block.extend(values.iter().map(|value| Header::new(name, value.clone())));
+        }
+    }
+    RequestHead {
+        sent,
+        block,
+        method,
+    }
+}
+
+/// `options.endStream` of `session.request(headers, options)`: unset, it is
+/// true for the methods without a payload (`isPayloadMeaningless`).
+pub(super) fn ends_stream(method: &str, options: f64) -> bool {
+    let explicit =
+        perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "endStream");
+    if explicit.is_undefined() {
+        return matches!(
+            method,
+            "GET" | "HEAD" | "DELETE" | "OPTIONS" | "CONNECT" | "TRACE"
+        );
+    }
+    if !explicit.is_bool() {
+        let value = f64::from_bits(explicit.bits());
+        throw_invalid_type("options.endStream", "of type boolean", value);
+    }
+    truthy(f64::from_bits(explicit.bits()))
+}
+
+/// What `stream.respond(headers)` sends.
+pub(super) struct ResponseHead {
+    pub(super) sent: TransientRootedNanbox,
+    pub(super) status: u16,
+    /// Without the status.
+    pub(super) fields: Fields,
+}
+
+/// Node's `prepareResponseHeadersObject`: the status and the date it adds.
+pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
+    let (sent, mut fields) = read(scope, source);
+    let status = match fields.iter().position(|(name, _)| name == ":status") {
+        // `value | 0`
+        Some(at) => match fields.remove(at).1.concat().as_str() {
+            "true" => 1,
+            value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
+        },
+        None => 0,
+    };
+    let status = if status == 0 { 200 } else { status };
+    // SAFETY: `sent` is a live object; so is each value, which was just made.
+    unsafe { perry_ffi::runtime_set(sent.get(), b":status", f64::from(status)) };
+    if !fields.iter().any(|(name, _)| name == "date") {
+        let date = httpdate::fmt_http_date(std::time::SystemTime::now());
+        let value = string_value(&date);
+        unsafe { perry_ffi::runtime_set(sent.get(), b"date", value) };
+        fields.push(("date".to_string(), vec![date]));
+    }
+    if !(200..=599).contains(&status) {
+        throw_with_code(
+            &format!("Invalid status code: {status}"),
+            "ERR_HTTP2_STATUS_INVALID",
+            ErrorKind::RangeError,
+        );
+    }
+    validate(&fields, &[]);
+    ResponseHead {
+        sent,
+        status: status as u16,
+        fields,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(block: &[(&str, &str)]) -> Vec<(String, String)> {
+        let pair = |(name, value): &(&str, &str)| (name.to_string(), value.to_string());
+        block.iter().map(pair).collect()
+    }
+
+    fn json(value: f64) -> String {
+        perry_ffi::json_stringify(JsValue::from_bits(value.to_bits())).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_received_block_keeps_its_order_and_its_repeated_fields() {
+        crate::test_runtime::initialize();
+        let block = pairs(&[
+            (":status", "201"),
+            ("set-cookie", "a=1"),
+            ("x-a", "1"),
+            ("cookie", "c=1"),
+            ("content-type", "text/plain"),
+            ("set-cookie", "b=2"),
+            ("x-a", "2"),
+            ("cookie", "d=2"),
+            ("content-type", "text/html"),
+        ]);
+        assert_eq!(
+            json(headers_object(&block)),
+            r#"{":status":201,"set-cookie":["a=1","b=2"],"x-a":"1, 2","cookie":"c=1; d=2","content-type":"text/plain"}"#
+        );
+    }
+
+    #[test]
+    fn a_request_gets_the_pseudo_headers_it_left_out_first_on_the_wire() {
+        crate::test_runtime::initialize();
+        let scope = TransientRootScope::enter();
+        let source = object_of(&[
+            ("X-Many", Value::List(vec!["1".into(), "2".into()])),
+            (":path", Value::Text("/a".into())),
+            ("x-n", Value::Number(5.0)),
+        ]);
+        let head = request_head(&scope, source, "host:1", true);
+        let block: Vec<String> = head
+            .block
+            .iter()
+            .map(|h| format!("{}={}", h.name, String::from_utf8_lossy(&h.value)))
+            .collect();
+        assert_eq!(
+            block,
+            [
+                ":path=/a",
+                ":method=GET",
+                ":authority=host:1",
+                ":scheme=https",
+                "x-many=1",
+                "x-many=2",
+                "x-n=5"
+            ]
+        );
+        assert_eq!(
+            json(head.sent.get()),
+            r#"{"X-Many":["1","2"],":path":"/a","x-n":5,":method":"GET",":authority":"host:1",":scheme":"https"}"#
+        );
+    }
+
+    #[test]
+    fn only_methods_without_a_payload_end_the_stream_by_default() {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        for method in ["GET", "HEAD", "DELETE", "OPTIONS", "CONNECT", "TRACE"] {
+            assert!(ends_stream(method, undefined), "{method}");
+        }
+        for method in ["POST", "PUT", "PATCH"] {
+            assert!(!ends_stream(method, undefined), "{method}");
+        }
+    }
+}

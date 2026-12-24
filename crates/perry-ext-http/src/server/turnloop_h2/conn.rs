@@ -213,6 +213,7 @@ pub(crate) struct ClientTls {
 pub(crate) struct H2Conn {
     /// A phase-C client transport id; zero for a Socket-owned server codec.
     pub(crate) id: i64,
+    /// Whole frames on their way to the transport, oldest first.
     pub(super) wire: Vec<Vec<u8>>,
     pub(super) deadline: Option<Option<u64>>,
     pub(crate) role: Role,
@@ -246,8 +247,10 @@ pub(crate) struct H2Conn {
     pub(crate) closing: bool,
     pub(crate) read_eof: bool,
     pub(crate) destroyed: bool,
-    /// A client's requests issued before the transport was ready.
-    pub(crate) queued_opens: Vec<stream::QueuedOpen>,
+    /// `session.close()` waits for the client streams that are not open yet.
+    pub(crate) shutdown_due: bool,
+    /// Counts the placeholder ids of those streams.
+    pub(crate) last_pending: u32,
     /// `allowHTTP1` for a server connection that negotiates `http/1.1`.
     pub(crate) allow_http1: bool,
     pub(crate) settings: Http2SettingsState,
@@ -400,7 +403,9 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
         // SAFETY: valid for the duration of this sink call.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
         tl::NET_EOF => on_eof(c.id),
-        tl::NET_WROTE => {}
+        tl::NET_WROTE => {
+            with_owned(c.id, stream::announce_drains);
+        }
         tl::NET_SHUTDOWN => on_shutdown(c.id),
         tl::NET_CLOSED => on_closed(c.id, c.flags & tl::NET_FLAG_TEARDOWN != 0),
         tl::NET_TIMER => on_timer(c.id),
@@ -609,7 +614,8 @@ pub(crate) fn connect_client(
         closing: false,
         read_eof: false,
         destroyed: false,
-        queued_opens: Vec::new(),
+        shutdown_due: false,
+        last_pending: 0,
         allow_http1: false,
         // What this connection's core will actually advertise, so
         // `clamp_to_core` in `control.rs` has something truthful to clamp a
@@ -730,10 +736,7 @@ fn client_transport_ready(id: i64) {
     }
     with_owned(id, |c| {
         super::control::drain_pending(c);
-        let queued = std::mem::take(&mut c.queued_opens);
-        for open in queued {
-            stream::open_client_stream(c, open);
-        }
+        stream::open_pending(c);
     });
     flush_id(id);
     // A close() queued before the connect ends an already idle session now.
@@ -977,6 +980,7 @@ fn pump(id: impl Into<Target>) {
             }
         }
         stream::pump_outbox(conn);
+        stream::open_pending(conn);
         match fatal {
             Some(code) => Outcome::Fatal(code),
             None => Outcome::Ok,
@@ -989,6 +993,7 @@ fn pump(id: impl Into<Target>) {
         }
         Some(Outcome::Ok) => {
             flush_id(id);
+            with_owned(id, stream::announce_drains);
             settle(id);
         }
         _ => {}
@@ -1091,49 +1096,62 @@ fn client_tls_write(conn: &mut H2Conn, bytes: &[u8]) -> Result<usize, String> {
     Ok(bytes.len())
 }
 
+/// Take the frames the core produced, behind those already on their way.
+fn stage(conn: &mut H2Conn) {
+    let Some(core) = conn.core.as_mut() else {
+        return;
+    };
+    let bytes = core.output().to_vec();
+    if !bytes.is_empty() {
+        let n = bytes.len();
+        conn.wire.push(bytes);
+        let _ = core.consume_output(n);
+    }
+}
+
+/// A server codec's frames leave with its socket's (`native_server`).
 pub(crate) fn flush(conn: &mut H2Conn) {
-    if conn.role == Role::Server {
-        if let Some(core) = conn.core.as_mut() {
-            let bytes = core.output().to_vec();
-            if !bytes.is_empty() {
-                let n = bytes.len();
-                conn.wire.push(bytes);
-                let _ = core.consume_output(n);
-            }
-        }
+    stage(conn);
+    if conn.role == Role::Server || conn.wire.is_empty() {
         return;
     }
-    loop {
-        let bytes = match conn.core.as_ref() {
-            Some(core) => core.output().to_vec(),
-            None => return,
-        };
-        if bytes.is_empty() {
-            return;
-        }
-        let written = if conn.secure {
-            client_tls_write(conn, &bytes)
-                .map(|_| bytes.len())
-                .map_err(|_| ())
-        } else {
-            tl::write(conn.id, &bytes, 0)
-                .map(|_| bytes.len())
-                .map_err(|_| ())
-        };
-        match written {
-            Ok(n) => {
-                if let Some(core) = conn.core.as_mut() {
-                    if core.consume_output(n).is_err() {
-                        return;
-                    }
-                }
-            }
-            Err(()) => {
-                conn.destroyed = true;
-                let _ = tl::close(conn.id);
-                return;
-            }
-        }
+    let bytes = std::mem::take(&mut conn.wire).concat();
+    let written = if conn.secure {
+        client_tls_write(conn, &bytes).is_ok()
+    } else {
+        tl::write(conn.id, &bytes, 0).is_ok()
+    };
+    if !written {
+        conn.destroyed = true;
+        let _ = tl::close(conn.id);
+    }
+}
+
+/// The length of a WINDOW_UPDATE frame.
+const WINDOW_UPDATE_LEN: usize = 13;
+
+/// The connection's share of `n` bytes of DATA goes back to the peer, and the
+/// stream's does not: the core queues one WINDOW_UPDATE for each, in this
+/// order.
+pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
+    stage(conn);
+    let Some(core) = conn.core.as_mut() else {
+        return;
+    };
+    if n == 0 || core.release_capacity(h2_id, n).is_err() {
+        return;
+    }
+    let frames = core.output().to_vec();
+    let _ = core.consume_output(frames.len());
+    let connection = &frames[..frames.len().min(WINDOW_UPDATE_LEN)];
+    conn.wire.push(connection.to_vec());
+}
+
+/// The stream's share, once its reader has made room.
+pub(super) fn write_window_update(conn: &mut H2Conn, h2_id: u32, n: u32) {
+    let mut frame = Vec::with_capacity(WINDOW_UPDATE_LEN);
+    if http2::encode_frame(8, 0, h2_id, &n.to_be_bytes(), &mut frame).is_ok() {
+        write_raw(conn, &frame);
     }
 }
 
@@ -1155,20 +1173,9 @@ pub(crate) fn write_raw(conn: &mut H2Conn, frame: &[u8]) {
     if frame.is_empty() || conn.destroyed {
         return;
     }
+    stage(conn);
+    conn.wire.push(frame.to_vec());
     flush(conn);
-    if conn.role == Role::Server {
-        conn.wire.push(frame.to_vec());
-        return;
-    }
-    let written = if conn.secure {
-        client_tls_write(conn, frame).map(|_| ()).map_err(|_| ())
-    } else {
-        tl::write(conn.id, frame, 0).map(|_| ()).map_err(|_| ())
-    };
-    if written.is_err() {
-        conn.destroyed = true;
-        let _ = tl::close(conn.id);
-    }
 }
 
 // ── Terminal paths ──────────────────────────────────────────────────────────
@@ -1178,6 +1185,13 @@ pub(crate) fn write_raw(conn: &mut H2Conn, frame: &[u8]) {
 /// connection closes.
 fn fail_connection(id: impl Into<Target>, code: &'static str) {
     let id = id.into();
+    if let Some(session) = peek(id, |conn| {
+        (conn.role == Role::Client).then_some(conn.session_handle)
+    })
+    .flatten()
+    {
+        crate::server::http2_server::queue_turnloop_protocol_error(session, code);
+    }
     let terminated = with_owned(id, |conn| {
         if let Some(core) = conn.core.as_mut() {
             core.eof();
@@ -1195,13 +1209,27 @@ fn fail_connection(id: impl Into<Target>, code: &'static str) {
     .unwrap_or_default();
     for stream_id in terminated {
         with_owned(id, |conn| {
-            stream::terminate(conn, stream_id, Some(code));
+            stream::terminate(conn, stream_id, true);
         });
     }
+    end_client_streams(id);
     with_owned(id, |conn| {
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
     });
     finish_and_close(id);
+}
+
+/// A client's streams that the core does not name end with their connection
+/// too: those it closed on its side only, and those that never opened.
+fn end_client_streams(id: Target) {
+    with_owned(id, |conn| {
+        if conn.role == Role::Client {
+            let left: Vec<u32> = conn.streams.iter().map(|s| s.h2_id).collect();
+            for stream_id in left {
+                stream::terminate(conn, stream_id, true);
+            }
+        }
+    });
 }
 
 /// Node's `session.close()` and the drained end of `session.goaway()`: the
@@ -1227,7 +1255,7 @@ pub(crate) fn destroy_connection(id: impl Into<Target>) {
     if let Some((session, live)) = existed {
         for stream_id in live {
             with_owned(id, |conn| {
-                stream::terminate(conn, stream_id, Some("ECONNRESET"));
+                stream::terminate(conn, stream_id, true);
             });
         }
         crate::server::http2_server::mark_turnloop_session_closed(session);
@@ -1313,9 +1341,10 @@ pub(super) fn on_eof(id: impl Into<Target>) {
     .unwrap_or_default();
     for stream_id in terminated {
         with_owned(id, |conn| {
-            stream::terminate(conn, stream_id, Some("ECONNRESET"));
+            stream::terminate(conn, stream_id, true);
         });
     }
+    end_client_streams(id);
     with_owned(id, |conn| {
         crate::server::http2_server::mark_turnloop_session_ended(conn.session_handle);
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
@@ -1355,7 +1384,7 @@ pub(super) fn release(id: i64, teardown: bool) -> i64 {
         conn.destroyed = true;
         let live: Vec<u32> = conn.streams.iter().map(|s| s.h2_id).collect();
         for stream_id in live.into_iter().filter(|_| !teardown) {
-            stream::terminate(&mut conn, stream_id, Some("ECONNRESET"));
+            stream::terminate(&mut conn, stream_id, true);
         }
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
         if conn.server_handle != 0 {
@@ -1390,20 +1419,16 @@ fn fail_tls(id: impl Into<Target>, failure: &str) {
     let id = id.into();
     if peek(id, |conn| conn.role == Role::Client).unwrap_or(false) {
         let session = peek(id, |conn| conn.session_handle).unwrap_or(0);
-        cancel_queued_opens(id, &perry_ext_net::turnloop_tls::node_failure(failure).1);
+        cancel_pending_requests(id, &perry_ext_net::turnloop_tls::node_failure(failure).1);
         crate::server::http2_server::queue_turnloop_session_tls_error(session, failure);
     }
     destroy_connection(id);
 }
 
-/// The transport failed before it came up. Each `session.request()` still
-/// waiting for it is cancelled with `ERR_HTTP2_STREAM_CANCEL`, and that stream's
-/// `'error'` comes before the session's, as in Node.
-fn cancel_queued_opens(id: impl Into<Target>, cause: &str) {
-    let queued = with_owned(id, |conn| std::mem::take(&mut conn.queued_opens)).unwrap_or_default();
-    for open in queued {
-        crate::server::http2_server::queue_turnloop_stream_cancel(open.stream_handle, cause);
-    }
+/// The transport failed before these requests opened. Each is cancelled, and
+/// that stream's `'error'` comes before the session's, as in Node.
+fn cancel_pending_requests(id: Target, cause: &str) {
+    with_owned(id, |conn| stream::cancel_all_pending(conn, cause));
 }
 
 /// The socket failed. The session's `'error'` is the `Error` a `net.Socket`
@@ -1420,7 +1445,7 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             Target::Client(client) if syscall == "connect" => connect_target(client),
             _ => None,
         };
-        cancel_queued_opens(
+        cancel_pending_requests(
             id,
             &perry_ext_net::socket_error_message(syscall, code, target.as_ref()),
         );
@@ -1486,7 +1511,8 @@ mod prescan_tests {
             closing: false,
             read_eof: false,
             destroyed: false,
-            queued_opens: Vec::new(),
+            shutdown_due: false,
+            last_pending: 0,
             allow_http1: false,
             settings: Http2SettingsState::default(),
             preface_done: true,
@@ -1509,18 +1535,13 @@ mod prescan_tests {
         let id = perry_ffi::reserve_handle_id();
         let mut connection = conn(0, false);
         connection.id = id;
+        connection.connecting = true;
         connection.role = Role::Client;
         connection.session_handle = session;
         connection.peer_address = "127.0.0.1".to_string();
         connection.peer_port = 9;
-        connection
-            .queued_opens
-            .push(super::super::stream::QueuedOpen {
-                stream_handle: i64::MAX - 15_400,
-                headers: Vec::new(),
-                body: Vec::new(),
-            });
         insert(connection);
+        stream::request(id.into(), i64::MAX - 15_400, Vec::new(), true);
 
         on_error(id, Some("ECONNREFUSED"), Some("connect"));
 
@@ -1530,16 +1551,14 @@ mod prescan_tests {
         let cancel: Vec<&str> = events
             .iter()
             .filter_map(|event| match event {
-                Http2PendingEvent::ClientError {
-                    handle, message, ..
-                } if *handle == i64::MAX - 15_400 => Some(message.as_str()),
+                Http2PendingEvent::ClientStreamCancel {
+                    stream_handle,
+                    cause: Some(cause),
+                } if *stream_handle == i64::MAX - 15_400 => Some(cause.as_str()),
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            cancel,
-            vec!["The pending stream has been canceled (caused by: connect ECONNREFUSED 127.0.0.1:9)"]
-        );
+        assert_eq!(cancel, vec!["connect ECONNREFUSED 127.0.0.1:9"]);
         let session_error: Vec<String> = events
             .iter()
             .filter_map(|event| match event {
