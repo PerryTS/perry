@@ -262,7 +262,7 @@ pub(super) unsafe fn js_webcrypto_key_object_unsupported_type(key: f64) -> f64 {
     let (text, ..) = key_object_text(key);
     match unsupported_key_type(&text) {
         Some(name) => {
-            let name = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            let name = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
             f64::from_bits(JSValue::string_ptr(name).bits())
         }
         None => f64::from_bits(JSValue::undefined().bits()),

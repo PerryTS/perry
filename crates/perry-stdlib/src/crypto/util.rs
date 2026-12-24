@@ -2,6 +2,7 @@ use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
 use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
+use super::unsupported_key::key_refusal;
 pub(super) use crate::common::handle::{get_handle_mut, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
