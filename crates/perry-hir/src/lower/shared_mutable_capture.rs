@@ -1408,7 +1408,7 @@ fn take(e: &mut Expr) -> Expr {
 
 /// The array and set mutations that name their receiver by a bare local, as
 /// the method call on the receiver's value. A cell is not the receiver.
-fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
+pub fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
     let (id, method) = match expr {
         Expr::ArrayPush {
             array_id,
