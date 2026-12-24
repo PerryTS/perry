@@ -680,28 +680,83 @@ fn retained_cork_capacity_is_reported_and_explicit_close_releases_it() {
     .unwrap();
 }
 
+fn assert_current_resource(resource: f64) {
+    let scope = TransientRootScope::enter();
+    let expected = scope.root_nanbox(resource);
+    assert_eq!(
+        perry_runtime::async_hooks::js_async_hooks_execution_async_resource().to_bits(),
+        expected.get().to_bits()
+    );
+    // The provider token names its GC state; JavaScript exposes a separate serial.
+    let expected_id =
+        perry_runtime::async_hooks::js_async_resource_async_id(p::raw_owner(expected.get()));
+    assert_eq!(
+        perry_runtime::async_hooks::js_async_hooks_execution_async_id(),
+        expected_id
+    );
+}
+
 unsafe extern "C" fn saw_close_in_resource(
     closure: *const RawClosureHeader,
     _: JsThis,
     _: f64,
 ) -> f64 {
-    unsafe {
-        let scope = TransientRootScope::enter();
-        let expected = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-        assert_eq!(
-            perry_runtime::async_hooks::js_async_hooks_execution_async_resource().to_bits(),
-            expected.get().to_bits()
-        );
-        // The provider token names its GC state; JavaScript exposes a separate serial.
-        let expected_id =
-            perry_runtime::async_hooks::js_async_resource_async_id(p::raw_owner(expected.get()));
-        assert_eq!(
-            perry_runtime::async_hooks::js_async_hooks_execution_async_id(),
-            expected_id
-        );
-        CLOSES.with(|closes| closes.set(closes.get() + 1));
+    assert_current_resource(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+    CLOSES.with(|closes| closes.set(closes.get() + 1));
+    p::undefined()
+}
+
+#[cfg(unix)]
+#[test]
+fn async_write_completion_uses_the_socket_resource_once_and_restores_the_caller() {
+    use perry_runtime::async_hooks::js_async_hooks_execution_async_id;
+    use std::os::fd::IntoRawFd;
+
+    unsafe extern "C" fn completed(closure: *const RawClosureHeader, _: JsThis, error: f64) -> f64 {
+        assert!(perry_ffi::JsValue::from_bits(error.to_bits()).is_null());
+        unsafe {
+            let calls = perry_ffi::closure_capture_f64(closure, 1);
+            perry_ffi::set_closure_capture_f64(closure.cast_mut(), 1, calls + 1.0);
+            assert_current_resource(perry_ffi::closure_capture_f64(closure, 0));
+        }
         p::undefined()
     }
+
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        let scope = TransientRootScope::enter();
+        let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let owner = scope.root_nanbox(socket::adopt_pipe(
+            p::undefined(),
+            stream.into_raw_fd() as f64,
+        ));
+        let resource = scope.root_nanbox(super::payload_provider::resource(owner.get()));
+        assert!(super::payload_provider::id(resource.get()) > 0);
+        let callback = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(completed, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            2,
+        ) as i64);
+        let cb = || callback.get() as *mut RawClosureHeader;
+        unsafe {
+            perry_ffi::set_closure_capture_f64(cb(), 0, resource.get());
+            perry_ffi::set_closure_capture_f64(cb(), 1, 0.0);
+        }
+        let caller = js_async_hooks_execution_async_id();
+        let user = socket::write_callback(owner.get(), p::boxed_addr(callback.get()));
+        assert_ne!(user, 0);
+        // Inject a deferred acknowledgement instead of relying on kernel buffer pressure.
+        io::wrote(owner.get(), user, 1, 0, false);
+        assert_eq!(js_async_hooks_execution_async_id(), caller);
+        assert_eq!(unsafe { perry_ffi::closure_capture_f64(cb(), 1) }, 1.0);
+        socket::destroy(owner.get(), p::undefined());
+        perry_runtime::promise::js_promise_run_microtasks();
+        assert_eq!(unsafe { perry_ffi::closure_capture_f64(cb(), 1) }, 1.0);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
 }
 
 #[test]

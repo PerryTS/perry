@@ -418,18 +418,35 @@ unsafe fn runtime_state_key_call_with_memo(
     let args = if argc == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(args, argc)
+        // The handle iterator takes the raw NaN-box words. Every f64 bit
+        // pattern is a valid u64 and the caller guarantees f64 alignment.
+        const { assert!(std::mem::align_of::<f64>() >= std::mem::align_of::<u64>()) };
+        std::slice::from_raw_parts(args.cast::<u64>(), argc)
     };
-    let args = scope.root_nanbox_f64_slice(args);
-    if let Some(obj) =
+    let roots = scope.root_nanbox_u64_slice_iter(args);
+    let method =
         crate::object::field_get_set::runtime_read_site::object_receiver(value.get_nanbox_f64())
-    {
-        let method = crate::object::field_get_set::runtime_read_site::get_with_memo(
-            obj,
-            std::slice::from_raw_parts(key, len),
-            memo,
-        );
-        let live = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+            .map(|obj| {
+                crate::object::field_get_set::runtime_read_site::get_with_memo(
+                    obj,
+                    std::slice::from_raw_parts(key, len),
+                    memo,
+                )
+            });
+
+    // A getter can move every argument. Read the handles only after Get.
+    let mut inline = [0.0; 4];
+    let overflow;
+    let live = if argc <= inline.len() {
+        for (slot, bits) in inline.iter_mut().zip(roots) {
+            *slot = f64::from_bits(bits);
+        }
+        &inline[..argc]
+    } else {
+        overflow = roots.map(f64::from_bits).collect::<Vec<_>>();
+        overflow.as_slice()
+    };
+    if let Some(method) = method {
         return crate::closure::native_call_value_this(
             method,
             crate::closure::JsThis::from_f64(value.get_nanbox_f64()),
@@ -437,7 +454,6 @@ unsafe fn runtime_state_key_call_with_memo(
             live.len(),
         );
     }
-    let live = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     crate::object::js_native_call_method(
         value.get_nanbox_f64(),
         key as *const i8,
