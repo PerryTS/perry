@@ -103,30 +103,157 @@ pub(crate) unsafe fn fill_last(
     Ok(())
 }
 
-/// Is `to` reached from `from` by fill-last steps (`from`'s edges, then the
-/// edges of each shape they name)? Only orders a program used have edges, so
-/// the walk visits the shapes its objects stepped through.
-pub(crate) fn fill_last_reaches(from: LayoutWord, to: LayoutWord) -> bool {
-    let mut seen = vec![from];
+/// Is `to` a shape an object born on the family layout `own` steps to while
+/// it keeps every key of the family at its slot (the runtime fact check, F4)?
+/// The walk follows every such step from `own`:
+///
+/// * the fill-last edges;
+/// * from a sibling, the steps its record proves by itself
+///   ([`keeps_the_list`]): the kind twin of an object whose index keys live in
+///   its elements store, a lane change, and an appended key (a symbol, an
+///   index key the layout holds). From the family's own word only the steps an
+///   index key makes: any other key it does not list goes to the object's
+///   overflow, so a record with the word's facts alone is another layout;
+/// * the prototype mark, by the edge its record holds ([`note_mark_step`]).
+///
+/// The edges are weak and a full trace retires a shape no object is on, so
+/// check mode keeps both ends of each edge ([`keep_for_check`]); without that
+/// a walk to a live object could end at a retired sibling.
+pub(crate) fn family_steps_reach(own: LayoutWord, to: LayoutWord) -> bool {
+    let Some(family) = ShapeSlab::agent_record_for_word_present(own) else {
+        return false;
+    };
+    // The records a step can name: they list the family's optional keys and
+    // are no family's own layout.
+    let mut open: Vec<(LayoutWord, *mut ShapeRecord)> = Vec::new();
+    crate::state::state()
+        .shapes
+        .slab()
+        .for_each_handle(|word, record| {
+            // SAFETY: live slab records, read under agent ownership; records
+            // never move.
+            let (r, f) = unsafe { (&*record, &*family) };
+            if word != own
+                && r.family_desc_index_plus_one() == 0
+                && r.proto_id == f.proto_id
+                && r.logical_key_count >= f.logical_key_count
+                && crate::object::key_view::summary_may_have_holes(r.summary())
+            {
+                open.push((word, record));
+            }
+        });
+    let mut reached = vec![(own, family)];
     let mut next = 0;
-    while let Some(&word) = seen.get(next) {
+    while let Some(&(word, record)) = reached.get(next) {
         next += 1;
-        let Some(record) = ShapeSlab::agent_record_for_word_present(word) else {
-            continue;
-        };
-        // SAFETY: a present slab record; records never move.
-        let count = unsafe { (*record).logical_key_count };
-        for p in 0..count {
-            let step = unsafe { (*record).fill_last_target(p) };
-            if step == to {
-                return true;
-            }
-            if step != LayoutWord(0) && !seen.contains(&step) {
-                seen.push(step);
-            }
+        if word == to {
+            return own != to;
         }
+        // SAFETY: as above.
+        let r = unsafe { &*record };
+        open.retain(|&(x_word, x)| {
+            let x_ref = unsafe { &*x };
+            let step = (0..r.logical_key_count).any(|p| r.fill_last_target(p) == x_word)
+                || x_ref.rollback_parent() == word && unsafe { keeps_the_list(r, x_ref) }
+                || r.semantic_generation == x_ref.semantic_generation
+                    && (word != own || has_index_keys(x_ref))
+                    && unsafe { keeps_the_list(r, x_ref) };
+            if step {
+                reached.push((x_word, x));
+            }
+            !step
+        });
     }
     false
+}
+
+/// Is `record` a shape of an object with an index key, in its elements store
+/// (the kind) or in its layout (the key list)?
+fn has_index_keys(record: &ShapeRecord) -> bool {
+    record.kind_is(ShapeObjectKind::OrdinaryIndexed)
+        || record.enum_bits() & crate::object::key_attrs::ENUM_INDEX_KEY != 0
+}
+
+/// Does `to` hold `from`'s whole key list, each key at its position, slot and
+/// attributes, followed only by keys at their own positions' slots (none of
+/// them optional), with the prototype, brands and (absent) integrity level of
+/// `from`? Then every key of `from` is at the same slot on `to`.
+///
+/// # Safety
+/// Both are live slab records of this agent.
+unsafe fn keeps_the_list(from: &ShapeRecord, to: &ShapeRecord) -> bool {
+    use crate::object::key_attrs::{key_storage_slot, keys_entry, ENTRY_OPTIONAL};
+    if !from.object_kind().is_ordinary_family()
+        || !to.object_kind().is_ordinary_family()
+        || from.proto_id != to.proto_id
+        || from.integrity_flags() != 0
+        || to.integrity_flags() != 0
+        || !shapes_store::brand_lists_equal(from.brands(), to.brands())
+        || to.logical_key_count < from.logical_key_count
+    {
+        return false;
+    }
+    let (a, b) = (
+        from.keys as usize as *const ArrayHeader,
+        to.keys as usize as *const ArrayHeader,
+    );
+    if a.is_null() || b.is_null() {
+        return false;
+    }
+    let view = |keys: *const ArrayHeader, count: u32| {
+        crate::object::ObjectKeys::new(keys.cast_mut(), count)
+    };
+    let (from_keys, to_keys) = (
+        view(a, from.logical_key_count),
+        view(b, to.logical_key_count),
+    );
+    (0..to.logical_key_count).all(|p| {
+        if p < from.logical_key_count {
+            from_keys.get(p).bits() == to_keys.get(p).bits()
+                && key_storage_slot(a, p) == key_storage_slot(b, p)
+                && keys_entry(a, p) == keys_entry(b, p)
+        } else {
+            key_storage_slot(b, p) == p && keys_entry(b, p) & ENTRY_OPTIONAL == 0
+        }
+    })
+}
+
+/// Check mode: keep the record of `word` for the life of the agent, so the
+/// edge that names it (or leaves from it) outlives the objects on it. Nothing
+/// outside check mode.
+fn keep_for_check(word: LayoutWord) {
+    if crate::layout_slot::verifying() {
+        // SAFETY: sets a liveness bit of a present record.
+        unsafe { note_external_carrier_of_word(word.0) };
+    }
+}
+
+/// Check mode: an object on `from` with optional keys was marked as a
+/// prototype and moved to `to`, the same list at a generation of its own. The
+/// edge lives on `to`; the last-key rollback, the other reader of that word,
+/// refuses a parent of the same key count.
+#[cold]
+pub(crate) fn note_mark_step(from: LayoutWord, to: LayoutWord) {
+    // An object with an overflow stamps as its shadowed word.
+    let layout = |w: LayoutWord| LayoutWord(crate::object::layout_desc::layout_id_of_word(w.0));
+    let (from, to) = (layout(from), layout(to));
+    if from == to {
+        return;
+    }
+    let (Some(f), Some(t)) = (
+        ShapeSlab::agent_record_for_word_present(from),
+        ShapeSlab::agent_record_for_word_present(to),
+    ) else {
+        return;
+    };
+    // SAFETY: present slab records.
+    unsafe {
+        if crate::object::key_view::summary_may_have_holes((*f).summary()) {
+            (*t).note_rollback_parent(from);
+            keep_for_check(from);
+            keep_for_check(to);
+        }
+    }
 }
 
 /// The receiver's shape when the step admits it (module docs), else `None`.
@@ -224,6 +351,8 @@ unsafe fn mint_fill_last_target(
         && let Some(record) = ShapeSlab::agent_record_for_word_present(from)
     {
         (*record).note_fill_last_target(p, d.logical_key_count, to);
+        keep_for_check(from);
+        keep_for_check(to);
     }
     (to, obj, value_h.get_nanbox_u64())
 }

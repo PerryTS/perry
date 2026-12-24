@@ -1438,10 +1438,20 @@ fn split_list(
     }
     // A declaration whose cell is preallocated (closures created earlier
     // capture it) stays where it is: its later readers may move.
+    // Statements copied from a function stand between its frame's borders.
+    let mut copied = 0usize;
     let pinned: Vec<bool> = list
         .iter()
         .map(|s| {
-            stmt_is_pinned(s, ctx.facts)
+            let border = perry_hir::CopiedFrame::of(s);
+            match border {
+                Some(perry_hir::CopiedFrame::Start(_)) => copied += 1,
+                Some(perry_hir::CopiedFrame::End) => copied = copied.saturating_sub(1),
+                Some(perry_hir::CopiedFrame::Emptied) | None => {}
+            }
+            border.is_some()
+                || copied > 0
+                || stmt_is_pinned(s, ctx.facts)
                 || matches!(s, Stmt::Let { id, .. } if declaration_stays(ctx.facts, *id))
                 || is_shared_seed(ctx, s)
         })

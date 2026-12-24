@@ -1252,6 +1252,11 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     if crate::array::array_iteration_is_exotic(cleaned) {
         return push_array_spec_path(cleaned, value);
     }
+    // As in `push_spec_if_plain`, which declines an array with named
+    // properties: the internal append below leaves such a receiver as it is.
+    if array_is_sealed_or_no_extend(cleaned) && !array_is_frozen(cleaned) {
+        throw_non_extensible_array_push(cleaned);
+    }
     js_array_push_f64(cleaned, value)
 }
 

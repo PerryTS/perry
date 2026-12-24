@@ -344,6 +344,7 @@ runtime_layout!(
         "node:stream.Transform",
         "node:stream.PassThrough",
         "node:http.IncomingMessage",
+        "node:http2.Http2ServerRequest.prototype",
         "node:http.ServerResponse",
         "node:http2.Http2ServerResponse.prototype",
         "node:http.OutgoingMessage",

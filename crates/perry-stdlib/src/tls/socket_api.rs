@@ -256,6 +256,11 @@ pub unsafe extern "C" fn js_tls_socket_get_shared_sigalgs(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
+    if perry_runtime::tls::is_tls_client_handle(handle) {
+        // OpenSSL has the list on the server's side of the handshake.
+        let empty = perry_runtime::array::js_array_alloc(0);
+        return f64::from_bits(JSValue::object_ptr(empty.cast()).bits());
+    }
     shared_signature_algorithms()
 }
 

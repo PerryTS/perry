@@ -1143,7 +1143,9 @@ unsafe fn cipher_step(
             "getAuthTag" if !g.finished || !g.encrypt || !g.kind.is_aead() => {
                 invalid_state_for = Some("getAuthTag")
             }
-            "setAAD" if g.updated || g.finished => invalid_state_for = Some("setAAD"),
+            "setAAD" if g.updated || g.finished || !g.kind.is_aead() => {
+                invalid_state_for = Some("setAAD")
+            }
             _ => {}
         }
     }
@@ -1224,13 +1226,14 @@ unsafe fn cipher_step(
             state.auth_tag = Some(argument_bytes(tag));
             this_root.get_nanbox_f64()
         }
-        // `.setAAD(buf)` — bind additional authenticated data for GCM.
+        // `.setAAD(buf)` — bind additional authenticated data. Each call adds
+        // to the data of the calls before it.
         "setAAD" => {
             // After-update / after-final rejection handled in the pre-lock
             // guard above.
             let aad = args.first().copied().unwrap_or_else(nanbox_undefined);
             check_bytes_argument(aad, "aadbuf");
-            state.aad = argument_bytes(aad);
+            state.aad.extend_from_slice(&argument_bytes(aad));
             this_root.get_nanbox_f64()
         }
         // `.setAutoPadding([autoPadding])` — Node defaults to PKCS#7

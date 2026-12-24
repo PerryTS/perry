@@ -1,0 +1,1 @@
+- `util.inspect` of a Proxy runs the `[util.inspect.custom]` hooks of the values its target holds when the hook of the target returned the Proxy. They were all skipped.

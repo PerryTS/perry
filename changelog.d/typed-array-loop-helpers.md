@@ -1,0 +1,1 @@
+- Faster: a small function that only loops over a typed array (a search, a shift, a fill) is compiled into the loop that calls it, within a limit on the code this adds to a program. Its frame stays in `err.stack`. `PERRY_INLINE_LOOP_HELPER=0` turns it off.

@@ -35,8 +35,10 @@ pub(crate) unsafe fn is_array_object(obj: *const ObjectHeader) -> bool {
 ///
 /// `is_array_object` cannot tell a stub apart: it keeps
 /// `obj_type == GC_TYPE_ARRAY`, and only the `GC_FLAG_FORWARDED` bit plus the
-/// clobbered payload distinguish it — so only the chain walk can. Falls back to
-/// the raw cast when the chain does not resolve.
+/// clobbered payload distinguish it — so only the chain walk can. The caller
+/// has read `GC_TYPE_ARRAY` (or a lazy array's type) from `obj`'s header. An
+/// array the resolver refuses has no usable header: the answer is null, never
+/// the address that was refused.
 ///
 /// Numeric descriptor operations resolve this same owner for every side-table
 /// read and write; mixing an alias with the live header strands descriptor entries.
@@ -44,13 +46,12 @@ pub(crate) unsafe fn is_array_object(obj: *const ObjectHeader) -> bool {
 // cold owner walk out of line avoids duplicating clean_arr_ptr's full fallback.
 #[inline(never)]
 pub(super) unsafe fn array_header(obj: *const ObjectHeader) -> *const crate::array::ArrayHeader {
-    let raw = obj as *const crate::array::ArrayHeader;
-    let cleaned = crate::array::clean_arr_ptr(raw);
-    if cleaned.is_null() {
-        raw
-    } else {
-        cleaned
-    }
+    let arr = crate::array::clean_headed_arr_ptr(
+        obj as *const crate::array::ArrayHeader,
+        &*gc_header_for(obj),
+    );
+    debug_assert!(!arr.is_null(), "no live array behind {obj:p}");
+    arr
 }
 
 /// `*mut` sibling of [`array_header`].

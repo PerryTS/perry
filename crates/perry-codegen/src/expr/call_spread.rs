@@ -580,8 +580,8 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     Args::Spread(args),
                     |ctx, p| {
                         let key = p.key.as_deref().expect("computed key");
-                        ctx.block().call(
-                            DOUBLE,
+                        crate::lower_call::call_naming_callee(
+                            ctx,
                             "js_native_call_method_value_apply",
                             &[(DOUBLE, &p.recv), (DOUBLE, key), (I64, &p.array)],
                         )

@@ -21,7 +21,7 @@ use perry_dispatch::native_module_bucket::{
     native_module_bucket as nm_module_index, NativeModuleBucket as NmBucket,
 };
 
-type NmDispatchFn = unsafe fn(&NmCtx, &str, &str) -> f64;
+pub(crate) type NmDispatchFn = unsafe fn(&NmCtx, &str, &str) -> f64;
 
 const NM_BUCKET_COUNT: usize = 41;
 // #6580 merge: inserting BunFfi shifted every later NmBucket up one; keep this array

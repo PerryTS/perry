@@ -1036,8 +1036,8 @@ pub(crate) fn try_lower_read_want(
 }
 
 /// `o.f[i] = v` with a declared typed-array `f`. Returns the assignment value.
-pub(crate) fn try_lower_store(
-    ctx: &mut FnCtx<'_>,
+pub(crate) fn try_lower_store<'f>(
+    ctx: &mut FnCtx<'f>,
     object: &Expr,
     index: &Expr,
     value: &Expr,
@@ -1075,8 +1075,14 @@ pub(crate) fn try_lower_store(
     let lane = !value_int
         && !u8_lane
         && value_discarded
-        && (integer_index || key_int || key_is_number(ctx, index))
+        && (integer_index || key_int || crate::type_analysis::is_numeric_expr(ctx, index))
         && store_lane_admitted(ctx, value, kind, proven);
+    // An element read as the key is `undefined` where it misses: the name of
+    // an ordinary property, which gets the value itself. The exit evaluates
+    // the value again for it.
+    let key_may_miss =
+        lane && !key_int && super::oob_nan::element_read_may_be_undefined(ctx, index);
+    let lane = lane && (!key_may_miss || evaluates_again(ctx, value));
     let number = !value_int && !lane && super::dispatch::math_operand_is_proven_number(ctx, value);
     // Object, key, value in order. An int key holds no reference, so it is
     // lowered inside the window with the value; a Number key is rooted
@@ -1131,6 +1137,11 @@ pub(crate) fn try_lower_store(
                 Some(key) => key,
                 None => number_key(ctx, index, values[1].clone()),
             };
+            // Read again after the value: evaluating it may collect.
+            let exact = |ctx: &mut FnCtx<'f>| -> Result<(String, String)> {
+                let exact = super::lower_expr(ctx, value)?;
+                Ok((reread(ctx)?.swap_remove(0), exact))
+            };
             // Dead (and dropped) when the assignment's value is discarded.
             let stored = emit_store(
                 ctx,
@@ -1144,7 +1155,8 @@ pub(crate) fn try_lower_store(
                 strict,
                 proven,
                 held.clone(),
-            );
+                (lane && key_may_miss).then_some(&exact),
+            )?;
             // R-U8-ARITH miss arm: a read of the value that missed left the
             // statement's value in `slot`; the statement's own `[[Set]]`
             // stores it, with the receiver and key evaluated above, and
@@ -1285,9 +1297,40 @@ fn store_lane_mode() -> LaneMode {
     })
 }
 
-/// The store's key is proven a Number (`store_lane_admitted`).
-fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
-    crate::type_analysis::is_numeric_expr(ctx, index)
+/// `e`, evaluated a second time with nothing in between, gives the same
+/// value and does nothing a program can see: Numbers, arithmetic on them, and
+/// elements of proven typed arrays.
+fn evaluates_again(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Integer(_) | Expr::Number(_) => true,
+        Expr::LocalGet(_) => crate::type_analysis::is_numeric_expr(ctx, e),
+        Expr::Binary { left, right, .. } => {
+            evaluates_again(ctx, left) && evaluates_again(ctx, right)
+        }
+        Expr::IndexGet {
+            object,
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::Uint8ArrayGet {
+            array: object,
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::BufferIndexGet {
+            buffer: object,
+            index,
+            element_offset,
+            ..
+        } => {
+            matches!(object.as_ref(), Expr::LocalGet(_))
+                && selected_kind(ctx, object, *element_offset).is_some_and(|(_, p)| p.facts())
+                && evaluates_again(ctx, index)
+        }
+        _ => false,
+    }
 }
 
 fn proof_note(proven: Proof) -> &'static str {
@@ -1861,12 +1904,16 @@ fn emit_int_lane(
     }
 }
 
+/// The receiver and the value of a store whose exit needs the value itself
+/// ([`evaluates_again`]), emitted at the exit.
+type ExactValue<'a, 'f> = dyn Fn(&mut FnCtx<'f>) -> Result<(String, String)> + 'a;
+
 /// Returns the assignment's value. The exit can run program code (ToNumber of
 /// an object, an inherited setter) that moves `value`, so past it the value is
 /// the one the runtime kept, joined with the inline arm's unmoved one.
 #[allow(clippy::too_many_arguments)]
-fn emit_store(
-    ctx: &mut FnCtx<'_>,
+fn emit_store<'f>(
+    ctx: &mut FnCtx<'f>,
     boxed: &str,
     key: &Lane,
     value: &Lane,
@@ -1877,7 +1924,8 @@ fn emit_store(
     strict: bool,
     proven: Proof,
     held: Option<(String, String)>,
-) -> String {
+    exact: Option<&ExactValue<'_, 'f>>,
+) -> Result<String> {
     let slow = ctx.new_cold_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
     let slow_l = ctx.block_label(slow);
@@ -1932,7 +1980,7 @@ fn emit_store(
             Lane::Num(value) => emit_number_lane_admit(ctx.block(), value, kind, !proven_number),
         };
         // R-TA-OOB-QUIET: a Number past the end is stored nowhere.
-        let misses_quietly = quiet_miss(kind, proven, key, integer_index);
+        let misses_quietly = exact.is_none() && quiet_miss(kind, proven, key, integer_index);
         quiet = number == "true" && misses_quietly;
         if misses_quietly && !quiet && key.exact() {
             // The value's test alone selects the exit, which converts it.
@@ -1988,7 +2036,7 @@ fn emit_store(
     if quiet {
         ctx.block().br(&done_l);
         ctx.current_block = done;
-        return value.number(ctx);
+        return Ok(value.number(ctx));
     }
     let _fallback_decision = crate::fallback_diag::decision(
         "typed element guard declined; complete dynamic indexed semantics required",
@@ -2000,12 +2048,15 @@ fn emit_store(
         Lane::Num(value) if !proven_number => Some(value),
         _ => None,
     };
-    let number = value.number(ctx);
+    let (boxed, number) = match exact {
+        Some(exact) => exact(ctx)?,
+        None => (boxed.to_string(), value.number(ctx)),
+    };
     let kept = ctx.block().call(
         DOUBLE,
         "js_dyn_index_set_strict",
         &[
-            (DOUBLE, boxed),
+            (DOUBLE, &boxed),
             (DOUBLE, &key),
             (DOUBLE, &number),
             (I32, if strict { "1" } else { "0" }),
@@ -2014,7 +2065,7 @@ fn emit_store(
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = done;
-    match (may_move, inline_end) {
+    Ok(match (may_move, inline_end) {
         (None, _) => value.number(ctx),
         // The inline edge takes the lane's own register, defined above both.
         (Some(value), Some(end)) => {
@@ -2023,7 +2074,7 @@ fn emit_store(
             ctx.block().phi(DOUBLE, &arms)
         }
         (Some(_), None) => kept,
-    }
+    })
 }
 
 /// R-TA-KIND-UPDATE: the kind an element update `x[k]++` / `x[k]--` at

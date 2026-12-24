@@ -108,6 +108,7 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                     headers,
                     socket_handle,
                     head,
+                    http_version,
                 } => client_events::handle_upgrade_event(
                     request_handle,
                     status,
@@ -115,6 +116,7 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                     headers,
                     socket_handle,
                     head,
+                    http_version,
                 ),
                 PendingHttpEvent::ResponseChunk {
                     request_handle,

@@ -1671,7 +1671,7 @@ unsafe fn replay_class_object_constructor_impl(
     // pinned heritage rather than the template's last-wins stash. `capture_owner`
     // is the class object that owns `ctor_ptr` — the same object whose captured
     // environment fills the trailing cap params — so it is also the object whose
-    // heritage that constructor's `super()` means. The guard pops on unwind.
+    // heritage that constructor's `super()` means.
     let _active_evaluation =
         super::class_registry::push_active_class_evaluation(capture_owner_handle.get_nanbox_f64());
     inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
@@ -1709,6 +1709,15 @@ pub(crate) unsafe fn construct_registered_class_resolved(
         args_len,
     ) {
         return value;
+    }
+    // This constructor is the class value's own: an evaluation of the same
+    // template that constructs it must not answer for its `super`. Without one
+    // there is no guard, so the constructor is a tail call and a throw has one
+    // frame less to walk.
+    if super::class_registry::class_evaluation_is_active() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let _hidden = super::class_registry::push_active_class_evaluation(undefined);
+        return construct_registered_class_resolved(class_cid, inst, args_ptr, args_len, entry);
     }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
@@ -1797,6 +1806,43 @@ mod construct_entry_tests {
 
     extern "C" fn root_count(_: f64) -> f64 {
         crate::gc::RuntimeHandleScope::active_len_for_tests() as f64
+    }
+
+    extern "C" fn sees_an_evaluation(_: f64) -> f64 {
+        let active =
+            super::super::class_registry::evaluation_heritage::active_class_evaluation_value(
+                0x6f25,
+            );
+        f64::from(u8::from(active.is_some()))
+    }
+
+    /// A later evaluation whose constructor constructs the class of the first
+    /// one does not answer for it.
+    #[test]
+    fn a_class_constructed_by_id_hides_the_evaluation_around_it() {
+        unsafe {
+            let cid = 0x6f25;
+            let code = sees_an_evaluation as *const () as usize;
+            js_register_class_constructor(cid as i64, code as i64, 0, 0);
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let class = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
+            let instance = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
+            class.with_mut_ptr::<ObjectHeader, _>(|p| {
+                crate::object::class_registry::js_object_mark_class(p as i64)
+            });
+            let outer = class
+                .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
+            let _outer = super::super::class_registry::push_active_class_evaluation(outer);
+            assert_eq!(
+                sees_an_evaluation(0.0),
+                1.0,
+                "fixture: the outer one is active"
+            );
+            let seen = instance.with_mut_ptr::<ObjectHeader, _>(|p| {
+                construct_registered_class_resolved(cid, p, std::ptr::null(), 0, None)
+            });
+            assert_eq!(seen, 0.0);
+        }
     }
 
     #[test]

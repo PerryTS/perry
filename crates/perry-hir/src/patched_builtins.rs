@@ -45,6 +45,9 @@ pub mod proto_census;
 #[path = "patched_builtins_node.rs"]
 mod node_ns;
 
+#[path = "patched_builtins_helpers.rs"]
+mod helpers;
+
 #[path = "patched_builtins_symkey.rs"]
 mod symkey;
 
@@ -83,6 +86,9 @@ pub struct PatchedBuiltins {
     /// reads such a name at some store, so that store meets no run-time check,
     /// whichever holder an inlined copy of it writes.
     pub static_named: BTreeSet<String>,
+    /// The functions that store into a module handed to them. Shared: every
+    /// lowered module gets a clone of the set.
+    helpers: Arc<helpers::Helpers>,
 }
 impl PatchedBuiltins {
     /// The entry count the driver's re-lower test compares, without the
@@ -1249,6 +1255,8 @@ impl Visit for BindsName {
 /// Collect every built-in member write in `module`.
 pub fn scan_module(module: &ast::Module, out: &mut PatchedBuiltins) {
     scan_program_code(module, false, out);
+    let writes = out.helpers.writes();
+    out.extend(writes);
 }
 
 /// [`scan_module`]; `source`: `module` is the body of a constant
@@ -1277,6 +1285,7 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
         static_aliases: &mut static_aliases,
         bound: &bound,
     });
+    Arc::make_mut(&mut out.helpers).scan(module, &node_bindings);
     let mut const_keys = ConstKeys::default();
     module.visit_with(&mut const_keys);
     let binds_process = {

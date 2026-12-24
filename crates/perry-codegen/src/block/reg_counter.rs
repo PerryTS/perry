@@ -116,6 +116,9 @@ pub struct RegCounter {
     /// key proven below 2^32 - 1 (`index_key::wide_i32`). Its Number is its
     /// `uitofp`.
     unsigned_index_i32s: RefCell<HashSet<String>>,
+    /// The functions whose copied statements are being lowered, innermost
+    /// last (`perry_hir::CopiedFrame`), by symbol.
+    copied_frames: RefCell<Vec<Arc<str>>>,
 }
 
 impl RegCounter {
@@ -132,6 +135,7 @@ impl RegCounter {
         *self.cold_arm_labels.borrow_mut() = HashSet::new();
         *self.exact_i64_doubles.borrow_mut() = HashMap::new();
         *self.unsigned_index_i32s.borrow_mut() = HashSet::new();
+        *self.copied_frames.borrow_mut() = Vec::new();
     }
 
     pub fn new() -> Self {
@@ -156,12 +160,26 @@ impl RegCounter {
             cold_arm_labels: RefCell::new(HashSet::new()),
             exact_i64_doubles: RefCell::new(HashMap::new()),
             unsigned_index_i32s: RefCell::new(HashSet::new()),
+            copied_frames: RefCell::new(Vec::new()),
         }
     }
 
     /// The block `label` is a slow arm the emitter created itself.
     pub(crate) fn mark_cold_arm(&self, label: &str) {
         self.cold_arm_labels.borrow_mut().insert(label.to_string());
+    }
+
+    /// The statements lowered from here on are a copy of `symbol`'s.
+    pub(crate) fn enter_copied_frame(&self, symbol: &str) {
+        self.copied_frames.borrow_mut().push(symbol.into());
+    }
+
+    pub(crate) fn leave_copied_frame(&self) {
+        self.copied_frames.borrow_mut().pop();
+    }
+
+    pub(super) fn copied_frame(&self) -> Option<Arc<str>> {
+        self.copied_frames.borrow().last().cloned()
     }
 
     pub(crate) fn is_cold_arm(&self, label: &str) -> bool {

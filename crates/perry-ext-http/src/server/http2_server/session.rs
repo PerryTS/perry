@@ -13,31 +13,38 @@ use crate::server::ensure_gc_scanner_registered;
 use crate::server::http2_session_settings::Http2SettingsState;
 use crate::server::types::jsvalue_to_owned_string;
 
+/// Node's `closeAllSessions`: each session ends once its streams have. One
+/// whose client is still in the TLS handshake is not a session yet.
 pub(crate) fn mark_server_sessions_closed(server_handle: i64) {
+    use crate::server::turnloop_h2::{conn, stream, target::Target};
     let mut sessions = Vec::new();
     iter_handle_ids_of::<Http2SessionHandle, _>(|id| {
         if get_handle::<Http2SessionHandle>(id).is_some_and(|session| {
             session.owner_agent == perry_ffi::agent_post::current_agent()
                 && session.server_handle == server_handle
+                && session.session_type == 0
+                && !session.closed
+                && !session.destroyed
         }) {
             sessions.push(id);
         }
     });
     for session in sessions {
-        // Resolve the logical session's Socket edge before marking it
-        // destroyed; codec cleanup owns the terminal protocol updates.
-        crate::server::turnloop_h2::control::session_destroy(
-            crate::server::turnloop_h2::target::Target::Session(session),
-        );
-        if let Some(session) = get_handle_mut::<Http2SessionHandle>(session) {
-            session.mark_closed();
+        let target = Target::Session(session);
+        if conn::peek(target, |conn| conn.handshaking) != Some(false) {
+            continue;
         }
+        if let Some(session) = get_handle_mut::<Http2SessionHandle>(session) {
+            session.closed = true;
+        }
+        stream::session_close(target);
     }
 }
 
-/// `session.destroy([error])` destroys the streams of a server session, with
-/// the error, before the call returns.
-pub(super) fn destroy_streams(session: i64, error: Option<f64>) {
+/// `session.destroy([error])` destroys the streams of the session, with the
+/// error, before the call returns. `over` is for a session that ended without
+/// it.
+pub(super) fn destroy_streams(session: i64, error: Option<f64>, over: bool) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
     let mut streams = Vec::new();
@@ -52,7 +59,7 @@ pub(super) fn destroy_streams(session: i64, error: Option<f64>) {
         // `destroy(code)` has no error of its own.
         let code = numeric_value(error.get()).map(|code| code as u32);
         let error = Some(error.get()).filter(|_| code.is_none());
-        super::server_stream::destroy(stream, error, code);
+        super::client_stream::destroy_with_session(stream, error, code, over);
     }
 }
 
@@ -247,7 +254,7 @@ pub(crate) fn decline_client_session(session_handle: i64) {
         session.mark_closed();
     }
     push_h2_event(Http2PendingEvent::ClientError {
-        handle: session_handle,
+        session_handle,
         message: NO_LOOP_MESSAGE.to_string(),
         code: None,
         other_host: None,
@@ -318,131 +325,6 @@ pub(crate) fn parse_authority(authority: &str) -> (String, u16, String) {
     }
 }
 
-pub(crate) fn parse_headers_object(value: f64) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let v = JsValue::from_bits(value.to_bits());
-    if !v.is_pointer() {
-        return out;
-    }
-    let Some(json) = perry_ffi::json_stringify(v) else {
-        return out;
-    };
-    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) else {
-        return out;
-    };
-    let Some(obj) = parsed.as_object() else {
-        return out;
-    };
-    for (key, value) in obj {
-        let value = value
-            .as_str()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| value.to_string().trim_matches('"').to_string());
-        out.insert(key.to_ascii_lowercase(), value);
-    }
-    out
-}
-
-/// The HEADERS block for `session.request(headers)` on the turnloop path.
-///
-/// RFC 9113 §8.3 is strict about this in a way the `h2` path never had to be,
-/// because `h2` built the block from a `Request` object: pseudo-headers come
-/// first and in no particular order among themselves but **before** every
-/// regular field, every name is lowercase, and `:method` / `:scheme` / `:path`
-/// are mandatory. `turnloop_http::http2::validate_headers` rejects a block that
-/// breaks any of it — as a connection error — so the defaults Node applies are
-/// applied here rather than left to the caller.
-fn client_request_headers(stream_handle: i64, session_handle: i64) -> Vec<(String, String)> {
-    let requested = get_handle::<Http2StreamHandle>(stream_handle)
-        .map(|stream| stream.request_headers.clone())
-        .unwrap_or_default();
-    let authority = get_handle::<Http2SessionHandle>(session_handle)
-        .map(|session| session.authority.clone())
-        .unwrap_or_default();
-    let pick = |name: &str, fallback: &str| {
-        requested
-            .get(name)
-            .filter(|value| !value.is_empty())
-            .cloned()
-            .unwrap_or_else(|| fallback.to_string())
-    };
-    let mut out = vec![
-        (":method".to_string(), pick(":method", "GET")),
-        (":scheme".to_string(), pick(":scheme", "http")),
-        (":path".to_string(), pick(":path", "/")),
-    ];
-    let authority = pick(":authority", &authority);
-    if !authority.is_empty() {
-        out.push((":authority".to_string(), authority));
-    }
-    let mut regular: Vec<(String, String)> = requested
-        .iter()
-        .filter(|(name, _)| !name.starts_with(':'))
-        .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
-        .collect();
-    // `request_headers` is a `HashMap`, so its iteration order is not stable
-    // across runs and an unordered header block would make every byte-for-byte
-    // parity comparison flaky.
-    regular.sort();
-    out.extend(regular);
-    out
-}
-
-/// Node's `options.endStream` for `session.request(headers, options)`: unset,
-/// it is true for the methods without a payload (`isPayloadMeaningless`).
-pub(crate) fn client_request_ends_stream(
-    request_headers: &HashMap<String, String>,
-    options: f64,
-) -> bool {
-    let explicit =
-        perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "endStream");
-    if explicit.is_bool() {
-        return explicit.to_bool();
-    }
-    let method = request_headers
-        .get(":method")
-        .map(String::as_str)
-        .unwrap_or("GET");
-    matches!(
-        method,
-        "GET" | "HEAD" | "DELETE" | "OPTIONS" | "CONNECT" | "TRACE"
-    )
-}
-
-pub(crate) fn start_client_request(stream_handle: i64, body: Vec<u8>) {
-    match get_handle_mut::<Http2StreamHandle>(stream_handle) {
-        Some(stream) if stream.request_started => {
-            if !body.is_empty() {
-                super::queue_turnloop_stream_error(stream_handle, "ERR_STREAM_WRITE_AFTER_END");
-            }
-            return;
-        }
-        Some(stream) => stream.request_started = true,
-        None => {}
-    }
-    // On turnloop the stream opens on this thread, on the session's existing
-    // connection. No runtime, no thread, no `SendRequest` to race for.
-    if let Some((session_handle, conn_id)) = get_handle::<Http2StreamHandle>(stream_handle)
-        .map(|stream| stream.session_handle)
-        // A destroyed session's connection takes no new stream.
-        .filter(|&session| !get_handle::<Http2SessionHandle>(session).is_some_and(|s| s.destroyed))
-        .and_then(|session| super::turnloop_conn_of_session(session).map(|conn| (session, conn)))
-    {
-        let headers = client_request_headers(stream_handle, session_handle);
-        crate::server::turnloop_h2::stream::request(conn_id, stream_handle, headers, body);
-        return;
-    }
-    // The session is not on turnloop, so it never connected:
-    // `js_node_http2_connect` already errored it. Say the same thing on the
-    // stream rather than hanging.
-    push_h2_event(Http2PendingEvent::ClientError {
-        handle: stream_handle,
-        message: "HTTP/2 session is not connected".to_string(),
-        code: None,
-        other_host: None,
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -493,7 +375,9 @@ pub(crate) mod tests {
             .iter()
             .filter_map(|event| match event {
                 Http2PendingEvent::ClientError {
-                    handle: h, message, ..
+                    session_handle: h,
+                    message,
+                    ..
                 } if *h == handle => Some(message.clone()),
                 _ => None,
             })
@@ -706,7 +590,7 @@ pub(crate) mod tests {
             .iter()
             .filter_map(|event| match event {
                 Http2PendingEvent::ClientError {
-                    handle: h,
+                    session_handle: h,
                     message,
                     code,
                     ..
@@ -721,256 +605,5 @@ pub(crate) mod tests {
                 Some("DEPTH_ZERO_SELF_SIGNED_CERT".to_string())
             )]
         );
-    }
-
-    /// A request cancelled before its stream opened gets Node's
-    /// `ERR_HTTP2_STREAM_CANCEL`, naming the session's failure, and is closed.
-    #[test]
-    fn a_cancelled_pending_request_errors_with_the_cancel_code() {
-        let session_handle = register_handle(client_session(0));
-        let stream_handle = register_handle(Http2StreamHandle {
-            session_handle,
-            id: 0,
-            pending: true,
-            closed: false,
-            destroyed: false,
-            aborted: false,
-            rst_code: 0,
-            headers_sent: false,
-            sent_headers: Vec::new(),
-            request_headers: HashMap::new(),
-            listeners: HashMap::new(),
-            encoding: None,
-            response_status: 0,
-            turnloop_conn: 0,
-            exchange: None,
-            state: None,
-            request_started: true,
-            close_queued: false,
-        });
-        crate::server::http2_server::queue_turnloop_stream_cancel(stream_handle, "ECONNREFUSED");
-        let events = H2_PENDING_EVENTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let queued: Vec<(String, Option<String>)> = events
-            .iter()
-            .filter_map(|event| match event {
-                Http2PendingEvent::ClientError {
-                    handle: h,
-                    message,
-                    code,
-                    ..
-                } if *h == stream_handle => Some((message.clone(), code.clone())),
-                _ => None,
-            })
-            .collect();
-        drop(events);
-        assert_eq!(
-            queued,
-            vec![(
-                "The pending stream has been canceled (caused by: ECONNREFUSED)".to_string(),
-                Some("ERR_HTTP2_STREAM_CANCEL".to_string())
-            )]
-        );
-        assert!(get_handle::<Http2StreamHandle>(stream_handle).is_some_and(|s| s.closed));
-        assert_eq!(
-            events_for(stream_handle),
-            vec!["error", "close"],
-            "Node emits the cancelled stream's 'close' after its 'error'"
-        );
-    }
-
-    /// The kinds of the events queued for one stream, in order.
-    fn events_for(stream_handle: i64) -> Vec<&'static str> {
-        let events = H2_PENDING_EVENTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        events
-            .iter()
-            .filter_map(|event| match event {
-                Http2PendingEvent::ClientData {
-                    stream_handle: h, ..
-                } if *h == stream_handle => Some("data"),
-                Http2PendingEvent::ClientEnd { stream_handle: h } if *h == stream_handle => {
-                    Some("end")
-                }
-                Http2PendingEvent::ClientStreamClose { stream_handle: h }
-                    if *h == stream_handle =>
-                {
-                    Some("close")
-                }
-                Http2PendingEvent::ClientError { handle: h, .. } if *h == stream_handle => {
-                    Some("error")
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn stream_of(session_handle: i64) -> i64 {
-        register_handle(Http2StreamHandle {
-            session_handle,
-            id: 1,
-            pending: false,
-            closed: false,
-            destroyed: false,
-            aborted: false,
-            rst_code: 0,
-            headers_sent: true,
-            sent_headers: Vec::new(),
-            request_headers: HashMap::new(),
-            listeners: HashMap::new(),
-            encoding: None,
-            response_status: 200,
-            turnloop_conn: 0,
-            exchange: None,
-            state: None,
-            request_started: true,
-            close_queued: false,
-        })
-    }
-
-    /// A client stream whose response completed emits `'close'` after `'end'`,
-    /// and only once however many times the transport retires it.
-    #[test]
-    fn a_completed_client_stream_closes_once_after_end() {
-        let stream_handle = stream_of(register_handle(client_session(0)));
-        crate::server::http2_server::queue_turnloop_client_body(
-            stream_handle,
-            b"ok".to_vec(),
-            Vec::new(),
-        );
-        crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
-        crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
-        assert_eq!(events_for(stream_handle), vec!["data", "end", "close"]);
-    }
-
-    #[test]
-    fn a_server_stream_queues_one_close() {
-        let mut session = client_session(0);
-        session.session_type = 0;
-        let stream_handle = stream_of(register_handle(session));
-        crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
-        crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
-        assert_eq!(events_for(stream_handle), vec!["close"]);
-    }
-
-    /// `session.request()` on a session that is not on turnloop: the stream must
-    /// be errored, not silently dropped — a dropped one hangs the program.
-    #[test]
-    fn a_request_on_a_transportless_session_errors_its_stream() {
-        let session_handle = register_handle(client_session(0));
-        let stream_handle = register_handle(Http2StreamHandle {
-            session_handle,
-            id: 0,
-            pending: true,
-            closed: false,
-            destroyed: false,
-            aborted: false,
-            rst_code: 0,
-            headers_sent: false,
-            sent_headers: Vec::new(),
-            request_headers: HashMap::new(),
-            listeners: HashMap::new(),
-            encoding: None,
-            response_status: 0,
-            turnloop_conn: 0,
-            exchange: None,
-            state: None,
-            request_started: false,
-            close_queued: false,
-        });
-        assert!(
-            super::super::turnloop_conn_of_session(session_handle).is_none(),
-            "fixture must start with no turnloop connection, or the assertion below is vacuous"
-        );
-
-        start_client_request(stream_handle, Vec::new());
-
-        assert_eq!(
-            errors_for(stream_handle),
-            vec!["HTTP/2 session is not connected".to_string()]
-        );
-    }
-
-    /// `session.request()` for a bodyless method sends its request without an
-    /// `end()` from the caller, as Node's default `endStream` does (#14681),
-    /// and the caller's later `end()` does not open a second stream.
-    ///
-    /// The transportless session makes "the request was started" observable:
-    /// every start errors the stream, so the count of errors is the count of
-    /// starts.
-    #[test]
-    fn a_bodyless_request_starts_without_end_and_only_once() {
-        let session_handle = register_handle(client_session(0));
-        let method = b"request";
-        // No headers object: `:method` defaults to GET.
-        let stream_value = unsafe {
-            super::super::dispatch::js_ext_http2_session_dispatch_method(
-                session_handle,
-                method.as_ptr(),
-                method.len(),
-                std::ptr::null(),
-                0,
-            )
-        };
-        let stream_value = JsValue::from_bits(stream_value.to_bits());
-        assert!(
-            stream_value.is_handle(),
-            "request() must answer a stream handle"
-        );
-        let stream_handle = (stream_value.bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-        assert!(
-            get_handle::<Http2StreamHandle>(stream_handle).is_some(),
-            "fixture must yield a stream handle, or the assertions below are vacuous"
-        );
-        assert_eq!(
-            errors_for(stream_handle),
-            vec!["HTTP/2 session is not connected".to_string()],
-            "a GET must start at request(), before any end()"
-        );
-
-        let end = b"end";
-        unsafe {
-            super::super::dispatch::js_ext_http2_stream_dispatch_method(
-                stream_handle,
-                end.as_ptr(),
-                end.len(),
-                std::ptr::null(),
-                0,
-            );
-        }
-        assert_eq!(
-            errors_for(stream_handle).len(),
-            1,
-            "end() after an endStream request must not start it again"
-        );
-
-        start_client_request(stream_handle, b"payload".to_vec());
-        assert_eq!(
-            errors_for(stream_handle).last().map(String::as_str),
-            Some("ERR_STREAM_WRITE_AFTER_END"),
-            "data after an ended request is reported, not dropped"
-        );
-    }
-
-    #[test]
-    fn only_bodyless_methods_end_the_stream_by_default() {
-        let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
-        let with_method =
-            |method: &str| HashMap::from([(":method".to_string(), method.to_string())]);
-        assert!(client_request_ends_stream(&HashMap::new(), undefined));
-        for method in ["GET", "HEAD", "DELETE", "OPTIONS", "CONNECT", "TRACE"] {
-            assert!(
-                client_request_ends_stream(&with_method(method), undefined),
-                "{method}"
-            );
-        }
-        for method in ["POST", "PUT", "PATCH"] {
-            assert!(
-                !client_request_ends_stream(&with_method(method), undefined),
-                "{method}"
-            );
-        }
     }
 }

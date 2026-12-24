@@ -80,6 +80,9 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             im.h2_response = pending.response_handle();
         }
     }
+    let attached = |response: i64| {
+        crate::server::response::response_state(response).map_or(0, |state| state.h2_stream)
+    };
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
     let thrown = emit_catching(server_this, &request_listeners, || {
@@ -98,26 +101,36 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::server::deliver_heap_body(req_root.get(), connection.as_ref());
         if pending.h2_stream_handle != 0 {
+            let block = &pending.h2_stream_headers;
+            let headers = exchange_roots.root_nanbox(headers::headers_object(block));
+            let raw = exchange_roots.root_nanbox(headers::raw_headers(block));
             let stream_listeners = get_handle_mut::<Http2SecureServer>(pending.server_handle)
                 .map(|server| {
                     crate::server::server::take_server_event_listeners(&mut server.base, "stream")
                 })
                 .unwrap_or_default();
-            super::server_stream::attach_exchange(
-                pending.h2_stream_handle,
-                pending.request_handle(),
-                pending.response_handle(),
-                !request_listeners.is_empty(),
-            );
+            // Unless the listener asked for the stream already.
+            if attached(pending.response_handle()) == 0 {
+                super::server_stream::attach_exchange(
+                    pending.h2_stream_handle,
+                    pending.request_handle(),
+                    pending.response_handle(),
+                    !request_listeners.is_empty(),
+                );
+            }
+            let ended = get_handle::<IncomingMessage>(pending.request_handle())
+                .is_some_and(|im| im.bodyless);
+            // END_HEADERS, and END_STREAM.
+            let flags = f64::from(4 | u32::from(ended));
+            let stream = handle_to_pointer_f64(pending.h2_stream_handle);
             emit(server_this, &stream_listeners, || {
-                [
-                    handle_to_pointer_f64(pending.h2_stream_handle),
-                    pairs_to_js_object(&pending.h2_stream_headers),
-                ]
+                [stream, headers.get(), flags, raw.get()]
             });
         }
     }
     if is_h2 {
+        // `req.stream` of a server without a `'stream'` listener.
+        pending.h2_stream_handle = attached(pending.response_handle());
         // In Node the body and its end are the next two events of the same
         // read: each comes after the ticks and microtasks of the one before,
         // and ahead of timers and immediates.
@@ -152,7 +165,7 @@ pub(crate) fn emit_session_close(session_handle: i64) {
     // streams' ends) precede its `'close'`.
     process_session_h2_events(session_handle);
     // A stream whose body was left unread is still open.
-    super::session::destroy_streams(session_handle, None);
+    super::session::destroy_streams(session_handle, None, true);
     emit_close_listeners(session_handle);
 }
 
@@ -166,6 +179,7 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
         _ => return,
     };
     emit(handle_to_pointer_f64(session_handle), &listeners, || []);
+    parked::park(session_handle);
 }
 
 pub(crate) fn has_pending_h2_events() -> bool {
@@ -229,8 +243,12 @@ fn process_session_h2_events(session_handle: i64) {
 
 /// The session an event belongs to.
 fn event_session(event: &Http2PendingEvent) -> Option<i64> {
-    let stream_session =
-        |stream: i64| get_handle::<Http2StreamHandle>(stream).map(|s| s.session_handle);
+    let (session, stream) = event_handles(event);
+    session.or_else(|| get_handle::<Http2StreamHandle>(stream?).map(|s| s.session_handle))
+}
+
+/// The session or the stream an event names.
+pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i64>) {
     match event {
         Http2PendingEvent::Session { session_handle, .. }
         | Http2PendingEvent::ClientConnect { session_handle }
@@ -239,25 +257,40 @@ fn event_session(event: &Http2PendingEvent) -> Option<i64> {
         | Http2PendingEvent::SessionSettingsCallback { session_handle, .. }
         | Http2PendingEvent::SessionPingCallback { session_handle, .. }
         | Http2PendingEvent::SessionGoaway { session_handle, .. }
-        | Http2PendingEvent::SessionSocketError { session_handle, .. } => Some(*session_handle),
-        // A stream's error or its session's.
-        Http2PendingEvent::ClientError { handle, .. } => stream_session(*handle).or(Some(*handle)),
-        Http2PendingEvent::ClientResponse { stream_handle, .. }
+        | Http2PendingEvent::ClientError { session_handle, .. }
+        | Http2PendingEvent::SessionSocketError { session_handle, .. } => {
+            (Some(*session_handle), None)
+        }
+        Http2PendingEvent::ClientHeaders { stream_handle, .. }
         | Http2PendingEvent::ClientData { stream_handle, .. }
-        | Http2PendingEvent::ClientEnd { stream_handle }
-        | Http2PendingEvent::ClientStreamClose { stream_handle } => stream_session(*stream_handle),
+        | Http2PendingEvent::ClientEnd { stream_handle, .. }
+        | Http2PendingEvent::ClientReady { stream_handle }
+        | Http2PendingEvent::ClientDrain { stream_handle }
+        | Http2PendingEvent::ClientSent { stream_handle }
+        | Http2PendingEvent::ClientStreamOver { stream_handle, .. }
+        | Http2PendingEvent::ClientStreamCancel { stream_handle, .. }
+        | Http2PendingEvent::ClientStreamClose { stream_handle } => (None, Some(*stream_handle)),
     }
+}
+
+/// A session that failed: its streams end with the error first.
+fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let error = scope.root_nanbox(error());
+    super::session::destroy_streams(session_handle, Some(error.get()), true);
+    unsafe { js_promise_run_microtasks_await_loop() };
+    let listeners = get_handle::<Http2SessionHandle>(session_handle)
+        .and_then(|session| session.listeners.get("error").cloned())
+        .unwrap_or_default();
+    emit(handle_to_pointer_f64(session_handle), &listeners, || {
+        [error.get()]
+    });
 }
 
 /// Run one queued event and the microtasks its listeners left.
 fn dispatch_h2_event(event: Http2PendingEvent) {
     let session_listeners = |session_handle: i64, event: &str| {
         get_handle::<Http2SessionHandle>(session_handle)
-            .and_then(|s| s.listeners.get(event).cloned())
-            .unwrap_or_default()
-    };
-    let stream_listeners = |stream_handle: i64, event: &str| {
-        get_handle::<Http2StreamHandle>(stream_handle)
             .and_then(|s| s.listeners.get(event).cloned())
             .unwrap_or_default()
     };
@@ -302,44 +335,32 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 session.connect_event_emitted = true;
             }
         }
-        Http2PendingEvent::ClientResponse {
+        Http2PendingEvent::ClientHeaders {
             stream_handle,
+            event,
             headers,
-        } => {
-            let listeners = stream_listeners(stream_handle, "response");
-            emit(handle_to_pointer_f64(stream_handle), &listeners, || {
-                [map_to_js_object(&headers)]
-            });
-        }
+            flags,
+        } => client_stream::on_headers(stream_handle, event, &headers, flags),
         Http2PendingEvent::ClientData {
             stream_handle,
             body,
-        } => {
-            if body.is_empty() {
-                return;
-            }
-            let listeners = stream_listeners(stream_handle, "data");
-            let decode = get_handle::<Http2StreamHandle>(stream_handle)
-                .is_some_and(|stream| stream.encoding.is_some());
-            emit(handle_to_pointer_f64(stream_handle), &listeners, || {
-                [if decode {
-                    string_value(&String::from_utf8_lossy(&body))
-                } else {
-                    buffer_value_from_bytes(&body)
-                }]
-            });
+        } => client_stream::on_data(stream_handle, &body),
+        Http2PendingEvent::ClientEnd {
+            stream_handle,
+            bodyless,
+        } => client_stream::on_end(stream_handle, bodyless),
+        Http2PendingEvent::ClientReady { stream_handle } => server_stream::ready(stream_handle),
+        Http2PendingEvent::ClientDrain { stream_handle } => server_stream::drained(stream_handle),
+        Http2PendingEvent::ClientSent { stream_handle } => server_stream::sent(stream_handle),
+        Http2PendingEvent::ClientStreamOver { stream_handle, how } => {
+            client_stream::on_over(stream_handle, how)
         }
-        Http2PendingEvent::ClientEnd { stream_handle } => {
-            let listeners = stream_listeners(stream_handle, "end");
-            emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
-        }
+        Http2PendingEvent::ClientStreamCancel {
+            stream_handle,
+            cause,
+        } => client_stream::on_cancel(stream_handle, cause.as_deref()),
         Http2PendingEvent::ClientStreamClose { stream_handle } => {
-            if get_handle::<Http2StreamHandle>(stream_handle).is_some_and(|s| s.state.is_some()) {
-                super::server_stream::settle(stream_handle);
-            } else {
-                let listeners = stream_listeners(stream_handle, "close");
-                emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
-            }
+            client_stream::on_over(stream_handle, stream_state::Transport::Done)
         }
         Http2PendingEvent::ClientClose { session_handle } => emit_close_listeners(session_handle),
         Http2PendingEvent::SessionSettingsEvent {
@@ -400,48 +421,27 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             }
         }
         Http2PendingEvent::ClientError {
-            handle,
+            session_handle,
             message,
             code,
             other_host,
-        } => {
-            let listeners = if get_handle::<Http2SessionHandle>(handle).is_some() {
-                session_listeners(handle, "error")
-            } else {
-                stream_listeners(handle, "error")
-            };
-            emit(handle_to_pointer_f64(handle), &listeners, || {
-                if let Some(error) = other_host.and_then(|it| it.error()) {
-                    return [error];
-                }
-                [match code {
-                    Some(code) => f64::from_bits(
-                        perry_ffi::error_value_with_code(
-                            &message,
-                            &code,
-                            perry_ffi::ErrorKind::Error,
-                        )
-                        .bits(),
-                    ),
-                    None => string_value(&message),
-                }]
-            });
-        }
+        } => fail_session(session_handle, || {
+            if let Some(error) = other_host.and_then(|it| it.error()) {
+                return error;
+            }
+            match code {
+                Some(code) => server_stream::stream_error(&message, &code),
+                None => string_value(&message),
+            }
+        }),
         Http2PendingEvent::SessionSocketError {
             session_handle,
             syscall,
             code,
             target,
-        } => {
-            let listeners = session_listeners(session_handle, "error");
-            emit(handle_to_pointer_f64(session_handle), &listeners, || {
-                [perry_ext_net::socket_error_value(
-                    &syscall,
-                    &code,
-                    target.as_ref(),
-                )]
-            });
-        }
+        } => fail_session(session_handle, || {
+            perry_ext_net::socket_error_value(&syscall, &code, target.as_ref())
+        }),
     }
     unsafe { js_promise_run_microtasks() };
 }

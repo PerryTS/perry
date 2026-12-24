@@ -91,6 +91,7 @@ pub(super) fn create(
         || args.emit_types.is_some()
         || perry_codegen::fallback_diag::enabled();
     ctx.inline_functions = args.emit_types.is_none();
+    ctx.copied_frames_named = perry_codegen::copied_frames_named(args.target.as_deref());
 
     ctx.expression_defines = super::super::defines::load(&project_root, &args.define)?;
     ctx.parsed_defines = perry_parser::defines::Defines::parse(&ctx.expression_defines)?;

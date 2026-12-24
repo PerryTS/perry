@@ -138,9 +138,9 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     };
     let args = process_host_args(m, call, event.as_deref());
     let h = m.host_report;
-    // Unknown events join deliveries. uncaughtException may omit origin.
+    // Unknown events join deliveries.
     let list = match event.as_deref() {
-        None | Some("uncaughtException") => ArgList::Projected,
+        None => ArgList::Projected,
         Some(_) => ArgList::Complete,
     };
     collections::cb_run_in(m, call, cb, ThisArg::Undef, args, list, h);
@@ -154,6 +154,7 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
 /// sources and checks them against this list.
 pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
     "uncaughtException",
+    "uncaughtExceptionMonitor",
     "unhandledRejection",
     "rejectionHandled",
     "exit",
@@ -172,9 +173,8 @@ fn is_signal_event(event: &str) -> bool {
 
 /// What the host hands a process listener of `event` (`None`: any event)
 /// when it emits it, by position:
-/// - `uncaughtException`: (the reported value, the origin): os_process_emitter.rs
-///   `emit_process_uncaught_exception` [err], promise/rejection.rs
-///   `report_unhandled` [reason, "unhandledRejection"];
+/// - `uncaughtException`, `uncaughtExceptionMonitor`: (the reported value, the
+///   origin) (os_process_emitter.rs `offer_uncaught_exception`);
 /// - `unhandledRejection`: (reason, promise) (`report_unhandled`);
 /// - `rejectionHandled`: (promise) (`emit_rejection_handled`);
 /// - `exit`, `beforeExit`: (the exit code, a number);
@@ -206,19 +206,20 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
     }
     let (h, hp, pe) = (m.host_report, m.host_promises, m.process_event);
     let mut len = 0;
-    if is("uncaughtException") {
+    let uncaught = is("uncaughtException") || is("uncaughtExceptionMonitor");
+    if uncaught || is("unhandledRejection") {
         m.edge(h, a0);
         // Any code can fail in the runtime (a stack overflow, a read of
         // `undefined`), and no throw site feeds those errors to `h`.
         let error = m.runtime_error();
         m.add_tok(a0, error);
-        m.add_prim(a1, prim::STR | prim::UNDEF);
         len = 2;
     }
+    if uncaught {
+        m.add_prim(a1, prim::STR);
+    }
     if is("unhandledRejection") {
-        m.edge(h, a0);
         m.edge(hp, a1);
-        len = 2;
     }
     if is("rejectionHandled") {
         m.edge(hp, a0);

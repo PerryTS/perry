@@ -44,8 +44,9 @@ pub(super) fn add(hir_module: &perry_hir::Module, routes: &mut ImportRoutes) {
                     // would drop varargs — only the `import * as`
                     // namespace shape uses the submodule. `promises` has
                     // no global to fall back on: it is the
-                    // `node:timers/promises` object (#16344).
-                    if let Some(route) = timers_named_route(&submod_key, imported) {
+                    // `node:timers/promises` object (#16344). A renamed
+                    // import has no global of its name either.
+                    if let Some(route) = timers_named_route(&submod_key, imported, local) {
                         import_function_node_submodule.insert(local.clone(), route);
                     } else if submod_key != "timers" {
                         // Register ONLY the local binding. For an
@@ -85,9 +86,13 @@ pub(super) fn add(hir_module: &perry_hir::Module, routes: &mut ImportRoutes) {
 
 /// The submodule export a named import from `node:timers` binds to, when it
 /// does not keep the global timer fast-path.
-fn timers_named_route(submod_key: &str, imported: &str) -> Option<(String, String)> {
-    (submod_key == "timers" && imported == "promises")
-        .then(|| ("timers_promises".to_string(), "default".to_string()))
+fn timers_named_route(submod_key: &str, imported: &str, local: &str) -> Option<(String, String)> {
+    let (submod, export) = match (submod_key, imported) {
+        ("timers", "promises") => ("timers_promises", "default"),
+        ("timers", _) if imported != local => (submod_key, imported),
+        _ => return None,
+    };
+    Some((submod.to_string(), export.to_string()))
 }
 
 #[cfg(test)]
@@ -95,14 +100,22 @@ mod tests {
     use super::timers_named_route;
 
     #[test]
-    fn timers_promises_binds_the_timers_promises_object() {
+    fn a_timers_import_without_a_global_of_its_name_is_routed() {
+        let route = |submod: &str, export: &str| Some((submod.to_string(), export.to_string()));
         assert_eq!(
-            timers_named_route("timers", "promises"),
-            Some(("timers_promises".to_string(), "default".to_string()))
+            timers_named_route("timers", "promises", "promises"),
+            route("timers_promises", "default")
         );
         for imported in ["setTimeout", "setImmediate", "clearTimeout"] {
-            assert_eq!(timers_named_route("timers", imported), None);
+            assert_eq!(timers_named_route("timers", imported, imported), None);
+            assert_eq!(
+                timers_named_route("timers", imported, "renamed"),
+                route("timers", imported)
+            );
         }
-        assert_eq!(timers_named_route("timers_promises", "promises"), None);
+        assert_eq!(
+            timers_named_route("timers_promises", "promises", "promises"),
+            None
+        );
     }
 }

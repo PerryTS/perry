@@ -4,9 +4,9 @@ use super::state;
 use super::{
     build_iter_result, byob, close_pending, controller_stream_id, error_pending, js_closure_call1,
     js_promise_reject, js_promise_resolve, maybe_pull, native, pull::close_read_requests,
-    reader_rec, rs_rec, stream_id, stream_range_error_with_code, tee, tee_branches_of,
-    throw_type_error_with_code, transform, with_rs, ClosureHeader, JSValue, ReadableState,
-    ReaderRef, RsRef, TAG_UNDEFINED,
+    reader_rec, rs_rec, state::transform_of_readable, stream_id, stream_range_error_with_code, tee,
+    tee_branches_of, throw_type_error_with_code, transform, with_rs, ClosureHeader, JSValue,
+    ReadableState, ReaderRef, RsRef, TAG_UNDEFINED,
 };
 
 pub(super) fn invalid_size_message(size: f64) -> String {
@@ -28,8 +28,22 @@ pub(super) unsafe fn readable_strategy_size_to_number(value: f64) -> f64 {
 
 /// ReadableStreamDefaultControllerError / ReadableByteStreamControllerError:
 /// every way for a readable stream to fail ends here. The error reaches the
-/// branches of a tee'd stream and the writable side of a TransformStream.
+/// branches of a tee'd stream, after the chunk a waiting branch read already
+/// took: Node hands that chunk over at `enqueue()`.
 pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
+    if tee::tee_delivery_pending(stream_id)
+        && with_rs(RsRef(stream_id), |s| {
+            let first = s.chunk_sizes.front().copied().zip(s.pop_chunk());
+            s.clear_chunks();
+            if let Some((size, chunk)) = first {
+                s.set_pending_error_after_chunks(Some(reason_bits));
+                s.push_chunk(chunk, size);
+            }
+            first.is_some()
+        }) == Some(true)
+    {
+        return;
+    }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id);
     let reason = scope.root_nanbox_u64(reason_bits);
@@ -56,18 +70,23 @@ pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
     }
     error_pending(held.id(), reason.get_nanbox_u64());
     tee::tee_error_branches(held.id(), reason.get_nanbox_u64());
-    if let Some(writable_id) = transform::transform_writable_for_readable(held.id()) {
-        // The jobs this releases see the writable side errored.
-        transform::transform_error_writable(writable_id, reason.get_nanbox_f64());
-        transform::transform_release_writes(held.id());
-    }
+}
+
+/// The error of a stream that has failed, delivered or not.
+pub(super) fn failure_of(stream_id: usize) -> Option<f64> {
+    with_rs(RsRef(stream_id), |s| match s.state {
+        ReadableState::Errored => Some(s.error_value()),
+        _ => s.pending_error_after_chunks(),
+    })
+    .flatten()
+    .map(f64::from_bits)
 }
 
 /// `controller.error()`: a closed or errored stream cannot error, and the
 /// parked BYOB reads of a closed one still wait for `respond(0)`.
 pub(super) unsafe fn error_if_open(stream_id: usize, reason: f64) {
     if with_rs(RsRef(stream_id), |s| match s.state {
-        ReadableState::Readable => true,
+        ReadableState::Readable => s.pending_error_after_chunks().is_none(),
         ReadableState::Closed => !s.chunks_empty(),
         ReadableState::Errored => false,
     }) == Some(true)
@@ -76,16 +95,49 @@ pub(super) unsafe fn error_if_open(stream_id: usize, reason: f64) {
     }
 }
 
-pub(super) unsafe fn throw_invalid_readable_strategy_size(stream_id: usize, size: f64) -> ! {
-    let message = invalid_size_message(size);
-    let err = stream_range_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
-    error_readable_stream(stream_id, err.value().to_bits());
-    perry_runtime::exception::throw_core(err)
+/// `strategy.size(chunk)`, which runs once per queued chunk. A throw or an
+/// invalid size errors the stream (and the writable side of a TransformStream)
+/// and leaves `enqueue()`. size() is JS: the caller roots what it still needs.
+pub(super) unsafe fn strategy_size(stream_id: usize, size_cb: i64, chunk: f64) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
+    let size = perry_runtime::exception::catch_thrown(|| {
+        let size = readable_strategy_size_to_number(js_closure_call1(
+            size_cb as *const ClosureHeader,
+            perry_runtime::closure::plain_call_receiver(),
+            chunk,
+        ));
+        if size.is_nan() || size < 0.0 || size.is_infinite() {
+            let message = invalid_size_message(size);
+            perry_runtime::exception::throw_core(stream_range_error_with_code(
+                &message,
+                "ERR_INVALID_ARG_VALUE",
+            ));
+        }
+        size
+    });
+    let error = match size {
+        Ok(size) => return size,
+        Err(error) => error.root(&scope),
+    };
+    match transform_of_readable(RsRef(held.id())) {
+        Some(t) => transform::transform_error(t, error.value()),
+        None => error_if_open(held.id(), error.value()),
+    }
+    perry_runtime::exception::rethrow_caught(error.caught())
 }
 
 pub(super) fn readable_controller_enqueue_error(stream_id: usize) -> Option<&'static str> {
     match rs_rec(RsRef(stream_id)).as_deref() {
-        Some(stream) if stream.state == ReadableState::Readable => None,
+        Some(stream)
+            if stream.state == ReadableState::Readable
+                && stream.pending_error_after_chunks().is_none() =>
+        {
+            None
+        }
+        Some(stream) if stream.owner_transform.is_some() => {
+            Some("Invalid state: Unable to enqueue")
+        }
         Some(stream) if stream.is_byte_stream && !stream.close_requested => {
             Some("Invalid state: ReadableStream is already closed")
         }
@@ -103,13 +155,16 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     let result = controller_enqueue(stream_handle, chunk, true);
     // ReadableStreamDefaultControllerCallPullIfNeeded, and its byte twin.
     maybe_pull(held.id());
+    if let Some(t) = transform_of_readable(RsRef(held.id())) {
+        transform::chunk_enqueued(t);
+    }
     result
 }
 
 /// `transfer` is false only for a fresh chunk no program holds (a native
 /// producer's), which a byte stream then queues as it is.
 pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer: bool) -> f64 {
-    if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
+    if super::trace_calls() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         if N.fetch_add(1, Ordering::Relaxed) < 40 {
@@ -162,6 +217,9 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
     if is_byte_stream && byob::service_pending_with_chunk(id, chunk_bits) {
         return f64::from_bits(TAG_UNDEFINED);
     }
+    if is_byte_stream && serve_reads_from_queue(id, chunk_bits) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     let (popped, strategy_size_cb) = {
         match rs_rec(RsRef(id)).as_deref_mut() {
             Some(s) if s.state == ReadableState::Readable => {
@@ -187,14 +245,7 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let held = state::Held::new(&scope, id);
             let chunk_root = scope.root_nanbox_u64(chunk_bits);
-            let size = readable_strategy_size_to_number(js_closure_call1(
-                strategy_size_cb as *const ClosureHeader,
-                perry_runtime::closure::plain_call_receiver(),
-                chunk,
-            ));
-            if size.is_nan() || size < 0.0 || size.is_infinite() {
-                throw_invalid_readable_strategy_size(held.id(), size);
-            }
+            let size = strategy_size(id, strategy_size_cb, chunk);
             (size, held.id(), chunk_root.get_nanbox_u64())
         } else if is_byte_stream {
             (byob::chunk_byte_length(chunk_bits), id, chunk_bits)
@@ -208,6 +259,38 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
         }
     }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// A byte stream whose queue got bytes no read was offered (those of a released
+/// BYOB reader) while default reads wait: the queue, with `chunk` behind it,
+/// serves them in order. False when that is not so.
+unsafe fn serve_reads_from_queue(stream_id: usize, chunk: u64) -> bool {
+    if with_rs(RsRef(stream_id), |s| {
+        let behind = s.read_request_count() != 0 && !s.chunks_empty();
+        if behind {
+            s.push_chunk(chunk, byob::chunk_byte_length(chunk));
+        }
+        behind
+    }) != Some(true)
+    {
+        return false;
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
+    while let Some((chunk, promise)) = with_rs(RsRef(held.id()), |s| {
+        if s.read_request_count() == 0 {
+            return None;
+        }
+        let chunk = s.pop_chunk()?;
+        Some((chunk, s.shift_read_request()?))
+    })
+    .flatten()
+    {
+        let promise = scope.root_raw_mut_ptr(promise);
+        let result = build_iter_result(chunk, false);
+        js_promise_resolve(promise.get_raw_mut_ptr(), f64::from_bits(result));
+    }
+    true
 }
 
 /// The program's `controller.close()`, on either kind of stream. Parked BYOB
@@ -232,12 +315,15 @@ pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64)
 
 unsafe fn controller_close(stream_handle: f64, answer_byob: bool) -> f64 {
     let id = controller_stream_id(stream_handle);
-    if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
+    if super::trace_calls() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         if N.fetch_add(1, Ordering::Relaxed) < 40 {
             eprintln!("[STREAM] controller_close stream={id:#x}");
         }
+    }
+    if failure_of(id).is_some() {
+        return f64::from_bits(TAG_UNDEFINED);
     }
     // #5989 + Node tick parity: closing a tee'd source marks it Closed; the
     // branch close is DISCOVERED by the pull cycle draining the source queue
@@ -262,7 +348,6 @@ unsafe fn controller_close(stream_handle: f64, answer_byob: bool) -> f64 {
         if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
             if s.state == ReadableState::Readable {
                 s.request_close();
-                s.set_pending_error_after_chunks(None);
             }
         }
     }
@@ -296,7 +381,11 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
     stream_handle: f64,
     reason: f64,
 ) -> f64 {
-    error_if_open(controller_stream_id(stream_handle), reason);
+    let id = controller_stream_id(stream_handle);
+    match transform_of_readable(RsRef(id)) {
+        Some(t) => transform::transform_error(t, reason),
+        None => error_if_open(id, reason),
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -304,7 +393,11 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
 pub unsafe extern "C" fn js_readable_stream_controller_desired_size(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     match rs_rec(RsRef(id)).as_deref() {
-        Some(s) if s.state == ReadableState::Errored => f64::from_bits(super::TAG_NULL),
+        Some(s)
+            if s.state == ReadableState::Errored || s.pending_error_after_chunks().is_some() =>
+        {
+            f64::from_bits(super::TAG_NULL)
+        }
         // Closed with chunks queued is Node's closeRequested on a readable stream.
         Some(s) if s.state == ReadableState::Readable || !s.chunks_empty() => {
             s.high_water_mark - s.queue_total_size

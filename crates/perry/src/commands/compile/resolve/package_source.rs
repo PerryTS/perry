@@ -207,7 +207,7 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
     queue.extend(resolve_with_extensions(
         &package_dir.join("src").join("index"),
     ));
-    queue.retain(|source| !is_js_file(source) && !is_declaration_file(source));
+    queue.retain(|source| is_typescript_source(source));
     let mut seen: HashSet<PathBuf> = queue.iter().cloned().collect();
     while let Some(file) = queue.pop() {
         let Ok(text) = fs::read_to_string(&file) else {
@@ -422,6 +422,16 @@ pub(super) fn declares_const_enum(
     false
 }
 
+/// Only TypeScript stands in for a package's published JavaScript: a data file
+/// of the same name beside the sources is another module.
+fn is_typescript_source(path: &Path) -> bool {
+    !is_declaration_file(path)
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "cts"))
+}
+
 /// Resolve package entry preferring TypeScript source over compiled JS output.
 /// Used for compile_packages where we want to compile from TS source, not bundled JS.
 pub(in crate::commands::compile) fn resolve_package_source_entry(
@@ -473,7 +483,7 @@ pub(in crate::commands::compile) fn resolve_package_source_entry(
         }
         let src_path = package_dir.join("src").join(sub);
         if let Some(resolved) = resolve_with_extensions(&src_path) {
-            if !is_js_file(&resolved) && !is_hybrid_cjs_emit_input(&resolved) {
+            if is_typescript_source(&resolved) && !is_hybrid_cjs_emit_input(&resolved) {
                 return Some(resolved);
             }
         }
@@ -485,7 +495,7 @@ pub(in crate::commands::compile) fn resolve_package_source_entry(
     // Try src/index.ts (most common TS source entry)
     let src_index = package_dir.join("src").join("index");
     if let Some(resolved) = resolve_with_extensions(&src_index) {
-        if !is_js_file(&resolved) && !is_hybrid_cjs_emit_input(&resolved) {
+        if is_typescript_source(&resolved) && !is_hybrid_cjs_emit_input(&resolved) {
             return Some(resolved);
         }
     }

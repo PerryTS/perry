@@ -62,6 +62,9 @@ pub enum SpecParamRep {
     /// call site still validates that expectation with a descriptor guard;
     /// this marker only carries the profitable shape through tuple selection.
     NumberArray,
+    /// An `i64`: an integer of this interval, or the one value that stands
+    /// for `undefined` (`codegen::int_arg`). The facts prove it, never a site.
+    IntOrUndefined { lo: i64, hi: i64 },
     /// Raw `TypedArrayHeader*` of a proven non-view typed array.
     TaPtr {
         /// `perry_hir::TYPED_ARRAY_KIND_*` element kind.
@@ -80,6 +83,7 @@ impl SpecParamRep {
             Self::I32 => "i32".to_string(),
             Self::F64 => "f64".to_string(),
             Self::NumberArray => "narr".to_string(),
+            Self::IntOrUndefined { .. } => "iu".to_string(),
             Self::TaPtr { kind, const_len } => match const_len {
                 Some(len) => format!("ta{kind}x{len}"),
                 None => format!("ta{kind}"),

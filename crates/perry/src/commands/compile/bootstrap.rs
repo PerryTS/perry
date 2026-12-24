@@ -339,6 +339,8 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.cjs_wrap_closed = perry_hir::program_is_cjs_closed(ctx.native_modules.values());
     let flat_rerun =
         ctx.cjs_wrap_closed && ctx.native_modules.values().any(|m| m.is_commonjs_wrap());
+    // Loop-helper copies go by the size of the whole program, which the first
+    // walk knew only at its end (`perry_transform::inline::ProgramGrowth`).
     if field_map.is_empty()
         && !export_prunes
         && accessor_map.is_empty()
@@ -346,6 +348,7 @@ pub(super) fn rerun_collect_with_class_field_types(
         && !patched_builtins_rerun
         && !demand_rerun
         && !flat_rerun
+        && ctx.loop_copy_growth.settled()
     {
         return Ok(());
     }
@@ -360,6 +363,7 @@ pub(super) fn rerun_collect_with_class_field_types(
     let cjs_require_diagnostics = ctx.cjs_require_diagnostics;
     ctx.cjs_require_diagnostics = false;
     ctx.native_modules.clear();
+    ctx.loop_copy_growth = ctx.loop_copy_growth.again();
     ctx.reexport_pruner = Default::default();
     ctx.uses_worker_threads = false;
     ctx.worker_url_entries.clear();

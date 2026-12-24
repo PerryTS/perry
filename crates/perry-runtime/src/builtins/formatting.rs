@@ -822,9 +822,6 @@ unsafe fn format_object_value(
     mut obj_ptr: *const crate::object::ObjectHeader,
     depth: usize,
 ) -> String {
-    if let Some(body) = format_weak_wrapper(obj_ptr, depth) {
-        return body;
-    }
     // The object's `[util.inspect.custom]` hook replaces its text, before the
     // back-edge check and the depth cap as in Node.
     if inspect_settings().custom_inspect {
@@ -835,6 +832,17 @@ unsafe fn format_object_value(
             }
             obj_ptr = crate::value::js_nanbox_get_pointer(object) as *const _;
         }
+    }
+    format_object_without_hook(obj_ptr, depth)
+}
+
+/// [`format_object_value`] once the object's own hook has had its turn.
+unsafe fn format_object_without_hook(
+    obj_ptr: *const crate::object::ObjectHeader,
+    depth: usize,
+) -> String {
+    if let Some(body) = format_weak_wrapper(obj_ptr, depth) {
+        return body;
     }
     let value = crate::value::js_nanbox_pointer(obj_ptr as i64);
     if let Some(text) = native_object::format_native_object(value, depth) {
@@ -907,7 +915,6 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
     }
     let mut target = crate::proxy_hooks::proxy_target(value);
     if !inspect_settings().show_proxy {
-        let mut hook_ran = false;
         if inspect_settings().custom_inspect {
             if let Some(text) = native_object::run_own_hook(target, Some(value), depth) {
                 return text;
@@ -925,19 +932,15 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
                         return text;
                     }
                     obj = crate::value::js_nanbox_get_pointer(object) as *const _;
-                    // The hook returned the Proxy: it must not run again below.
-                    hook_ran = true;
+                    // The hook returned the Proxy: the target is shown without
+                    // its hook. The hooks of the values it holds still run.
+                    // SAFETY: as above.
+                    let text = unsafe { format_object_without_hook(obj, depth) };
+                    return format!("Proxy({text})");
                 }
                 target = crate::value::js_nanbox_pointer(obj as i64);
             }
         }
-        let _settings = InspectSettingsGuard::with_options(
-            InspectSettings {
-                custom_inspect: inspect_settings().custom_inspect && !hook_ran,
-                ..inspect_settings()
-            },
-            settings::user_options(),
-        );
         let target_str = if json {
             format_jsvalue_for_json(target, depth)
         } else {
@@ -2064,3 +2067,6 @@ pub extern "C" fn js_array_print(arr_ptr: *const crate::array::ArrayHeader) {
         println!("[{}]", parts.join(", "));
     }
 }
+
+#[cfg(test)]
+mod proxy_hook_tests;

@@ -87,3 +87,19 @@ fn the_first_evaluation_test_does_not_throw() {
     }
     assert!(tests > 0, "g tests the cell: {text}");
 }
+
+/// `new (class { … })()` lowers to a construction without a class value.
+#[test]
+fn a_class_expression_constructed_at_once_holds_the_cell() {
+    let late =
+        body("function f() { const k = new (class { m = () => a; })(); const a = 1; return k; }");
+    let cell = late
+        .find("init:Some(Array([],None))")
+        .expect("an empty cell");
+    let class = late.find("New{").expect("the construction");
+    let store = late.find("IndexSet").expect("the declaration's store");
+    assert!(cell < class && class < store, "{late}");
+
+    let settled = body("function f() { const a = 1; return new (class { m = () => a; })(); }");
+    assert!(!settled.contains("Array("), "{settled}");
+}

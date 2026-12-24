@@ -293,8 +293,8 @@ pub(crate) fn next_timer_deadline() -> Option<Instant> {
 }
 
 /// The legacy C deadline shape: whole milliseconds until the next deadline
-/// (0 when due), or -1 when there is none. Kept for embedders and the legacy
-/// park; the primary agent's precise park reads the `Instant` directly.
+/// (0 when due), or -1 when there is none. Kept for embedders; both parks read
+/// the `Instant` directly.
 fn whole_ms_until(at: Option<Instant>, now: Instant) -> f64 {
     match at {
         None => -1.0,
