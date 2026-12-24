@@ -523,8 +523,10 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
     }
     // Entry evaluation owns the host's startup await. Dependency traversal
     // has finished before the first checkpoint can resume a suspended body.
-    // Each turn is the one the synchronous `await` loop runs (fs_await.rs):
-    // microtasks, the stdlib pump, then the timers, poll and check phases. No
+    // Each turn has the phase order of the generated loop: the microtasks, the
+    // stdlib pump, the timers, the wait for I/O, then the poll, check and close
+    // phases. Those come right after the wait, before the pump: a socket's close
+    // delivered there precedes an immediate that the pump's listeners queue. No
     // program frame is suspended on the stack here, so the microtasks end in
     // the generated loop's checkpoint, which reports unhandled rejections. A
     // callback-style native completion (`fs.readdir(path, cb)`) is delivered
@@ -533,7 +535,7 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
     while !settled(m) {
         promise::microtasks::js_promise_run_microtasks_event_loop();
         crate::event_pump::run_stdlib_pump();
-        crate::timer::js_await_loop_tick_timers();
+        crate::timer::js_event_loop_timers_phase();
         if settled(m) {
             break;
         }
@@ -545,7 +547,10 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
         {
             crate::event_pump::js_unsettled_top_level_await_exit();
         }
-        crate::event_pump::js_wait_for_event();
+        crate::event_pump::js_event_loop_poll_wait();
+        crate::timer::js_event_loop_poll_callbacks();
+        crate::timer::js_event_loop_check_phase();
+        crate::event_pump::js_event_loop_close_phase();
     }
     m
 }
