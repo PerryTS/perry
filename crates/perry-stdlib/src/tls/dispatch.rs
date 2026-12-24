@@ -186,13 +186,11 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return undefined();
             }
             "_getServerData" => {
-                return server_tls(handle).map_or(undefined(), |tls| tls.server_data_value())
+                return perry_runtime::tls::js_tls_server_get_data(nanbox_handle(handle))
             }
             "_setServerData" => {
-                if let Some(tls) = server_tls(handle) {
-                    tls.set_server_data_value(args.first().copied().unwrap_or(undefined()));
-                }
-                return undefined();
+                let data = args.first().copied().unwrap_or(undefined());
+                return perry_runtime::tls::js_tls_server_set_data(nanbox_handle(handle), data);
             }
             "ref" | "unref" => return nanbox_handle(handle),
             _ => return dispatch_event(handle, method, args),

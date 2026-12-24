@@ -4497,6 +4497,7 @@ js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
 js_tls_server_close	i64	i64,i64
 js_tls_server_event_names	ptr	i64
+js_tls_server_get_data	f64	f64
 js_tls_server_get_ticket_keys	f64	i64
 js_tls_server_listen	i64	i64,f64,i64,i64
 js_tls_server_listener_count	f64	i64,i64
@@ -4504,6 +4505,7 @@ js_tls_server_on	i64	i64,i64,i64
 js_tls_server_once	i64	i64,i64,i64
 js_tls_server_remove_all_listeners	i64	i64,i64
 js_tls_server_remove_listener	i64	i64,i64,i64
+js_tls_server_set_data	f64	f64,f64
 js_tls_server_set_secure_context	void	i64,i64
 js_tls_server_set_ticket_keys	void	i64,i64
 js_tls_set_default_ca_certificates	f64	f64

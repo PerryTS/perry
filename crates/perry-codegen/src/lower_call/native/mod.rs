@@ -564,9 +564,11 @@ pub(crate) fn lower_native_method_call(
     // unambiguously a call.  Route it through the non-property dispatcher just
     // like the Console instance arm above.
     //
-    // The same holds for a better-sqlite3 method without a table row:
-    // `stmt.pluck()` must not read as the method without running it.
+    // The same holds for a better-sqlite3 method without a table row, and for
+    // `server._getServerData()`: `stmt.pluck()` must not read as the method
+    // without running it.
     if module == "crypto" && class_name == Some("X509Certificate")
+        || module == "tls" && class_name == Some("Server") && method == "_getServerData"
         || module == "better-sqlite3"
             && native_module_lookup(module, true, method, class_name).is_none()
     {
