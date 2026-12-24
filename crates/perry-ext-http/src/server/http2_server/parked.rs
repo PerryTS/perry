@@ -129,7 +129,9 @@ mod tests {
         );
         let record = perry_ffi::get_handle_mut::<Http2SessionHandle>(session).unwrap();
         record.close_callbacks.push(0x1000);
-        record.ping_sent.push_back((std::time::Instant::now(), 0x2000));
+        record
+            .ping_sent
+            .push_back((std::time::Instant::now(), 0x2000));
         record.timeout_callback = 0x3000;
         let mut edges = Vec::new();
         H2_PAYLOADS.edges(session, &mut edges);
