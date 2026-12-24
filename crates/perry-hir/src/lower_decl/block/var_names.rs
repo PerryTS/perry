@@ -191,7 +191,9 @@ fn annexb_nested_stmt(
         ast::Stmt::Decl(ast::Decl::Fn(fn_decl)) => {
             let name = fn_decl.ident.sym.to_string();
             all_out.push(name.clone());
-            if !forbidden.contains(&name) {
+            // Annex B is for plain functions, not generators or async ones.
+            let plain = !fn_decl.function.is_generator && !fn_decl.function.is_async;
+            if plain && !forbidden.contains(&name) {
                 var_out.push(name);
             }
         }
