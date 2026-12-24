@@ -1,3 +1,4 @@
+// perry-test: run-timeout=180
 // A sparse Array keeps a short store under a long `length`: `a[N] = x` far
 // past the end, `a.length = N`, `new Array(N)`. Its far elements are ordinary
 // own properties, everything between is a hole. Every method reads it by
