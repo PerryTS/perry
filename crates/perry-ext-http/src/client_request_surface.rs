@@ -271,6 +271,10 @@ pub(crate) fn set_header(handle: Handle, name: &str, value: f64) {
         false => ", ",
     };
     let value = header_values::joined(value.get(), separator);
+    // An object can give another text each time: the one that is sent counts.
+    if !header_values::header_value_bytes_valid(value.as_bytes()) {
+        header_values::throw_invalid_char("header content", name);
+    }
     if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
         if let Some(existing) = find_header_key(req, name) {
             req.headers.remove(&existing);

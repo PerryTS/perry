@@ -2017,7 +2017,7 @@ js_http_server_message_class	f64	f64,bool
 js_http_server_optimize_key	f64	
 js_http_server_response_key	f64	
 js_http_server_unique_key	f64	
-js_http_set_header	i64	i64,ptr,ptr
+js_http_set_header	i64	i64,ptr,i64
 js_http_set_timeout	i64	i64,f64
 js_http_set_timeout_full	i64	i64,f64,i64
 js_http_setter_noop	f64	f64

@@ -614,10 +614,10 @@ pub(crate) fn trailers(fields: f64) -> Vec<(String, String)> {
     for i in 0..form.len(fields.get()) {
         let (name, value) = form.get(&scope, &fields, i);
         check_name("Trailer name", &name);
-        if !is_valid(value.get()) {
+        let value = joined(value.get(), ", ");
+        if !header_value_bytes_valid(value.as_bytes()) {
             throw_invalid_char("trailer content", &name);
         }
-        let value = joined(value.get(), ", ");
         out.push((name, value));
     }
     out
