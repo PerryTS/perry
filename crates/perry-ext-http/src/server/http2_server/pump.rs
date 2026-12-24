@@ -433,9 +433,15 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             session_handle,
             message,
             code,
-        } => fail_session(session_handle, || match code {
-            Some(code) => server_stream::stream_error(&message, &code),
-            None => string_value(&message),
+            other_host,
+        } => fail_session(session_handle, || {
+            if let Some(error) = other_host.and_then(|it| it.error()) {
+                return error;
+            }
+            match code {
+                Some(code) => server_stream::stream_error(&message, &code),
+                None => string_value(&message),
+            }
         }),
         Http2PendingEvent::SessionSocketError {
             session_handle,

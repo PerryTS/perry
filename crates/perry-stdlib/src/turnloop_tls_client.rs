@@ -13,8 +13,6 @@
 
 pub(crate) use perry_tls_session::{server_name, TlsClientSession};
 
-mod ca_leaf;
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn unix_seconds() -> u64 {
@@ -58,7 +56,7 @@ pub(crate) fn client_config() -> Option<&'static turnloop_tls::ClientConfig> {
                 // `None` = perry-tls-session's client provider (ring, no key loader).
                 provider: None,
             };
-            ca_leaf::client_config(options, unix_seconds()).ok()
+            perry_tls_session::client::client_config(options, unix_seconds()).ok()
         })
         .as_ref()
 }

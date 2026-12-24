@@ -26,6 +26,15 @@ pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
+    if let Some(client) = perry_runtime::tls::tls_client_metadata(handle) {
+        let Some((name, standard)) = client.cipher else {
+            return undefined();
+        };
+        let version = client.protocol.unwrap_or_default();
+        return json_value_from_str(&format!(
+            "{{\"name\":\"{name}\",\"standardName\":\"{standard}\",\"version\":\"{version}\"}}"
+        ));
+    }
     json_value_from_str(
         "{\"name\":\"TLS_AES_256_GCM_SHA384\",\"standardName\":\"TLS_AES_256_GCM_SHA384\",\"version\":\"TLSv1.3\"}",
     )
