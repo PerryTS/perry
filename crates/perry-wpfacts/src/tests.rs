@@ -454,6 +454,7 @@ mod regexp_chain_methods;
 mod regexp_exec;
 mod registry_prefix_runs;
 mod replaceable_member;
+mod replacer_tail;
 mod req_names;
 mod require_literal_runs;
 mod respget1;
