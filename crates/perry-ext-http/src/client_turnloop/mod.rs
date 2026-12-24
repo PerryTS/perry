@@ -112,6 +112,8 @@ pub(crate) struct Outbound {
     pub(crate) request_handle: Handle,
     pub(crate) method: String,
     pub(crate) url: url::Url,
+    /// The request-target where it is not the path of `url`.
+    pub(crate) target: Option<String>,
     pub(crate) headers: HashMap<String, String>,
     pub(crate) body: Vec<u8>,
     pub(crate) timeout_ms: Option<u64>,
@@ -277,6 +279,8 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
                     .then(|| f64::from_bits(req.pool_agent_bits)),
             )
         });
+    let target = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
+        .and_then(|req| req.surface.written_target.clone());
     let scope = TransientRootScope::enter();
     let (proxy, asked) = if program {
         socket_owner(request.request_handle)
@@ -294,7 +298,8 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         // `createConnection`, which may be stricter than the request's.
         let own = asked.map(|options| unsafe {
             tunnel = env_proxy::target(options.get());
-            let own = crate::tls_client::parse_tls_options(options.get());
+            let mut own = crate::tls_client::parse_tls_options(options.get());
+            own.apply_context(options.get());
             perry_ffi::with_handle_mut::<ClientRequestHandle, _, _>(
                 request.request_handle,
                 |req| req.tls = own.clone(),
@@ -345,6 +350,7 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         request_handle: request.request_handle,
         method: request.method.to_string(),
         url,
+        target,
         headers: request.headers,
         body: request.body,
         // Node treats a zero timeout as "no timeout"; reqwest's zero-length
@@ -379,9 +385,19 @@ pub(crate) fn dispatch(request: Request<'_>) -> Route {
     let outbound = match prepare(request) {
         Ok(outbound) => outbound,
         Err(error_message) => {
-            push_event(PendingHttpEvent::Error {
-                request_handle,
-                error_message,
+            let coded = error_message
+                .split_once(": ")
+                .filter(|(code, _)| code.starts_with("ERR_"));
+            push_event(match coded {
+                Some((code, message)) => PendingHttpEvent::CodedError {
+                    request_handle,
+                    code: code.into(),
+                    message: message.into(),
+                },
+                None => PendingHttpEvent::Error {
+                    request_handle,
+                    error_message,
+                },
             });
             return Route::Refused;
         }

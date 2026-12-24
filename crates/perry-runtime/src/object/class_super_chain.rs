@@ -104,6 +104,16 @@ pub(super) unsafe fn super_call_with_lookup(
     )
 }
 
+/// The home object of the constructor of `class_id` that is running, and of
+/// the field initializers it runs: the prototype of the class evaluation under
+/// construction, else of the class.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_class_constructor_home(class_id: u32) -> f64 {
+    let owner = super::class_registry::evaluation_heritage::active_class_evaluation_value(class_id)
+        .unwrap_or_else(|| super::class_value::class_value(class_id));
+    js_class_method_home(owner, 0)
+}
+
 /// GetSuperConstructor: read the lexical constructor's current [[Prototype]].
 /// The active evaluation disambiguates repeated evaluations of one template.
 #[unsafe(no_mangle)]
@@ -143,6 +153,8 @@ pub unsafe extern "C-unwind" fn js_class_super_construct_apply(
     )
 }
 
+#[used(compiler)]
+static KEEP_CONSTRUCTOR_HOME: unsafe extern "C" fn(u32) -> f64 = js_class_constructor_home;
 #[used(compiler)]
 static KEEP_SUPER_PARENT: extern "C" fn(u32) -> f64 = js_class_super_parent;
 #[used(compiler)]

@@ -145,3 +145,19 @@ fn a_run_once_class_records_its_captures_where_it_is_evaluated() {
         .map(|text| init.find(text).unwrap_or_else(|| panic!("{text}: {init}")));
     assert!(a < class && class < b, "{init}");
 }
+
+/// `new (class { … })()` lowers to a construction without a class value.
+#[test]
+fn a_class_expression_constructed_at_once_holds_the_cell() {
+    let late =
+        body("function f() { const k = new (class { m = () => a; })(); const a = 1; return k; }");
+    let cell = late
+        .find("init:Some(Array([],None))")
+        .expect("an empty cell");
+    let class = late.find("New{").expect("the construction");
+    let store = late.find("IndexSet").expect("the declaration's store");
+    assert!(cell < class && class < store, "{late}");
+
+    let settled = body("function f() { const a = 1; return new (class { m = () => a; })(); }");
+    assert!(!settled.contains("Array("), "{settled}");
+}

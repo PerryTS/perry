@@ -96,11 +96,30 @@ impl<'a> Gen<'a> {
     }
 
     /// The class whose method home `home` reads, when it is that home.
-    fn class_home_of(&self, fx: &Fx, home: &Expr) -> Option<TmplId> {
+    pub(crate) fn class_home_of(&self, fx: &Fx, home: &Expr) -> Option<TmplId> {
         match home {
             Expr::LocalGet(id) => self.class_homes.get(&(fx.module, *id)).copied(),
             _ => None,
         }
+    }
+
+    /// A call of `super[key]` in a method of the class `home` holds, on
+    /// `receiver`, with the evaluated arguments `args` and `spread`.
+    pub(crate) fn object_super_call(
+        &mut self,
+        fx: &Fx,
+        home: &Expr,
+        key: &Expr,
+        receiver: &Expr,
+        args: Vec<NodeId>,
+        spread: Vec<NodeId>,
+    ) -> NodeId {
+        let k = self.super_key(fx, key);
+        let r = self.expr(fx, receiver);
+        let (call, ret) = self.new_call(ThisArg::Node(r), args, spread);
+        let homes = self.expr(fx, home);
+        self.super_access(homes, r, k, ChainAct::Call(call));
+        ret
     }
 
     /// The value of builtin module `m` (`require(m)`, a namespace import
@@ -482,14 +501,8 @@ impl<'a> Gen<'a> {
                 ..
             } => match self.class_home_of(fx, home) {
                 Some(_) => {
-                    let k = self.super_key(fx, key);
-                    let r = self.expr(fx, receiver);
                     let a = self.evaluate_all(fx, args);
-                    let sp = Vec::new();
-                    let (call, ret) = self.new_call(ThisArg::Node(r), a, sp);
-                    let homes = self.expr(fx, home);
-                    self.super_access(homes, r, k, ChainAct::Call(call));
-                    ret
+                    self.object_super_call(fx, home, key, receiver, a, Vec::new())
                 }
                 None => self.fail_closed(fx, e, "object-literal super"),
             },

@@ -3264,7 +3264,8 @@ impl Expr {
     /// describe: its position and what tells it from the other sites there.
     /// The reads and calls of one member chain start at one offset, so a read
     /// names its key, an element read `[]`, a call `key()`. `None`: another
-    /// expression, or one the compiler built with no position.
+    /// expression, one the compiler built with no position, or a call that
+    /// returns the state of a hash chain (`crypto_chain`).
     pub fn value_site(&self) -> Option<(u32, String)> {
         let (offset, key) = match self {
             Expr::PropertyGet {
@@ -3283,6 +3284,11 @@ impl Expr {
                 byte_offset,
                 ..
             } => match callee.as_ref() {
+                Expr::PropertyGet { property, .. }
+                    if crate::crypto_chain::returns_chain_state(property) =>
+                {
+                    return None;
+                }
                 Expr::PropertyGet {
                     property,
                     byte_offset,

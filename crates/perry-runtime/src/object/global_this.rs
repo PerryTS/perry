@@ -221,10 +221,10 @@ pub(crate) use object_intrinsic::{
 };
 pub(crate) use populate::{
     bind_without_realm_global, birth_lazy_family, birth_unborn_family_of,
-    birth_without_realm_global, default_prepare_stack_trace_func_ptr, is_unborn_lazy_constructor,
-    namespace_without_realm_global, populate_global_this_builtins, populate_realm_core,
-    populate_realm_rest, scan_error_constructor_root_mut, unborn_declared_statics_of, RealmPhases,
-    ERROR_CONSTRUCTOR_PTR,
+    birth_without_realm_global, default_prepare_stack_trace_func_ptr, family_is_unborn,
+    is_unborn_lazy_constructor, namespace_without_realm_global, populate_global_this_builtins,
+    populate_realm_core, populate_realm_rest, scan_error_constructor_root_mut,
+    unborn_declared_statics_of, RealmPhases, ERROR_CONSTRUCTOR_PTR,
 };
 pub(crate) use proto_methods::{
     install_builtin_well_known_symbol_method, install_builtin_well_known_symbol_value,

@@ -52,16 +52,30 @@ pub(in crate::stmt) fn lower(
     let slow_l = ctx.block_label(slow);
     let done = ctx.new_block("indexed.owner.done");
     let done_l = ctx.block_label(done);
-    let mut values = admit_inputs(ctx, &p, &slow_l);
-    let lo_before = boxed_binding(ctx, lo_id);
-    // `lo` may leave unwritten and is stored back from an int32, which has no
-    // -0. (`hi` is above `lo` here, and `m` is never -0.)
-    let bits = ctx.block().bitcast_double_to_i64(&lo_before);
-    let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
-    branch_guard(ctx, &whole, &slow_l);
-    let lo = extent_of(ctx, lo_id, &lo_before, &slow_l);
-    let hi = boxed_binding(ctx, hi_id);
-    let hi = extent_of(ctx, hi_id, &hi, &slow_l);
+    let mut integers = BTreeSet::new();
+    for (_, index, _) in &p.indices {
+        index_locals(&p.expand(index), &mut integers);
+    }
+    let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
+    let lo = match integer_input(ctx, lo_id, &slow_l) {
+        Some(held) => held_extent(ctx, &held, 0, &slow_l),
+        None => {
+            let before = boxed_binding(ctx, lo_id);
+            // `lo` may leave unwritten and is stored back from an int32,
+            // which has no -0. (`hi` is above `lo` here, and `m` is never -0.)
+            let bits = ctx.block().bitcast_double_to_i64(&before);
+            let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
+            branch_guard(ctx, &whole, &slow_l);
+            extent_of(ctx, lo_id, &before, &slow_l)
+        }
+    };
+    let hi = match integer_input(ctx, hi_id, &slow_l) {
+        Some(held) => held_extent(ctx, &held, 0, &slow_l),
+        None => {
+            let hi = boxed_binding(ctx, hi_id);
+            extent_of(ctx, hi_id, &hi, &slow_l)
+        }
+    };
     // An empty interval runs nothing and writes nothing.
     let nonempty = ctx.new_block("indexed.owner.nonempty");
     let nonempty_l = ctx.block_label(nonempty);
@@ -138,9 +152,13 @@ pub(in crate::stmt) fn lower(
 
     ctx.current_block = exit;
     for (id, slot) in [(lo_id, &lo_slot), (hi_id, &hi_slot)] {
-        let v = ctx.block().load(I32, slot);
-        let v = ctx.block().sitofp(I32, &v, DOUBLE);
+        let int = ctx.block().load(I32, slot);
+        let v = ctx.block().sitofp(I32, &int, DOUBLE);
         write_back(ctx, id, &v);
+        if pairs() {
+            let wide = ctx.block().sext(I32, &int, I64);
+            crate::expr::int_or_miss::written_back_integer(ctx, id, &wide);
+        }
     }
     ctx.block().br(&done_l);
     // The emitted region is checked, as `indexed_owner_loop::lower` checks

@@ -568,7 +568,7 @@ fn rewrite_member_scoped(
     if ids.is_empty() {
         return;
     }
-    let census = DeclCensus::of_body(&f.params, &f.body);
+    let census = DeclCensus::of_body(&f.params, &f.body, HashSet::new());
     retain_unambiguous(&mut ids, &census);
     if !ids.is_empty() {
         rewrite_stmts(&mut f.body, no_shared, &ids);
@@ -828,13 +828,20 @@ fn detect_shared_in_body(
 ) -> BodySharedCaptures {
     let mut shared = BodySharedCaptures::default();
     let mut regs = Vec::new();
+    let mut news = Vec::new();
     for s in body {
         find_regs_stmt(s, &mut regs);
+        find_cap_arg_news_stmt(s, &mut news);
     }
-    if regs.is_empty() {
+    // A class with a registration took its captures there. The rest are class
+    // expressions constructed where they stand.
+    news.retain(|(new, _)| !regs.iter().any(|(class_name, _)| class_name == new));
+    if regs.is_empty() && news.is_empty() {
         return shared;
     }
-    shared.census = DeclCensus::of_body(params, body);
+    let constructed = news.iter().map(|(class_name, _)| class_name.clone());
+    shared.census = DeclCensus::of_body(params, body, constructed.collect());
+    regs.append(&mut news);
     let mut assigned: HashSet<LocalId> = HashSet::new();
     for s in body {
         collect_assigned_deep_stmt(s, &mut assigned);
@@ -1034,25 +1041,10 @@ fn find_cap_arg_news_stmt(stmt: &Stmt, out: &mut Vec<(String, Vec<LocalId>)>) {
 }
 
 pub(super) fn find_cap_arg_news_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
-    if let Expr::New {
-        class_name,
-        args,
-        cap_args_appended,
-        ..
-    } = expr
-    {
-        let appended = *cap_args_appended as usize;
-        if appended > 0 && args.len() >= appended {
-            let ids: Vec<LocalId> = args[args.len() - appended..]
-                .iter()
-                .filter_map(|a| match a {
-                    Expr::LocalGet(id) => Some(*id),
-                    _ => None,
-                })
-                .collect();
-            if !ids.is_empty() {
-                out.push((class_name.clone(), ids));
-            }
+    if let Expr::New { class_name, .. } = expr {
+        let ids: Vec<LocalId> = forwarded_captures(expr).collect();
+        if !ids.is_empty() {
+            out.push((class_name.clone(), ids));
         }
     }
     if let Expr::Closure { body, .. } = expr {
@@ -1061,6 +1053,22 @@ pub(super) fn find_cap_arg_news_expr(expr: &Expr, out: &mut Vec<(String, Vec<Loc
         }
     }
     walk_expr_children(expr, &mut |e| find_cap_arg_news_expr(e, out));
+}
+
+/// The bindings an `Expr::New` forwards as captures.
+pub(super) fn forwarded_captures(expr: &Expr) -> impl Iterator<Item = LocalId> + '_ {
+    let forwarded = match expr {
+        Expr::New {
+            args,
+            cap_args_appended,
+            ..
+        } => &args[args.len().saturating_sub(*cap_args_appended as usize)..],
+        _ => &[],
+    };
+    forwarded.iter().filter_map(|a| match a {
+        Expr::LocalGet(id) => Some(*id),
+        _ => None,
+    })
 }
 
 /// The member's capture holders (`__perry_cap_<outer>` params and `Let`s),
@@ -1267,6 +1275,16 @@ pub(super) fn find_regs_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>)
     walk_expr_children(expr, &mut |e| find_regs_expr(e, out));
 }
 
+/// Does a class of `body` capture `id`?
+pub(super) fn class_captures(body: &[Stmt], id: LocalId) -> bool {
+    let mut captures = Vec::new();
+    for stmt in body {
+        find_regs_stmt(stmt, &mut captures);
+        find_cap_arg_news_stmt(stmt, &mut captures);
+    }
+    captures.iter().any(|(_, ids)| ids.contains(&id))
+}
+
 /// Call `f` on each nested statement body of `stmt` (NOT `stmt` itself).
 pub(super) fn for_each_child_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Stmt)) {
     match stmt {
@@ -1419,7 +1437,7 @@ fn take(e: &mut Expr) -> Expr {
 
 /// The array and set mutations that name their receiver by a bare local, as
 /// the method call on the receiver's value. A cell is not the receiver.
-fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
+pub fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
     let (id, method) = match expr {
         Expr::ArrayPush {
             array_id,

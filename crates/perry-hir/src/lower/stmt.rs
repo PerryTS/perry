@@ -302,7 +302,7 @@ pub(crate) fn emit_for_of_pattern_binding(
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".for", var_ids, var_idx, out)
+    emit_named_pattern_binding(ctx, pat, source, ".for", false, var_ids, var_idx, out)
 }
 
 /// The same for a `catch` parameter.
@@ -313,7 +313,36 @@ pub(crate) fn emit_catch_pattern_binding(
     var_ids: &[(String, LocalId)],
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".catch", var_ids, &mut 0, out)
+    emit_named_pattern_binding(ctx, pat, source, ".catch", true, var_ids, &mut 0, out)
+}
+
+/// Give a catch parameter that a class in `body` captures a declaration at the
+/// head of the body. The parameter alone has none, and a capture shares the
+/// writes of a declared binding only (`shared_mutable_capture`).
+pub(crate) fn declare_captured_catch_param(
+    ctx: &mut LoweringContext,
+    param: Option<(LocalId, String)>,
+    body: &mut Vec<Stmt>,
+    byte_offset: u32,
+) -> Option<(LocalId, String)> {
+    let (id, name) = param?;
+    if !super::shared_mutable_capture::class_captures(body, id) {
+        return Some((id, name));
+    }
+    let caught = ctx.fresh_local();
+    body.insert(
+        0,
+        Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id,
+            name,
+            ty: Type::Any,
+            mutable: true,
+            init: Some(Expr::LocalGet(caught)),
+        },
+    );
+    Some((caught, format!("__caught_{caught}")))
 }
 
 /// `source_name` is V8's name for the variable that holds the source.
@@ -322,13 +351,23 @@ fn emit_named_pattern_binding(
     pat: &ast::Pat,
     source: Expr,
     source_name: &str,
+    assignable: bool,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
     if matches!(pat, ast::Pat::Array(_) | ast::Pat::Object(_)) && for_of_pattern_protocol_on() {
         let source_name = PatternSource::Named(source_name.to_string());
-        return emit_for_of_pattern_protocol(ctx, pat, source, &source_name, var_ids, var_idx, out);
+        return emit_for_of_pattern_protocol(
+            ctx,
+            pat,
+            source,
+            &source_name,
+            assignable,
+            var_ids,
+            var_idx,
+            out,
+        );
     }
     emit_for_of_pattern_binding_indexed(ctx, pat, source, var_ids, var_idx, out)
 }
@@ -392,6 +431,7 @@ fn emit_for_of_pattern_protocol(
     pat: &ast::Pat,
     source: Expr,
     source_name: &PatternSource,
+    assignable: bool,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
@@ -409,7 +449,7 @@ fn emit_for_of_pattern_protocol(
         })?;
     // The leaves of a `var` head are the function's bindings, which any other
     // statement may write.
-    let mutable = ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
+    let mutable = assignable || ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -1870,6 +1910,12 @@ fn lower_stmt_inner(
                     catch_body.insert(i, stmt);
                 }
                 ctx.exit_scope(scope_mark);
+                let param = declare_captured_catch_param(
+                    ctx,
+                    param,
+                    &mut catch_body,
+                    catch_clause.span.lo.0,
+                );
 
                 Some(CatchClause {
                     param,

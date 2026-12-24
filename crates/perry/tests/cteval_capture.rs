@@ -660,3 +660,46 @@ for (let n = 0; n < 6100; n += 700) console.log(n, mix(n), table[n], small[n]);
         assert!(stderr.contains(&line), "no copy of {name}\n{stderr}");
     }
 }
+
+/// A program that takes uncaught errors evaluates its modules under a trap.
+/// Its pure modules run at build time all the same. An error there reaches no
+/// listener: the module runs again at run time, where its error does.
+#[test]
+fn a_program_with_an_uncaught_exception_listener_is_imaged() {
+    let table = r#"export const WIDTHS = new Uint8Array(4);
+WIDTHS[3] = 7;
+export const GRID = [[1, 2], [3, [4, 5]], []];
+"#;
+    let bad = r#"export const BAD = new Uint8Array(2);
+if (BAD.length === 2) throw new Error("bad table");
+"#;
+    let listener = r#"process.on("uncaughtException", (e) => console.log("caught", (e as Error).message));
+"#;
+    let main = r#"console.log(WIDTHS[3]);
+setTimeout(() => console.log("later"), 1);
+throw new Error("top level");
+"#;
+    for (imports, expected) in [
+        ("", "7\ncaught top level\nlater\n"),
+        ("import \"./bad.ts\";\n", "caught bad table\n"),
+    ] {
+        let main = format!(
+            "import \"./listener.ts\";\nimport {{ WIDTHS }} from \"./table.ts\";\n{imports}{main}"
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (_tsv, _txt, stdout) = compile(
+            dir.path(),
+            &[
+                ("table.ts", table),
+                ("listener.ts", listener),
+                ("bad.ts", bad),
+                ("main.ts", main.as_str()),
+            ],
+        );
+        assert_eq!(image_status(dir.path(), "table_ts"), "imaged");
+        if !imports.is_empty() {
+            assert_eq!(image_status(dir.path(), "bad_ts"), "not-imaged trip:throw");
+        }
+        assert_eq!(stdout, expected);
+    }
+}

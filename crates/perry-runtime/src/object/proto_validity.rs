@@ -389,6 +389,8 @@ unsafe fn ensure_meta_for_mark(obj: usize, flag: u64) -> Option<*mut crate::obje
         });
         let born = flag == crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
             && crate::object::shapes::object_on_born_prototype_lineage(object);
+        let before = crate::layout_slot::verifying()
+            .then(|| crate::object::shapes::object_shape_stamp(object));
         let (_, object) = handle.across_mut::<crate::object::ObjectHeader, _>(|| {
             if born {
                 crate::object::shapes::object_shape_stamp(object)
@@ -398,6 +400,12 @@ unsafe fn ensure_meta_for_mark(obj: usize, flag: u64) -> Option<*mut crate::obje
                 crate::object::shapes::transition_object_shape_semantics(object)
             }
         });
+        if let Some(before) = before {
+            crate::object::shapes::note_mark_step(
+                before,
+                crate::object::shapes::object_shape_stamp(object),
+            );
+        }
         let meta = crate::meta_read!(crate::meta_obj_from_type!(
             object as *mut _,
             header.obj_type

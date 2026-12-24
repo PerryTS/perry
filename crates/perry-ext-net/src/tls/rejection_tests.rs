@@ -177,8 +177,10 @@ fn factory_session_rejection_and_trust_controls() {
         .as_slice(),
     );
     let trusted = TlsClientConfigData {
-        ca: Some(vec![pem]),
-        version_mask: 0b11,
+        context: ClientContext {
+            ca: Some(vec![pem]),
+            ..ClientContext::default()
+        },
         ..TlsClientConfigData::default()
     };
     assert_eq!(
@@ -199,8 +201,10 @@ fn factory_session_rejection_and_trust_controls() {
         .unwrap()
         .starts_with("ERR_TLS_CERT_ALTNAME_INVALID:"));
     let empty = TlsClientConfigData {
-        ca: Some(Vec::new()),
-        version_mask: 0b11,
+        context: ClientContext {
+            ca: Some(Vec::new()),
+            ..ClientContext::default()
+        },
         ..TlsClientConfigData::default()
     };
     let (completed, failure) = handshake(
@@ -245,8 +249,10 @@ fn certificate_failures_carry_node_text() {
         .as_slice(),
     );
     let trusted = TlsClientConfigData {
-        ca: Some(vec![pem]),
-        version_mask: 0b11,
+        context: ClientContext {
+            ca: Some(vec![pem]),
+            ..ClientContext::default()
+        },
         ..TlsClientConfigData::default()
     };
     for (host, reason) in [

@@ -1099,6 +1099,8 @@ fn lower_new_impl_inner<'a>(
         this_slot.clone()
     });
     ctx.class_stack.push(class_name.to_string());
+    // The constructor body is an instance member, wherever the `new` stands.
+    let outer_static_member = std::mem::replace(&mut ctx.in_static_member, false);
     ctx.inline_new_leaf
         .push((this_slot.clone(), class_name.to_string()));
 
@@ -2101,6 +2103,7 @@ fn lower_new_impl_inner<'a>(
         ctx.wpfacts_this.retain(|(s, _)| *s != slot);
     }
     ctx.class_stack.pop();
+    ctx.in_static_member = outer_static_member;
     ctx.inline_new_leaf.pop();
     Ok(final_box)
 }

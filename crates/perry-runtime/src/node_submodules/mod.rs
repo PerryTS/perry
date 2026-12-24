@@ -85,7 +85,7 @@ macro_rules! thunk {
     };
 }
 
-pub(crate) mod blob;
+pub mod blob;
 pub(crate) mod consumers;
 pub(crate) mod fs_promises;
 mod hono_jsx;

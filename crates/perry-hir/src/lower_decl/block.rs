@@ -21,6 +21,7 @@ mod var_names;
 
 pub(crate) use closure_ident_scan::cic_function;
 use closure_ident_scan::{cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, reads_class};
+use early_reach::early_reached_classes;
 pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
     hidden_name, is_hidden_pending_binding, take_forward_class_binding,
@@ -145,10 +146,13 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
     // The same with the members of the classes among them.
     let mut member_refs = std::collections::HashSet::new();
     let last_class = last_class_declaration(stmts);
+    let early_classes = early_reached_classes(stmts);
+    ctx.early_reached_decls.extend(&early_classes);
     for (index, stmt) in stmts.iter().enumerate() {
         if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
             let span_lo = class_decl.ident.span.lo.0;
-            if read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs)
+            if (early_classes.contains(&span_lo)
+                || read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs))
                 && registered_here.insert(class_decl.ident.sym.to_string())
                 && !ctx.lexical_forward_decls.contains_key(&span_lo)
             {
@@ -322,14 +326,18 @@ pub(crate) fn pre_register_forward_captured_lets(
         // The same with the members of the classes among them.
         let mut member_refs: std::collections::HashSet<String> = std::collections::HashSet::new();
         let last_class = last_class_declaration(scope_stmts);
+        let early_classes = early_reached_classes(scope_stmts);
+        ctx.early_reached_decls.extend(&early_classes);
         for (index, stmt) in scope_stmts.iter().enumerate() {
             if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
                 let name = class_decl.ident.sym.to_string();
                 // A closure created EARLIER in this scope reads the class
                 // through its binding: pre-register it like a forward
                 // `let` (boxed, TDZ until the declaration runs).
-                if read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs) {
-                    let span_lo = class_decl.ident.span.lo.0;
+                let span_lo = class_decl.ident.span.lo.0;
+                if early_classes.contains(&span_lo)
+                    || read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs)
+                {
                     if !registered_here.contains(&name)
                         && !ctx.lexical_forward_decls.contains_key(&span_lo)
                     {

@@ -2238,9 +2238,12 @@ mod text_stream_tests;
 
 /// Function-info ownership proves this is a callable operation. Check its
 /// ABI types rather than parameter spelling: class method function objects
-/// use `callee`/`this`, ordinary closures use `this_closure`/`js_this`.
+/// use `callee`/`this`, ordinary closures use `this_closure`/`js_this`. A
+/// specialized entry takes its parameters in registers of its own:
+/// two `i64` ahead of doubles are an array and an integer there.
 fn has_js_call_abi(function: &LlFunction) -> bool {
-    function.return_type == crate::types::DOUBLE
+    !crate::codegen::is_spec_entry(&function.name)
+        && function.return_type == crate::types::DOUBLE
         && function.params.len() >= 2
         && function.params[..2]
             .iter()

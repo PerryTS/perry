@@ -96,15 +96,7 @@ fn local_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     let Expr::LocalGet(id) = e else {
         return None;
     };
-    if ctx.wpfacts_off
-        || !crate::codegen::facts_number_locals::undef_locals_enabled()
-        || !ctx.wpfacts.undef_number_inputs.contains(id)
-        || !ctx.locals.contains_key(id)
-        || ctx.boxed_vars.contains(id)
-        || ctx.closure_captures.contains_key(id)
-        || ctx.module_globals.contains_key(id)
-        || ctx.tdz_boxes.contains(id)
-    {
+    if !undef_local(ctx, *id) {
         return None;
     }
     crate::verify_facts::consumed(
@@ -113,6 +105,19 @@ fn local_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     );
     crate::facts_consumed::used();
     Some(Operand::NumOrUndef)
+}
+
+/// [`local_operand`]'s proof of a plain local.
+pub(crate) fn undef_local(ctx: &FnCtx<'_>, id: u32) -> bool {
+    let id = &id;
+    !(ctx.wpfacts_off
+        || !crate::codegen::facts_number_locals::undef_locals_enabled()
+        || !ctx.wpfacts.undef_number_inputs.contains(id)
+        || !ctx.locals.contains_key(id)
+        || ctx.boxed_vars.contains(id)
+        || ctx.closure_captures.contains_key(id)
+        || ctx.module_globals.contains_key(id)
+        || ctx.tdz_boxes.contains(id))
 }
 
 /// `e` is an element read the facts prove a Number or `undefined`: not a

@@ -488,6 +488,59 @@ pub(crate) fn is_blob_object(obj: *const ObjectHeader) -> bool {
     crate::object::js_object_get_class_id(obj) == CLASS_ID_BLOB
 }
 
+/// The one record each kind of blob's `bytes` method carries: its address
+/// tells what the closure captures.
+fn blob_bytes_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(blob_bytes_method, 0; with_declared(0))
+}
+
+fn file_blob_bytes_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(file_blob_bytes_method, 0; with_declared(0))
+}
+
+/// Whether `value` is a blob the runtime made (`fs.openAsBlob`,
+/// `node:stream/consumers`): an object, unlike the Blobs of the fetch registry.
+pub fn is_object_blob(value: f64) -> bool {
+    let object = JSValue::from_bits(value.to_bits());
+    if !object.is_pointer() {
+        return false;
+    }
+    let addr = object.as_pointer::<u8>() as usize;
+    unsafe { crate::value::addr_class::try_read_gc_header(addr) }
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+        && is_blob_object(addr as *const ObjectHeader)
+}
+
+/// The bytes and the type of an [`is_object_blob`] blob, read now, or the error
+/// reading its file raises. `None` for any other value.
+pub fn object_blob_contents(value: f64) -> Option<Result<(Vec<u8>, String), f64>> {
+    if !is_object_blob(value) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(value);
+    let field = |name: &[u8]| {
+        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let object = JSValue::from_bits(object.get_nanbox_f64().to_bits());
+        crate::object::js_object_get_field_by_name_f64(object.as_pointer::<ObjectHeader>(), key)
+    };
+    let content_type = string_from_value(field(b"type")).unwrap_or_default();
+    let method = JSValue::from_bits(field(b"bytes").to_bits());
+    if !method.is_pointer() {
+        return None;
+    }
+    let method = method.as_pointer::<ClosureHeader>();
+    let info = crate::closure::get_valid_info(method);
+    let bytes = if std::ptr::eq(info, blob_bytes_info()) {
+        Ok(captured_blob_bytes(method))
+    } else if std::ptr::eq(info, file_blob_bytes_info()) {
+        read_file_blob_bytes(captured_file_blob_id(method))
+    } else {
+        return None;
+    };
+    Some(bytes.map(|bytes| (bytes, content_type)))
+}
+
 pub(crate) fn blob_value_from_bytes(bytes: &[u8]) -> f64 {
     blob_value_from_bytes_and_type(bytes, "")
 }
@@ -518,7 +571,7 @@ pub(crate) fn blob_value_from_bytes_and_type(bytes: &[u8], content_type: &str) -
     ));
     set_named_value(obj_ptr(), b"arrayBuffer", array_buffer.get_nanbox_f64());
     let bytes_method = scope.root_nanbox_f64(blob_method_value(
-        crate::fn_info!(blob_bytes_method, 0; with_declared(0)),
+        blob_bytes_info(),
         backing.get_nanbox_f64(),
     ));
     set_named_value(obj_ptr(), b"bytes", bytes_method.get_nanbox_f64());
@@ -581,10 +634,7 @@ fn blob_value_from_file_state(state: FileBlobState) -> f64 {
     set_named_value(
         obj,
         b"bytes",
-        file_blob_method_value(
-            crate::fn_info!(file_blob_bytes_method, 0; with_declared(0)),
-            id,
-        ),
+        file_blob_method_value(file_blob_bytes_info(), id),
     );
     set_named_value(
         obj,

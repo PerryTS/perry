@@ -888,6 +888,14 @@ pub(crate) fn array_iterator_next_is_canonical() -> bool {
         || unsafe { prototype_next_is_canonical(proto, array_iterator_next_thunk as *const u8) }
 }
 
+/// [`array_iterator_next_is_canonical`] for `%URLSearchParamsIteratorPrototype%`.
+pub(crate) fn url_search_params_iterator_next_is_canonical() -> bool {
+    let proto =
+        URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *const ObjectHeader;
+    let canonical = url_search_params_iterator_next_thunk as *const u8;
+    proto.is_null() || unsafe { prototype_next_is_canonical(proto, canonical) }
+}
+
 /// The prototype-override probe must be free on the path every real program
 /// takes: tower materialized (any iterator allocation does that), nothing
 /// patched. It must not allocate a "next" key string per call.

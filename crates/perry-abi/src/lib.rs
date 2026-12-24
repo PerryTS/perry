@@ -1472,6 +1472,7 @@ pub struct WasmEhCheckpoint {
     pub static_private_owner: u64,
     pub private_lexical_brand: u64,
     pub derived_super_binding: u64,
+    pub active_class_evaluation: u64,
     pub private_member_access_hints: u64,
     pub to_primitive: u64,
     pub stringify: u64,

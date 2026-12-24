@@ -446,6 +446,9 @@ pub struct ElisionFacts {
     /// Locals that hold only Numbers and `undefined` (at least a Number):
     /// their ToInt32 runs no user code (`expr::int32_shadow`).
     pub undef_number_inputs: std::collections::BTreeSet<u32>,
+    /// The interval of such a binding that also holds `undefined`: every
+    /// Number it holds is an integer in it, never `-0` (`BindingFacts::int_range`).
+    pub undef_integer_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
     /// Number bindings whose every value is an int32 (the wpfacts interval
     /// proof, `BindingFacts::int_range`), never an observable `-0`.
     pub int32_inputs: std::collections::BTreeSet<u32>,

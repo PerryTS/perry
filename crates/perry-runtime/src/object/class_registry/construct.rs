@@ -1285,6 +1285,19 @@ unsafe fn new_function_construct_with_new_target_impl(
     let nt = nt_handle.get_nanbox_f64();
     let nan_boxed =
         obj.with_mut_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64));
+    // `Reflect.construct(v8.Serializer, args, X)`: the export throws when it
+    // is called, and its state goes onto the instance.
+    if let Some((module, method)) =
+        bound_native_callable_module_and_method(func_handle.get_nanbox_f64())
+    {
+        if module == "v8" {
+            let instance = nt_scope.root_nanbox_f64(nan_boxed);
+            let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+            if crate::object::nm_v8_subclass_init(&method, nan_boxed, args.as_ptr(), args.len()) {
+                return instance.get_nanbox_f64();
+            }
+        }
+    }
 
     // #7280: same unrooted-receiver shape as the plain-`new` tail above —
     // `nan_boxed` and the two displaced new.target values cross a user
