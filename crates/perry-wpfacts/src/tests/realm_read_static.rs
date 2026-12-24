@@ -348,6 +348,19 @@ fn an_inspect_style_runs_inside_inspect() {
         format!("const own: any = {{}}; (inspect as any).styles = own; own.number = {f};"),
         "(inspect.colors as any).red = [{ toString() { delete (n as any).v; return \"1\"; } }, 39];"
             .to_string(),
+        "(inspect.colors as any).red[0] = { toString() { delete (n as any).v; return \"1\"; } };"
+            .to_string(),
+        "(inspect.colors as any)[k][0] = { toString() { delete (n as any).v; return \"1\"; } };"
+            .to_string(),
+        "Object.assign(inspect.colors.red, [{ toString() { delete (n as any).v; return \"1\"; } }]);"
+            .to_string(),
+        "const c: any = {}; c[process.argv.length - 2] = { toString() { delete (n as any).v; return \"1\"; } }; Object.assign(inspect.colors.red, c);"
+            .to_string(),
+        format!("Object.assign(inspect.styles, {{ get number() {{ return {f}; }} }});"),
+        "Object.defineProperty(inspect.colors.red, \"0\", { get() { delete (n as any).v; return 31; } });"
+            .to_string(),
+        "Object.defineProperty(inspect.colors, \"red\", { get() { delete (n as any).v; return [31, 39]; } });"
+            .to_string(),
     ] {
         let (p, _) = v_proven(
             &format!("{INSPECT}{}", program(&format!("{store}\ninspect(1, {{ colors: true }});"))),
@@ -369,6 +382,7 @@ fn inspect_without_a_stored_style_keeps_the_facts() {
     for store in [
         "inspect(1, { colors: true });".to_string(),
         "console.log(inspect.styles.number, inspect.colors.red, inspect({ a: 1 }));".to_string(),
+        "inspect.colors.red[0] = 35; inspect(1, { colors: true });".to_string(),
         format!("(inspect as any).own = {f};"),
         format!("(util.format as any).styles = {f};"),
         format!("const styles: any = {{}}; styles.number = {f};"),

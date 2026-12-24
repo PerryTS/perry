@@ -1663,6 +1663,8 @@ pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
         BuiltinNs::Promise => &["resolve"],
         // `util.inspect` reads any entry, and calls a style that is a function.
         BuiltinNs::Module("node:sys.inspect.styles" | "node:sys.inspect.colors") => &["*"],
+        // The two codes of a colour: it reads both and converts them to strings.
+        BuiltinNs::Module(name) if name.starts_with("node:sys.inspect.colors.") => &["*"],
         _ => &[],
     }
 }

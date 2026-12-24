@@ -1,0 +1,1 @@
+Code that a program puts into a colour of `util.inspect.colors` (`inspect.colors.red[0] = { toString() { … } }`, or a getter), or copies onto `inspect.styles` and `inspect.colors` with `Object.assign` from an object with getters or computed keys, counts as run by `inspect`, so what it writes is seen after the call. The whole-program facts took it as never run (#18072).
