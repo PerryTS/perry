@@ -88,11 +88,11 @@ use extract_exports::{
     module_reexport_specs,
 };
 // #8547: the stdlib-link decision needs the literal `require()` specifiers.
-use extract_requires::{
-    extract_export_star_specs, extract_require_aliases_with_ranges, identifier_is_reassigned,
-};
 pub(crate) use extract_requires::{
     extract_builtin_name_literals, extract_loader_call_specifiers, extract_require_specifiers,
+};
+use extract_requires::{
+    extract_export_star_specs, extract_require_aliases_with_ranges, identifier_is_reassigned,
 };
 use hoist_classes::{
     extract_top_level_class_decls_with_exports, rewrite_module_exports_class_expression,
