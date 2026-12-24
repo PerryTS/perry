@@ -1,0 +1,1 @@
+Whole-program facts: a class that extends a `node:stream` class or a Web Streams class inherits the statics of that class (`class A extends Readable {}`: `A.from`). Before, they counted as `undefined`, and a program could read a wrong value.
