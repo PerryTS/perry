@@ -35,7 +35,7 @@ fn console_channel_subscriber_runs() {
     assert!(runs(&pf), "subscriber judged never run\n{}", pf.dump_text());
 }
 
-/// events/test_gap_10508_event_emitter_object.ts: `removeAllListeners` emits
+/// events/event-emitter-object.ts: `removeAllListeners` emits
 /// `removeListener` from the runtime. The max-listeners warning is kept as
 /// the process event (`islot(local(0), ProcessEvent)`, process.emitWarning)
 /// and holds the emitter, so what the emitters hold escapes too.
@@ -61,7 +61,7 @@ fn remove_listener_listener_runs() {
     );
 }
 
-/// events/test_gap_10508_event_emitter_helpers.ts: with captureRejections the
+/// events/event-emitter-helpers.ts: with captureRejections the
 /// runtime emits `error` when an async listener rejects.
 #[test]
 fn capture_rejections_error_listener_runs() {
@@ -105,7 +105,7 @@ fn capture_rejections_rejection_method_runs() {
     );
 }
 
-/// cluster/cluster_4962.ts: the primary's `listening` listener, which the
+/// cluster/listen-zero-shares-one-port.ts: the primary's `listening` listener, which the
 /// runtime calls when a worker listens.
 #[test]
 fn cluster_listening_listener_runs() {

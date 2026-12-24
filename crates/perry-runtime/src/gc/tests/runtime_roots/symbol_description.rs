@@ -48,7 +48,7 @@ fn a_symbols_description_survives_reclamation_of_the_string_it_came_from() {
     // back-edge poll to drain it, so the assist is never entered. Pin the pacing
     // whose collection point this assertion describes, exactly as the
     // `debt_pacer` tests do. The moving default's rooting coverage for these
-    // helpers is the gap suite's `test_gap_gc_*_rooting.ts` cases plus the
+    // helpers is the program cases in `gc/` folders plus the
     // rate-1 schedule + from-space-protect runs, not this vehicle.
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
     let _guard = CopyingNurseryTestGuard::new(1);

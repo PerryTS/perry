@@ -652,7 +652,7 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // key through the same handle property dispatcher reads use (present iff it
     // resolves to a non-undefined value), and otherwise report absent — never
     // fall through to a heap deref. (Regression from #6434, which narrowed the
-    // blanket handle-band guard to the fetch band; test_gap_handle_band_object_ops
+    // blanket handle-band guard to the fetch band; node-suite/zlib/handle-band-object-ops
     // `"__nope" in Blob/Hash`.)
     if crate::value::addr_class::is_handle_band(obj_addr as usize) {
         if key_val.is_any_string() {

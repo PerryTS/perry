@@ -3,27 +3,27 @@ target triple = "arm64-apple-macosx15.0.0"
 
 module asm ".no_dead_strip __LLVM_StackMaps"
 
-@test_gap_7302_invoke_eh_paths_ts_.str.0.bytes = private unnamed_addr constant [5 x i8] c"boom\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.1.bytes = private unnamed_addr constant [8 x i8] c"caught:\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.2.bytes = private unnamed_addr constant [8 x i8] c"message\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.3.bytes = private unnamed_addr constant [1 x i8] c"\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.4.bytes = private unnamed_addr constant [2 x i8] c"T\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.5.bytes = private unnamed_addr constant [2 x i8] c"x\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.6.bytes = private unnamed_addr constant [2 x i8] c"t\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.7.bytes = private unnamed_addr constant [2 x i8] c"C\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.8.bytes = private unnamed_addr constant [2 x i8] c"F\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.9.bytes = private unnamed_addr constant [6 x i8] c"inner\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.10.bytes = private unnamed_addr constant [7 x i8] c"outer:\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.11.bytes = private unnamed_addr constant [5 x i8] c"|ret\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.12.bytes = private unnamed_addr constant [13 x i8] c"finally-ran:\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.13.bytes = private unnamed_addr constant [2 x i8] c"a\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.14.bytes = private unnamed_addr constant [2 x i8] c"b\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.15.bytes = private unnamed_addr constant [11 x i8] c"cf-finally\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.16.bytes = private unnamed_addr constant [14 x i8] c"outer-caught:\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.17.bytes = private unnamed_addr constant [5 x i8] c"bump\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.18.bytes = private unnamed_addr constant [8 x i8] c"keep-me\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.19.bytes = private unnamed_addr constant [11 x i8] c"tf-finally\00"
-@test_gap_7302_invoke_eh_paths_ts_.str.20.bytes = private unnamed_addr constant [14 x i8] c"repropagated:\00"
+@invoke_eh_paths_ts_.str.0.bytes = private unnamed_addr constant [5 x i8] c"boom\00"
+@invoke_eh_paths_ts_.str.1.bytes = private unnamed_addr constant [8 x i8] c"caught:\00"
+@invoke_eh_paths_ts_.str.2.bytes = private unnamed_addr constant [8 x i8] c"message\00"
+@invoke_eh_paths_ts_.str.3.bytes = private unnamed_addr constant [1 x i8] c"\00"
+@invoke_eh_paths_ts_.str.4.bytes = private unnamed_addr constant [2 x i8] c"T\00"
+@invoke_eh_paths_ts_.str.5.bytes = private unnamed_addr constant [2 x i8] c"x\00"
+@invoke_eh_paths_ts_.str.6.bytes = private unnamed_addr constant [2 x i8] c"t\00"
+@invoke_eh_paths_ts_.str.7.bytes = private unnamed_addr constant [2 x i8] c"C\00"
+@invoke_eh_paths_ts_.str.8.bytes = private unnamed_addr constant [2 x i8] c"F\00"
+@invoke_eh_paths_ts_.str.9.bytes = private unnamed_addr constant [6 x i8] c"inner\00"
+@invoke_eh_paths_ts_.str.10.bytes = private unnamed_addr constant [7 x i8] c"outer:\00"
+@invoke_eh_paths_ts_.str.11.bytes = private unnamed_addr constant [5 x i8] c"|ret\00"
+@invoke_eh_paths_ts_.str.12.bytes = private unnamed_addr constant [13 x i8] c"finally-ran:\00"
+@invoke_eh_paths_ts_.str.13.bytes = private unnamed_addr constant [2 x i8] c"a\00"
+@invoke_eh_paths_ts_.str.14.bytes = private unnamed_addr constant [2 x i8] c"b\00"
+@invoke_eh_paths_ts_.str.15.bytes = private unnamed_addr constant [11 x i8] c"cf-finally\00"
+@invoke_eh_paths_ts_.str.16.bytes = private unnamed_addr constant [14 x i8] c"outer-caught:\00"
+@invoke_eh_paths_ts_.str.17.bytes = private unnamed_addr constant [5 x i8] c"bump\00"
+@invoke_eh_paths_ts_.str.18.bytes = private unnamed_addr constant [8 x i8] c"keep-me\00"
+@invoke_eh_paths_ts_.str.19.bytes = private unnamed_addr constant [11 x i8] c"tf-finally\00"
+@invoke_eh_paths_ts_.str.20.bytes = private unnamed_addr constant [14 x i8] c"repropagated:\00"
 @.str.0 = private unnamed_addr constant [6 x i8] c"basic\00"
 @.str.1 = private unnamed_addr constant [8 x i8] c"finBoth\00"
 @.str.2 = private unnamed_addr constant [14 x i8] c"nestedRethrow\00"
@@ -53,27 +53,27 @@ module asm ".no_dead_strip __LLVM_StackMaps"
 @perry_ic_5 = private global [12 x i64] zeroinitializer
 @perry_ic_7 = private global [12 x i64] zeroinitializer
 @perry_ic_9 = private global [12 x i64] zeroinitializer
-@test_gap_7302_invoke_eh_paths_ts_.str.0.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.1.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.2.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.3.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.4.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.5.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.6.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.7.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.8.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.9.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.10.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.11.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.12.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.13.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.14.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.15.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.16.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.17.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.18.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.19.handle = internal global double 0.0
-@test_gap_7302_invoke_eh_paths_ts_.str.20.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.0.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.1.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.2.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.3.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.4.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.5.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.6.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.7.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.8.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.9.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.10.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.11.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.12.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.13.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.14.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.15.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.16.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.17.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.18.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.19.handle = internal global double 0.0
+@invoke_eh_paths_ts_.str.20.handle = internal global double 0.0
 
 declare void @js_gc_init()
 declare void @js_typed_feedback_maybe_dump_trace()
@@ -3044,7 +3044,7 @@ declare float @llvm.experimental.gc.result.f32(token)
 declare double @llvm.experimental.gc.result.f64(token)
 declare ptr @llvm.experimental.gc.result.p0(token)
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__basic() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__basic() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
 entry.0:
   %r9 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r9
@@ -3052,7 +3052,7 @@ entry.0:
   br label %try.body.1
 
 try.body.1:
-  %r2 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.0.handle
+  %r2 = load double, ptr @invoke_eh_paths_ts_.str.0.handle
   %r3 = invoke i64 @js_error_new_from_value(double %r2) to label %eh.cont4 unwind label %eh.lpad.4
 eh.cont4:
   %r5 = or i64 %r3, 9222527611924643840
@@ -3086,13 +3086,13 @@ shadow.root.barrier.5:
   br label %shadow.root.barrier.done.6
 
 shadow.root.barrier.done.6:
-  %r13 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.1.handle
+  %r13 = load double, ptr @invoke_eh_paths_ts_.str.1.handle
   %r14.rs4p = load ptr addrspace(1), ptr %r9
   %r14.rs4i = ptrtoint ptr addrspace(1) %r14.rs4p to i64
   %r14 = bitcast i64 %r14.rs4i to double
   %r15 = bitcast double %r14 to i64
   %r16 = and i64 %r15, 281474976710655
-  %r17 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle
+  %r17 = load double, ptr @invoke_eh_paths_ts_.str.2.handle
   %r18 = bitcast double %r17 to i64
   %r19 = and i64 %r18, 281474976710655
   %r20 = lshr i64 %r15, 48
@@ -3120,7 +3120,7 @@ pget.recv_class_ref.10:
 
 pget.recv_merge.11:
   %r139 = phi double [ %r132, %pic.merge.18 ], [ %r137, %pget.recv_undef_return.25 ], [ %r138, %pget.recv_sso.7 ], [ %r25, %pget.recv_class_ref.10 ]
-  %r140 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.1.handle
+  %r140 = load double, ptr @invoke_eh_paths_ts_.str.1.handle
   %r141 = call double @js_dynamic_string_or_number_add(double %r140, double %r139)
   ret double %r141
 
@@ -3270,7 +3270,7 @@ pic.way.load.23:
 
 pget.throw_nullish.24:
   %r136 = zext i1 %r134 to i32
-  call void @js_throw_type_error_property_access(i32 %r136, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.bytes, i64 7)
+  call void @js_throw_type_error_property_access(i32 %r136, ptr @invoke_eh_paths_ts_.str.2.bytes, i64 7)
   unreachable
 
 pget.recv_undef_return.25:
@@ -3278,7 +3278,7 @@ pget.recv_undef_return.25:
   br label %pget.recv_merge.11
 }
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth(double %arg1) alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__finBoth(double %arg1) alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
 entry.0:
   %r2 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r2
@@ -3287,7 +3287,7 @@ entry.0:
   store ptr addrspace(1) %rs4gc.s1, ptr %r2
   %r1 = alloca double
   store double %arg1, ptr %r1
-  %r3 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.3.handle
+  %r3 = load double, ptr @invoke_eh_paths_ts_.str.3.handle
   %rs4gc.b2 = bitcast double %r3 to i64
   %rs4gc.s2 = inttoptr i64 %rs4gc.b2 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s2, ptr %r2
@@ -3309,7 +3309,7 @@ try.body.3:
   %r8.rs4p = load ptr addrspace(1), ptr %r2
   %r8.rs4i = ptrtoint ptr addrspace(1) %r8.rs4p to i64
   %r8 = bitcast i64 %r8.rs4i to double
-  %r9 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.4.handle
+  %r9 = load double, ptr @invoke_eh_paths_ts_.str.4.handle
   %r10 = bitcast double %r8 to i64
   %r11 = bitcast double %r9 to i64
   %r12 = lshr i64 %r10, 48
@@ -3328,7 +3328,7 @@ try.finally.5:
   %r146.rs4p = load ptr addrspace(1), ptr %r2
   %r146.rs4i = ptrtoint ptr addrspace(1) %r146.rs4p to i64
   %r146 = bitcast i64 %r146.rs4i to double
-  %r147 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle
+  %r147 = load double, ptr @invoke_eh_paths_ts_.str.8.handle
   %r148 = bitcast double %r146 to i64
   %r149 = bitcast double %r147 to i64
   %r150 = lshr i64 %r148, 48
@@ -3404,7 +3404,7 @@ shadow.root.barrier.done.15:
   br i1 %r43, label %if.then.16, label %if.else.17
 
 if.then.16:
-  %r44 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.5.handle
+  %r44 = load double, ptr @invoke_eh_paths_ts_.str.5.handle
   %r45 = invoke i64 @js_error_new_from_value(double %r44) to label %eh.cont46 unwind label %eh.lpad.6
 eh.cont46:
   %r47 = or i64 %r45, 9222527611924643840
@@ -3420,7 +3420,7 @@ if.merge.18:
   %r50.rs4p = load ptr addrspace(1), ptr %r2
   %r50.rs4i = ptrtoint ptr addrspace(1) %r50.rs4p to i64
   %r50 = bitcast i64 %r50.rs4i to double
-  %r51 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.6.handle
+  %r51 = load double, ptr @invoke_eh_paths_ts_.str.6.handle
   %r52 = bitcast double %r50 to i64
   %r53 = bitcast double %r51 to i64
   %r54 = lshr i64 %r52, 48
@@ -3493,7 +3493,7 @@ try.catch.body.28:
   %r85.rs4p = load ptr addrspace(1), ptr %r2
   %r85.rs4i = ptrtoint ptr addrspace(1) %r85.rs4p to i64
   %r85 = bitcast i64 %r85.rs4i to double
-  %r86 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.7.handle
+  %r86 = load double, ptr @invoke_eh_paths_ts_.str.7.handle
   %r87 = bitcast double %r85 to i64
   %r88 = bitcast double %r86 to i64
   %r89 = lshr i64 %r87, 48
@@ -3507,7 +3507,7 @@ try.catch.fail.29:
   %r119.rs4p = load ptr addrspace(1), ptr %r2
   %r119.rs4i = ptrtoint ptr addrspace(1) %r119.rs4p to i64
   %r119 = bitcast i64 %r119.rs4i to double
-  %r120 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle
+  %r120 = load double, ptr @invoke_eh_paths_ts_.str.8.handle
   %r121 = bitcast double %r119 to i64
   %r122 = bitcast double %r120 to i64
   %r123 = lshr i64 %r121, 48
@@ -3693,7 +3693,7 @@ shadow.root.barrier.done.57:
   ret double %r173
 }
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__nestedRethrow() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
 entry.0:
   %r10 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r10
@@ -3727,7 +3727,7 @@ eh.lpad.4:
   br label %try.catch.2
 
 try.body.5:
-  %r3 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.9.handle
+  %r3 = load double, ptr @invoke_eh_paths_ts_.str.9.handle
   %r4 = invoke i64 @js_error_new_from_value(double %r3) to label %eh.cont5 unwind label %eh.lpad.8
 eh.cont5:
   %r6 = or i64 %r4, 9222527611924643840
@@ -3763,13 +3763,13 @@ eh.cont14:
   br label %shadow.root.barrier.done.10
 
 shadow.root.barrier.done.10:
-  %r15 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.10.handle
+  %r15 = load double, ptr @invoke_eh_paths_ts_.str.10.handle
   %r16.rs4p = load ptr addrspace(1), ptr %r10
   %r16.rs4i = ptrtoint ptr addrspace(1) %r16.rs4p to i64
   %r16 = bitcast i64 %r16.rs4i to double
   %r17 = bitcast double %r16 to i64
   %r18 = and i64 %r17, 281474976710655
-  %r19 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle
+  %r19 = load double, ptr @invoke_eh_paths_ts_.str.2.handle
   %r20 = bitcast double %r19 to i64
   %r21 = and i64 %r20, 281474976710655
   %r22 = lshr i64 %r17, 48
@@ -3799,7 +3799,7 @@ eh.cont28:
 
 pget.recv_merge.15:
   %r146 = phi double [ %r136, %pic.merge.22 ], [ %r142, %eh.cont143 ], [ %r144, %eh.cont145 ], [ %r27, %eh.cont28 ]
-  %r147 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.10.handle
+  %r147 = load double, ptr @invoke_eh_paths_ts_.str.10.handle
   %r148 = invoke double @js_dynamic_string_or_number_add(double %r147, double %r146) to label %eh.cont149 unwind label %eh.lpad.4
 eh.cont149:
   %r150 = invoke i64 @js_error_new_from_value(double %r148) to label %eh.cont151 unwind label %eh.lpad.4
@@ -3957,7 +3957,7 @@ pic.way.load.27:
 
 pget.throw_nullish.28:
   %r140 = zext i1 %r138 to i32
-  invoke void @js_throw_type_error_property_access(i32 %r140, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.bytes, i64 7) to label %eh.cont141 unwind label %eh.lpad.4
+  invoke void @js_throw_type_error_property_access(i32 %r140, ptr @invoke_eh_paths_ts_.str.2.bytes, i64 7) to label %eh.cont141 unwind label %eh.lpad.4
 eh.cont141:
   unreachable
 
@@ -3976,7 +3976,7 @@ shadow.root.barrier.done.31:
   %r160 = bitcast i64 %r160.rs4i to double
   %r161 = bitcast double %r160 to i64
   %r162 = and i64 %r161, 281474976710655
-  %r163 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle
+  %r163 = load double, ptr @invoke_eh_paths_ts_.str.2.handle
   %r164 = bitcast double %r163 to i64
   %r165 = and i64 %r164, 281474976710655
   %r166 = lshr i64 %r161, 48
@@ -4152,7 +4152,7 @@ pic.way.load.48:
 
 pget.throw_nullish.49:
   %r282 = zext i1 %r280 to i32
-  call void @js_throw_type_error_property_access(i32 %r282, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.bytes, i64 7)
+  call void @js_throw_type_error_property_access(i32 %r282, ptr @invoke_eh_paths_ts_.str.2.bytes, i64 7)
   unreachable
 
 pget.recv_undef_return.50:
@@ -4160,7 +4160,7 @@ pget.recv_undef_return.50:
   br label %pget.recv_merge.36
 }
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__retInTry() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
 entry.0:
   %r1 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r1
@@ -4178,7 +4178,7 @@ entry.0:
   %r94 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r94
   store ptr addrspace(1) null, ptr %r94
-  %r2 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.3.handle
+  %r2 = load double, ptr @invoke_eh_paths_ts_.str.3.handle
   %rs4gc.b3 = bitcast double %r2 to i64
   %rs4gc.s3 = inttoptr i64 %rs4gc.b3 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s3, ptr %r1
@@ -4200,7 +4200,7 @@ try.body.3:
   %r7.rs4p = load ptr addrspace(1), ptr %r1
   %r7.rs4i = ptrtoint ptr addrspace(1) %r7.rs4p to i64
   %r7 = bitcast i64 %r7.rs4i to double
-  %r8 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.4.handle
+  %r8 = load double, ptr @invoke_eh_paths_ts_.str.4.handle
   %r9 = bitcast double %r7 to i64
   %r10 = bitcast double %r8 to i64
   %r11 = lshr i64 %r9, 48
@@ -4214,7 +4214,7 @@ try.catch.4:
   %r112.rs4p = load ptr addrspace(1), ptr %r1
   %r112.rs4i = ptrtoint ptr addrspace(1) %r112.rs4p to i64
   %r112 = bitcast i64 %r112.rs4i to double
-  %r113 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle
+  %r113 = load double, ptr @invoke_eh_paths_ts_.str.8.handle
   %r114 = bitcast double %r112 to i64
   %r115 = bitcast double %r113 to i64
   %r116 = lshr i64 %r114, 48
@@ -4226,7 +4226,7 @@ try.finally.5:
   %r158.rs4p = load ptr addrspace(1), ptr %r1
   %r158.rs4i = ptrtoint ptr addrspace(1) %r158.rs4p to i64
   %r158 = bitcast i64 %r158.rs4i to double
-  %r159 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle
+  %r159 = load double, ptr @invoke_eh_paths_ts_.str.8.handle
   %r160 = bitcast double %r158 to i64
   %r161 = bitcast double %r159 to i64
   %r162 = lshr i64 %r160, 48
@@ -4299,7 +4299,7 @@ shadow.root.barrier.done.15:
   %r41.rs4p = load ptr addrspace(1), ptr %r1
   %r41.rs4i = ptrtoint ptr addrspace(1) %r41.rs4p to i64
   %r41 = bitcast i64 %r41.rs4i to double
-  %r42 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.11.handle
+  %r42 = load double, ptr @invoke_eh_paths_ts_.str.11.handle
   %r43 = invoke double @js_string_concat_box(double %r41, double %r42) to label %eh.cont44 unwind label %eh.lpad.6
 eh.cont44:
   %rs4gc.b5 = bitcast double %r43 to i64
@@ -4320,7 +4320,7 @@ shadow.root.barrier.done.17:
   %r49.rs4p = load ptr addrspace(1), ptr %r1
   %r49.rs4i = ptrtoint ptr addrspace(1) %r49.rs4p to i64
   %r49 = bitcast i64 %r49.rs4i to double
-  %r50 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle
+  %r50 = load double, ptr @invoke_eh_paths_ts_.str.8.handle
   %r51 = bitcast double %r49 to i64
   %r52 = bitcast double %r50 to i64
   %r53 = lshr i64 %r51, 48
@@ -4386,7 +4386,7 @@ eh.cont81:
   br label %shadow.root.barrier.done.26
 
 shadow.root.barrier.done.26:
-  %r82 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.12.handle
+  %r82 = load double, ptr @invoke_eh_paths_ts_.str.12.handle
   %r83.rs4p = load ptr addrspace(1), ptr %r1
   %r83.rs4i = ptrtoint ptr addrspace(1) %r83.rs4p to i64
   %r83 = bitcast i64 %r83.rs4i to double
@@ -4511,7 +4511,7 @@ shadow.root.barrier.40:
   br label %shadow.root.barrier.done.41
 
 shadow.root.barrier.done.41:
-  %r139 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.12.handle
+  %r139 = load double, ptr @invoke_eh_paths_ts_.str.12.handle
   %r140.rs4p = load ptr addrspace(1), ptr %r1
   %r140.rs4i = ptrtoint ptr addrspace(1) %r140.rs4p to i64
   %r140 = bitcast i64 %r140.rs4i to double
@@ -4623,7 +4623,7 @@ shadow.root.barrier.55:
   br label %shadow.root.barrier.done.56
 
 shadow.root.barrier.done.56:
-  %r185 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.12.handle
+  %r185 = load double, ptr @invoke_eh_paths_ts_.str.12.handle
   %r186.rs4p = load ptr addrspace(1), ptr %r1
   %r186.rs4i = ptrtoint ptr addrspace(1) %r186.rs4p to i64
   %r186 = bitcast i64 %r186.rs4i to double
@@ -4683,7 +4683,7 @@ shadow.root.barrier.done.62:
   ret double 0x7FFC000000000001
 }
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__catchFinallyFail() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
 entry.0:
   %r21 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r21
@@ -4718,7 +4718,7 @@ eh.lpad.4:
   br label %try.catch.2
 
 try.body.5:
-  %r3 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.13.handle
+  %r3 = load double, ptr @invoke_eh_paths_ts_.str.13.handle
   %r4 = invoke i64 @js_error_new_from_value(double %r3) to label %eh.cont5 unwind label %eh.lpad.8
 eh.cont5:
   %r6 = or i64 %r4, 9222527611924643840
@@ -4735,7 +4735,7 @@ try.catch.6:
   br label %try.catch.body.9
 
 try.finally.7:
-  %r37 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.handle
+  %r37 = load double, ptr @invoke_eh_paths_ts_.str.15.handle
   %r38 = invoke i64 @js_array_alloc(i32 1) to label %eh.cont39 unwind label %eh.lpad.4
 eh.cont39:
   %rs4gc.s2 = inttoptr i64 %r38 to ptr addrspace(1)
@@ -4751,7 +4751,7 @@ eh.lpad.8:
   br label %try.catch.6
 
 try.catch.body.9:
-  %r11 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.14.handle
+  %r11 = load double, ptr @invoke_eh_paths_ts_.str.14.handle
   %r12 = invoke i64 @js_error_new_from_value(double %r11) to label %eh.cont13 unwind label %eh.lpad.11
 eh.cont13:
   %r14 = or i64 %r12, 9222527611924643840
@@ -4763,7 +4763,7 @@ eh.cont16:
 try.catch.fail.10:
   call void @js_try_end()
   %r17 = call double @js_get_exception()
-  %r18 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.handle
+  %r18 = load double, ptr @invoke_eh_paths_ts_.str.15.handle
   %r19 = invoke i64 @js_array_alloc(i32 1) to label %eh.cont20 unwind label %eh.lpad.4
 eh.cont20:
   %rs4gc.s3 = inttoptr i64 %r19 to ptr addrspace(1)
@@ -4784,7 +4784,7 @@ eh.cont25:
   br label %shadow.root.barrier.done.13
 
 shadow.root.barrier.done.13:
-  %r26 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.handle
+  %r26 = load double, ptr @invoke_eh_paths_ts_.str.15.handle
   %r27.rs4p = load ptr addrspace(1), ptr %r21
   %r27 = ptrtoint ptr addrspace(1) %r27.rs4p to i64
   %r28 = invoke i64 @js_array_push_f64(i64 %r27, double %r26) to label %eh.cont29 unwind label %eh.lpad.4
@@ -4818,7 +4818,7 @@ eh.cont43:
   br label %shadow.root.barrier.done.17
 
 shadow.root.barrier.done.17:
-  %r44 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.handle
+  %r44 = load double, ptr @invoke_eh_paths_ts_.str.15.handle
   %r45.rs4p = load ptr addrspace(1), ptr %r21
   %r45 = ptrtoint ptr addrspace(1) %r45.rs4p to i64
   %r46 = invoke i64 @js_array_push_f64(i64 %r45, double %r44) to label %eh.cont47 unwind label %eh.lpad.4
@@ -4850,13 +4850,13 @@ shadow.root.barrier.20:
   br label %shadow.root.barrier.done.21
 
 shadow.root.barrier.done.21:
-  %r59 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.16.handle
+  %r59 = load double, ptr @invoke_eh_paths_ts_.str.16.handle
   %r60.rs4p = load ptr addrspace(1), ptr %r55
   %r60.rs4i = ptrtoint ptr addrspace(1) %r60.rs4p to i64
   %r60 = bitcast i64 %r60.rs4i to double
   %r61 = bitcast double %r60 to i64
   %r62 = and i64 %r61, 281474976710655
-  %r63 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle
+  %r63 = load double, ptr @invoke_eh_paths_ts_.str.2.handle
   %r64 = bitcast double %r63 to i64
   %r65 = and i64 %r64, 281474976710655
   %r66 = lshr i64 %r61, 48
@@ -4884,7 +4884,7 @@ pget.recv_class_ref.25:
 
 pget.recv_merge.26:
   %r185 = phi double [ %r178, %pic.merge.33 ], [ %r183, %pget.recv_undef_return.40 ], [ %r184, %pget.recv_sso.22 ], [ %r71, %pget.recv_class_ref.25 ]
-  %r186 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.16.handle
+  %r186 = load double, ptr @invoke_eh_paths_ts_.str.16.handle
   %r187 = call double @js_dynamic_string_or_number_add(double %r186, double %r185)
   ret double %r187
 
@@ -5034,7 +5034,7 @@ pic.way.load.38:
 
 pget.throw_nullish.39:
   %r182 = zext i1 %r180 to i32
-  call void @js_throw_type_error_property_access(i32 %r182, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.bytes, i64 7)
+  call void @js_throw_type_error_property_access(i32 %r182, ptr @invoke_eh_paths_ts_.str.2.bytes, i64 7)
   unreachable
 
 pget.recv_undef_return.40:
@@ -5042,7 +5042,7 @@ pget.recv_undef_return.40:
   br label %pget.recv_merge.26
 }
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard() alwaysinline "frame-pointer"="non-leaf" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__volatileHazard() alwaysinline "frame-pointer"="non-leaf" personality ptr @perry_eh_personality {
 entry.0:
   %r1 = alloca double
   store double 0x7FFC000000000001, ptr %r1
@@ -5082,7 +5082,7 @@ try.body.5:
   %r14 = load double, ptr %r1
   %r15 = fadd double %r14, 800.0
   store double %r15, ptr %r1
-  %r16 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.17.handle
+  %r16 = load double, ptr @invoke_eh_paths_ts_.str.17.handle
   %r17 = invoke i64 @js_error_new_from_value(double %r16) to label %eh.cont18 unwind label %eh.lpad.8
 eh.cont18:
   %r19 = or i64 %r17, 9222527611924643840
@@ -5109,7 +5109,7 @@ eh.lpad.8:
   br label %try.catch.6
 }
 
-define double @perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
+define double @perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates() alwaysinline "frame-pointer"="non-leaf" gc "statepoint-example" personality ptr @perry_eh_personality {
 entry.0:
   %r13 = alloca ptr addrspace(1)
   store ptr addrspace(1) null, ptr %r13
@@ -5144,7 +5144,7 @@ eh.lpad.4:
   br label %try.catch.2
 
 try.body.5:
-  %r3 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.18.handle
+  %r3 = load double, ptr @invoke_eh_paths_ts_.str.18.handle
   %r4 = invoke i64 @js_error_new_from_value(double %r3) to label %eh.cont5 unwind label %eh.lpad.8
 eh.cont5:
   %r6 = or i64 %r4, 9222527611924643840
@@ -5156,7 +5156,7 @@ eh.cont8:
 try.catch.6:
   call void @js_try_end()
   %r9 = call double @js_get_exception()
-  %r10 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.handle
+  %r10 = load double, ptr @invoke_eh_paths_ts_.str.19.handle
   %r11 = invoke i64 @js_array_alloc(i32 1) to label %eh.cont12 unwind label %eh.lpad.4
 eh.cont12:
   %rs4gc.s2 = inttoptr i64 %r11 to ptr addrspace(1)
@@ -5168,7 +5168,7 @@ eh.cont12:
   br i1 %r16, label %shadow.root.barrier.9, label %shadow.root.barrier.done.10
 
 try.finally.7:
-  %r29 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.handle
+  %r29 = load double, ptr @invoke_eh_paths_ts_.str.19.handle
   %r30 = invoke i64 @js_array_alloc(i32 1) to label %eh.cont31 unwind label %eh.lpad.4
 eh.cont31:
   %rs4gc.s3 = inttoptr i64 %r30 to ptr addrspace(1)
@@ -5189,7 +5189,7 @@ eh.cont17:
   br label %shadow.root.barrier.done.10
 
 shadow.root.barrier.done.10:
-  %r18 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.handle
+  %r18 = load double, ptr @invoke_eh_paths_ts_.str.19.handle
   %r19.rs4p = load ptr addrspace(1), ptr %r13
   %r19 = ptrtoint ptr addrspace(1) %r19.rs4p to i64
   %r20 = invoke i64 @js_array_push_f64(i64 %r19, double %r18) to label %eh.cont21 unwind label %eh.lpad.4
@@ -5223,7 +5223,7 @@ eh.cont35:
   br label %shadow.root.barrier.done.14
 
 shadow.root.barrier.done.14:
-  %r36 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.handle
+  %r36 = load double, ptr @invoke_eh_paths_ts_.str.19.handle
   %r37.rs4p = load ptr addrspace(1), ptr %r13
   %r37 = ptrtoint ptr addrspace(1) %r37.rs4p to i64
   %r38 = invoke i64 @js_array_push_f64(i64 %r37, double %r36) to label %eh.cont39 unwind label %eh.lpad.4
@@ -5255,13 +5255,13 @@ shadow.root.barrier.17:
   br label %shadow.root.barrier.done.18
 
 shadow.root.barrier.done.18:
-  %r51 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.20.handle
+  %r51 = load double, ptr @invoke_eh_paths_ts_.str.20.handle
   %r52.rs4p = load ptr addrspace(1), ptr %r47
   %r52.rs4i = ptrtoint ptr addrspace(1) %r52.rs4p to i64
   %r52 = bitcast i64 %r52.rs4i to double
   %r53 = bitcast double %r52 to i64
   %r54 = and i64 %r53, 281474976710655
-  %r55 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle
+  %r55 = load double, ptr @invoke_eh_paths_ts_.str.2.handle
   %r56 = bitcast double %r55 to i64
   %r57 = and i64 %r56, 281474976710655
   %r58 = lshr i64 %r53, 48
@@ -5289,7 +5289,7 @@ pget.recv_class_ref.22:
 
 pget.recv_merge.23:
   %r177 = phi double [ %r170, %pic.merge.30 ], [ %r175, %pget.recv_undef_return.37 ], [ %r176, %pget.recv_sso.19 ], [ %r63, %pget.recv_class_ref.22 ]
-  %r178 = load double, ptr @test_gap_7302_invoke_eh_paths_ts_.str.20.handle
+  %r178 = load double, ptr @invoke_eh_paths_ts_.str.20.handle
   %r179 = call double @js_dynamic_string_or_number_add(double %r178, double %r177)
   ret double %r179
 
@@ -5439,7 +5439,7 @@ pic.way.load.35:
 
 pget.throw_nullish.36:
   %r174 = zext i1 %r172 to i32
-  call void @js_throw_type_error_property_access(i32 %r174, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.bytes, i64 7)
+  call void @js_throw_type_error_property_access(i32 %r174, ptr @invoke_eh_paths_ts_.str.2.bytes, i64 7)
   unreachable
 
 pget.recv_undef_return.37:
@@ -5447,45 +5447,45 @@ pget.recv_undef_return.37:
   br label %pget.recv_merge.23
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__basic(i64 %this_closure) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__basic(i64 %this_closure) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__basic()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__basic()
   ret double %r1
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth(i64 %this_closure, double %a0) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__finBoth(i64 %this_closure, double %a0) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth(double %a0)
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__finBoth(double %a0)
   ret double %r1
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow(i64 %this_closure) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__nestedRethrow(i64 %this_closure) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__nestedRethrow()
   ret double %r1
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry(i64 %this_closure) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__retInTry(i64 %this_closure) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__retInTry()
   ret double %r1
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail(i64 %this_closure) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__catchFinallyFail(i64 %this_closure) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__catchFinallyFail()
   ret double %r1
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard(i64 %this_closure) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__volatileHazard(i64 %this_closure) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__volatileHazard()
   ret double %r1
 }
 
-define double @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates(i64 %this_closure) "frame-pointer"="non-leaf" {
+define double @__perry_wrap_perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates(i64 %this_closure) "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates()
   ret double %r1
 }
 
@@ -5494,7 +5494,7 @@ entry.0:
   ret double 0x7FFC000000000001
 }
 
-define void @test_gap_7302_invoke_eh_paths_ts__init() "frame-pointer"="non-leaf" {
+define void @invoke_eh_paths_ts__init() "frame-pointer"="non-leaf" {
 entry.0:
   ret void
 }
@@ -5510,8 +5510,8 @@ entry.0:
   call void @js_gc_init()
   call void @js_gc_write_barriers_emitted(i32 1)
   call void @perry_macos_bundle_chdir()
-  call void @__perry_init_strings_test_gap_7302_invoke_eh_paths_ts()
-  %r1 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__basic()
+  call void @__perry_init_strings_invoke_eh_paths_ts()
+  %r1 = call double @perry_fn_invoke_eh_paths_ts__basic()
   %r2 = bitcast double %r1 to i64
   %rs4gc.s1 = inttoptr i64 %r2 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s1, ptr %r3
@@ -5580,7 +5580,7 @@ shadow.root.barrier.7:
 shadow.root.barrier.done.8:
   %r24 = select i1 true, i64 9222246136947933188, i64 9222246136947933187
   %r25 = bitcast i64 %r24 to double
-  %r26 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth(double %r25)
+  %r26 = call double @perry_fn_invoke_eh_paths_ts__finBoth(double %r25)
   %r27.rs4p = load ptr addrspace(1), ptr %r3
   %r27 = ptrtoint ptr addrspace(1) %r27.rs4p to i64
   %r28 = call i64 @js_array_push_f64(i64 %r27, double %r26)
@@ -5599,7 +5599,7 @@ shadow.root.barrier.9:
 shadow.root.barrier.done.10:
   %r32 = select i1 false, i64 9222246136947933188, i64 9222246136947933187
   %r33 = bitcast i64 %r32 to double
-  %r34 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth(double %r33)
+  %r34 = call double @perry_fn_invoke_eh_paths_ts__finBoth(double %r33)
   %r35.rs4p = load ptr addrspace(1), ptr %r3
   %r35 = ptrtoint ptr addrspace(1) %r35.rs4p to i64
   %r36 = call i64 @js_array_push_f64(i64 %r35, double %r34)
@@ -5620,7 +5620,7 @@ shadow.root.barrier.done.12:
   %r40 = ptrtoint ptr addrspace(1) %r40.rs4p to i64
   call void @js_console_log_spread(i64 %r40)
   store ptr addrspace(1) null, ptr %r3
-  %r41 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow()
+  %r41 = call double @perry_fn_invoke_eh_paths_ts__nestedRethrow()
   %r42 = bitcast double %r41 to i64
   %rs4gc.s7 = inttoptr i64 %r42 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s7, ptr %r3
@@ -5673,7 +5673,7 @@ shadow.root.barrier.done.18:
   call void @js_console_log_spread(i64 %r57)
   store ptr addrspace(1) null, ptr %r3
   store ptr addrspace(1) null, ptr %r8
-  %r58 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry()
+  %r58 = call double @perry_fn_invoke_eh_paths_ts__retInTry()
   %r59 = bitcast double %r58 to i64
   %rs4gc.s10 = inttoptr i64 %r59 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s10, ptr %r3
@@ -5726,7 +5726,7 @@ shadow.root.barrier.done.24:
   call void @js_console_log_spread(i64 %r74)
   store ptr addrspace(1) null, ptr %r3
   store ptr addrspace(1) null, ptr %r8
-  %r75 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail()
+  %r75 = call double @perry_fn_invoke_eh_paths_ts__catchFinallyFail()
   %r76 = bitcast double %r75 to i64
   %rs4gc.s13 = inttoptr i64 %r76 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s13, ptr %r3
@@ -5779,7 +5779,7 @@ shadow.root.barrier.done.30:
   call void @js_console_log_spread(i64 %r91)
   store ptr addrspace(1) null, ptr %r3
   store ptr addrspace(1) null, ptr %r8
-  %r92 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard()
+  %r92 = call double @perry_fn_invoke_eh_paths_ts__volatileHazard()
   %r93 = bitcast double %r92 to i64
   %rs4gc.s16 = inttoptr i64 %r93 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s16, ptr %r3
@@ -5832,7 +5832,7 @@ shadow.root.barrier.done.36:
   call void @js_console_log_spread(i64 %r108)
   store ptr addrspace(1) null, ptr %r3
   store ptr addrspace(1) null, ptr %r8
-  %r109 = call double @perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates()
+  %r109 = call double @perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates()
   %r110 = bitcast double %r109 to i64
   %rs4gc.s19 = inttoptr i64 %r110 to ptr addrspace(1)
   store ptr addrspace(1) %rs4gc.s19, ptr %r3
@@ -5951,154 +5951,154 @@ event_loop.exit.47:
   ret i32 %r163
 }
 
-define void @__perry_init_strings_test_gap_7302_invoke_eh_paths_ts_chunk0() "frame-pointer"="non-leaf" {
+define void @__perry_init_strings_invoke_eh_paths_ts_chunk0() "frame-pointer"="non-leaf" {
 entry.0:
-  %r1 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.0.bytes, i32 4)
+  %r1 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.0.bytes, i32 4)
   %r2 = call double @js_nanbox_string(i64 %r1)
-  store double %r2, ptr @test_gap_7302_invoke_eh_paths_ts_.str.0.handle
-  %r3 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.0.handle to i64
+  store double %r2, ptr @invoke_eh_paths_ts_.str.0.handle
+  %r3 = ptrtoint ptr @invoke_eh_paths_ts_.str.0.handle to i64
   call void @js_gc_register_global_root(i64 %r3)
-  %r4 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.1.bytes, i32 7)
+  %r4 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.1.bytes, i32 7)
   %r5 = call double @js_nanbox_string(i64 %r4)
-  store double %r5, ptr @test_gap_7302_invoke_eh_paths_ts_.str.1.handle
-  %r6 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.1.handle to i64
+  store double %r5, ptr @invoke_eh_paths_ts_.str.1.handle
+  %r6 = ptrtoint ptr @invoke_eh_paths_ts_.str.1.handle to i64
   call void @js_gc_register_global_root(i64 %r6)
-  %r7 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.bytes, i32 7)
+  %r7 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.2.bytes, i32 7)
   %r8 = call double @js_nanbox_string(i64 %r7)
-  store double %r8, ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle
-  %r9 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.2.handle to i64
+  store double %r8, ptr @invoke_eh_paths_ts_.str.2.handle
+  %r9 = ptrtoint ptr @invoke_eh_paths_ts_.str.2.handle to i64
   call void @js_gc_register_global_root(i64 %r9)
-  %r10 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.3.bytes, i32 0)
+  %r10 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.3.bytes, i32 0)
   %r11 = call double @js_nanbox_string(i64 %r10)
-  store double %r11, ptr @test_gap_7302_invoke_eh_paths_ts_.str.3.handle
-  %r12 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.3.handle to i64
+  store double %r11, ptr @invoke_eh_paths_ts_.str.3.handle
+  %r12 = ptrtoint ptr @invoke_eh_paths_ts_.str.3.handle to i64
   call void @js_gc_register_global_root(i64 %r12)
-  %r13 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.4.bytes, i32 1)
+  %r13 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.4.bytes, i32 1)
   %r14 = call double @js_nanbox_string(i64 %r13)
-  store double %r14, ptr @test_gap_7302_invoke_eh_paths_ts_.str.4.handle
-  %r15 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.4.handle to i64
+  store double %r14, ptr @invoke_eh_paths_ts_.str.4.handle
+  %r15 = ptrtoint ptr @invoke_eh_paths_ts_.str.4.handle to i64
   call void @js_gc_register_global_root(i64 %r15)
-  %r16 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.5.bytes, i32 1)
+  %r16 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.5.bytes, i32 1)
   %r17 = call double @js_nanbox_string(i64 %r16)
-  store double %r17, ptr @test_gap_7302_invoke_eh_paths_ts_.str.5.handle
-  %r18 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.5.handle to i64
+  store double %r17, ptr @invoke_eh_paths_ts_.str.5.handle
+  %r18 = ptrtoint ptr @invoke_eh_paths_ts_.str.5.handle to i64
   call void @js_gc_register_global_root(i64 %r18)
-  %r19 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.6.bytes, i32 1)
+  %r19 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.6.bytes, i32 1)
   %r20 = call double @js_nanbox_string(i64 %r19)
-  store double %r20, ptr @test_gap_7302_invoke_eh_paths_ts_.str.6.handle
-  %r21 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.6.handle to i64
+  store double %r20, ptr @invoke_eh_paths_ts_.str.6.handle
+  %r21 = ptrtoint ptr @invoke_eh_paths_ts_.str.6.handle to i64
   call void @js_gc_register_global_root(i64 %r21)
-  %r22 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.7.bytes, i32 1)
+  %r22 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.7.bytes, i32 1)
   %r23 = call double @js_nanbox_string(i64 %r22)
-  store double %r23, ptr @test_gap_7302_invoke_eh_paths_ts_.str.7.handle
-  %r24 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.7.handle to i64
+  store double %r23, ptr @invoke_eh_paths_ts_.str.7.handle
+  %r24 = ptrtoint ptr @invoke_eh_paths_ts_.str.7.handle to i64
   call void @js_gc_register_global_root(i64 %r24)
-  %r25 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.bytes, i32 1)
+  %r25 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.8.bytes, i32 1)
   %r26 = call double @js_nanbox_string(i64 %r25)
-  store double %r26, ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle
-  %r27 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.8.handle to i64
+  store double %r26, ptr @invoke_eh_paths_ts_.str.8.handle
+  %r27 = ptrtoint ptr @invoke_eh_paths_ts_.str.8.handle to i64
   call void @js_gc_register_global_root(i64 %r27)
-  %r28 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.9.bytes, i32 5)
+  %r28 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.9.bytes, i32 5)
   %r29 = call double @js_nanbox_string(i64 %r28)
-  store double %r29, ptr @test_gap_7302_invoke_eh_paths_ts_.str.9.handle
-  %r30 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.9.handle to i64
+  store double %r29, ptr @invoke_eh_paths_ts_.str.9.handle
+  %r30 = ptrtoint ptr @invoke_eh_paths_ts_.str.9.handle to i64
   call void @js_gc_register_global_root(i64 %r30)
-  %r31 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.10.bytes, i32 6)
+  %r31 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.10.bytes, i32 6)
   %r32 = call double @js_nanbox_string(i64 %r31)
-  store double %r32, ptr @test_gap_7302_invoke_eh_paths_ts_.str.10.handle
-  %r33 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.10.handle to i64
+  store double %r32, ptr @invoke_eh_paths_ts_.str.10.handle
+  %r33 = ptrtoint ptr @invoke_eh_paths_ts_.str.10.handle to i64
   call void @js_gc_register_global_root(i64 %r33)
-  %r34 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.11.bytes, i32 4)
+  %r34 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.11.bytes, i32 4)
   %r35 = call double @js_nanbox_string(i64 %r34)
-  store double %r35, ptr @test_gap_7302_invoke_eh_paths_ts_.str.11.handle
-  %r36 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.11.handle to i64
+  store double %r35, ptr @invoke_eh_paths_ts_.str.11.handle
+  %r36 = ptrtoint ptr @invoke_eh_paths_ts_.str.11.handle to i64
   call void @js_gc_register_global_root(i64 %r36)
-  %r37 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.12.bytes, i32 12)
+  %r37 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.12.bytes, i32 12)
   %r38 = call double @js_nanbox_string(i64 %r37)
-  store double %r38, ptr @test_gap_7302_invoke_eh_paths_ts_.str.12.handle
-  %r39 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.12.handle to i64
+  store double %r38, ptr @invoke_eh_paths_ts_.str.12.handle
+  %r39 = ptrtoint ptr @invoke_eh_paths_ts_.str.12.handle to i64
   call void @js_gc_register_global_root(i64 %r39)
-  %r40 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.13.bytes, i32 1)
+  %r40 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.13.bytes, i32 1)
   %r41 = call double @js_nanbox_string(i64 %r40)
-  store double %r41, ptr @test_gap_7302_invoke_eh_paths_ts_.str.13.handle
-  %r42 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.13.handle to i64
+  store double %r41, ptr @invoke_eh_paths_ts_.str.13.handle
+  %r42 = ptrtoint ptr @invoke_eh_paths_ts_.str.13.handle to i64
   call void @js_gc_register_global_root(i64 %r42)
-  %r43 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.14.bytes, i32 1)
+  %r43 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.14.bytes, i32 1)
   %r44 = call double @js_nanbox_string(i64 %r43)
-  store double %r44, ptr @test_gap_7302_invoke_eh_paths_ts_.str.14.handle
-  %r45 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.14.handle to i64
+  store double %r44, ptr @invoke_eh_paths_ts_.str.14.handle
+  %r45 = ptrtoint ptr @invoke_eh_paths_ts_.str.14.handle to i64
   call void @js_gc_register_global_root(i64 %r45)
-  %r46 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.bytes, i32 10)
+  %r46 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.15.bytes, i32 10)
   %r47 = call double @js_nanbox_string(i64 %r46)
-  store double %r47, ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.handle
-  %r48 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.15.handle to i64
+  store double %r47, ptr @invoke_eh_paths_ts_.str.15.handle
+  %r48 = ptrtoint ptr @invoke_eh_paths_ts_.str.15.handle to i64
   call void @js_gc_register_global_root(i64 %r48)
-  %r49 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.16.bytes, i32 13)
+  %r49 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.16.bytes, i32 13)
   %r50 = call double @js_nanbox_string(i64 %r49)
-  store double %r50, ptr @test_gap_7302_invoke_eh_paths_ts_.str.16.handle
-  %r51 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.16.handle to i64
+  store double %r50, ptr @invoke_eh_paths_ts_.str.16.handle
+  %r51 = ptrtoint ptr @invoke_eh_paths_ts_.str.16.handle to i64
   call void @js_gc_register_global_root(i64 %r51)
-  %r52 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.17.bytes, i32 4)
+  %r52 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.17.bytes, i32 4)
   %r53 = call double @js_nanbox_string(i64 %r52)
-  store double %r53, ptr @test_gap_7302_invoke_eh_paths_ts_.str.17.handle
-  %r54 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.17.handle to i64
+  store double %r53, ptr @invoke_eh_paths_ts_.str.17.handle
+  %r54 = ptrtoint ptr @invoke_eh_paths_ts_.str.17.handle to i64
   call void @js_gc_register_global_root(i64 %r54)
-  %r55 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.18.bytes, i32 7)
+  %r55 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.18.bytes, i32 7)
   %r56 = call double @js_nanbox_string(i64 %r55)
-  store double %r56, ptr @test_gap_7302_invoke_eh_paths_ts_.str.18.handle
-  %r57 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.18.handle to i64
+  store double %r56, ptr @invoke_eh_paths_ts_.str.18.handle
+  %r57 = ptrtoint ptr @invoke_eh_paths_ts_.str.18.handle to i64
   call void @js_gc_register_global_root(i64 %r57)
-  %r58 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.bytes, i32 10)
+  %r58 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.19.bytes, i32 10)
   %r59 = call double @js_nanbox_string(i64 %r58)
-  store double %r59, ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.handle
-  %r60 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.19.handle to i64
+  store double %r59, ptr @invoke_eh_paths_ts_.str.19.handle
+  %r60 = ptrtoint ptr @invoke_eh_paths_ts_.str.19.handle to i64
   call void @js_gc_register_global_root(i64 %r60)
-  %r61 = call i64 @js_string_from_bytes(ptr @test_gap_7302_invoke_eh_paths_ts_.str.20.bytes, i32 13)
+  %r61 = call i64 @js_string_from_bytes(ptr @invoke_eh_paths_ts_.str.20.bytes, i32 13)
   %r62 = call double @js_nanbox_string(i64 %r61)
-  store double %r62, ptr @test_gap_7302_invoke_eh_paths_ts_.str.20.handle
-  %r63 = ptrtoint ptr @test_gap_7302_invoke_eh_paths_ts_.str.20.handle to i64
+  store double %r62, ptr @invoke_eh_paths_ts_.str.20.handle
+  %r63 = ptrtoint ptr @invoke_eh_paths_ts_.str.20.handle to i64
   call void @js_gc_register_global_root(i64 %r63)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__basic, ptr @.str.0, i32 5)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth, ptr @.str.1, i32 7)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow, ptr @.str.2, i32 13)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry, ptr @.str.3, i32 8)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail, ptr @.str.4, i32 16)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard, ptr @.str.5, i32 14)
-  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates, ptr @.str.6, i32 22)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__basic, ptr @.str.7, i32 130)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth, ptr @.str.8, i32 205)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow, ptr @.str.9, i32 221)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry, ptr @.str.10, i32 169)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail, ptr @.str.11, i32 253)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard, ptr @.str.12, i32 217)
-  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates, ptr @.str.13, i32 223)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__basic, i32 0)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail, i32 0)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth, i32 1)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow, i32 0)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry, i32 0)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates, i32 0)
-  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard, i32 0)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__basic, i32 0)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail, i32 0)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth, i32 1)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow, i32 0)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry, i32 0)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates, i32 0)
-  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard, i32 0)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__basic)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__catchFinallyFail)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__finBoth)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__nestedRethrow)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__retInTry)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__tryFinallyRepropagates)
-  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_test_gap_7302_invoke_eh_paths_ts__volatileHazard)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__basic, ptr @.str.0, i32 5)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__finBoth, ptr @.str.1, i32 7)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__nestedRethrow, ptr @.str.2, i32 13)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__retInTry, ptr @.str.3, i32 8)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__catchFinallyFail, ptr @.str.4, i32 16)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__volatileHazard, ptr @.str.5, i32 14)
+  call void @js_register_function_name(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates, ptr @.str.6, i32 22)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__basic, ptr @.str.7, i32 130)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__finBoth, ptr @.str.8, i32 205)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__nestedRethrow, ptr @.str.9, i32 221)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__retInTry, ptr @.str.10, i32 169)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__catchFinallyFail, ptr @.str.11, i32 253)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__volatileHazard, ptr @.str.12, i32 217)
+  call void @js_register_function_source(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates, ptr @.str.13, i32 223)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__basic, i32 0)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__catchFinallyFail, i32 0)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__finBoth, i32 1)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__nestedRethrow, i32 0)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__retInTry, i32 0)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates, i32 0)
+  call void @js_register_closure_arity(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__volatileHazard, i32 0)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__basic, i32 0)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__catchFinallyFail, i32 0)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__finBoth, i32 1)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__nestedRethrow, i32 0)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__retInTry, i32 0)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates, i32 0)
+  call void @js_register_closure_length(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__volatileHazard, i32 0)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__basic)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__catchFinallyFail)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__finBoth)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__nestedRethrow)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__retInTry)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__tryFinallyRepropagates)
+  call void @js_register_closure_strict_function(ptr @__perry_wrap_perry_fn_invoke_eh_paths_ts__volatileHazard)
   ret void
 }
 
-define void @__perry_init_strings_test_gap_7302_invoke_eh_paths_ts() "frame-pointer"="non-leaf" {
+define void @__perry_init_strings_invoke_eh_paths_ts() "frame-pointer"="non-leaf" {
 entry.0:
-  call void @__perry_init_strings_test_gap_7302_invoke_eh_paths_ts_chunk0()
+  call void @__perry_init_strings_invoke_eh_paths_ts_chunk0()
   ret void
 }
 

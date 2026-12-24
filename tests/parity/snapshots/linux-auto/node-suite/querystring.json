@@ -8,7 +8,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/querystring/test_parity_querystring": {
+    "node-suite/querystring/module-surface": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-11-03",

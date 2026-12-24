@@ -178,8 +178,8 @@ const _: () = assert!(HANDLE_BAND_MAX == STREAM_ID_BAND_END);
 /// it answering `true` so they can route the value onward. Raising the floor
 /// was tried and measurably regressed `Object.defineProperty` on native
 /// handles (started throwing TypeError) and the Proxy `apply` trap (lost its
-/// arguments) — caught by `test_gap_handle_band_object_ops` and
-/// `test_gap_proxy_reflect` on Linux. Those dependents must be migrated to an
+/// arguments) — caught by `node-suite/zlib/handle-band-object-ops` and
+/// `language/object/proxy-reflect` on Linux. Those dependents must be migrated to an
 /// explicit band check FIRST; only then can this floor be raised.
 #[inline(always)]
 pub fn is_valid_obj_ptr(ptr: *const u8) -> bool {

@@ -1329,7 +1329,7 @@ fn release(engine: &mut Engine, conn_id: i64, reusable: bool) {
 /// `has_pending_requests()` then kept the event loop alive on a promise that
 /// could not settle, so **the process never exited**. A later request to the
 /// same origin would meanwhile connect immediately and overtake it.
-/// `test_gap_turnloop_fetch_pool_wait.ts` is the regression test, and it
+/// `node-suite/fetch/turnloop-fetch-pool-wait.ts` is the regression test, and it
 /// asserts the exit rather than the callback: a fixture that only checked the
 /// rejection would pass while the loop still refused to drain.
 fn admit_waiter(engine: &mut Engine, origin: &str) {

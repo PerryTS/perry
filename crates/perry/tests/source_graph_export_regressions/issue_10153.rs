@@ -22,7 +22,7 @@ fn named_cjs_getter_reexport_is_a_live_value() {
     write(
         dir.path(),
         "main.mjs",
-        include_str!("../../../../tests/parity/language/module/test_cjs_getter_reexport.ts")
+        include_str!("../../../../tests/parity/language/module/cjs-getter-reexport.ts")
             .replace(
                 "../../../fixtures/programs/cjs_getter_reexport/index.cjs",
                 "./index.cjs",

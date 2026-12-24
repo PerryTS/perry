@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 function construct(label: string, options: Record<string, any>): Promise<void> {
   return new Promise((resolve) => {
     try {
-      const worker = new Worker("./internal-thread-worker.cjs", options);
+      const worker = new Worker("./fixtures/internal-thread-worker.cjs", options);
       console.log(label, "ok");
       worker.on("error", (error: any) => {
         console.log(label, "error", error?.name, error?.code ?? "");

@@ -1,4 +1,4 @@
-// Worker side of test_gap_10394_async_message_handler_resumes.ts.
+// Worker side of node-suite/worker_threads/async-message-handler-resumes.ts.
 import { parentPort } from "node:worker_threads";
 
 parentPort!.on("message", async (kind: string) => {

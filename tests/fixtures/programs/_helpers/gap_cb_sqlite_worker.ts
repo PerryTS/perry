@@ -1,4 +1,4 @@
-// Worker half of test_gap_native_payload_cb-sqlite_worker.ts: a database
+// Worker half of native-payload-cb-sqlite-worker.ts: a database
 // with a UDF that captures it and an aggregate, queried once. The database is
 // never closed: worker teardown releases it. (Perry cannot yet preempt a
 // worker busy in a loop, so the worker ends on its own rather than being

@@ -85,6 +85,41 @@
       "reason": "",
       "status": "parity_fail"
     },
+    "node-suite/http/fn-ctor-native-ancestor": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/http/http-response-events": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/http/http-response-keys": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/http/http-server-unref": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/http/http-typed-feedback-dispatch": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
     "node-suite/http/incoming-message/client-set-encoding": {
       "added": "2026-11-03",
       "category": "untriaged",
@@ -100,6 +135,13 @@
       "status": "parity_fail"
     },
     "node-suite/http/incoming-message/response-metadata": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/http/inline-await-fetch-with-auth": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
@@ -218,70 +260,28 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/http/test_gap_10343_writehead_framing": {
+    "node-suite/http/serverresponse-payload": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/http/test_gap_fn_ctor_native_ancestor": {
+    "node-suite/http/turnloop-http-lifecycle": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/http/test_gap_http_response_events": {
+    "node-suite/http/turnloop-http-server": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/http/test_gap_http_response_keys": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/http/test_gap_serverresponse_payload": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/http/test_gap_turnloop_http_lifecycle": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/http/test_gap_turnloop_http_server": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/http/test_http_server_unref_5011": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/http/test_issue_2153_http_typed_feedback_dispatch": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/http/test_issue_617_inline_await_fetch_with_auth": {
+    "node-suite/http/writehead-framing": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,

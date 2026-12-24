@@ -1,6 +1,6 @@
 //! Activation reach of a member the program puts on a built-in prototype
 //! (class H of the activation false proofs,
-//! temporal/test_gap_temporal_keyed_read_chain).
+//! temporal/temporal-keyed-read-chain).
 //!
 //! Held keys: a constructor a host object holds (`Temporal.Duration`,
 //! `Intl.NumberFormat`) is a native function value, and the realm table

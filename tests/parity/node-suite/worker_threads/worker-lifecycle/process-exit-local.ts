@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 async function run(mode: string) {
-  const worker = new Worker("./process-exit-worker.cjs", { workerData: mode });
+  const worker = new Worker("./fixtures/process-exit-worker.cjs", { workerData: mode });
   const events: string[] = [];
   worker.on("message", (message) => {
     events.push(String(message));

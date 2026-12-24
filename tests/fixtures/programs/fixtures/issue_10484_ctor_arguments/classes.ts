@@ -1,5 +1,5 @@
 // #10484: classes whose constructors read `arguments`, imported by
-// test_gap_10484_class_constructor_arguments.ts through ESM bindings.
+// language/class/class-constructor-arguments.ts through ESM bindings.
 
 export function fmtArgs(a: ArrayLike<any>): string {
   return a.length + ":" + JSON.stringify(Array.from(a));

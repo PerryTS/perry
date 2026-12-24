@@ -1,4 +1,4 @@
-// The Worker half of `test_gap_turnloop_p9_worker_agent_net.ts`.
+// The Worker half of `node-suite/worker_threads/turnloop-p9-worker-agent-net.ts`.
 //
 // Two files because a Worker whose entry is its own module does not link under
 // Perry (turnloop P8's defect 3), which is also how every other worker gap test

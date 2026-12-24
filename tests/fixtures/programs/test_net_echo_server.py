@@ -3,7 +3,7 @@
 Plain-TCP echo server for Perry parity tests.
 
 Listens on 127.0.0.1:17891 and echoes every received byte back to
-the same client.  Used by test_net_min.ts and test_net_socket.ts.
+the same client.  Used by node-suite/net/net-min.ts and node-suite/net/net-socket.ts.
 
 Usage (from repo root):
     python3 tests/fixtures/programs/test_net_echo_server.py &

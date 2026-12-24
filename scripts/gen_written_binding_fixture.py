@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write tests/parity/language/control-flow/test_gap_written_binding_copies.ts.
+"""Write tests/parity/language/control-flow/written-binding-copies.ts.
 
 A variable that another function writes must not keep the type of its
 initializer, and neither must a copy of it. The fixture crosses a first value,
@@ -15,7 +15,7 @@ import sys
 
 OUT = (
     pathlib.Path(__file__).resolve().parent.parent
-    / "tests/parity/language/control-flow/test_gap_written_binding_copies.ts"
+    / "tests/parity/language/control-flow/written-binding-copies.ts"
 )
 FIRST = [
     "5", "1.5", "4294967295 >>> 0", "4294967296", '"abc"', "[1, 2]",

@@ -1,4 +1,4 @@
-// Helper for test_gap_imported_member_array_method_names.ts (#7154).
+// Helper for language/module/imported-member-array-method-names.ts (#7154).
 //
 // A module that exports (a) a plain object whose members happen to be named
 // like Array.prototype methods and (b) real arrays. This is the shape of

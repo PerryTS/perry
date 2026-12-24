@@ -20,14 +20,13 @@ import sys
 import tempfile
 
 import wasi_imports_check
-from gc_corpus_sources import SourceResolutionError, resolve_sources
 
 ROOT = Path(__file__).resolve().parent.parent
 GAP_SAMPLES = [
-    "test_gap_array_methods", "test_gap_string_methods", "test_gap_closures",
-    "test_gap_class_advanced", "test_gap_map_set_extended", "test_gap_json_advanced",
-    "test_gap_regexp_advanced", "test_gap_async_advanced", "test_gap_error_extensions",
-    "test_gap_object_methods",
+    "language/array/array-methods", "language/string/string-methods", "language/scope/closures",
+    "language/class/class-advanced", "language/map/map-set-extended", "language/json/json-advanced",
+    "language/regex/regexp-advanced", "language/async/async-advanced", "language/error/error-extensions",
+    "language/object/object-methods",
 ]
 CORE_ACCEPTANCE = {"bytes", "date", "filesystem", "gc", "tagged_values", "timer"}
 # The two output flavours. `p2` is a component (`--target wasi`); `p1` is a core
@@ -35,27 +34,6 @@ CORE_ACCEPTANCE = {"bytes", "date", "filesystem", "gc", "tagged_values", "timer"
 # needs wasmtime's exception-handling proposal switched on.
 TARGETS = {"p2": ["wasi"], "p1": ["wasi", "--wasi-preview", "1"]}
 WASMTIME_FLAGS = {"p2": [], "p1": ["-W", "exceptions=y"]}
-
-
-def gap_sources(root: Path, filters: list[str] | tuple[str, ...] = (), *,
-                samples: list[str] | tuple[str, ...] | None = None) -> list[Path]:
-    """Resolve filtered sample IDs, retaining legacy locators and precedence."""
-    names = [name for name in (GAP_SAMPLES if samples is None else samples)
-             if not filters or any(f in name for f in filters)]
-    sources = {name: root / "tests/fixtures/programs" / f"{name}.ts" for name in names}
-    pending = [name for name in names if not sources[name].exists()]
-    if pending:
-        try:
-            sources.update(resolve_sources(root, pending))
-        except SourceResolutionError as exc:
-            if any(issue.kind != "unknown" for issue in exc.issues):
-                raise
-            # Missing samples keep reaching the oracle through the legacy path.
-            missing = {issue.case_id for issue in exc.issues}
-            remaining = [name for name in pending if name not in missing]
-            if remaining:
-                sources.update(resolve_sources(root, remaining))
-    return [sources[name] for name in names]
 
 
 def check_imports(wasm: Path, allow_perry_net: bool = False,
@@ -184,11 +162,8 @@ def main() -> int:
     fixtures = ROOT / "tests/integration/wasi" / ("smoke" if args.suite == "smoke" else "acceptance")
     if args.flavour == "p1" and args.suite == "acceptance":
         fixtures /= "p1"
-    try:
-        sources = (gap_sources(ROOT, args.filter) if args.suite == "gap"
-                   else sorted(fixtures.glob("*.ts")))
-    except SourceResolutionError as exc:
-        parser.error(str(exc))
+    sources = ([ROOT / "tests/parity" / f"{name}.ts" for name in GAP_SAMPLES]
+               if args.suite == "gap" else sorted(fixtures.glob("*.ts")))
     if args.suite == "core":
         missing = CORE_ACCEPTANCE - {p.stem for p in sources}
         if missing:

@@ -123,7 +123,7 @@ fn an_own_named_property_denies_the_array_admission() {
     // `a.indexOf = f` stores into the array's named layout
     // (`ArrayHeader.named`) and sets no header bit, so the checked entry
     // `js_array_m_indexOf1` ran the builtin over the own method
-    // (test_gap_10697: `a2.indexOf(2)` printed 1, node `own-indexOf:2`).
+    // (node-suite/globals/own-override-after-global-population: `a2.indexOf(2)` printed 1, node `own-indexOf:2`).
     let _lock = crate::gc::global_side_table_test_lock();
     let _no_move = crate::gc::GcSuppressScope::new();
     unsafe {

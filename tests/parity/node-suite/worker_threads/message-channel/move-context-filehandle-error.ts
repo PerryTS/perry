@@ -3,7 +3,7 @@ import { MessageChannel, moveMessagePortToContext } from "node:worker_threads";
 import { createContext } from "node:vm";
 
 const fixture =
-  "tests/parity/node-suite/worker_threads/worker-lifecycle/process-env-option-worker.cjs";
+  "tests/parity/node-suite/worker_threads/worker-lifecycle/fixtures/process-env-option-worker.cjs";
 
 async function main() {
   const handle = await open(fixture, "r");
