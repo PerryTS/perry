@@ -1173,10 +1173,17 @@ pub(super) fn run_collected_pipeline(
         Err(err) => return fail(err),
     };
 
+    // The first error of a stage behind its last output: the stages after it
+    // still get that output.
+    let late_error = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    let failed_late = || late_error.get_nanbox_f64().to_bits() != TAG_UNDEFINED;
     for idx in 1..len {
         let stage = rooted_array_at(stages, idx);
         let is_last = idx + 1 == len;
         if is_callable_value(stage) {
+            if failed_late() {
+                return fail(late_error.get_nanbox_f64());
+            }
             match call_pipeline_function_stage(stage, chunks.get_nanbox_f64()) {
                 Ok(result) if is_last => {
                     if result.fulfilled_promise {
@@ -1209,6 +1216,7 @@ pub(super) fn run_collected_pipeline(
             let end_stream = options.end_final || !is_last;
             if is_last
                 && end_stream
+                && !failed_late()
                 && is_fs_write_stream(stage)
                 && is_callable_value(callback.get_nanbox_f64())
             {
@@ -1247,6 +1255,9 @@ pub(super) fn run_collected_pipeline(
             {
                 return fail(err);
             }
+            if is_last && failed_late() {
+                return fail(late_error.get_nanbox_f64());
+            }
             if is_last {
                 complete_collected_pipeline(
                     callback.get_nanbox_f64(),
@@ -1263,7 +1274,9 @@ pub(super) fn run_collected_pipeline(
                 drain_compose_stream_stage(rooted_array_at(stages, idx));
             }
             if let Some(err) = errored_value(rooted_array_at(stages, idx)) {
-                return fail(err);
+                if !failed_late() {
+                    late_error.set_nanbox_f64(err);
+                }
             }
         } else {
             match collect_pipeline_chunks(stage) {
