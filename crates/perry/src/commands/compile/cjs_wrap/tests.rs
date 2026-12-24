@@ -5,8 +5,8 @@ use super::extract_exports::{
     module_reexport_specs,
 };
 use super::extract_requires::{
-    extract_loader_call_specifiers, extract_require_aliases_with_ranges,
-    extract_require_specifiers, function_local_specs,
+    extract_builtin_name_literals, extract_loader_call_specifiers,
+    extract_require_aliases_with_ranges, extract_require_specifiers, function_local_specs,
 };
 use super::hoist_classes::{extract_top_level_class_decls, top_level_class_names};
 use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_body_offset};
@@ -280,6 +280,21 @@ process.getBuiltinModule(name);
         extract_loader_call_specifiers(src),
         ["crypto", "zlib", "net", "tls"]
     );
+}
+
+#[test]
+fn a_builtin_name_beside_get_builtin_module_is_found_in_any_expression() {
+    let src = r#"
+const name = "zlib";
+for (const id of ['crypto', `net`]) process.getBuiltinModule(id);
+process.getBuiltinModule("tls" as any);
+const other = ["sqlite", "pg", "Crypto", "node:http", "x crypto"];
+"#;
+    assert_eq!(
+        extract_builtin_name_literals(src),
+        ["zlib", "crypto", "net", "tls"]
+    );
+    assert!(extract_builtin_name_literals("load(\"http\")").is_empty());
 }
 
 #[test]

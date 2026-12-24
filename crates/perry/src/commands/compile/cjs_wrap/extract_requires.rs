@@ -33,6 +33,24 @@ pub fn extract_require_specifiers(source: &str) -> Vec<String> {
     specs
 }
 
+/// The quoted names of Node builtins without the `node:` prefix in a source that
+/// uses `getBuiltinModule`: its id is a run-time string, which can come from a
+/// constant or a list. An unrelated literal is in the list too.
+pub fn extract_builtin_name_literals(source: &str) -> Vec<String> {
+    if !source.contains("getBuiltinModule") {
+        return Vec::new();
+    }
+    let re = perry_perex::tooling::Regex::new(r#"['"`]([a-z0-9_/]+)['"`]"#).unwrap();
+    re.captures_iter(source)
+        .filter_map(|cap| cap.get(1))
+        .map(|name| name.as_str())
+        .filter(|name| {
+            perry_hir::is_node_builtin_module(name) && !perry_hir::is_bare_prefix_only_builtin(name)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
 /// The string literals that calls with one argument pass in a source that uses
 /// `createRequire` or `getBuiltinModule`: `createRequire(url)("node:http")`,
 /// `req("http")` through a function it returned, whatever its name, and

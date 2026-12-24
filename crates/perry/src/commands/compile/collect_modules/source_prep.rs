@@ -31,8 +31,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use anyhow::{anyhow, Result};
 
 use super::super::cjs_wrap::{
-    dead_branches::BranchDefines, extract_loader_call_specifiers, extract_require_specifiers,
-    is_commonjs_file, wrap_commonjs_with_addon_paths,
+    dead_branches::BranchDefines, extract_builtin_name_literals, extract_loader_call_specifiers,
+    extract_require_specifiers, is_commonjs_file, wrap_commonjs_with_addon_paths,
 };
 use super::super::package_wildcard::{PackageWildcard, RequirePackages};
 use super::super::{
@@ -259,8 +259,8 @@ pub(super) struct PreparedSource {
     /// `getBuiltinModule` sites that need the stdlib, in source order
     /// (`node:` stripped).
     pub(super) stdlib_modules: Vec<String>,
-    /// The literals of calls that can load a builtin: a `createRequire()`
-    /// function's or `getBuiltinModule`'s.
+    /// The literals that can name a builtin to load: an argument of a
+    /// `createRequire()` function, any builtin's name beside `getBuiltinModule`.
     pub(super) loader_call_specifiers: Vec<String>,
     /// Lines before the original body in the wrapped source, for debug
     /// locations (`--debug-symbols` on a wrapped module only).
@@ -330,7 +330,8 @@ pub(super) fn prepare_from_raw(
             == Some("cjs");
     // Before the wrap, whose own text uses `createRequire` and names every
     // builtin module.
-    let loader_call_specifiers = extract_loader_call_specifiers(&raw_source);
+    let mut loader_call_specifiers = extract_loader_call_specifiers(&raw_source);
+    loader_call_specifiers.extend(extract_builtin_name_literals(&raw_source));
     let was_cjs_wrapped = !perry_hir::NATIVE_FRONTEND_HOST
         && class.wrap_eligible
         && (is_cjs_entry || is_commonjs_file(&raw_source, canonical));
@@ -427,8 +428,8 @@ pub(super) fn prepare_from_raw(
     // #11616: the same for `process.getBuiltinModule(id)` — a module asked for
     // by name was never imported, so auto-optimize stripped it and its methods
     // returned `undefined`. The id is a runtime string; take every quoted
-    // `node:` literal in a module that mentions `getBuiltinModule`. A call with
-    // a literal is in the list above, with or without the prefix.
+    // `node:` literal in a module that mentions `getBuiltinModule`. The names
+    // without the prefix are in the list above.
     if source.contains("getBuiltinModule") {
         for spec in node_specifier_literals(&source) {
             if perry_hir::requires_stdlib(spec) {
