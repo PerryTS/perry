@@ -66,9 +66,18 @@ pub(super) fn optimize_and_emit(
     global_init(mllvm);
     announce();
 
-    module
-        .verify()
-        .map_err(|e| anyhow!("LLVM verifier rejected module:\n{}", e.to_string()))?;
+    // A debug build (`-O0`) is compiled for the time to the first run. It
+    // leaves out what changes only the speed or size of the code, and checks
+    // the module once, as it goes to the backend: that run rejects what the
+    // two before it would, unless a pass in between already failed on it. A
+    // compiler built with assertions keeps all three.
+    let fast_compile = opt == '0';
+    let verify_once = fast_compile && native_roots && !cfg!(debug_assertions);
+    if !verify_once {
+        module
+            .verify()
+            .map_err(|e| anyhow!("LLVM verifier rejected module:\n{}", e.to_string()))?;
+    }
 
     let triple = TargetTriple::create(effective_target);
     let target = Target::from_triple(&triple)
@@ -161,7 +170,10 @@ pub(super) fn optimize_and_emit(
     super::set_gc_data_layout(module, &tm);
     super::coff::coalesce_helpers(module, effective_target);
     // Before the statepoint rewrite hides the callees (see `cold_paths`).
-    super::cold_paths::apply(module);
+    // Branch weights: they move blocks and spills, never what runs.
+    if !fast_compile {
+        super::cold_paths::apply(module);
+    }
 
     // RS4GC must run BEFORE the optimization pipeline, and — critically — in
     // this process, against this LLVM.
@@ -255,14 +267,16 @@ pub(super) fn optimize_and_emit(
         // `opt` path — whose verifier aborts with the broken instruction —
         // the in-process pipeline would feed the broken module straight to
         // ISel, where it dies as a bare SIGBUS with no diagnostic.
-        module.verify().map_err(|e| {
-            anyhow!(
-                "in-process rewrite-statepoints-for-gc produced a module the \
-                 verifier rejects (this is a Perry codegen bug — the input \
-                 shape must be exempted or fixed):\n{}",
-                e.to_string()
-            )
-        })?;
+        if !verify_once {
+            module.verify().map_err(|e| {
+                anyhow!(
+                    "in-process rewrite-statepoints-for-gc produced a module the \
+                     verifier rejects (this is a Perry codegen bug — the input \
+                     shape must be exempted or fixed):\n{}",
+                    e.to_string()
+                )
+            })?;
+        }
         // The rewrite has placed every relocation; the root boxes go back to
         // plain casts before the optimizer sees them (`root_box`). A box that
         // is left (an `invoke`) is reported: an error in debug builds, a
@@ -306,14 +320,20 @@ pub(super) fn optimize_and_emit(
     if let Some(stats) = stats.as_deref_mut() {
         stats.optimize_secs = optimize_started.elapsed().as_secs_f64();
     }
-    super::equivalent_shape_bodies::apply(module);
-    // After every pass that rewrites branches: the slow arms' weights.
-    super::cold_paths::reassert(module);
+    if !fast_compile {
+        // Folds a per-shape body into its identical twin; without it both
+        // stay, each complete under its own name.
+        super::equivalent_shape_bodies::apply(module);
+        // After every pass that rewrites branches: the slow arms' weights.
+        super::cold_paths::reassert(module);
+    }
     if wasm32 {
         super::tail_calls::return_in_place(module);
     }
     if native_roots {
-        // After the optimizer, which is what shows the last constants.
+        // After the optimizer, which is what shows the last constants. At
+        // every level: a landing pad that reads a constant's relocation reads
+        // a register no one wrote.
         super::constant_relocates::fold(module);
         native_homes::publish(module)?;
         module
