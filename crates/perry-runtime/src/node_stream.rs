@@ -1278,13 +1278,15 @@ fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: 
     let enc = scope.root_nanbox_f64(enc);
     let callback = scope.root_nanbox_f64(callback);
     // The prototypes' `_write` is a builtin: a stream with no user hook
-    // writes through its hidden one (`proto_methods::is_builtin_hook`).
-    let write = crate::runtime_state_key!(b"_write").read_value(stream.get_nanbox_f64());
-    let write = scope.root_nanbox_f64(if user_hook_value(write).is_some() {
-        write
-    } else {
-        writable_hidden_write(stream.get_nanbox_f64()).unwrap_or(f64::from_bits(TAG_UNDEFINED))
-    });
+    // writes through its hidden one (`proto_methods::is_builtin_hook`), and
+    // with neither through the builtin, which asks `_writev`.
+    let write = scope
+        .root_nanbox_f64(crate::runtime_state_key!(b"_write").read_value(stream.get_nanbox_f64()));
+    if user_hook_value(write.get_nanbox_f64()).is_none() {
+        if let Some(hidden) = writable_hidden_write(stream.get_nanbox_f64()) {
+            write.set_nanbox_f64(hidden);
+        }
+    }
     if !is_callable_value(write.get_nanbox_f64()) {
         throw_missing_stream_method("The _write() method is not implemented");
     }
