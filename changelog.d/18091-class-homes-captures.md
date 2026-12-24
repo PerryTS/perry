@@ -2,3 +2,4 @@
 - Fixed: a computed member name with `await` or `yield` runs once.
 - Fixed: a class that uses a `catch` parameter sees the values assigned to it later, and a destructured `catch` parameter can be assigned.
 - Fixed: a function that a setter runs before a class of its block is declared throws a `ReferenceError` when it uses the class.
+- Fixed: `@dec @factory(dec = other)` calls the `dec` that was read before the factory ran.
