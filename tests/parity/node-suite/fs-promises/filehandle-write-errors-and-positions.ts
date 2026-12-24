@@ -31,6 +31,20 @@ for (const method of ["writeFile", "appendFile"] as const) {
   }
 }
 
+// Chunks that a timer brings, also when the write starts in a timer or a job.
+async function* slow() { for (let i = 0; i < 3; i++) { yield `${i}`; await wait(2); } }
+const writeSlow = async (name: string) => {
+  for (const method of ["writeFile", "appendFile"] as const) {
+    const handle: any = await fs.promises.open(file, "w");
+    await handle[method](slow());
+    await handle.close();
+    console.log(name, method, fs.readFileSync(file, "utf8"));
+  }
+};
+await writeSlow("awaited");
+await new Promise<void>((resolve) => setTimeout(() => writeSlow("timer").then(resolve), 1));
+await Promise.resolve().then(() => writeSlow("job"));
+
 const show = async (name: string, write: (handle: any) => any) => {
   fs.writeFileSync(file, "0123456789");
   const handle: any = await fs.promises.open(file, "r+");

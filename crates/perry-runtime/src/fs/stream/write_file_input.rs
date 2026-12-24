@@ -260,10 +260,11 @@ fn settle_write_file_value(value: f64) -> Result<f64, f64> {
                 crate::promise::PromiseState::Pending => {}
             }
         }
-        crate::event_pump::perry_poll();
-        let _ = crate::timer::js_timer_tick();
-        let _ = crate::timer::js_callback_timer_tick();
-        let _ = crate::timer::js_interval_timer_tick();
+        // The write can be called from a job or a timer callback, where only a
+        // nested loop's own drain runs jobs and timers.
+        crate::promise::js_promise_run_microtasks_await_loop();
+        crate::event_pump::run_stdlib_pump();
+        let _ = crate::timer::js_await_loop_tick_timers();
         if crate::event_pump::perry_has_work() == 0 {
             break;
         }
@@ -278,7 +279,10 @@ fn settle_write_file_value(value: f64) -> Result<f64, f64> {
         match (*promise).state {
             crate::promise::PromiseState::Fulfilled => Ok((*promise).value),
             crate::promise::PromiseState::Rejected => Err((*promise).reason),
-            crate::promise::PromiseState::Pending => Ok(current),
+            // Going on would report a file that ends here as complete.
+            crate::promise::PromiseState::Pending => {
+                Err(make_error_value("The iterable to write did not settle"))
+            }
         }
     }
 }
