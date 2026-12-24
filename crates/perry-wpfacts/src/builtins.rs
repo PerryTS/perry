@@ -201,8 +201,8 @@ pub use native_protocol::{
     settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
-use promise_settle::promise_value;
 pub use promise_settle::{adopt, adopt_r, rejecter, resolver};
+use promise_settle::{adopt_with, promise_value};
 pub(crate) use promise_settle::{
     plain_resolver, promise_reason, promise_reason_atom, promise_result_atom,
 };

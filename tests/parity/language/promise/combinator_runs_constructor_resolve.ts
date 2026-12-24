@@ -36,3 +36,27 @@ class Sub extends Promise<any> {
   }
 }
 Sub.allSettled([1]).then((r: any) => console.log("subclass", r[0].value, Sub.kept ? Sub.kept.v : "none"));
+// The element functions of all and allSettled store a thenable as it is.
+const odd = { tag: "odd", then() {} };
+class Store {
+  constructor(executor: any) {
+    executor((r: any) => console.log("stored", (r[0]?.value ?? r[0])?.tag ?? "nothing"), () => {});
+  }
+  static resolve(_v: any) {
+    return { then: (f: any) => f(odd) };
+  }
+}
+for (const name of ["all", "allSettled"]) (Promise as any)[name].call(Store, [1]);
+// `resolve` is read once for an empty list too.
+let reads: any = null;
+class Reads {
+  constructor(executor: any) {
+    executor(() => {}, () => {});
+  }
+  static get resolve() {
+    reads = { n: (reads?.n ?? 0) + 1 };
+    return (v: any) => v;
+  }
+}
+Promise.all.call(Reads as any, []);
+console.log("empty", reads ? reads.n : "none");
