@@ -6,7 +6,7 @@
 //! unknown arguments), so an object whose only way to the replacer was the
 //! serialization kept its proven field kinds while the replacer stored a
 //! string into them (check mode: "F2 kind (raw f64)" on
-//! object/test_vr_replacer_hole_main). Each program stores a string into a
+//! object/vr-replacer-hole-main). Each program stores a string into a
 //! Number field `n` only through the callback; the control is the same
 //! solve without the rule (`noreachjsonreplacer`, what
 //! `PERRY_FACTS_REACH_JSON_REPLACER=0` gives). A replacer that is absent,

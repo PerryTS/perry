@@ -1,7 +1,9 @@
 //! What Node hands a `[util.inspect.custom](depth, options, inspect)` hook
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
-use super::settings::{inspect_settings, user_options, InspectSettings};
+use super::settings::{
+    inspect_settings, user_options, Getters, InspectSettings, InspectSettingsGuard,
+};
 use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader, JsThis};
 use crate::gc::RuntimeHandleScope;
 use crate::object::ObjectHeader;
@@ -117,9 +119,12 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
         ("customInspect", settings.custom_inspect),
         ("showProxy", settings.show_proxy),
         ("sorted", settings.sorted),
-        ("getters", settings.getters),
     ] {
         set(&options, name, boolean(value));
+    }
+    // A default that names the mode in force stays as the program wrote it.
+    if Getters::from_option(get(options.get_nanbox_f64(), "getters")) != settings.getters {
+        set(&options, "getters", settings.getters.to_option());
     }
     if settings.depth != usize::MAX {
         set(&options, "depth", settings.depth as f64);
@@ -184,6 +189,22 @@ extern "C" fn stylize(
     if js_closure_get_capture_ptr(closure, 0) == 0 {
         return text;
     }
+    stylize_with_color(text, flavour)
+}
+
+/// [`stylize_with_color`] of what the formatter prints itself.
+pub(super) fn stylize_text(text: &str, flavour: &str) -> String {
+    let scope = RuntimeHandleScope::new();
+    let string = crate::value::boxed_text::create_string_f64;
+    let text = scope.root_nanbox_f64(string(text));
+    let flavour = string(flavour);
+    let _own_settings = InspectSettingsGuard::for_program_code();
+    let styled = scope.root_nanbox_f64(stylize_with_color(text.get_nanbox_f64(), flavour));
+    let styled = crate::value::js_jsvalue_to_string(styled.get_nanbox_f64());
+    crate::value::boxed_text::get_string_content(crate::value::js_nanbox_string(styled as i64))
+}
+
+fn stylize_with_color(text: f64, flavour: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let text = scope.root_nanbox_f64(text);
     let flavour = scope.root_nanbox_f64(flavour);
@@ -215,7 +236,13 @@ extern "C" fn stylize(
     let color = entry(crate::object::util_inspect_colors(), style.get_nanbox_f64());
     let color = scope.root_nanbox_f64(color);
     let (open, close) = if JSValue::from_bits(color.get_nanbox_u64()).is_reference() {
-        let code = |index: &str| super::format_jsvalue(get(color.get_nanbox_f64(), index), 0);
+        // ToString, as in Node's template: an object's own `toString` runs.
+        let code = |index: &str| {
+            let code = crate::value::js_jsvalue_to_string(get(color.get_nanbox_f64(), index));
+            crate::value::boxed_text::get_string_content(crate::value::js_nanbox_string(
+                code as i64,
+            ))
+        };
         (code("0"), code("1"))
     } else {
         // `undefined` is styled `grey`, an alias `inspect.colors` does not hold.

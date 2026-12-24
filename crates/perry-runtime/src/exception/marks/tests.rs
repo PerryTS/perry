@@ -234,6 +234,18 @@ pub(super) mod private_lexical_brand {
     }
 }
 
+pub(super) mod active_class_evaluation {
+    pub(in super::super) fn depth() -> usize {
+        crate::object::active_class_evaluations_depth()
+    }
+    pub(in super::super) fn push(_: u32, mark: usize) {
+        crate::object::push_active_class_evaluation_at(
+            mark,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+    }
+}
+
 pub(super) mod derived_super_binding {
     pub(in super::super) fn depth() -> usize {
         crate::object::derived_super_binding_len()
@@ -274,6 +286,15 @@ pub(super) mod stringify {
     }
     pub(in super::super) fn push(_: u32, mark: usize) {
         crate::json::test_push_catch_stringify(mark);
+    }
+}
+
+pub(super) mod join_receivers {
+    pub(in super::super) fn depth() -> usize {
+        crate::array::join_receivers::join_receivers_depth()
+    }
+    pub(in super::super) fn push(_: u32, mark: usize) {
+        crate::array::join_receivers::test_push_catch_join_receiver(mark);
     }
 }
 
@@ -351,9 +372,11 @@ fn each_skipped_unwind_turns_its_witness_red() {
         "static_private_owner",
         "private_lexical_brand",
         "derived_super_binding",
+        "active_class_evaluation",
         "private_member_access_hints",
         "to_primitive",
         "stringify",
+        "join_receivers",
     ]
     .iter()
     .map(|s| {
@@ -528,7 +551,7 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 11] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 13] = [
         (
             "async_context",
             async_context::depth,
@@ -567,6 +590,12 @@ fn catch_stack_record_reads_each_stack_depth() {
             |d| d.derived_super_binding,
         ),
         (
+            "active_class_evaluation",
+            active_class_evaluation::depth,
+            active_class_evaluation::push,
+            |d| d.active_class_evaluation,
+        ),
+        (
             "private_member_access_hints",
             private_member_access_hints::depth,
             private_member_access_hints::push,
@@ -581,6 +610,12 @@ fn catch_stack_record_reads_each_stack_depth() {
         ("stringify", stringify::depth, stringify::push, |d| {
             d.stringify
         }),
+        (
+            "join_receivers",
+            join_receivers::depth,
+            join_receivers::push,
+            |d| d.join_receivers,
+        ),
     ];
     let _lock = crate::gc::global_side_table_test_lock();
     let base = super::catch_stack_depths();

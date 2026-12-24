@@ -3,7 +3,7 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{lower_expr, LoweringContext};
+use crate::lower::LoweringContext;
 use crate::lower_patterns::*;
 use crate::lower_types::*;
 
@@ -447,23 +447,7 @@ pub fn lower_private_prop(
     let init = prop
         .value
         .as_ref()
-        .map(|e| {
-            let lower_init = |ctx: &mut LoweringContext| {
-                if crate::lower::expr_assign::rhs_accepts_assignment_name(e) {
-                    let old = ctx.assignment_inferred_name.replace(name.clone());
-                    let result = lower_expr(ctx, e);
-                    ctx.assignment_inferred_name = old;
-                    result
-                } else {
-                    lower_expr(ctx, e)
-                }
-            };
-            if prop.is_static {
-                lower_init(ctx)
-            } else {
-                with_pending_forward_class_bindings_hidden(ctx, lower_init)
-            }
-        })
+        .map(|e| super::class_home::lower_field_value(ctx, e, Some(name.as_str()), prop.is_static))
         .transpose();
     ctx.in_class_field_init = saved_field_init;
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;

@@ -1763,8 +1763,8 @@ def synthetic_report(args, perf_status="synthetic"):
                            "problems": ["arm marker missing or wrong"]})
     doc["callgrind"] = {
         "valgrind": "/usr/bin/valgrind", "host": host_info(), "commit": "synthetic",
-        "rows": [{"arm": "turnloop", "probe": "test_turnloop_p0_idle", "ir": 41_000_000},
-                 {"arm": "tokio", "probe": "test_turnloop_p0_idle", "ir": 41_500_000}],
+        "rows": [{"arm": "turnloop", "probe": "node-suite/timers/turnloop-p0-idle", "ir": 41_000_000},
+                 {"arm": "tokio", "probe": "node-suite/timers/turnloop-p0-idle", "ir": 41_500_000}],
     }
     summary = summarize(doc)
     text = markdown(summary, doc)

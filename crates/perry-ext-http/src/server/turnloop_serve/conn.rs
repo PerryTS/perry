@@ -66,7 +66,7 @@ struct Building {
     /// routed into the same arm as
     /// `Event::End` and the routing still keys off this flag — the two do not
     /// agree on CONNECT, which sets the decoder's `upgrade_request` but is not
-    /// an `Upgrade` header and so is not one of these.
+    /// an `Upgrade` header and so is not one of these: see [`tunnels`].
     upgrade: bool,
     /// `Connection: upgrade` naming `websocket`, with a `Sec-WebSocket-Key`.
     /// An attached `WebSocketServer` answers these itself.
@@ -311,12 +311,23 @@ pub(crate) fn take_pending(server_handle: i64) -> Option<HttpPendingRequest> {
 fn with_conn<R>(socket: &RootedSocket, f: impl FnOnce(&mut Conn) -> R) -> Option<R> {
     unsafe {
         socket
-            .with_current(|_, state| {
-                let parser = net::record_get(state, "parser");
-                np::payload_mut::<Conn>(parser, &PARSER).ok().map(f)
-            })
+            .with_current(|_, state| with_parser(state, f))
             .flatten()
     }
+}
+
+unsafe fn with_parser<R>(state: f64, f: impl FnOnce(&mut Conn) -> R) -> Option<R> {
+    let parser = net::record_get(state, "parser");
+    unsafe { np::payload_mut::<Conn>(parser, &PARSER).ok().map(f) }
+}
+
+/// Like `with_conn`, but sample the current incarnation and keep it for later effects.
+fn with_projected_conn<R>(
+    value: f64,
+    f: impl FnOnce(&mut Conn) -> Option<R>,
+) -> Option<(RootedSocket, R)> {
+    // SAFETY: the sized-response checks only inspect or update parser state.
+    unsafe { RootedSocket::new_with_state(value, |state| with_parser(state, f).flatten()) }
 }
 
 /// Visit children through the delegate's existing ordinary ownership graph.
@@ -342,7 +353,7 @@ pub(crate) fn with_connections(server_handle: i64, mut visit: impl FnMut(&Rooted
 /// buffered but not yet completed are the host's to know"), so those bytes sit
 /// in `input` with `building` still `None`. Node counts that connection as
 /// active and leaves it open; treating it as idle destroyed a client mid-way
-/// through sending its request (#11586, `test_issue_4971_tls_connect_options`
+/// through sending its request (#11586, `node-suite/https/tls-connect-options`
 /// — the tokio implementation tracked this as `read_active`, and the turnloop
 /// port in b77aba634 dropped it).
 pub(crate) fn is_busy(id: &RootedSocket) -> bool {
@@ -350,6 +361,27 @@ pub(crate) fn is_busy(id: &RootedSocket) -> bool {
         c.active.is_some() || c.building.is_some() || c.feed.is_some() || !c.input.is_empty()
     })
     .unwrap_or(false)
+}
+
+/// Close a connection without a request in flight once the response it still
+/// holds has left. Returns whether there was one, or a close already waits for
+/// it; otherwise nothing changed.
+pub(crate) fn finish_response_then_close(id: &RootedSocket) -> bool {
+    if with_conn(id, |c| c.closing) == Some(true) {
+        return true;
+    }
+    let sending = net::queued_bytes(id.value()) != 0;
+    if sending {
+        finish_and_close(id);
+    }
+    sending
+}
+
+/// A stopped `Bun.serve` server keeps no connection open for a next request.
+fn is_stopped_bun_server(server: ServerOwner) -> bool {
+    matches!(server, ServerOwner::Legacy(id) if with_base_server(id, |server| {
+        server.is_bun_server && !server.listening
+    }) == Some(true))
 }
 
 // ── Completion sink ─────────────────────────────────────────────────────────
@@ -667,6 +699,12 @@ fn decode_step(c: &mut Conn) -> Step {
                 );
                 let mut building = building_from(head);
                 building.body_limit = body_limit(c.server);
+                if building.body_limit.is_none() && !client_error::is_method(&building.method) {
+                    return Step::Failed(turnloop_http::Error::new(
+                        "HPE_INVALID_METHOD",
+                        "Invalid method encountered",
+                    ));
+                }
                 let length = last_header(&building.raw_headers, "content-length")
                     .and_then(|v| v.trim().parse::<u64>().ok());
                 if building
@@ -689,7 +727,15 @@ fn decode_step(c: &mut Conn) -> Step {
                 } else {
                     outcome = Step::Again;
                 }
-                c.building = Some(building);
+                if tunnels(&building) {
+                    // What follows the head is the tunnel's, whatever length
+                    // the head claims for a body.
+                    end_receipt(c);
+                    c.paused = true;
+                    outcome = Step::Upgrade(building);
+                } else {
+                    c.building = Some(building);
+                }
             }
             Some(http1::Event::Body(chunk)) => {
                 outcome = Step::Again;
@@ -721,7 +767,7 @@ fn decode_step(c: &mut Conn) -> Step {
             // it, every upgrade would have bypassed BOTH the attached
             // `WebSocketServer` precedence and the `has_listener`
             // test (#4973: an upgrade with no listener is served as an
-            // ordinary request), and a CONNECT — which sets
+            // ordinary request), and `Bun.serve`'s CONNECT — which sets
             // `upgrade_request` but never `Building::upgrade` — would have
             // stopped being dispatched as a request at all. None of that is
             // a compile error, because the arm already existed.
@@ -770,6 +816,12 @@ fn decode_step(c: &mut Conn) -> Step {
         }
         return outcome;
     }
+}
+
+/// Whether the request takes its connection over at its head: a CONNECT, which
+/// Node gives to `'connect'` and never to `'request'`. `Bun.serve` answers it.
+fn tunnels(building: &Building) -> bool {
+    building.method == "CONNECT" && building.body_limit.is_none()
 }
 
 /// Whether `building` is handed to its handler before its body is complete.
@@ -1267,8 +1319,8 @@ pub(crate) fn send_response_notified(
 /// Commit the head of request `seq`'s response as `len` sized bytes on a
 /// connection that stays open, and answer the `keepAliveTimeout` it
 /// advertises. `None`, having changed nothing, for any other exchange.
-pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> Option<f64> {
-    with_conn(conn_id, |c| {
+pub(crate) fn commit_sized_head(conn_id: f64, seq: u64, len: u64) -> Option<(RootedSocket, f64)> {
+    with_projected_conn(conn_id, |c| {
         let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
         if !listening || c.max_requests > 0.0 || !owns(c, seq) {
             return None;
@@ -1289,20 +1341,18 @@ pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> O
         active.framing = Framing::Sized(len);
         Some(timeout)
     })
-    .flatten()
 }
 
 /// The sized length [`commit_sized_head`] committed for request `seq`, while
 /// its response is still owed.
-pub(crate) fn committed_length(conn_id: &RootedSocket, seq: u64) -> Option<u64> {
-    with_conn(conn_id, |c| match c.active.as_ref() {
+pub(crate) fn committed_length(conn_id: f64, seq: u64) -> Option<(RootedSocket, u64)> {
+    with_projected_conn(conn_id, |c| match c.active.as_ref() {
         Some(a) if a.seq == seq && !a.head_sent && !c.destroyed => match a.framing {
             Framing::Sized(len) => Some(len),
             _ => None,
         },
         _ => None,
     })
-    .flatten()
 }
 
 /// Send the whole message [`commit_sized_head`] committed.
@@ -1418,8 +1468,25 @@ pub(crate) fn body_is_chunked(conn_id: &RootedSocket, seq: u64) -> bool {
     .unwrap_or(false)
 }
 
-/// A streaming `res.write(chunk)`.
-pub(crate) fn send_body(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) -> bool {
+/// Whether the response `seq` is one that has no body on the wire.
+pub(crate) fn omits_body(conn_id: &RootedSocket, seq: u64) -> bool {
+    with_conn(conn_id, |c| {
+        owns(c, seq)
+            && c.active
+                .as_ref()
+                .is_some_and(|active| matches!(active.framing, Framing::NoBody))
+    })
+    .unwrap_or(false)
+}
+
+/// A streaming `res.write(chunk)`. The callback contract is that of
+/// [`send_response_notified`].
+pub(crate) fn send_body_notified(
+    conn_id: &RootedSocket,
+    seq: u64,
+    bytes: &[u8],
+    notify: Option<&mut dyn FnMut() -> f64>,
+) -> bool {
     let framed = with_conn(conn_id, |c| {
         if !owns(c, seq) {
             return None;
@@ -1444,9 +1511,7 @@ pub(crate) fn send_body(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) -> bool 
     let Some(Some(out)) = framed else {
         return false;
     };
-    if !out.is_empty() {
-        write_raw(conn_id, &out);
-    }
+    write_raw_notified(conn_id, &out, notify);
     true
 }
 
@@ -1480,12 +1545,7 @@ pub(crate) fn finish_body_notified(
     let Some(Some((out, framing))) = framed else {
         return false;
     };
-    // An empty tail has no write to attach the callback to.
-    let armed = if out.is_empty() {
-        false
-    } else {
-        write_raw_notified(conn_id, &out, notify)
-    };
+    let armed = write_raw_notified(conn_id, &out, notify);
     complete_response(conn_id, seq, framing);
     armed
 }
@@ -1500,7 +1560,11 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
         c.active = None;
         // A close-delimited body ends *by* closing, so the connection cannot
         // be reused whatever the headers said.
-        let reusable = keep_alive && framing != Framing::UntilClose && !c.closing && !c.read_eof;
+        let reusable = keep_alive
+            && framing != Framing::UntilClose
+            && !c.closing
+            && !c.read_eof
+            && !is_stopped_bun_server(c.server);
         if let Some(feed) = c.feed.as_mut() {
             // The request's body is still arriving, or not yet pushed. Node
             // keeps the connection and dumps what nobody reads; the next
@@ -1842,8 +1906,8 @@ fn write_raw(conn_id: &RootedSocket, bytes: &[u8]) {
 }
 
 /// [`write_raw`] that registers the callback `notify` builds for these bytes.
-/// Returns false, without calling `notify`, when there is no live connection
-/// to write to or no `notify`.
+/// Returns false, without calling `notify`, when there is no live connection to
+/// write to, no `notify`, or nothing to wait for.
 fn write_raw_notified(
     conn_id: &RootedSocket,
     bytes: &[u8],
@@ -1853,7 +1917,8 @@ fn write_raw_notified(
         write_raw(conn_id, bytes);
         return false;
     };
-    if bytes.is_empty() || !conn_id.is_current() {
+    // An empty write waits for the ones ahead of it, and is done without any.
+    if !conn_id.is_current() || bytes.is_empty() && !net::writes_ahead(conn_id.value()) {
         return false;
     }
     let callback = notify();
@@ -2371,7 +2436,7 @@ fn on_websocket(id: &RootedSocket, building: Building) {
 
 // ── Upgrade ─────────────────────────────────────────────────────────────────
 
-/// Node's `'upgrade'`: hand the whole connection to `net` as a raw
+/// Node's `'upgrade'` and `'connect'`: hand the whole connection to `net` as a raw
 /// `net.Socket`, with the bytes that followed the head as `upgradeHead`.
 ///
 /// Nothing is written to the wire first — Node gives the listener an untouched
@@ -2389,8 +2454,11 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     };
     let roots = TransientRootScope::enter();
     let server = roots.root_nanbox(crate::server::server::object::value(server_handle));
-    if !has_listener(server_handle, "upgrade") {
-        // Node destroys a connection whose upgrade nobody claimed.
+    if !has_listener(
+        server_handle,
+        crate::server::upgrade::event_of(&building.method),
+    ) {
+        // Node destroys a connection whose upgrade or tunnel nobody claimed.
         destroy_connection(id);
         return;
     }
@@ -2415,6 +2483,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
         0,
     );
     im.http_version = if building.version == 0 { "1.0" } else { "1.1" }.to_string();
+    im.complete = true;
     let request_handle = alloc_incoming_message(im);
     incoming_socket_assign(request_handle, id.value());
     #[cfg(test)]

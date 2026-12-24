@@ -35,6 +35,12 @@ pub(super) fn reads_top_level_receiver(source: &str, path: &Path) -> bool {
 /// E1 on the module's source: a `return` outside every function body, at
 /// any block depth. A source that does not parse stays a factory.
 pub(super) fn has_top_level_return(source: &str, path: &Path) -> bool {
+    top_level_return(source, path).unwrap_or(true)
+}
+
+/// Does the source `return` outside every function body? `None` when it does
+/// not parse. Such a `return` is a warning to the parser, not printed here.
+pub(super) fn top_level_return(source: &str, path: &Path) -> Option<bool> {
     #[derive(Default)]
     struct TopReturn(bool);
     impl Visit for TopReturn {
@@ -47,11 +53,12 @@ pub(super) fn has_top_level_return(source: &str, path: &Path) -> bool {
         fn visit_getter_prop(&mut self, _: &ast::GetterProp) {}
         fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
     }
-    parse(source, path, "flatret").is_none_or(|m| {
-        let mut v = TopReturn::default();
-        m.visit_with(&mut v);
-        v.0
-    })
+    let name = super::analysis_filename(path, "flatret");
+    let module =
+        perry_parser::parse_typescript_with_warnings(source, &name, &mut Vec::new()).ok()?;
+    let mut v = TopReturn::default();
+    module.visit_with(&mut v);
+    Some(v.0)
 }
 
 /// Can the module read the value that its own `var __dirname` or

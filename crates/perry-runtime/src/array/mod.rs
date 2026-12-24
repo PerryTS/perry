@@ -2,7 +2,7 @@
 mod alloc;
 mod append;
 pub use append::js_array_append_set;
-pub(crate) use append::try_append;
+pub(crate) use append::{try_append, try_fill_hole};
 #[cfg(test)]
 mod append_tests;
 mod buffer_receiver;
@@ -23,7 +23,9 @@ pub(crate) use element_kind::{
 };
 mod element_shape;
 mod exotic_snapshot;
-pub(crate) use exotic_snapshot::{array_for_each_own_element, array_for_each_own_element_at};
+pub(crate) use exotic_snapshot::{
+    array_for_each_own_element, array_for_each_own_element_at, array_for_each_own_slot_at,
+};
 mod fill_birth;
 pub use fill_birth::js_array_fill_birth;
 mod fill_extend;
@@ -47,6 +49,8 @@ mod indexing;
 /// 2000-line cap.
 #[cfg(test)]
 mod keys_len_cap_tests;
+#[cfg(test)]
+mod large_dense_tests;
 /// #9371: lazy dense growth for large pre-sized holey arrays.
 #[cfg(test)]
 mod large_presized_tests;
@@ -65,6 +69,8 @@ mod host_born_tests;
 mod indexing_support;
 mod is_array;
 mod iter_methods;
+mod rooted_iter;
+pub(crate) use rooted_iter::RootedIterArray;
 mod iter_object;
 mod iterator;
 #[cfg(feature = "native-host-objects")]
@@ -78,6 +84,7 @@ mod callback_element_tests;
 #[cfg(test)]
 mod growth_in_place_tests;
 mod join;
+pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;
@@ -409,7 +416,8 @@ pub(crate) use self::alloc::{
     arraylike_has_no_indexed_properties, js_array_from_arraylike, js_array_from_string_codepoints,
 };
 pub(crate) use self::flat_clone::{
-    dense_spread_copy, dense_spread_source, flattenable_array_ptr, plain_call_spread_source,
+    dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
+    plain_call_spread_source,
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,

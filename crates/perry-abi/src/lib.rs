@@ -1327,10 +1327,34 @@ pub const BYTES_TYPE_BASE: u8 = 0x40;
 pub const BYTES_TYPE_VIEW: u8 = 0x20;
 pub const BYTES_TYPE_BRAND_MASK: u8 = 0x1f;
 pub const BYTES_OUT_OF_LINE: u16 = 1 << 7;
+/// Whether the collector may move a byte cell: a typed array, Buffer,
+/// ArrayBuffer or DataView. It may not. A cell is born in the old arena, so no
+/// copying minor sees it, and the passes that move old objects skip its type
+/// (`gc::types` takes `movable` from here). A native block stays where it was
+/// allocated until the array is resized, transferred or freed.
+///
+/// Every place in compiled code that keeps a cell's address, or a pointer to
+/// its elements, across a call or a poll asserts this constant. It says
+/// nothing about liveness: the cell must still be reachable.
+/// `byte_cells_stay_where_they_were_born` (runtime) tests it.
+pub const BYTE_CELLS_MOVE: bool = false;
+/// The bytes a new cell keeps behind its own header at most; a larger one is
+/// born with a native block (`gc::byte_store_placement`).
+pub const BYTES_INLINE_MAX: usize = 4096;
 pub const BYTES_LENGTH_TRACKING: u16 = 1 << 7;
 pub const BYTES_RESIZABLE: u16 = 1 << 8;
 pub const BYTES_DETACHED: u16 = 1 << 14;
 pub const BYTES_ELEMENT_SHIFT: [u8; 19] = [0, 0, 0, 1, 1, 2, 2, 1, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0];
+
+/// Whether `new TA(len)` of a byte-cell type gets a native block
+/// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
+/// `expr::fixed_owner`), so the allocator may not decide otherwise; a small
+/// Uint8Array of a host program and an image's copy of a cell are the
+/// exceptions named there.
+pub const fn typed_array_born_out_of_line(cell_type: u8, len: u32) -> bool {
+    let shift = BYTES_ELEMENT_SHIFT[(cell_type & 0x1f) as usize];
+    (len as u64) << shift > BYTES_INLINE_MAX as u64
+}
 
 pub mod component_guest;
 pub mod component_host;
@@ -1472,9 +1496,11 @@ pub struct WasmEhCheckpoint {
     pub static_private_owner: u64,
     pub private_lexical_brand: u64,
     pub derived_super_binding: u64,
+    pub active_class_evaluation: u64,
     pub private_member_access_hints: u64,
     pub to_primitive: u64,
     pub stringify: u64,
+    pub join_receivers: u64,
     pub ui_owner: u64,
 }
 

@@ -56,6 +56,72 @@ pub(super) fn family_ctor(m: &mut Model, fam: Family, dst: NodeId) {
     }
 }
 
+/// The realm prototype the [[Prototype]] chain of the function object `t` (a
+/// program function or a class) is born on: the one its body's kind names
+/// (`fn_kind_proto`; ECMA-262 10.2.3 OrdinaryFunctionCreate, 15.7.14 step 8);
+/// for a generator's step closure, which stands for the generator object
+/// (`FuncInfo::gen_step`), the generator object's (27.5.1, 27.6.1).
+fn function_chain_start(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let name = match m.toks[t as usize] {
+        TokKind::Func(f, _) if m.funcs[f as usize].gen_step() => {
+            if m.funcs[f as usize].gen_async {
+                "%AsyncGeneratorPrototype%"
+            } else {
+                "%GeneratorPrototype%"
+            }
+        }
+        TokKind::Func(f, _) => super::fn_kind_proto(m, f).unwrap_or("Function.prototype"),
+        _ => "Function.prototype",
+    };
+    members::realm_entry(name)
+}
+
+/// The read of named key `a` on the function object `t` past its own keys and
+/// the program's links of its chain (ECMA-262 10.1.8.1 OrdinaryGet): what the
+/// realm declares under the key on the chain `t` is born on
+/// (`function_chain_start`), `undefined` where every declared link lacks it,
+/// an undescribed member where a link does not state its keys. A member of
+/// `Object.prototype` is the chain walk's own step (`TokKind::ObjectProto`):
+/// here the key is absent. A key a store into ⊤ may have written onto the
+/// chain reads what was stored too, unless the read is final (DEC 250).
+fn function_chain_load(m: &mut Model, t: Tok, a: Atom, dst: NodeId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let name = m.atoms[a as usize].clone();
+    let found = function_chain_start(m, t).map(|s| (s, members::realm_chain_find(s, &name)));
+    match found {
+        Some((_, members::RealmFind::Absent)) => m.add_prim(dst, prim::UNDEF),
+        Some((_, f)) if members::held_by_object_proto(&f) => m.add_prim(dst, prim::UNDEF),
+        // A unit's facts name no native of the realm.
+        Some((_, members::RealmFind::Own(p, _)))
+            if m.unit_mode && matches!(p.value, V::Reference(_)) =>
+        {
+            anyfall("function chain member", &"Function", &name);
+            let bf = builtin_fn(m, "function chain member");
+            m.add_tok(dst, bf);
+        }
+        Some((start, members::RealmFind::Own(p, _))) => {
+            if !realm_chain_load_from(m, t, start, a, &name, dst) {
+                if matches!(p.value, V::Accessor { .. }) {
+                    undeclared_getter_result(m, dst);
+                } else {
+                    anyfall("function chain member", &"Function", &name);
+                    undescribed_member(m, dst);
+                }
+            }
+        }
+        Some((_, members::RealmFind::Unstated)) | None => {
+            anyfall("function chain member", &"Function", &name);
+            undescribed_member(m, dst);
+        }
+    }
+    if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+    }
+}
+
 /// `dst` ⊇ what builtin object `t` of family `fam` reads under named key `a`
 /// from its intrinsic chain: the described member, or the opaque member
 /// once the key may have been written (own data fields come from the field
@@ -582,7 +648,6 @@ fn realm_chain_load(
     name: &str,
     dst: NodeId,
 ) -> bool {
-    use perry_hir::realm_manifest::RealmOwnValue as V;
     let Some(w) = what else {
         return false;
     };
@@ -593,9 +658,24 @@ fn realm_chain_load(
                 .then(|| members::realm_born(&format!("{w}.prototype")))
                 .flatten()
         });
-    let Some(start) = start else {
-        return false;
-    };
+    match start {
+        Some(start) => realm_chain_load_from(m, t, start, a, name, dst),
+        None => false,
+    }
+}
+
+/// `dst` ⊇ member `name` (atom `a`) read on `t` along the declared chain
+/// that begins at `start` (`realm_chain_load`). `false`: the realm does not
+/// answer.
+fn realm_chain_load_from(
+    m: &mut Model,
+    t: Tok,
+    start: &'static perry_hir::realm_manifest::RealmEntry,
+    a: Atom,
+    name: &str,
+    dst: NodeId,
+) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
     match members::realm_chain_find(start, name) {
         members::RealmFind::Absent => m.add_prim(dst, prim::UNDEF),
         members::RealmFind::Unstated => return false,
@@ -2560,7 +2640,9 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             }
         },
         TokKind::Func(f, _) => match name.as_deref() {
-            Some("constructor") => {
+            // An async, generator or async-generator function inherits its
+            // kind's `constructor` (27.7.3.1, 27.3.3.1, 27.4.3.1).
+            Some("constructor") if super::fn_kind_proto(m, f).is_none() => {
                 let fc = m.tok(TokKind::Builtin(BuiltinNs::Function));
                 m.add_tok(dst, fc);
             }
@@ -2598,45 +2680,11 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             Some("length") => m.add_prim(dst, prim::NUM),
             // A generator object's inherited member (`gen_members`).
             Some(n) if gen_members::load(m, t, n, dst) => {}
-            Some("call" | "apply" | "bind" | "toString") => {
-                let Key::Named(a) = key else { unreachable!() };
-                let bf = match (!m.unit_mode)
-                    .then(|| member_native(m, Family::Function, None, name.as_deref().unwrap()))
-                    .flatten()
-                {
-                    Some(n) => m.tok(TokKind::BuiltinFn(n)),
-                    None => {
-                        anyfall("function call/apply/bind/toString", &"Function", &name);
-                        builtin_fn(m, "function call/apply/bind/toString")
-                    }
-                };
-                m.add_tok(dst, bf);
-                // Final on a `Function.prototype`-only chain (DEC 250).
-                if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
-                    opaque_member(m, dst);
-                }
-            }
-            // An accessor the realm declares on `Function.prototype`
-            // (`caller`, `arguments`: always throwing, ECMA-262 10.2.4): no
-            // program function owns the key (17.1: a strict function never
-            // gets one), so the read runs the declared getter on the
-            // function.
-            Some(n) if realm_accessor(m, Family::Function, None, n) => {
-                let Key::Named(a) = key else { unreachable!() };
-                family_member(m, Some(t), Family::Function, None, a, dst);
-                if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
-                    opaque_member(m, dst);
-                }
-            }
-            // An inherited key a store into ⊤ may have written onto
-            // `Function.prototype` (or `Object.prototype`), unless the
-            // chain is `Function.prototype` only (DEC 250: add-locked).
+            // Every other key: the chain the function is born on, as the
+            // realm declares it.
             Some(_) => {
-                m.add_prim(dst, prim::UNDEF);
                 let Key::Named(a) = key else { unreachable!() };
-                if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
-                    opaque_member(m, dst);
-                }
+                function_chain_load(m, t, a, dst);
             }
             None => m.add_prim(dst, prim::UNDEF),
         },
@@ -2647,7 +2695,14 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             }
             Some("name") => m.add_prim(dst, prim::STR),
             Some("length") => m.add_prim(dst, prim::NUM),
-            _ => m.add_prim(dst, prim::UNDEF),
+            // A class constructor is a function object (ECMA-262 15.7.14):
+            // the [[Get]] of a key neither it nor a parent class holds ends
+            // at `%Function.prototype%`.
+            Some(_) => {
+                let Key::Named(a) = key else { unreachable!() };
+                function_chain_load(m, t, a, dst);
+            }
+            None => m.add_prim(dst, prim::UNDEF),
         },
         TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind.clone() {
             TmplKind::Arr { .. } => match (key, name.as_deref()) {

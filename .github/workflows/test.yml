@@ -71,14 +71,6 @@ on:
         type: choice
         options: [pr, sweep, full]
         default: full
-      update_gap_snapshot:
-        description: >-
-          Re-baseline tests/parity/snapshots/linux-fast/: run the
-          whole gap suite as ONE shard with --update and upload the resulting snapshots as
-          an artifact (`gap-snapshot-update`) for you to commit. Nothing else
-          about the run changes.
-        type: boolean
-        default: false
 
 concurrency:
   # pull_request: superseded pushes cancel their in-flight run (per PR).
@@ -214,7 +206,6 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           LABELS: ${{ github.event_name == 'pull_request' && join(github.event.pull_request.labels.*.name, ',') || '' }}
           TIER_INPUT: ${{ inputs.tier }}
-          UPDATE_GAP_SNAPSHOT: ${{ inputs.update_gap_snapshot }}
         run: |
           set -euo pipefail
           args=(--event "$EVENT_NAME" --ref "$REF" --labels "$LABELS")
@@ -226,9 +217,6 @@ jobs:
           fi
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             args+=(--tier "${TIER_INPUT:-full}")
-            if [ "$UPDATE_GAP_SNAPSHOT" = "true" ]; then
-              args+=(--update-gap-snapshot)
-            fi
           fi
           python3 scripts/ci_plan.py "${args[@]}"
 
@@ -381,6 +369,11 @@ jobs:
 
       - name: Validate Windows LLVM runtime npm staging
         run: ./tests/integration/test_stage_npm_windows_llvm.sh
+
+      - name: Shell tooling tests
+        run: |
+          bash tests/tooling/infrastructure/affected-crates.sh
+          bash tests/tooling/infrastructure/cargo-cached.sh
 
       - name: Release pipeline failure-path regressions
         run: |
@@ -852,14 +845,14 @@ jobs:
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/check_comment_ratio.py --vs "$BASE_SHA"
 
-      - name: No new test_gap_* files
+      - name: No new files in tests/fixtures/programs
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/test_owners.py --no-new-gap-vs "$BASE_SHA"
+          python3 scripts/test_owners.py --no-new-program-vs "$BASE_SHA"
 
       - name: Macro-defined export item position (GC root dominance)
         if: ${{ !cancelled() }}
@@ -1204,10 +1197,10 @@ jobs:
           python3 scripts/gc_matrix_liveness_check.py --self-test
           python3 scripts/gc_matrix_liveness_check.py --check-registry
 
-      # Dark-test gate. Four of this repo's suites are driven by an explicit
+      # Dark-test gate. Some of this repo's suites are driven by an explicit
       # registry rather than a glob, and a test file added without its registry
       # line runs NOWHERE while its PR stays green — #7192, #7216, #7252 and
-      # #7270/#7271 all shipped that way against tests/parity/gc_repsel_corpus.txt.
+      # #7270/#7271 all shipped that way.
       #
       # Registration checks already existed for two of those prefixes, but both
       # live behind a 90-minute compiler build, behind a changed-paths relevance
@@ -2380,10 +2373,10 @@ jobs:
           # weak definitions.
           PERRY_BIN=target/debug/perry.exe \
           PERRY_RUNTIME_DIR=target/debug \
-          python scripts/parity.py run tests/parity/node-suite/globals/test_gap_realm_two_phase_switch_on.ts --mode fast
+          python scripts/parity.py run tests/parity/node-suite/globals/realm-two-phase-switch-on.ts --mode fast
           PERRY_BIN=target/debug/perry.exe \
           PERRY_RUNTIME_DIR=target/debug \
-          python scripts/parity.py run tests/parity/node-suite/globals/test_gap_realm_two_phase_switch_off.ts --mode fast
+          python scripts/parity.py run tests/parity/node-suite/globals/realm-two-phase-switch-off.ts --mode fast
 
       - name: Verify perry.exe VERSIONINFO resource
         shell: pwsh
@@ -2544,7 +2537,7 @@ jobs:
   # The legacy write-barrier corruption-window hunts remain in the final job as
   # an informational continue-on-error step. Only that nondeterministic step is
   # soft; matrix coverage, parity, liveness, and the GC instrument smoke gate.
-  # Stable round-robin slices of tests/parity/gc_repsel_corpus.txt. Full/sweep
+  # Stable round-robin slices of the gc/ and representation/ folders. Full/sweep
   # tiers use four shards; the PR subset uses one (scripts/ci_plan.py). Every
   # shard still runs every selected arm, so the complete cross-product remains
   # covered. fail-fast:false preserves evidence from all shards after a red.
@@ -3244,8 +3237,8 @@ jobs:
           path: target/native-abi-evidence-packet/
 
   # ---------------------------------------------------------------------------
-  # gap-suite (was `conformance-smoke`): the gap suite, sharded, in fast mode
-  # in every tier (scripts/ci_plan.py GAP_SUITE). The `gate` fan-in below is
+  # gap-suite: the program cases of the folders the plan selects, sharded, in fast
+  # mode in every tier (scripts/ci_plan.py GAP_FOLDERS). The `gate` fan-in below is
   # what branch protection requires; a single shard's red bubbles up through it.
   # Auto-optimize coverage of the same cases is the full tier's `parity` job.
   # ---------------------------------------------------------------------------
@@ -3374,10 +3367,11 @@ jobs:
 
   gap-suite:
     needs: [plan, gap-suite-build, gap-suite-build-instr]
-    if: fromJSON(needs.plan.outputs.plan).jobs.gap_suite
-    # Diffs compiled programs against Node on every core PR: every
-    # test_gap_* case in tests/fixtures/programs/ and the subject trees, judged
-    # in both directions by the tests/parity/snapshots/linux-fast/ snapshots.
+    if: fromJSON(needs.plan.outputs.plan).gap.run
+    # Diffs compiled programs against Node: a PR that can move every program runs
+    # the language folders, the other tiers every folder but node-suite (the
+    # full tier's `parity` job has it). The tests/parity/snapshots/linux-fast/
+    # snapshots judge both directions.
     #
     # The oracle version is load-bearing: a case using a feature the pinned
     # Node lacks makes node exit non-zero, and the harness drops it as
@@ -3451,34 +3445,23 @@ jobs:
       - name: Ensure the downloaded perry binary is executable
         run: chmod +x target/release/perry
 
-      - name: Run gap suite (shard ${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).gap.total }}, ${{ fromJSON(needs.plan.outputs.plan).gap.mode }} mode)
+      - name: Run gap suite (shard ${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).gap.total }})
         env:
           GAP_TOTAL: ${{ fromJSON(needs.plan.outputs.plan).gap.total }}
           GAP_SHARD: ${{ matrix.shard }}
-          UPDATE_SNAPSHOT: ${{ fromJSON(needs.plan.outputs.plan).gap.update_snapshot && '1' || '0' }}
+          SELECTORS: ${{ fromJSON(needs.plan.outputs.plan).gap.selectors }}
         run: |
           set -euo pipefail
           export PERRY_BIN="$PWD/target/release/perry"
           export PERRY_RUNTIME_DIR="$PWD/target/release"
-          args=(run --suite all --filter test_gap_ --mode fast --shard "$GAP_SHARD/$GAP_TOTAL")
-          if [ "$UPDATE_SNAPSHOT" = "1" ]; then args+=(--update); fi
-          exec python3 scripts/parity.py "${args[@]}"
-
-      # Only produced by a `workflow_dispatch` with update_gap_snapshot=true
-      # (one shard, whole suite). Download it and commit the subject snapshots
-      # under linux-fast/ -- see docs/src/testing/ci-tiers.md "Re-baselining".
-      - name: Upload re-baselined gap snapshot
-        if: fromJSON(needs.plan.outputs.plan).gap.update_snapshot
-        uses: ./.github/actions/perry/actions/upload-artifact # v7
-        with:
-          name: gap-snapshot-update
-          path: tests/parity/snapshots/linux-fast/**/*.json
+          read -r -a folders <<< "$SELECTORS"
+          exec python3 scripts/parity.py run "${folders[@]}" --mode fast --shard "$GAP_SHARD/$GAP_TOTAL"
 
       - name: Upload gap report
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact # v7
         with:
-          name: gap-suite-report-${{ fromJSON(needs.plan.outputs.plan).gap.mode }}-shard-${{ matrix.shard }}
+          name: gap-suite-report-shard-${{ matrix.shard }}
           path: tests/parity/reports/
 
   # Nothing is checked in: perry reads the `.gc-effects` sidecar of the
@@ -3499,7 +3482,6 @@ jobs:
       (needs.lint.result == 'success' ||
        (needs.lint.result == 'failure' &&
         fromJSON(needs.plan.outputs.plan).jobs.gap_suite &&
-        fromJSON(needs.plan.outputs.plan).gap.mode == 'fast' &&
         needs.lint.outputs.formatting == 'failure')) &&
       fromJSON(needs.plan.outputs.plan).jobs.gc_call_effects &&
       (needs.gap-suite-build.result == 'success' || needs.gap-suite-build.result == 'skipped') &&
@@ -3531,13 +3513,13 @@ jobs:
           fi
       - uses: ./.github/actions/setup-llvm23
       - name: Download the shared fast-mode build
-        if: fromJSON(needs.plan.outputs.plan).gap.mode == 'fast' && needs.lint.result == 'success'
+        if: needs.lint.result == 'success'
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
           name: gap-suite-fast-build
           path: target/release
       - name: Download the instrumented build
-        if: fromJSON(needs.plan.outputs.plan).gap.mode == 'fast' && needs.lint.result == 'success'
+        if: needs.lint.result == 'success'
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
           name: gap-suite-instr-build
@@ -3584,7 +3566,6 @@ jobs:
       (needs.lint.result == 'success' ||
        (needs.lint.result == 'failure' &&
         fromJSON(needs.plan.outputs.plan).jobs.gap_suite &&
-        fromJSON(needs.plan.outputs.plan).gap.mode == 'fast' &&
         needs.lint.outputs.formatting == 'failure'))
     strategy:
       fail-fast: false
@@ -4062,7 +4043,7 @@ jobs:
         # archive(s) below bundle a DIFFERENT tokio compilation than the
         # stdlib archive" (#507, #7629). The refusal is correct -- two tokio
         # compilations mean two `runtime::context::CONTEXT` thread-locals and
-        # a "no reactor running" panic. `test_issue_414_mysql_query_params`
+        # a "no reactor running" panic. `npm/mysql2/mysql-query-params`
         # was the single compile-smoke failure this caused. Same set the
         # doc-tests job already builds together.
         run: |
@@ -4073,6 +4054,10 @@ jobs:
         run: |
           PERRY_BIN="$PWD/target/release/perry" \
           scripts/run_issue_945_scalar_method_ir_guard.sh
+
+      - name: Compiler scripts
+        if: matrix.shard == 1
+        run: PERRY_BIN=target/release/perry scripts/run_compiler_scripts.sh
 
       - name: Setup Node.js for compile-smoke npm fixtures
         uses: ./.github/actions/perry/actions/setup-node # v7
@@ -4097,10 +4082,10 @@ jobs:
           #   the platform widgets.
           #
           # The 11-entry Buffer/typed-array `ci-env` skip family that
-          # previously lived here (test_gap_buffer_ops, test_buffer_*,
+          # previously lived here (node-suite/buffer/buffer-ops, test_buffer_*,
           # test_inline_uint8array_param, test_issue_167_*,
-          # test_issue_227_*, test_gap_fetch_response,
-          # test_issue_234_blob_methods, etc.) has been removed as of
+          # test_issue_227_*, node-suite/fetch/fetch-response,
+          # node-suite/fetch/blob-methods, etc.) has been removed as of
           # PR #239: the actual root cause was a missing
           # `module.declare_function("llvm.assume", VOID, &[I1])` in
           # `crates/perry-codegen/src/runtime_decls.rs`. Apple Clang
@@ -4134,7 +4119,7 @@ jobs:
           # platform widgets on Linux).
           # test_issue_11661_textfield_baseline imports perry/ui text fields
           # and needs libperry_ui_gtk4.a, like the UI fixture family above.
-          # test_issue_842_side_effect_dynamic_import compiles a barrel
+          # language/module/side-effect-dynamic-import compiles a barrel
           # file that dynamic-imports a sibling helper; the smoke
           # harness compiles each .ts standalone with `perry foo.ts -o
           # out`, so the helper .o never gets produced and ld fails on
@@ -4180,11 +4165,6 @@ jobs:
             test_issue_11661_textfield_baseline \
             test_issue_764_state_at_module_init \
             test_take_screenshot \
-            test_parity_decimal \
-            test_parity_events \
-            test_parity_fs \
-            test_parity_fs_promises \
-            test_parity_moment \
             "
 
           rm -rf "$LOGS_DIR"
@@ -7078,7 +7058,7 @@ jobs:
           export PERRY_RUNTIME_DIR=target/release
           report="tests/parity/reports/windows-fast-shard-${SHARD}.json"
           set +e
-          python scripts/parity.py run --suite all --filter test_gap_ --mode fast \
+          python scripts/parity.py run language typescript perry npm --mode fast \
             --shard "${SHARD}/6" --report "$report"
           rc=$?
           set -e

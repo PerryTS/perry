@@ -62,7 +62,7 @@ impl ClientError {
 }
 
 /// The shared outbound TLS configuration (see `turnloop_tls_client`).
-pub(super) fn tls_config() -> Option<&'static turnloop_tls::ClientConfig> {
+pub(super) fn tls_config() -> Option<turnloop_tls::ClientConfig> {
     crate::turnloop_tls_client::client_config()
 }
 
@@ -109,18 +109,25 @@ fn route_for(request: &tlc::Request, proxy: Option<&url::Url>) -> tlc::Route {
 /// just becomes absolute-form, which `Route::request_head` handles. TLS runs
 /// with the ORIGIN inside the tunnel, so its name is always the target's host,
 /// never the proxy's (#15624).
+fn unbracketed_host(url: &url::Url) -> String {
+    match url.host() {
+        Some(url::Host::Ipv6(addr)) => addr.to_string(),
+        _ => url.host_str().unwrap_or("").to_string(),
+    }
+}
+
 pub(super) fn peer_and_tls_host(url: &url::Url, proxy: Option<&url::Url>) -> (String, u16, String) {
-    let origin = url.host_str().unwrap_or("").to_string();
+    let origin_host = unbracketed_host(url);
     match proxy {
         Some(p) => (
-            p.host_str().unwrap_or("").to_string(),
+            unbracketed_host(p),
             p.port_or_known_default().unwrap_or(80),
-            origin,
+            origin_host,
         ),
         None => (
-            origin.clone(),
+            origin_host.clone(),
             url.port_or_known_default().unwrap_or(80),
-            origin,
+            origin_host,
         ),
     }
 }
@@ -217,7 +224,7 @@ fn start_locked(engine: &mut Engine, id: u64) {
                         return;
                     }
                 };
-                match crate::turnloop_tls_client::TlsClientSession::new(config, name) {
+                match crate::turnloop_tls_client::TlsClientSession::new(&config, name) {
                     Ok(session) => Some(Box::new(session)),
                     Err(message) => {
                         let _ = engine.pool().closed(pool_id);
@@ -1322,7 +1329,7 @@ fn release(engine: &mut Engine, conn_id: i64, reusable: bool) {
 /// `has_pending_requests()` then kept the event loop alive on a promise that
 /// could not settle, so **the process never exited**. A later request to the
 /// same origin would meanwhile connect immediately and overtake it.
-/// `test_gap_turnloop_fetch_pool_wait.ts` is the regression test, and it
+/// `node-suite/fetch/turnloop-fetch-pool-wait.ts` is the regression test, and it
 /// asserts the exit rather than the callback: a fixture that only checked the
 /// rejection would pass while the loop still refused to drain.
 fn admit_waiter(engine: &mut Engine, origin: &str) {

@@ -408,42 +408,18 @@ fn emit_rejection_handled(promise: *mut Promise) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let handle = scope.root_raw_mut_ptr(promise);
     let promise_value = box_promise_ptr(handle.get_raw_mut_ptr::<Promise>());
-    with_listener_uncaught_trap(|| {
+    crate::exception::with_uncaught_trap(|| {
         let _ = crate::os_hook_slots::emit_process_event("rejectionHandled", &[promise_value]);
     });
-}
-
-/// Run a rejection listener under its own exception trap.
-///
-/// The checkpoint fires from inside `run_microtasks`, whose trap is shaped for
-/// *microtask callbacks* (it rejects the running promise's `next` on a throw).
-/// A throw out of an `unhandledRejection` listener has no such promise, so
-/// without an inner trap it would longjmp into the microtask trap and be
-/// silently swallowed. Node treats it as an ordinary uncaught exception:
-/// `uncaughtException` listeners see it, otherwise the process dies. Mirrors
-/// `exception::with_uncaught_trap`, which does the same for timer callbacks
-/// fired from the same drain.
-fn with_listener_uncaught_trap<F: FnOnce()>(f: F) {
-    // The body runs under the trap shim (`exception::trap`). The
-    // uncaught path below runs after the trap returned, so a throw out of
-    // the `uncaughtException` listener targets the OUTER handler.
-    if crate::exception::trap(f).is_some() {
-        return;
-    }
-    let exc = crate::exception::js_get_exception();
-    crate::exception::js_clear_exception();
-    if !crate::os_hook_slots::emit_process_event("uncaughtException", &[exc]) {
-        crate::exception::exit_on_uncaught(exc);
-    }
 }
 
 /// Report one still-unhandled rejection, mirroring Node's default
 /// (`--unhandled-rejections=throw`) mode:
 ///
 /// 1. `'unhandledRejection'` listener → `(reason, promise)`, process continues.
-/// 2. else the rejection is raised as an uncaught exception, so an
-///    `'uncaughtException'` listener still observes it — with `origin`
-///    `'unhandledRejection'` — and still suppresses the crash.
+/// 2. else the rejection is raised as an uncaught exception, so a capture
+///    callback or an `'uncaughtException'` listener still observes it — with
+///    `origin` `'unhandledRejection'` — and still suppresses the crash.
 /// 3. else print the diagnostic and exit(1).
 fn report_unhandled(promise: *mut Promise) {
     if rejection_diag_enabled() {
@@ -455,7 +431,7 @@ fn report_unhandled(promise: *mut Promise) {
         scope.root_nanbox_f64(unsafe { (*promise_handle.get_raw_mut_ptr::<Promise>()).reason });
 
     let mut handled = false;
-    with_listener_uncaught_trap(|| {
+    crate::exception::with_uncaught_trap(|| {
         let promise_value = box_promise_ptr(promise_handle.get_raw_mut_ptr::<Promise>());
         handled = crate::os_hook_slots::emit_process_event(
             "unhandledRejection",
@@ -467,19 +443,11 @@ fn report_unhandled(promise: *mut Promise) {
     }
 
     // No `unhandledRejection` listener: Node raises the rejection as an uncaught
-    // exception (`triggerUncaughtException(err, fromPromise=true)`), which an
-    // `uncaughtException` listener observes with `origin === 'unhandledRejection'`
-    // — and which still suppresses the crash.
-    with_listener_uncaught_trap(|| {
-        let origin = b"unhandledRejection";
-        let origin_ptr = crate::string::js_string_from_bytes(origin.as_ptr(), origin.len() as u32);
-        let origin_value = crate::value::js_nanbox_string(origin_ptr as i64);
-        handled = crate::os_hook_slots::emit_process_event(
-            "uncaughtException",
-            &[reason_handle.get_nanbox_f64(), origin_value],
-        );
-    });
-    if handled {
+    // exception (`triggerUncaughtException(err, fromPromise=true)`).
+    if crate::os_hook_slots::take_uncaught_exception(
+        reason_handle.get_nanbox_f64(),
+        crate::os_hook_slots::UncaughtSource::Rejection,
+    ) {
         return;
     }
 
@@ -498,6 +466,7 @@ fn report_unhandled(promise: *mut Promise) {
 /// the synchronous uncaught-throw handler (`exception::print_uncaught`). Falls back to ToString
 /// for non-Error reasons / empty stacks.
 fn print_unhandled_diagnostic(reason: f64) {
+    let reason = crate::builtins::key_as_text(reason);
     let bits = reason.to_bits();
     if (bits >> 48) == 0x7FFD {
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;

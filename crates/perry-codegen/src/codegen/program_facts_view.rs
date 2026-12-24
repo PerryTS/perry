@@ -134,6 +134,12 @@ pub struct FactsIndexedOwner {
     /// R-TA-INBOUNDS (wpfacts `IndexedOwner::fixed_len`, rule TA-LEN): every
     /// value of the binding keeps at least this length for its whole life.
     pub fixed_len: Option<u32>,
+    /// With `fixed_len`: every value is born by the code of the program's
+    /// entry module (wpfacts `IndexedOwner::birth_module`), and no module
+    /// imports the entry, so that code runs at run time only. Another
+    /// module's may run while the program is compiled (`codegen::cteval`),
+    /// and its values then come from an image.
+    pub entry_born: bool,
     pub allocations: Vec<String>,
     /// R-SEAL-NAME (wpfacts `IndexedOwner::named`): a value was written under
     /// a name its chain does not declare; a store under a primitive key may
@@ -446,6 +452,9 @@ pub struct ElisionFacts {
     /// Locals that hold only Numbers and `undefined` (at least a Number):
     /// their ToInt32 runs no user code (`expr::int32_shadow`).
     pub undef_number_inputs: std::collections::BTreeSet<u32>,
+    /// The interval of such a binding that also holds `undefined`: every
+    /// Number it holds is an integer in it, never `-0` (`BindingFacts::int_range`).
+    pub undef_integer_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
     /// Number bindings whose every value is an int32 (the wpfacts interval
     /// proof, `BindingFacts::int_range`), never an observable `-0`.
     pub int32_inputs: std::collections::BTreeSet<u32>,

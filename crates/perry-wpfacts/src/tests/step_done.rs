@@ -2,10 +2,10 @@
 //! each step result before its value, so a getter under `done` runs.
 //! The solve read the value only (`Model::yield_key`), and called the
 //! getter's body inactive while Node ran it (check mode: "inactive body:
-//! body entered" on array/test_gap_array_binding_iterator_close,
-//! iterator/test_gap_iterator_close_completion_order,
-//! iterator/test_gap_iterret_close_destruct and
-//! operators/test_gap_region_numeric_expression_order).
+//! body entered" on array/array-binding-iterator-close,
+//! iterator/iterator-close-completion-order,
+//! iterator/iterret-close-destruct and
+//! operators/region-numeric-expression-order).
 //! Each program's marker function `hit` runs only through the getter; the
 //! control is the same solve without the rule (`noreachstepdone`, what
 //! `PERRY_FACTS_REACH_STEP_DONE=0` gives).

@@ -238,6 +238,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
         } else if starts("argument of native ")
             || starts("argument of builtin ")
             || starts("argument of a primitive method")
+            // Rule ANY-METHOD: a member of a builtin object's declared chain
+            // under a Symbol no description names.
+            || starts("argument of a symbol method of ")
             // Class.prototype.method: the argument of a native method the realm declares.
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")

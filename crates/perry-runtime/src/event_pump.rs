@@ -25,7 +25,7 @@
 use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // turnloop P0: the primary agent parks in its own `turnloop::Loop` on exact
 // `Instant` deadlines. Native targets only; wasm compiles the legacy park
@@ -292,9 +292,8 @@ pub extern "C" fn js_loop_turn_nonblocking() {
 // libuv's poll phase runs between timers and check. While the immediate queue
 // is non-empty its timeout is zero, otherwise it blocks until the next timer
 // deadline; either way it dispatches every ready I/O callback, and Node runs
-// the nextTick + microtask checkpoint after EACH of them. The generated loop
-// calls one of these two entries between `js_run_stdlib_pump` and
-// `js_event_loop_poll_callbacks`; they are the only callers that ask for the
+// the nextTick + microtask checkpoint after EACH of them. Only
+// `js_event_loop_poll_phases` takes this phase, and only it asks for the
 // per-callback checkpoint (`POLL_CHECKPOINT`), because every other turn of the
 // loop (a native API waiting on its own completion, the `await` busy-wait)
 // runs with a JS frame on the stack, where running jobs would be wrong.
@@ -313,14 +312,19 @@ pub(crate) fn restore_poll_checkpoint(on: bool) {
     POLL_CHECKPOINT.with(|c| c.set(on));
 }
 
+/// Without `may_block` this is one nonblocking turn. It is not the #1114 spin,
+/// because the check phase runs next.
 fn event_loop_poll(may_block: bool) {
     // A socket's EOF read behind data in an earlier poll is delivered here,
     // the poll after the check phase that ran that data's immediates: libuv
     // stops reading after a short read, so the EOF reaches Node one poll
     // later (`turnloop_net::defer_eof`).
     #[cfg(not(target_arch = "wasm32"))]
-    while crate::turnloop_net::deliver_due_eof() {
-        crate::promise::microtasks::run_poll_callback_checkpoint();
+    {
+        while crate::turnloop_net::deliver_due_eof() {
+            crate::promise::microtasks::run_poll_callback_checkpoint();
+        }
+        crate::turnloop_net::poll_phase_begin();
     }
     let previous = POLL_CHECKPOINT.with(|c| c.replace(true));
     if may_block {
@@ -332,22 +336,6 @@ fn event_loop_poll(may_block: bool) {
     POLL_CHECKPOINT.with(|c| c.set(previous));
 }
 
-/// The poll phase with a timeout: park until the next deadline or a wake, then
-/// dispatch the ready I/O callbacks, each followed by its checkpoint.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_event_loop_poll_wait() {
-    event_loop_poll(true);
-}
-
-/// The zero-timeout poll phase (an immediate is queued, or nothing is live):
-/// one nonblocking turn of this thread's loop plus dispatch. No loop is
-/// created, an idle loop with no due deadline is not turned (`fast_turn`), and it
-/// is not the #1114 spin: the caller runs the check phase next.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_event_loop_poll_nowait() {
-    event_loop_poll(false);
-}
-
 /// The generated loop's close phase, after check: the `'close'` callbacks of
 /// the handles whose close the poll phase received (libuv's
 /// `uv__run_closing_handles`), each followed by its checkpoint.
@@ -355,6 +343,26 @@ pub extern "C" fn js_event_loop_poll_nowait() {
 pub extern "C" fn js_event_loop_close_phase() {
     #[cfg(not(target_arch = "wasm32"))]
     agent_loop::run_close_phase();
+}
+
+/// The first half of an event-loop turn; [`js_event_loop_poll_phases`] is the
+/// other. The pump comes after the timers, because it delivers what they queue
+/// before the poll: an http request's 'socket', then that socket's 'connect'.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_event_loop_due_phases() {
+    crate::promise::microtasks::js_promise_run_microtasks_event_loop();
+    crate::timer::js_event_loop_timers_phase();
+    run_stdlib_pump();
+}
+
+/// The poll waits only if something can still end the wait (`live`) and nothing
+/// is queued for the check phase; Node computes a zero timeout there too.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_event_loop_poll_phases(live: i32) {
+    event_loop_poll(live != 0 && crate::timer::js_immediate_has_pending() == 0);
+    crate::timer::js_event_loop_poll_callbacks();
+    crate::timer::js_event_loop_check_phase();
+    js_event_loop_close_phase();
 }
 
 /// Test-only: install an unrouted net-profile loop on this thread.
@@ -538,9 +546,10 @@ const IDLE_CAP_MS: u64 = 1000;
 /// That caps a runaway loop at ~1 kHz (≤1 ms added dispatch latency —
 /// well inside Node's own nested-timer clamping) while a normal program
 /// never reaches the threshold. A real `cvar.wait_timeout` sleep resets
-/// the streak; the NOTIFIED-fast-path return does **not** (see comment
-/// on `NOTIFIED`), because hot async work flips NOTIFIED every
-/// iteration and would otherwise mask a true wedge.
+/// the streak, and so does a phase that ran an entry ([`note_phase_ran`]).
+/// The NOTIFIED-fast-path return does **not** (see comment on `NOTIFIED`),
+/// because hot async work flips NOTIFIED every iteration and would
+/// otherwise mask a true wedge.
 ///
 /// Escape hatch: `PERRY_SPIN_THROTTLE=0` (or `off`/`false`) restores the
 /// old pure-spin behaviour for bisection, mirroring `PERRY_GEN_GC` etc.
@@ -559,13 +568,23 @@ fn spin_throttle_enabled() -> bool {
 
 thread_local! {
     /// Consecutive `budget_ms == 0` immediate returns with no intervening
-    /// notify / real wait. Reset to 0 on any genuine progress.
+    /// real wait or phase entry run. Reset to 0 on any genuine progress.
     static SPIN_STREAK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[inline]
 fn spin_streak_reset() {
     SPIN_STREAK.with(|s| s.set(0));
+}
+
+/// A timer, poll or check phase took entries off its queue and ran them. The
+/// deadline that gave the zero budget was consumed, so this is no wedge: a
+/// chain of file reads, zlib or crypto callbacks is due on every turn and
+/// never parks.
+pub(crate) fn note_phase_ran(entries: i32) {
+    if entries > 0 {
+        spin_streak_reset();
+    }
 }
 
 /// Read (without consuming) whether a producer has notified the main thread
@@ -728,6 +747,12 @@ pub extern "C" fn perry_poll() -> i32 {
     }
 }
 
+/// The stdlib half of [`perry_poll`].
+pub(crate) fn run_stdlib_pump() {
+    // SAFETY: see `perry_poll`.
+    unsafe { js_run_stdlib_pump() };
+}
+
 /// Returns 1 if the host should keep the event loop alive — anything
 /// pending across all of Perry's internal queues. Use as the gate for
 /// `ControlFlow::Wait` vs `ControlFlow::Poll` in winit, or the equivalent
@@ -759,11 +784,12 @@ pub extern "C" fn perry_has_work() -> i32 {
     0
 }
 
-/// Return every source that can put a deadline on the next event-loop park.
-/// The fourth slot is an optional callback rather than a hard stdlib reference,
+/// The sources beside this agent's timers that can put a deadline on the next
+/// event-loop park, in milliseconds from now or -1.
+/// The third slot is an optional callback rather than a hard stdlib reference,
 /// so runtime-only binaries retain their existing link surface.
 #[inline]
-fn next_wake_sources_ms() -> [f64; 4] {
+fn native_wake_sources_ms() -> [f64; 3] {
     #[cfg(target_os = "wasi")]
     let transport = crate::turnloop_net::next_wake_ms();
     #[cfg(not(target_os = "wasi"))]
@@ -774,11 +800,31 @@ fn next_wake_sources_ms() -> [f64; 4] {
     #[cfg(not(target_os = "wasi"))]
     let datagram = -1.0;
     [
-        js_timer_next_deadline(),
         transport,
         datagram,
         crate::stdlib_pump::stdlib_next_wake_ms(),
     ]
+}
+
+/// How long the legacy park may last from `now`: until the timer deadline
+/// `timer`, a wake `native_ms` milliseconds ahead (-1: none) or the idle cap.
+/// Exact, like the precise park: cut to whole milliseconds, a timer 0.9 ms
+/// away reads as due and the loop spins until that millisecond is over.
+fn legacy_park_budget(timer: Option<Instant>, native_ms: [f64; 3], now: Instant) -> Duration {
+    let timer = timer.map(|at| at.saturating_duration_since(now));
+    let native = native_ms
+        .into_iter()
+        .filter_map(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok());
+    native
+        .chain(timer)
+        .fold(Duration::from_millis(IDLE_CAP_MS), Duration::min)
+}
+
+/// What is left of a park of `budget` that has to end at `until`, read at `now`
+/// after the idle reclaim: the hook counts whole milliseconds, and the time it
+/// took comes off the part below 1 ms too.
+fn park_left(budget: Duration, until: Instant, now: Instant) -> Duration {
+    budget.min(until.saturating_duration_since(now))
 }
 
 /// Returns the closest pending wake-up across all timer queues and registered
@@ -791,7 +837,8 @@ fn next_wake_sources_ms() -> [f64; 4] {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_next_wake_ms() -> f64 {
     let mut best: f64 = -1.0;
-    for d in next_wake_sources_ms() {
+    let timers = js_timer_next_deadline();
+    for d in native_wake_sources_ms().into_iter().chain([timers]) {
         if d < 0.0 {
             continue;
         }
@@ -882,21 +929,18 @@ pub extern "C" fn js_wait_for_event() {
         return;
     }
 
-    let mut budget_ms: u64 = IDLE_CAP_MS;
-    for d in next_wake_sources_ms() {
-        if d >= 0.0 {
-            let d_ms = d as u64;
-            if d_ms < budget_ms {
-                budget_ms = d_ms;
-            }
-        }
-    }
+    let now = Instant::now();
+    let mut budget = legacy_park_budget(
+        crate::timer::next_timer_deadline(),
+        native_wake_sources_ms(),
+        now,
+    );
     #[cfg(test)]
     if TEST_FORCE_ZERO_BUDGET.load(Ordering::Acquire) {
-        budget_ms = 0;
+        budget = Duration::ZERO;
     }
 
-    if budget_ms == 0 {
+    if budget.is_zero() {
         zero_budget_return();
         return;
     }
@@ -906,11 +950,18 @@ pub extern "C" fn js_wait_for_event() {
     // the idle-time old-gen reclaim if one is owed (`gc/idle_reclaim.rs`). The
     // hook steps in wake-checked slices; when it did work or a wake arrived
     // the timer budget computed above is stale, so go back around the loop
-    // rather than parking on it. Otherwise park for whatever it left.
-    let budget_ms = match crate::gc::idle_reclaim_park_hook(budget_ms) {
-        crate::gc::ParkVerdict::Resume => return,
-        crate::gc::ParkVerdict::Park(remaining_ms) => remaining_ms,
-    };
+    // rather than parking on it. Otherwise park for whatever it left. Below
+    // 1 ms there is no room for a slice.
+    if budget >= Duration::from_millis(1) {
+        let until = now + budget;
+        let whole_ms = budget.as_millis() as u64;
+        budget -= Duration::from_millis(whole_ms);
+        match crate::gc::idle_reclaim_park_hook(whole_ms) {
+            crate::gc::ParkVerdict::Resume => return,
+            crate::gc::ParkVerdict::Park(left_ms) => budget += Duration::from_millis(left_ms),
+        }
+        budget = park_left(budget, until, Instant::now());
+    }
     // Large freed blocks nothing has reused for a while go back to the host
     // now, not on every free (`wasm_discard.rs`).
     #[cfg(wasm_discard)]
@@ -920,12 +971,12 @@ pub extern "C" fn js_wait_for_event() {
     // (`wasi_net::park`); the timed condvar park is left for when there is
     // nothing to wait on.
     #[cfg(target_os = "wasi")]
-    if crate::turnloop_net::park(Duration::from_millis(budget_ms)) {
+    if crate::turnloop_net::park(budget) {
         spin_streak_reset();
         return;
     }
     // Threads without an agent loop use the original condvar park (#84).
-    condvar_park(Duration::from_millis(budget_ms));
+    condvar_park(budget);
 }
 
 /// The "a deadline is due now" return shared by the legacy and precise parks.
@@ -961,7 +1012,7 @@ fn zero_budget_return() {
     }
     loop_stats::note_zero_budget(throttled);
     // Even a due-timer loop must drive native I/O. This does not reset the
-    // spin streak: only a real park counts as progress for the throttle.
+    // spin streak: only a real park or a phase that ran an entry does.
     #[cfg(not(target_arch = "wasm32"))]
     loop_hooks::fast();
 }
@@ -1364,6 +1415,66 @@ pub(crate) mod tests {
         );
 
         NOTIFIED.swap(false, Ordering::Acquire);
+    }
+
+    /// A callback that is due on every turn is work, not a wedge: running it
+    /// clears the streak. A phase that finds nothing to run does not.
+    #[test]
+    fn a_phase_that_ran_an_entry_clears_the_spin_streak() {
+        extern "C" fn noop(
+            _closure: *const crate::closure::ClosureHeader,
+            _this: crate::closure::JsThis,
+        ) -> f64 {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        }
+        let _g = serial();
+        let _gc = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        while crate::timer::js_callback_timer_tick() > 0 {}
+        SPIN_STREAK.with(|s| s.set(5_000));
+        assert_eq!(crate::timer::js_callback_timer_tick(), 0);
+        assert_eq!(SPIN_STREAK.with(|s| s.get()), 5_000);
+        let callback = crate::closure::js_closure_alloc(crate::fn_info!(noop, 0), 0);
+        crate::timer::schedule_native_turn(callback as i64, "FSREQCALLBACK");
+        assert_eq!(crate::timer::js_callback_timer_tick(), 1);
+        assert_eq!(SPIN_STREAK.with(|s| s.get()), 0);
+    }
+
+    /// A deadline less than a millisecond away is waited for, not read as due.
+    #[test]
+    fn the_legacy_park_waits_for_the_exact_deadline() {
+        let none = [-1.0; 3];
+        let us = Duration::from_micros;
+        let now = Instant::now();
+        let at = |micros| Some(now + us(micros));
+        assert_eq!(legacy_park_budget(at(900), none, now), us(900));
+        assert_eq!(legacy_park_budget(at(1_600), none, now), us(1_600));
+        assert_eq!(
+            legacy_park_budget(at(900), [-1.0, -1.0, 0.25], now),
+            us(250)
+        );
+        assert_eq!(legacy_park_budget(at(900), [-1.0, 0.0, 5.0], now), us(0));
+        assert_eq!(legacy_park_budget(Some(now), none, now + us(5)), us(0));
+        let cap = Duration::from_millis(IDLE_CAP_MS);
+        assert_eq!(legacy_park_budget(None, none, now), cap);
+        assert_eq!(legacy_park_budget(at(9_000_000), none, now), cap);
+    }
+
+    /// A park after the idle reclaim ends at the deadline. For a timer 1.9 ms
+    /// away the hook gives back whole milliseconds, and 0.9 ms are added.
+    #[test]
+    fn a_park_after_idle_reclaim_ends_at_the_deadline() {
+        let us = Duration::from_micros;
+        let now = Instant::now();
+        let until = now + us(1_900);
+        // The hook did nothing: the whole wait is left.
+        assert_eq!(park_left(us(1_900), until, now), us(1_900));
+        // It took 1.5 ms and gave 0 ms back: 0.4 ms are left, not 0.9 ms.
+        assert_eq!(park_left(us(900), until, now + us(1_500)), us(400));
+        // It ran past the deadline: no wait at all.
+        assert_eq!(park_left(us(900), until, now + us(2_000)), us(0));
+        // The hook's own answer stays the upper bound.
+        assert_eq!(park_left(us(900), until, now), us(900));
     }
 
     /// #1114 regression: the JobLoop-shape wedge interleaves

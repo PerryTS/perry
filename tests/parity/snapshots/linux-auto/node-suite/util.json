@@ -8,14 +8,14 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/util/test_gap_2514_settracesigint": {
+    "node-suite/util/module-surface": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/util/test_parity_util": {
+    "node-suite/util/settracesigint": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,

@@ -3018,7 +3018,7 @@ REWRITTEN_LOAD_RE = re.compile(
 # the operand numeric — the instruction is the proof, not a heuristic about it.
 #
 # #7738: without this, every module-level `let n = 0` read inside a loop was
-# reported as an unrooted stale register. `test_gap_repsel_gc_stress`'s
+# reported as an unrooted stale register. `language/object/representation/gc-stress`'s
 # `churnAcc` produced eight such hits (`taSum`, `taMix`, `churn`,
 # `shapeAndI32` and their `$spec` clones), all with `fadd` as the "stale use".
 # A stale NUMBER is just a number; there is nothing for the collector to
@@ -4371,7 +4371,7 @@ _SELFTEST_LOOP_ROOTED = _SELFTEST_LOOP_CARRIED.replace(
     "  call void @js_shadow_slot_bind(i32 0, ptr %slot)\n")
 
 # The loop region's element base, reduced from `moduleConst` in
-# test_gap_region_array_facts.ts (shadow lowering). `%base` is an unrooted
+# language/array/region-array-facts.ts (shadow lowering). `%base` is an unrooted
 # derived address of a module-level array (the global is a registered root the
 # collector rewrites). The poll re-derives it only while `%valid` is set, and
 # only `%valid` arms load it; the slow arm (taken on odd iterations even while
@@ -6076,7 +6076,7 @@ def _stack_guard_reentry(arm):
 # A tracked phi whose every incoming value is a CONSTANT (`inttoptr (i64 C to
 # ptr addrspace(1))`: perry's NaN-boxed `undefined`, a number) has no heap
 # base, so RS4GC never relocates it and its use below a safepoint is correct —
-# the shape test_gap_new_local_shadows_class's `main` produced the first time
+# the shape language/class/new-local-shadows-class's `main` produced the first time
 # `_tracked_across_statepoint` ran over the curated corpus. `__EDGE__` is the
 # second incoming value: a constant (clean) or a register re-entering the
 # tracked domain (a real base, so the use is an unrooted hazard).

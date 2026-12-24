@@ -24,8 +24,7 @@ pub(crate) mod for_await_targets;
 use for_await_targets::{
     is_filehandle_readlines_for_await_target, is_fs_dir_for_await_target,
     is_fs_promises_glob_for_await_target, is_node_readable_for_await_target,
-    is_readline_interface_for_await_target, is_web_readable_stream_expr,
-    web_readable_stream_values_receiver,
+    is_readline_interface_for_await_target,
 };
 
 fn async_iterator_method_call(iterable: Expr, byte_offset: u32) -> Expr {
@@ -723,26 +722,7 @@ pub(super) fn lower_stmt_for_of_inner(
         false
     };
 
-    // Detect whether the called generator was an `async function*`.
-    // Async generators always return `Promise<{value, done}>` from
-    // `.next()`, so the iterator-protocol loop must `await` each
-    // call before reading `.value` / `.done`. Either the user
-    // wrote `for await (...)` (SWC `is_await`) or the callee was
-    // declared async — both must trigger awaiting.
-    let callee_is_async_gen = if let ast::Expr::Call(call) = &*for_of_stmt.right {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = &**callee_expr {
-                ctx.async_generator_func_names.contains(ident.sym.as_ref())
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    let needs_await = for_of_stmt.is_await || callee_is_async_gen;
+    let needs_await = for_of_stmt.is_await;
 
     let is_timer_promises_interval_call = for_of_stmt.is_await
         && if let ast::Expr::Call(call) = &*for_of_stmt.right {
@@ -854,12 +834,10 @@ pub(super) fn lower_stmt_for_of_inner(
                 method: "iterator".to_string(),
                 args: vec![],
             }
-        } else if for_of_stmt.is_await && is_generator_call && !callee_is_async_gen {
-            // A sync generator used by `for await` must be adapted through
-            // CreateAsyncFromSyncIterator. Awaiting only its raw `next()`
-            // result does not await `result.value`, and therefore neither
-            // preserves a rejected yielded promise nor closes the generator.
-            Expr::GetAsyncIterator(Box::new(iter_expr))
+        } else if is_generator_call {
+            // `for await` adapts a sync generator with CreateAsyncFromSyncIterator,
+            // which awaits each yielded value and closes the generator.
+            iterator_of_call(ctx, iter_expr, for_of_stmt.is_await)
         } else {
             iter_expr
         };
@@ -962,6 +940,7 @@ pub(super) fn lower_stmt_for_of_inner(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_head_binding(head_is_var, &name, Type::Any, ident.id.span);
+                ctx.mark_head_immutable(&for_of_stmt.left, &[(name.clone(), id)]);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
@@ -977,6 +956,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 // reference them, then emit destructuring assignments.
                 let mut var_ids = Vec::new();
                 crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
+                ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,
@@ -1068,193 +1048,6 @@ pub(super) fn lower_stmt_for_of_inner(
         return Ok(());
     }
 
-    // --- #1646: `for await (const c of <Web ReadableStream>)` ---
-    // The WHATWG ReadableStream async-iterator (Node 17+) drains via
-    // getReader()/read(). The DOM lib types don't declare it, so user code
-    // writes `for await (const v of rs as any)`; peel `as T` / `!` / parens
-    // and recognise a Web stream by its native-instance registration OR its
-    // inferred `Named("ReadableStream")` type (a directly-constructed
-    // `new ReadableStream(...)` local carries only the latter). Without this
-    // the loop falls through to the array-index desugar below, reads
-    // `.length` on the numeric stream handle (0) and silently iterates zero
-    // times. Mirrors the function-body path in `lower_decl/body_stmt.rs`.
-    if for_of_stmt.is_await {
-        let stream_source =
-            web_readable_stream_values_receiver(&for_of_stmt.right).unwrap_or(&for_of_stmt.right);
-        let mut iter_inner: &ast::Expr = stream_source;
-        loop {
-            iter_inner = match iter_inner {
-                ast::Expr::TsAs(x) => &x.expr,
-                ast::Expr::TsNonNull(x) => &x.expr,
-                ast::Expr::TsConstAssertion(x) => &x.expr,
-                ast::Expr::Paren(x) => &x.expr,
-                _ => break,
-            };
-        }
-        let is_readable_stream = match iter_inner {
-            ast::Expr::Ident(_) | ast::Expr::New(_) => is_web_readable_stream_expr(ctx, iter_inner),
-            // #1670: `for await (const c of res.body)` — `res.body` is a
-            // `ReadableStream` but arrives as a bare `Member` (Any-typed), so
-            // the Ident arm above misses it. Recognise `<obj>.body` on a
-            // Response/Request and `<ts>.readable` on a TransformStream, the
-            // same native-instance property mapping `var_decl` uses when those
-            // reads are bound to a typed local. Without this the loop falls
-            // through to the array-index desugar and iterates zero times.
-            ast::Expr::Member(member) => {
-                if let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(prop_ident)) =
-                    (member.obj.as_ref(), &member.prop)
-                {
-                    let prop = prop_ident.sym.as_ref();
-                    let class = ctx
-                        .lookup_native_instance(obj_ident.sym.as_ref())
-                        .map(|(_, c)| c);
-                    matches!(
-                        (prop, class),
-                        ("body", Some("Response"))
-                            | ("body", Some("Request"))
-                            | ("readable", Some("TransformStream"))
-                    )
-                } else {
-                    false
-                }
-            }
-            _ => false,
-        };
-
-        if is_readable_stream {
-            let for_scope_mark = ctx.push_block_scope();
-            // `as T` etc. are erased by lower_expr; for `rs.values()` lower
-            // the underlying stream receiver because this branch drives the
-            // reader loop directly.
-            let stream_expr = lower_expr(ctx, stream_source)?;
-
-            // const __reader = stream.getReader();
-            let reader_id = ctx.fresh_local();
-            ctx.locals
-                .push((format!("__reader_{}", reader_id), reader_id, Type::Any));
-            ctx.register_native_instance(
-                format!("__reader_{}", reader_id),
-                "readable_stream_reader".to_string(),
-                "ReadableStreamDefaultReader".to_string(),
-            );
-            module.init.push(Stmt::Let {
-                lexical: false,
-                byte_offset: for_of_stmt.span.lo.0,
-                id: reader_id,
-                name: format!("__reader_{}", reader_id),
-                ty: Type::Any,
-                mutable: false,
-                init: Some(Expr::NativeMethodCall {
-                    byte_offset: for_of_stmt.span.lo.0,
-                    module: "readable_stream".to_string(),
-                    class_name: Some("ReadableStream".to_string()),
-                    object: Some(Box::new(stream_expr)),
-                    method: "getReader".to_string(),
-                    args: vec![],
-                }),
-            });
-
-            // let __res = await __reader.read();
-            let read_call = |reader_id: u32| {
-                Expr::Await(
-                    Box::new(Expr::NativeMethodCall {
-                        byte_offset: for_of_stmt.span.lo.0,
-                        module: "readable_stream_reader".to_string(),
-                        class_name: Some("ReadableStreamDefaultReader".to_string()),
-                        object: Some(Box::new(Expr::LocalGet(reader_id))),
-                        method: "read".to_string(),
-                        args: vec![],
-                    }),
-                    for_of_stmt.span.lo.0,
-                )
-            };
-            let res_id = ctx.fresh_local();
-            ctx.locals
-                .push((format!("__res_{}", res_id), res_id, Type::Any));
-            module.init.push(Stmt::Let {
-                lexical: false,
-                byte_offset: for_of_stmt.span.lo.0,
-                id: res_id,
-                name: format!("__res_{}", res_id),
-                ty: Type::Any,
-                mutable: true,
-                init: Some(Expr::Undefined),
-            });
-
-            // Loop variable: const <name> = __res.value;
-            let item_name = if let ast::ForHead::VarDecl(var_decl) = &for_of_stmt.left {
-                var_decl
-                    .decls
-                    .first()
-                    .and_then(|decl| match &decl.name {
-                        ast::Pat::Ident(ident) => Some(ident.id.sym.to_string()),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| "__chunk".to_string())
-            } else {
-                "__chunk".to_string()
-            };
-            let item_id = match &for_of_stmt.left {
-                ast::ForHead::VarDecl(var_decl)
-                    if var_decl.kind == ast::VarDeclKind::Var
-                        && matches!(
-                            var_decl.decls.first().map(|d| &d.name),
-                            Some(ast::Pat::Ident(_))
-                        ) =>
-                {
-                    ctx.var_declarator_target(&item_name, Type::Any)
-                }
-                _ => ctx.define_local(item_name.clone(), Type::Any),
-            };
-
-            let mut body_stmts: Vec<Stmt> = Vec::new();
-            body_stmts.push(Stmt::Let {
-                lexical: false,
-                byte_offset: for_of_stmt.span.lo.0,
-                id: item_id,
-                name: item_name,
-                ty: Type::Any,
-                mutable: ctx.var_hoisted_ids.contains(&item_id),
-                init: Some(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: for_of_stmt.span.lo.0,
-                    object: Box::new(Expr::LocalGet(res_id)),
-                    property: "value".to_string(),
-                }),
-            });
-            // Lower user body (lower_stmt appends to module.init; drain it).
-            let init_before = module.init.len();
-            if let ast::Stmt::Block(block) = &*for_of_stmt.body {
-                for s in &block.stmts {
-                    lower_stmt(ctx, module, s)?;
-                }
-            } else {
-                lower_stmt(ctx, module, &for_of_stmt.body)?;
-            }
-            let mut user_body: Vec<Stmt> = module.init.drain(init_before..).collect();
-            body_stmts.append(&mut user_body);
-            // while (true) { __res = await read(); if (__res.done) break; body }
-            module.init.push(iter_driver_while_stmt(
-                res_id,
-                read_call(reader_id),
-                body_stmts,
-            ));
-
-            // reader.releaseLock(); — best-effort cleanup.
-            module.init.push(Stmt::Expr(Expr::NativeMethodCall {
-                byte_offset: for_of_stmt.span.lo.0,
-                module: "readable_stream_reader".to_string(),
-                class_name: Some("ReadableStreamDefaultReader".to_string()),
-                object: Some(Box::new(Expr::LocalGet(reader_id))),
-                method: "releaseLock".to_string(),
-                args: vec![],
-            }));
-
-            ctx.pop_block_scope(for_scope_mark);
-            return Ok(());
-        }
-    }
-
     // --- Standard array-based for-of path ---
     // Desugar for-of to a regular for loop:
     // for (const x of arr) { body }
@@ -1267,33 +1060,8 @@ pub(super) fn lower_stmt_for_of_inner(
     // for (const ch of "hello") — each iteration yields a 1-char string via str[i].
     let is_string_iter = is_ast_string_expr(ctx, &for_of_stmt.right);
 
-    // `for (const [k, v] of h)` where h is a Headers handle: WHATWG
-    // Fetch spec says iteration of a Headers object yields `[key,
-    // value]` pairs sorted by key. Without this rewrite, for-of falls
-    // through to the generic array path and reads `.length` on the
-    // raw handle (returns 0 → silent empty loop). Refs #576.
-    let is_headers_iter = match &*for_of_stmt.right {
-        ast::Expr::Ident(ident) => matches!(
-            ctx.lookup_native_instance(ident.sym.as_ref()),
-            Some((_, "Headers"))
-        ),
-        _ => false,
-    };
-
     // Lower the iterable expression (the array)
     let arr_expr = lower_expr(ctx, &for_of_stmt.right)?;
-    let arr_expr = if is_headers_iter {
-        Expr::NativeMethodCall {
-            byte_offset: for_of_stmt.span.lo.0,
-            module: "Headers".to_string(),
-            class_name: Some("Headers".to_string()),
-            object: Some(Box::new(arr_expr)),
-            method: "entries".to_string(),
-            args: vec![],
-        }
-    } else {
-        arr_expr
-    };
 
     // Issue #302: resolve iterable type from either local var or
     // class instance field (`this.someMap`), plus #311's plain object
@@ -1381,14 +1149,14 @@ pub(super) fn lower_stmt_for_of_inner(
     //
     // We deliberately DON'T wrap the statically-resolved kinds handled
     // above (Map/Set/typed-array via their own paths, strings via
-    // code-point materialization, Headers via its entries rewrite) nor proven arrays — those keep their existing fast paths.
+    // code-point materialization) nor proven arrays: those keep their
+    // existing fast paths.
     let proven_array = match &iterable_type {
         Some(Type::Array(_)) => true,
         Some(Type::Generic { base, .. }) => base == "Array",
         _ => false,
     };
     let needs_runtime_iterator = !is_string_iter
-        && !is_headers_iter
         && !is_iterable_map
         && !is_iterable_set
         && !is_iterable_typed_array
@@ -1588,10 +1356,6 @@ pub(super) fn lower_stmt_for_of_inner(
                             elem_type.clone(),
                             ident.id.span,
                         );
-                        if var_decl.kind == ast::VarDeclKind::Const {
-                            // `for (const x of …) { x = 1; }` → TypeError.
-                            ctx.mark_local_immutable(id);
-                        }
                         vec![(name, id)]
                     }
                     ast::Pat::Array(arr_pat) => {
@@ -1657,6 +1421,8 @@ pub(super) fn lower_stmt_for_of_inner(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    // `for (const x of …) { x = 1; }` → TypeError.
+    ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 
     // `for (<expr-or-pattern> of …)` heads (bare ident, member expr,
     // destructuring assignment): resolve the target before the body so any

@@ -95,7 +95,7 @@ pub extern "C" fn js_http_client_request_host(handle: Handle) -> *mut StringHead
     let host = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         url::Url::parse(&req.url)
             .ok()
-            .and_then(|u| u.host_str().map(|s| s.to_string()))
+            .and_then(|u| crate::request_target::bare_host(&u).map(String::from))
             .unwrap_or_default()
     })
     .unwrap_or_default();
@@ -105,19 +105,7 @@ pub extern "C" fn js_http_client_request_host(handle: Handle) -> *mut StringHead
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_path(handle: Handle) -> *mut StringHeader {
     let path = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        url::Url::parse(&req.url)
-            .map(|u| {
-                let mut path = u.path().to_string();
-                if path.is_empty() {
-                    path.push('/');
-                }
-                if let Some(q) = u.query() {
-                    path.push('?');
-                    path.push_str(q);
-                }
-                path
-            })
-            .unwrap_or_default()
+        crate::request_target::path(req)
     })
     .unwrap_or_default();
     alloc_string(&path).as_raw()

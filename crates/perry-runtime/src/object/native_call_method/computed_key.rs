@@ -354,6 +354,22 @@ pub unsafe extern "C-unwind" fn js_native_call_method_value_apply(
     key: f64,
     args_array_handle: i64,
 ) -> f64 {
+    js_native_call_method_value_apply_text(object, key, args_array_handle, std::ptr::null())
+}
+
+/// [`js_native_call_method_value_apply`] for a call site that names its
+/// callee, as [`js_native_call_method_value_text`].
+///
+/// # Safety
+/// As [`js_native_call_method_value_apply`]; `callee_text` is null or a static
+/// NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_native_call_method_value_apply_text(
+    object: f64,
+    key: f64,
+    args_array_handle: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let arr = args_array_handle as *const crate::array::ArrayHeader;
     let len = if arr.is_null() {
         0
@@ -368,5 +384,5 @@ pub unsafe extern "C-unwind" fn js_native_call_method_value_apply(
     } else {
         (buf.as_ptr(), buf.len())
     };
-    js_native_call_method_value(object, key, args_ptr, args_len)
+    native_call_method_value_inner(object, key, args_ptr, args_len, callee_text)
 }

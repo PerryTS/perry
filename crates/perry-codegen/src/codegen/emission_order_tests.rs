@@ -46,7 +46,7 @@
 //!
 //! * the **virtual-override tower** (`vdispatch.*`, the sibling of the tower
 //!   above, in the same file, over the same map). `vdispatch` blocks appear in
-//!   ZERO of 41 sampled `test_gap_*` programs — every receiver-typed call
+//!   ZERO of 41 sampled program cases — every receiver-typed call
 //!   measured is claimed first by `method_override.rs`'s `method_direct` shape
 //!   guard. A green test over a fixture that emits no arms would assert
 //!   nothing, which is worse than no test, so there is none.

@@ -40,6 +40,8 @@ mod dispatch_arg_coercion_tests;
 #[cfg(test)]
 mod invalid_utf8_method_tests;
 #[cfg(test)]
+mod missing_member_tests;
+#[cfg(test)]
 mod probe_dispatch_tests;
 #[cfg(test)]
 /// #8139: `toLocaleString` on an array / typed-array / buffer receiver.
@@ -58,13 +60,10 @@ pub(crate) use common_methods::apply_argument_list;
 use computed_key::call_field_this;
 pub use computed_key::{
     js_native_call_method_value, js_native_call_method_value_apply,
-    js_native_call_method_value_text,
+    js_native_call_method_value_apply_text, js_native_call_method_value_text,
 };
-use disposal::{
-    js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
-};
+use disposal::try_disposable_stack_method_dispatch;
 pub(crate) use handle_methods::try_dispatch_handle_method_value;
-pub(crate) use namespace_override::try_dispatch_namespace_method_value;
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
@@ -1132,10 +1131,42 @@ unsafe fn native_call_method_tower_keyed(
             args_len,
         );
     }
+    // The disposal names a `using` declaration calls: before every arm that
+    // looks a method up by its string name, since no receiver but an ordinary
+    // object has one under these (`disposal`).
+    let mut object = object;
+    if method_name_len >= disposal::SHORTEST_NAME {
+        if let Some(name) = disposal::using_call_name(key.bytes) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let object_handle = scope.root_nanbox_f64(object);
+            if let Some(result) =
+                disposal::try_using_call(object_handle.get_nanbox_f64(), name, args_ptr, args_len)
+            {
+                return result;
+            }
+            // The lookup can run a getter: the receiver is re-read, and the
+            // name is the static one, since a computed key's bytes can move.
+            object = object_handle.get_nanbox_f64();
+            key = class_holder::MethodKey {
+                callee_text: key.callee_text,
+                ..class_holder::MethodKey::bytes(name)
+            };
+            method_name_ptr = name.as_ptr().cast();
+        }
+    }
     // The name is validated once; the arms below ask for its text again.
     key.text = key.text();
     // The three arms below answer for a heap cell only.
     let is_cell = JSValue::from_bits(object.to_bits()).is_pointer();
+    // An own member of a native namespace (`process.cwd()` on a value): one
+    // read of the member, then its call. No probe below claims such a receiver.
+    if let (true, Some(name)) = (is_cell, key.text) {
+        if let Some(result) =
+            super::native_module::try_namespace_member_call(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
     // A builtin method of a plain Node Buffer (`buffer_dispatch`): no probe
     // below claims such a receiver, and each costs more than the method.
     if let (true, Some(name)) = (is_cell, key.text) {
@@ -1171,6 +1202,7 @@ unsafe fn native_call_method_tower_keyed(
             method_name_len,
             args_ptr,
             args_len,
+            key.callee_text,
         ) {
             return result;
         }
@@ -1573,30 +1605,6 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // #4795: `using` / `await using` desugars disposal to
-    // `obj.__perry_dispose__()` / `obj.__perry_async_dispose__()`. Class
-    // instances resolve these through the renamed vtable method (handled by
-    // the generic dispatch below) and native handles (timers, sqlite) special-
-    // case the names. But objects that store `[Symbol.dispose]` /
-    // `[Symbol.asyncDispose]` under the well-known-symbol key — object literals
-    // and dynamically-assigned disposers — won't match the string method name
-    // and would fall through to "is not a function". Resolve the symbol-keyed
-    // disposer here, with the spec async→sync fallback, before that happens.
-    if matches!(method_name, "__perry_dispose__" | "__perry_async_dispose__") {
-        if let Some(result) = try_symbol_dispose_dispatch(object(), method_name, args_ptr, args_len)
-        {
-            return result;
-        }
-    }
-    // #4795: `using x = e` emits `x.__perry_using_check__(isAsync)` at the
-    // declaration point so a non-disposable resource throws `TypeError` there
-    // (spec `CreateDisposableResource` / `GetDisposeMethod`), before the block
-    // body runs — not later at disposal time.
-    if method_name == "__perry_using_check__" {
-        let want_async =
-            args_len > 0 && !args_ptr.is_null() && { crate::value::js_is_truthy(*args_ptr) != 0 };
-        return js_using_check_disposable(object(), want_async);
-    }
     // #340/#341: TextDecoder / TextEncoder have no arm here. Their instances are ordinary
     // objects linked to a per-family prototype, so a fused dynamic call on a type-erased
     // receiver resolves `decode` / `encode` / `encodeInto` through the generic prototype walk
@@ -2482,7 +2490,7 @@ unsafe fn native_call_method_tower_keyed(
     // SIGSEGV when it NaN-unboxed the result and dereferenced it as a
     // pointer — but that masked typo'd method calls as silent no-ops
     // and was the single largest source of cascading parity failures
-    // (`test_parity_timers` hung waiting on `timers.setTimeout` which
+    // (`node-suite/timers/module-surface` hung waiting on `timers.setTimeout` which
     // silently no-op'd; many other parity tests truncated mid-script
     // when an unimplemented binding's method silently no-op'd inside
     // the surrounding async path). Now we throw the standard `<prop>
@@ -2596,6 +2604,7 @@ unsafe fn call_invalid_utf8_method_exact(
     method_name_len: usize,
     args_ptr: *const f64,
     args_len: usize,
+    callee_text: *const std::ffi::c_char,
 ) -> Option<f64> {
     if method_name_ptr.is_null() || method_name_len == 0 {
         return None;
@@ -2627,6 +2636,10 @@ unsafe fn call_invalid_utf8_method_exact(
         receiver.get_nanbox_u64() as i64,
         key_value.get_nanbox_f64(),
     );
+    // The read is the whole [[Get]]: a missing member is no function.
+    if !super::method_call::member_value_is_callable(value) {
+        crate::closure::throw_not_callable_named(callee_text);
+    }
     let value = scope.root_nanbox_u64(value.to_bits());
     let rebound = crate::closure::clone_closure_rebind_this(
         value.get_nanbox_u64(),

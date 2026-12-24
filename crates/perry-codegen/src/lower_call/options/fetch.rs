@@ -159,9 +159,7 @@ fn lower_fetch_native_method_unguarded(
             "delete" => ("js_headers_delete", 1, true),
             "forEach" => ("js_headers_for_each", 2, true),
             "getSetCookie" => ("js_headers_get_set_cookie", 0, false),
-            // `keys()` / `values()` / `entries()` return arrays sorted by
-            // header name (WHATWG Fetch); the arrays are themselves
-            // iterable (refs #576).
+            // Iterators in header name order (WHATWG Fetch).
             "keys" => ("js_headers_keys", 0, false),
             "values" => ("js_headers_values", 0, false),
             "entries" => ("js_headers_entries", 0, false),

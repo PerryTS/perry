@@ -43,42 +43,28 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/server/get-connections": {
+    "node-suite/net/module-surface": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/socket/destroy-and-reset": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/net/test_gap_net_socket_fd_pipe_read": {
+    "node-suite/net/net-socket-fd-pipe-read": {
       "status": "node_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/test_gap_net_socket_fd_reads_at_construction": {
+    "node-suite/net/net-socket-fd-reads-at-construction": {
       "status": "node_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/test_issue_10526_socket_cork_destroy": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/net/test_parity_net": {
+    "node-suite/net/socket-cork-destroy": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

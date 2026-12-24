@@ -285,7 +285,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 class_name.clone(),
                 crate::codegen::static_method_registry_key(method_name),
             );
-            let mut candidate = ctx.classes.get(class_name).copied();
+            // A `static { }` block's synthetic method has no property to read:
+            // no computed member can stand in its place.
+            let is_static_block = method_name.starts_with("__perry_static_init_");
+            let mut candidate = ctx
+                .classes
+                .get(class_name)
+                .copied()
+                .filter(|_| !is_static_block);
             let mut computed_generator = false;
             for _ in 0..ctx.classes.len() {
                 let Some(class) = candidate else { break };
@@ -339,7 +346,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // object (pinned, so it survives the argument evaluation).
                 // A `static { }` block's synthetic method is not a member: the
                 // class initializer calls it directly, it has no property.
-                let static_cid = if method_name.starts_with("__perry_static_init_") {
+                let static_cid = if is_static_block {
                     None
                 } else {
                     ctx.class_ids.get(class_name).copied()

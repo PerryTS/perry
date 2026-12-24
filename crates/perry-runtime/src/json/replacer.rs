@@ -52,22 +52,6 @@ pub(crate) unsafe fn call_replacer(
     result
 }
 
-/// Element `i` of the rooted array as Get() reads it: its own slot, else what the
-/// prototype chain holds, for a hole and for an index past a length that user
-/// code shortened during the walk.
-unsafe fn array_element(arr_root: &crate::gc::RuntimeHandle<'_>, i: u32) -> f64 {
-    arr_root.with_const_ptr(|arr: *const crate::ArrayHeader| {
-        let arr = crate::array::clean_arr_ptr(arr);
-        if i < (*arr).length {
-            let elem = *(crate::array::array_elements_ptr(arr) as *const f64).add(i as usize);
-            if elem.to_bits() != crate::value::TAG_HOLE {
-                return elem;
-            }
-        }
-        crate::array::array_spec_get(arr, i)
-    })
-}
-
 /// NaN-box a heap object/array pointer as the holder `this` for `call_replacer`.
 #[inline]
 unsafe fn holder_value(ptr: *const u8) -> f64 {
@@ -339,21 +323,13 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
             // Follow the forwarding chain — as `clean_arr_ptr` does for every hot
             // accessor and as the plain-JSON path (`json/stringify.rs`) already
             // does — so the CURRENT grown array is serialized instead of the
-            // defunct stub. Without this, the raw read produced a garbage length
-            // that only the 10M cap below (emit "null") kept from SIGBUS-ing,
-            // silently dropping the real data.
+            // defunct stub.
             let ptr = crate::array::clean_arr_ptr(ptr as *const crate::ArrayHeader) as *const u8;
             if ptr.is_null() {
                 buf.push_str("null");
                 return;
             }
-            let len = (*(ptr as *const crate::ArrayHeader)).length;
-            if len > 10_000_000 {
-                // Defensive backstop for a genuinely mis-classified pointer.
-                buf.push_str("null");
-            } else {
-                stringify_array_with_replacer_pretty(ptr, replacer, buf, indent, depth)
-            }
+            stringify_array_with_replacer_pretty(ptr, replacer, buf, indent, depth)
         }
         crate::gc_object_type_pat!() => {
             if is_object_pointer(ptr) {
@@ -693,12 +669,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
         return;
     }
     // Circular-reference detection.
-    if STRINGIFY_STACK.with(|s| s.borrow().contains(&(ptr as usize))) {
-        let msg = "Converting circular structure to JSON";
-        let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
-    }
-    STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
+    super::open_array(ptr as usize);
 
     // GC-safety (#gscmaster ~10-render crash): the replacer / toJSON callbacks
     // run arbitrary JS, which allocates — a minor GC mid-loop can PROMOTE
@@ -710,9 +681,9 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
     // Root both in a RuntimeHandleScope (rewritten on evacuation) and
     // re-derive the raw pointers after every callback.
     let gc_scope = crate::gc::RuntimeHandleScope::new();
-    let arr_root = gc_scope.root_raw_const_ptr(ptr);
-    let replacer_root = gc_scope.root_raw_const_ptr(replacer);
     let arr = ptr as *const crate::ArrayHeader;
+    let array = crate::array::RootedIterArray::new(&gc_scope, arr);
+    let replacer_root = gc_scope.root_raw_const_ptr(replacer);
     let len = (*arr).length;
 
     if len == 0 {
@@ -746,7 +717,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
         // moved, grown or shortened the array. #5989: a hole reaches toJSON /
         // the replacer as Get() reads it, never as the raw TAG_HOLE sentinel,
         // which user code would see as a number-NaN.
-        let elem = array_element(&arr_root, i);
+        let elem = array.get(i);
 
         let elem_after_to_json =
             member_scope.root_nanbox_f64(apply_to_json_keyed(elem, key_h.get_nanbox_f64()));
@@ -754,7 +725,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
             replacer_root.get_raw_const_ptr::<crate::ClosureHeader>(),
             key_h.get_nanbox_f64(),
             elem_after_to_json.get_nanbox_f64(),
-            arr_root.with_const_ptr::<u8, _>(|arr_root_ptr| holder_value(arr_root_ptr)),
+            array.receiver(),
         );
         let replaced_bits = replaced.to_bits();
 
@@ -1084,7 +1055,7 @@ pub(crate) unsafe fn stringify_value_pretty(
             // the old `cap > 0` probe rejected, so it fell through to the
             // string fallback below and printed `""`.
             let resolved = crate::array::clean_arr_ptr(ptr as *const crate::ArrayHeader);
-            if is_dense_array_header(resolved) && !is_object_pointer(ptr) {
+            if is_array_header(resolved) && !is_object_pointer(ptr) {
                 stringify_array_pretty(resolved as *const u8, buf, indent, depth);
                 return;
             }
@@ -1488,18 +1459,19 @@ pub(crate) unsafe fn stringify_array_pretty(
         buf.push_str("[]");
         return;
     }
+    super::open_array(ptr as usize);
 
     // Each element's `toJSON` lookup and walk can run user code that collects:
     // the array is read through its root, element by element.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let arr_root = scope.root_raw_const_ptr(arr);
+    let array = crate::array::RootedIterArray::new(&scope, arr);
     buf.push_str("[\n");
     let inner_indent_count = depth + 1;
     for i in 0..len {
         for _ in 0..inner_indent_count {
             buf.push_str(indent);
         }
-        let elem = array_element(&arr_root, i);
+        let elem = array.get(i);
         let elem_bits = elem.to_bits();
         // An undefined or Symbol element serializes as null.
         // A function element also serializes as `null` (JSON.stringify only drops
@@ -1538,6 +1510,7 @@ pub(crate) unsafe fn stringify_array_pretty(
         buf.push_str(indent);
     }
     buf.push(']');
+    STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
 }
 
 #[path = "replacer/property_list.rs"]
@@ -1562,21 +1535,18 @@ pub(crate) unsafe fn is_array_value(bits: u64) -> bool {
         // #7269: same GC_FLAG_FORWARDED array-growth hazard as every other
         // raw `ArrayHeader` cast in this file — resolve first.
         let resolved = crate::array::clean_arr_ptr(ptr as *const crate::ArrayHeader);
-        is_dense_array_header(resolved)
+        is_array_header(resolved)
     } else {
         false
     }
 }
 
-/// A resolved `clean_arr_ptr` result is a plain dense array: its GC header
-/// says `GC_TYPE_ARRAY` (not a Buffer/TypedArray that `clean_arr_ptr` also
-/// admits) and every index below `length` is a stored slot. An empty array
-/// may have capacity 0 (`JSON.parse("[]")`, #13709).
+/// A resolved `clean_arr_ptr` result is a plain array: its GC header says
+/// `GC_TYPE_ARRAY` (not a Buffer/TypedArray that `clean_arr_ptr` also admits).
+/// The walks read its elements through `RootedIterArray`.
 #[inline]
-unsafe fn is_dense_array_header(resolved: *const crate::ArrayHeader) -> bool {
-    !resolved.is_null()
-        && crate::gc_type_is_array!(gc_obj_type(resolved as *const u8))
-        && (*resolved).length <= (*resolved).capacity
+unsafe fn is_array_header(resolved: *const crate::ArrayHeader) -> bool {
+    !resolved.is_null() && crate::gc_type_is_array!(gc_obj_type(resolved as *const u8))
 }
 
 /// Spec §25.5.2 step 7a: truncate a spacer string to its first 10 UTF-16 code

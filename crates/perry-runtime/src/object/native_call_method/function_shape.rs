@@ -59,7 +59,8 @@ pub(crate) unsafe fn try_function_shape_method_call(
     // Function.prototype, and whose own key list does not hold `name` —
     // then the receiver has no own `name` and inherits it from the prototype.
     if word == crate::closure::shape::function_dictionary_shape() {
-        return dictionary_function_proto_method_call(object, addr, name, args_ptr, args_len);
+        return dictionary_function_proto_method_call(object, addr, name, args_ptr, args_len)
+            .or_else(|| function_member_call(object, addr, name, args_ptr, args_len));
     }
     if !crate::closure::shape::function_shape_inherits_from_function_prototype(
         addr as *const ClosureHeader,
@@ -197,7 +198,109 @@ unsafe fn function_shape_decline(
             return dictionary_function_proto_method_call(object, addr, name, args_ptr, args_len);
         }
     }
+    function_member_call(object, addr, name, args_ptr, args_len)
+}
+
+/// A static of a constructor that is a function object (`Buffer.concat`,
+/// `Uint8Array.of`, which lives on `%TypedArray%`): the first function on the
+/// receiver's chain that owns `name` as a data property ends the lookup, and
+/// its value is called with the receiver as `this`. `None` for anything the
+/// walk cannot decide without running code or allocating: a class
+/// constructor, an accessor, a constructor whose statics are not built yet, a
+/// value that is no function, a chain that leaves the functions.
+unsafe fn function_member_call(
+    object: f64,
+    addr: usize,
+    name: &[u8],
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let text = std::str::from_utf8(name).ok()?;
+    // A function's own `name`, `length` and `prototype` are not in its bag.
+    if matches!(
+        text,
+        "call" | "apply" | "bind" | "name" | "length" | "prototype" | "arguments" | "caller"
+    ) {
+        return None;
+    }
+    let mut holder = addr;
+    // Builtin constructors nest one deep; a longer chain keeps the full walk.
+    for _ in 0..4 {
+        let closure = holder as *const ClosureHeader;
+        if !crate::closure::is_closure_ptr(holder)
+            || crate::closure::shape::is_class_info((*closure).info)
+            || crate::object::family_is_unborn(holder)
+            || (!crate::closure::shape::closure_on_base_shape(closure)
+                && crate::object::get_accessor_descriptor(holder, text).is_some())
+        {
+            return None;
+        }
+        if let Some(value) = crate::closure::closure_get_own_dynamic_prop(holder, text) {
+            let target = JSValue::from_bits(value.to_bits());
+            if !target.is_pointer()
+                || !crate::closure::is_closure_ptr(target.as_pointer::<u8>() as usize)
+            {
+                return None;
+            }
+            return Some(crate::closure::native_call_value_this(
+                value,
+                crate::closure::JsThis::from_f64(object),
+                args_ptr,
+                args_len,
+            ));
+        }
+        let link = crate::closure::closure_static_prototype(holder)?;
+        if link >> 48 != 0x7FFD {
+            return None;
+        }
+        holder = (link & crate::value::POINTER_MASK) as usize;
+    }
     None
+}
+
+/// `C.bind()` / `C.call()` / `C.apply()` on a class object: the value its
+/// chain holds for the key. The realm's own method runs as for every
+/// function; any other value is called with the class as `this`.
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn class_object_function_method_call(
+    object: f64,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(object);
+    let args = std::slice::from_raw_parts(
+        if args_len == 0 {
+            std::ptr::NonNull::dangling().as_ptr()
+        } else {
+            args_ptr
+        },
+        args_len,
+    );
+    let args_h: Vec<_> = args.iter().map(|&a| scope.root_nanbox_f64(a)).collect();
+    // The realm's canonical key: these three names are atoms.
+    let key = crate::string::canonical_key(name.as_bytes()) as *const crate::StringHeader;
+    let value = crate::object::js_object_get_field_by_name(
+        JSValue::from_bits(receiver_h.get_nanbox_f64().to_bits()).as_pointer(),
+        key,
+    );
+    // The read may have run a getter and collected.
+    let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args_h);
+    let object = receiver_h.get_nanbox_f64();
+    if value.is_pointer() && crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize) {
+        let func = crate::closure::get_valid_func_ptr(value.as_pointer::<ClosureHeader>());
+        if let Some(which) = crate::object::global_this::function_prototype_intrinsic_of(func) {
+            return super::common_methods::dispatch_function_proto_method(
+                object,
+                which,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
+    }
+    patched_slot_call(object, value, args.as_ptr(), args.len())
 }
 
 unsafe fn dictionary_function_proto_method_call(

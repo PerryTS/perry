@@ -33,7 +33,7 @@ use crate::lower_types::hoisted_text_codec::{
     infer_hoisted_text_codec_var_type, require_literal_specifier,
 };
 
-use super::{lower_expr, LoweringContext};
+use super::LoweringContext;
 
 /// Independent original AST metadata. Never inferred from retained text.
 pub(crate) fn capture_native_function_source(
@@ -228,6 +228,9 @@ fn collect_direct_eval_var_names_from_expr(expr: &ast::Expr, out: &mut Vec<Strin
 pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> Result<Expr> {
     // Lower arrow function to a closure
     let func_id = ctx.fresh_func();
+    // NamedEvaluation (8.4.5) names this function only, nothing in its body.
+    let inferred_name = ctx.assignment_inferred_name.take();
+    let result_name = ctx.arrow_result_name.take();
     // #4101: retain source text for `fn.toString()`.
     capture_native_function_source(
         ctx,
@@ -426,7 +429,8 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
             crate::lower_decl::lower_fn_body_block_stmt(ctx, block.span, &block.stmts)?
         }
         ast::ArrowFunctionBody::Expr(expr) => {
-            let return_expr = lower_expr(ctx, expr)?;
+            let return_expr =
+                super::expr_assign::lower_rhs_with_assignment_name(ctx, expr, result_name)?;
             vec![Stmt::Return(Some(return_expr), expr.span().lo.0)]
         }
     };
@@ -491,10 +495,8 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         None
     };
 
-    if let Some(name) = ctx.assignment_inferred_name.as_ref() {
-        if !name.is_empty() {
-            ctx.closure_display_names.insert(func_id, name.clone());
-        }
+    if let Some(name) = inferred_name.filter(|name| !name.is_empty()) {
+        ctx.closure_display_names.insert(func_id, name);
     }
 
     Ok(Expr::Closure {
@@ -645,6 +647,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     // without `this` capture — function expressions have their own
     // `this` binding determined by how they're called).
     let func_id = ctx.fresh_func();
+    // NamedEvaluation (8.4.5) names this function only, nothing in its body.
+    let inferred_name = ctx.assignment_inferred_name.take();
     let strict = fn_expr
         .function
         .body
@@ -1260,7 +1264,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         }
     }
     // Plain function expressions lower their statement list directly rather
-    // than through lower_block_stmt, so establish the same type scope here.
+    // than through lower_block_stmt_scoped, so establish the same type scope here.
     let interfaces = crate::lower_decl::enter_interface_scope(
         ctx,
         fn_expr.function.body.iter().flat_map(|block| &block.stmts),
@@ -1422,20 +1426,9 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             .body_class_expr_captures
             .split_off(body_class_expr_captures_mark);
         if !re_regs.is_empty() {
-            // Audit P0-B twin of the block-body path: refresh after every
-            // same-body assignment to a captured local so mid-body constructs
-            // read the live value through the authoritative snapshot.
-            insert_class_capture_refresh_after_assignments(&mut body, &re_reg_capsets);
-            // Refresh the snapshot before EVERY reachable `return` in the body
-            // (not only a trailing one): an EARLY `return <class>` after the
-            // captured locals are assigned would otherwise return a class with
-            // the stale declaration-time snapshot. The walk descends statement
-            // children (if/loops/try/switch/labeled) but NOT into nested
-            // closures — their `return`s belong to a different function.
-            insert_class_capture_refresh_before_returns(&mut body, &re_regs);
-            // Fallthrough (implicit return at body end). When the body already
-            // ends in a `return`, the walk above handled it; otherwise append so
-            // a no-early-return fallthrough path also records the final values.
+            insert_class_declaration_refreshes(&mut body, &re_reg_capsets);
+            // The implicit return at the body's end. A trailing `return` has
+            // its refresh already.
             if !matches!(body.last(), Some(Stmt::Return(_, _))) {
                 body.extend(re_regs.iter().cloned());
             }
@@ -1494,10 +1487,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         if !own_name.is_empty() {
             ctx.closure_display_names.insert(func_id, own_name);
         }
-    } else if let Some(name) = ctx.assignment_inferred_name.as_ref() {
-        if !name.is_empty() {
-            ctx.closure_display_names.insert(func_id, name.clone());
-        }
+    } else if let Some(name) = inferred_name.filter(|name| !name.is_empty()) {
+        ctx.closure_display_names.insert(func_id, name);
     }
 
     Ok(Expr::Closure {
@@ -1518,6 +1509,70 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         is_generator: fn_expr.function.is_generator,
         is_strict,
     })
+}
+
+/// Refresh the captures of the classes declared in `body` after each statement
+/// that assigns a captured local and before each `return`, so that a class
+/// constructed there reads the live values. `regs` holds each class's refresh
+/// and the locals it captures.
+///
+/// A refresh stands after the statement that evaluates its class: before it the
+/// class is in its dead zone and has no captures to refresh. The refreshes
+/// descend into nested statements, not into closures, whose `return`s and
+/// assignments run at another time.
+pub(crate) fn insert_class_declaration_refreshes(
+    body: &mut Vec<Stmt>,
+    regs: &[(Stmt, std::collections::HashSet<LocalId>)],
+) {
+    let class_of = |refresh: &Stmt| {
+        let mut name = None;
+        if let Stmt::Expr(e) = refresh {
+            for_each_evaluated_class(e, &mut |class| name = Some(class.to_string()));
+        }
+        name
+    };
+    let mut waiting: std::collections::HashMap<String, usize> = regs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (refresh, _))| Some((class_of(refresh)?, index)))
+        .collect();
+    let mut evaluated_at: Vec<Vec<usize>> = Vec::with_capacity(body.len());
+    for stmt in body.iter() {
+        let mut here = Vec::new();
+        if let Stmt::Expr(e) | Stmt::Let { init: Some(e), .. } = stmt {
+            for_each_evaluated_class(e, &mut |class| here.extend(waiting.remove(class)));
+        }
+        evaluated_at.push(here);
+    }
+    // A class whose evaluation is not a statement of the body itself.
+    let mut elsewhere: Vec<usize> = waiting.into_values().collect();
+    elsewhere.sort_unstable();
+    let mut live: Vec<(Stmt, std::collections::HashSet<LocalId>)> =
+        elsewhere.into_iter().map(|i| regs[i].clone()).collect();
+    let mut out = Vec::with_capacity(body.len());
+    for (stmt, here) in std::mem::take(body).into_iter().zip(evaluated_at) {
+        live.extend(here.into_iter().map(|i| regs[i].clone()));
+        let may_return = !matches!(stmt, Stmt::Let { .. } | Stmt::Expr(_));
+        let mut one = vec![stmt];
+        insert_class_capture_refresh_after_assignments(&mut one, &live);
+        if may_return {
+            let refreshes: Vec<Stmt> = live.iter().map(|(refresh, _)| refresh.clone()).collect();
+            insert_class_capture_refresh_before_returns(&mut one, &refreshes);
+        }
+        out.append(&mut one);
+    }
+    *body = out;
+}
+
+/// Call `f` with each class `expr` evaluates or snapshots, closures excluded.
+fn for_each_evaluated_class(expr: &Expr, f: &mut dyn FnMut(&str)) {
+    match expr {
+        Expr::RegisterClassCaptures { class_name, .. } => f(class_name),
+        Expr::ClassExprFresh { template, .. } => f(template),
+        Expr::Closure { .. } => return,
+        _ => {}
+    }
+    crate::walker::walk_expr_children(expr, &mut |child| for_each_evaluated_class(child, f));
 }
 
 /// Insert a copy of `re_regs` (class-capture refresh statements) immediately

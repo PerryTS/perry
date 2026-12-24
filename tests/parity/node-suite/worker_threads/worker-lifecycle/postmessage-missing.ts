@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./postmessage-errors-worker.cjs");
+const worker = new Worker("./fixtures/postmessage-errors-worker.cjs");
 worker.on("online", () => {
   try {
     (worker.postMessage as any)();

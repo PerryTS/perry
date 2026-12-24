@@ -121,13 +121,17 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
     });
     crate::ensure_gc_scanner_registered();
     let options = crate::tls_client::TlsOptions {
-        ca_pems: Some(vec![CERT.to_vec()]),
+        context: perry_ext_net::ClientContext {
+            ca: Some(vec![CERT.to_vec()]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     Outbound {
         request_handle: request,
         method: "GET".into(),
         url: url::Url::parse(&url).unwrap(),
+        target: None,
         headers: if mode == Mode::Upgrade {
             HashMap::from([
                 ("Connection".into(), "Upgrade".into()),
@@ -223,7 +227,10 @@ fn fragmented_response(public_factory: bool) {
                 .bits(),
             ));
             let request = unsafe { crate::js_http_request(url.get(), callback.get()) };
-            crate::client_request_surface::set_header(request, "TE", "trailers".into());
+            let text = scope.root_nanbox(f64::from_bits(
+                JsValue::from_string_ptr(perry_ffi::alloc_string("trailers").as_raw()).bits(),
+            ));
+            crate::client_request_surface::set_header(request, "TE", text.get());
             let socket = scope.root_nanbox(boxed(
                 perry_ffi::get_handle::<ClientRequestHandle>(request)
                     .unwrap()

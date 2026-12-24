@@ -120,14 +120,14 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/stream/test_parity_stream_promises_pipeline_options_object": {
+    "node-suite/stream/stream-promises-pipeline-options-object": {
       "status": "parity_fail",
       "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
+      "added": "2026-12-24",
+      "category": "known-gap",
+      "reason": "stream/promises pipeline() refuses an http ServerResponse as its destination with ERR_INVALID_ARG_TYPE; Node accepts it."
     },
-    "node-suite/stream/test_parity_stream_web": {
+    "node-suite/stream/stream-web": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

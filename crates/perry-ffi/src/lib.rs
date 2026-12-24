@@ -79,7 +79,9 @@ pub mod agent_post;
 pub mod pool;
 
 mod tls_environment;
-pub use tls_environment::{node_tls_client_environment, NodeTlsClientEnvironment};
+pub use tls_environment::{
+    node_tls_client_environment, replaced_default_ca, NodeTlsClientEnvironment,
+};
 
 mod types;
 pub use types::{
@@ -135,6 +137,8 @@ mod bigint;
 pub use bigint::{alloc_bigint_from_str, bigint_value, read_bigint_limbs};
 
 mod buffer;
+#[doc(hidden)]
+pub mod bun_body;
 pub mod bytes;
 pub mod native_payload;
 pub use buffer::{alloc_buffer, read_buffer_bytes};

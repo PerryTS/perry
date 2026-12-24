@@ -7,7 +7,7 @@ import {
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 const { port1, port2 } = new MessageChannel();
-const worker = new Worker("./workerdata-port-surface-worker.cjs", {
+const worker = new Worker("./fixtures/workerdata-port-surface-worker.cjs", {
   workerData: { port: port2 },
   transferList: [port2],
 });

@@ -493,8 +493,12 @@ pub(crate) fn al_has(recv: f64, k: i64) -> bool {
     let arr = as_real_array(recv);
     if !arr.is_null() {
         unsafe {
+            // User code can shrink the array under the captured length: a
+            // recorded prototype still answers for the index.
             if k >= (*arr).length as i64 {
-                return false;
+                return k < i64::from(u32::MAX)
+                    && real_array_uses_recorded_spec_path(arr)
+                    && crate::array::array_spec_has_index(arr, k as u32);
             }
             // Past a sparse Array's store the element lives in its named
             // layout: the complete HasProperty answers, never a raw slot.
@@ -796,10 +800,10 @@ pub(super) unsafe fn flatten_element(
 
 /// `Array.prototype.flat` (ECMA-262 §23.1.3.13) with the species resolution:
 /// `ArraySpeciesCreate(O, 0)`, then FlattenIntoArray to `depth` levels.
-pub(super) fn flat_with_species(receiver: f64, depth: u32) -> f64 {
+/// `len` is the receiver's length, read before `depth` was converted.
+pub(super) fn flat_with_species(receiver: f64, len: i64, depth: u32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv_h = scope.root_nanbox_f64(to_object(receiver));
-    let len = al_length(recv_h.get_nanbox_f64());
     let mut sink =
         unsafe { crate::array::species::SpeciesSink::new(&scope, recv_h.get_nanbox_f64(), 0) };
     for k in 0..len {
@@ -1229,7 +1233,7 @@ pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
     let sep = scope.root_nanbox_f64(sep);
     let recv = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv.get_nanbox_f64());
-    let joined = super::join::join_array_like(len, sep.get_nanbox_f64(), |index| {
+    let joined = super::join::join_array_like(recv, len, sep.get_nanbox_f64(), |index| {
         al_get(recv.get_nanbox_f64(), index)
     });
     f64::from_bits(JSValue::string_ptr(joined).bits())

@@ -61,6 +61,12 @@ pub(super) struct RequireSites {
     /// Specifiers only branches that cannot run in this build require. Empty
     /// on a parse failure.
     pub(super) dead: HashSet<String>,
+    /// Names the module body declares as a function, in any block, or in more
+    /// than one `var` ([`BodyVars`]).
+    pub(super) redeclared: HashSet<String>,
+    /// The identifiers of a source that has a `\u` escape, which can hide a
+    /// name from a search of the text. Empty for any other source.
+    pub(super) escaped_names: Vec<String>,
 }
 
 fn analyze(
@@ -82,6 +88,8 @@ fn analyze(
             function_bindings: Vec::new(),
             destructured_calls: Vec::new(),
             dead: HashSet::new(),
+            redeclared: HashSet::new(),
+            escaped_names: Vec::new(),
         };
     };
     let mut visitor = Requires::default();
@@ -146,6 +154,68 @@ fn analyze(
             .map(|(lo, hi)| (lo.saturating_sub(1) as usize, hi.saturating_sub(1) as usize))
             .collect(),
         dead,
+        redeclared: BodyVars::redeclared(&module),
+        escaped_names: if source.contains("\\u") {
+            let mut names = Names::default();
+            module.visit_with(&mut names);
+            names.0
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl Visit for Names {
+    fn visit_ident(&mut self, id: &ast::Ident) {
+        self.0.push(id.sym.to_string());
+    }
+}
+
+/// The names the module body binds in its own variable scope: each `var`, and
+/// each function declaration, which a sloppy body also binds there from inside
+/// a block (ECMA-262 B.3.2). A `require` alias with such a second declaration
+/// cannot move out of the body: what is left behind would hide it.
+#[derive(Default)]
+struct BodyVars {
+    in_var: bool,
+    vars: HashSet<String>,
+    redeclared: HashSet<String>,
+}
+
+impl BodyVars {
+    fn redeclared(module: &ast::Module) -> HashSet<String> {
+        let mut names = Self::default();
+        module.visit_with(&mut names);
+        names.redeclared
+    }
+}
+
+impl Visit for BodyVars {
+    // Another function has a variable scope of its own.
+    fn visit_function(&mut self, _: &ast::Function) {}
+    fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+    fn visit_class(&mut self, _: &ast::Class) {}
+    fn visit_object_lit(&mut self, _: &ast::ObjectLit) {}
+
+    fn visit_fn_decl(&mut self, decl: &ast::FnDecl) {
+        self.redeclared.insert(decl.ident.sym.to_string());
+    }
+
+    fn visit_var_decl(&mut self, decl: &ast::VarDecl) {
+        self.in_var = decl.kind == ast::VarDeclKind::Var;
+        for declarator in &decl.decls {
+            declarator.name.visit_with(self);
+        }
+        self.in_var = false;
+    }
+
+    fn visit_binding_ident(&mut self, id: &ast::BindingIdent) {
+        if self.in_var && !self.vars.insert(id.id.sym.to_string()) {
+            self.redeclared.insert(id.id.sym.to_string());
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 // The rule of import_name_shadowed_native.ts for imports of the program's own
 // files, whose classes and functions codegen knows by the import's name.
-import { Dep, depFn } from "./import_name_shadowed_helper.ts";
-import * as ns from "./import_name_shadowed_helper.ts";
+import { Dep, depFn } from "./fixtures/import_name_shadowed_helper.ts";
+import * as ns from "./fixtures/import_name_shadowed_helper.ts";
 
 const keys = (v: any) => JSON.stringify(Object.keys(v));
 const Imported = Dep;

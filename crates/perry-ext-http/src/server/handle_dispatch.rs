@@ -27,7 +27,7 @@ use perry_ffi::{
     StringHeader,
 };
 
-use crate::server::http2_server::{async_iterator, server_stream, Http2SecureServer};
+use crate::server::http2_server::{async_iterator, emitter, server_stream, Http2SecureServer};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
@@ -39,6 +39,8 @@ struct ErrorHeader {
 }
 
 unsafe extern "C" {
+    safe fn js_tls_server_get_data(server: f64) -> f64;
+    safe fn js_tls_server_set_data(server: f64, data: f64) -> f64;
     fn js_node_http_server_close(server_handle: i64, callback: i64);
     fn js_node_http_server_close_all_connections(handle: i64);
     fn js_node_http_server_close_idle_connections(handle: i64);
@@ -283,6 +285,11 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
         "setTimeout" => Some(b"setTimeout"),
         "setSecureContext" => Some(b"setSecureContext"),
         "addContext" => Some(b"addContext"),
+        "getTicketKeys" => Some(b"getTicketKeys"),
+        "setTicketKeys" => Some(b"setTicketKeys"),
+        "_getServerData" => Some(b"_getServerData"),
+        "_setServerData" => Some(b"_setServerData"),
+        "getConnections" => Some(b"getConnections"),
         "ref" => Some(b"ref"),
         "unref" => Some(b"unref"),
         "stop" => Some(b"stop"),
@@ -326,18 +333,33 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
 
         match method.as_str() {
-            "setSecureContext" | "addContext" => {
+            "getConnections" => {
+                let scope = perry_ffi::TransientRootScope::enter();
+                let self_ref = scope.root_nanbox(self_ref);
+                let callback = args.first().copied().unwrap_or(undef);
+                crate::server::server::connections(handle, callback);
+                self_ref.get()
+            }
+            "_getServerData" => js_tls_server_get_data(self_ref),
+            "_setServerData" => {
+                js_tls_server_set_data(self_ref, args.first().copied().unwrap_or(undef))
+            }
+            "setSecureContext" | "addContext" | "getTicketKeys" | "setTicketKeys" => {
                 let tls = get_handle::<Http2SecureServer>(handle)
                     .and_then(|server| server.tls_config.clone());
                 let arg = |index| args.get(index).copied().unwrap_or(undef);
-                match tls {
-                    Some(tls) if method == "addContext" => tls.add_context_value(arg(0), arg(1)),
-                    Some(tls) => tls.set_context_value(arg(0)),
-                    None => perry_ffi::throw_with_code(
+                let Some(tls) = tls else {
+                    perry_ffi::throw_with_code(
                         "The receiver is not a TLS server",
                         "ERR_INVALID_THIS",
                         perry_ffi::ErrorKind::TypeError,
-                    ),
+                    )
+                };
+                match method.as_str() {
+                    "addContext" => tls.add_context_value(arg(0), arg(1)),
+                    "setSecureContext" => tls.set_context_value(arg(0)),
+                    "getTicketKeys" => return tls.ticket_keys_value(),
+                    _ => tls.set_ticket_keys_value(arg(0)),
                 }
                 undef
             }
@@ -710,6 +732,9 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 return result;
             }
         }
+        if let Some(value) = emitter::dispatch(handle, &method, args) {
+            return value;
+        }
         let self_ref = handle_to_pointer_f64(handle);
 
         match method.as_str() {
@@ -879,6 +904,9 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             return undef;
         }
         let args = args_slice(args_ptr, args_len);
+        if let Some(value) = emitter::dispatch(handle, &method, args) {
+            return value;
+        }
 
         if server_response_method_bytes(&method).is_some()
             && server_response_method_bytes_for_handle(response_root.get(), &method).is_none()

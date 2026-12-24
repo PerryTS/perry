@@ -171,7 +171,13 @@ pub(crate) fn eh_check_enabled() -> bool {
 /// every entry still on the stack must belong to the catching frame or a
 /// frame above it.
 pub(crate) fn check_marks(marks: impl AsRef<[usize]>, sp: usize, stack: &str) {
-    let marks = marks.as_ref();
+    check_mark_list(marks.as_ref(), sp, stack);
+}
+
+/// One copy for all stacks, away from the landing pad's own code.
+#[cold]
+#[inline(never)]
+fn check_mark_list(marks: &[usize], sp: usize, stack: &str) {
     if let Some((i, &m)) = marks.iter().enumerate().find(|&(_, &m)| m < sp) {
         eprintln!(
             "perry: FATAL: PERRY_EH_CHECK: {stack} stack entry {i} of {} (mark {m:#x}) belongs \
@@ -300,6 +306,8 @@ impl<T> CatchStack<T> {
     }
 
     /// The marks, bottom to top (`PERRY_EH_CHECK`).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn marks(&self) -> Vec<usize> {
         self.entries.iter().map(|&(mark, _)| mark).collect()
     }
@@ -371,8 +379,14 @@ macro_rules! catch_stacks {
             )*
             crate::ui_text_registry::ui_owners_unwind_to(sp);
             if eh_check_enabled() {
-                $( $(#[$attr])* $check(sp); )*
+                check_managed_stacks(sp);
             }
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn check_managed_stacks(sp: usize) {
+            $( $(#[$attr])* $check(sp); )*
         }
 
         #[cfg(all(test, not(windows)))]
@@ -426,6 +440,8 @@ catch_stacks! {
     check: crate::object::private_lexical_brand_check_marks;
     derived_super_binding: record: derived_super_binding, unwind: crate::object::derived_super_binding_unwind_to,
     check: crate::object::derived_super_binding_check_marks;
+    active_class_evaluation: record: active_class_evaluation, unwind: crate::object::active_class_evaluations_unwind_to,
+    check: crate::object::active_class_evaluations_check_marks;
     private_member_access_hints: record: private_member_access_hints, unwind: crate::object::private_member_access_hints_unwind_to,
     check: crate::object::private_member_access_hints_check_marks;
     // A user toString/valueOf/@@toPrimitive that throws must not leave its
@@ -436,6 +452,10 @@ catch_stacks! {
     // `JSON.stringify` call open (#17144).
     stringify: record: stringify, unwind: crate::json::stringify_calls_unwind_to,
     check: crate::json::stringify_calls_check_marks;
+    // An element whose conversion throws must not leave its array "being
+    // joined": the next join of it would be empty.
+    join_receivers: record: join_receivers, unwind: crate::array::join_receivers::join_receivers_unwind_to,
+    check: crate::array::join_receivers::join_receivers_check_marks;
 }
 
 use std::cell::RefCell;
@@ -455,10 +475,12 @@ pub(crate) struct CatchStacks {
     pub(crate) private_lexical_brand: RefCell<CatchStack<u64>>,
     pub(crate) derived_super_binding:
         RefCell<CatchStack<crate::object::this_binding::DerivedSuperBinding>>,
+    pub(crate) active_class_evaluation: RefCell<CatchStack<u64>>,
     pub(crate) private_member_access_hints:
         RefCell<CatchStack<crate::object::field_get_set::ic_miss::PrivateMemberAccessHint>>,
     pub(crate) to_primitive: RefCell<CatchStack<()>>,
     pub(crate) stringify: RefCell<CatchStack<usize>>,
+    pub(crate) join_receivers: RefCell<CatchStack<u64>>,
 }
 
 impl CatchStacks {
@@ -472,9 +494,11 @@ impl CatchStacks {
             static_private_owner: RefCell::new(CatchStack::new()),
             private_lexical_brand: RefCell::new(CatchStack::new()),
             derived_super_binding: RefCell::new(CatchStack::new()),
+            active_class_evaluation: RefCell::new(CatchStack::new()),
             private_member_access_hints: RefCell::new(CatchStack::new()),
             to_primitive: RefCell::new(CatchStack::new()),
             stringify: RefCell::new(CatchStack::new()),
+            join_receivers: RefCell::new(CatchStack::new()),
         }
     }
 }
@@ -511,9 +535,11 @@ pub(crate) struct CatchStackDepths {
     pub(crate) static_private_owner: usize,
     pub(crate) private_lexical_brand: usize,
     pub(crate) derived_super_binding: usize,
+    pub(crate) active_class_evaluation: usize,
     pub(crate) private_member_access_hints: usize,
     pub(crate) to_primitive: usize,
     pub(crate) stringify: usize,
+    pub(crate) join_receivers: usize,
 }
 
 #[cfg(any(test, target_os = "wasi"))]
@@ -528,9 +554,11 @@ pub(crate) fn catch_stack_depths() -> CatchStackDepths {
         static_private_owner: s.static_private_owner.borrow().len(),
         private_lexical_brand: s.private_lexical_brand.borrow().len(),
         derived_super_binding: s.derived_super_binding.borrow().len(),
+        active_class_evaluation: s.active_class_evaluation.borrow().len(),
         private_member_access_hints: s.private_member_access_hints.borrow().len(),
         to_primitive: s.to_primitive.borrow().len(),
         stringify: s.stringify.borrow().len(),
+        join_receivers: s.join_receivers.borrow().len(),
     })
 }
 

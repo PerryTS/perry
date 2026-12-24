@@ -119,8 +119,13 @@ pub extern "C" fn js_class_capture_value_for_receiver(
     ];
     for candidate in candidates.into_iter().flatten() {
         if let Some(owner) = capture_owner_for_template(candidate, class_id) {
-            return class_object_capture_slot(owner, index)
-                .unwrap_or_else(|| js_class_capture_value(class_id, index));
+            // The first evaluation is no class object: its captures are the
+            // declaration snapshot.
+            return (owner.to_bits() == candidate.to_bits()
+                || super::class_registry::is_class_object_value(owner))
+            .then(|| class_object_capture_slot(owner, index))
+            .flatten()
+            .unwrap_or_else(|| js_class_capture_value(class_id, index));
         }
     }
     js_class_capture_value(class_id, index)
@@ -130,11 +135,13 @@ pub extern "C" fn js_class_capture_value_for_receiver(
 /// a declaration ClassRef) is, or inherits from. Each hop prefers the
 /// per-evaluation pinned parent and falls back to the template-keyed dynamic
 /// heritage, the same order `instanceof`'s `class_chain_reaches_dynamic` walks.
-/// A ClassRef of `class_id` itself answers `None`: a declaration's captures
-/// live in its decl-site snapshot, not on an object.
+/// A ClassRef of `class_id` as `start` answers `None`: a declaration's captures
+/// live in its decl-site snapshot, not on an object. As an ancestor it is the
+/// evaluation the heritage names when it is the declaration's first one; `None`
+/// would let the caller go on to a parent of another evaluation.
 pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f64> {
     let mut current = start;
-    for _ in 0..64 {
+    for hop in 0..64 {
         let cid = if super::class_registry::is_class_object_value(current) {
             let object =
                 crate::value::JSValue::from_bits(current.to_bits()).as_pointer::<ObjectHeader>();
@@ -153,7 +160,8 @@ pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f6
         } else {
             let cid = super::class_ref_id(current)?;
             if cid == class_id {
-                return None;
+                return (hop > 0 && super::class_value::class_value_is_first_evaluation(cid))
+                    .then(|| super::class_value::class_value(cid));
             }
             cid
         };
@@ -1671,7 +1679,7 @@ unsafe fn replay_class_object_constructor_impl(
     // pinned heritage rather than the template's last-wins stash. `capture_owner`
     // is the class object that owns `ctor_ptr` — the same object whose captured
     // environment fills the trailing cap params — so it is also the object whose
-    // heritage that constructor's `super()` means. The guard pops on unwind.
+    // heritage that constructor's `super()` means.
     let _active_evaluation =
         super::class_registry::push_active_class_evaluation(capture_owner_handle.get_nanbox_f64());
     inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
@@ -1709,6 +1717,15 @@ pub(crate) unsafe fn construct_registered_class_resolved(
         args_len,
     ) {
         return value;
+    }
+    // This constructor is the class value's own: an evaluation of the same
+    // template that constructs it must not answer for its `super`. Without one
+    // there is no guard, so the constructor is a tail call and a throw has one
+    // frame less to walk.
+    if super::class_registry::class_evaluation_is_active() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let _hidden = super::class_registry::push_active_class_evaluation(undefined);
+        return construct_registered_class_resolved(class_cid, inst, args_ptr, args_len, entry);
     }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
@@ -1797,6 +1814,43 @@ mod construct_entry_tests {
 
     extern "C" fn root_count(_: f64) -> f64 {
         crate::gc::RuntimeHandleScope::active_len_for_tests() as f64
+    }
+
+    extern "C" fn sees_an_evaluation(_: f64) -> f64 {
+        let active =
+            super::super::class_registry::evaluation_heritage::active_class_evaluation_value(
+                0x6f25,
+            );
+        f64::from(u8::from(active.is_some()))
+    }
+
+    /// A later evaluation whose constructor constructs the class of the first
+    /// one does not answer for it.
+    #[test]
+    fn a_class_constructed_by_id_hides_the_evaluation_around_it() {
+        unsafe {
+            let cid = 0x6f25;
+            let code = sees_an_evaluation as *const () as usize;
+            js_register_class_constructor(cid as i64, code as i64, 0, 0);
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let class = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
+            let instance = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
+            class.with_mut_ptr::<ObjectHeader, _>(|p| {
+                crate::object::class_registry::js_object_mark_class(p as i64)
+            });
+            let outer = class
+                .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
+            let _outer = super::super::class_registry::push_active_class_evaluation(outer);
+            assert_eq!(
+                sees_an_evaluation(0.0),
+                1.0,
+                "fixture: the outer one is active"
+            );
+            let seen = instance.with_mut_ptr::<ObjectHeader, _>(|p| {
+                construct_registered_class_resolved(cid, p, std::ptr::null(), 0, None)
+            });
+            assert_eq!(seen, 0.0);
+        }
     }
 
     #[test]

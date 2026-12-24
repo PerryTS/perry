@@ -20,9 +20,11 @@ pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) 
         static_private_owner: stacks.static_private_owner as u64,
         private_lexical_brand: stacks.private_lexical_brand as u64,
         derived_super_binding: stacks.derived_super_binding as u64,
+        active_class_evaluation: stacks.active_class_evaluation as u64,
         private_member_access_hints: stacks.private_member_access_hints as u64,
         to_primitive: stacks.to_primitive as u64,
         stringify: stacks.stringify as u64,
+        join_receivers: stacks.join_receivers as u64,
         ui_owner: crate::ui_text_registry::ui_owners_depth() as u64,
     });
 }
@@ -52,9 +54,11 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     crate::object::static_private_owner_restore_depth(depth(s.static_private_owner));
     crate::object::private_lexical_brand_restore_depth(depth(s.private_lexical_brand));
     crate::object::derived_super_binding_restore_depth(depth(s.derived_super_binding));
+    crate::object::active_class_evaluations_restore_depth(depth(s.active_class_evaluation));
     crate::object::private_member_access_hints_restore_depth(depth(s.private_member_access_hints));
     crate::value::to_primitive_levels_restore_depth(depth(s.to_primitive));
     crate::json::stringify_calls_restore_depth(depth(s.stringify));
+    crate::array::join_receivers::join_receivers_restore_depth(depth(s.join_receivers));
     crate::ui_text_registry::ui_owners_restore_depth(depth(s.ui_owner));
     let now = crate::gc::frame_root_savepoint();
     debug_assert!(

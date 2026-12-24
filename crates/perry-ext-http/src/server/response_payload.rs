@@ -33,8 +33,11 @@ fn value(handle: i64) -> f64 {
 /// a direct `new ServerResponse(req)` or the `this` of
 /// `ServerResponse.call(this, req)` / `super(req)`.
 pub(crate) fn is_response(handle: i64) -> bool {
+    super::response_lean::is_lean(handle) || has_native_response(handle)
+}
+pub(super) fn has_native_response(handle: i64) -> bool {
     (handle as usize) >= perry_ffi::RECEIVER_HANDLE_FLOOR
-        && (super::response_lean::is_lean(handle) || payload::has_attached(value(handle), &VTABLE))
+        && payload::has_attached(value(handle), &VTABLE)
 }
 /// Attach a native state to a response born without one.
 pub(crate) fn attach_state(handle: i64, state: ResponseState) -> bool {
@@ -413,29 +416,54 @@ pub(crate) fn emit_close(handle: i64) {
 pub(crate) fn emit_finish(handle: i64) {
     emit(handle, "finish");
 }
-/// node's `resOnFinish`, which the server registers as each response's first
-/// `'finish'` listener: an unread request body is dumped.
-extern "C" fn res_on_finish(
-    closure: *const perry_ffi::RawClosureHeader,
-    _this: perry_ffi::JsThis,
-) -> f64 {
-    let owner = unsafe { perry_ffi::closure_capture_f64(closure.cast(), 0) };
-    if let Some(req) = field((owner.to_bits() & PTR_MASK) as i64, b"req") {
-        let req = (req.to_bits() & PTR_MASK) as i64;
-        if super::request_payload::is_request(req) {
-            super::request_payload::dump_unread(req);
+fn dump_response_request(owner: f64) -> f64 {
+    if JsValue::from_bits(owner.to_bits()).is_pointer() {
+        let handle = (owner.to_bits() & PTR_MASK) as i64;
+        if let Some(req) = field(handle, b"req") {
+            let request = (req.to_bits() & PTR_MASK) as i64;
+            if JsValue::from_bits(req.to_bits()).is_pointer()
+                && super::request_payload::is_request(request)
+            {
+                super::request_payload::dump_unread(request);
+            }
         }
     }
     f64::from_bits(TAG_UNDEFINED)
 }
+
+extern "C" fn res_on_finish(
+    closure: *const perry_ffi::RawClosureHeader,
+    _this: perry_ffi::JsThis,
+) -> f64 {
+    dump_response_request(unsafe { perry_ffi::closure_capture_f64(closure, 0) })
+}
+
+extern "C" fn shared_finish(
+    _closure: *const perry_ffi::RawClosureHeader,
+    this: perry_ffi::JsThis,
+) -> f64 {
+    dump_response_request(this.as_f64())
+}
+
+pub(super) fn shared_res_on_finish_listener() -> f64 {
+    let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(shared_finish, 0), 0);
+    f64::from_bits(JsValue::from_object_ptr(listener).bits())
+}
+
 /// `res.on('finish', resOnFinish)`, as node's server does before the program
 /// sees the response.
-pub(crate) fn listen_res_on_finish(handle: i64) {
+pub(crate) fn listen_res_on_finish(handle: i64, listener: Option<f64>) {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
-    let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
-    unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
-    let listener = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(listener).bits()));
+    let listener = roots.root_nanbox(match listener {
+        Some(listener) => listener,
+        None => {
+            let listener =
+                perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
+            unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
+            f64::from_bits(JsValue::from_object_ptr(listener).bits())
+        }
+    });
     unsafe extern "C" {
         fn js_node_http_response_first_finish_listener(response: f64, listener: f64) -> bool;
     }
@@ -518,9 +546,22 @@ pub(crate) fn write_head_fields(handle: i64, code: u16, reason: Option<String>) 
     let message_value = roots.root_nanbox(string_value(&message));
     let h = (owner.get().to_bits() & PTR_MASK) as i64;
     unsafe { js_node_http_response_set_status(owner.get(), code as f64, message_value.get()) };
+    let valid = super::response::header_values::header_value_bytes_valid(message.as_bytes());
     if let Some(s) = unsafe { state(h) } {
         s.status_code = code;
         s.status_message = Some(message);
+        if !valid {
+            // No head is committed: each later attempt throws again, as in Node.
+            s.header_committed = false;
+            s.committed_headers = None;
+        }
+    }
+    if !valid {
+        perry_ffi::throw_with_code(
+            "Invalid character in statusMessage",
+            "ERR_INVALID_CHAR",
+            perry_ffi::ErrorKind::TypeError,
+        );
     }
 }
 /// `this._header = head`: the head the response renders (node's

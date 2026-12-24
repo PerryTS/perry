@@ -174,6 +174,10 @@ fn file_last_modified_now() -> f64 {
 }
 
 unsafe fn form_data_entry_from_js(value: f64, filename: f64) -> FormDataValue {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let filename = scope.root_nanbox_f64(filename);
+    let value = crate::fetch_blob::registry_blob(value);
+    let filename = filename.get_nanbox_f64();
     let value_id = handle_id(value);
     let blob = JSValue::from_bits(value.to_bits())
         .is_handle()
@@ -704,7 +708,7 @@ pub extern "C" fn js_form_data_entries(handle: f64) -> f64 {
         );
         arr_handle.set_raw_mut_ptr(arr);
     }
-    nanbox_array_pointer(arr_handle.get_raw_mut_ptr())
+    perry_runtime::array::array_values_iter(nanbox_array_pointer(arr_handle.get_raw_mut_ptr()))
 }
 
 #[unsafe(no_mangle)]
@@ -717,7 +721,7 @@ pub extern "C" fn js_form_data_keys(handle: f64) -> f64 {
         .get(&id)
         .map(|form| form.entries.iter().map(|(k, _)| k.clone()).collect())
         .unwrap_or_default();
-    form_data_string_array(values)
+    perry_runtime::array::array_values_iter(form_data_string_array(values))
 }
 
 #[unsafe(no_mangle)]
@@ -730,7 +734,7 @@ pub extern "C" fn js_form_data_values(handle: f64) -> f64 {
         .get(&id)
         .map(|form| form.entries.iter().map(|(_, v)| v.clone()).collect())
         .unwrap_or_default();
-    form_data_value_array(values)
+    perry_runtime::array::array_values_iter(form_data_value_array(values))
 }
 
 #[unsafe(no_mangle)]

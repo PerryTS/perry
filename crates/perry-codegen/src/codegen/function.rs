@@ -565,6 +565,10 @@ fn emit_public_spec_function_trampoline(
                     crate::collectors::SpecParamRep::F64 => guard.number = true,
                     crate::collectors::SpecParamRep::Boxed
                     | crate::collectors::SpecParamRep::NumberArray => {}
+                    // Only a static plan has this slot (`int_arg::raise`).
+                    crate::collectors::SpecParamRep::IntOrUndefined { .. } => {
+                        exact.push("false".to_string())
+                    }
                     // Guarded plans never carry TaPtr: its raw pointer contract is
                     // admitted only by construction at a direct call site.
                     crate::collectors::SpecParamRep::TaPtr { .. } => {
@@ -620,6 +624,9 @@ fn emit_public_spec_function_trampoline(
                     crate::collectors::SpecParamRep::I32 => {
                         (I32, emit_typed_arg_to_raw(blk, TypedParamRep::I32, value))
                     }
+                    crate::collectors::SpecParamRep::IntOrUndefined { .. } => {
+                        (I64, super::int_arg::encode(blk, value))
+                    }
                     crate::collectors::SpecParamRep::TaPtr { .. } => {
                         let bits = blk.bitcast_double_to_i64(value);
                         (I64, blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64))
@@ -663,7 +670,6 @@ pub(super) fn compile_function(
     cross_module: &CrossModuleCtx,
     typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
     spec_entry: Option<&SpecFnPlan>,
-    finish_module: Option<&perry_hir::Module>,
 ) -> Result<()> {
     let public_llvm_name = func_names
         .get(&f.id)
@@ -786,16 +792,18 @@ pub(super) fn compile_function(
         // P2: `F$sig`'s registers take the signature's representations.
         Some(SpecFnPlan {
             signature: Some(sig),
+            reps,
             ..
         }) => f
             .params
             .iter()
-            .zip(sig.params.iter())
-            .map(|(p, rep)| {
-                (
-                    super::signature_entry::sig_llvm_ty(*rep),
-                    format!("%arg{}", p.id),
-                )
+            .zip(sig.params.iter().zip(reps))
+            .map(|(p, (rep, spec))| {
+                let ty = match spec {
+                    crate::collectors::SpecParamRep::IntOrUndefined { .. } => I64,
+                    _ => super::signature_entry::sig_llvm_ty(*rep),
+                };
+                (ty, format!("%arg{}", p.id))
             })
             .collect(),
         Some(plan) => f
@@ -1015,6 +1023,17 @@ pub(super) fn compile_function(
                     map.insert(p.id, slot);
                     continue;
                 }
+                Some(crate::collectors::SpecParamRep::IntOrUndefined { .. }) => {
+                    // An integer or `undefined`: no root, so the body's
+                    // integer copy folds onto the register.
+                    arg_name = super::int_arg::decode(blk, &arg_name);
+                    if !boxed_vars.contains(&p.id) {
+                        let slot = blk.alloca(DOUBLE);
+                        blk.store(DOUBLE, &arg_name, &slot);
+                        map.insert(p.id, slot);
+                        continue;
+                    }
+                }
                 _ => {}
             }
             let slot = super::arguments::store_param_slot(
@@ -1100,6 +1119,7 @@ pub(super) fn compile_function(
                 }
                 crate::collectors::SpecParamRep::Boxed
                 | crate::collectors::SpecParamRep::NumberArray
+                | crate::collectors::SpecParamRep::IntOrUndefined { .. }
                 | crate::collectors::SpecParamRep::F64 => {}
             }
         }
@@ -1191,6 +1211,7 @@ pub(super) fn compile_function(
                         (
                             None,
                             crate::collectors::SpecParamRep::Boxed
+                            | crate::collectors::SpecParamRep::IntOrUndefined { .. }
                             | crate::collectors::SpecParamRep::NumberArray,
                         ) => return None,
                     };
@@ -1685,7 +1706,11 @@ pub(super) fn compile_function(
         // i32 params (empty otherwise — identical to the pre-phase behavior).
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
-        iom: Default::default(),
+        iom: crate::expr::int_or_miss::State::with_registers(
+            spec_entry
+                .map(|plan| super::int_arg::registers(f, plan))
+                .unwrap_or_default(),
+        ),
         u8_lane_let: None,
         u8_miss_arm: None,
         exact_lane_locals: std::collections::HashMap::new(),
@@ -1710,6 +1735,7 @@ pub(super) fn compile_function(
         nopoll_private: None,
         nopoll_resumed_init: None,
         ta_held: Default::default(),
+        ta_resolves: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
@@ -1922,8 +1948,8 @@ pub(super) fn compile_function(
     // data pointer stays valid because the HEADER itself never moves —
     // `typed_array_alloc` allocates header + inline payload in the OLD arena
     // (`arena_alloc_gc_old`, `GC_FLAG_TENURED`), which the nursery copying
-    // minor never relocates, and old-page defrag skips it because
-    // `gc_type_is_movable(GC_TYPE_TYPED_ARRAY)` is `false`. Note the reason is
+    // minor never relocates, and old-page defrag skips its type
+    // (`BYTE_CELLS_MOVE`, asserted in `spec_abi.rs`). Note the reason is
     // header residency, not "storage is non-movable": the value in `%arg` is
     // the header, and hoisting data+length reads THROUGH it (#6981). The
     // data pointer and length stay valid only because every call site passes
@@ -2071,9 +2097,6 @@ pub(super) fn compile_function(
         &facts_number_written_params,
     );
     super::facts_rep::bind_params(&mut ctx, &facts_number_params, &facts_number_written_params);
-    if let Some(module) = finish_module {
-        super::static_fields::init_static_fields_late(&mut ctx, module)?;
-    }
     // R-TA-HOLD: never in a body that is suspended and resumed mid-loop.
     let resumable = f.is_async
         || f.is_generator
@@ -2126,6 +2149,7 @@ pub(super) fn compile_function(
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
+    crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
     let ic_end = ctx.ic_site_counter;
@@ -2144,10 +2168,10 @@ pub(super) fn compile_function(
         llmod.declare_function(&name, ret, &params);
     }
     for ic_name in &ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
     }
     for raw in &typed_parse_rodata {
-        llmod.add_raw_global(raw.clone());
+        llmod.add_site_global(raw.clone());
     }
     // A specialized clone whose lowered body is small flattens into its
     // direct callers (and its guarded trampoline) before statepoint

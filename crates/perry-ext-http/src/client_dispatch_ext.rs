@@ -19,6 +19,8 @@
 
 use std::sync::Once;
 
+use crate::server::http2_server::async_iterator;
+
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -176,9 +178,13 @@ fn is_client_request_method(name: &str) -> bool {
             | "once"
             | "addListener"
             | "prependListener"
+            | "prependOnceListener"
             | "removeListener"
             | "off"
             | "removeAllListeners"
+            | "listeners"
+            | "rawListeners"
+            | "emit"
     )
 }
 
@@ -234,6 +240,8 @@ const INCOMING_MESSAGE_METHODS: &[&str] = &[
     "destroy",
     "removeListener",
     "off",
+    "iterator",
+    "@@asyncIterator",
 ];
 
 fn is_incoming_message_method(name: &str) -> bool {
@@ -282,7 +290,7 @@ unsafe fn claim(out: *mut f64, value: f64) -> i32 {
 /// Mirrors perry-stdlib's `dispatch_client_incoming_method` plus the rest of
 /// the Readable and EventEmitter surface. `wrap` and `setTimeout` are absent:
 /// see `docs/src/stdlib/http.md`.
-unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
+pub(crate) unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
     unsafe {
         if !is_incoming_message_method(name)
             || crate::client_surface::js_http_is_incoming_message(handle) == 0
@@ -295,6 +303,11 @@ unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Opti
         // has no header behind its bits (#11519). The natives copy it out.
         let arg_ptr = |n: usize| perry_ffi::string_arg_ptr(args[n]);
         Some(match name {
+            "@@asyncIterator" => async_iterator::create(handle, true),
+            "iterator" => {
+                let destroys = async_iterator::destroy_on_return(args.first().copied());
+                async_iterator::create(handle, destroys)
+            }
             "pause" => crate::client_incoming_read::pause(handle),
             "resume" => crate::client_incoming_read::resume(handle),
             "read" => crate::client_incoming_read::read(

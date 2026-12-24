@@ -124,7 +124,7 @@ fn boxed_string_payload(value: f64) -> Option<f64> {
     crate::builtins::boxed_primitive_payload(value).map(|(_, payload)| payload)
 }
 
-unsafe fn string_value_utf16_len(str_value: f64) -> Option<u32> {
+pub(crate) unsafe fn string_value_utf16_len(str_value: f64) -> Option<u32> {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let (ptr, blen) = crate::string::str_bytes_from_jsvalue(str_value, &mut scratch)?;
     if ptr.is_null() {
@@ -1088,7 +1088,8 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
             ordinary_own_property(obj, key_rust.as_deref()?.as_bytes())?;
             return OwnProperty::public(module_namespace_own_property_descriptor(obj, key_str));
         }
-        ordinary_own_property(obj, key_rust.as_deref()?.as_bytes())
+        let name = crate::string::OwnedStringBytes::copy_of_key(key_str);
+        ordinary_own_property(obj, name.as_bytes())
     }
 }
 

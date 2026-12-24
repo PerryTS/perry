@@ -240,6 +240,39 @@ fn do_while_body_runs_before_the_test() {
     );
 }
 
+/// A loop behind a jump is dead as a whole: no path enters it, so its header
+/// has no live pred and its back edge carries nothing. (A header left alive
+/// was a cycle without an entry, in which a read never ended.)
+#[test]
+fn a_loop_behind_a_jump_is_dead() {
+    let f = |jump: &str, inner: &str| {
+        webs(
+            &format!(
+                "function f(n: number) {{ let r = 0; while (n < 9) {{ n = n + 1; r = n; {jump} {inner} }} return r; }}"
+            ),
+            "f",
+            &["n", "r"],
+        )
+    };
+    for jump in ["return n;", "break;", "throw n;", "continue;"] {
+        let want = f(jump, "");
+        for inner in [
+            "for (let j = 3; j > 0; j--) {}",
+            "for (let j = 0; ; j++) { if (j > 3) break; }",
+            "for (let j = 0; j < 3; j++) { if (j > 1) continue; for (let k = 0; k < 3; k++) {} }",
+            "for (;;) {}",
+            "let j = 0; while (j < 3) { j++; }",
+            "let j = 0; do { j++; } while (j < 3);",
+            "for (let j = 0; j < 3; j++) { try { j++; } catch { j--; } finally { j++; } }",
+            "try { for (let j = 0; j < 3; j++) {} } catch {}",
+            "for (const x of [1, 2]) {}",
+        ] {
+            let got = f(jump, inner);
+            assert_eq!(got, want, "{jump} {inner}");
+        }
+    }
+}
+
 /// FOR-ASSIGN: `var i` holds a row, then is reused as a counter assigned by
 /// the loop's init.
 #[test]

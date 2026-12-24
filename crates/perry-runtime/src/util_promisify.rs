@@ -124,18 +124,23 @@ fn custom_promisified_value(fn_value: f64) -> Option<f64> {
             symbol_handle.get_nanbox_f64(),
         )
     };
-    if !is_callable_closure(custom_value) {
-        return None;
-    }
-    let custom_handle = scope.root_nanbox_f64(custom_value);
+    is_callable_closure(custom_value).then(|| mark_promisified(custom_value))
+}
+
+/// Make `promisified` its own `util.promisify.custom`, so that promisifying it
+/// again gives it back.
+fn mark_promisified(promisified: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promisified = scope.root_nanbox_f64(promisified);
+    let symbol = promisify_custom_symbol();
     unsafe {
         crate::symbol::js_object_set_symbol_property(
-            custom_handle.get_nanbox_f64(),
-            symbol_handle.get_nanbox_f64(),
-            custom_handle.get_nanbox_f64(),
+            promisified.get_nanbox_f64(),
+            symbol,
+            promisified.get_nanbox_f64(),
         );
     }
-    Some(custom_handle.get_nanbox_f64())
+    promisified.get_nanbox_f64()
 }
 
 fn deprecate_info() -> *const crate::closure::JsFunctionInfo {
@@ -173,6 +178,9 @@ pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
 
     if let Some(custom) = custom_promisified_value(fn_value) {
         return custom;
+    }
+    if let Some(timer) = crate::node_submodules::promisified_timer(fn_value) {
+        return mark_promisified(timer);
     }
 
     // #1857: `child_process.exec` / `execFile` carry a Node custom-promisify

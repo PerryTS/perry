@@ -72,8 +72,7 @@ pub(crate) const INTERNAL_WORD_TAG: u64 = 0x7FFE_0000_0000_0000;
 /// String pointer tag: 0x7FFF_XXXX_XXXX_XXXX (48 bits for string pointer)
 pub(crate) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 
-/// Small String Optimization (SSO) — tier 1 #2 per
-/// `docs/memory-perf-roadmap.md`. A string of length 0..=5 bytes
+/// Small String Optimization (SSO). A string of length 0..=5 bytes
 /// encodes inline in the 48-bit NaN-box payload instead of
 /// allocating a `StringHeader`. Layout:
 ///

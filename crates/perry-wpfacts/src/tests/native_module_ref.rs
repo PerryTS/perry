@@ -98,7 +98,7 @@ fn module_value_computed_key_reads_its_declared_members() {
 /// describe: `http.ServerResponse.prototype` is the object instances
 /// inherit from, where a program store reaches every response (node). The
 /// read is an unknown value, never `Function.prototype`'s absent key read
-/// as `undefined` (test_gap_http_proto_writes: `OM.end` was proven to be
+/// as `undefined` (node-suite/http/http-proto-writes: `OM.end` was proven to be
 /// read from a primitive).
 #[test]
 fn module_constructor_prototype_is_not_absent() {

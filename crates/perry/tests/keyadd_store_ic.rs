@@ -202,7 +202,7 @@ console.log(s, t, Object.keys(d0).slice(0, 3).join(","), Object.keys(d0).slice(-
 
 /// Every add's RHS allocates, so moving minors and fulls land mid-construction
 /// and the hit must use the receiver re-read after the RHS. That re-read is
-/// the existing-key store's (#11241, whose `test_gap_gc_store_ic_rhs_collects`
+/// the existing-key store's (#11241, whose `language/object/gc/store-ic-rhs-collects`
 /// is red under its sabotage); this test holds the key-add path to it.
 #[test]
 fn moving_collections_between_adds_of_one_construction() {

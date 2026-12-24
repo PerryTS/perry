@@ -1,0 +1,1 @@
+- `createRequire("file:///main.js")("node:http")` gives a module with working functions, as with `import.meta.url`. The compiler found the URL there and missed the module name of the second call.

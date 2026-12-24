@@ -306,7 +306,8 @@ unsafe fn handle_incoming_transport_abort(request_handle: Handle, incoming: Hand
 
 /// Drain handler for `PendingHttpEvent::ResponseDestroyed`, in Node's order:
 /// the response's `'aborted'`, the request's `'close'`, then the response's
-/// ECONNRESET `'error'` and `'close'`. The request gets no `'error'`.
+/// ECONNRESET `'error'` and `'close'`. Only an error given to `destroy()` is
+/// also one of the request, and comes first.
 ///
 /// # Safety
 ///
@@ -316,6 +317,13 @@ pub(crate) unsafe fn handle_response_destroyed_event(request_handle: Handle) {
         let incoming =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.incoming_handle)
                 .unwrap_or(0);
+        let given = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            std::mem::take(&mut req.program_error_bits)
+        })
+        .unwrap_or(0);
+        if given != 0 {
+            fire_request_error_listeners(request_handle, f64::from_bits(given));
+        }
         fire_incoming_event(incoming, "aborted", None);
         fire_request_close_once(request_handle);
         let error =
@@ -533,6 +541,7 @@ pub(crate) unsafe fn handle_upgrade_event(
     headers: Vec<(String, String)>,
     socket_handle: Handle,
     head: Vec<u8>,
+    http_version: (u8, u8),
 ) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
@@ -569,7 +578,7 @@ pub(crate) unsafe fn handle_upgrade_event(
             pipes: Vec::new(),
             socket_handle: socket.get(),
             request_handle,
-            http_version: (1, 1),
+            http_version,
             complete: true,
             read: Default::default(),
         });
@@ -577,7 +586,11 @@ pub(crate) unsafe fn handle_upgrade_event(
         let upgrade_listeners =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
                 req.incoming_handle = incoming;
-                take_request_event_listeners(req, "upgrade")
+                let event = match req.method.as_str() {
+                    "CONNECT" => "connect",
+                    _ => "upgrade",
+                };
+                take_request_event_listeners(req, event)
             })
             .unwrap_or_default();
 

@@ -448,8 +448,12 @@ pub fn transform_generator_function_with_extra_captures(
     // run: the cell reference is then a read-only per-iteration capture the
     // snapshot below handles, while writes go to the shared element. See
     // `per_iteration.rs` part 3.
-    let cell_ids = collect_written_suspended_loop_captures(&func.body);
-    rewrite_written_captures_to_cells(&mut func.body, &cell_ids);
+    // A loop that redeclares a parameter with `var` writes the parameter.
+    let mut outer_ids: std::collections::HashSet<LocalId> =
+        func.params.iter().map(|p| p.id).collect();
+    outer_ids.extend(prologue_hoist.iter().map(|(id, _, _)| *id));
+    let cell_ids = collect_written_suspended_loop_captures(&func.body, &outer_ids);
+    rewrite_written_captures_to_cells(&mut func.body, &cell_ids, next_local_id);
 
     // #6345: decide which loop bindings must NOT be hoisted into the
     // activation-wide box frame, and snapshot the ones that outlive a suspend
@@ -457,9 +461,13 @@ pub fn transform_generator_function_with_extra_captures(
     // `Let`s land in the same state as the closure that reads them, and before
     // `local_id_before` below so the new ids are not swept into
     // `extra_local_ids` (which is force-preallocated).
-    let per_iteration_ids = collect_per_iteration_ids(&func.body);
-    let mut no_hoist_ids =
-        snapshot_suspended_loop_captures(&mut func.body, next_local_id, &per_iteration_ids);
+    let per_iteration_ids = collect_per_iteration_ids(&func.body, &outer_ids);
+    let mut no_hoist_ids = snapshot_suspended_loop_captures(
+        &mut func.body,
+        next_local_id,
+        &per_iteration_ids,
+        &outer_ids,
+    );
     no_hoist_ids.extend(per_iteration_ids);
 
     let state_id = alloc_local(next_local_id);
@@ -635,6 +643,7 @@ pub fn transform_generator_function_with_extra_captures(
         };
         let resume = build_completion_resume_stmts(
             route,
+            check,
             &pending,
             done_id,
             state_id,

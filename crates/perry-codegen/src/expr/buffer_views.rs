@@ -1,12 +1,10 @@
 use perry_hir::{walker::walk_expr_children, Expr};
 
+use super::FnCtx;
 use crate::native_value::{
     AliasState, BoundsState, BufferElem, BufferIndexUnit, BufferViewPointerState, BufferViewSlot,
-    LengthSource, LoweredValue, MaterializationReason, NativeOwnedViewFact,
+    LoweredValue, MaterializationReason, NativeOwnedViewFact,
 };
-use crate::types::{I32, I64, PTR};
-
-use super::{unbox_to_i64, FnCtx};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NativeArenaOwnerAliasResolution {
@@ -284,10 +282,9 @@ fn view_names_fixed_inline_storage(view: &BufferViewSlot) -> bool {
 /// such an alias, so one `a[i + 3] -= d` made the rest of the function slower
 /// than the same code over an array with no proof at all.
 ///
-/// The shared slot is written again only by a reassignment refresh, and
-/// [`update_buffer_view_for_assignment`] gives the reassigned name a fresh
-/// slot whenever another view still reads the old one, so reassigning either
-/// name cannot redirect the other.
+/// Only a declaration writes the shared slot, and assigning to either name ends
+/// that name's view ([`end_buffer_view_at_assignment`]), so reassigning one
+/// cannot redirect the other.
 ///
 /// Other sources (native-owned arena views, byte-indexed buffers, views
 /// already demoted, non-inline storage) keep the conservative demotion below.
@@ -352,76 +349,22 @@ pub(crate) fn attach_buffer_view_pointer_state_for_expr(ctx: &mut FnCtx<'_>, exp
     }
 }
 
-pub(crate) fn update_buffer_view_for_assignment(
-    ctx: &mut FnCtx<'_>,
-    id: u32,
-    value: &Expr,
-    lowered_value: &str,
-) {
-    let is_fresh_u8_buffer = matches!(
-        value,
-        Expr::BufferAlloc { .. } | Expr::BufferAllocUnsafe(_) | Expr::Uint8ArrayNew(_)
-    ) || matches!(
-        value,
-        Expr::NativeMethodCall {
-            module,
-            method,
-            object: None,
-            ..
-        } if module == "buffer" && method == "copyBytesFrom"
-    );
-    if is_fresh_u8_buffer {
-        let blk = ctx.block();
-        let handle = unbox_to_i64(blk, lowered_value);
-        let handle_ptr = blk.inttoptr(I64, &handle);
-        let data_ptr = blk.call(
-            PTR,
-            "js_native_buffer_data_ptr",
-            &[(crate::types::DOUBLE, lowered_value)],
-        );
-        let len = blk.call(I32, "js_buffer_length", &[(PTR, &handle_ptr)]);
-        let length_slot = ctx.func.alloca_entry(I32);
-        ctx.block().store(I32, &len, &length_slot);
-        // Reuse the binding's own slot only when no OTHER view reads it: a
-        // same-storage alias (`alias_buffer_view_slot`) shares the slot, and
-        // overwriting it would point that alias at this new buffer.
-        let own_slot = ctx
-            .receiver_descriptors
-            .buffer_view(id)
-            .map(|view| view.data_slot.clone())
-            .filter(|slot| {
-                !ctx.receiver_descriptors
-                    .buffer_views()
-                    .any(|(other, view)| other != id && view.data_slot == *slot)
-            });
-        let data_slot = own_slot.unwrap_or_else(|| ctx.func.alloca_entry(PTR));
-        ctx.block().store(PTR, &data_ptr, &data_slot);
-        ctx.receiver_descriptors.materialize_buffer_view(
-            id,
-            BufferViewSlot {
-                data_slot,
-                length_slot: Some(length_slot),
-                scope_idx: None,
-                elem: BufferElem::U8,
-                element_width_bytes: 1,
-                index_unit: BufferIndexUnit::Byte,
-                view_byte_offset: Some(0),
-                length_offset_from_data: 0,
-                alias: AliasState::MayAlias,
-                length_source: Some(LengthSource::Unknown),
-                native_owned: None,
-                pointer_state: BufferViewPointerState::Stable,
-                // Reassignment refresh: `Uint8ArrayNew` with a non-literal arg
-                // can be the view form (`new Uint8Array(buffer)`), so the
-                // inline-storage proof is not re-established here.
-                storage_inline_proven: false,
-                inline_until_exposed: false,
-                length_fixed: false,
-            },
-        );
-    } else {
-        ctx.receiver_descriptors.dematerialize_buffer_view(id);
-    }
+/// An assignment ends the view of its binding and never starts one.
+///
+/// A view reads its data pointer and length from frame slots, so it holds only
+/// for code that every path reaches through the store that filled them, in the
+/// same call of this function. The scope of a `let` or `const` declaration
+/// gives that. An assignment does not: it may run in one branch, on a loop's
+/// back edge or in another function, and in a body that suspends, a module's
+/// with a top-level `await` included, a declaration is an assignment that an
+/// earlier call ran. Reads after it take the binding itself.
+///
+/// One assignment stands for a declaration: the only store of a module binding,
+/// in the statement list that makes it. The list starts and ends that view
+/// (`stmt::let_buffer_views::start_view_at_only_store`).
+pub(crate) fn end_buffer_view_at_assignment(ctx: &mut FnCtx<'_>, id: u32) {
+    ctx.receiver_descriptors.dematerialize_buffer_view(id);
+    ctx.buffer_data_slots.remove(&id);
     ctx.buffer_hazard_reasons
         .insert(id, MaterializationReason::Reassignment);
 }

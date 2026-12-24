@@ -236,4 +236,4 @@ runtime_layout!(NATIVE_CTOR_INCOMING_MESSAGE, untyped, kind = LAYOUT_KIND_UNMARK
     NC_ATOM_LENGTH => BUILTIN_READ_ONLY,
     NC_ATOM_NAME => BUILTIN_READ_ONLY,
     NC_ATOM_PROTOTYPE => E_NON_ENUMERABLE | E_NON_CONFIGURABLE,
-], realm = ["node:http.IncomingMessage"]);
+], realm = ["node:http.IncomingMessage", "node:http2.Http2ServerRequest.prototype"]);

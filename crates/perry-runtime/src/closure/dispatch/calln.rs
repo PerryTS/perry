@@ -9,7 +9,8 @@
 //! bound calls use the per-arity dispatcher that routes bound
 //! methods/functions, rest bundling, arity padding and the direct body call,
 //! threading the receiver to the body as its `this` parameter
-//! (`perry_abi::JS_BODY_THIS_PARAM`).
+//! (`perry_abi::JS_BODY_THIS_PARAM`). That second group has no compiled
+//! prologue to check the stack, so each way into such a body checks it once.
 //!
 //! The hot-loop counterpart -- resolve a closure ONCE and call it directly for
 //! the rest of the loop -- lives in the sibling `direct` module (#8180).
@@ -55,9 +56,10 @@ macro_rules! closure_call_dispatch {
                 DispatchKind::Arity(declared) if arity_needs_dispatch(declared, $n) => unsafe {
                     dispatch_with_arity(closure, func_ptr, this, &[$($a),*], declared)
                 },
-                _ => unsafe {
-                    crate::closure::body_call::js_body_call!(func_ptr, closure, this $(, $a)*)
-                },
+                _ => {
+                    crate::stack_guard::check_native_stack();
+                    unsafe { crate::closure::body_call::js_body_call!(func_ptr, closure, this $(, $a)*) }
+                }
             }
         }
     };
@@ -78,6 +80,7 @@ macro_rules! native_bound_call {
                 == crate::closure::FN_BUILTIN
                 && !arity_needs_dispatch(u32::from(entry.params), argc as u32)
             {
+                crate::stack_guard::check_native_stack();
                 let operand = crate::value::JSValue::from_bits(js_closure_get_capture_f64($closure, 1).to_bits())
                     .as_pointer::<ClosureHeader>();
                 let body = unsafe { crate::closure::body_call::js_body_fn!(entry.code; $receiver $(, $arg)*) };

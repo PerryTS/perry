@@ -1,0 +1,1 @@
+`hash.digest(encoding)` and `hmac.digest(encoding)` convert the argument to a string, as Node does. A symbol throws, and an object, a function or an array whose text names no encoding gives a `Buffer`; these returned hex text. `digest({ outputEncoding })` and `digest({ outputLength })` were never options in Node and give a `Buffer` too. `crypto.hash()` keeps its options.

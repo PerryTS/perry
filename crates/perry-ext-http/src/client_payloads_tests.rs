@@ -429,3 +429,45 @@ fn a_late_answer_closes_only_a_socket_nobody_has() {
         assert!(destroyed());
     });
 }
+
+/// `toString` of an object that is `a` the first time and holds a line break after.
+extern "C" fn changing_text(_: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let first = CALLS
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .is_multiple_of(2);
+    let text = perry_ffi::alloc_string(if first { "a" } else { "a\r\nX-B: 1" });
+    f64::from_bits(perry_ffi::JsValue::from_string_ptr(text.as_raw()).bits())
+}
+
+#[test]
+fn a_header_value_is_checked_in_the_text_that_is_sent() {
+    on_mutator(|| {
+        let scope = RuntimeHandleScope::new();
+        let object = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
+        let method = perry_ffi::alloc_closure(perry_ffi::js_function_info!(changing_text, 0), 0);
+        let method = scope.root_nanbox_f64(f64::from_bits(
+            perry_ffi::JsValue::from_object_ptr(method).bits(),
+        ));
+        let key = perry_ffi::alloc_string("toString").as_raw();
+        perry_runtime::object::js_object_set_field_by_name(
+            object.get_raw_mut_ptr(),
+            key as *const _,
+            method.get_nanbox_f64(),
+        );
+        let object = scope.root_nanbox_f64(f64::from_bits(
+            perry_ffi::JsValue::from_object_ptr(
+                object.get_raw_mut_ptr::<perry_runtime::object::ObjectHeader>(),
+            )
+            .bits(),
+        ));
+        let request = request(false);
+        let refused = perry_ffi::catch_throw(|| {
+            client_request_surface::set_header(request, "X-A", object.get_nanbox_f64());
+            f64::from_bits(UNDEFINED)
+        });
+        assert!(refused.is_err());
+        let headers = get_handle::<ClientRequestHandle>(request).unwrap();
+        assert!(headers.headers.is_empty());
+    });
+}

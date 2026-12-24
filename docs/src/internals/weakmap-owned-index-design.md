@@ -130,7 +130,7 @@ Verification:
 - Pristine `cargo test --release -p perry-runtime -- --test-threads=1`:
   5,118 passed, five ignored; integration test passed; eight doctests ignored.
 - Six of seven existing `*weak*.ts` files match Node stdout and exits.
-  `test_issue_2656_weakref_finalization_gc.ts` already differs on main:
+  `node-suite/globals/weakref-finalization-gc.ts` already differs on main:
   Perry clears two WeakRefs while Node keeps them live. No runtime code was
   changed in this lane, so no previously matching test was altered.
 - The new diagnostic behavior matrix matches Node byte-for-byte: primitives,

@@ -424,8 +424,9 @@ impl<'a> EndTail<'a> {
     /// callback of HTTP/2 on its own.
     fn run_queued(&self) -> bool {
         let undefined = f64::from_bits(TAG_UNDEFINED);
+        let null = f64::from_bits(JsValue::NULL.bits());
         for cb in &self.write_cbs {
-            if !call_program(undefined, cb.get(), || []) && !self.is_h2() {
+            if !call_program(undefined, cb.get(), || [null]) && !self.is_h2() {
                 return false;
             }
         }
@@ -441,10 +442,16 @@ impl<'a> EndTail<'a> {
     }
 
     /// The compat layer of HTTP/2 closes the request first, from the stream's
-    /// `'close'`.
+    /// `'close'`. A stream that the program asks for from this tail or after it
+    /// comes here too, and the pair closes once.
     fn run_close(&self) {
         if self.is_h2() {
-            let request = super::response::req_handle_of(self.owner.get());
+            let owner = self.owner.get();
+            let response = perry_ffi::get_handle_mut::<ServerResponse>(owner);
+            if response.is_none_or(|sr| std::mem::replace(&mut sr.pair_closed, true)) {
+                return;
+            }
+            let request = super::response::req_handle_of(owner);
             crate::server::request::close_incoming_message(request);
         }
         self.emit_finish();
@@ -770,7 +777,7 @@ fn closure_value(
     })
 }
 
-fn closure_array(
+pub(super) fn closure_array(
     scope: &perry_ffi::TransientRootScope,
     callbacks: &[perry_ffi::TransientRootedAddr],
 ) -> perry_ffi::TransientRootedNanbox {
@@ -792,7 +799,7 @@ fn closure_array(
     }
 }
 
-fn array_addrs(array: f64) -> Vec<i64> {
+pub(super) fn array_addrs(array: f64) -> Vec<i64> {
     let array = JsValue::from_bits(array.to_bits());
     if !array.is_pointer() {
         return Vec::new();
@@ -817,7 +824,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
     let end_callback = capture(1);
     let finish = capture(2);
     let close = capture(3);
-    let owner = capture(4);
+    let response = capture(4);
     let failed = JsValue::from_bits(error.to_bits()).is_pointer();
     let end_callback_bits = end_callback.get().to_bits();
     let end_callback = if JsValue::from_bits(end_callback_bits).is_pointer() {
@@ -825,7 +832,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
     } else {
         0
     };
-    let owner_bits = owner.get().to_bits();
+    let owner_bits = response.get().to_bits();
     let owner = if JsValue::from_bits(owner_bits).is_pointer() {
         (owner_bits & PTR_MASK) as i64
     } else {
@@ -851,7 +858,8 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
         // node's `resOnFinish` (the first `'finish'` listener) then queues
         // `process.nextTick(emitCloseNT, res)`: `'close'` comes a tick later,
         // after the request's `resume_` tick its `_dump()` queued.
-        queue_close_tick(close.get(), capture(4).get());
+        // The listeners can move `closure`: only the roots are valid here.
+        queue_close_tick(close.get(), response.get());
     }
     f64::from_bits(TAG_UNDEFINED)
 }

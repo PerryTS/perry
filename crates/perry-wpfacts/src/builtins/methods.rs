@@ -683,10 +683,10 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         Key::Named(a) => Some(m.atoms[a as usize].clone()),
         Key::Any(_) => None,
     };
-    // A builtin function's `constructor` is the Function constructor (E14);
-    // a computed key may name it.
-    if let TokKind::Builtin(ns) = m.toks[t as usize] {
-        if members::ns_chain(ns) == Family::Function && m.key_may_name_str(key, "constructor") {
+    // A builtin function's `constructor` is the Function constructor (E14).
+    // (A computed key that may name it: `ns_method_computed`.)
+    if let (TokKind::Builtin(ns), Key::Named(_)) = (&m.toks[t as usize], key) {
+        if members::ns_chain(*ns) == Family::Function && m.key_may_name_str(key, "constructor") {
             return call_builtin_ns(m, BuiltinNs::Function, call);
         }
     }
@@ -781,25 +781,8 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         {
             function_method(m, t, name.as_deref(), call)
         }
-        // Rule KEY-SYM-NS (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol;
-        // 10.1.8.1 OrdinaryGet): under a key that is a Symbol and nothing
-        // else, a namespace whose own keys are described owns only its
-        // Symbol-keyed ones (its well-known members) and what the program
-        // stored (`key_fields`, bound by `method_on`); the chain's members
-        // (`Function.prototype[@@hasInstance]`, 20.2.3.6) are the chain
-        // walk's (`Cons::ProtoMethods`). Each own one the shape admits is
-        // called by its name; a key naming none calls nothing here.
-        TokKind::Builtin(ns)
-            if name.is_none()
-                && matches!(key, Key::Any(s) if m.symbol_only_shape(s))
-                && members::ns_own_keys(ns).is_some() =>
-        {
-            for k in members::ns_own_keys(ns).unwrap_or_default() {
-                if k.starts_with(WK_PREFIX) && m.key_may_name_str(key, &k) {
-                    let a = m.atom(&k);
-                    own_method_inner(m, t, Key::Named(a), call);
-                }
-            }
+        TokKind::Builtin(ns) if matches!(key, Key::Any(_)) => {
+            ns_method_computed(m, t, ns, key, call)
         }
         TokKind::Builtin(ns) => ns_method(m, ns, name.as_deref(), call),
         // A class object is a function value: its chain ends at
@@ -826,7 +809,24 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
             function_method(m, t, Some(n), call)
         }
         TokKind::BuiltinFn(_) => match name.as_deref() {
-            None => {}
+            // Rule ANY-METHOD: its chain is `Function.prototype`'s, which the
+            // member description names; each member the key can spell runs
+            // as its named call. A well-known-symbol key no description
+            // names calls what its read gives (`method_on`).
+            None => {
+                if let Key::Any(_) = key {
+                    let names: Vec<&'static str> = members::chain_names(Family::Function)
+                        .map(Iterator::collect)
+                        .unwrap_or_default();
+                    for n in names {
+                        if Model::proto_link(n) || !m.key_may_name_str(key, n) {
+                            continue;
+                        }
+                        let a = m.atom(n);
+                        own_method_inner(m, t, Key::Named(a), call);
+                    }
+                }
+            }
             Some(n) => {
                 let why = format!("method {n} of an opaque builtin function");
                 match members::member(Family::Function, n) {
@@ -867,9 +867,14 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         TokKind::ObjectProto => proto_method(m, t, t, key, call),
         TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind.clone() {
             TmplKind::Arr { .. } => array_method(m, t, name.as_deref(), call),
-            TmplKind::BObj { what, .. } => match key {
-                Key::Any(_) => bobj_method_computed(m, t, what, key, call),
-                Key::Named(_) => bobj_method(m, t, what, name.as_deref(), call),
+            TmplKind::BObj { what, .. } => match (key, name.as_deref()) {
+                (Key::Any(_), _) => bobj_method_computed(m, t, what, key, call),
+                (Key::Named(_), Some(n)) => bobj_method(m, t, what, Some(n), call),
+                // A well-known-symbol key no description names (above).
+                (Key::Named(a), None) => {
+                    let n = m.atoms[a as usize].clone();
+                    bobj_symbol_method(m, t, what, &n, call)
+                }
             },
             _ => {}
         },
@@ -938,6 +943,126 @@ fn bobj_method_computed(m: &mut Model, t: Tok, what: &'static str, key: Key, cal
     }
 }
 
+/// Rule ANY-METHOD on a builtin namespace or constructor `t` (`ns`): its own
+/// statics, those of the constructors its chain passes
+/// (`members::ns_static_names`) and the members of the intrinsic prototype
+/// the chain ends at (`members::chain_names`: `Function.prototype` for a
+/// constructor, `Object.prototype` for a namespace object) are every member
+/// [[Get]](t, ToPropertyKey(key)) can find. Each one the key can spell runs
+/// as its named call, by the arm that call takes (`Object[k](o, "x", d)` is
+/// `Object.defineProperty` where `k` may spell it; a key that is a Symbol
+/// and nothing else spells only the well-known members; `constructor` is
+/// the Function constructor, E14). A namespace or a chain no description
+/// states (a host object, the global object, a node module object) may hold
+/// any function: the call is an unknown method, and where the chain is a
+/// function's the Function constructor. What the program stored on `t` is
+/// the caller's (`method_on`).
+fn ns_method_computed(m: &mut Model, t: Tok, ns: BuiltinNs, key: Key, call: CallId) {
+    let fam = members::ns_chain(ns);
+    let names = members::ns_static_names(ns).and_then(|mut names| {
+        names.extend(members::chain_names(fam)?.map(str::to_string));
+        Some(names)
+    });
+    let Some(mut names) = names else {
+        if fam == Family::Function && m.key_may_name_str(key, "constructor") {
+            call_builtin_ns(m, BuiltinNs::Function, call);
+        }
+        return ns_method(m, ns, None, call);
+    };
+    names.sort_unstable();
+    names.dedup();
+    for n in names {
+        // DEC 217: a computed key of unknown string never reads a prototype
+        // link (`Model::proto_link`).
+        if Model::proto_link(&n) || !m.key_may_name_str(key, &n) {
+            continue;
+        }
+        let a = m.atom(&n);
+        own_method_inner(m, t, Key::Named(a), call);
+    }
+}
+
+/// Rule ANY-METHOD on a link of a prototype chain: native prototype `p`,
+/// found on the chain of `origin` (a program class that extends a native,
+/// `super[key](..)` in it), called under a key the solver does not know.
+/// The realm declares the prototype's own properties: each one the key can
+/// spell runs as its named call on `origin` (`proto_method_inner`). The
+/// links past `p` are the chain walk's, each on its own
+/// (`Cons::ProtoMethods`); `Object.prototype`'s members under a computed
+/// key are the values its read gives the call. A native prototype the realm
+/// does not declare may hold any function: an unknown method.
+fn proto_method_computed(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {
+    let TokKind::NativeProto(native, _) = m.toks[p as usize].clone() else {
+        return;
+    };
+    let declared = loads::exact_realm_proto(m, p).or_else(|| {
+        members::realm_entry(&format!("{native}.prototype"))
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype)
+    });
+    let Some(declared) = declared else {
+        return unknown_method(m, call, &format!("argument of native {native}[computed]"));
+    };
+    for own in declared.own.iter() {
+        let n = match (own.symbol, own.key.strip_prefix("@@")) {
+            (false, _) => own.key.to_string(),
+            (true, Some(wk)) => format!("{WK_PREFIX}{wk}"),
+            (true, None) => continue,
+        };
+        if Model::proto_link(&n) || !m.key_may_name_str(key, &n) {
+            continue;
+        }
+        let a = m.atom(&n);
+        proto_method_inner(m, p, origin, Key::Named(a), call);
+    }
+}
+
+/// The realm declaration a builtin object of kind `what` reads its members
+/// from first: the prototype a realm declaration births it with
+/// (`members::realm_born`), a view's (`loads::view_chain`), the kind's realm
+/// holder (`realm_holder`). `None`: the realm declares none for the kind.
+fn bobj_chain_start(
+    m: &Model,
+    what: &'static str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    members::realm_born(what)
+        .or_else(|| loads::view_chain(Some(what)))
+        .or_else(|| {
+            let h = super::realm_holder(m, members::bobj_family(what), Some(what))?;
+            members::realm_entry(m.declarations.shape(h).name)
+        })
+}
+
+/// A well-known-symbol method of builtin object `t` (kind `what`) that no
+/// description names (ECMA-262 13.3.6.1, 10.1.8.1 OrdinaryGet): the member
+/// of the kind's declared chain under that symbol. Where the realm declares
+/// that member as the same function a string key of the chain holds
+/// (`members::realm_chain_same_function`: Web IDL 3.7.9, the `@@iterator`
+/// of a pair iterable is the function object of its `entries`), the call
+/// runs that function: the named call of the string key, by the arm it
+/// takes, beside what a store under the symbol may have put there. Any
+/// other member is `realm_born_method`'s: a function the runtime declares
+/// runs its declaration, a function nothing describes is unknown code, a
+/// primitive or an absent key calls nothing, a key a store may have written
+/// runs what was stored. A kind the realm declares no chain for may hold
+/// any function: an unknown method. The call never returns its receiver by
+/// default.
+fn bobj_symbol_method(m: &mut Model, t: Tok, what: &'static str, name: &str, call: CallId) {
+    let why = format!("argument of a symbol method of {what}");
+    let Some(start) = bobj_chain_start(m, what) else {
+        return unknown_method(m, call, &why);
+    };
+    let Some(same) = members::realm_chain_same_function(start, name) else {
+        return realm_born_method(m, t, start, name, call, &why);
+    };
+    let a = m.atom(name);
+    let miss = NativeMiss::Call(t, call);
+    if !intrinsic_unwritten(m, Family::Opaque, Some(start.name), a, miss) {
+        unknown_method(m, call, &format!("argument of a written method {name}"));
+    }
+    let named = m.atom(same);
+    own_method_inner(m, t, Key::Named(named), call);
+}
+
 /// The keys a [[Get]] on a builtin object of kind `what` can find on its
 /// chain, spelled as atoms are, and whether `key` may be a Symbol-keyed
 /// member that is no primitive and that no atom spells. The chain is the
@@ -955,13 +1080,7 @@ fn bobj_chain_members(m: &mut Model, what: &'static str, key: Key) -> Option<(Ve
     let mut names: Vec<String> = Vec::new();
     let mut unspelled = false;
     let mut stated = false;
-    let start = members::realm_born(what)
-        .or_else(|| loads::view_chain(Some(what)))
-        .or_else(|| {
-            let h = super::realm_holder(m, fam, Some(what))?;
-            members::realm_entry(m.declarations.shape(h).name)
-        });
-    if let Some(start) = start {
+    if let Some(start) = bobj_chain_start(m, what) {
         let mut at = start;
         // The realm's chains are short; a cycle is no chain.
         for _ in 0..32 {
@@ -1191,11 +1310,13 @@ pub(super) fn object_proto_own_call(m: &mut Model, own: crate::model::ProtoOwn, 
 
 /// `Object.prototype`'s methods, one per distinct summary in
 /// `proto_method_inner`: `propertyIsEnumerable` / `isPrototypeOf` run as
-/// `hasOwnProperty` does, `toLocaleString` as `toString`, the setter forms
-/// as the getter forms.
-pub(super) const OBJECT_PROTO_METHODS: [&str; 5] = [
+/// `hasOwnProperty` does, the setter forms as the getter forms.
+/// `toLocaleString` calls the receiver's `toString` (20.1.3.5), which
+/// `toString` itself does not.
+pub(super) const OBJECT_PROTO_METHODS: [&str; 6] = [
     "hasOwnProperty",
     "toString",
+    "toLocaleString",
     "valueOf",
     "__defineGetter__",
     "__lookupGetter__",
@@ -1204,7 +1325,7 @@ pub(super) const OBJECT_PROTO_METHODS: [&str; 5] = [
 pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {
     let name = match key {
         Key::Named(a) => m.atoms[a as usize].clone(),
-        Key::Any(_) => return,
+        Key::Any(_) => return proto_method_computed(m, p, origin, key, call),
     };
     if name.starts_with(WK_PREFIX) {
         return;

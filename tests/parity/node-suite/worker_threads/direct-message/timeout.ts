@@ -2,7 +2,7 @@ import { Worker, postMessageToThread } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/direct-message");
 
-const worker = new Worker("./timeout-worker.cjs");
+const worker = new Worker("./fixtures/timeout-worker.cjs");
 
 worker.on("message", async (message: any) => {
   if (message.phase !== "ready") {

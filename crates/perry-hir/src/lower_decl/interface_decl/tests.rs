@@ -1,5 +1,5 @@
 use crate::lower::LoweringContext;
-use crate::lower_decl::lower_block_stmt;
+use crate::lower_decl::lower_block_stmt_scoped;
 
 fn lower(source: &str) -> crate::Module {
     let parsed = perry_parser::parse_typescript(source, "interface.ts").unwrap();
@@ -95,7 +95,7 @@ fn block_interface_metadata_does_not_escape_its_scope() {
     ctx.interfaces.push(("Item".into(), 999));
     ctx.interface_source_keys
         .insert("Item".into(), vec!["outer".into()]);
-    lower_block_stmt(&mut ctx, block).unwrap();
+    lower_block_stmt_scoped(&mut ctx, block).unwrap();
     assert_eq!(ctx.interfaces, vec![("Item".into(), 999)]);
     assert_eq!(ctx.interface_source_keys["Item"], ["outer"]);
     assert!(!ctx.interface_source_keys.contains_key("Local"));
@@ -137,7 +137,7 @@ fn repeated_body_interfaces_merge_json_shapes_and_restore_outer_metadata() {
     ctx.interfaces.push(("Row".into(), 999));
     ctx.interface_source_keys
         .insert("Row".into(), vec!["outer".into()]);
-    let body = lower_block_stmt(&mut ctx, block).unwrap();
+    let body = lower_block_stmt_scoped(&mut ctx, block).unwrap();
     let Some(Stmt::Expr(Expr::JsonParseTyped {
         ty, ordered_keys, ..
     })) = body.last()

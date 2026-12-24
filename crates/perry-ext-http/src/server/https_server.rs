@@ -1,7 +1,6 @@
 //! HTTPS uses the HTTP receiver and parser. Its connection listener negotiates
 //! TLS before the secureConnection listener hands the socket to HTTP.
 use super::server::{object, object_handle, with_base_server, with_base_server_mut};
-use super::tls::NodeTicketKey;
 use perry_ext_net::native_transport as net;
 use perry_ext_net::{own_options, throw_option_error, ServerOptions, ServerTls};
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
@@ -33,11 +32,17 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ca), field(arg(0), crl),
               field(arg(0), requestCert), field(arg(0), rejectUnauthorized), field(arg(0), SNICallback),
               field(arg(0), minVersion), field(arg(0), maxVersion), field(arg(0), ALPNProtocols),
-              field(arg(0), alpnProtocols), field(arg(0), ALPNCallback), field(arg(0), sessionTimeout));
+              field(arg(0), alpnProtocols), field(arg(0), ALPNCallback), field(arg(0), sessionTimeout),
+              field(arg(0), ticketKeys), field(arg(0), handshakeTimeout), field(arg(0), pskCallback),
+              field(arg(0), pfx), field(arg(0), passphrase), field(arg(0), ciphers),
+              field(arg(0), honorCipherOrder), field(arg(0), sigalgs), field(arg(0), ecdhCurve),
+              field(arg(0), secureOptions), field(arg(0), secureProtocol));
         stores(field(arg(0), key) -> field(result, key));
         stores(field(arg(0), cert) -> field(result, cert));
         stores(field(arg(0), ALPNCallback) -> field(result, ALPNCallback));
@@ -79,11 +84,17 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ca), field(arg(0), crl),
               field(arg(0), requestCert), field(arg(0), rejectUnauthorized), field(arg(0), SNICallback),
               field(arg(0), minVersion), field(arg(0), maxVersion), field(arg(0), ALPNProtocols),
-              field(arg(0), alpnProtocols), field(arg(0), ALPNCallback), field(arg(0), sessionTimeout));
+              field(arg(0), alpnProtocols), field(arg(0), ALPNCallback), field(arg(0), sessionTimeout),
+              field(arg(0), ticketKeys), field(arg(0), handshakeTimeout), field(arg(0), pskCallback),
+              field(arg(0), pfx), field(arg(0), passphrase), field(arg(0), ciphers),
+              field(arg(0), honorCipherOrder), field(arg(0), sigalgs), field(arg(0), ecdhCurve),
+              field(arg(0), secureOptions), field(arg(0), secureProtocol));
         stores(field(arg(0), key) -> field(result, key));
         stores(field(arg(0), cert) -> field(result, cert));
         stores(field(arg(0), ALPNCallback) -> field(result, ALPNCallback));
@@ -103,7 +114,6 @@ pub extern "C" fn js_node_https_server_new(first: f64, second: f64) -> f64 {
 /// ordinary, traced properties of the public server.
 pub(super) struct HttpsTls {
     config: Arc<ServerTls>,
-    ticket_key: Arc<NodeTicketKey>,
     certificate_cn: Option<String>,
 }
 
@@ -111,10 +121,11 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-fn json(value: f64) -> serde_json::Value {
-    perry_ffi::json_stringify(JsValue::from_bits(value.to_bits()))
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+unsafe fn is_truthy(value: f64) -> bool {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    unsafe { js_is_truthy(value) != 0 }
 }
 
 pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
@@ -129,67 +140,48 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
     if protocols.get().to_bits() == JsValue::UNDEFINED.bits() {
         protocols = scope.root_nanbox(get(b"alpnProtocols"));
     }
-    let timeout = json(get(b"sessionTimeout"))
-        .as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(300);
-    let protocols = json(protocols.get());
-    let values = protocols.as_array();
+    // SAFETY: it is a live value.
+    let given = unsafe { is_truthy(protocols.get()) }
+        .then(|| unsafe { perry_ext_net::parse_alpn(protocols.get()) });
     let has_callback =
         crate::client_outgoing::callback_from_bits(callback.get().to_bits() as i64) != 0;
-    if has_callback && values.is_some() {
+    if has_callback && given.is_some() {
         perry_ffi::throw_with_code(
             "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
             "ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS",
             perry_ffi::ErrorKind::TypeError,
         );
     }
+    let alpn = given.unwrap_or_else(|| vec![b"http/1.1".to_vec()]);
     set("key", key.get());
     set("cert", cert.get());
     set("ALPNCallback", callback.get());
     if has_callback {
         set("ALPNProtocols", undefined());
     } else {
-        let wire = values
-            .map(|v| encode_alpn(v))
-            .unwrap_or_else(|| b"\x08http/1.1".to_vec());
+        let wire = encode_alpn(&alpn);
         set(
             "ALPNProtocols",
             object::value(perry_ffi::alloc_buffer(&wire) as i64),
         );
     }
-    let enable_h2 = values.is_some_and(|items| items.iter().any(|v| v.as_str() == Some("h2")));
-    let ticket_key =
-        NodeTicketKey::random(timeout).unwrap_or_else(|_| NodeTicketKey::disabled(timeout));
-    let mut alpn = vec![b"http/1.1".to_vec()];
-    if enable_h2 {
-        alpn.insert(0, b"h2".to_vec());
-    }
     // SAFETY: the options are a live value, which the read roots.
     let options = unsafe { ServerOptions::read(options.get()) };
-    let config = ServerTls::new(ServerOptions {
-        alpn,
-        ticketer: Some(ticket_key.clone()),
-        ..options
-    })
-    .unwrap_or_else(|error| throw_option_error(error));
+    let config = ServerTls::new(ServerOptions { alpn, ..options })
+        .unwrap_or_else(|error| throw_option_error(error));
     HttpsTls {
         certificate_cn: perry_ext_net::certificate_common_name(&config.certificate()),
         config,
-        ticket_key,
     }
 }
 
-fn encode_alpn(values: &[serde_json::Value]) -> Vec<u8> {
+/// The wire format, which `server.ALPNProtocols` shows.
+fn encode_alpn(protocols: &[Vec<u8>]) -> Vec<u8> {
     let mut out = Vec::new();
-    for value in values {
-        let Some(protocol) = value.as_str() else {
-            continue;
-        };
-        let bytes = protocol.as_bytes();
-        if bytes.len() <= u8::MAX as usize {
-            out.push(bytes.len() as u8);
-            out.extend_from_slice(bytes);
+    for name in protocols {
+        if let Ok(length) = u8::try_from(name.len()) {
+            out.push(length);
+            out.extend_from_slice(name);
         }
     }
     out
@@ -278,32 +270,6 @@ pub(super) unsafe extern "C" fn close(
     unsafe { object::close(closure, this, callback) }
 }
 
-pub(super) unsafe fn install_prototype(proto: f64) {
-    unsafe {
-        perry_ffi::native_payload::prototype_method(
-            object_handle(proto) as *mut _,
-            "setTicketKeys",
-            perry_ffi::fn_info!(#[realm("node:tls.Server.prototype.setTicketKeys", effects = {
-                throws(fresh(TypeError.prototype) | fresh(Error.prototype));
-                returns(prim(undefined))
-            })] reference export crate::server::https_server::set_ticket_keys, 1; with_flags(perry_ffi::FN_BUILTIN)),
-            1,
-        );
-        perry_ffi::native_payload::prototype_method(
-            object_handle(proto) as *mut _,
-            "setSecureContext",
-            perry_ffi::fn_info!(#[realm("node:tls.Server.prototype.setSecureContext")] reference export crate::server::https_server::set_secure_context, 1; with_flags(perry_ffi::FN_BUILTIN)),
-            1,
-        );
-        perry_ffi::native_payload::prototype_method(
-            object_handle(proto) as *mut _,
-            "addContext",
-            perry_ffi::fn_info!(#[realm("node:tls.Server.prototype.addContext")] reference export crate::server::https_server::add_context, 2; with_flags(perry_ffi::FN_BUILTIN)),
-            2,
-        );
-    };
-}
-
 fn config_of(server: f64) -> Arc<ServerTls> {
     with_base_server(object_handle(server), |s| {
         s.tls.as_ref().map(|tls| tls.config.clone())
@@ -318,64 +284,35 @@ fn config_of(server: f64) -> Arc<ServerTls> {
     })
 }
 
-unsafe extern "C" fn set_secure_context(
-    _: *const RawClosureHeader,
-    this: JsThis,
-    options: f64,
-) -> f64 {
-    unsafe { config_of(this.as_f64()).set_context_value(options) };
-    undefined()
-}
-
-unsafe extern "C" fn add_context(
-    _: *const RawClosureHeader,
-    this: JsThis,
-    name: f64,
-    options: f64,
-) -> f64 {
-    unsafe { config_of(this.as_f64()).add_context_value(name, options) };
-    undefined()
-}
-
-unsafe extern "C" fn set_ticket_keys(_: *const RawClosureHeader, this: JsThis, value: f64) -> f64 {
-    let keys = perry_ffi::bytes::no_gc(|scope| {
-        perry_ffi::value_byte_slice(JsValue::from_bits(value.to_bits()), scope)
-            .map(<[u8; 48]>::try_from)
-    });
-    let keys = match keys {
-        None => perry_ffi::throw_with_code(
-            "The session ticket keys argument must be a Buffer or TypedArray",
-            "ERR_INVALID_ARG_TYPE",
-            perry_ffi::ErrorKind::TypeError,
-        ),
-        Some(Err(_)) => perry_ffi::throw_with_code(
-            "Session ticket keys must be a 48-byte buffer",
-            "ERR_INVALID_ARG_VALUE",
-            perry_ffi::ErrorKind::TypeError,
-        ),
-        Some(Ok(keys)) => keys,
-    };
-    let (ticket_key, port) = with_base_server(object_handle(this.as_f64()), |s| {
-        s.tls
-            .as_ref()
-            .map(|tls| (tls.ticket_key.clone(), s.bound_port))
-    })
-    .flatten()
-    .unwrap_or_else(|| {
-        perry_ffi::throw_with_code(
-            "setTicketKeys requires an HTTPS server",
-            "ERR_INVALID_THIS",
-            perry_ffi::ErrorKind::TypeError,
-        )
-    });
-    if let Err(error) = ticket_key.set_keys(&keys) {
-        perry_ffi::throw_with_code(&error, "ERR_TLS_TICKET_KEYS", perry_ffi::ErrorKind::Error);
+/// A method of `tls.Server.prototype` called on an `https.Server`.
+///
+/// # Safety
+/// `first` and `second` are live JS values.
+pub(super) unsafe fn tls_method(server: f64, method: &str, first: f64, second: f64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let server = scope.root_nanbox(server);
+    let config = config_of(server.get());
+    let old = config.ticket_keys();
+    unsafe {
+        match method {
+            "setSecureContext" => config.set_context_value(first),
+            "addContext" => config.add_context_value(first, second),
+            "getTicketKeys" => return config.ticket_keys_value(),
+            _ => config.set_ticket_keys_value(first),
+        }
     }
-    // Perry exposes an opaque public session id alongside rustls' real cache.
-    // Invalidate only identities for this receiving server so the facade tracks
-    // the server-side ticket rotation without discarding unrelated sessions.
-    if port != 0 {
+    if config.ticket_keys() != old {
+        forget_sessions(server.get());
+    }
+    undefined()
+}
+
+/// Perry exposes an opaque public session id alongside rustls' real cache.
+/// Invalidate only identities for this receiving server so the facade tracks
+/// the server-side ticket rotation without discarding unrelated sessions.
+fn forget_sessions(server: f64) {
+    let port = with_base_server(object_handle(server), |s| s.bound_port);
+    if let Some(port) = port.filter(|port| *port != 0) {
         crate::agent::invalidate_tls_sessions_for_server_port(port);
     }
-    undefined()
 }

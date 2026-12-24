@@ -1592,13 +1592,8 @@ pub(crate) fn bind_lowered_value_to_local(
         emit_root_nanbox_store_for_expr(ctx, v, &g_ref, value);
     }
     super::record_native_arena_owner_assignment(ctx, id, value);
-    if ctx.receiver_descriptors.contains_buffer_view(id)
-        || matches!(
-            value,
-            Expr::BufferAlloc { .. } | Expr::BufferAllocUnsafe(_) | Expr::Uint8ArrayNew(_)
-        )
-    {
-        super::update_buffer_view_for_assignment(ctx, id, value, v);
+    if ctx.receiver_descriptors.contains_buffer_view(id) {
+        super::end_buffer_view_at_assignment(ctx, id);
     }
     super::record_int_facts_for_local_set(ctx, id, value);
     // Soft fallback: drop the store on the floor for missing

@@ -344,9 +344,17 @@ unsafe fn symbol_prototype_word(owner: usize) -> Option<u64> {
     }
     crate::object::prototype_chain::object_static_prototype(owner).or_else(|| {
         crate::object::is_class_object_ptr(owner as *const u8)
-            .then(|| crate::object::class_object_pinned_parent(owner as *const crate::ObjectHeader))
+            .then(|| {
+                // `%Function.prototype%` may need materializing; the walker
+                // holds raw addresses.
+                let _no_move = crate::gc::GcSuppressScope::new();
+                let proto = crate::object::class_object_birth_prototype(
+                    owner as *const crate::ObjectHeader,
+                )
+                .to_bits();
+                (proto & crate::value::POINTER_MASK != 0).then_some(proto)
+            })
             .flatten()
-            .map(f64::to_bits)
     })
 }
 
@@ -858,7 +866,7 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             receiver_h.get_nanbox_f64(),
         );
     }
-    // A Map or Set holds no symbol member of its own beyond the ones read
+    // A Map, Set or weak one holds no symbol member of its own beyond the ones read
     // above: the read continues on its [[Prototype]] (%Map.prototype% /
     // %Set.prototype%, or the prototype it was constructed with), so a member
     // the program added there (`Map.prototype[sym] = v`; DEC 250 admits adds
@@ -866,7 +874,9 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     // Their own `@@iterator` / `@@toStringTag` are found there too; a miss
     // goes on to the default-iterator arms below.
     if raw_view >= 0x10000
-        && (crate::map::is_registered_map(raw_view) || crate::set::is_registered_set(raw_view))
+        && (crate::map::is_registered_map(raw_view)
+            || crate::set::is_registered_set(raw_view)
+            || crate::object::weak_class_id_from_receiver(obj_h.get_nanbox_f64()).is_some())
     {
         // Materializing the intrinsic prototype can allocate; `obj_h`,
         // `sym_h` and `receiver_h` keep the operands rooted across it.

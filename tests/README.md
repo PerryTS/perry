@@ -32,6 +32,7 @@ adding tests; sharing one parent directory does not flatten their fixtures.
 | Program parity | `python3 scripts/parity.py run <subject> --mode fast` |
 | Feature matrix | `python3 scripts/gen_feature_matrix.py --check --perry-bin target/release/perry` |
 | Compatibility radars | [Node-core](compat/node-core/README.md), [Test262](compat/test262/README.md), [npm](compat/npm-sweep/README.md) |
+| Compiler scripts (C linking, package layouts, dylibs) | `PERRY_BIN=target/release/perry scripts/run_compiler_scripts.sh` runs all of `integration/compiler/` |
 | Release integration | [Pinned release fixtures](integration/release/README.md) |
 | Script regressions | `npm run test:scripts` |
 | Web-runtime browser suite | `npm run test:web-runtime` ([requirements](../docs/src/testing/web-runtime.md#browser-suite)) |

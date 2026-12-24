@@ -1141,6 +1141,7 @@ fn test_perry_ui_widget_factory_handle_classification() {
     assert!(!super::perry_ui_factory_returns_handle("widgetAddChild"));
 }
 
+mod class_evaluated_once;
 mod class_expr_naming_and_shadowing;
 mod require_intrinsic_shadowing;
 
@@ -1355,6 +1356,88 @@ fn known_generator_identifier_binding_has_no_duplicate_value_root() {
     assert!(!format!("{:?}", run.body).contains("__gen_value_"));
     assert!(format!("{:?}", hir.init).contains("iteratorCloseIfNotDone"));
     assert!(format!("{:?}", run.body).contains("iteratorCloseIfNotDone"));
+}
+
+/// A call counts as a generator call by the function it names, not by the
+/// spelling of the name.
+#[test]
+fn a_call_is_no_generator_call_because_of_its_name() {
+    let lower = |source: &str| {
+        let parsed = perry_parser::parse_typescript(source, "generator_name.ts").unwrap();
+        let hir = super::lower_module(&parsed, "generator_name", "generator_name.ts").unwrap();
+        let run = hir.functions.iter().find(|f| f.name == "run").unwrap();
+        format!("{:?}", run.body)
+    };
+    let uses = "const a = [...d()]; const b = Array.from(d());";
+    let generator = lower(&format!(
+        "function* d() {{ yield 1; }} function run() {{ {uses} }}"
+    ));
+    assert_eq!(
+        generator.matches("IteratorToArray").count(),
+        2,
+        "{generator}"
+    );
+    let other = "function make() { function* d() { yield 1; } return d; }";
+    for binding in ["function run(d) {", "function run() { const d = () => [1];"] {
+        let run = lower(&format!("{other} {binding} {uses} }}"));
+        assert!(!run.contains("IteratorToArray"), "{run}");
+    }
+}
+
+/// A local that only ever holds sync generators is drained like a declaration;
+/// any other write of it asks for an iterator.
+#[test]
+fn a_local_that_only_holds_generators_needs_no_iterator() {
+    let drains = |body: &str| {
+        let source =
+            format!("function run(p) {{ {body} const a = [...g()]; const b = Array.from(g()); }}");
+        let parsed = perry_parser::parse_typescript(&source, "generator_local.ts").unwrap();
+        let hir = super::lower_module(&parsed, "generator_local", "generator_local.ts").unwrap();
+        let run = hir.functions.iter().find(|f| f.name == "run").unwrap();
+        format!("{:?}", run.body).matches("IteratorToArray").count()
+    };
+    for body in [
+        "function* g() { yield 1; }",
+        "function* g() { yield p; }",
+        "const g = function* () { yield 1; };",
+        "var g = function* () { yield 1; };",
+        "let g = function* () { yield 1; }; g = function* () { yield 2; };",
+    ] {
+        assert_eq!(drains(body), 2, "{body}");
+    }
+    for body in [
+        "function* g() { yield 1; } g = p;",
+        "function* g() { yield 1; } const later = () => { g = p; };",
+        "function* g() { yield 1; } [g] = p;",
+        "function* g() { yield 1; } g.prototype[Symbol.iterator] = p;",
+        "let g = function* () { yield 1; }; for (g of p) break;",
+        "async function* g() { yield 1; }",
+        "var g = p; var g = function* () { yield 1; };",
+        "const g = function* () { yield 1; }; const h = g; h.prototype[Symbol.iterator] = p;",
+        "const g = function* () { yield 1; }; p(g);",
+        "var g = function* () { yield 1; }; for (var g = p; ;) break;",
+        "var g = function* () { yield 1; }; l: for (var g = p; ;) break l;",
+    ] {
+        assert_eq!(drains(body), 0, "{body}");
+    }
+    let source = "function run(g, a = [...g()]) { function* g() { yield 1; } return a; }";
+    let parsed = perry_parser::parse_typescript(source, "generator_param.ts").unwrap();
+    let hir = super::lower_module(&parsed, "generator_param", "generator_param.ts").unwrap();
+    assert!(!format!("{:?}", hir.functions).contains("IteratorToArray"));
+}
+
+/// A nested generator and a module function of its name are two functions,
+/// also when the module function is lowered later.
+#[test]
+fn a_nested_generator_keeps_its_body_beside_a_later_function_of_its_name() {
+    let source = "function outer() { function* e() { yield 1; } return e; } function e() {}";
+    let parsed = perry_parser::parse_typescript(source, "nested_first.ts").unwrap();
+    let hir = super::lower_module(&parsed, "nested_first", "nested_first.ts").unwrap();
+    let named_e: Vec<_> = hir.functions.iter().filter(|f| f.name == "e").collect();
+    assert_eq!(named_e.len(), 2);
+    let nested = named_e.iter().find(|f| f.is_generator).unwrap();
+    let outer = hir.functions.iter().find(|f| f.name == "outer").unwrap();
+    assert!(format!("{:?}", outer.body).contains(&format!("FuncRef({})", nested.id)));
 }
 
 #[test]

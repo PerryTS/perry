@@ -201,7 +201,7 @@ unsafe fn test_integrity_level_proxy(obj_value: f64, frozen: bool) -> bool {
 /// gc_malloc registry) instead of trusting `addr - 8` to be a header. A value
 /// it refuses takes the no-op path these functions already have for a handle
 /// (`Object.freeze(handle)` returns the handle —
-/// `test_gap_handle_band_object_ops`).
+/// `node-suite/zlib/handle-band-object-ops`).
 #[inline]
 unsafe fn integrity_flags_are_writable(obj: *const ObjectHeader) -> bool {
     !obj.is_null() && crate::value::addr_class::try_read_tracked_gc_header(obj as usize).is_some()
@@ -288,7 +288,7 @@ pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
         // whose `- 8` is not a header, and the `gc_header_for(obj)` write just
         // below then stored into memory belonging to something else. The
         // no-op-and-return-the-value behaviour for a rejected receiver is
-        // unchanged (`test_gap_handle_band_object_ops` `Object.freeze(blob)`).
+        // unchanged (`node-suite/zlib/handle-band-object-ops` `Object.freeze(blob)`).
         if integrity_flags_are_writable(obj) {
             set_integrity_flags(
                 obj,
@@ -744,12 +744,9 @@ unsafe fn object_integrity_level(obj: *mut ObjectHeader, frozen: bool) -> bool {
         }
         let name_ptr = (stored_key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
         let name_len = (*stored_key).byte_len as usize;
-        let name = match std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
+        let name = std::slice::from_raw_parts(name_ptr, name_len);
         // No side-table entry ⇒ default {w,e,c}=true ⇒ configurable ⇒ fails.
-        let Some(attrs) = get_property_attrs(obj as usize, name) else {
+        let Some(attrs) = super::get_property_attrs_bytes(obj as usize, name) else {
             return false;
         };
         if attrs.configurable() {
@@ -758,7 +755,7 @@ unsafe fn object_integrity_level(obj: *mut ObjectHeader, frozen: bool) -> bool {
         if frozen {
             // Data properties must be non-writable; accessor properties have no
             // writability constraint.
-            let is_accessor = get_accessor_descriptor(obj as usize, name).is_some();
+            let is_accessor = super::get_accessor_descriptor_bytes(obj as usize, name).is_some();
             if !is_accessor && attrs.writable() {
                 return false;
             }

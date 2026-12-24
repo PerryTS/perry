@@ -89,6 +89,7 @@ impl<'a> Gen<'a> {
                 None => return,
             },
         };
+        self.m.ta_birth_module.insert(tm, mi);
         let b = self
             .m
             .ta_birth_len

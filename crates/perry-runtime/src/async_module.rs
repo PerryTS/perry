@@ -38,7 +38,6 @@ struct AsyncModule {
     capability: f64,
     error: f64,
     body_promise: f64,
-    finish: usize,
     reserved: u64,
 }
 const _: () = {
@@ -80,7 +79,6 @@ pub unsafe extern "C" fn js_async_module_configure(
     visit: i64,
     namespace: i64,
     flags: u64,
-    finish: i64,
 ) {
     let m = addr as *mut AsyncModule;
     if (*m).body != 0 {
@@ -90,7 +88,6 @@ pub unsafe extern "C" fn js_async_module_configure(
     (*m).visit = visit as usize;
     (*m).namespace = namespace as *mut f64;
     (*m).flags = flags;
-    (*m).finish = finish as usize;
     (*m).capability = UNDEFINED;
     (*m).error = UNDEFINED;
     (*m).body_promise = UNDEFINED;
@@ -328,13 +325,6 @@ extern "C" fn fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f64) -> 
         if (*m).status == FAILED {
             return UNDEFINED;
         }
-        if (*m).finish != 0 {
-            let finish = js_bare_body_fn!((*m).finish as *const u8;);
-            if let Err(error) = crate::exception::catch_thrown(|| finish()) {
-                fail(m, error.value());
-                return UNDEFINED;
-            }
-        }
         complete(m);
         let mut available = Vec::new();
         gather(m, &mut available);
@@ -446,7 +436,7 @@ extern "C" fn entry_error_job(c: *const ClosureHeader, _this: JsThis, _value: f6
     if jobs > 1 {
         report_entry_error(error, jobs - 1);
     } else {
-        crate::os_hook_slots::emit_process_uncaught_exception(error);
+        crate::os_hook_slots::emit_esm_entry_error(error);
     }
     UNDEFINED
 }
@@ -487,13 +477,18 @@ pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
 }
 
 /// `js_async_module_entry` for a program that may take an uncaught error: a
-/// failed evaluation is reported to its listeners, and this returns.
+/// failed evaluation is reported to its listeners, and this returns. A CommonJS
+/// entry (`esm` 0) is in a record because the program loads a module with a
+/// top-level await; its error is a plain exception, reported at once.
 ///
 /// # Safety
 /// `addr` is the compiled entry module's record.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_module_entry_reporting(addr: i64) {
-    evaluate_entry(addr, true);
+pub unsafe extern "C" fn js_async_module_entry_reporting(addr: i64, esm: i32) {
+    let m = evaluate_entry(addr, esm != 0);
+    if esm == 0 && (*m).status == FAILED {
+        crate::os_hook_slots::emit_process_uncaught_exception((*m).error);
+    }
 }
 
 unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
@@ -512,29 +507,30 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
             ptr::null(),
             rejected,
         );
+    } else {
+        // The caller raises the error itself.
+        promise::js_promise_mark_internally_handled(promise_ptr((*m).capability));
     }
     // Entry evaluation owns the host's startup await. Dependency traversal
     // has finished before the first checkpoint can resume a suspended body.
-    // Each turn is the one the synchronous `await` loop runs (fs_await.rs):
-    // microtasks, the stdlib pump, then the timers, poll and check phases. A
-    // callback-style native completion (`fs.readdir(path, cb)`) is delivered
-    // only by the poll phase, so a turn without it never settles the body.
+    // Each turn is the generated loop's own. No program frame is suspended on
+    // the stack here, so its checkpoint may report unhandled rejections.
     // The record's status changes only inside the callbacks this loop runs.
     while !settled(m) {
-        crate::event_pump::perry_poll();
-        crate::timer::js_await_loop_tick_timers();
-        if settled(m) {
-            break;
-        }
+        crate::event_pump::js_event_loop_due_phases();
+        // A settled turn still ends with its poll, check and close phases: the
+        // generated loop would run the timers again first.
+        let waits = !settled(m);
         // `perry_has_work` sees timer deadlines but not the check and poll
         // queues; a queued completion callback is live work, as it is for the
         // synchronous `await` loop's liveness test.
-        if crate::event_pump::perry_has_work() == 0
+        if waits
+            && crate::event_pump::perry_has_work() == 0
             && crate::timer::js_callback_timer_has_pending() == 0
         {
             crate::event_pump::js_unsettled_top_level_await_exit();
         }
-        crate::event_pump::js_wait_for_event();
+        crate::event_pump::js_event_loop_poll_phases(i32::from(waits));
     }
     m
 }

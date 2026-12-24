@@ -917,7 +917,7 @@ mod fp_offset_trailing_sub_tests {
     const NOP: u32 = 0xD503_201F;
 
     // The three prologue words #7394 was measured on, read out of
-    // `perry_fn_test_gap_gc_call_argument_rooting_ts__run` at +0x20:
+    // `perry_fn_call_argument_rooting_ts__run` at +0x20:
     //
     //     9101c3fd   add x29, sp, #0x70
     //     d14007ff   sub sp, sp, #0x1, lsl #12

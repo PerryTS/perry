@@ -342,7 +342,6 @@ pub(in crate::gc) fn visit_minor_remembered_slots(
 
 // ---------------------------------------------------------------------------
 // Phase C — write barrier + remembered set
-// (docs/generational-gc-plan.md §Phase C)
 // ---------------------------------------------------------------------------
 //
 // Generational GC needs to know which old-gen regions hold

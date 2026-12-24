@@ -10,17 +10,18 @@
 use perry_runtime::JSValue;
 
 use super::{
-    dispatch_event, is_tls_server_handle, is_tls_socket_handle, js_tls_server_add_context,
-    js_tls_server_address, js_tls_server_close, js_tls_server_get_ticket_keys,
-    js_tls_server_listen, js_tls_server_set_secure_context, js_tls_server_set_ticket_keys,
-    js_tls_socket_export_keying_material, js_tls_socket_get_certificate, js_tls_socket_get_cipher,
-    js_tls_socket_get_ephemeral_key_info, js_tls_socket_get_finished,
-    js_tls_socket_get_peer_certificate, js_tls_socket_get_peer_finished,
-    js_tls_socket_get_peer_x509_certificate, js_tls_socket_get_protocol, js_tls_socket_get_session,
-    js_tls_socket_get_shared_sigalgs, js_tls_socket_get_x509_certificate,
-    js_tls_socket_is_session_reused, js_tls_socket_set_key_cert,
-    js_tls_socket_set_max_send_fragment, jsvalue_to_bytes, nanbox_handle, nanbox_str,
-    raw_handle_value, servers, sockets, turnloop_server, undefined, TAG_UNDEFINED_BITS,
+    dispatch_event, is_closed_tls_handle, is_tls_server_handle, is_tls_socket_handle,
+    js_tls_server_add_context, js_tls_server_address, js_tls_server_close,
+    js_tls_server_get_ticket_keys, js_tls_server_listen, js_tls_server_set_secure_context,
+    js_tls_server_set_ticket_keys, js_tls_socket_export_keying_material,
+    js_tls_socket_get_certificate, js_tls_socket_get_cipher, js_tls_socket_get_ephemeral_key_info,
+    js_tls_socket_get_finished, js_tls_socket_get_peer_certificate,
+    js_tls_socket_get_peer_finished, js_tls_socket_get_peer_x509_certificate,
+    js_tls_socket_get_protocol, js_tls_socket_get_session, js_tls_socket_get_shared_sigalgs,
+    js_tls_socket_get_x509_certificate, js_tls_socket_is_session_reused,
+    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment, jsvalue_to_bytes,
+    nanbox_handle, nanbox_str, raw_handle_value, server_tls, servers, sockets, turnloop_server,
+    undefined, TAG_UNDEFINED_BITS,
 };
 
 /// Whether `handle` is an established server-side connection whose turnloop
@@ -59,6 +60,9 @@ fn tls_server_method_name_static(method: &str) -> Option<&'static [u8]> {
         "addContext" => Some(b"addContext"),
         "getTicketKeys" => Some(b"getTicketKeys"),
         "setTicketKeys" => Some(b"setTicketKeys"),
+        "_getServerData" => Some(b"_getServerData"),
+        "_setServerData" => Some(b"_setServerData"),
+        "getConnections" => Some(b"getConnections"),
         "ref" => Some(b"ref"),
         "unref" => Some(b"unref"),
         _ => event_method_name_static(method),
@@ -108,6 +112,10 @@ unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
 }
 
 pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
+    // A program can count until the last connection of a closed server ends.
+    if method == "getConnections" && is_closed_tls_handle(handle) {
+        return true;
+    }
     if is_tls_server_handle(handle) {
         return tls_server_method_name_static(method).is_some();
     }
@@ -136,6 +144,14 @@ unsafe fn callback_bits(args: &[f64], idx: usize) -> i64 {
 }
 
 pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f64 {
+    if method == "getConnections" {
+        let connections = |server: &super::TlsServerState| server.active_connections;
+        let count = servers().lock().unwrap().get(&handle).map(connections);
+        let callback = args.first().copied().unwrap_or(undefined());
+        let count = count.unwrap_or(0) as f64;
+        perry_ext_net::native_transport::report_connections(undefined(), callback, count);
+        return nanbox_handle(handle);
+    }
     if is_tls_server_handle(handle) {
         match method {
             "listen" => {
@@ -169,6 +185,13 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 js_tls_server_set_ticket_keys(handle, callback_bits(args, 0));
                 return undefined();
             }
+            "_getServerData" => {
+                return perry_runtime::tls::js_tls_server_get_data(nanbox_handle(handle))
+            }
+            "_setServerData" => {
+                let data = args.first().copied().unwrap_or(undefined());
+                return perry_runtime::tls::js_tls_server_set_data(nanbox_handle(handle), data);
+            }
             "ref" | "unref" => return nanbox_handle(handle),
             _ => return dispatch_event(handle, method, args),
         }
@@ -191,6 +214,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
 
         match method {
             "write" if !args.is_empty() => {
+                perry_runtime::validators::refuse_key_chunk(args[0]);
                 if has_live_transport(handle) {
                     if let Some(bytes) = jsvalue_to_bytes(args[0]) {
                         turnloop_server::write(handle, bytes);
@@ -199,6 +223,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return f64::from_bits(TAG_UNDEFINED_BITS);
             }
             "end" => {
+                if let Some(chunk) = args.first() {
+                    perry_runtime::validators::refuse_key_chunk(*chunk);
+                }
                 if has_live_transport(handle) {
                     let bytes = args
                         .first()
@@ -491,6 +518,9 @@ mod static_method_name_tests {
                 "setSecureContext",
                 "getTicketKeys",
                 "setTicketKeys",
+                "_getServerData",
+                "_setServerData",
+                "getConnections",
                 "ref",
                 "unref",
             ],

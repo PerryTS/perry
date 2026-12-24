@@ -446,8 +446,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // refusal is too — a claim now costs a guard branch and nothing else,
             // which is exactly the deal element reads have always taken.
             //
-            // `tests/parity/typescript/type-erasure/test_gap_7853_declared_array_length_runtime_value.ts`
-            // and `test_gap_declared_field_type_refine_guarded.ts` are the
+            // `tests/parity/typescript/type-erasure/declared-array-length-runtime-value.ts`
+            // and `typescript/type-erasure/declared-field-type-refine-guarded.ts` are the
             // sabotage: both feed a `string[]`-declared local an array, a
             // string, a number, an array-like object with numeric and
             // non-numeric `length`, a function, a typed array, `null` and
@@ -826,6 +826,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 if property == "default" {
                     for install in crate::nm_install::namespace_value_dependencies(module_name) {
                         ctx.block().call_void(install, &[]);
+                    }
+                    if let Some(name) = crate::native_export_value::default_namespace(module_name) {
+                        let idx = ctx.strings.intern(name);
+                        let bytes = format!("@{}", ctx.strings.entry(idx).bytes_global);
+                        return Ok(ctx.block().call(
+                            DOUBLE,
+                            "js_native_module_default_namespace",
+                            &[(PTR, &bytes), (I64, &name.len().to_string())],
+                        ));
                     }
                 }
                 // `fs.promises` is backed by the `fs_promises` submodule

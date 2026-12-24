@@ -49,6 +49,16 @@ pub(super) unsafe fn dispatch_common(
         // the runtime bind helper; non-closure receivers fall back to the
         // prior conservative behavior of returning the receiver unchanged.
         "bind" | "call" | "apply" => {
+            // A class object reads the method off its chain first: a class it
+            // extends may hold a static of that name (ECMA-262 13.3.6.1).
+            if crate::object::class_registry::is_class_object_value(object) {
+                return super::function_shape::class_object_function_method_call(
+                    object,
+                    method_name,
+                    args_ptr,
+                    args_len,
+                );
+            }
             if let Some(result) =
                 dispatch_function_proto_method(object, method_name, args_ptr, args_len)
             {

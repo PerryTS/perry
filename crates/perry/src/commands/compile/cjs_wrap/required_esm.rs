@@ -124,6 +124,40 @@ pub(in crate::commands::compile) fn import_statement(
     format!("import * as {local} from {facade};")
 }
 
+/// Is the default export of `target`, an ES module source, what a `require` of
+/// the CommonJS file `published` from it returns? It is when that file assigns
+/// `module.exports` and does not mark itself `__esModule`, or assigns its own
+/// default (`module.exports = exports.default`).
+pub(super) fn stands_for_module_exports(target: &Path, published: &Path) -> bool {
+    if target == published {
+        return false;
+    }
+    let Ok(source) = std::fs::read_to_string(published) else {
+        return false;
+    };
+    if !super::detect::is_commonjs_file(&source, published) {
+        return false;
+    }
+    // Blank where `source` has a comment or a string, at the same offsets.
+    let code = super::detect::strip_comments_and_strings(&source);
+    let assigns = |value: &str| {
+        let value = perry_perex::tooling::Regex::new(&format!(r"^\s*{value}"));
+        perry_perex::tooling::Regex::new(r"\bmodule\.exports\s*=").is_ok_and(|re| {
+            re.find_iter(&code)
+                .filter_map(|m| source.get(m.end()..))
+                .any(|rest| value.as_ref().is_ok_and(|value| value.is_match(rest)))
+        })
+    };
+    if !assigns(r#"exports(?:\.default|\[["']default["']\])"#)
+        && (source.contains("__esModule") || !assigns("[^=\\s]"))
+    {
+        return false;
+    }
+    let mut names = Names::default();
+    names.collect(target, &mut Vec::new());
+    names.default && !names.module_exports
+}
+
 /// The target of a facade specifier.
 pub(in crate::commands::compile) fn facade_target(specifier: &str) -> Option<&Path> {
     specifier.strip_prefix(FACADE).map(Path::new)
@@ -199,6 +233,56 @@ mod tests {
             binds("const a = 1; export { a as 'module.exports', a as default };"),
             "import { \"module.exports\" as m } from './t.mts';"
         );
+    }
+
+    #[test]
+    fn the_published_file_decides_whether_a_default_export_is_the_module() {
+        let dir = tempfile::tempdir().unwrap();
+        let (target, published) = (dir.path().join("i.ts"), dir.path().join("i.js"));
+        let default = |source: &str, js: &str| {
+            std::fs::write(&target, source).unwrap();
+            std::fs::write(&published, js).unwrap();
+            stands_for_module_exports(&target, &published)
+        };
+        let source = "export default function f() {}";
+        assert!(default(source, "module.exports = function () {};"));
+        assert!(default(source, "module.exports = class {};"));
+        let marked = "exports.__esModule = true; exports.default = f;";
+        assert!(!default(source, marked));
+        for value in ["exports.default", "exports['default']"] {
+            let js = format!("{marked} module.exports = {value};");
+            assert!(default(source, &js), "{js}");
+        }
+        assert!(!default(
+            source,
+            "if (module.exports === x) exports.default = f;"
+        ));
+        assert!(!default(
+            "export const a = 1;",
+            "module.exports = { a: 1 };"
+        ));
+        for js in [
+            "// module.exports = f;\nexports.default = f;",
+            "/* module.exports = exports.default; */ exports.default = f;",
+            "exports.help = 'module.exports = f';",
+        ] {
+            assert!(!default(source, js), "{js}");
+        }
+        for js in [
+            "// é module.exports =\nmodule.exports = f;",
+            "module.exports = 'é';",
+        ] {
+            assert!(default(source, js), "{js}");
+        }
+        assert!(!stands_for_module_exports(&published, &published));
+        let module = dir.path().join("i.mjs");
+        for js in [
+            "// module.exports = f;\nexport default function f() {}",
+            "const c = (module) => { module.exports = 1; }; export default c;",
+        ] {
+            std::fs::write(&module, js).unwrap();
+            assert!(!stands_for_module_exports(&target, &module), "{js}");
+        }
     }
 
     #[test]

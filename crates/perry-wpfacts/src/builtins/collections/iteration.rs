@@ -187,7 +187,7 @@ pub(crate) const WK_ASYNC_ITERATOR: &str = "@@__perry_wk_asyncIterator";
 
 /// The values a builtin iterator yields, held in its `#elems` field: an
 /// all-keys read (`iterate`) sees them, a named read (`it.next`) does not.
-fn iter_elems(m: &mut Model, it: Tok) -> NodeId {
+pub(in crate::builtins) fn iter_elems(m: &mut Model, it: Tok) -> NodeId {
     let a = m.atom("#elems");
     m.field(it, a)
 }

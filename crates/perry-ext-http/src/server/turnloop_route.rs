@@ -46,6 +46,9 @@ pub(crate) enum RootedConnection {
     Closed,
 }
 impl RootedConnection {
+    pub(crate) fn is_h2(&self) -> bool {
+        matches!(self, Self::H2Session(_))
+    }
     fn socket(&self) -> Option<&RootedSocket> {
         match self {
             Self::Socket { owner } if owner.is_current() => Some(owner),
@@ -115,7 +118,7 @@ pub(crate) fn send_response_notified(
 }
 
 /// `res.flushHeaders()` / the first `res.write(...)`: start the stream. An
-/// HTTP/1 head is held back when `defer_head` is set (a corked first write);
+/// head is held back when `defer_head` is set (more follows in the same turn);
 /// an HTTP/2 stream has no message-level cork and sends its head now.
 pub(crate) fn begin_stream(
     conn: &RootedConnection,
@@ -124,7 +127,7 @@ pub(crate) fn begin_stream(
     defer_head: bool,
 ) -> bool {
     if let Some(h2) = conn.h2() {
-        crate::server::turnloop_h2::h2_begin_stream(h2, seq as u32, shape)
+        crate::server::turnloop_h2::h2_begin_stream(h2, seq as u32, shape, defer_head)
     } else {
         conn.socket().is_some_and(|socket| {
             crate::server::turnloop_serve::begin_stream(socket, seq, shape, defer_head)
@@ -154,15 +157,43 @@ pub(crate) fn http1_chunked(conn: &RootedConnection, seq: u64) -> Option<bool> {
         .map(|socket| crate::server::turnloop_serve::body_is_chunked(socket, seq))
 }
 
+/// Whether an HTTP/1 response sends no body whatever is written to it (`HEAD`,
+/// 204, 304).
+pub(crate) fn omits_body(conn: &RootedConnection, seq: u64) -> bool {
+    conn.socket()
+        .is_some_and(|socket| crate::server::turnloop_serve::omits_body(socket, seq))
+}
+
 /// A streaming `res.write(chunk)`: accepted with Node's backpressure answer,
 /// or `None` when the transport no longer owns the response.
 pub(crate) fn send_body(conn: &RootedConnection, seq: u64, bytes: &[u8]) -> Option<bool> {
+    send_body_notified(conn, seq, bytes, None)
+}
+
+/// [`send_body`] with the callback contract of [`send_response_notified`].
+pub(crate) fn send_body_notified(
+    conn: &RootedConnection,
+    seq: u64,
+    bytes: &[u8],
+    notify: Option<&mut dyn FnMut() -> f64>,
+) -> Option<bool> {
     if let Some(h2) = conn.h2() {
         crate::server::turnloop_h2::h2_send_body(h2, seq as u32, bytes)
     } else {
         conn.socket()
-            .filter(|socket| crate::server::turnloop_serve::send_body(socket, seq, bytes))
+            .filter(|socket| {
+                crate::server::turnloop_serve::send_body_notified(socket, seq, bytes, notify)
+            })
             .map(|_| writable_below_watermark(conn, seq))
+    }
+}
+
+/// The last chunk of a streaming body, ahead of its [`finish_body_notified`].
+pub(crate) fn send_last(conn: &RootedConnection, seq: u64, bytes: Vec<u8>) {
+    if let Some(h2) = conn.h2() {
+        crate::server::turnloop_h2::h2_hold_body(h2, seq as u32, bytes);
+    } else {
+        let _ = send_body(conn, seq, &bytes);
     }
 }
 

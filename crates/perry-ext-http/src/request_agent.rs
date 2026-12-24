@@ -268,9 +268,12 @@ fn settle_port(
         let is = |other: u16| port.as_deref().and_then(|port| port.parse().ok()) == Some(other);
         let explicit = headers.keys().any(|name| name.eq_ignore_ascii_case("host"));
         if !explicit && is(default) {
-            headers.insert("Host".to_string(), target.host.clone());
+            headers.insert("Host".to_string(), target.authority());
         } else if !explicit && is(scheme_port) {
-            headers.insert("Host".to_string(), format!("{}:{scheme_port}", target.host));
+            headers.insert(
+                "Host".to_string(),
+                format!("{}:{scheme_port}", target.authority()),
+            );
         }
     }
     target.url(port.as_deref())

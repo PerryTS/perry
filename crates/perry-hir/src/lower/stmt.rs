@@ -302,7 +302,7 @@ pub(crate) fn emit_for_of_pattern_binding(
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".for", var_ids, var_idx, out)
+    emit_named_pattern_binding(ctx, pat, source, ".for", false, var_ids, var_idx, out)
 }
 
 /// The same for a `catch` parameter.
@@ -313,7 +313,36 @@ pub(crate) fn emit_catch_pattern_binding(
     var_ids: &[(String, LocalId)],
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".catch", var_ids, &mut 0, out)
+    emit_named_pattern_binding(ctx, pat, source, ".catch", true, var_ids, &mut 0, out)
+}
+
+/// Give a catch parameter that a class in `body` captures a declaration at the
+/// head of the body. The parameter alone has none, and a capture shares the
+/// writes of a declared binding only (`shared_mutable_capture`).
+pub(crate) fn declare_captured_catch_param(
+    ctx: &mut LoweringContext,
+    param: Option<(LocalId, String)>,
+    body: &mut Vec<Stmt>,
+    byte_offset: u32,
+) -> Option<(LocalId, String)> {
+    let (id, name) = param?;
+    if !super::shared_mutable_capture::class_captures(body, id) {
+        return Some((id, name));
+    }
+    let caught = ctx.fresh_local();
+    body.insert(
+        0,
+        Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id,
+            name,
+            ty: Type::Any,
+            mutable: true,
+            init: Some(Expr::LocalGet(caught)),
+        },
+    );
+    Some((caught, format!("__caught_{caught}")))
 }
 
 /// `source_name` is V8's name for the variable that holds the source.
@@ -322,13 +351,23 @@ fn emit_named_pattern_binding(
     pat: &ast::Pat,
     source: Expr,
     source_name: &str,
+    assignable: bool,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
     if matches!(pat, ast::Pat::Array(_) | ast::Pat::Object(_)) && for_of_pattern_protocol_on() {
         let source_name = PatternSource::Named(source_name.to_string());
-        return emit_for_of_pattern_protocol(ctx, pat, source, &source_name, var_ids, var_idx, out);
+        return emit_for_of_pattern_protocol(
+            ctx,
+            pat,
+            source,
+            &source_name,
+            assignable,
+            var_ids,
+            var_idx,
+            out,
+        );
     }
     emit_for_of_pattern_binding_indexed(ctx, pat, source, var_ids, var_idx, out)
 }
@@ -392,6 +431,7 @@ fn emit_for_of_pattern_protocol(
     pat: &ast::Pat,
     source: Expr,
     source_name: &PatternSource,
+    assignable: bool,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
@@ -409,7 +449,7 @@ fn emit_for_of_pattern_protocol(
         })?;
     // The leaves of a `var` head are the function's bindings, which any other
     // statement may write.
-    let mutable = ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
+    let mutable = assignable || ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -899,7 +939,10 @@ fn lower_stmt_inner(
                                         let fn_name = fn_ident.sym.to_string();
                                         if let Some(mixin) = ctx.mixin_funcs.get(&fn_name).cloned()
                                         {
-                                            if call.args.len() == 1 {
+                                            if call.args.len() == 1
+                                                && call.args[0].spread.is_none()
+                                                && !ctx.assigned_bindings.module.contains(&fn_name)
+                                            {
                                                 if let ast::Expr::Ident(base_ident) =
                                                     call.args[0].expr.as_ref()
                                                 {
@@ -919,92 +962,21 @@ fn lower_stmt_inner(
                                                             new_class.super_class = Some(Box::new(
                                                                 ast::Expr::Ident(base_id),
                                                             ));
-                                                            let lowered_class = crate::lower_decl::lower_class_from_ast(
-                                                                ctx,
-                                                                &new_class,
-                                                                &bind_name,
-                                                                false,
-                                                            )?;
-                                                            // Issue #5952: the synthesized class is
-                                                            // registered under the BINDING name so
-                                                            // `new M()` / `instanceof M` resolve
-                                                            // statically, but its user-visible
-                                                            // `.name` is the class EXPRESSION's own
-                                                            // name — the empty string for the
-                                                            // canonical anonymous
-                                                            // `return class extends B {…}` (a
-                                                            // directly-returned class expression
-                                                            // gets no NamedEvaluation from the call
-                                                            // site's `const M =`). Record the
-                                                            // override so codegen registers the
-                                                            // spec name rather than the
-                                                            // registration key.
-                                                            ctx.class_display_names.insert(
-                                                                lowered_class.id,
-                                                                mixin
-                                                                    .class_expr_name
-                                                                    .clone()
-                                                                    .unwrap_or_default(),
-                                                            );
-                                                            // Issue #9079: `const Mixed2 =
-                                                            // mixin(Mixed)` — a mixin applied to a
-                                                            // previous mixin's RESULT. That base is
-                                                            // a lexical VALUE binding, so
-                                                            // `lower_class_from_ast` captures it as
-                                                            // `extends_expr` (a dynamic parent)
-                                                            // instead of a static class link. This
-                                                            // arm bound the synthesized class
-                                                            // WITHOUT the decl-time
-                                                            // `RegisterClassParentDynamic` its
-                                                            // sibling `const X = class {…}` path
-                                                            // above emits, so the class id got a
-                                                            // `js_get_dynamic_parent_value` in its
-                                                            // constructor and no registration to
-                                                            // answer it: `js_fetch_or_value_super`
-                                                            // fell back to the most-derived
-                                                            // receiver, re-selected the same class,
-                                                            // and recursed until the stack
-                                                            // overflowed — a SIGSEGV, not a wrong
-                                                            // value. Emit it here too, in source
-                                                            // order before the value binding, and
-                                                            // clone the extends expression before
-                                                            // `push_class_dedup` moves the class
-                                                            // out. A single-level `mixin(Root)`
-                                                            // extends a real class, keeps
-                                                            // `extends_expr` None, and is unchanged.
-                                                            let parent_register = lowered_class
-                                                                .extends_expr
-                                                                .clone()
-                                                                .map(|parent_expr| {
-                                                                    Stmt::Expr(
-                                                                        Expr::RegisterClassParentDynamic {
-                                                                            class_name: bind_name.clone(),
-                                                                            parent_expr,
-                                                                        },
-                                                                    )
-                                                                });
-                                                            push_class_dedup(module, lowered_class);
-                                                            if let Some(reg) = parent_register {
-                                                                module.init.push(reg);
-                                                            }
-                                                            ctx.class_expr_aliases.insert(
-                                                                bind_name.clone(),
-                                                                bind_name.clone(),
-                                                            );
-                                                            // Issue #5952: bind the VALUE too. The
-                                                            // sibling `const X = class {…}` arm
-                                                            // above ends with this call; this arm
-                                                            // used to `continue` straight from the
-                                                            // class synthesis, so `M` was never
-                                                            // bound — `typeof M` / `M.name` /
-                                                            // `String(M)` read an unassigned local
-                                                            // (undefined) even though `new M()` and
-                                                            // `instanceof M` worked (both key off
-                                                            // the class NAME, not the binding).
-                                                            emit_class_expression_value_binding(
-                                                                ctx, module, &bind_name, mutable,
-                                                                is_var,
-                                                            );
+                                                            let own_name =
+                                                                mixin.class_expr_name.clone();
+                                                            // A directly returned class expression gets
+                                                            // no name from the call site's binding: it
+                                                            // is its own or the empty string (#5952).
+                                                            class_expression_declarator::lower_class_value_binding(
+    ctx,
+    module,
+    &new_class,
+    own_name.clone(),
+    Some(own_name.unwrap_or_default()),
+    &bind_name,
+    mutable,
+    is_var,
+)?;
                                                             continue;
                                                         }
                                                     }
@@ -1312,26 +1284,14 @@ fn lower_stmt_inner(
                     // Inject static-field-init and static-block-call
                     // statements at the source position of the class
                     // declaration, INTERLEAVED in source order (see
-                    // `build_interleaved_static_init_stmts`) — per
-                    // ClassDefinitionEvaluation, static fields and static
+                    // `build_interleaved_static_init_stmts_after_computed_names`):
+                    // per ClassDefinitionEvaluation, static fields and static
                     // blocks are a single ordered evaluation pass, not all
-                    // fields followed by all blocks. This matters both for
-                    // observable ordering (test262 static-init-sequence.js)
-                    // and for a top-level const referenced by a later
-                    // field's initializer: the upfront `init_static_fields`
-                    // pass at codegen.rs:3449 runs before any user `Let`
-                    // bindings, so it captures unbound (undefined) values —
-                    // these inline statements re-run with the correct values
-                    // once we reach this point in source order. The
-                    // codegen-side fallback in `init_static_fields_late` is
-                    // kept for class expressions that bypass this
-                    // declaration path; it skips blocks already invoked via
-                    // this inline call.
+                    // fields followed by all blocks.
                     module.init.extend(
                         crate::lower_decl::build_interleaved_static_init_stmts_after_computed_names(
                             &class_decl.class.body,
                             &class.name,
-                            &class.fields,
                             &class.static_fields,
                             &class.static_methods,
                         ),
@@ -1862,7 +1822,7 @@ fn lower_stmt_inner(
                         pushed_catch_scope = true;
                     }
                 }
-                let mut catch_body = lower_block_stmt(ctx, &catch_clause.body)?;
+                let mut catch_body = lower_block_stmt_scoped(ctx, &catch_clause.body)?;
                 if pushed_catch_scope {
                     ctx.catch_param_scopes.pop();
                 }
@@ -1870,6 +1830,12 @@ fn lower_stmt_inner(
                     catch_body.insert(i, stmt);
                 }
                 ctx.exit_scope(scope_mark);
+                let param = declare_captured_catch_param(
+                    ctx,
+                    param,
+                    &mut catch_body,
+                    catch_clause.span.lo.0,
+                );
 
                 Some(CatchClause {
                     param,

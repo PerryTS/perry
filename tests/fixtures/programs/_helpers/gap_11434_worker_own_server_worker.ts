@@ -1,4 +1,4 @@
-// The worker half of test_gap_11434_worker_own_server.ts.
+// The worker half of node-suite/worker_threads/worker-own-server.ts.
 import net from 'node:net';
 import { parentPort } from 'node:worker_threads';
 

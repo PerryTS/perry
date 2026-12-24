@@ -162,3 +162,37 @@ fn sync_yield_star_pulls_through_runtime_and_reyields_inner_result() {
     assert!(!body.contains("js_iterator_delegate_step"));
     assert!(!body.contains("js_iterator_delegate_kind"));
 }
+
+/// `finally` bodies beside each other: an exit of one never runs another.
+#[test]
+fn sibling_finally_routes_grow_linearly() {
+    let size = |count: usize| {
+        let mut module = Module::new("finally_growth");
+        let mut function = async_generator_with_delegations(1, 0);
+        function.body = (0..count)
+            .map(|_| Stmt::Try {
+                byte_offset: 0,
+                body: vec![Stmt::Expr(Expr::Yield {
+                    byte_offset: 0,
+                    value: Some(Box::new(Expr::Number(1.0))),
+                    delegate: false,
+                })],
+                catch: None,
+                finally: Some(vec![Stmt::Expr(Expr::Yield {
+                    byte_offset: 0,
+                    value: Some(Box::new(Expr::Number(2.0))),
+                    delegate: false,
+                })]),
+                forof_completion: None,
+            })
+            .collect();
+        module.functions.push(function);
+        transform_generators(&mut module);
+        format!("{:?}", module.functions[0].body).len()
+    };
+    let (size_16, size_32) = (size(16), size(32));
+    assert!(
+        size_32 < size_16 * 5 / 2,
+        "doubling the finally count grew transformed HIR from {size_16} to {size_32} bytes"
+    );
+}

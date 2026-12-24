@@ -418,6 +418,14 @@ fn diagnostics_follow_process_report_not_a_binding_named_report() {
     }
 }
 
+/// The copy a pod parameter gets is made by the structured clone codec.
+#[test]
+fn a_pod_type_selects_the_clone_codec() {
+    let source = "import { u32, type pod } from \"perry/native\"; type F = pod<{ n: u32 }>; \
+                  function f(v: F) { v.n = u32(2); } const a: F = { n: u32(1) }; f(a);";
+    assert!(detect_for_source(source).uses_thread_codec);
+}
+
 /// Every spelling through which an `uncaughtException` listener or capture
 /// callback can be registered on `process`, and none for other programs.
 #[test]
@@ -431,8 +439,11 @@ fn a_program_that_may_take_an_uncaught_error_is_detected() {
         "for (const name of process.argv) { process.addListener(name as any, () => {}); }",
         "function f(name: any) { return () => process.prependListener(name, () => {}); } f(1)();",
         "import proc from \"node:process\"; proc.once(proc.argv[2] as any, () => {});",
+        "process?.on((process.argv[2] ?? \"uncaughtException\") as any, () => {});",
+        "process.on?.(process.argv[2] as any, () => {});",
     ] {
-        assert!(detect_for_source(source).may_take_uncaught, "{source}");
+        let ctx = detect_for_source(source);
+        assert!(ctx.may_take_uncaught && ctx.uses_os, "{source}");
     }
     for source in [
         "console.log(1);",
@@ -918,18 +929,18 @@ fn mathc4_pair_features_equal_the_final_hir() {
     set.namespace_pairs = true;
     perry_hir::set_patched_builtins(std::sync::Arc::new(set));
     for source in [
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_after.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_chain.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_defprop.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_globalkey.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_global.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_local.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_nowrite.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_alias.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_assign.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_computed.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_escape_alias.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_escape.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-after.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-chain.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-defprop.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-globalkey.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-global.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-local.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-nowrite.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-alias.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-assign.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-computed.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-escape-alias.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-escape.ts"),
         "console.log(globalThis.JSON.parse(process.argv[2] ?? \"1\"), Reflect.ownKeys(new Proxy({}, {})), Math.cos(0));",
     ] {
         let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");

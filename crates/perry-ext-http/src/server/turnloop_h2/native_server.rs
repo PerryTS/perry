@@ -47,11 +47,8 @@ pub(super) fn with_session<R>(session: i64, f: impl FnOnce(&mut H2Conn) -> R) ->
         )
     })?;
     // The borrow ends before writes, TLS processing, GC or event callbacks.
-    for bytes in wire {
-        if !socket.is_current() {
-            return Some(result);
-        }
-        if net::write(socket.value(), &bytes, 0).is_err() {
+    if !wire.is_empty() && socket.is_current() {
+        if net::write(socket.value(), &conn::joined(wire), 0).is_err() {
             net::destroy(socket.value());
             return Some(result);
         }
@@ -72,7 +69,7 @@ unsafe fn release(owner: f64) {
         codec.destroyed = true;
         let streams: Vec<_> = codec.streams.iter().map(|stream| stream.h2_id).collect();
         for stream in streams {
-            super::stream::terminate(codec, stream, Some("ECONNRESET"));
+            super::stream::terminate(codec, stream, true);
         }
         codec.session_handle
     });
@@ -143,7 +140,8 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 closing: false,
                 read_eof: false,
                 destroyed: false,
-                queued_opens: Vec::new(),
+                shutdown_due: false,
+                last_pending: 0,
                 allow_http1,
                 settings,
                 preface_done: false,

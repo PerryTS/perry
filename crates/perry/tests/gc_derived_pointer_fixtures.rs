@@ -1,15 +1,15 @@
 //! Derived GC pointers under a moving collection: the two fixtures of the
 //! late statepoint rewrite (rewrite-statepoints-for-gc after the optimizer).
 //!
-//! * `test_gap_gc_derived_push_loop`: the GC owner's push loop. `a[i]` is
+//! * `language/array/gc/derived-push-loop`: the GC owner's push loop. `a[i]` is
 //!   read before and after `out.push(...)`, whose growth allocates; every
 //!   collection in the loop moves `a`'s element storage. An element address
 //!   computed before a safepoint and used after it reads the old copy.
-//! * `test_gap_gc_receiver_handle_relocation`: the run receiver handle of
+//! * `language/class/gc/receiver-handle-relocation`: the run receiver handle of
 //!   `class_guard_memo`, the derived reference with a nonzero offset from its
 //!   base. A getter on some receivers runs user code inside the run's miss
 //!   call, so a collection moves the receiver while the handle is live.
-//! * `test_gap_gc_index_append_grow`: R-APPEND-GROW. Index appends into full
+//! * `language/array/gc/index-append-grow`: R-APPEND-GROW. Index appends into full
 //!   arrays grow through `js_array_grow_for_push` right after the stored
 //!   value's allocation; the grown head is written back to the binding and
 //!   every later read and store goes through it while collections move it.
@@ -136,8 +136,8 @@ fn run_fixture(source: &str, node_oracle: &str) {
 #[test]
 fn push_loop_element_reads_follow_the_moved_array() {
     run_fixture(
-        include_str!("../../../tests/parity/language/array/test_gap_gc_derived_push_loop.ts"),
-        // node tests/parity/language/array/test_gap_gc_derived_push_loop.ts
+        include_str!("../../../tests/parity/language/array/gc/derived-push-loop.ts"),
+        // node tests/parity/language/array/gc/derived-push-loop.ts
         "813884880\n",
     );
 }
@@ -145,10 +145,8 @@ fn push_loop_element_reads_follow_the_moved_array() {
 #[test]
 fn run_receiver_handle_follows_the_moved_receiver() {
     run_fixture(
-        include_str!(
-            "../../../tests/parity/language/class/test_gap_gc_receiver_handle_relocation.ts"
-        ),
-        // node tests/parity/language/class/test_gap_gc_receiver_handle_relocation.ts
+        include_str!("../../../tests/parity/language/class/gc/receiver-handle-relocation.ts"),
+        // node tests/parity/language/class/gc/receiver-handle-relocation.ts
         "24005000\n",
     );
 }
@@ -156,8 +154,8 @@ fn run_receiver_handle_follows_the_moved_receiver() {
 #[test]
 fn index_append_grow_follows_the_moved_array() {
     run_fixture(
-        include_str!("../../../tests/parity/language/array/test_gap_gc_index_append_grow.ts"),
-        // node tests/parity/language/array/test_gap_gc_index_append_grow.ts
+        include_str!("../../../tests/parity/language/array/gc/index-append-grow.ts"),
+        // node tests/parity/language/array/gc/index-append-grow.ts
         "310800463\n",
     );
 }

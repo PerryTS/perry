@@ -6,6 +6,9 @@ pub(super) struct ClientRequestSurfaceState {
     pub(super) destroyed: bool,
     /// `url` as the constructor parsed it, until the transport takes it.
     pub(super) parsed_url: Option<url::Url>,
+    /// The request-target where it is not the path of `url`
+    /// ([`crate::request_target::Target::written`]).
+    pub(super) written_target: Option<String>,
 }
 
 unsafe extern "C" {
@@ -259,7 +262,19 @@ fn header_names(handle: Handle, raw: bool) -> Vec<String> {
     names
 }
 
-pub(crate) fn set_header(handle: Handle, name: &str, value: String) {
+pub(crate) fn set_header(handle: Handle, name: &str, value: f64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let value = scope.root_nanbox(value);
+    header_values::validate(name, value.get());
+    let separator = match name.eq_ignore_ascii_case("cookie") {
+        true => "; ",
+        false => ", ",
+    };
+    let value = header_values::joined(value.get(), separator);
+    // An object can give another text each time: the one that is sent counts.
+    if !header_values::header_value_bytes_valid(value.as_bytes()) {
+        header_values::throw_invalid_char("header content", name);
+    }
     if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
         if let Some(existing) = find_header_key(req, name) {
             req.headers.remove(&existing);
@@ -463,6 +478,29 @@ pub extern "C" fn js_http_client_request_abort(handle: Handle) -> f64 {
     undefined_value()
 }
 
+fn response_is_open(incoming: Handle) -> bool {
+    perry_ffi::with_handle::<IncomingMessageHandle, _, _>(incoming, |im| {
+        !im.complete && !im.read.destroyed
+    })
+    .unwrap_or(false)
+}
+
+/// The end of a request the program aborted, after its `'abort'`. A response
+/// under way closes with it.
+pub(crate) unsafe fn end_aborted(handle: Handle) {
+    let incoming = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.incoming_handle)
+        .unwrap_or(0);
+    unsafe {
+        if response_is_open(incoming) {
+            client_incoming_read::mark_destroyed(incoming);
+            finish_agent_request(handle, false);
+            client_events::handle_response_destroyed_event(handle);
+        } else {
+            end_request(handle);
+        }
+    }
+}
+
 /// Take down the socket of a request whose response was destroyed unread. The
 /// response's queued edges emit the request's `'close'`; until then
 /// `req.destroyed` is false, as in Node.
@@ -488,41 +526,44 @@ pub(crate) fn close_is_owed(handle: Handle) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) -> Handle {
+pub extern "C" fn js_http_client_request_destroy(handle: Handle, error: f64) -> Handle {
     if !is_client_request_handle(handle) {
         return handle;
     }
+    let given = !matches!(error.to_bits(), TAG_UNDEFINED | TAG_NULL);
     let already = with_state_mut(handle, |state| {
         std::mem::replace(&mut state.destroyed, true)
     });
     if already || close_is_owed(handle) {
         return handle;
     }
-    // #4909 — Node teardown: destroying an in-flight request (sent, no
-    // response yet) emits the coded ECONNRESET "socket hang up" on
-    // `'error'`, then `'close'`. Once a response is streaming, Node aborts
-    // the response instead (`PendingHttpEvent::ResponseDestroyed`). A request
-    // that never went out, or whose response completed, just gets the
-    // (once-only) `'close'`.
+    // Node: a request without a response, sent or not, emits the error it was
+    // given, or the coded ECONNRESET "socket hang up", then `'close'`. Once a
+    // response is streaming, that one is aborted instead
+    // (`PendingHttpEvent::ResponseDestroyed`). A request whose response
+    // completed just gets the (once-only) `'close'`.
     let mut socket_due = false;
     let (in_flight, incoming) = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         let was_completed = req.completed;
         req.completed = true;
+        if given && !was_completed {
+            req.program_error_bits = error.to_bits();
+        }
         socket_due = !was_completed && req.socket_due;
-        let open = !was_completed && req.ended;
         (
-            open && req.incoming_handle == 0,
-            if open { req.incoming_handle } else { 0 },
+            !was_completed && req.incoming_handle == 0,
+            if was_completed {
+                0
+            } else {
+                req.incoming_handle
+            },
         )
     })
     .unwrap_or((false, 0));
     if socket_due {
         return handle;
     }
-    let response_open = incoming != 0
-        && perry_ffi::with_handle::<IncomingMessageHandle, _, _>(incoming, |im| !im.complete)
-            .unwrap_or(false);
-    if response_open {
+    if incoming != 0 && response_is_open(incoming) {
         client_incoming_read::mark_destroyed(incoming);
         crate::client_turnloop::cancel(handle);
         unsafe {
@@ -533,7 +574,7 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
         });
         return handle;
     }
-    if in_flight {
+    if in_flight && !given {
         hang_up(handle);
     }
     // Node destroys the socket: the peer sees the close, and nothing more of
@@ -623,6 +664,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "once" => Some(b"once"),
         "addListener" => Some(b"addListener"),
         "prependListener" => Some(b"prependListener"),
+        "prependOnceListener" => Some(b"prependOnceListener"),
         "removeListener" => Some(b"removeListener"),
         "off" => Some(b"off"),
         "removeAllListeners" => Some(b"removeAllListeners"),
@@ -631,6 +673,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "setHeader" => Some(b"setHeader"),
         "setTimeout" => Some(b"setTimeout"),
         "listenerCount" => Some(b"listenerCount"),
+        "listeners" => Some(b"listeners"),
+        "rawListeners" => Some(b"rawListeners"),
         "getHeader" => Some(b"getHeader"),
         "hasHeader" => Some(b"hasHeader"),
         "removeHeader" => Some(b"removeHeader"),
@@ -668,26 +712,13 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "host" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             let host = url::Url::parse(&req.url)
                 .ok()
-                .and_then(|u| u.host_str().map(|s| s.to_string()))
+                .and_then(|u| crate::request_target::bare_host(&u).map(String::from))
                 .unwrap_or_default();
             string_value(&host)
         })
         .unwrap_or_else(undefined_value),
         "path" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let path = url::Url::parse(&req.url)
-                .map(|u| {
-                    let mut path = u.path().to_string();
-                    if path.is_empty() {
-                        path.push('/');
-                    }
-                    if let Some(q) = u.query() {
-                        path.push('?');
-                        path.push_str(q);
-                    }
-                    path
-                })
-                .unwrap_or_default();
-            string_value(&path)
+            string_value(&crate::request_target::path(req))
         })
         .unwrap_or_else(undefined_value),
         // #4909 — `out.constructor.name` discrimination (the corpus
@@ -741,7 +772,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
         },
         "setHeader" => {
             let name = string_arg(args, 0).unwrap_or_default();
-            let value = string_arg(args, 1).unwrap_or_default();
+            let value = args.get(1).copied().unwrap_or_else(undefined_value);
             set_header(handle, &name, value);
             handle_value(handle)
         }
@@ -839,7 +870,10 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             array.get()
         }
         "abort" => js_http_client_request_abort(handle),
-        "destroy" => handle_value(js_http_client_request_destroy(handle, undefined_value())),
+        "destroy" => {
+            let error = args.first().copied().unwrap_or_else(undefined_value);
+            handle_value(js_http_client_request_destroy(handle, error))
+        }
         // #4909 — the dynamic path (an untyped `out` parameter). The
         // statically-typed route registers through `js_http_on`.
         "on" | "addListener" | "prependListener" => {
@@ -858,21 +892,23 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             }
             handle_value(handle)
         }
-        "once" => {
+        "once" | "prependOnceListener" => {
             let event = string_arg(args, 0).unwrap_or_default();
             let callback = client_outgoing::callback_from_bits(arg_bits(1));
             if !event.is_empty() && callback != 0 {
                 let raw_wrapper = create_client_once_wrapper(handle, &event, callback, false);
                 with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                    request
-                        .listeners
-                        .entry(event.clone())
-                        .or_default()
-                        .push(ClientEventListener {
-                            callback,
-                            raw_wrapper,
-                            once: true,
-                        });
+                    let listeners = request.listeners.entry(event.clone()).or_default();
+                    let listener = ClientEventListener {
+                        callback,
+                        raw_wrapper,
+                        once: true,
+                    };
+                    if method == "once" {
+                        listeners.push(listener);
+                    } else {
+                        listeners.insert(0, listener);
+                    }
                 });
             }
             handle_value(handle)

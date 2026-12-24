@@ -1,4 +1,4 @@
-// Helper for test_issue_6087_builtin_name_collision.ts.
+// Helper for language/module/builtin-name-collision.ts.
 //
 // Every function here is deliberately named after a row in one of the
 // name-keyed perry/* dispatch tables (PERRY_SYSTEM_TABLE,

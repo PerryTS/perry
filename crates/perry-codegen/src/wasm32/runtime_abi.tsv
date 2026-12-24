@@ -420,9 +420,9 @@ js_async_local_storage_run	f64	i64,f64,f64,i64
 js_async_local_storage_static_bind_direct	f64	f64,i64
 js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
-js_async_module_configure	void	i64,i64,i64,i64,i64,i64
+js_async_module_configure	void	i64,i64,i64,i64,i64
 js_async_module_entry	void	i64
-js_async_module_entry_reporting	void	i64
+js_async_module_entry_reporting	void	i64,i32s
 js_async_module_import	f64	i64
 js_async_module_require	void	i64
 js_async_module_visit	void	i64,i64,i64
@@ -772,8 +772,12 @@ js_bun_gc	f64	f64
 js_bun_generate_heap_snapshot	f64	f64,f64
 js_bun_glob_new	f64	f64
 js_bun_hash	f64	f64,f64
-js_bun_http_request_from_json	f64	ptr,ptr,usize
+js_bun_http_body_cancel	void	f64
+js_bun_http_body_read	ptr	f64
+js_bun_http_body_take	i32s	ptr,ptr,ptr
+js_bun_http_request_from_json	f64	ptr,ptr,usize,f64
 js_bun_http_response_body_error	f64	f64
+js_bun_http_response_reader	f64	f64
 js_bun_http_response_snapshot_json	ptr	f64
 js_bun_jsc_heap_stats	f64	f64
 js_bun_platform_enabled	i32s	
@@ -871,6 +875,7 @@ js_class_capture_value_for_receiver	f64	f64,i32u,i32u
 js_class_capture_value_or	f64	i32u,i32u,f64
 js_class_computed_field_key	f64	f64,i32u,ptr,usize
 js_class_constructor_called	f64	ptr,i64
+js_class_constructor_home	f64	i32u
 js_class_direct_method_owner	f64	f64,i32u
 js_class_env_current	f64	f64,i32u
 js_class_env_evaluate	void	i32u,f64,f64
@@ -1197,8 +1202,7 @@ js_crypto_random_bytes_buffer	ptr	f64
 js_crypto_random_bytes_hex	ptr	f64
 js_crypto_random_fill_async	f64	f64,f64,f64,f64
 js_crypto_random_fill_sync	f64	f64,f64,f64
-js_crypto_random_int	f64	f64,f64
-js_crypto_random_int_async	f64	f64,f64,f64
+js_crypto_random_int_call	f64	f64,f64,f64
 js_crypto_random_nonce	ptr	
 js_crypto_random_uuid	ptr	f64
 js_crypto_random_uuidv7	ptr	
@@ -1478,10 +1482,10 @@ js_event_emitter_object_new	f64	f64
 js_event_emitter_subclass_init	f64	f64,f64
 js_event_loop_check_phase	i32s	
 js_event_loop_close_phase	void	
+js_event_loop_due_phases	void	
 js_event_loop_host_driven	i32s	
 js_event_loop_poll_callbacks	i32s	
-js_event_loop_poll_nowait	void	
-js_event_loop_poll_wait	void	
+js_event_loop_poll_phases	void	i32s
 js_event_loop_timers_phase	i32s	
 js_event_new	ptr	f64,f64,i32u
 js_event_subclass_init	f64	f64,f64,f64,i32u,i32u
@@ -2012,7 +2016,7 @@ js_http_server_message_class	f64	f64,bool
 js_http_server_optimize_key	f64	
 js_http_server_response_key	f64	
 js_http_server_unique_key	f64	
-js_http_set_header	i64	i64,ptr,ptr
+js_http_set_header	i64	i64,ptr,i64
 js_http_set_timeout	i64	i64,f64
 js_http_set_timeout_full	i64	i64,f64,i64
 js_http_setter_noop	f64	f64
@@ -2328,6 +2332,7 @@ js_native_call_method_str_key	f64	f64,i64,ptr,usize
 js_native_call_method_text	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_call_method_value	f64	f64,f64,ptr,usize
 js_native_call_method_value_apply	f64	f64,f64,i64
+js_native_call_method_value_apply_text	f64	f64,f64,i64,ptr
 js_native_call_method_value_text	f64	f64,f64,ptr,usize,ptr
 js_native_call_value	f64	f64,i64,ptr,usize
 js_native_handle_dispose	i32s	f64
@@ -2341,9 +2346,11 @@ js_native_language_call	f64	f64,f64,ptr,usize
 js_native_memory_copy	void	i64,i64
 js_native_memory_fill_u32	void	i64,f64
 js_native_module_bind_method	f64	f64,ptr,usize
+js_native_module_default_namespace	f64	ptr,usize
 js_native_module_esm_export_value	f64	f64,f64
 js_native_module_named_esm_export_value	f64	f64,f64
 js_native_module_property_by_name	f64	ptr,usize,ptr,usize
+js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
 js_native_pod_view_length	f64	f64
 js_native_this_alias	f64	f64
@@ -3567,7 +3574,7 @@ js_readable_stream_pipe_through_validate	f64	f64,f64,f64,f64
 js_readable_stream_pipe_to	ptr	f64,f64,f64
 js_readable_stream_subclass_init	f64	f64,ptr,usize
 js_readable_stream_tee	f64	f64
-js_readable_stream_values	f64	f64
+js_readable_stream_values	f64	f64,f64
 js_reader_cancel	ptr	f64,f64
 js_reader_closed	ptr	f64
 js_reader_read	ptr	f64
@@ -3815,6 +3822,7 @@ js_run_agent_pumps	i32s
 js_run_entry	void	i64,i32s
 js_run_module_init_catching	void	i64
 js_run_module_init_guarded	void	i64,i64
+js_run_native_callback_checkpoint	i32s	
 js_run_stdlib_pump	void	
 js_runtime_component_io_ops	ptr	
 js_runtime_describe_received	f64	f64
@@ -4414,6 +4422,8 @@ js_text_encoding_stream_new	f64
 js_this_coerce_sloppy	f64	f64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
+js_thread_global_read_refused	void	f64,ptr,i32u
+js_thread_global_write_refused	void	ptr,i32u
 js_thread_has_pending	i32s	
 js_thread_parallel_filter	f64	f64,f64
 js_thread_parallel_filter_with_literals	f64	f64,f64,i64
@@ -4456,6 +4466,7 @@ js_timer_tick	i32s
 js_timer_tick_if_refed	i32s	
 js_timer_unref	void	i64
 js_timer_validate_callback	i64	f64,i32s
+js_tls_ask_identity	f64	f64,ptr,usize,ptr,usize,ptr,usize,ptr,usize,i32s,ptr
 js_tls_check_server_identity	f64	f64,f64
 js_tls_client_attach_socket_prototype	void	i64
 js_tls_client_certificate	f64	i64,i32s,f64
@@ -4471,12 +4482,15 @@ js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
 js_tls_create_server	i64	i64,i64
 js_tls_default_ca_is_configured	i32s	
+js_tls_default_ca_version	i64	
+js_tls_defaults_are_changed	i32s	
 js_tls_effective_version_mask	i32s	f64
 js_tls_get_ca_certificates	f64	f64
 js_tls_get_certificate_compression_algorithms	f64	
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
@@ -4487,6 +4501,7 @@ js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
 js_tls_server_close	i64	i64,i64
 js_tls_server_event_names	ptr	i64
+js_tls_server_get_data	f64	f64
 js_tls_server_get_ticket_keys	f64	i64
 js_tls_server_listen	i64	i64,f64,i64,i64
 js_tls_server_listener_count	f64	i64,i64
@@ -4494,6 +4509,7 @@ js_tls_server_on	i64	i64,i64,i64
 js_tls_server_once	i64	i64,i64,i64
 js_tls_server_remove_all_listeners	i64	i64,i64
 js_tls_server_remove_listener	i64	i64,i64,i64
+js_tls_server_set_data	f64	f64,f64
 js_tls_server_set_secure_context	void	i64,i64
 js_tls_server_set_ticket_keys	void	i64,i64
 js_tls_set_default_ca_certificates	f64	f64
@@ -4515,6 +4531,7 @@ js_tls_socket_set_max_send_fragment	f64	i64,f64
 js_tls_tlssocket_constructor	i64	i64,i64
 js_tls_validate_connect_options	void	f64
 js_tls_validate_positional_connect_options	void	f64
+js_tls_with_default_ca	void	ptr,ptr
 js_to_integer_or_infinity	f64	f64
 js_to_numeric	f64	f64
 js_to_primitive	f64	f64,i32s
@@ -5399,6 +5416,7 @@ perry_component_frame_task_ready	i32s	ptr
 perry_component_frame_task_resume	i32s	ptr,ptr,ptr
 perry_component_frame_u64	i32u	ptr,i64
 perry_create_family	f64	ptr,f64
+perry_current_agent	i64	
 perry_date_install_host_timezone_v1	i32u	ptr
 perry_date_timezone_changed_v1	void	
 perry_debug_trace_init	void	i64,ptr,i64

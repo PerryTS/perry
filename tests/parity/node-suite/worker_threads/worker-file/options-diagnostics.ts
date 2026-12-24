@@ -9,7 +9,7 @@ const limitKeys = [
   "stackSizeMb",
 ];
 
-const worker = new Worker("./options-diagnostics-worker.cjs", {
+const worker = new Worker("./fixtures/options-diagnostics-worker.cjs", {
   workerData: { label: "perry", count: 7 },
   name: "surface-worker",
   resourceLimits: {

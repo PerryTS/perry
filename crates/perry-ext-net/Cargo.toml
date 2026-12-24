@@ -26,6 +26,13 @@ turnloop-tls.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 rustls-pemfile.workspace = true
+perry-base64.workspace = true
+# The session tickets of servers.
+ring = "0.17"
+# The `pfx` option and keys with a passphrase.
+p12 = "0.6"
+# HMAC-SHA1 is what PBKDF2 uses when an encrypted key names no other.
+pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "sha1-insecure"] }
 # OpenSSL's rules on a chain, and the DER parser they use.
 perry-x509.workspace = true
 x509-cert = { version = "0.3", default-features = false }

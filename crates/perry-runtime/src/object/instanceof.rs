@@ -62,6 +62,10 @@ fn small_native_handle_id(value: f64) -> Option<i64> {
     None
 }
 
+/// The most Proxies of Proxies `instanceof` looks through to the target. Each
+/// is older than the one around it, so the limit only stops a damaged chain.
+const MAX_PROXY_LAYERS: usize = 1 << 16;
+
 /// OrdinaryHasInstance step 3 (ECMA-262 7.3.21) for the `instanceof` entry
 /// points: "If Type(O) is not Object, return false." Checked AFTER a
 /// user-defined `@@hasInstance` has had its turn (that hook may legitimately
@@ -896,6 +900,50 @@ mod null_lhs_tests {
                 lhs.to_bits()
             );
         }
+    }
+}
+
+/// A class's lifted `static [Symbol.hasInstance]` gets the left operand itself:
+/// a Proxy arrives as the Proxy, through both entries.
+#[cfg(test)]
+mod lifted_hook_operand_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    const HOOKED: u32 = 61_796;
+
+    thread_local! {
+        static SEEN: Cell<u64> = const { Cell::new(0) };
+    }
+
+    extern "C" fn record_operand(value: f64) -> f64 {
+        SEEN.with(|seen| seen.set(value.to_bits()));
+        f64::from_bits(crate::value::TAG_TRUE)
+    }
+
+    #[test]
+    fn a_lifted_hook_is_handed_the_proxy() {
+        let _live = crate::gc::GcSuppressScope::new();
+        crate::object::class_registry::register_class(HOOKED, 0);
+        unsafe {
+            crate::object::js_register_class_has_instance(HOOKED, record_operand as usize as i64);
+        }
+        let object =
+            || crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+        let proxy = crate::proxy::js_proxy_new(object(), object());
+        assert_eq!(
+            js_instanceof(proxy, HOOKED).to_bits(),
+            crate::value::TAG_TRUE
+        );
+        assert_eq!(SEEN.with(Cell::get), proxy.to_bits());
+
+        SEEN.with(|seen| seen.set(0));
+        let class = crate::object::native_module::class_constructor_ref_value(HOOKED);
+        assert_eq!(
+            js_instanceof_dynamic(proxy, class).to_bits(),
+            crate::value::TAG_TRUE
+        );
+        assert_eq!(SEEN.with(Cell::get), proxy.to_bits());
     }
 }
 

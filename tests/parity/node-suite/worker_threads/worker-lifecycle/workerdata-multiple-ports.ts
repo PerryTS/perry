@@ -8,7 +8,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 const first = new MessageChannel();
 const second = new MessageChannel();
-const worker = new Worker("./workerdata-multiple-ports-worker.cjs", {
+const worker = new Worker("./fixtures/workerdata-multiple-ports-worker.cjs", {
   workerData: { first: first.port1, second: second.port1 },
   transferList: [first.port1, second.port1],
 });

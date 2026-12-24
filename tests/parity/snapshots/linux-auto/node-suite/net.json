@@ -57,6 +57,20 @@
       "reason": "",
       "status": "parity_fail"
     },
+    "node-suite/net/module-surface": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/net/net-constructor-class-identity": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
     "node-suite/net/server/get-connections": {
       "added": "2026-11-03",
       "category": "untriaged",
@@ -64,28 +78,14 @@
       "reason": "",
       "status": "parity_fail"
     },
+    "node-suite/net/socket-cork-destroy": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
     "node-suite/net/socket/destroy-and-reset": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/test_gap_net_constructor_class_identity": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/test_issue_10526_socket_cork_destroy": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/test_parity_net": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,

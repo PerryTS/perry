@@ -112,22 +112,53 @@ scripts/dev_build.sh clone ../built-worktree   # first, in a new worktree
 scripts/dev_build.sh                           # perry, the archives, their sidecars
 scripts/dev_build.sh test perry-ext-http       # one crate's unit tests
 scripts/dev_build.sh instr                     # the instrumented archives
+scripts/dev_build.sh clean                     # delete what the current build does not use
 ```
 
 - `libperry_stdlib.a` bundles `perry-ext-http`, `-net`, `-ws`, `-zlib` and
   `-bcrypt`. Adding `-p perry-ext-http` or the `external-http-*-pump` features
   to the build changes nothing.
-- Do not set `CARGO_INCREMENTAL=0`. The realm generators read the sources of
-  every crate linked with the runtime, so an edit in `perry-stdlib` or a
-  `perry-ext-*` crate makes Cargo compile `perry-runtime` and the compiler
-  again, in full without the incremental cache.
+- A program that imports `better-sqlite3`, `argon2`, `sharp` or another package
+  with an archive of its own needs that archive from one Cargo graph with the
+  stdlib. Built alone, it holds a second copy of `perry-ffi`, and programs fail
+  with `Invalid native property owner`. The script leaves it out because it
+  changes the features of the stdlib. Build it once, then run the script again:
+
+  ```bash
+  cargo build --profile perry-dev -p perry -p perry-runtime-static \
+    -p perry-stdlib-static -p perry-ext-better-sqlite3
+  ```
+
+- `--no-incremental` before the command (`scripts/dev_build.sh --no-incremental`)
+  builds without the incremental cache, which takes about 30 GB per worktree.
+  Use it in a worktree that builds a tree once, such as a pull request to check.
+  Building an unchanged tree again still compiles nothing, but a one-line edit
+  in `perry-runtime` compiles 18 workspace crates in full, the compiler
+  included: the realm generators read the sources of every crate linked with
+  the runtime. Keep the default where you edit.
+- Cargo keys its artifacts on that choice, so the worktree remembers it for
+  every command of the script, and a built worktree refuses the other one. To
+  change it, run `scripts/dev_build.sh --no-incremental clean`, or
+  `--incremental clean` for the way back. The script ignores
+  `CARGO_INCREMENTAL`; a plain `cargo` command in a worktree without the cache
+  needs `CARGO_INCREMENTAL=0`.
+- `clean` builds, then deletes what that build does not use: old variants under
+  `target/perry-dev/build` (the next `test` compiles its own again),
+  `target-instr`, and the incremental cache of a worktree that opted out. The
+  `_instr` archives stay. It deletes nothing while a process has files open in
+  `target` or `target-instr`.
+- A build that changes the runtime or stdlib archive deletes the `_instr`
+  archives, which no longer match it; run `instr` again when you need them.
 - `scripts/rustc_cutoff.py`, which the script sets as `RUSTC_WRAPPER`, skips a
   workspace crate when everything `rustc` read last time has the same content,
   and compiles the others with the parallel frontend (`-Zthreads=8`).
 - `clone` starts `target/perry-dev` from an APFS clone of a built worktree,
   which copies no data. Both worktrees must read the same Cargo configuration:
   one nested in another checkout also loads that checkout's
-  `.cargo/config.toml`, and shares nothing with one that is not.
+  `.cargo/config.toml`, and shares nothing with one that is not. The new
+  worktree makes the same choice about the incremental cache. With the other one
+  (`scripts/dev_build.sh --no-incremental clone <worktree>`) its first build
+  reuses only the third-party crates, and the cache is not copied.
 
 ### Faster development rebuilds with Blaze
 

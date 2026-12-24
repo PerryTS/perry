@@ -3,8 +3,8 @@
 //! accessors defined under that key, on the object or its chain, with the
 //! object as `this` (ECMA-262 23.1.3, the Array.prototype algorithms). The
 //! receivers are `any`, so each call stays a call of the native, not an HIR
-//! array fold. CXCHK0 gap witnesses test_gap_array_adaptive_sort,
-//! test_gap_array_shift_observable, test_gap_array_some_callback_arity.
+//! array fold. CXCHK0 gap witnesses language/array/array-adaptive-sort,
+//! language/array/array-shift-observable, language/array/array-some-callback-arity.
 
 use super::*;
 

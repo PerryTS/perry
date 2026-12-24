@@ -78,6 +78,46 @@ pub(super) fn integer_binding(ctx: &mut FnCtx<'_>, id: u32) -> Option<Number> {
     })
 }
 
+/// `PERRY_REGION_PAIR=0`: a local with a pair (R-INT-OR-MISS) enters a region
+/// as the double of its binding. So does every one of a check build.
+pub(super) fn pairs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| switch_on("PERRY_REGION_PAIR") && !crate::verify_facts::enabled())
+}
+
+/// R-REGION-PAIR: local `id` as the integer of its pair. The double of the
+/// binding is that integer, or no integer where the bit is set, so one test of
+/// the bit stands for the test that the double is a Number and the one that it
+/// is an integer. A missed local runs the ordinary loop, as before.
+pub(super) fn pair_binding(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Option<Number> {
+    if !pairs() || scoped_slot(ctx, id).is_some() {
+        return None;
+    }
+    let pair = crate::expr::int_or_miss::entering(ctx, id)?;
+    if let Some(miss) = &pair.miss {
+        let hit = ctx.block().xor(I1, miss, "true");
+        branch_guard(ctx, &hit, slow);
+    }
+    let low = ctx.block().trunc(I64, &pair.v, I32);
+    Some(Number::Wide {
+        wide: pair.v,
+        low,
+        min: pair.min as f64,
+        max: pair.max as f64,
+    })
+}
+
+/// Whether [`integer_input`] has local `id`.
+pub(super) fn integer_source(ctx: &FnCtx<'_>, id: u32) -> bool {
+    let pair = pairs() && scoped_slot(ctx, id).is_none();
+    integer_slot(ctx, id) || (pair && crate::expr::int_or_miss::has_pair(ctx, id))
+}
+
+/// Local `id` as an integer, from its integer slot or its pair.
+pub(super) fn integer_input(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Option<Number> {
+    integer_binding(ctx, id).or_else(|| pair_binding(ctx, id, slow))
+}
+
 /// R-REGION-INT-REP: the invariant `e` (a bound or a start) as an integer,
 /// where its leaves are held as integers and its sums stay exact.
 pub(super) fn integer_invariant(

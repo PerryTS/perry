@@ -1494,8 +1494,8 @@ crate::perry_thread_local! {
         const { ArenaCell::new(HeapGeneration::Nursery, HeapSpace::Survivor1) };
     pub(crate) static ACTIVE_SURVIVOR: Cell<usize> = const { Cell::new(0) };
 
-    /// Generational-GC old-generation arena (gen-GC Phase B per
-    /// `docs/generational-gc-plan.md`). Holds objects PROMOTED from
+    /// Generational-GC old-generation arena (gen-GC Phase B).
+    /// Holds objects PROMOTED from
     /// the nursery (= the existing `ARENA`, treated as nursery in
     /// the gen-GC model). Empty in Phase B — Phase C's minor GC
     /// will populate it via the evacuation path. Same `Arena`

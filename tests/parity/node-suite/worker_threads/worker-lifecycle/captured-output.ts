@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 async function main() {
-  const worker = new Worker("./captured-output-worker.cjs", {
+  const worker = new Worker("./fixtures/captured-output-worker.cjs", {
     stdout: true,
     stderr: true,
   });

@@ -84,11 +84,9 @@ tests/integration/test-*
 !tests/integration/test-*.sh
 !tests/tooling/infrastructure/test_copied_minor_fallback_report.py
 !tests/tooling/infrastructure/test_compiler_output_regression.py
-!tests/tooling/infrastructure/test_gc_1090_evidence_report.py
 !tests/tooling/infrastructure/test_native_abi_evidence_report.py
 !tests/tooling/infrastructure/test_changelog_archive.py
 !tests/tooling/infrastructure/test_typed_feedback_runtime_evidence.py
-!tests/tooling/infrastructure/test_perf_frontier_report.py
 !tests/tooling/compat/test_test262_focused_report.py
 !tests/tooling/infrastructure/test_zfs_build_storage.py
 !tests/tooling/compat/test_npm_sweep.py
@@ -99,7 +97,6 @@ tests/integration/test-*
 # standalone regression modules. A directory alone does not make a test run.
 !tests/tooling/parity/test_parity_normalize.py
 !tests/tooling/parity/test_parity_runner.py
-!tests/integration/test_perf_frontier_gate_smoke.sh
 !tests/*/
 bench_*
 !bench_*.ts
@@ -309,8 +306,5 @@ tests/parity/node-suite/module/node_modules/*
 tests/parity/node-suite/module/require/node_modules/*
 !tests/parity/node-suite/module/require/node_modules/parity-exports/
 !tests/parity/node-suite/module/require/node_modules/parity-exports/**
-!tests/fixtures/programs/test_gap_class_family_method_guard.js
-!tests/fixtures/programs/test_gap_layout_family_run_dominance.js
-!tests/fixtures/programs/test_gap_ocreb_super_proto_per_eval.js
 !tests/fixtures/programs/test_net_echo_server.py
 !tests/fixtures/programs/test_net_upgrade_tls_server.py

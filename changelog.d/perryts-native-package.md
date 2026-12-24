@@ -1,0 +1,1 @@
+New package `@perryts/native` (`packages/perry-native`): structs side by side in memory (`alloc`), arenas, `free`, `addressOf` and `fromAddress`, and checked number conversions with `u64` and `i64` as `bigint`. It is plain TypeScript and passes one suite with the same output in Node.js, Bun and Perry. `perry/native` is unchanged.

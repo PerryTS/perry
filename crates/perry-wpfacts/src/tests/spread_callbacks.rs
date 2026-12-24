@@ -2,7 +2,7 @@
 //! reads. `xs.forEach(...[cb])` is `args []`, `spread [[cb]]`; the rules
 //! read `c.args.first()` and found no callback, so the callback's body was
 //! called inactive while Node ran it (check mode: "inactive body: body
-//! entered" on spread/test_gap_6718_spread_call_native_method). The rules
+//! entered" on spread/spread-call-native-method). The rules
 //! now read their positions through `CallSite::arg`: position `i` is a
 //! direct argument at index `i` or before, or a spread argument's element.
 //! Each program's marker function `hit` runs only through the value the
