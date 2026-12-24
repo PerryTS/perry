@@ -449,7 +449,7 @@ pub fn transform_generator_function_with_extra_captures(
     // snapshot below handles, while writes go to the shared element. See
     // `per_iteration.rs` part 3.
     let cell_ids = collect_written_suspended_loop_captures(&func.body);
-    rewrite_written_captures_to_cells(&mut func.body, &cell_ids);
+    rewrite_written_captures_to_cells(&mut func.body, &cell_ids, next_local_id);
 
     // #6345: decide which loop bindings must NOT be hoisted into the
     // activation-wide box frame, and snapshot the ones that outlive a suspend
