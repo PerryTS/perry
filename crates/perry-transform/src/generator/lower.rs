@@ -1538,7 +1538,7 @@ pub fn transform_generator_function_with_extra_captures(
             )));
             let mut step_inner: Vec<Stmt> = async_delegations
                 .iter()
-                .map(|delegation| delegation.receive(state_id, is_error_param_id))
+                .map(|delegation| delegation.receive(state_id, is_error_param_id, done_id))
                 .collect();
             step_inner.push(Stmt::If {
                 condition: Expr::Compare {
