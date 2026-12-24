@@ -7,13 +7,8 @@ pub extern "C" fn perry_web_loop_turn() -> f64 {
     use crate::promise::microtasks::js_promise_run_microtasks_event_loop as checkpoint;
     use crate::timer;
 
-    checkpoint();
-    timer::js_event_loop_timers_phase();
-    crate::stdlib_pump::js_run_stdlib_pump();
-    super::js_event_loop_poll_nowait();
-    timer::js_event_loop_poll_callbacks();
-    timer::js_event_loop_check_phase();
-    super::js_event_loop_close_phase();
+    super::js_event_loop_due_phases();
+    super::js_event_loop_poll_phases(0);
     checkpoint();
 
     if timer::js_immediate_has_pending() != 0 {
@@ -42,10 +37,16 @@ mod tests {
         }};
     }
 
+    extern "C" fn pump() -> i32 {
+        ORDER.lock().unwrap().push("pump");
+        0
+    }
+
     #[test]
     fn web_turn_drains_ready_phases_in_order_then_sleeps() {
         crate::test_support::isolated_test(|| {
             crate::gc::js_gc_init();
+            crate::stdlib_pump::js_register_stdlib_pump(pump);
             timer::schedule_native_callback(callback!(poll), &[], "FSREQCALLBACK");
             // Completions staged in one poll become ready in the next.
             timer::js_event_loop_poll_callbacks();
@@ -55,7 +56,7 @@ mod tests {
             assert_eq!(perry_web_loop_turn(), -1.0);
             assert_eq!(
                 *ORDER.lock().unwrap(),
-                ["microtask", "timer", "poll", "check"]
+                ["microtask", "timer", "pump", "poll", "check"]
             );
         });
     }

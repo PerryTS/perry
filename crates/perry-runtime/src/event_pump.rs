@@ -292,9 +292,8 @@ pub extern "C" fn js_loop_turn_nonblocking() {
 // libuv's poll phase runs between timers and check. While the immediate queue
 // is non-empty its timeout is zero, otherwise it blocks until the next timer
 // deadline; either way it dispatches every ready I/O callback, and Node runs
-// the nextTick + microtask checkpoint after EACH of them. The generated loop
-// calls one of these two entries between `js_run_stdlib_pump` and
-// `js_event_loop_poll_callbacks`; they are the only callers that ask for the
+// the nextTick + microtask checkpoint after EACH of them. Only
+// `js_event_loop_poll_phases` takes this phase, and only it asks for the
 // per-callback checkpoint (`POLL_CHECKPOINT`), because every other turn of the
 // loop (a native API waiting on its own completion, the `await` busy-wait)
 // runs with a JS frame on the stack, where running jobs would be wrong.
@@ -313,6 +312,10 @@ pub(crate) fn restore_poll_checkpoint(on: bool) {
     POLL_CHECKPOINT.with(|c| c.set(on));
 }
 
+/// With `may_block`, park until the next deadline or a wake. Without it, one
+/// nonblocking turn of this thread's loop: no loop is created, an idle loop with
+/// no due deadline is not turned (`fast_turn`), and it is not the #1114 spin,
+/// because the check phase runs next.
 fn event_loop_poll(may_block: bool) {
     // A socket's EOF read behind data in an earlier poll is delivered here,
     // the poll after the check phase that ran that data's immediates: libuv
@@ -335,22 +338,6 @@ fn event_loop_poll(may_block: bool) {
     POLL_CHECKPOINT.with(|c| c.set(previous));
 }
 
-/// The poll phase with a timeout: park until the next deadline or a wake, then
-/// dispatch the ready I/O callbacks, each followed by its checkpoint.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_event_loop_poll_wait() {
-    event_loop_poll(true);
-}
-
-/// The zero-timeout poll phase (an immediate is queued, or nothing is live):
-/// one nonblocking turn of this thread's loop plus dispatch. No loop is
-/// created, an idle loop with no due deadline is not turned (`fast_turn`), and it
-/// is not the #1114 spin: the caller runs the check phase next.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_event_loop_poll_nowait() {
-    event_loop_poll(false);
-}
-
 /// The generated loop's close phase, after check: the `'close'` callbacks of
 /// the handles whose close the poll phase received (libuv's
 /// `uv__run_closing_handles`), each followed by its checkpoint.
@@ -358,6 +345,33 @@ pub extern "C" fn js_event_loop_poll_nowait() {
 pub extern "C" fn js_event_loop_close_phase() {
     #[cfg(not(target_arch = "wasm32"))]
     agent_loop::run_close_phase();
+}
+
+/// The first half of an event-loop turn: the microtask checkpoint, the due
+/// timers, then the stdlib pump. The pump delivers what the timers queued, so
+/// it has to come before the poll phase: an http request made in a timer
+/// callback emits 'socket' there, and the poll can bring that socket's
+/// 'connect'.
+///
+/// With [`js_event_loop_poll_phases`] this is the whole turn, in Node's order,
+/// for the generated loop and for the loop of a top-level await alike.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_event_loop_due_phases() {
+    crate::promise::microtasks::js_promise_run_microtasks_event_loop();
+    crate::timer::js_event_loop_timers_phase();
+    run_stdlib_pump();
+}
+
+/// The second half: the poll phase, which delivers the ready I/O and then the
+/// native completions, the check phase and the close phase. The poll waits only
+/// if `live` says that something can still end the wait and nothing is queued
+/// for the check phase; Node computes a zero timeout there too.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_event_loop_poll_phases(live: i32) {
+    event_loop_poll(live != 0 && crate::timer::js_immediate_has_pending() == 0);
+    crate::timer::js_event_loop_poll_callbacks();
+    crate::timer::js_event_loop_check_phase();
+    js_event_loop_close_phase();
 }
 
 /// Test-only: install an unrouted net-profile loop on this thread.
