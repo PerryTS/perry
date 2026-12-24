@@ -25,6 +25,10 @@ const fromNode: [string, any, string][] = [
   ["OAEP, SHA-1", {}, "F9nQXypO9RxhOdhKSbjj9dDcmmutEvWEoFfQ+eupN31lgpWYJot+FXfEmBjaESHCZJit69gA9WDJloq+BIVASQ+n14aaEvoPhCi56fiCbFxOGMSdel3MpXVyFeBHprAlKQm8IaRZhIktYiRE1jQISmtP0eU0xSohMFSRJNB0O4U="],
   ["OAEP, SHA-256, label", {"oaepHash":"sha256","oaepLabel":"label"}, "DLXLVpTgGhDMmWkSeZZ79LxLHDe7ZQc1JbJBhZD6xUaOhRC6A4D0m6UI9kcVyh8cCChUiOpWqiCEh2igDr4G+FgKLG7/du3EHqQtMkx0tFTojWBdhWFHvWfaGrmVFaskonhnm2YYre5e0UROn1siT0xES86z4c3cunJ2pudfCyk="],
   ["OAEP, SHA-256, mask of SHA-1", {"oaepHash":"sha256","mgf1Hash":"sha1"}, "fBtIJSKpJOmucaZzja6esXFVaNlItwQmTfBhDWBfLnifTghpZyJkeKd6f/33F5NUeCvArat4ZWydI3FJ9dT6fnhqHc9/Pqhq7NMmxDtG6KkaoH30gSkdwyvmOGFyBlWzQ9ASxZrQDRh+JOnKH9YJOLZfKQt7pFVlGPjpFVX0kRo="],
+  ["OAEP, SHA-1, mask of sha256", {"mgf1Hash":"sha256"}, "sHjnjuMTArW7b/G6cjvgeEwBMgNmbz6VBrkAVGQuXW0+BvGPfOiUZ8cFpEuR2xtlvdHvvJ0IINDqIY6Pt29RM2zqdtdXLvWaAvErp3elF3aVxOrXbU8G6jW6D0INbNUxTLy3GcnP9Js3PTP0lqoKFBiTuVDjYgG8Es0nDwysKC8="],
+  ["OAEP, sha256, mask of sha512, label", {"oaepHash":"sha256","mgf1Hash":"sha512","oaepLabel":"label"}, "hfK6DH/Co++NPxJ5IAWXG61QtDHxSHbT1dk6oUCILBu1eOVYu3Lc39oRovYjma/PLFZPxF5oEz5SVWPckPRThDN5JFntsj1pKkRhOYXcq4h6Bbff6uHU346kVAHZfMf2JbRdfp5pB7Py1sAwk9u4MlMzNmC4hzQGfPCndg4xTQ8="],
+  ["OAEP, md5, mask of sha384", {"oaepHash":"md5","mgf1Hash":"sha384"}, "PJxqNfhGcL68AYM91XPOO6RuGzJnBvGKb8/ddbL0Z+N/valQa2v1NsexdK85yjFxsq2uUaiKrGbQQ3DhI6ta/e/g5zKD8rmQwvKVo0X1kASJVmobN3Nwau+jKa6NwCTskjT1LaRzDS7ViKTuSrVn/k/jRiaBEMMPELRcBW5fQcQ="],
+  ["OAEP, SHA2-256, mask of ripemd160", {"oaepHash":"SHA2-256","mgf1Hash":"ripemd160"}, "UTeZ32DjBCxflcUzKN+kTSEiaB4M8DfFF2/7mb86laHCK6vthWK6q1b8WCmuKj/jbC6THGEAV+DOwpq68Op6SSW+/Dlx6BCSYQZZjc9F2xHsJq1u60qFwxiXGi+U6i1CCCpt70dT9kCibIYhOQpOwbs7wk4+UpEINDF1dNxVTTs="],
 ];
 
 const { RSA_PKCS1_PADDING, RSA_NO_PADDING, RSA_PKCS1_OAEP_PADDING } = crypto.constants;
@@ -54,17 +58,34 @@ for (const [name, options, data] of fromNode) {
 
 for (const oaepHash of [
   "sha1", "sha224", "sha256", "SHA256", "RSA-SHA256", "sha384", "sha512-224", "sha512-256", "md5",
-  "ripemd160", "nope", "", undefined, null, 1, {},
+  "ripemd160", "sha512256", "nope", "", undefined, null, 1, {},
 ] as any[]) {
   const label = `oaepHash ${typeof oaepHash} ${String(oaepHash)}`;
   show(label, () => decrypt({ oaepHash }, encrypt({ oaepHash })));
   show(`${label}, other`, () => decrypt({ oaepHash: "sha224" }, encrypt({ oaepHash })));
 }
-for (const mgf1Hash of ["sha1", "sha256", "nope", undefined, null, 1] as any[]) {
+for (const mgf1Hash of ["sha1", "sha256", "sha512256", "nope", undefined, null, 1] as any[]) {
   const options = { oaepHash: "sha256", mgf1Hash };
   show(`mgf1Hash ${String(mgf1Hash)}`, () => decrypt(options, encrypt(options)));
   show(`mgf1Hash ${String(mgf1Hash)}, other`, () => decrypt({ oaepHash: "sha256" }, encrypt(options)));
 }
+// The digest of the mask is any of them, whatever `oaepHash` is.
+const digests = [
+  "sha1", "sha224", "sha256", "sha384", "sha512-224", "sha512-256", "md5", "ripemd160", "SHA2-256",
+  "sha2-512/256", "ssl3-md5",
+];
+for (const oaepHash of [undefined, ...digests]) {
+  for (const mgf1Hash of digests) {
+    const options = { oaepHash, mgf1Hash, oaepLabel: "label" };
+    show(`${oaepHash}, mask of ${mgf1Hash}`, () => decrypt(options, encrypt(options)));
+  }
+}
+const mixed = { oaepHash: "sha256", mgf1Hash: "sha384", oaepLabel: "label" };
+for (const wrong of [{ mgf1Hash: "sha512" }, { mgf1Hash: undefined }, { oaepHash: "sha1" }, { oaepLabel: "x" }]) {
+  show(`mixed pair, wrong ${Object.keys(wrong)}`, () => decrypt({ ...mixed, ...wrong }, encrypt(mixed)));
+}
+show("mixed pair, swapped", () =>
+  decrypt({ ...mixed, oaepHash: "sha384", mgf1Hash: "sha256" }, encrypt(mixed)));
 
 const labels: any[] = [
   "x", "", Buffer.from("x"), new Uint8Array(0), new DataView(new ArrayBuffer(2)), new ArrayBuffer(3),
