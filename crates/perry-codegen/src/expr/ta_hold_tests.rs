@@ -181,29 +181,47 @@ fn the_empty_cell_is_a_constant_of_the_module() {
 
 /// The region proof (`ta_hold::prove_region`) runs on the emitted IR: a raw
 /// collecting call line put into a live region with no refresh behind it
-/// refuses the function.
+/// gives the hold back. The body still compiles, and computes the pair in
+/// front of every read of its slots, with no call in between.
 #[test]
-fn a_raw_call_in_a_live_region_fails_the_region_proof() {
+fn a_region_the_proof_refuses_is_given_back() {
     let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
-    let mut elision = ElisionFacts::default();
-    elision.ta_elements.insert(READ_A, 1);
-    elision.ta_elements.insert(READ_B, 1);
-    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
-    opts.program_facts = ProgramFactsView {
-        elision: std::sync::Arc::new(elision),
-        ..Default::default()
-    };
+    let back = "; ta.hold.given_back";
+    let proven = ir(&module);
+    assert!(!body(&proven, "scan").contains(back), "{proven}");
     crate::expr::ta_hold::INJECT_RAW_CALL.with(|c| c.set(true));
-    let result = compile_module(&module, opts);
+    let ir = ir(&module);
     crate::expr::ta_hold::INJECT_RAW_CALL.with(|c| c.set(false));
-    let err = match result {
-        Ok(_) => panic!("a raw call in a live region compiled"),
-        Err(e) => format!("{e:#}"),
-    };
-    assert!(
-        err.contains("R-TA-HOLD region proof failed") && err.contains("@js_gc_collect"),
-        "unexpected error: {err}"
-    );
+    let f = body(&ir, "scan");
+    let lines: Vec<&str> = f.lines().map(str::trim).collect();
+    // The entry computation stores the length, then the base.
+    let entry = lines
+        .iter()
+        .position(|l| *l == "; ta.hold.entry")
+        .expect("entry");
+    let slots: Vec<&str> = lines[entry..]
+        .iter()
+        .filter_map(|l| l.strip_prefix("store "))
+        .take(2)
+        .map(|l| l.split_once(", ptr ").expect("a store").1)
+        .map(|l| l.split([',', ' ']).next().expect("a slot"))
+        .collect();
+    let mut reads = 0;
+    let mut fresh = false;
+    for line in &lines {
+        // A label starts a block; a call may write the binding.
+        let call = line.contains("call ") && !line.contains("@llvm.") && !line.contains(" asm ");
+        if line.ends_with(':') || call {
+            fresh = false;
+        }
+        fresh |= *line == back;
+        let names = |slot: &&str| line.split([' ', ',']).any(|w| w == *slot);
+        if line.contains(" = load ") && slots.iter().any(names) {
+            reads += 1;
+            assert!(fresh, "read without a computation: {line}\n{f}");
+        }
+    }
+    assert!(reads >= 4, "{reads} reads of {slots:?}:\n{f}");
 }
 
 /// `for (let i = 0; i < n; i++) s = s + b[i];` over a module's `const b`: a
