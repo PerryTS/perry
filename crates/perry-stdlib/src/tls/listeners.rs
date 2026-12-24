@@ -4,6 +4,7 @@ use super::*;
 use perry_runtime::closure::{call_value, JsThis};
 use perry_runtime::gc::RuntimeHandleScope;
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(PartialEq)]
 pub(super) enum EventName {
@@ -37,6 +38,8 @@ unsafe fn event_name(value: f64) -> EventName {
 struct Listener {
     callback: i64,
     once: bool,
+    /// Set as a `once` listener runs, so that a nested emit does not repeat it.
+    fired: Arc<AtomicBool>,
 }
 
 struct Event {
@@ -108,7 +111,11 @@ pub(super) fn register_listener(
     flow::listener_added(handle, &name);
     let mut all = listeners().lock().unwrap();
     let events = all.entry(handle).or_default();
-    let listener = Listener { callback, once };
+    let listener = Listener {
+        callback,
+        once,
+        fired: Arc::default(),
+    };
     if let Some(event) = events.iter_mut().find(|e| e.name == name) {
         if prepend {
             event.listeners.insert(0, listener);
@@ -262,36 +269,41 @@ pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut perry_ru
     arr.get_raw_mut_ptr()
 }
 
+/// Drop a `once` listener as it runs. Those a throw keeps from running stay.
+fn remove_fired(handle: i64, name: &EventName, fired: &Arc<AtomicBool>) {
+    if let Some(events) = listeners().lock().unwrap().get_mut(&handle) {
+        events.retain_mut(|event| {
+            event.listeners.retain(|l| !Arc::ptr_eq(&l.fired, fired));
+            !event.listeners.is_empty()
+        });
+    }
+    flow::listener_removed(handle, Some(name));
+}
+
 pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
-    // Snapshot before invoking JS. A reentrant emit must not see the same
-    // once registration, and removing it must not remove a persistent copy.
-    let (callbacks, had_once) = {
-        let mut all = listeners().lock().unwrap();
-        let Some(events) = all.get_mut(&handle) else {
+    // Snapshot before invoking JS: a listener changes the next emit only.
+    let callbacks: Vec<_> = {
+        let all = listeners().lock().unwrap();
+        let Some(event) = all
+            .get(&handle)
+            .and_then(|events| events.iter().find(|e| &e.name == name))
+        else {
             return false;
         };
-        let Some(i) = events.iter().position(|e| &e.name == name) else {
-            return false;
-        };
-        let list = &mut events[i].listeners;
-        let callbacks: Vec<_> = list
-            .iter()
-            .map(|l| scope.root_nanbox_f64(js_nanbox_pointer(l.callback)))
-            .collect();
-        let had_once = list.iter().any(|l| l.once);
-        list.retain(|l| !l.once);
-        if list.is_empty() {
-            events.remove(i);
-        }
-        (callbacks, had_once)
+        let root = |l: &Listener| scope.root_nanbox_f64(js_nanbox_pointer(l.callback));
+        let once = |l: &Listener| l.once.then(|| l.fired.clone());
+        event.listeners.iter().map(|l| (root(l), once(l))).collect()
     };
-    if had_once {
-        flow::listener_removed(handle, Some(name));
-    }
     let args = scope.root_nanbox_f64_slice(args);
     let this = JsThis::from_f64(nanbox_handle(handle));
-    for cb in callbacks {
+    for (cb, once) in callbacks {
+        if let Some(fired) = once {
+            if fired.swap(true, Ordering::Relaxed) {
+                continue;
+            }
+            remove_fired(handle, name, &fired);
+        }
         let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
         call_value(cb.get_nanbox_f64(), this, &values);
     }
