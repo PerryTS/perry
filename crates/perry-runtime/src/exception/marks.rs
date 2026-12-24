@@ -438,6 +438,10 @@ catch_stacks! {
     // `JSON.stringify` call open (#17144).
     stringify: record: stringify, unwind: crate::json::stringify_calls_unwind_to,
     check: crate::json::stringify_calls_check_marks;
+    // An element whose conversion throws must not leave its array "being
+    // joined": the next join of it would be empty.
+    join_receivers: record: join_receivers, unwind: crate::array::join_receivers::join_receivers_unwind_to,
+    check: crate::array::join_receivers::join_receivers_check_marks;
 }
 
 use std::cell::RefCell;
@@ -462,6 +466,7 @@ pub(crate) struct CatchStacks {
         RefCell<CatchStack<crate::object::field_get_set::ic_miss::PrivateMemberAccessHint>>,
     pub(crate) to_primitive: RefCell<CatchStack<()>>,
     pub(crate) stringify: RefCell<CatchStack<usize>>,
+    pub(crate) join_receivers: RefCell<CatchStack<u64>>,
 }
 
 impl CatchStacks {
@@ -479,6 +484,7 @@ impl CatchStacks {
             private_member_access_hints: RefCell::new(CatchStack::new()),
             to_primitive: RefCell::new(CatchStack::new()),
             stringify: RefCell::new(CatchStack::new()),
+            join_receivers: RefCell::new(CatchStack::new()),
         }
     }
 }
@@ -519,6 +525,7 @@ pub(crate) struct CatchStackDepths {
     pub(crate) private_member_access_hints: usize,
     pub(crate) to_primitive: usize,
     pub(crate) stringify: usize,
+    pub(crate) join_receivers: usize,
 }
 
 #[cfg(any(test, target_os = "wasi"))]
@@ -537,6 +544,7 @@ pub(crate) fn catch_stack_depths() -> CatchStackDepths {
         private_member_access_hints: s.private_member_access_hints.borrow().len(),
         to_primitive: s.to_primitive.borrow().len(),
         stringify: s.stringify.borrow().len(),
+        join_receivers: s.join_receivers.borrow().len(),
     })
 }
 
