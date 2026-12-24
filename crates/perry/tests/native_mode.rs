@@ -107,6 +107,35 @@ for (const call of calls) {
 }
 
 #[test]
+fn zero_divided_by_zero_stays_nan() {
+    let native = format!(
+        "{HEADER}export function constant(n: u32): number {{ return 0 / n * 5 }}
+        function ratio(a: number, b: number): number {{ return a / b }}
+        export function inlined(n: u32): number {{ return ratio(0, n) / 4 }}
+        export function first(n: u32): number {{
+          let last = 1
+          for (let i = 0; i < 1; i++) last = i / n * 0
+          return last
+        }}
+        export function any(a: number, b: number): number {{ return a / b * 5 }}"
+    );
+    let output = run(&[
+        ("native.ts", &native),
+        (
+            "main.ts",
+            r#"import { constant, inlined, first, any } from "./native.ts"
+console.log(constant(0), inlined(0), first(0), any(0, 0), constant(3), inlined(3), first(3))
+console.log(any(-0, 2), any(0, -2), any(6, 2), any(1, 0), any(-1, 0), any(NaN, 1))
+"#,
+        ),
+    ]);
+    assert_eq!(
+        output,
+        "NaN NaN NaN NaN 0 0 0\n-0 -0 15 Infinity -Infinity NaN\n"
+    );
+}
+
+#[test]
 fn native_code_does_not_call_regular_code() {
     let native = format!(
         "{HEADER}import {{ plus }} from \"./regular.ts\"\nexport function f(x: number): number {{\n  return plus(x)\n}}\n"
