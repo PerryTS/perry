@@ -18,7 +18,6 @@ pub(super) use ecb::cipher::{
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
 pub(super) use num_bigint::BigUint as RsaBigUint;
-pub(super) use p256::ecdsa::SigningKey as P256EcdsaSigningKey;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
 pub(super) use perry_base64::Engine as _;
 pub(super) use perry_runtime::{
@@ -465,24 +464,6 @@ pub(super) fn rsa_public_key_to_pem(public_key: &RsaPublicKey) -> Option<String>
         .ok()
         .or_else(|| public_key.to_pkcs1_pem(Default::default()).ok())
         .map(|pem| pem.to_string())
-}
-
-pub(crate) fn parse_p256_signing_key_pem(pem: &str) -> Option<P256EcdsaSigningKey> {
-    use p256::pkcs8::DecodePrivateKey;
-
-    P256EcdsaSigningKey::from_pkcs8_pem(pem).ok()
-}
-
-pub(crate) fn parse_p256_verifying_key_pem(pem: &str) -> Option<p256::ecdsa::VerifyingKey> {
-    use p256::pkcs8::{DecodePrivateKey, DecodePublicKey};
-
-    p256::ecdsa::VerifyingKey::from_public_key_pem(pem)
-        .ok()
-        .or_else(|| {
-            P256EcdsaSigningKey::from_pkcs8_pem(pem)
-                .ok()
-                .map(|key| *key.verifying_key())
-        })
 }
 
 pub(crate) use crate::webcrypto::pq::{

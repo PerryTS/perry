@@ -2,11 +2,10 @@ use super::*;
 
 use crate::crypto::util::{
     ed25519_private_surrogate, ed25519_public_surrogate, key_object, new_key_object,
-    parse_ed25519_private_surrogate, parse_ed25519_public_surrogate, parse_p256_signing_key_pem,
-    parse_p256_verifying_key_pem, parse_rsa_private_key_pem, parse_rsa_public_key_pem,
-    parse_x25519_private_surrogate, parse_x25519_public_surrogate, with_key,
-    x25519_private_surrogate, x25519_public_surrogate, KeyKind as KeyObjectKind, KeyObject,
-    Zeroizing,
+    parse_ed25519_private_surrogate, parse_ed25519_public_surrogate, parse_rsa_private_key_pem,
+    parse_rsa_public_key_pem, parse_x25519_private_surrogate, parse_x25519_public_surrogate,
+    with_key, x25519_private_surrogate, x25519_public_surrogate, KeyKind as KeyObjectKind,
+    KeyObject, Zeroizing,
 };
 
 unsafe fn throw_type_error(message: &str) -> ! {
@@ -19,160 +18,6 @@ unsafe fn throw_dom_exception(name: &str, message: &str) -> ! {
         Some(error) => perry_runtime::exception::throw_open(error),
         None => throw_type_error(message),
     }
-}
-
-unsafe fn require_hash(algo_bits: u64) -> HashAlgo {
-    let hash_bits = object_field_bits(algo_bits, b"hash").unwrap_or_else(|| {
-        throw_type_error("KeyObject.toCryptoKey algorithm.hash is required");
-    });
-    extract_hash_algo(hash_bits).unwrap_or_else(|| {
-        throw_dom_exception(
-            "NotSupportedError",
-            "Unrecognized hash name for KeyObject.toCryptoKey",
-        );
-    })
-}
-
-unsafe fn require_p256_curve(algo_bits: u64) {
-    let curve = object_field_string(algo_bits, b"namedCurve").unwrap_or_else(|| {
-        throw_type_error("KeyObject.toCryptoKey algorithm.namedCurve is required");
-    });
-    match curve.to_ascii_lowercase().as_str() {
-        "p-256" | "prime256v1" | "secp256r1" => {}
-        _ => throw_dom_exception("DataError", "Named curve does not match the key"),
-    }
-}
-
-unsafe fn require_extractable(bits: u64) -> bool {
-    match bits {
-        TAG_TRUE => true,
-        TAG_FALSE => false,
-        _ => throw_type_error("KeyObject.toCryptoKey extractable must be a boolean"),
-    }
-}
-
-unsafe fn require_usage_sequence(bits: u64) {
-    let is_array =
-        JSValue::from_bits(perry_runtime::js_array_is_array(f64::from_bits(bits)).to_bits());
-    if !is_array.is_bool() || !is_array.as_bool() {
-        throw_type_error("KeyObject.toCryptoKey keyUsages must be an array");
-    }
-}
-
-/// The native copy of the CryptoKey material clears on drop.
-unsafe fn key_material(value: &str, kind: KeyKind, asym_type: u8) -> Zeroizing<Vec<u8>> {
-    match (asym_type, kind) {
-        (1, KeyKind::Private) => parse_rsa_private_key_pem(value)
-            .and_then(|key| key.to_pkcs8_der().ok().map(|der| der.as_bytes().to_vec())),
-        (1, KeyKind::Public) => parse_rsa_public_key_pem(value).and_then(|key| {
-            key.to_public_key_der()
-                .ok()
-                .map(|der| der.as_bytes().to_vec())
-        }),
-        (2, KeyKind::Private) => {
-            parse_p256_signing_key_pem(value).map(|key| key.to_bytes().as_slice().to_vec())
-        }
-        (2, KeyKind::Public) => parse_p256_verifying_key_pem(value)
-            .map(|key| key.to_sec1_point(false).as_bytes().to_vec()),
-        (3, KeyKind::Private) => {
-            parse_ed25519_private_surrogate(value).map(|key| key.to_bytes().to_vec())
-        }
-        (3, KeyKind::Public) => {
-            parse_ed25519_public_surrogate(value).map(|key| key.to_bytes().to_vec())
-        }
-        (4, KeyKind::Private) => parse_x25519_private_surrogate(value).map(|key| key.to_vec()),
-        (4, KeyKind::Public) => parse_x25519_public_surrogate(value).map(|key| key.to_vec()),
-        // ML-KEM / ML-DSA: the PEM's DER is the CryptoKey material.
-        (7..=12, KeyKind::Private) => pq_private_key_from_pem(value)
-            .filter(|(algorithm, _)| algorithm.asym_type() == asym_type)
-            .map(|(_, mut der)| std::mem::take(&mut *der)),
-        (7..=12, KeyKind::Public) => pq_public_key_from_pem(value)
-            .filter(|(algorithm, _)| algorithm.asym_type() == asym_type)
-            .map(|(_, der)| der),
-        _ => None,
-    }
-    .map(Zeroizing::new)
-    .unwrap_or_else(|| throw_dom_exception("DataError", "The key data is invalid"))
-}
-
-unsafe fn select_key_algorithm(
-    algorithm: &perry_runtime::gc::RuntimeHandle<'_>,
-    asym_type: u8,
-) -> (KeyAlgo, HashAlgo) {
-    let name = extract_algo_name(algorithm.get_nanbox_u64()).unwrap_or_else(|| {
-        throw_dom_exception(
-            "NotSupportedError",
-            "Unrecognized algorithm name for KeyObject.toCryptoKey",
-        );
-    });
-    let upper = name.to_ascii_uppercase();
-    match (asym_type, upper.as_str()) {
-        (1, "RSASSA-PKCS1-V1_5") => (
-            KeyAlgo::RsassaPkcs1,
-            require_hash(algorithm.get_nanbox_u64()),
-        ),
-        (1, "RSA-OAEP") => (KeyAlgo::RsaOaep, require_hash(algorithm.get_nanbox_u64())),
-        (1, "RSA-PSS") => (KeyAlgo::RsaPss, require_hash(algorithm.get_nanbox_u64())),
-        (2, "ECDSA") => {
-            require_p256_curve(algorithm.get_nanbox_u64());
-            (KeyAlgo::EcdsaP256, HashAlgo::Sha256)
-        }
-        (2, "ECDH") => {
-            require_p256_curve(algorithm.get_nanbox_u64());
-            (KeyAlgo::EcdhP256, HashAlgo::Sha256)
-        }
-        (3, "ED25519") => (KeyAlgo::Ed25519, HashAlgo::Sha256),
-        (4, "X25519") => (KeyAlgo::X25519, HashAlgo::Sha256),
-        (7..=12, name) if akp_key_algo_for_key_object(name, asym_type).is_some() => (
-            akp_key_algo_for_key_object(name, asym_type).unwrap_or(KeyAlgo::MlKem512),
-            HashAlgo::Sha256,
-        ),
-        _ => throw_dom_exception(
-            "NotSupportedError",
-            "The requested algorithm is not supported for this key",
-        ),
-    }
-}
-
-pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
-    key_bits: f64,
-    algorithm_bits: f64,
-    extractable_bits: f64,
-    usages_bits: f64,
-) -> f64 {
-    let KeyObject {
-        text: key_string,
-        kind,
-        asym_type,
-    } = key_object_receiver(key_bits, "KeyObject.toCryptoKey");
-    let kind = match kind {
-        KeyObjectKind::Public => KeyKind::Public,
-        KeyObjectKind::Private => KeyKind::Private,
-    };
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let algorithm = scope.root_nanbox_f64(algorithm_bits);
-    let key_usages = scope.root_nanbox_f64(usages_bits);
-    let extractable = require_extractable(extractable_bits.to_bits());
-    require_usage_sequence(usages_bits.to_bits());
-    let (key_algo, hash) = select_key_algorithm(&algorithm, asym_type);
-    let usages = match validate_key_usages(
-        key_algo,
-        kind,
-        key_usages.get_nanbox_u64(),
-        matches!(kind, KeyKind::Public),
-        "Usages cannot be empty when creating a key.",
-        "Unsupported key usage for the requested key",
-    ) {
-        Ok(usages) => usages,
-        Err((name, message)) => throw_dom_exception(name, message),
-    };
-    let bytes = key_material(&key_string, kind, asym_type);
-    new_crypto_key(
-        &scope,
-        &bytes,
-        CryptoKeyMaterial::new(key_algo, hash, kind, extractable, usages),
-    )
-    .get_nanbox_f64()
 }
 
 /// `asymmetricKeyObject.export({ format: "jwk" })`. A private key throws when
@@ -424,17 +269,6 @@ pub(super) unsafe fn js_webcrypto_set_rsa_key_algorithm_fields(
     let exponent = alloc_uint8array_from_slice(&exponent);
     set(b"publicExponent", JSValue::pointer(exponent as *const u8));
     undefined
-}
-
-#[cfg(test)]
-mod zeroize_tests {
-    use super::*;
-
-    /// #15740: the CryptoKey material copied out of a KeyObject clears on drop.
-    #[test]
-    fn key_material_is_cleared_on_drop() {
-        let _: unsafe fn(&str, KeyKind, u8) -> Zeroizing<Vec<u8>> = key_material;
-    }
 }
 
 #[cfg(test)]

@@ -95,38 +95,6 @@ pub(crate) fn same_crypto_key(left: f64, right: f64) -> bool {
     }
 }
 
-/// The usages of a key that is made without any.
-pub(crate) fn default_usages(algo: u8, kind: u8) -> u32 {
-    const ENCRYPT: u32 = 1 << 0;
-    const DECRYPT: u32 = 1 << 1;
-    const SIGN: u32 = 1 << 2;
-    const VERIFY: u32 = 1 << 3;
-    const DERIVE_KEY: u32 = 1 << 4;
-    const DERIVE_BITS: u32 = 1 << 5;
-    const WRAP_KEY: u32 = 1 << 6;
-    const UNWRAP_KEY: u32 = 1 << 7;
-    const ENCAPSULATE_BITS: u32 = 1 << 8;
-    const DECAPSULATE_BITS: u32 = 1 << 9;
-    const ENCAPSULATE_KEY: u32 = 1 << 10;
-    const DECAPSULATE_KEY: u32 = 1 << 11;
-
-    match (algo, kind) {
-        (1, 1) => SIGN | VERIFY,
-        (23 | 24, 1) => SIGN | VERIFY,
-        (2 | 4 | 5 | 22 | 25, 1) => ENCRYPT | DECRYPT | WRAP_KEY | UNWRAP_KEY,
-        (3, 1) => WRAP_KEY | UNWRAP_KEY,
-        (6 | 7 | 19 | 20 | 21, 1) => DERIVE_KEY | DERIVE_BITS,
-        (8 | 10 | 12 | 14 | 15 | 17 | 27 | 33..=35, 2) => SIGN,
-        (8 | 10 | 12 | 14 | 15 | 17 | 27 | 33..=35, 3) => VERIFY,
-        (9 | 11 | 16 | 18 | 26, 2) => DERIVE_KEY | DERIVE_BITS,
-        (13, 2) => DECRYPT | UNWRAP_KEY,
-        (13, 3) => ENCRYPT | WRAP_KEY,
-        (30..=32, 2) => DECAPSULATE_BITS | DECAPSULATE_KEY,
-        (30..=32, 3) => ENCAPSULATE_BITS | ENCAPSULATE_KEY,
-        _ => 0,
-    }
-}
-
 const CRYPTO_USAGE_ENCRYPT: u32 = 1 << 0;
 const CRYPTO_USAGE_DECRYPT: u32 = 1 << 1;
 const CRYPTO_USAGE_SIGN: u32 = 1 << 2;

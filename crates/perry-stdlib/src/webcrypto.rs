@@ -18,6 +18,7 @@ mod keys;
 pub(crate) mod pq;
 mod public_key;
 mod supports;
+mod to_crypto_key;
 mod util;
 mod wrap;
 
@@ -109,7 +110,7 @@ pub unsafe extern "C" fn js_webcrypto_native_dispatch(
             arg(6),
         )),
         "keyObjectToCryptoKey" if args_len >= 4 => {
-            js_webcrypto_key_object_to_crypto_key(arg(0), arg(1), arg(2), arg(3))
+            to_crypto_key::js_webcrypto_key_object_to_crypto_key(arg(0), arg(1), arg(2), arg(3))
         }
         // Internal bridge for `asymmetricKeyObject.export({ format: "jwk" })`.
         "keyObjectExportJwk" if args_len >= 2 => js_webcrypto_key_object_export_jwk(arg(0), arg(1)),
