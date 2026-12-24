@@ -70,6 +70,18 @@ fn a_value_is_tested_for_zero_before_it_is_cut() {
 }
 
 #[test]
+fn only_a_division_that_can_be_zero_by_zero_hides_its_numerator() {
+    let hides = |division: &str| {
+        text(&format!(
+            "export function f(x: number, n: u32): number {{ return {division} }}"
+        ))
+        .contains("HideZero")
+    };
+    assert!(hides("x / n") && hides("0 / x") && hides("n / x"));
+    assert!(!hides("x / 3") && !hides("1 / x") && !hides("n / ((n & 7) + 1)"));
+}
+
+#[test]
 fn wrapped_bigints_stay_in_one_register() {
     let module = lower(
         "const PRIME = 0x100000001b3n
