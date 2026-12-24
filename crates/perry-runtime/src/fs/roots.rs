@@ -9,7 +9,7 @@ pub(crate) fn install_roots() {
     register_roots();
 }
 
-fn register_roots() {
+pub(crate) fn register_roots() {
     crate::gc::gc_register_mutable_root_scanner_named_once(
         "crate::fs::scan_fs_handle_roots_mut",
         scan_fs_handle_roots_mut,
