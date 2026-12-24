@@ -26,9 +26,15 @@ Supported on `ServerResponse`: `.statusCode` (get/set),
 `.statusMessage` (set), `.setHeader/.getHeader/.removeHeader/.hasHeader/
 .getHeaders/.getHeaderNames`, `.headersSent`, `.writableEnded`,
 `.writableFinished`, `.writeHead(status, msg?, headers?)`,
-`.write(chunk)`, `.end(chunk?)`, `.flushHeaders()`,
+`.write(chunk, encoding?, callback?)`, `.end(chunk?)`, `.flushHeaders()`,
 `.on('finish'|'close', cb)`. Auto Content-Length on `.end()` when no
 `Transfer-Encoding` was set.
+
+A header, trailer or early hint with a character that HTTP does not allow, such
+as a line break, throws `ERR_INVALID_CHAR` or `ERR_INVALID_HTTP_TOKEN`; a bad
+`link` hint throws `ERR_INVALID_ARG_VALUE`. A `statusMessage` is checked when the
+head is written. On a client request, `options.headers` and `setHeader()` check
+the same way.
 
 `createServer({ ServerResponse: MyResponse }, handler)` constructs each HTTP/1
 response from that class. The `IncomingMessage` option is not supported yet.
@@ -49,6 +55,8 @@ and EventEmitter members as callable methods and as property reads (`typeof`,
 `destroy`. Listeners run with `this` set to the response, `emit('error')` with
 no listener throws, and `unpipe` emits `'unpipe'` on each destination. A fresh
 response lists Node's internal `'end'` listener (`listenerCount('end')` is 1).
+`for await` reads the body, `iterator({ destroyOnReturn })` included, and a
+response that is cut throws `ECONNRESET` there.
 
 Two members are absent (`typeof` reads `undefined`):
 

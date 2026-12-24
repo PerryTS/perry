@@ -68,6 +68,7 @@ unsafe extern "C" {
     fn js_object_alloc_null_proto(class_id: u32, fields: u32) -> *mut ObjectHeader;
     fn js_object_get_field_by_name(obj: *const ObjectHeader, key: *const StringHeader) -> JsValue;
     fn js_array_is_array(value: f64) -> f64;
+    fn js_util_inspect(value: f64, options: f64) -> f64;
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_array_pop_f64(arr: *mut ArrayHeader) -> f64;
@@ -540,6 +541,99 @@ pub(crate) fn snapshot(handle: i64) -> Vec<(String, String)> {
     result.extend(native);
     result
 }
+/// The program's form of a list of header fields.
+enum Fields {
+    /// An object, by its own keys.
+    Object(perry_ffi::TransientRootedNanbox),
+    /// `[name, value, name, value]`
+    Flat,
+    /// `[[name, value], [name, value]]`
+    Pairs,
+}
+impl Fields {
+    fn of(scope: &TransientRootScope, fields: f64) -> Self {
+        if !is_array(fields) {
+            Self::Object(scope.root_nanbox(names(fields)))
+        } else if array_len(fields) > 0 && is_array(array_get(fields, 0)) {
+            Self::Pairs
+        } else {
+            Self::Flat
+        }
+    }
+    fn len(&self, fields: f64) -> u32 {
+        match self {
+            Self::Object(keys) => array_len(keys.get()),
+            Self::Flat => array_len(fields) / 2,
+            Self::Pairs => array_len(fields),
+        }
+    }
+    fn get(
+        &self,
+        scope: &TransientRootScope,
+        fields: &perry_ffi::TransientRootedNanbox,
+        i: u32,
+    ) -> (String, perry_ffi::TransientRootedNanbox) {
+        let pair = scope.root_nanbox(match self {
+            Self::Pairs => array_get(fields.get(), i),
+            _ => fields.get(),
+        });
+        let element = |j: u32| match is_array(pair.get()) && j < array_len(pair.get()) {
+            true => array_get(pair.get(), j),
+            false => undef(),
+        };
+        let key = scope.root_nanbox(match self {
+            Self::Object(keys) => array_get(keys.get(), i),
+            Self::Flat => element(2 * i),
+            Self::Pairs => element(0),
+        });
+        let key = scope.root_addr(unsafe { js_jsvalue_to_string(key.get()) } as i64);
+        let name = read_string_header(key.get() as *mut StringHeader).unwrap_or_default();
+        let value = match self {
+            Self::Object(_) => f64::from_bits(
+                unsafe {
+                    js_object_get_field_by_name(ptr(fields.get()), key.get() as *mut StringHeader)
+                }
+                .bits(),
+            ),
+            Self::Flat => element(2 * i + 1),
+            Self::Pairs => element(1),
+        };
+        (name, scope.root_nanbox(value))
+    }
+}
+/// `addTrailers(fields)`: the checked trailers.
+pub(crate) fn trailers(fields: f64) -> Vec<(String, String)> {
+    let scope = TransientRootScope::enter();
+    let fields = scope.root_nanbox(fields);
+    // Node reads every element of an array as a pair.
+    let form = match is_array(fields.get()) {
+        true => Fields::Pairs,
+        false => Fields::of(&scope, fields.get()),
+    };
+    let mut out = Vec::new();
+    for i in 0..form.len(fields.get()) {
+        let (name, value) = form.get(&scope, &fields, i);
+        check_name("Trailer name", &name);
+        let value = joined(value.get(), ", ");
+        if !header_value_bytes_valid(value.as_bytes()) {
+            throw_invalid_char("trailer content", &name);
+        }
+        out.push((name, value));
+    }
+    out
+}
+/// A list as the one string that carries its values, any other value as itself.
+pub(crate) fn joined(value: f64, separator: &str) -> String {
+    if !is_array(value) {
+        return string(value);
+    }
+    let scope = TransientRootScope::enter();
+    let list = scope.root_nanbox(value);
+    let values: Vec<_> = (0..array_len(value))
+        .map(|i| string(array_get(list.get(), i)))
+        .collect();
+    values.join(separator)
+}
 /// writeHead merges into a previously created outgoing map. With no map, node
 /// renders its argument directly and getters continue to report no headers.
 pub(crate) fn apply_write_head(handle: i64, headers: f64) -> Option<Vec<(String, String)>> {
@@ -552,36 +646,20 @@ pub(crate) fn apply_write_head(handle: i64, headers: f64) -> Option<Vec<(String,
     );
     let mut direct = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let pairs = if is_array(headers.get()) {
-        None
-    } else {
-        Some(scope.root_nanbox(names(headers.get())))
+    let form = match Fields::of(&scope, headers.get()) {
+        // Merged into a map, Node takes any array as a flat one.
+        Fields::Pairs if existing => Fields::Flat,
+        form => form,
     };
-    let len = pairs.as_ref().map_or_else(
-        || array_len(headers.get()) / 2,
-        |keys| array_len(keys.get()),
-    );
-    for i in 0..len {
-        let key = scope.root_nanbox(match &pairs {
-            Some(keys) => array_get(keys.get(), i),
-            None => array_get(headers.get(), 2 * i),
-        });
-        let key = scope.root_addr(unsafe { js_jsvalue_to_string(key.get()) } as i64);
-        let name = read_string_header(key.get() as *mut StringHeader).unwrap_or_default();
-        let v = match &pairs {
-            Some(_) => unsafe {
-                f64::from_bits(
-                    js_object_get_field_by_name(ptr(headers.get()), key.get() as *mut StringHeader)
-                        .bits(),
-                )
-            },
-            None => array_get(headers.get(), 2 * i + 1),
-        };
-        let v = scope.root_nanbox(v);
+    if matches!(form, Fields::Flat) && array_len(headers.get()) % 2 != 0 {
+        throw_invalid_argument("The argument 'headers' is invalid.", headers.get());
+    }
+    for i in 0..form.len(headers.get()) {
+        let (name, v) = form.get(&scope, &headers, i);
         validate(&name, v.get());
         if !existing {
             render_value(&name, v.get(), &mut direct);
-        } else if pairs.is_some() || seen.insert(name.to_ascii_lowercase()) {
+        } else if matches!(form, Fields::Object(_)) || seen.insert(name.to_ascii_lowercase()) {
             set(owner.get(), &name, v.get());
         } else {
             append(owner.get(), &name, v.get());
@@ -630,13 +708,7 @@ fn render_value(name: &str, value: f64, out: &mut Vec<(String, String)>) {
 }
 
 pub(crate) fn validate(name: &str, value: f64) {
-    if !super::http_is_valid_token(name) {
-        perry_ffi::throw_with_code(
-            &format!("Header name must be a valid HTTP token [\"{name}\"]"),
-            "ERR_INVALID_HTTP_TOKEN",
-            perry_ffi::ErrorKind::TypeError,
-        );
-    }
+    check_name("Header name", name);
     if value.to_bits() == TAG_UNDEFINED {
         perry_ffi::throw_with_code(
             &format!("Invalid value \"undefined\" for header \"{name}\""),
@@ -644,13 +716,48 @@ pub(crate) fn validate(name: &str, value: f64) {
             perry_ffi::ErrorKind::TypeError,
         );
     }
+    if !is_valid(value) {
+        throw_invalid_char("header content", name);
+    }
+}
+
+pub(crate) fn check_name(label: &str, name: &str) {
+    if !crate::validation::is_valid_token(name) {
+        perry_ffi::throw_with_code(
+            &format!("{label} must be a valid HTTP token [\"{name}\"]"),
+            "ERR_INVALID_HTTP_TOKEN",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
+}
+
+pub(crate) fn throw_invalid_char(part: &str, name: &str) -> ! {
+    perry_ffi::throw_with_code(
+        &format!("Invalid character in {part} [\"{name}\"]"),
+        "ERR_INVALID_CHAR",
+        perry_ffi::ErrorKind::TypeError,
+    )
+}
+
+/// `ERR_INVALID_ARG_VALUE`: `problem`, then the value as Node shows it.
+pub(crate) fn throw_invalid_argument(problem: &str, value: f64) -> ! {
+    let received = string(unsafe { js_util_inspect(value, undef()) });
+    perry_ffi::throw_with_code(
+        &format!("{problem} Received {received}"),
+        "ERR_INVALID_ARG_VALUE",
+        perry_ffi::ErrorKind::TypeError,
+    )
+}
+
+/// Whether a field may carry `value`.
+fn is_valid(value: f64) -> bool {
     let v = JsValue::from_bits(value.to_bits());
     if v.is_number() || v.is_bool() || v.is_null() {
-        return;
+        return true;
     }
     // A string is checked in place, on its own bytes; any other value
     // through its string form.
-    let valid = if v.is_short_string() {
+    if v.is_short_string() {
         let mut buf = [0u8; perry_ffi::SHORT_STRING_MAX_LEN];
         let len = v.short_string_to_buf(&mut buf).unwrap_or(0);
         header_value_bytes_valid(&buf[..len])
@@ -662,13 +769,15 @@ pub(crate) fn validate(name: &str, value: f64) {
         perry_ffi::read_bytes(handle).is_some_and(header_value_bytes_valid)
     } else {
         header_value_bytes_valid(string(value).as_bytes())
-    };
-    if !valid {
-        perry_ffi::throw_with_code(
-            &format!("Invalid character in header content [\"{name}\"]"),
-            "ERR_INVALID_CHAR",
-            perry_ffi::ErrorKind::TypeError,
-        );
+    }
+}
+
+/// [`is_valid`] of a value that was read as JSON.
+pub(crate) fn json_is_valid(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(value) => header_value_bytes_valid(value.as_bytes()),
+        serde_json::Value::Array(values) => values.iter().all(json_is_valid),
+        _ => true,
     }
 }
 
@@ -676,7 +785,7 @@ pub(crate) fn validate(name: &str, value: f64) {
 /// is a tab or in `' '..='\u{ff}'` except DEL. A character above U+00FF
 /// (lead byte `0xC4` and up) or a malformed sequence (which the lossy
 /// decoding renders U+FFFD) is invalid.
-fn header_value_bytes_valid(bytes: &[u8]) -> bool {
+pub(crate) fn header_value_bytes_valid(bytes: &[u8]) -> bool {
     let mut i = 0;
     while i < bytes.len() {
         let c = bytes[i];

@@ -160,7 +160,7 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 }
                 PendingHttpEvent::Abort { request_handle } => {
                     client_events::fire_request_event_listeners(request_handle, "abort");
-                    end_request(request_handle);
+                    client_request_surface::end_aborted(request_handle);
                 }
                 PendingHttpEvent::ResponseDestroyed { request_handle } => {
                     client_events::handle_response_destroyed_event(request_handle);

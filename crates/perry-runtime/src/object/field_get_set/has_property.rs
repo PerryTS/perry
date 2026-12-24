@@ -330,6 +330,12 @@ pub extern "C" fn js_object_has_property(obj: f64, key: f64) -> f64 {
     object_has_property_generic(obj, key)
 }
 
+/// Whether a native handle has its own property `key`, whatever its value.
+fn own_expando_named(handle: i64, key: f64) -> bool {
+    crate::builtins::jsvalue_string_content(key)
+        .is_some_and(|name| super::super::handle_expando::handle_expando_has(handle, &name))
+}
+
 /// [[HasProperty]] of a Symbol `key` from `prototype` on, without reading a
 /// value: a proxy answers with its `has` trap, a handle or class ref with its
 /// own lookup. `None` when the chain ends without the key.
@@ -490,6 +496,9 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     if obj_val.is_handle() {
         let addr = obj_val.as_handle();
         if key_val.is_any_string() {
+            if own_expando_named(addr as i64, key) {
+                return nanbox_true;
+            }
             if let Some(dispatch) = super::super::class_registry::handle_property_dispatch() {
                 unsafe {
                     let key_ptr = crate::value::js_get_string_pointer_unified(key)
@@ -656,6 +665,9 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // `"__nope" in Blob/Hash`.)
     if crate::value::addr_class::is_handle_band(obj_addr as usize) {
         if key_val.is_any_string() {
+            if own_expando_named(obj_addr as i64, key) {
+                return nanbox_true;
+            }
             if let Some(dispatch) = super::super::class_registry::handle_property_dispatch() {
                 unsafe {
                     let key_ptr = crate::value::js_get_string_pointer_unified(key)

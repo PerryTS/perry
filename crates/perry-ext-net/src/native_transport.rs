@@ -694,6 +694,11 @@ pub fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::NetError>
 pub fn write_callback(owner: f64, callback: f64) -> u64 {
     socket::write_callback(owner, callback)
 }
+/// Whether a write submitted now has another one ahead of it: bytes on their way
+/// to the socket, or a callback that has not run.
+pub fn writes_ahead(owner: f64) -> bool {
+    queued_bytes(owner) != 0 || socket::owes_callback(owner)
+}
 /// End the write side on the protocol layer's behalf. This is `socket.end()` as
 /// far as the Socket is concerned (Node ends an HTTP connection with
 /// `destroySoon()`), so it marks `write_ended`: an application's own `end()`

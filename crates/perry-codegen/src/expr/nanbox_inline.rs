@@ -58,6 +58,15 @@ pub(crate) fn nanbox_handle_inline(blk: &mut LlBlock, id: &str) -> String {
     blk.bitcast_i64_to_double(&boxed)
 }
 
+/// Box a heap address, or a registry id below every heap address.
+pub(crate) fn nanbox_reference_inline(blk: &mut LlBlock, raw: &str) -> String {
+    let floor = crate::runtime_abi::RECEIVER_HANDLE_FLOOR.to_string();
+    let is_id = blk.icmp_ult(I64, raw, &floor);
+    let handle = nanbox_handle_inline(blk, raw);
+    let pointer = nanbox_pointer_inline(blk, raw);
+    blk.select(I1, &is_id, crate::types::DOUBLE, &handle, &pointer)
+}
+
 /// Inline NaN-box of a raw heap pointer with `POINTER_TAG`.
 pub(crate) fn nanbox_pointer_inline(blk: &mut LlBlock, ptr_i64: &str) -> String {
     let tagged = blk.or(I64, ptr_i64, POINTER_TAG_I64);
