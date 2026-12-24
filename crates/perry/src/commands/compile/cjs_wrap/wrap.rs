@@ -374,12 +374,13 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         .expect("the factory form has no module-scope collision")
 }
 
-/// The first number N such that neither `source` nor `escaped`, its names
-/// written with an escape, holds `_req_M` or `_lazyreq_M` for one of the
-/// `count` numbers M from N on: no name of the source hides such an import.
-fn first_free_import_number(source: &str, escaped: &[String], count: usize) -> usize {
+/// The first number N such that neither `source` nor `names`, its names written
+/// with an escape and the exports importers demand of it, holds `_req_M` or
+/// `_lazyreq_M` for one of the `count` numbers M from N on: no name of the
+/// source hides such an import, and no such import takes the name of an export.
+fn first_free_import_number(source: &str, names: &[String], count: usize) -> usize {
     let taken: HashSet<&str> = std::iter::once(source)
-        .chain(escaped.iter().map(String::as_str))
+        .chain(names.iter().map(String::as_str))
         .flat_map(|text| ["_req_", "_lazyreq_"].map(|prefix| text.split(prefix).skip(1)))
         .flatten()
         .map(|rest| {
@@ -725,8 +726,9 @@ fn wrap_form(
             .and_then(|i| edge_fn[i])
     };
 
-    let first_req =
-        first_free_import_number(source, &require_sites.escaped_names, require_specs.len());
+    let mut names = require_sites.escaped_names.clone();
+    names.extend(demanded_exports.into_iter().flatten().cloned());
+    let first_req = first_free_import_number(source, &names, require_specs.len());
     let mut import_local_names: Vec<String> = (first_req..)
         .take(require_specs.len())
         .map(|n| format!("_req_{n}"))
