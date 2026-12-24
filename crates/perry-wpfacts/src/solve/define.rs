@@ -1054,20 +1054,47 @@ impl Model {
             }
             return;
         }
-        if let Some(&h) = self.define_any_old.get(&d.id()) {
-            self.add_tok(h, t);
-            return;
+        // On an ordinary object of the program the define writes what the
+        // descriptor names, under any key: the store and the accessors
+        // below, and `undefined` for an accessor without `get` (10.1.8.1
+        // step 6). The rule runs again as `get` and `set` grow.
+        let named = self.ordinary_symbol_holder(t) && !self.is_marker(t);
+        if named {
+            if self.any_define_marked.insert((d.id(), t)) {
+                self.mark_hard_any_define(t, d.reason);
+            }
+            if self.nodes[d.get as usize].prim & prim::UNDEF != 0 || self.may_hold_callable(d.set) {
+                let any = self.any_key_node(t);
+                self.add_prim(any, prim::UNDEF);
+            }
         }
-        let h = self.node_l("define-any-holder");
-        self.define_any_old.insert(d.id(), h);
+        let (h, hard) = match self.define_any_old.get(&d.id()) {
+            Some(&hs) => hs,
+            None => {
+                let h = self.node_l("define-any-holder");
+                let hard = self.node_l("define-any-hard");
+                self.define_any_old.insert(d.id(), (h, hard));
+                self.cons(
+                    hard,
+                    Cons::Hard {
+                        kind: Hard::E5DefineProperty,
+                        reason: d.reason,
+                    },
+                );
+                self.define_any_installs(d, h);
+                (h, hard)
+            }
+        };
+        if !named {
+            self.add_tok(hard, t);
+        }
         self.add_tok(h, t);
-        self.cons(
-            h,
-            Cons::Hard {
-                kind: Hard::E5DefineProperty,
-                reason: d.reason,
-            },
-        );
+    }
+
+    /// The writes of a computed-key define on its receivers `h`: the
+    /// descriptor's value under any key, its get / set under the
+    /// computed-key star.
+    fn define_any_installs(&mut self, d: DefineAny, h: NodeId) {
         if !d.accessor {
             self.cons(
                 h,

@@ -110,3 +110,89 @@ fn a_define_on_a_proxy_reaches_its_target() {
         console.log(p.witness.hi());"#,
     );
 }
+
+/// `body` runs on `o`, an instance of a class with the field `witness`.
+fn on_instance(define: &str) -> Verdict {
+    let [(read, _), _] = verdicts(&format!(
+        r#"class C {{ witness: any = new X(); m() {{ return 1; }} }}
+        const o: any = new C();
+        {define}
+        console.log(o.witness.hi());"#
+    ));
+    read
+}
+
+/// ToPropertyKey of a numeric constant is its String (7.1.19): the define
+/// creates that one key. Every define writes no other key.
+#[test]
+fn a_define_of_an_absent_key_keeps_the_fields_of_an_instance() {
+    for define in [
+        "o.__defineGetter__(1, () => 0);",
+        "o.__defineGetter__('k', () => 0);",
+        "o.__defineSetter__(1, (v: any) => {});",
+        "Object.defineProperty(o, 1, { get: () => 0 });",
+        "Object.defineProperty(o, 'k', { get: () => 0 });",
+        "Reflect.defineProperty(o, 1, { get: () => 0 });",
+        "Object.defineProperties(o, { 1: { get: () => 0 } });",
+    ] {
+        let v = on_instance(define);
+        assert!(!matches!(v, Verdict::No(_)), "{define}: {v:?}");
+    }
+}
+
+/// The key the define names is the field itself.
+#[test]
+fn a_define_of_a_field_ends_its_data_slot() {
+    for define in [
+        "o.__defineGetter__('witness', () => new Y());",
+        "Object.defineProperty(o, 'witness', { get: () => new Y() });",
+        "Reflect.defineProperty(o, 'witness', { get: () => new Y() });",
+        "Object.defineProperties(o, { witness: { get: () => new Y() } });",
+    ] {
+        let v = on_instance(define);
+        assert!(matches!(v, Verdict::No(_)), "{define}: {v:?}");
+    }
+}
+
+/// A numeric key a program store gives the instance is no data slot once an
+/// accessor is defined under it.
+#[test]
+fn a_define_of_a_stored_key_leaves_the_layout() {
+    let v = on_instance("o.witness2 = 1; o.__defineGetter__('witness2', () => 0);");
+    assert!(matches!(v, Verdict::No(_)), "{v:?}");
+}
+
+/// Under a key of unknown value the values stay named: the getter's result
+/// is all a key of `o` may gain; the object itself keeps no layout.
+#[test]
+fn a_define_under_an_unknown_key_writes_the_values_it_names() {
+    for define in [
+        "o.__defineGetter__(k, () => new Y());",
+        "Object.defineProperty(o, k, { get: () => new Y() });",
+    ] {
+        let [(read, _), (call, recv)] = verdicts(&format!(
+            r#"declare const k: string;
+            const o: any = {{ witness: new X() }};
+            {define}
+            console.log(o.witness.hi());"#
+        ));
+        assert!(matches!(read, Verdict::No(_)), "{define}: {read:?}");
+        assert!(!matches!(call, Verdict::No(_)), "{define}: {call:?}");
+        assert!(recv.iter().any(|r| r.contains('Y')), "{define}: {recv:?}");
+    }
+}
+
+/// A setter alone reads `undefined` (10.1.8.1 step 6), and a later mark of
+/// unknown code still writes every field.
+#[test]
+fn a_computed_define_then_unknown_code_writes_every_field() {
+    let [_, (call, _)] = verdicts(
+        r#"import { outside } from "unseen-host";
+        declare const k: string;
+        const o: any = { witness: new X() };
+        o.__defineGetter__(k, () => new Y());
+        outside(o);
+        console.log(o.witness.hi());"#,
+    );
+    assert!(matches!(call, Verdict::No(_)), "{call:?}");
+}
