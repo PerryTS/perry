@@ -1340,7 +1340,6 @@ pub(crate) fn finalize_buffered_end(
     if sr.turnloop_streaming {
         let (conn, seq) = sr.turnloop.expect("streaming implies a turnloop target");
         let conn = conn.root(response_socket(response_root.get()));
-        let chunk = final_chunk.clone();
         let trailers = sr.snapshot_trailers();
         sr.writable_ended = true;
         sr.writable_finished = true;
@@ -1348,7 +1347,7 @@ pub(crate) fn finalize_buffered_end(
         // node f9175a212c (`end`): a final chunk written while the message is
         // corked joins the buffered chunked writes, and the buffer goes out as
         // one chunk before the terminator. `end()` leaves the message uncorked.
-        let mut chunk = chunk;
+        let mut chunk = final_chunk;
         if sr.corked != 0 && !sr.chunked_buffer.is_empty() {
             if let Some(c) = chunk.take() {
                 sr.chunked_buffer.extend_from_slice(&c);
@@ -1360,7 +1359,7 @@ pub(crate) fn finalize_buffered_end(
             let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
         }
         if let Some(c) = chunk {
-            let _ = crate::server::turnloop_route::send_body(&conn, seq, &c);
+            crate::server::turnloop_route::send_last(&conn, seq, c);
         }
         let deferred = crate::server::turnloop_route::finish_body_notified(
             &conn,

@@ -277,6 +277,7 @@ pub(crate) fn register_turnloop_stream_handle(
         rst_code: 0,
         headers_sent: false,
         sent_headers: f64::from_bits(TAG_UNDEFINED),
+        sent_entries: None,
         listeners: HashMap::new(),
         turnloop_conn: conn_id,
         exchange: None,

@@ -216,6 +216,8 @@ pub struct Http2StreamHandle {
     pub headers_sent: bool,
     /// What the program sent as headers, or `undefined`.
     pub sent_headers: f64,
+    /// What makes `sent_headers` when the program asks for it.
+    pub(crate) sent_entries: Option<headers::SentEntries>,
     pub listeners: HashMap<String, Vec<i64>>,
     /// The messages the stream reads from and writes to.
     pub(crate) exchange: Option<StreamExchange>,

@@ -47,11 +47,8 @@ pub(super) fn with_session<R>(session: i64, f: impl FnOnce(&mut H2Conn) -> R) ->
         )
     })?;
     // The borrow ends before writes, TLS processing, GC or event callbacks.
-    for bytes in wire {
-        if !socket.is_current() {
-            return Some(result);
-        }
-        if net::write(socket.value(), &bytes, 0).is_err() {
+    if !wire.is_empty() && socket.is_current() {
+        if net::write(socket.value(), &conn::joined(wire), 0).is_err() {
             net::destroy(socket.value());
             return Some(result);
         }

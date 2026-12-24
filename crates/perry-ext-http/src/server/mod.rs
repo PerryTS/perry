@@ -271,8 +271,11 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         {
             visitor.visit_i64_slot(cb);
         }
-        // The ids are not reissued while the response has them.
-        if let Some((turnloop_route::ResponseConnection::H2Session(session), _)) = sr.turnloop {
+        // The ids are not reissued while the response has them, which only a
+        // full mark decides.
+        if let Some((turnloop_route::ResponseConnection::H2Session(session), _)) =
+            sr.turnloop.filter(|_| full_mark)
+        {
             for handle in [session, sr.h2_stream]
                 .into_iter()
                 .filter(|handle| *handle != 0)

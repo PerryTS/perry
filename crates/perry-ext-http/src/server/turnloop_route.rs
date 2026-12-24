@@ -115,7 +115,7 @@ pub(crate) fn send_response_notified(
 }
 
 /// `res.flushHeaders()` / the first `res.write(...)`: start the stream. An
-/// HTTP/1 head is held back when `defer_head` is set (a corked first write);
+/// head is held back when `defer_head` is set (more follows in the same turn);
 /// an HTTP/2 stream has no message-level cork and sends its head now.
 pub(crate) fn begin_stream(
     conn: &RootedConnection,
@@ -124,7 +124,7 @@ pub(crate) fn begin_stream(
     defer_head: bool,
 ) -> bool {
     if let Some(h2) = conn.h2() {
-        crate::server::turnloop_h2::h2_begin_stream(h2, seq as u32, shape)
+        crate::server::turnloop_h2::h2_begin_stream(h2, seq as u32, shape, defer_head)
     } else {
         conn.socket().is_some_and(|socket| {
             crate::server::turnloop_serve::begin_stream(socket, seq, shape, defer_head)
@@ -170,6 +170,15 @@ pub(crate) fn send_body(conn: &RootedConnection, seq: u64, bytes: &[u8]) -> Opti
         conn.socket()
             .filter(|socket| crate::server::turnloop_serve::send_body(socket, seq, bytes))
             .map(|_| writable_below_watermark(conn, seq))
+    }
+}
+
+/// The last chunk of a streaming body, ahead of its [`finish_body_notified`].
+pub(crate) fn send_last(conn: &RootedConnection, seq: u64, bytes: Vec<u8>) {
+    if let Some(h2) = conn.h2() {
+        crate::server::turnloop_h2::h2_hold_body(h2, seq as u32, bytes);
+    } else {
+        let _ = send_body(conn, seq, &bytes);
     }
 }
 

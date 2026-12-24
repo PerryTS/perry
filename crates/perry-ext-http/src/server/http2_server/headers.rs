@@ -27,7 +27,7 @@ unsafe extern "C" {
 pub(crate) type Fields = Vec<(String, Vec<String>)>;
 
 /// A header of a [`headers_object`].
-enum Value {
+pub(super) enum Value {
     Number(f64),
     Text(String),
     List(Vec<String>),
@@ -58,7 +58,7 @@ pub(crate) fn headers_object(block: &[(String, String)]) -> f64 {
     object_of(&out)
 }
 
-fn object_of(entries: &[(&str, Value)]) -> f64 {
+fn object_of<K: AsRef<str>>(entries: &[(K, Value)]) -> f64 {
     let scope = TransientRootScope::enter();
     let values: Vec<_> = entries
         .iter()
@@ -70,8 +70,11 @@ fn object_of(entries: &[(&str, Value)]) -> f64 {
             })
         })
         .collect();
-    let keys: Vec<*const u8> = entries.iter().map(|(key, _)| key.as_ptr()).collect();
-    let lengths: Vec<usize> = entries.iter().map(|(key, _)| key.len()).collect();
+    let keys: Vec<*const u8> = entries
+        .iter()
+        .map(|(key, _)| key.as_ref().as_ptr())
+        .collect();
+    let lengths: Vec<usize> = entries.iter().map(|(key, _)| key.as_ref().len()).collect();
     let values: Vec<f64> = values.iter().map(|value| value.get()).collect();
     // SAFETY: The keys are distinct UTF-8, and nothing collects between the
     // values' last read from their roots and the birth.
@@ -158,47 +161,101 @@ fn is_single_value(name: &str) -> bool {
         )
 }
 
-/// `Object.assign({ __proto__: null }, source)`, what `sentHeaders` answers
-/// with, and the fields of `source`, an object or a flat array.
-pub(super) fn read(scope: &TransientRootScope, source: f64) -> (TransientRootedNanbox, Fields) {
+/// What `sentHeaders` answers with, which few programs ask for: an object is
+/// made at once only for a value that has an identity, such as an array.
+pub(super) enum Sent {
+    Object(TransientRootedNanbox),
+    Entries(SentEntries),
+}
+
+pub(crate) struct SentEntries(Vec<(String, Value)>);
+
+impl SentEntries {
+    pub(super) fn object(&self) -> f64 {
+        object_of(&self.0)
+    }
+}
+
+impl Sent {
+    fn set(&mut self, name: &'static str, value: Value) {
+        match self {
+            Self::Entries(SentEntries(entries)) => {
+                match entries.iter_mut().find(|(key, _)| key == name) {
+                    Some((_, known)) => *known = value,
+                    None => entries.push((name.to_string(), value)),
+                }
+            }
+            Self::Object(object) => {
+                let value = match value {
+                    Value::Number(number) => number,
+                    Value::Text(text) => string_value(&text),
+                    Value::List(list) => string_array(&list),
+                };
+                // SAFETY: a live object, and the value was just made.
+                unsafe { perry_ffi::runtime_set(object.get(), name.as_bytes(), value) };
+            }
+        }
+    }
+}
+
+/// `Object.assign({ __proto__: null }, source)`, and the fields of `source`,
+/// an object or a flat array.
+pub(super) fn read(scope: &TransientRootScope, source: f64) -> (Sent, Fields) {
     let source = scope.root_nanbox(source);
     if is_array(source.get()) {
         let fields = read_flat(source.get());
-        let entries: Vec<(&str, Value)> = fields
-            .iter()
-            .map(|(name, values)| {
-                let value = match &values[..] {
-                    [one] => Value::Text(one.clone()),
-                    all => Value::List(all.to_vec()),
-                };
-                (name.as_str(), value)
-            })
-            .collect();
-        return (scope.root_nanbox(object_of(&entries)), fields);
+        let entries = fields.iter().map(|(name, values)| {
+            let value = match &values[..] {
+                [one] => Value::Text(one.clone()),
+                all => Value::List(all.to_vec()),
+            };
+            (name.clone(), value)
+        });
+        return (Sent::Entries(SentEntries(entries.collect())), fields);
     }
-    let copy = scope.root_nanbox(object_of(&[]));
-    if source.get().to_bits() != TAG_UNDEFINED {
-        unsafe { js_object_assign_one(copy.get(), source.get()) };
+    let (mut entries, mut fields) = (Vec::new(), Fields::new());
+    if source.get().to_bits() == TAG_UNDEFINED {
+        return (Sent::Entries(SentEntries(entries)), fields);
     }
-    let fields = fields_of(copy.get());
-    (copy, fields)
+    if each_property(source.get(), |key, value| {
+        let plain = JsValue::from_bits(value.to_bits());
+        let entry = if crate::is_string_value(value) {
+            Value::Text(text(value))
+        } else if plain.is_number() || plain.is_undefined() || plain.is_null() || plain.is_bool() {
+            Value::Number(value)
+        } else {
+            // It lives in the heap, where the entries keep nothing alive.
+            return false;
+        };
+        entries.push((key.clone(), entry));
+        push_field(&mut fields, key, value);
+        true
+    }) {
+        return (Sent::Entries(SentEntries(entries)), fields);
+    }
+    let copy = scope.root_nanbox(object_of::<&str>(&[]));
+    unsafe { js_object_assign_one(copy.get(), source.get()) };
+    fields.clear();
+    each_property(copy.get(), |key, value| {
+        push_field(&mut fields, key, value);
+        true
+    });
+    (Sent::Object(copy), fields)
 }
 
-/// The fields of `object`: `undefined` ones and those without a name are not
-/// sent.
-pub(super) fn fields_of(object: f64) -> Fields {
+/// Visit the own properties of `object` until `visit` answers `false`, and
+/// return whether it never did.
+fn each_property(object: f64, mut visit: impl FnMut(String, f64) -> bool) -> bool {
     let scope = TransientRootScope::enter();
     let object = scope.root_nanbox(object);
     let keys = scope.root_addr(unsafe { js_object_keys_value(object.get()) } as i64);
     let length = unsafe { js_array_length(keys.get() as *const ArrayHeader) };
-    let mut fields = Fields::new();
-    for index in 0..length {
+    (0..length).all(|index| {
         let key = unsafe { js_array_get(keys.get() as *const ArrayHeader, index) };
         let key = key.to_owned_string().unwrap_or_default();
         let value = unsafe { js_get_property(object.get(), key.as_ptr() as i64, key.len() as i64) };
-        push_field(&mut fields, key, value);
-    }
-    fields
+        visit(key, value)
+    })
 }
 
 fn read_flat(source: f64) -> Fields {
@@ -299,7 +356,7 @@ const CONNECTION_HEADERS: [&str; 6] = [
 /// What `session.request(headers, options)` sends.
 pub(super) struct RequestHead {
     /// `stream.sentHeaders`.
-    pub(super) sent: TransientRootedNanbox,
+    pub(super) sent: Sent,
     pub(super) block: Vec<Header>,
     pub(super) method: String,
 }
@@ -318,15 +375,13 @@ pub(super) fn request_head(
     {
         throw_invalid_type("headers", "an instance of Object or Array", source);
     }
-    let (sent, mut fields) = read(scope, source);
+    let (mut sent, mut fields) = read(scope, source);
     let find = |fields: &Fields, name: &str| {
         let field = fields.iter().find(|(key, _)| key == name);
         field.map(|(_, values)| values.join(", "))
     };
-    let add = |fields: &mut Fields, name: &'static str, value: &str| {
-        let value_js = string_value(value);
-        // SAFETY: `sent` is a live object, and the value was just made.
-        unsafe { perry_ffi::runtime_set(sent.get(), name.as_bytes(), value_js) };
+    let mut add = |fields: &mut Fields, name: &'static str, value: &str| {
+        sent.set(name, Value::Text(value.to_string()));
         fields.push((name.to_string(), vec![value.to_string()]));
     };
     if find(&fields, ":method").is_none() {
@@ -411,7 +466,7 @@ pub(super) fn ends_stream(method: &str, options: f64) -> bool {
 
 /// What `stream.respond(headers)` sends.
 pub(super) struct ResponseHead {
-    pub(super) sent: TransientRootedNanbox,
+    pub(super) sent: Sent,
     pub(super) status: u16,
     /// Without the status.
     pub(super) fields: Fields,
@@ -419,7 +474,7 @@ pub(super) struct ResponseHead {
 
 /// Node's `prepareResponseHeadersObject`: the status and the date it adds.
 pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
-    let (sent, mut fields) = read(scope, source);
+    let (mut sent, mut fields) = read(scope, source);
     let status = match fields.iter().position(|(name, _)| name == ":status") {
         // `value | 0`
         Some(at) => match fields.remove(at).1.concat().as_str() {
@@ -429,12 +484,10 @@ pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> Response
         None => 0,
     };
     let status = if status == 0 { 200 } else { status };
-    // SAFETY: `sent` is a live object; so is each value, which was just made.
-    unsafe { perry_ffi::runtime_set(sent.get(), b":status", f64::from(status)) };
+    sent.set(":status", Value::Number(f64::from(status)));
     if !fields.iter().any(|(name, _)| name == "date") {
         let date = httpdate::fmt_http_date(std::time::SystemTime::now());
-        let value = string_value(&date);
-        unsafe { perry_ffi::runtime_set(sent.get(), b"date", value) };
+        sent.set("date", Value::Text(date.clone()));
         fields.push(("date".to_string(), vec![date]));
     }
     if !(200..=599).contains(&status) {
@@ -513,9 +566,36 @@ mod tests {
             ]
         );
         assert_eq!(
-            json(head.sent.get()),
+            json(match head.sent {
+                Sent::Object(object) => object.get(),
+                Sent::Entries(entries) => entries.object(),
+            }),
             r#"{"X-Many":["1","2"],":path":"/a","x-n":5,":method":"GET",":authority":"host:1",":scheme":"https"}"#
         );
+    }
+
+    #[test]
+    fn plain_values_make_an_object_only_when_asked() {
+        crate::test_runtime::initialize();
+        let scope = TransientRootScope::enter();
+        let source = object_of(&[
+            (":status", Value::Number(201.0)),
+            ("X-A", Value::Text("1".into())),
+            ("date", Value::Text("now".into())),
+        ]);
+        let Sent::Entries(sent) = response_head(&scope, source).sent else {
+            panic!("no value here has an identity");
+        };
+        assert_eq!(
+            json(sent.object()),
+            r#"{":status":201,"X-A":"1","date":"now"}"#
+        );
+
+        let big = perry_ffi::bigint_value(perry_ffi::alloc_bigint_from_str("7"));
+        let source = object_of(&[("x-n", Value::Number(f64::from_bits(big.bits())))]);
+        let (sent, fields) = read(&scope, source);
+        assert!(matches!(sent, Sent::Object(_)));
+        assert_eq!(fields, [("x-n".to_string(), vec!["7".to_string()])]);
     }
 
     #[test]

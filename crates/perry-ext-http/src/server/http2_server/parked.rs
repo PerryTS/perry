@@ -107,8 +107,11 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         if let Some(exchange) = stream.exchange.as_mut() {
             visitor.visit_nanbox_f64_slot(&mut exchange.error);
         }
-        // The id is not reissued while the stream has it.
-        visitor.visit_nanbox_f64_slot(&mut handle_to_pointer_f64(stream.session_handle));
+        // The id is not reissued while the stream has it, which only a full
+        // mark decides.
+        if full_mark {
+            visitor.visit_nanbox_f64_slot(&mut handle_to_pointer_f64(stream.session_handle));
+        }
     });
 }
 

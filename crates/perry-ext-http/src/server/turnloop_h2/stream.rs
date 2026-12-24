@@ -685,11 +685,13 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
     });
 }
 
-/// `res.flushHeaders()` / the first `res.write(...)`: send the head now.
+/// `res.flushHeaders()` / the first `res.write(...)`: send the head now, or
+/// with what the caller flushes next (`defer_head`).
 pub(crate) fn h2_begin_stream(
     conn_id: impl Into<Target>,
     h2_id: u32,
     shape: ResponseShape,
+    defer_head: bool,
 ) -> bool {
     let conn_id = conn_id.into();
     super::conn::with_owned(conn_id, |conn| {
@@ -708,7 +710,9 @@ pub(crate) fn h2_begin_stream(
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
         }
-        flush(conn);
+        if !defer_head {
+            flush(conn);
+        }
         true
     })
     .unwrap_or(false)
@@ -735,6 +739,21 @@ pub(crate) fn h2_send_body(conn_id: impl Into<Target>, h2_id: u32, bytes: &[u8])
         Some(below)
     })
     .flatten()
+}
+
+/// The last piece of a body leaves with the end that follows it.
+pub(crate) fn h2_hold_body(conn_id: impl Into<Target>, h2_id: u32, bytes: Vec<u8>) {
+    super::conn::with_owned(conn_id, |conn| {
+        let Some(i) = index_of(conn, h2_id).filter(|i| !conn.streams[*i].no_body) else {
+            return;
+        };
+        let outbox = &mut conn.streams[i].outbox;
+        if outbox.is_empty() {
+            *outbox = bytes;
+        } else {
+            outbox.extend_from_slice(&bytes);
+        }
+    });
 }
 
 /// A streaming `res.end()`: close the body framing and finish the stream.
@@ -817,12 +836,13 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
         if !conn.streams[i].headers_sent || conn.streams[i].local_end {
             continue;
         }
+        // Dropped from the outbox at once, not a frame at a time.
+        let mut sent = 0;
         loop {
-            let (offset, end, remaining) = {
+            let (end, remaining) = {
                 let s = &conn.streams[i];
-                (0usize, s.outbox_end, s.outbox.len())
+                (s.outbox_end, s.outbox.len() - sent)
             };
-            let _ = offset;
             if remaining == 0 && !end {
                 break;
             }
@@ -831,7 +851,7 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
             let accepted = {
                 let H2Conn { core, streams, .. } = &mut *conn;
                 let Some(core) = core.as_mut() else { break };
-                match core.send_data(h2_id, &streams[i].outbox, end_with_data) {
+                match core.send_data(h2_id, &streams[i].outbox[sent..], end_with_data) {
                     Ok(n) => n,
                     Err(_) => {
                         refused.push(h2_id);
@@ -839,10 +859,8 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                     }
                 }
             };
-            if accepted > 0 {
-                conn.streams[i].outbox.drain(..accepted);
-            }
-            let drained = conn.streams[i].outbox.is_empty();
+            sent += accepted;
+            let drained = conn.streams[i].outbox.len() == sent;
             if drained && end {
                 if end_with_data {
                     conn.streams[i].local_end = true;
@@ -865,6 +883,7 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                 break;
             }
         }
+        conn.streams[i].outbox.drain(..sent);
     }
     for h2_id in finished {
         finish_stream(conn, h2_id);

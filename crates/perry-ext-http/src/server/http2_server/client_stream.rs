@@ -48,7 +48,8 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
         server_stream::throw_invalid_type("options", "of type object", options.get());
     }
     let ends = headers::ends_stream(&head.method, options.get());
-    let stream = create(session_handle, head.method, head.sent.get());
+    let stream = create(session_handle, head.method);
+    server_stream::set_sent_headers(stream, head.sent);
     if ends {
         server_stream::end_request(stream);
     }
@@ -71,7 +72,7 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
     handle_to_pointer_f64(stream)
 }
 
-fn create(session_handle: i64, method: String, sent_headers: f64) -> i64 {
+fn create(session_handle: i64, method: String) -> i64 {
     let stream = register_handle(Http2StreamHandle {
         session_handle,
         id: 0,
@@ -81,7 +82,8 @@ fn create(session_handle: i64, method: String, sent_headers: f64) -> i64 {
         aborted: false,
         rst_code: 0,
         headers_sent: true,
-        sent_headers,
+        sent_headers: f64::from_bits(TAG_UNDEFINED),
+        sent_entries: None,
         listeners: HashMap::new(),
         exchange: None,
         state: Some(StreamState::client()),

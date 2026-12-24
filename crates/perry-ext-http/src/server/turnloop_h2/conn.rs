@@ -302,8 +302,9 @@ pub(crate) fn transport_ready(c: &H2Conn) -> bool {
     c.core.is_some() && !c.connecting && !c.handshaking && !c.destroyed
 }
 
-fn conns() -> &'static Mutex<HashMap<i64, H2Conn>> {
-    static CONNS: OnceLock<Mutex<HashMap<i64, H2Conn>>> = OnceLock::new();
+/// Boxed: a check-out moves a pointer.
+fn conns() -> &'static Mutex<HashMap<i64, Box<H2Conn>>> {
+    static CONNS: OnceLock<Mutex<HashMap<i64, Box<H2Conn>>>> = OnceLock::new();
     CONNS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -331,10 +332,10 @@ pub(crate) fn insert(conn: H2Conn) {
     conns()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(conn.id, conn);
+        .insert(conn.id, Box::new(conn));
 }
 
-fn forget(id: i64) -> Option<H2Conn> {
+fn forget(id: i64) -> Option<Box<H2Conn>> {
     owned_ids()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -385,7 +386,7 @@ pub(crate) fn peek<R>(id: impl Into<Target>, f: impl FnOnce(&H2Conn) -> R) -> Op
     match id.into() {
         Target::Client(id) => {
             let map = conns().lock().unwrap_or_else(|e| e.into_inner());
-            map.get(&id).map(f)
+            map.get(&id).map(|conn| f(conn))
         }
         Target::Session(session) => super::native_server::peek_session(session, f),
     }
@@ -1109,13 +1110,21 @@ fn stage(conn: &mut H2Conn) {
     }
 }
 
+/// The staged frames as one write.
+pub(super) fn joined(mut wire: Vec<Vec<u8>>) -> Vec<u8> {
+    match wire.len() {
+        1 => wire.remove(0),
+        _ => wire.concat(),
+    }
+}
+
 /// A server codec's frames leave with its socket's (`native_server`).
 pub(crate) fn flush(conn: &mut H2Conn) {
     stage(conn);
     if conn.role == Role::Server || conn.wire.is_empty() {
         return;
     }
-    let bytes = std::mem::take(&mut conn.wire).concat();
+    let bytes = joined(std::mem::take(&mut conn.wire));
     let written = if conn.secure {
         client_tls_write(conn, &bytes).is_ok()
     } else {
