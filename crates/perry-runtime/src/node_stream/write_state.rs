@@ -89,22 +89,24 @@ pub(super) fn writable_sync(stream: f64) -> bool {
 /// `writable.write(chunk, encoding, cb)` as the program calls it: node's
 /// `_write` checks its arguments before the state of the stream.
 pub(super) fn write_program_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
-    // What a loop writes: valid in every mode, and nothing here allocates. A
-    // KeyObject can be a string, so it is asked for by name.
-    if enc.to_bits() == TAG_UNDEFINED
-        && (JSValue::from_bits(chunk.to_bits()).is_any_string()
-            || crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE)
-        && !crate::validators::is_key(chunk)
-    {
+    // What a loop writes, and nothing here allocates. Object mode refuses only
+    // `null`. A KeyObject can be a string, and is never a view.
+    let value = JSValue::from_bits(chunk.to_bits());
+    let valid = if has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+        !value.is_null()
+    } else if enc.to_bits() != TAG_UNDEFINED && !is_callable_value(enc) {
+        false
+    } else if value.is_any_string() {
+        !crate::validators::is_key(chunk)
+    } else {
+        crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE
+    };
+    if valid {
         return write_checked_chunk(stream, chunk, enc, cb);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let [stream, chunk, enc, cb] = [stream, chunk, enc, cb].map(|v| scope.root_nanbox_f64(v));
-    check_write_arguments(
-        stream.get_nanbox_f64(),
-        chunk.get_nanbox_f64(),
-        enc.get_nanbox_f64(),
-    );
+    check_write_arguments(chunk.get_nanbox_f64(), enc.get_nanbox_f64());
     write_writable_chunk(
         stream.get_nanbox_f64(),
         chunk.get_nanbox_f64(),
@@ -113,11 +115,12 @@ pub(super) fn write_program_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) ->
     )
 }
 
-/// Throws what node's `_write` throws for a chunk or an encoding it refuses.
+/// Throws what node's `_write` throws, out of object mode, for a chunk or an
+/// encoding it refuses.
 /// `null` has an error of its own ([`write_writable_chunk`]).
-fn check_write_arguments(stream: f64, chunk: f64, enc: f64) {
+fn check_write_arguments(chunk: f64, enc: f64) {
     let value = JSValue::from_bits(chunk.to_bits());
-    if value.is_null() || has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+    if value.is_null() {
         return;
     }
     let is_buffer_name =
@@ -153,10 +156,12 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
 }
 
 fn write_checked_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
-    if writable_side_ended(stream)
-        || has_truthy_hidden(stream, hidden_transform_end_pending_key())
-        || has_truthy_hidden(stream, hidden_transform_finishing_key())
-    {
+    let ending = [
+        Slot::WritableEnded,
+        hidden_transform_end_pending_key(),
+        hidden_transform_finishing_key(),
+    ];
+    if any_truthy(stream, ending) {
         reject_write_after_end(stream, if is_callable_value(enc) { enc } else { cb });
         return f64::from_bits(TAG_FALSE);
     }
@@ -189,10 +194,25 @@ fn write_checked_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
     // synchronously has already given its length back, and one that failed
     // synchronously left the stream errored or destroyed.
     let ret = writable_backpressure_return(s.get_nanbox_f64());
-    if stream_destroyed(s.get_nanbox_f64()) || errored_value(s.get_nanbox_f64()).is_some() {
+    let [destroyed, emitted, given] = read_slots(
+        s.get_nanbox_f64(),
+        [Slot::Destroyed, hidden_error_key(), Slot::DestroyError],
+    );
+    if crate::value::js_is_truthy(destroyed) != 0
+        || [emitted, given]
+            .iter()
+            .any(|err| err.to_bits() != TAG_UNDEFINED)
+    {
         return f64::from_bits(TAG_FALSE);
     }
     ret
+}
+
+/// Whether one of the flags is set, for one look at the stream's record.
+fn any_truthy<const N: usize>(stream: f64, flags: [Slot; N]) -> bool {
+    read_slots(stream, flags)
+        .iter()
+        .any(|flag| crate::value::js_is_truthy(*flag) != 0)
 }
 
 /// node's `_write` on an ended stream: `process.nextTick(cb, err)`, then
