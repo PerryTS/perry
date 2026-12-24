@@ -56,8 +56,15 @@ impl Model {
     /// Rules PXNEWT and NEWTB, after the prototype: a `Map`, `Set`,
     /// `WeakMap` or `WeakSet` constructor fills the object it made through
     /// the `set` / `add` it reads on it (24.1.1.1 steps 5-7), which is the
-    /// new target's when its prototype has one.
+    /// new target's when its prototype has one. A `URLSearchParams`
+    /// constructor reads that object's `Symbol.iterator`.
     fn new_target_adder(&mut self, call: CallId, target: Tok, made: NodeId) {
+        if crate::builtins::is_search_params_ctor(self, target) {
+            self.with_native(call, |m, call| {
+                crate::builtins::search_params_own_iterator(m, call, made);
+            });
+            return;
+        }
         let TokKind::Builtin(
             ns @ (BuiltinNs::Map | BuiltinNs::WeakMap | BuiltinNs::Set | BuiltinNs::WeakSet),
         ) = self.toks[target as usize]
