@@ -155,6 +155,8 @@ A program can open the connections itself, as in Node:
   `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
   `key`, `cert`, `pfx`, `secureContext`, TLS versions, `ciphers`, `sigalgs` and
   `ecdhCurve` are the ones it offers.
+  `agent.options.rejectUnauthorized` counts as it is when a request is made; a
+  `ca` or `checkServerIdentity` set after the Agent was made does not.
 
 Such a request runs only on the socket it is given. A thrown error, an error
 passed to the callback or no answer at all never makes Perry connect by itself.

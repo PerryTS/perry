@@ -7,10 +7,18 @@ use std::collections::BTreeMap;
 
 fn module(path: &str, source: &str, offset: u32) -> Module {
     let ast = perry_parser::parse_typescript(source, path).unwrap();
+    // The text of a class is cut from the source that is set here.
+    perry_hir::set_current_module_source(source.to_string());
     let mut hir = perry_hir::lower_module(&ast, path, path).unwrap();
+    perry_hir::clear_current_module_source();
     for c in &mut hir.classes {
         c.id += offset;
     }
+    hir.class_source_text = hir
+        .class_source_text
+        .drain()
+        .map(|(id, text)| (id + offset, text))
+        .collect();
     for import in &mut hir.imports {
         import.resolved_path = Some(import.source.clone());
     }
@@ -134,6 +142,31 @@ fn run_once_program_proof_is_revoked_by_loader_escape_or_repeated_structure() {
         .run_once_classes
         .clear();
     assert!(!proof(&base, &leaf).run_once_evaluated.contains(&cid));
+    // Two classes under one name: one is evaluated once, the other at each
+    // call. The name means the first, also when the second is registered
+    // under it.
+    for outside in ["", "typeof Leaf;"] {
+        let source = format!(
+            "import {{Base}} from '/base'; let hold; {outside} \
+             (function () {{ class Leaf extends Base {{ first() {{}} }} hold = Leaf; }})(); \
+             function make() {{ const Leaf = class extends Base {{ later() {{}} }}; return Leaf; }} \
+             make(); make();"
+        );
+        let mut two = module("/leaf", &source, 200);
+        let ast = perry_parser::parse_typescript(&source, "/leaf").unwrap();
+        two.class_family_syntax = Some(perry_hir::ir::ClassFamilySyntax {
+            run_once_classes: perry_hir::lower::run_once_class_names(&ast),
+            ..Default::default()
+        });
+        let once = proof(&base, &two).run_once_evaluated;
+        let found: Vec<&str> = two
+            .classes
+            .iter()
+            .filter(|c| once.contains(&c.id))
+            .map(|c| c.methods[0].name.as_str())
+            .collect();
+        assert_eq!(found, ["first"], "{outside}");
+    }
 }
 
 #[test]

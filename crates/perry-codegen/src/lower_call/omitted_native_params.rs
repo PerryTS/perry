@@ -120,6 +120,8 @@ pub(super) fn pad_omitted_native_params(
             | NativeAbiType::I64String
             | NativeAbiType::U64
             | NativeAbiType::USize
+            | NativeAbiType::BigU64
+            | NativeAbiType::BigI64
             | NativeAbiType::ISize
             | NativeAbiType::Ptr
             | NativeAbiType::HandleId

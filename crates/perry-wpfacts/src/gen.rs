@@ -764,10 +764,11 @@ pub struct Gen<'a> {
     /// DECISIONS 149b: the receiver-rooted stores (`rooted.rs`), by
     /// expression address.
     pub rooted_stores: std::collections::BTreeMap<usize, bool>,
-    /// Locals holding a class method's lexical home (`ClassMethodHome`):
-    /// (module, local) → the class. `super` through such a home starts at
-    /// the home's prototypes, exactly like `SuperPropertyGet`.
-    pub class_homes: FxHashMap<(u32, u32), TmplId>,
+    /// Locals (module, local) bound to the home object of a class element:
+    /// `ClassMethodHome`, or the class of a static element. `super` through
+    /// such a home starts at the home's prototypes, exactly like
+    /// `SuperPropertyGet`.
+    pub class_homes: crate::pts::FxHashSet<(u32, u32)>,
     /// The unpublished object of each enclosing chunked literal birth
     /// (`Expr::LiteralChunks`), innermost last: what its chunk calls'
     /// `Expr::LiteralChunkObject` arguments pass.
@@ -1306,7 +1307,7 @@ impl<'a> Gen<'a> {
             iife_birth: FxHashMap::default(),
             fn_phase: FxHashMap::default(),
             rooted_stores: Default::default(),
-            class_homes: FxHashMap::default(),
+            class_homes: crate::pts::FxHashSet::default(),
             chunk_objects: Vec::new(),
             cell_locals: Default::default(),
             lit_births: FxHashMap::default(),

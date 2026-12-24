@@ -77,6 +77,18 @@ pub fn realm_reads_every_key(m: &Model, t: Tok) -> bool {
         if members::realm_read_statics(ns).contains(&"*"))
 }
 
+/// Does the runtime read an entry of built-in object `t` that `key` may name
+/// (`members::realm_read_statics`, `members::realm_read_members`)?
+pub fn realm_reads_entry(m: &Model, t: Tok, key: Key) -> bool {
+    match m.toks[t as usize] {
+        TokKind::Builtin(ns) => members::realm_read_statics(ns)
+            .iter()
+            .any(|n| *n == "*" || m.key_may_name_str(key, n)),
+        TokKind::BuiltinFn(_) => realm_reads_store(m, t, key),
+        _ => false,
+    }
+}
+
 /// A named-key store on a non-callable built-in namespace object writes its
 /// own property, not one the realm reads (`realm_reads_store` for the
 /// callable ones): `performance`, `Math`, `JSON`, `Reflect`, a builtin

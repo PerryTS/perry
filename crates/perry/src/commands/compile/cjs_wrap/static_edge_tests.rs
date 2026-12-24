@@ -91,6 +91,25 @@ fn an_unconditional_require_of_an_es_module_is_deferred_to_the_call() {
     assert!(source.contains("__perry_cjs_require_deferred("), "{source}");
 }
 
+/// A polyfill has no CommonJS marker, so it is no static edge. An ordinary
+/// import would run it before the first line of its requirer.
+#[test]
+fn an_unconditional_require_of_a_file_without_exports_is_deferred_to_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["set.cjs", "set.js", "set.ts"] {
+        std::fs::write(dir.path().join(name), "globalThis.order = 'set';").unwrap();
+        for call in ["require('./NAME');", "const x = require('./NAME');"] {
+            let source = format!("console.log('before');\n{}\n", call.replace("NAME", name));
+            let wrapped = wrap_commonjs(&source, &dir.path().join("entry.cjs"));
+            assert!(
+                wrapped.contains("import _lazyreq_0 from "),
+                "{name}: {wrapped}"
+            );
+            assert!(!wrapped.contains("import x from "), "{name}: {wrapped}");
+        }
+    }
+}
+
 #[test]
 fn an_unconditional_require_of_an_absolute_es_module_path_is_deferred() {
     let dir = tempfile::tempdir().unwrap();

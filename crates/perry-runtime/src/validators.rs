@@ -172,10 +172,8 @@ pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value:
     crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
 }
 
-/// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
-/// string that holds its key, and is an object to one.
 pub(crate) fn is_string(value: f64) -> bool {
-    jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
+    jv(value).is_any_string()
 }
 
 /// node `validateString(value, name)`.
@@ -285,17 +283,19 @@ pub fn validate_object(value: f64, name: &str) {
 /// True when `value` is a `Buffer`, `TypedArray`, or `DataView` — the
 /// acceptance set of node's `validateBuffer` / `isArrayBufferView`.
 pub fn is_buffer_like(value: f64) -> bool {
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return !crate::buffer::is_any_array_buffer(raw);
-    }
-    raw >= 0x1000 && crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
+    crate::buffer::object_address(value).is_some_and(|addr| {
+        if crate::buffer::is_registered_buffer(addr) {
+            !crate::buffer::is_any_array_buffer(addr)
+        } else {
+            crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
+        }
+    })
 }
 
 /// The `type` of a KeyObject or CryptoKey; `None` for any other value. Both
 /// share the storage of strings and buffers, and are neither to a program.
 fn key_type(value: f64) -> Option<&'static str> {
-    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
+    if let Some((kind, _)) = crate::key_object::asymmetric_key_meta(value) {
         return Some(if kind == 1 { "public" } else { "private" });
     }
     if !jv(value).is_pointer() {
@@ -425,8 +425,7 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     }
     // A registered ArrayBuffer (without the DataView bit) is also acceptable
     // key material.
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw >= 0x1000 && crate::buffer::is_any_array_buffer(raw) {
+    if crate::buffer::object_address(value).is_some_and(crate::buffer::is_any_array_buffer) {
         return;
     }
     let name = read_arg_name(name_ptr, name_len, "key");

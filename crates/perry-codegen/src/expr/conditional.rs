@@ -11,7 +11,7 @@ use crate::lower_conditional::lower_conditional;
 
 use super::FnCtx;
 
-pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     match expr {
         Expr::Conditional {
             condition,
@@ -29,7 +29,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             )? {
                 return Ok(r);
             }
-            lower_conditional(ctx, condition, then_expr, else_expr)
+            lower_conditional(ctx, condition, then_expr, else_expr, value_discarded)
         }
 
         // `arr.push(x)` (Phase B.7) — special HIR variant that already

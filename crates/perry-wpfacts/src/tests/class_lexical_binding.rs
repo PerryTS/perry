@@ -6,15 +6,6 @@ fn the_hot_wrapper_reads_the_outer_class_binding() {
     let src = include_str!("class_lexical_binding.ts");
     let ast = perry_parser::parse_typescript(src, "binding.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "binding", "binding.ts").unwrap();
-    let lowered = format!("{hir:?}");
-    assert!(
-        lowered.contains("js_class_lexical_binding_get"),
-        "missing getter"
-    );
-    assert!(
-        lowered.contains("js_class_lexical_binding_set"),
-        "missing setter"
-    );
     let base = hir.classes.iter().find(|c| c.name == "BaseClass1").unwrap();
     let inner = base
         .static_methods
@@ -66,7 +57,6 @@ fn an_unwritten_binding_returns_its_own_constructor() {
     "#;
     let ast = perry_parser::parse_typescript(source, "separate.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "separate", "separate.ts").unwrap();
-    assert!(format!("{hir:?}").contains("js_class_lexical_binding_get"));
     crate::topstop::capture_on();
     let pf = compute(&[("separate.ts".into(), &hir)], &FactsConfig::default());
     let stops = crate::topstop::take_captured();

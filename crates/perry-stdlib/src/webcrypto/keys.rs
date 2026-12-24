@@ -14,11 +14,7 @@ unsafe fn rsa_key_gen_params(algorithm: &perry_runtime::gc::RuntimeHandle<'_>) -
             JSValue::undefined()
         };
         if field.is_undefined() {
-            let message = format!(
-                "Failed to normalize algorithm: passed algorithm cannot be converted to \
-                 'RsaHashedKeyGenParams' because '{name}' is required in 'RsaHashedKeyGenParams'."
-            );
-            throw_type_error_with_code(&message, "ERR_MISSING_OPTION");
+            throw_missing_member(name, "RsaHashedKeyGenParams");
         }
         field
     };

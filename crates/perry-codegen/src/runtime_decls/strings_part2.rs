@@ -620,11 +620,15 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_scrypt_bytes", I64, &[I64, I64, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_crypto_scrypt_bytes",
+        I64,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
     module.declare_function(
         "js_crypto_scrypt_async",
         DOUBLE,
-        &[I64, I64, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function(
@@ -647,8 +651,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_create_public_key", I64, &[I64]);
-    module.declare_function("js_crypto_create_private_key_value", I64, &[DOUBLE]);
-    module.declare_function("js_crypto_create_public_key_value", I64, &[DOUBLE]);
+    module.declare_function("js_crypto_create_private_key_value", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_public_key_value", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_rsa", I64, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_ec_p256", I64, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_ed25519", I64, &[DOUBLE]);
@@ -656,12 +660,12 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_generate_key_pair_sync_named",
         I64,
-        &[I64, DOUBLE],
+        &[DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_generate_key_pair_async",
         DOUBLE,
-        &[I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_diffie_hellman", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_get_cipher_info", DOUBLE, &[DOUBLE, DOUBLE]);

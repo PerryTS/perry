@@ -876,6 +876,8 @@ pub struct CompilationContext {
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
     pub native_modules: BTreeMap<PathBuf, HirModule>,
+    /// Files that start with `"use native"`, for `native_files`.
+    pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
     /// Some module of the program uses worker_threads (imports it, names it in
     /// a string literal, or constructs a Worker). Gates worker entries named
@@ -1303,6 +1305,11 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
+    /// The modules whose source loads `events` by a constant name, any module
+    /// by a name that is no constant, or uses a loader as a value
+    /// (`RealmTop::DynamicModule`). Every CommonJS
+    /// wrapper is one, so a reader also looks at the lowered module.
+    pub possible_events_loads: std::collections::BTreeSet<PathBuf>,
     /// A module uses the global object as a value (`globalThis[k]`, `show(
     /// globalThis)`), which reaches every global by a run-time key. Like a
     /// dynamic-code site, this is reach the source never names:
@@ -1323,6 +1330,11 @@ pub struct CompilationContext {
     /// A process, loader or global object can reveal native modules through
     /// computed names. Dedicated process intrinsics do not expose that object.
     pub uses_dynamic_native_constants: bool,
+    /// Whether any module reaches a loader of `node:module` (`createRequire`,
+    /// `_load`, a `Module` record's `require`) or `getBuiltinModule` as a
+    /// value. The entry prologue then arms the install-all hooks and the
+    /// realm is full. A direct `createRequire(..)` call does not count.
+    pub loads_builtins_by_value: bool,
     /// Whether any module names `upgradeToTLS`, perry's TLS upgrade of a
     /// `net.Socket`: such a program reaches TLS without importing `tls`
     /// ([`super::optimized_libs::reaches_tls`]).
@@ -1755,6 +1767,7 @@ impl CompilationContext {
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             native_modules: BTreeMap::new(),
+            native_files: Default::default(),
             has_build_time_execution: false,
             macro_import_stack: Vec::new(),
             reexport_pruner: Default::default(),
@@ -1880,10 +1893,12 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
+            possible_events_loads: Default::default(),
             global_object_escapes: false,
             reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
+            loads_builtins_by_value: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,
             unresolved_imports: Default::default(),

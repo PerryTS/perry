@@ -1467,7 +1467,11 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     // one, `Object.prototype`'s method stand-in) as the any-key accessor
     // (every read of it may run the getter); no prototype is redefined.
     let objproto = matches!(m.toks[origin as usize], TokKind::ObjectProto);
-    let modeled = accessor_receiver(m, origin, key) || objproto;
+    // A Proxy takes the define to its trap and its target
+    // (`proxy_apply`: `DefineKey`, `AccessorInstall`, E5), as it takes
+    // `Object.defineProperty(p, ..)`.
+    let proxy = matches!(m.toks[origin as usize], TokKind::Proxy(_));
+    let modeled = accessor_receiver(m, origin, key) || objproto || proxy;
     let own = !modeled && origin != TOP && !m.is_marker(origin) && !m.is_chain_proto(origin);
     // A runtime object (a builtin namespace or prototype): B.2.2.2 step 3
     // defines under ToPropertyKey(P) alone. A literal key is that key; any
@@ -1538,6 +1542,63 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                 },
             );
             return;
+        }
+        // The define itself, as `Object.defineProperty` with an accessor
+        // descriptor makes it (B.2.2.2 / B.2.2.3 step 5 and 20.1.2.4 step 4
+        // are the same DefinePropertyOrThrow, 7.3.8 -> 10.1.6.3
+        // ValidateAndApplyPropertyDescriptor): a key the receiver holds as
+        // data becomes an accessor, so no layout that holds it as a data
+        // slot stands (`Cons::DefineKey`, rule D3). Without it a read of a
+        // key present at birth kept its data value alone.
+        if modeled {
+            let reason = m.reason("E5 __defineGetter__/__defineSetter__");
+            let star = m.atom(crate::STAR_KEY);
+            m.define_on.insert((holder, key, false));
+            if !c.spread.is_empty() {
+                m.cons(
+                    holder,
+                    Cons::Hard {
+                        kind: Hard::E5DefineProperty,
+                        reason,
+                    },
+                );
+            } else if key == star {
+                // ToPropertyKey of a key decided at the solve: by receiver
+                // and key, as a define under a computed key
+                // (`Model::define_computed_key`). Its accessor installs
+                // the function; there is no value.
+                let f = m.node_l("annexb-define-fn");
+                m.edge(c.args[1], f);
+                let none = m.node_l("annexb-define-none");
+                let (get, set) = match setter {
+                    true => (none, f),
+                    false => (f, none),
+                };
+                let define = Cons::DefineAnyKey {
+                    o: holder,
+                    key: c.args[0],
+                    value: none,
+                    get,
+                    set,
+                    site: u32::MAX,
+                    reason,
+                    accessor: true,
+                    desc: crate::model::NO_NODE,
+                };
+                for n in [holder, c.args[0], f] {
+                    m.cons(n, define);
+                }
+                return;
+            } else {
+                m.cons(
+                    holder,
+                    Cons::DefineKey {
+                        key,
+                        data: false,
+                        reason,
+                    },
+                );
+            }
         }
         // Spread positions are not retained in CallSite: any direct or
         // spread value may be argument 1, and its key is not known here.

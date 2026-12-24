@@ -9,11 +9,13 @@
 
 mod crypto_names;
 mod global_object;
+mod module_loads;
 mod module_scans;
 mod native_constants;
 mod process_ipc;
 mod regex_members;
 mod regex_unicode;
+mod run_time_loads;
 mod text_gates;
 mod usage;
 
@@ -53,7 +55,15 @@ mod computed_members;
 /// module again, so the selected features are those of the final HIR.
 pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext) {
     let modules = std::mem::take(&mut ctx.native_modules);
-    for module in modules.values() {
+    for (path, module) in &modules {
+        // A native-browser program links no perry-stdlib.
+        if ctx.possible_events_loads.contains(path)
+            && ctx.native_browser_code_type.is_none()
+            && run_time_loads::has_loader(module)
+        {
+            ctx.needs_stdlib = true;
+            ctx.native_module_imports.insert("events".to_string());
+        }
         let view = intrinsic_view(module);
         let module = view.as_ref().unwrap_or(module);
         let computed = computed_members::scan(module, &modules);
@@ -237,6 +247,7 @@ fn detect_optional_feature_usage_with_capabilities(
         "DynamicImport",
         "AsyncDisposableStack",
         "disposeAsync",
+        "timers/promises",
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
@@ -459,6 +470,7 @@ fn detect_optional_feature_usage_with_capabilities(
         .any(|name| hir_debug.contains(name));
     ctx.uses_json_format |= module_uses_json_format(hir_module);
     ctx.uses_dynamic_native_constants |= native_constants::may_escape(hir_module);
+    ctx.loads_builtins_by_value |= module_loads::by_value(hir_module);
     // A global object used as a value reaches every global by a runtime key
     // (`globalThis[k]`), so every namespace and web member table the realm
     // holds must be complete: the same reach as a dynamic-code site. Without

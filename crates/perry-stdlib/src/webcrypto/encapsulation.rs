@@ -240,6 +240,10 @@ unsafe fn import_shared_secret_key<'scope>(
 }
 
 pub unsafe fn js_webcrypto_encapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| encapsulate_bits(args_ptr, args_len))
+}
+
+unsafe fn encapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("encapsulateBits", 2, args_len) {
         return promise;
     }
@@ -269,11 +273,19 @@ pub unsafe fn js_webcrypto_encapsulate_bits(args_ptr: *const f64, args_len: usiz
 }
 
 pub unsafe fn js_webcrypto_decapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| decapsulate_bits(args_ptr, args_len))
+}
+
+unsafe fn decapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("decapsulateBits", 3, args_len) {
         return promise;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let args = root_args(&scope, args_ptr, args_len);
+    if let Some(rejection) = reject_unless_bytes("decapsulateBits", "3rd", args[2].get_nanbox_f64())
+    {
+        return rejection;
+    }
     let algo = match ml_kem_algo_arg(args[0].get_nanbox_u64()) {
         Ok(algo) => algo,
         Err(promise) => return promise,
@@ -299,6 +311,10 @@ pub unsafe fn js_webcrypto_decapsulate_bits(args_ptr: *const f64, args_len: usiz
 }
 
 pub unsafe fn js_webcrypto_encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| encapsulate_key(args_ptr, args_len))
+}
+
+unsafe fn encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("encapsulateKey", 5, args_len) {
         return promise;
     }
@@ -334,11 +350,19 @@ pub unsafe fn js_webcrypto_encapsulate_key(args_ptr: *const f64, args_len: usize
 }
 
 pub unsafe fn js_webcrypto_decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| decapsulate_key(args_ptr, args_len))
+}
+
+unsafe fn decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("decapsulateKey", 6, args_len) {
         return promise;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let args = root_args(&scope, args_ptr, args_len);
+    if let Some(rejection) = reject_unless_bytes("decapsulateKey", "3rd", args[2].get_nanbox_f64())
+    {
+        return rejection;
+    }
     let algo = match ml_kem_algo_arg(args[0].get_nanbox_u64()) {
         Ok(algo) => algo,
         Err(promise) => return promise,

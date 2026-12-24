@@ -606,6 +606,13 @@ pub fn queued_bytes(owner: f64) -> usize {
             .map_or(0, |core| tl::link_queued_bytes(&mut *core, link))
     }
 }
+/// Whether the peer sent something, or ended, that nobody has read yet.
+pub fn has_pending_read(owner: f64) -> bool {
+    unsafe {
+        transport_window(owner)
+            .is_ok_and(|w| tl::link_has_pending_read(&mut (*w.payload).core, w.link))
+    }
+}
 /// Callback-free physical transport facts; wrappers keep their own JS state.
 pub(crate) unsafe fn transport_window(
     owner: f64,

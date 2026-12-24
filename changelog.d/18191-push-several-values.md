@@ -1,0 +1,1 @@
+- perf(runtime): `x.push(…)` of two to five values on an array the compiler cannot type appends directly instead of going through the by-name method dispatcher.

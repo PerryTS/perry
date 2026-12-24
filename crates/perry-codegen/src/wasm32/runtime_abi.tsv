@@ -573,6 +573,10 @@ js_bm_padStart1	f64	i64,f64,i64,i64,f64,ptr
 js_bm_padStart2	f64	i64,f64,i64,i64,f64,f64,ptr
 js_bm_pop0	f64	i64,f64,i64,i64,ptr
 js_bm_push1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_push2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_push3	f64	i64,f64,i64,i64,f64,f64,f64,ptr
+js_bm_push4	f64	i64,f64,i64,i64,f64,f64,f64,f64,ptr
+js_bm_push5	f64	i64,f64,i64,i64,f64,f64,f64,f64,f64,ptr
 js_bm_reduce1	f64	i64,f64,i64,i64,f64,ptr
 js_bm_reduce2	f64	i64,f64,i64,i64,f64,f64,ptr
 js_bm_reduceRight1	f64	i64,f64,i64,i64,f64,ptr
@@ -1152,9 +1156,9 @@ js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64
 js_crypto_create_hmac_options	f64	f64,f64,f64
 js_crypto_create_mac	f64	f64,f64,f64
-js_crypto_create_private_key_value	ptr	f64
+js_crypto_create_private_key_value	f64	f64
 js_crypto_create_public_key	ptr	i64
-js_crypto_create_public_key_value	ptr	f64
+js_crypto_create_public_key_value	f64	f64
 js_crypto_create_secret_key	ptr	f64,f64
 js_crypto_create_sign	f64	f64
 js_crypto_create_verify	f64	f64
@@ -1166,10 +1170,10 @@ js_crypto_ed25519_verify	i32s	i64,i64,i64
 js_crypto_encapsulate	ptr	f64
 js_crypto_encapsulate_async	f64	f64,f64
 js_crypto_generate_key_async	f64	i64,f64,f64
-js_crypto_generate_key_pair_async	f64	i64,f64,f64
+js_crypto_generate_key_pair_async	f64	f64,f64,f64
 js_crypto_generate_key_pair_sync_ec_p256	ptr	f64
 js_crypto_generate_key_pair_sync_ed25519	ptr	f64
-js_crypto_generate_key_pair_sync_named	ptr	i64,f64
+js_crypto_generate_key_pair_sync_named	ptr	f64,f64
 js_crypto_generate_key_pair_sync_rsa	ptr	f64
 js_crypto_generate_key_pair_sync_x25519	ptr	f64
 js_crypto_generate_key_sync	ptr	i64,f64
@@ -1207,8 +1211,8 @@ js_crypto_random_nonce	ptr
 js_crypto_random_uuid	ptr	f64
 js_crypto_random_uuidv7	ptr	
 js_crypto_scrypt	ptr	ptr,ptr,f64
-js_crypto_scrypt_async	f64	i64,i64,f64,f64,f64
-js_crypto_scrypt_bytes	ptr	i64,i64,f64,f64
+js_crypto_scrypt_async	f64	f64,f64,f64,f64,f64
+js_crypto_scrypt_bytes	ptr	f64,f64,f64,f64
 js_crypto_scrypt_custom	ptr	ptr,ptr,f64,f64,f64,f64
 js_crypto_secure_heap_used	ptr	
 js_crypto_sha256	ptr	ptr
@@ -3186,6 +3190,7 @@ js_perry_net_link_deadline_park	i32s	ptr,usize,ptr
 js_perry_net_link_dispatch_plaintext	i32s	ptr,usize,ptr,usize,i32s,ptr
 js_perry_net_link_handle_matches	i32s	ptr,usize,ptr
 js_perry_net_link_handle_parts	i32s	ptr,usize,ptr
+js_perry_net_link_has_pending_read	i32s	ptr,usize
 js_perry_net_link_install_accepted	i32s	ptr,usize,ptr,ptr
 js_perry_net_link_local_address	i32s	ptr,usize,ptr,usize,ptr,ptr,ptr
 js_perry_net_link_peer_address	i32s	ptr,usize,ptr,usize,ptr,ptr,ptr

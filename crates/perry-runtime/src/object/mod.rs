@@ -101,7 +101,7 @@ mod arguments_latch_tests;
 mod array_object_ops;
 pub(crate) mod assert;
 mod bigint_dispatch;
-mod buffer_dispatch;
+pub(crate) mod buffer_dispatch;
 mod class_accessor_guard;
 mod class_constructors;
 mod class_env;
@@ -275,7 +275,7 @@ pub(crate) use native_module::{
 mod native_module_crypto_key_object;
 pub mod native_module_crypto_random;
 mod native_module_dispatch;
-mod native_module_registry;
+pub(crate) mod native_module_registry;
 pub(crate) use native_module_registry::install_readline_constructor_metadata;
 pub(crate) use native_module_registry::js_nm_enable_install_all;
 pub(crate) use native_module_registry::js_nm_install_v8;

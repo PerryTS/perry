@@ -19,6 +19,7 @@ mod call_effects;
 mod collections;
 mod constructors;
 mod effects;
+mod esm_exports;
 mod gen_members;
 mod global_copy;
 pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_tokens};
@@ -95,7 +96,8 @@ use collections::{array_method, array_method_on, bobj_method, function_method, i
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use constructors::{
-    construct_realm, new_target_collection_adder, realm_global_constructor, super_collection_adder,
+    construct_realm, is_search_params_ctor, new_target_collection_adder, realm_global_constructor,
+    search_params_own_iterator, super_collection_adder,
 };
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
@@ -107,6 +109,7 @@ pub(crate) use effects::{
 pub(crate) use effects::{declares_open, getter_load, interpretable, setter_run};
 pub(crate) use effects::{host_construct_birth, run_host_construct};
 pub(crate) use effects::{internal_atom, DeclaredArm};
+pub(crate) use esm_exports::{esm_sync_may_run, SYNC_BUILTIN_ESM_EXPORTS};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 #[cfg(test)]
@@ -165,8 +168,9 @@ pub(crate) use namespace_lookup::{
     builtin_module_tok, node_module_ns, ns_by_name, ns_parent, NATIVE_ERRORS, TYPED_ARRAYS,
 };
 pub(crate) use namespace_members::natives::{
-    declared_present, host_native, host_of, host_written, namespace_native, namespace_owns,
-    native_constructible, native_namespace_call, ns_chain_unstored, ns_native, ns_pure_member,
+    constructs_this, declared_present, host_native, host_of, host_written, namespace_native,
+    namespace_owns, native_constructible, native_namespace_call, ns_chain_unstored, ns_native,
+    ns_pure_member,
 };
 use namespace_members::own_loads::namespace_getter_load;
 pub(crate) use namespace_members::own_loads::{
@@ -233,8 +237,8 @@ pub(crate) use proto_chain::seeds::{
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
-    plain_namespace_own_store, program_global_key, realm_reads_every_key, realm_reads_store,
-    undeclared,
+    plain_namespace_own_store, program_global_key, realm_reads_entry, realm_reads_every_key,
+    realm_reads_store, undeclared,
 };
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).

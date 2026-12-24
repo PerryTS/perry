@@ -2792,6 +2792,53 @@ fn representation_first_boolean_reassignment_drops_local_i1_proof() {
     );
 }
 
+/// `Boolean(x & 1)`: the operand has a native int32 form and no i1 form. It is
+/// lowered once and its truthiness taken from that value. A lowering that
+/// answers "no native form" after emitting it makes the caller lower it a
+/// second time, which runs the operand's side effects twice.
+#[test]
+fn boolean_coercion_evaluates_its_native_operand_once() {
+    let body = vec![
+        Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 1,
+            name: "bit".to_string(),
+            ty: Type::Boolean,
+            mutable: false,
+            init: Some(Expr::BooleanCoerce(Box::new(Expr::Binary {
+                byte_offset: 0,
+                op: BinaryOp::BitAnd,
+                left: Box::new(int(3)),
+                right: Box::new(int(1)),
+            }))),
+        },
+        Stmt::Return(Some(Expr::LocalGet(1)), 0),
+    ];
+    let artifact = compile_artifact_json_for_module(module_with_classes_and_params(
+        "boolean_coercion_evaluates_once.ts",
+        Vec::new(),
+        Vec::new(),
+        Type::Boolean,
+        body,
+    ));
+    let records = artifact["records"].as_array().unwrap();
+    let count = |consumer: &str| {
+        records
+            .iter()
+            .filter(|record| record["consumer"] == consumer)
+            .count()
+    };
+    assert_eq!(
+        (
+            count("ordinary_expr_value.bitwise_i32"),
+            count("ordinary_expr_value.boolean_coerce_i1")
+        ),
+        (1, 1),
+        "expected the int32 operand to be lowered once and coerced natively:\n{artifact:#}"
+    );
+}
+
 #[test]
 fn artifact_records_uint8array_buffer_alloc_length_as_native_buffer_len() {
     let body = vec![
@@ -3067,7 +3114,8 @@ fn bigint_binary_result_live_across_collection_keeps_a_precise_root() {
                 init: Some(Expr::Binary {
                     byte_offset: 0,
                     op: BinaryOp::Mul,
-                    left: Box::new(Expr::BigInt("1n".to_string())),
+                    // Too wide for a native integer, so the result is a heap BigInt.
+                    left: Box::new(Expr::BigInt(format!("0x1{}n", "0".repeat(32)))),
                     right: Box::new(Expr::BigInt("2n".to_string())),
                 }),
             },
@@ -3088,17 +3136,24 @@ fn bigint_binary_result_live_across_collection_keeps_a_precise_root() {
     let collection = probe
         .find("call void @js_console_log_spread")
         .expect("fixture should contain a collection-capable console call");
+    let result = probe
+        .lines()
+        .find_map(|l| l.trim().split_once(" = call double @js_dynamic_mul("))
+        .map(|(register, _)| register)
+        .unwrap_or_else(|| panic!("the product must be a heap BigInt:\n{probe}"));
+    let slot = probe
+        .split_once(&format!("store double {result}, ptr "))
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap_or_else(|| panic!("the BigInt result has no slot:\n{probe}"));
     assert!(
-        probe[..collection].contains("call void @js_shadow_slot_bind"),
+        probe[..collection]
+            .lines()
+            .any(|l| l.contains("call void @js_shadow_slot_bind(")
+                && l.ends_with(&format!(", ptr {slot})"))),
         "the BigInt result local must be bound as a precise root before the collection point:\n{probe}"
     );
-    assert_eq!(
-        probe.matches("call void @js_shadow_slot_bind").count(),
-        1,
-        "the fixture has exactly one pointer-bearing frame local, so its root must be the BigInt result:\n{probe}"
-    );
     assert!(
-        probe[collection..].contains("load double, ptr "),
+        probe[collection..].contains(&format!("load double, ptr {slot}")),
         "the returned BigInt must be reloaded from its rooted slot after the collection point:\n{probe}"
     );
 }

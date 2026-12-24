@@ -1,0 +1,1 @@
+A method call with a spread argument (`o.m(...xs)`, `o[k](...xs)`, `this.m(...xs)`) counts as code that can write any field of its receiver, as the call without a spread does. Before, a number read from such a field after the call could be a stale or misread value.

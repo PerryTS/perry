@@ -38,7 +38,7 @@ struct Walk<'a> {
 }
 
 pub(crate) fn deep_equal(left: f64, right: f64, mode: Mode) -> bool {
-    Walk { mode, open: None }.values(left, right)
+    Walk { mode, open: None }.equal_values(left, right)
 }
 
 #[unsafe(no_mangle)]
@@ -247,13 +247,10 @@ fn builtin_tag(kind: Kind, object: &RuntimeHandle<'_>) -> &'static str {
 
 impl Walk<'_> {
     /// Node's `innerDeepEqual`.
-    fn values(self, left: f64, right: f64) -> bool {
+    fn equal_values(self, left: f64, right: f64) -> bool {
         if identical(left, right) {
-            // `0 === -0`, but only `Loose` takes them for equal. A KeyObject
-            // is a branded string: the brand tells it from its text.
-            return (left != 0.0 || left.to_bits() == right.to_bits() || self.mode == Mode::Loose)
-                && crate::string::asymmetric_key_meta(left)
-                    == crate::string::asymmetric_key_meta(right);
+            // `0 === -0`, but only `Loose` takes them for equal.
+            return left != 0.0 || left.to_bits() == right.to_bits() || self.mode == Mode::Loose;
         }
         match (is_object(left), is_object(right)) {
             (true, true) => self.objects(left, right),
@@ -273,13 +270,8 @@ impl Walk<'_> {
     /// Node's `objectComparisonStart`, for two different objects.
     fn objects(self, left: f64, right: f64) -> bool {
         crate::stack_guard::check_native_stack();
-        let key = |value| {
-            (crate::string::asymmetric_key_meta(value).is_some()
-                || crate::buffer::is_secret_key(address(value)))
-            .then_some(value)
-        };
+        let key = |value| crate::key_object::is_key_object(value).then_some(value);
         match (key(left), key(right)) {
-            // Asymmetric keys with one text were identical.
             (Some(_), Some(_)) => return same_secret(left, right),
             (None, None) => {}
             _ => return false,
@@ -460,7 +452,7 @@ impl Walk<'_> {
             a,
             b,
             |object| get(object, name),
-            |left, right| self.values(left, right),
+            |left, right| self.equal_values(left, right),
         )
     }
 
@@ -567,7 +559,7 @@ impl Walk<'_> {
                 a,
                 b,
                 |object| crate::value::js_dyn_index_get(object.get_nanbox_f64(), b_keys.at(i)),
-                |left, right| inner.values(left, right),
+                |left, right| inner.equal_values(left, right),
             ) {
                 return false;
             }
@@ -606,7 +598,7 @@ impl Walk<'_> {
                 (is_undefined(left) && has_own(a, f64::from(i))) || (loose && is_null(left))
             } else {
                 // In `Loose` Node takes anything for equal to a null element.
-                (loose && is_null(right)) || (!is_undefined(left) && self.values(left, right))
+                (loose && is_null(right)) || (!is_undefined(left) && self.equal_values(left, right))
             };
             if !equal {
                 return false;
@@ -631,7 +623,7 @@ impl Walk<'_> {
                         |array| {
                             crate::value::js_dyn_index_get(array.get_nanbox_f64(), b_keys.at(i))
                         },
-                        |left, right| self.values(left, right),
+                        |left, right| self.equal_values(left, right),
                     )
             })
     }
@@ -654,7 +646,7 @@ impl Walk<'_> {
                 let scope = RuntimeHandleScope::new();
                 let left = scope.root_nanbox_f64(element(a, at));
                 let right = element(b, i);
-                let found = self.values(left.get_nanbox_f64(), right);
+                let found = self.equal_values(left.get_nanbox_f64(), right);
                 at += 1;
                 if found {
                     break;
@@ -686,7 +678,7 @@ impl Walk<'_> {
                 let scope = RuntimeHandleScope::new();
                 let left = scope.root_nanbox_f64(left);
                 let right = crate::value::js_dyn_index_get(b.get_nanbox_f64(), b_keys.at(i));
-                if self.values(left.get_nanbox_f64(), right) {
+                if self.equal_values(left.get_nanbox_f64(), right) {
                     return true;
                 }
             }
@@ -725,8 +717,11 @@ fn element(array: &RuntimeHandle<'_>, i: u32) -> f64 {
 }
 
 fn same_secret(left: f64, right: f64) -> bool {
+    if let Some(same) = crate::key_object::same_asymmetric_key(left, right) {
+        return same;
+    }
     let secret = |value| {
-        crate::string::asymmetric_key_meta(value)
+        crate::key_object::asymmetric_key_meta(value)
             .is_none()
             .then(|| address(value) as *const crate::buffer::BufferHeader)
     };

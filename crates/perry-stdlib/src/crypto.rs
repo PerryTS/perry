@@ -52,6 +52,8 @@ pub use self::{
 };
 
 #[cfg(test)]
+mod argument_reader_tests;
+#[cfg(test)]
 mod bytes_contract_tests;
 #[cfg(test)]
 mod zeroize_tests;

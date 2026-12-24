@@ -872,18 +872,6 @@ pub(crate) fn is_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         {
             true
         }
-        // Perry's native crypto.generateKeyPairSync returns a plain object
-        // with PEM string fields. Refining these fields keeps
-        // `pair.publicKey.includes(...)` on the string fast path.
-        Expr::PropertyGet { object, property, .. }
-            if matches!(property.as_str(), "publicKey" | "privateKey")
-                && matches!(
-                    static_type_of(ctx, object),
-                    Some(HirType::Named(ref name)) if name == "CryptoKeyPair"
-                ) =>
-        {
-            true
-        }
         // PropertyGet on a known class field with declared type String.
         Expr::PropertyGet { object, property, .. } => {
             let Some(class_name) = receiver_class_name(ctx, object) else {

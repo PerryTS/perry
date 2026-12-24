@@ -403,6 +403,23 @@ pub(crate) fn exit_on_uncaught_listener_throw(value: f64) -> ! {
     crate::process::exit_without_exit_listeners(7)
 }
 
+/// Run one callback of a host event: a signal, a datagram, a message of a
+/// Worker. An error it throws is an uncaught exception, as Node reports one
+/// out of a callback of its event loop, and `None` is returned; the caller goes
+/// on with its next event.
+///
+/// A throw skips the frames `callback` entered, so it holds the call and no
+/// Rust value that owns memory.
+pub fn run_host_callback<R>(callback: impl FnOnce() -> R) -> Option<R> {
+    let result = trap(callback);
+    if result.is_none() {
+        let error = js_get_exception();
+        js_clear_exception();
+        crate::os_hook_slots::emit_process_uncaught_exception(error);
+    }
+    result
+}
+
 /// End this thread's JS for an uncaught exception: a worker's base trap
 /// takes it, and anywhere else it is printed and the process exits with 1.
 pub(crate) fn exit_on_uncaught(value: f64) -> ! {

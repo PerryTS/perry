@@ -104,6 +104,23 @@ fn chain_field_slot(
     Err("the key is not in the class init chain")
 }
 
+/// Is `property`, or a key before it in `chain` (root to leaf), one that only a
+/// store of the constructor adds? An unknown chain may hold one.
+fn stored_key_up_to(
+    chain: Option<&[(String, Vec<perry_hir::ClassField>)]>,
+    property: &str,
+) -> bool {
+    let keys = chain
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|(_, fields)| fields);
+    let keys: Vec<_> = keys.collect();
+    let Some(last) = keys.iter().rposition(|f| f.name == property) else {
+        return true;
+    };
+    keys[..=last].iter().any(|f| f.origin.is_reservation())
+}
+
 pub(crate) fn class_field_global_index(
     ctx: &FnCtx<'_>,
     class_name: &str,
@@ -176,6 +193,18 @@ pub(crate) fn class_field_slot(
     let on_both = |idx: u32| -> Result<u32, &'static str> {
         let Some(cid) = cid else { return Ok(idx) };
         let Some(fam) = ctx.program_layouts.families.get(&cid) else {
+            // The object holds its keys in the order they were stored: a key
+            // the constructor skips leaves no hole, the next one takes its slot.
+            let moves = match ctx.wpfacts.field(cid, property) {
+                Some(f) if !ctx.wpfacts_off => f.adds_past_hole || f.cedes_slot,
+                _ => {
+                    let chain = ctx.class_init_chains.get(class_name);
+                    stored_key_up_to(chain.map(Vec::as_slice), property)
+                }
+            };
+            if moves {
+                return Err("no family layout, and the constructor may skip a key");
+            }
             return Ok(idx);
         };
         let own = &fam.keys[..fam.own_count as usize];

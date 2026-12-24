@@ -201,12 +201,7 @@ var require_sub = __commonJS(function(exports) {
         hir: &HirModule,
         name: &str,
     ) -> Option<&'a RawFamily> {
-        let id = hir
-            .classes
-            .iter()
-            .find(|c| c.name == name)
-            .expect("class")
-            .id;
+        let id = class_id(hir, name);
         families.iter().find(|f| f.class_id == id)
     }
 
@@ -216,10 +211,17 @@ var require_sub = __commonJS(function(exports) {
         (families, refused)
     }
 
+    /// The class written as `name`; its registered name can be another one.
     fn class_id(hir: &HirModule, name: &str) -> u32 {
+        let written = |c: &perry_hir::Class| {
+            hir.class_display_names
+                .get(&c.id)
+                .unwrap_or(&c.name)
+                .clone()
+        };
         hir.classes
             .iter()
-            .find(|c| c.name == name)
+            .find(|c| written(c) == name)
             .expect("class")
             .id
     }

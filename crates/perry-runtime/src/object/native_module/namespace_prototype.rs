@@ -69,6 +69,16 @@ pub(crate) unsafe fn is_module_namespace(obj: *const ObjectHeader) -> bool {
         })
 }
 
+/// [`is_module_namespace`] of any value.
+#[inline]
+pub(crate) unsafe fn is_module_namespace_value(value: f64) -> bool {
+    crate::value::addr_class::pointer_value_header(value.to_bits())
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+        && is_module_namespace(
+            (value.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader,
+        )
+}
+
 /// `[[Get]]` of a name outside the namespace's export surface. The resolver
 /// still gets the first word (it knows names the export list does not, such
 /// as sub-namespaces); only its `undefined` falls through to the prototype.

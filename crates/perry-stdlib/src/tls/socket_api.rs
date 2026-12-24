@@ -11,14 +11,13 @@ pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
             .map(|protocol| nanbox_str(&protocol))
             .unwrap_or_else(|| f64::from_bits(JSValue::null().bits()));
     }
-    if let Some(socket) = sockets().lock().unwrap().get(&handle) {
-        return socket
-            .protocol
-            .as_ref()
-            .map(|protocol| nanbox_str(protocol))
-            .unwrap_or_else(|| f64::from_bits(JSValue::null().bits()));
+    let find = |socket: &TlsSocketState| socket.protocol.clone();
+    let protocol = sockets().lock().unwrap().get(&handle).map(find);
+    match protocol {
+        Some(Some(protocol)) => nanbox_str(&protocol),
+        Some(None) => f64::from_bits(JSValue::null().bits()),
+        None => undefined(),
     }
-    undefined()
 }
 
 #[unsafe(no_mangle)]

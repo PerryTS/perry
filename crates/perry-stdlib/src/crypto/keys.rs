@@ -62,7 +62,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     alg_ptr: i64,
     options_bits: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let alg = String::from_utf8(bytes_from_ptr(alg_ptr))
+    let alg = String::from_utf8(name_bytes_from_ptr(alg_ptr))
         .unwrap_or_default()
         .to_ascii_lowercase();
     let aes = match alg.as_str() {
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
     callback_bits: f64,
 ) -> f64 {
@@ -166,7 +166,7 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback_bits);
-    let generated = super::sign::generate_named_key_pair(alg_ptr, options_bits);
+    let generated = super::sign::generate_named_key_pair(key_type, options_bits);
     let null = f64::from_bits(JSValue::null().bits());
     let undefined = f64::from_bits(JSValue::undefined().bits());
     let pair = match generated {

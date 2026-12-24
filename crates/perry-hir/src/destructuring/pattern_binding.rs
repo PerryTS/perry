@@ -901,6 +901,9 @@ pub(crate) fn lower_pattern_binding_into(
                         let id =
                             pattern_leaf_binding(ctx, &name, assign.key.span, &ty, is_var_decl);
                         ctx.record_local_source_span(id, assign.key.span);
+                        if !mutable {
+                            ctx.mark_local_immutable(id);
+                        }
 
                         let init_value = if let Some(default_expr) = &assign.value {
                             // Materialize the property read into a temp so we

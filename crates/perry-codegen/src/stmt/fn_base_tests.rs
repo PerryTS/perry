@@ -78,6 +78,7 @@ fn ir(rep: FactsRep) -> String {
                 declared: false,
                 reserved: false,
                 adds_past_hole: false,
+                cedes_slot: false,
                 fns: Vec::new(),
                 classes: Vec::new(),
                 nullable: false,

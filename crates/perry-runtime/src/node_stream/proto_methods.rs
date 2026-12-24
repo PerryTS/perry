@@ -614,7 +614,8 @@ extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsTh
 
 /// node's `errorOrDestroy(stream, err)`: destroy the stream with the error, or
 /// only emit it when `autoDestroy` is off. A stream that is destroyed already
-/// keeps its first outcome, and a falsy value is no error.
+/// keeps its first outcome, and a falsy value is no error. Only the first error
+/// is emitted; an `emit('error')` of the program is none.
 pub(super) fn error_or_destroy(stream: f64, err: f64) {
     if has_truthy_hidden(stream, Slot::Destroyed) {
         return;
@@ -627,10 +628,15 @@ pub(super) fn error_or_destroy(stream: f64, err: f64) {
             f64::from_bits(TAG_UNDEFINED)
         };
         destroy_stream(stream, err);
-    } else if is_error {
+    } else if is_error && !stream_errored(stream) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let stream = scope.root_nanbox_f64(stream);
         let err = scope.root_nanbox_f64(err);
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            Slot::DestroyError,
+            err.get_nanbox_f64(),
+        );
         let error = literal_string_value(b"error");
         let _ = event_emitter::emit_stream_event(
             stream.get_nanbox_f64(),
@@ -653,6 +659,18 @@ extern "C" fn ns_cannot_pipe0(_c: *const ClosureHeader, this: crate::closure::Js
     ));
     error_or_destroy(stream.get_nanbox_f64(), err.get_nanbox_f64());
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// `push(chunk)` behind `push(null)`: node's `errorOrDestroy(stream,
+/// new ERR_STREAM_PUSH_AFTER_EOF())`.
+pub(super) fn push_after_eof(stream: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let msg = b"stream.push() after EOF";
+    let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_PUSH_AFTER_EOF");
+    let err = crate::value::js_nanbox_pointer(crate::error::js_error_new_with_message(s) as i64);
+    error_or_destroy(stream.get_nanbox_f64(), err);
 }
 
 /// `[Symbol.for('nodejs.rejection')](err)`: node's `this.destroy(err)`.

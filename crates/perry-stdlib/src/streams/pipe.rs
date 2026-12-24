@@ -1083,13 +1083,23 @@ pub unsafe extern "C" fn js_readable_stream_pipe_to(
         f64::from_bits(JSValue::pointer(closure.get_raw_mut_ptr::<u8>()).bits())
     }));
 
+    // A destination that errors cancels the source at once, also while the
+    // pipe waits for a chunk that may never come.
+    let held = HeldPipe::new(&scope, readable.id(), promise.get_raw_mut_ptr(), state);
+    held.then(
+        w_id,
+        super::js_writer_closed(stream_value(locks.writer_id)),
+        None,
+        perry_runtime::fn_info!(readable_stream_pipe_to_write_rejected, 1; with_declared(1)),
+    );
+    let (r_id, pipe, state) = held.get();
+
     // Shutdown waits for pending writes (a promise job even for an empty
     // stream). A ready sink's write or size algorithm can run JS immediately.
-    let r_id = readable.id();
     if rs_rec(RsRef(r_id)).is_some_and(|s| !s.chunks_empty()) {
-        pipe_step(r_id, w_id, promise.get_raw_mut_ptr(), state);
+        pipe_step(r_id, w_id, pipe, state);
     } else {
-        schedule_pipe_step(r_id, w_id, promise.get_raw_mut_ptr(), state);
+        schedule_pipe_step(r_id, w_id, pipe, state);
     }
     promise.get_raw_mut_ptr()
 }
