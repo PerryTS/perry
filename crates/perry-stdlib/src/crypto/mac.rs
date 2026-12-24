@@ -62,9 +62,6 @@ const BUFFER_SOURCE: &str = "an instance of ArrayBuffer, Buffer, TypedArray, or 
 
 /// `util.inspect(value)`, for the `Received ...` of an `ERR_INVALID_ARG_VALUE`.
 pub(super) unsafe fn inspected(value: f64) -> String {
-    if let Some(text) = perry_runtime::string::key_object_inspected(value) {
-        return text.to_string();
-    }
     let undefined = f64::from_bits(JSValue::undefined().bits());
     string_from_jsvalue(perry_runtime::builtins::js_util_inspect(value, undefined).to_bits())
         .unwrap_or_default()
@@ -187,10 +184,9 @@ unsafe fn validated_arguments(
 
 const MAC_KEY: &str = "an instance of ArrayBuffer, Buffer, TypedArray, DataView, or KeyObject";
 
-/// An asymmetric `KeyObject` is a branded string holding its key material, so
-/// it is named by its class, as node does, and never echoed.
+/// An asymmetric `KeyObject` is named by its class, as node does.
 unsafe fn throw_invalid_mac_key(key: f64) -> ! {
-    match perry_runtime::string::asymmetric_key_meta(key).map(|(kind, _)| kind) {
+    match perry_runtime::key_object::asymmetric_key_meta(key).map(|(kind, _)| kind) {
         Some(kind) => perry_runtime::fs::validate::throw_type_error_with_code(
             &format!(
                 "The \"key\" argument must be {MAC_KEY}. Received an instance of {}",

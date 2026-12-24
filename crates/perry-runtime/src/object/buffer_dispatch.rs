@@ -98,9 +98,6 @@ fn buffer_write_encoding_tag(encoding: f64) -> i32 {
 
 /// The text of a rejected encoding.
 pub(crate) fn encoding_name(value: f64) -> String {
-    if let Some(text) = crate::string::key_object_inspected(value) {
-        return text.to_string();
-    }
     crate::fs::validate::read_js_string_pub(value)
 }
 
@@ -488,7 +485,7 @@ fn fixed_slice_write_encoding(method_name: &str) -> Option<i32> {
     })
 }
 
-pub(super) unsafe fn buffer_secret_export_format(bits: f64) -> Option<String> {
+pub(crate) unsafe fn buffer_secret_export_format(bits: f64) -> Option<String> {
     let options = JSValue::from_bits(bits.to_bits());
     if !options.is_pointer() {
         return None;
@@ -655,7 +652,7 @@ pub(crate) unsafe fn buffer_to_string_call(
         let name = scope.root_nanbox_f64(name);
         if crate::buffer::js_buffer_is_encoding(name.get_nanbox_f64()) == 0 {
             throw_unknown_encoding(string(crate::builtins::js_template_string_coerce(
-                args.at(0),
+                crate::builtins::key_as_text(args.at(0)),
             )));
         }
         js_encoding_tag_from_value(name.get_nanbox_f64())
@@ -1390,7 +1387,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     other_addr as *const crate::buffer::BufferHeader,
                 ));
             }
-            if crate::string::asymmetric_key_meta(other).is_none() {
+            if crate::key_object::asymmetric_key_meta(other).is_none() {
                 crate::validators::throw_invalid_arg_type(
                     "otherKeyObject",
                     "an instance of KeyObject",

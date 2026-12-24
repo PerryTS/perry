@@ -1021,6 +1021,14 @@ fn attach_assert_prototype(constructor_value: f64) {
 }
 
 fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
+    // The export and a key that is made first both attach it. A program can
+    // delete `from`, but not `prototype`.
+    let prototype = crate::closure::closure_get_dynamic_prop(closure_addr, "prototype");
+    if prototype.to_bits() != crate::value::TAG_UNDEFINED {
+        return;
+    }
+    // Raw locals stay stable across the allocating installs below.
+    let _no_move = crate::gc::GcSuppressScope::new();
     let from_value = bound_native_callable_export_value("crypto.KeyObject", "from");
     crate::closure::closure_set_dynamic_prop(closure_addr, "from", from_value);
     super::set_builtin_property_attrs(
@@ -1029,7 +1037,7 @@ fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
         super::PropertyAttrs::new(true, false, true),
     );
 
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:crypto.KeyObject.prototype", members = { constructor; }; } };
+    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:crypto.KeyObject.prototype", members = { constructor; type = accessor(get = "node:crypto.KeyObject.prototype.type.<get>"); toCryptoKey; equals; [Symbol.toStringTag] = "KeyObject"; }; } };
     if proto.is_null() {
         return;
     }
@@ -1043,6 +1051,8 @@ fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
         constructor.to_string(),
         super::PropertyAttrs::new(true, false, true),
     );
+
+    crate::key_object::install_base_prototype(proto);
 
     let proto_value = crate::value::js_nanbox_pointer(proto as i64);
     crate::closure::closure_set_dynamic_prop(closure_addr, "prototype", proto_value);

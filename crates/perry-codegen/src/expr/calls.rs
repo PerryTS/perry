@@ -237,10 +237,6 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             arm_crypto_diffie_hellman_ctor(ctx, callee.as_ref(), args)
         }
 
-        // Minimal KeyObject-compatible input path:
-        // `createPrivateKey(pem)` returns the PEM surrogate directly, while
-        // `createPublicKey(privateOrPublicPem)` derives a public PEM string.
-        // The asymmetric native helpers accept these PEM surrogates as keys.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),

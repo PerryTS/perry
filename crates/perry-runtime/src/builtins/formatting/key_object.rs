@@ -4,8 +4,9 @@ use super::native_object::{format_described, NativeInspect};
 use crate::feature_hooks::Hook;
 use crate::value::JSValue;
 
-/// The text of a key inside so many other values.
-static PRINTER: Hook<fn(f64, usize) -> String> = Hook::empty();
+/// The text of a key inside so many other values; `None` for one that prints as
+/// the ordinary object it is.
+static PRINTER: Hook<fn(f64, usize) -> Option<String>> = Hook::empty();
 
 /// Called before the first key is made.
 pub fn install_key_printer() {
@@ -22,7 +23,7 @@ fn is_crypto_key(value: f64) -> bool {
 #[inline(never)]
 pub(crate) fn is_key(value: f64) -> bool {
     let jsval = JSValue::from_bits(value.to_bits());
-    crate::string::asymmetric_key_meta(value).is_some()
+    crate::key_object::asymmetric_key_meta(value).is_some()
         || (jsval.is_pointer() && crate::buffer::is_key_cell(jsval.reference_payload() as usize))
 }
 
@@ -39,26 +40,29 @@ pub(crate) fn key_as_text(value: f64) -> f64 {
 /// The text of a key inside `depth` other values, `None` for any other value.
 #[inline(never)]
 pub(super) fn format_key(value: f64, depth: usize) -> Option<String> {
-    is_key(value).then(|| match PRINTER.get() {
+    if !is_key(value) {
+        return None;
+    }
+    match PRINTER.get() {
         Some(print) => print(value, depth),
-        None => "[KeyObject]".to_string(),
-    })
+        None => Some("[KeyObject]".to_string()),
+    }
 }
 
-fn format_known_key(value: f64, depth: usize) -> String {
+fn format_known_key(value: f64, depth: usize) -> Option<String> {
     if !is_crypto_key(value) {
         return format_key_object(value);
     }
     let settings = super::inspect_settings();
     if !settings.custom_inspect || depth > settings.depth {
-        return "CryptoKey {}".to_string();
+        return Some("CryptoKey {}".to_string());
     }
     let native = NativeInspect {
         name: "CryptoKey",
         past_depth: Some("CryptoKey {}"),
         fields: crypto_key_fields,
     };
-    format_described(value, depth, native)
+    Some(format_described(value, depth, native))
 }
 
 fn crypto_key_fields(key: f64, emit: &mut dyn FnMut(&str, f64)) {
@@ -76,18 +80,41 @@ fn crypto_key_fields(key: f64, emit: &mut dyn FnMut(&str, f64)) {
 
 /// The properties of a KeyObject are getters of its prototype, which only
 /// `showHidden` lists.
-fn format_key_object(value: f64) -> String {
+fn format_key_object(value: f64) -> Option<String> {
+    if has_own_properties(value) {
+        return None;
+    }
     let asymmetric: &[&str] = &["asymmetricKeyType", "asymmetricKeyDetails", "type"];
-    let (class, getters) = match crate::string::asymmetric_key_meta(value) {
+    let (class, getters) = match crate::key_object::asymmetric_key_meta(value) {
         Some((1, _)) => ("PublicKeyObject", asymmetric),
         Some(_) => ("PrivateKeyObject", asymmetric),
         None => ("SecretKeyObject", &["symmetricKeySize", "type"][..]),
     };
     if !super::inspect_settings().show_hidden {
-        return format!("{class} [KeyObject] {{}}");
+        return Some(format!("{class} [KeyObject] {{}}"));
     }
     let getters: String = (getters.iter())
         .map(|name| format!("  [{name}]: [Getter],\n"))
         .collect();
-    format!("{class} [KeyObject] {{\n{getters}  [Symbol(Symbol.toStringTag)]: 'KeyObject'\n}}")
+    Some(format!(
+        "{class} [KeyObject] {{\n{getters}  [Symbol(Symbol.toStringTag)]: 'KeyObject'\n}}"
+    ))
+}
+
+/// Whether a program gave the asymmetric KeyObject `value` properties, which the
+/// ordinary object layout prints after its class.
+fn has_own_properties(value: f64) -> bool {
+    use crate::object::{key_attrs, key_view, object_keys};
+    let object = crate::key_object::asymmetric_key_meta(value)
+        .and_then(|_| crate::native_payload::any_object(value));
+    let Some(object) = object else { return false };
+    // SAFETY: a live object, and nothing below allocates.
+    unsafe {
+        let keys = object_keys(object);
+        !keys.is_null()
+            && (0..keys.count()).any(|i| {
+                !key_view::position_is_hole(object, keys, i)
+                    && !key_attrs::entry_is_private(key_attrs::keys_entry(keys.arr(), i))
+            })
+    }
 }

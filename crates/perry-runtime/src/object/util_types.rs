@@ -428,10 +428,7 @@ pub extern "C" fn js_util_types_is_module_namespace_object(value: f64) -> f64 {
 crate::realm_decl! { "node:util/types.isKeyObject", effects = { returns(prim(bool)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_types_is_key_object(value: f64) -> f64 {
-    let addr = jsvalue_addr(value);
-    nanbox_bool(
-        crate::buffer::is_secret_key(addr) || crate::string::asymmetric_key_meta(value).is_some(),
-    )
+    nanbox_bool(crate::key_object::is_key_object(value))
 }
 
 crate::realm_decl! { "node:util/types.isCryptoKey", effects = { returns(prim(bool)) } }

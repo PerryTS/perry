@@ -359,11 +359,8 @@ fn asymmetric_key_surrogate(mat: CryptoKeyMaterial, bytes: &[u8]) -> Option<(Str
 /// The runtime handles the secret-key shape itself (a Buffer flagged as a
 /// secret key); public/private keys need the encoders above, so
 /// `native_module_crypto_key_object::key_object_from` routes them here through
-/// the WebCrypto dispatch hook. The result is a PEM/surrogate string flagged
-/// with `mark_as_asymmetric_key`, i.e. exactly what `createPublicKey()` /
-/// `createPrivateKey()` / `generateKeyPairSync()` hand back — so `type`,
-/// `asymmetricKeyType`, `export()`, `equals()`, `toCryptoKey()`, and the
-/// sign/verify paths all work on it.
+/// the WebCrypto dispatch hook. The result is what `createPublicKey()` and
+/// `createPrivateKey()` hand back.
 pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f64 {
     let addr = strip_ptr(key_bits.to_bits());
     let mat = lookup_crypto_key(addr)
@@ -393,8 +390,7 @@ pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f
     } else {
         KeyObjectKind::Public
     };
-    let ptr = new_key_object(&surrogate, kind, asym_type);
-    f64::from_bits(JSValue::string_ptr(ptr).bits())
+    new_key_object(&surrogate, kind, asym_type)
 }
 
 /// Modulus bit length and big-endian public exponent of an RSA CryptoKey's

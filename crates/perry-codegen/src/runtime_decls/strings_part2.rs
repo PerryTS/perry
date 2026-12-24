@@ -651,8 +651,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_create_public_key", I64, &[I64]);
-    module.declare_function("js_crypto_create_private_key_value", I64, &[DOUBLE]);
-    module.declare_function("js_crypto_create_public_key_value", I64, &[DOUBLE]);
+    module.declare_function("js_crypto_create_private_key_value", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_public_key_value", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_rsa", I64, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_ec_p256", I64, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_ed25519", I64, &[DOUBLE]);
