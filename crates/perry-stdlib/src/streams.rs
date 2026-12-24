@@ -351,6 +351,12 @@ mod pipe;
 #[cfg(test)]
 pub(crate) mod pipe_gc;
 mod pull;
+/// `PERRY_JSON_PATH=1`, read once: the traced calls run per chunk.
+fn trace_calls() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1"));
+    *ON
+}
 pub(super) use pull::maybe_pull;
 use pull::{close_pending, error_pending, invoke_start};
 mod readable;

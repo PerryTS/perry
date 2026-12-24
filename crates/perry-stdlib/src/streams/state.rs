@@ -269,6 +269,10 @@ pub(super) struct ReadableStreamData {
     /// Per-controller cancel reason captured when `cancel()` is called.
     pub(super) canceled: bool,
     pub(super) disturbed: bool,
+    /// The TEE_BRANCH1/2 slots, or TEE_SOURCE, hold a stream. Every read and
+    /// enqueue asks, and a slot costs a key lookup.
+    has_tee_branches: bool,
+    has_tee_source: bool,
     /// Tee source: a pull cycle is scheduled or running.
     pub(super) tee_pulling: bool,
     /// Tee source: the first pull cycle ran.
@@ -378,6 +382,8 @@ impl ReadableStreamData {
             close_requested: false,
             canceled: false,
             disturbed: false,
+            has_tee_branches: false,
+            has_tee_source: false,
             tee_pulling: false,
             tee_started: false,
             owner_transform: None,
@@ -542,6 +548,9 @@ impl ReadableStreamData {
 
     /// Tee source: its two branches (a ref is 0 once that branch is gone).
     pub(super) fn tee_branches(&self) -> Option<(usize, usize)> {
+        if !self.has_tee_branches {
+            return None;
+        }
         let a = ref_of(self.slot(rs_slot::TEE_BRANCH1));
         let b = ref_of(self.slot(rs_slot::TEE_BRANCH2));
         match (a, b) {
@@ -549,7 +558,8 @@ impl ReadableStreamData {
             (a, b) => Some((a.unwrap_or(0), b.unwrap_or(0))),
         }
     }
-    pub(super) fn set_tee_branches(&self, branches: Option<(usize, usize)>) {
+    pub(super) fn set_tee_branches(&mut self, branches: Option<(usize, usize)>) {
+        self.has_tee_branches = branches.is_some();
         let (a, b) = branches.unwrap_or((0, 0));
         self.set_slot(rs_slot::TEE_BRANCH1, ref_value(a));
         self.set_slot(rs_slot::TEE_BRANCH2, ref_value(b));
@@ -557,9 +567,12 @@ impl ReadableStreamData {
 
     /// Tee branch: the source it reads from.
     pub(super) fn tee_source(&self) -> Option<usize> {
-        ref_of(self.slot(rs_slot::TEE_SOURCE))
+        self.has_tee_source
+            .then(|| ref_of(self.slot(rs_slot::TEE_SOURCE)))
+            .flatten()
     }
-    pub(super) fn set_tee_source(&self, source: Option<usize>) {
+    pub(super) fn set_tee_source(&mut self, source: Option<usize>) {
+        self.has_tee_source = source.is_some();
         self.set_slot(rs_slot::TEE_SOURCE, ref_value(source.unwrap_or(0)))
     }
 
@@ -601,7 +614,8 @@ impl ReadableStreamData {
     }
     /// Reads parked by the stream's reader now.
     pub(super) fn byob_read_waits(&self) -> bool {
-        self.byob_extents.len() > usize::from(self.byob_head_is_released())
+        !self.byob_extents.is_empty()
+            && self.byob_extents.len() > usize::from(self.byob_head_is_released())
     }
     // The first queue write can allocate, so the entry the second one stores
     // is rooted across it.
@@ -1454,6 +1468,12 @@ pub(super) fn set_reader_closed(r: ReaderRef, closed: *mut Promise) {
     if let Some((obj, _)) = reader_object(r) {
         objects::set_slot(obj, reader_slot::CLOSED_PROMISE, promise_value(closed));
     }
+}
+
+/// Whether the reader `r` holds its stream's lock.
+pub(super) fn reader_is_locked(r: ReaderRef) -> bool {
+    reader_object(r)
+        .is_some_and(|(obj, _)| objects::slot(obj, reader_slot::LOCKED).to_bits() == TAG_TRUE)
 }
 
 /// Run `f` on the state of the reader `r` names.

@@ -23,7 +23,7 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
     let promise = scope.root_raw_mut_ptr(js_promise_new());
     let reader_handle = js_stream_unwrap_handle(reader_handle.get_nanbox_f64());
     let reader_id = stream_id(reader_handle);
-    if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
+    if super::trace_calls() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         if N.fetch_add(1, Ordering::Relaxed) < 40 {
@@ -156,15 +156,15 @@ pub(super) unsafe fn release_ended_iterator(stream: &state::Held<'_>) {
 }
 
 fn iterator_holds_lock(reader: f64) -> bool {
-    reader_rec(ReaderRef(stream_id(reader))).is_some_and(|r| r.locked)
+    state::reader_is_locked(ReaderRef(stream_id(reader)))
 }
 
 unsafe fn is_done(reader: f64, result: f64) -> bool {
-    // A stream that is still readable has more to give.
-    let readable = reader_rec(ReaderRef(stream_id(reader)))
+    // A stream that is readable, or has chunks queued, did not end here.
+    let open = reader_rec(ReaderRef(stream_id(reader)))
         .and_then(|r| rs_rec(RsRef(r.stream_handle)))
-        .is_some_and(|s| s.state == ReadableState::Readable);
-    !readable && {
+        .is_some_and(|s| s.state == ReadableState::Readable || !s.chunks_empty());
+    !open && {
         let done = perry_runtime::value::js_get_property(result, b"done".as_ptr() as i64, 4);
         perry_runtime::value::js_is_truthy(done) != 0
     }

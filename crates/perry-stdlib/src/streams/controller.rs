@@ -164,7 +164,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
 /// `transfer` is false only for a fresh chunk no program holds (a native
 /// producer's), which a byte stream then queues as it is.
 pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer: bool) -> f64 {
-    if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
+    if super::trace_calls() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         if N.fetch_add(1, Ordering::Relaxed) < 40 {
@@ -315,7 +315,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64)
 
 unsafe fn controller_close(stream_handle: f64, answer_byob: bool) -> f64 {
     let id = controller_stream_id(stream_handle);
-    if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
+    if super::trace_calls() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         if N.fetch_add(1, Ordering::Relaxed) < 40 {

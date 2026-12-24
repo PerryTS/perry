@@ -253,17 +253,20 @@ pub(super) unsafe fn raise_error_after_chunks(stream_id: usize) -> bool {
 /// for every chunk, and a tee's source has a read waiting while a branch does.
 /// The settled `start()` asks again.
 pub(super) fn should_call_pull(stream_id: usize) -> bool {
-    let read_waits = byob::has_pending(stream_id) || tee::tee_source_read_waits(stream_id);
-    with_rs(RsRef(stream_id), |s| {
-        s.state == ReadableState::Readable
-            && s.started
-            && s.pending_error_after_chunks().is_none()
-            && (read_waits
-                || s.read_request_count() != 0
-                || s.body_consumer.is_some()
-                || s.queue_total_size < s.high_water_mark)
-    })
-    .unwrap_or(false)
+    let own = with_rs(RsRef(stream_id), |s| {
+        if s.state != ReadableState::Readable
+            || !s.started
+            || s.pending_error_after_chunks().is_some()
+        {
+            return Some(false);
+        }
+        (s.queue_total_size < s.high_water_mark
+            || s.body_consumer.is_some()
+            || s.read_request_count() != 0)
+            .then_some(true)
+    });
+    own.unwrap_or(Some(false))
+        .unwrap_or_else(|| byob::has_pending(stream_id) || tee::tee_source_read_waits(stream_id))
 }
 
 /// True marks the stream as pulling: the caller runs the pull, now or in a
