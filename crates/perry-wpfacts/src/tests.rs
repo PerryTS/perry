@@ -231,6 +231,7 @@ mod function_call_value;
 mod function_ctor_without_interp;
 mod function_values;
 mod gen_members;
+mod gen_object_callee;
 mod getter_contract;
 mod global_gc;
 mod global_namespace_store;

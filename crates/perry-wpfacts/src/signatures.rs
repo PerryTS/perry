@@ -730,6 +730,10 @@ fn single_body(g: &Gen<'_>, n: NodeId) -> Option<(u32, u32)> {
             return None;
         };
         let f = &m.funcs[fx as usize];
+        // A generator object is no function (`derive::callee::callee_set`).
+        if f.gen_step() && !m.gencallee_sabotage {
+            return None;
+        }
         let b = (f.module, f.func_id);
         if one.replace(b).is_some_and(|o| o != b) {
             return None;

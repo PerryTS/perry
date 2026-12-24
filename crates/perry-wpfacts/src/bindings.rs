@@ -163,6 +163,10 @@ pub(crate) fn bodies_of(m: &Model, n: NodeId) -> Vec<BodyRef> {
             return Vec::new();
         };
         let fi = &m.funcs[f as usize];
+        // A generator object is no function (`derive::callee::callee_set`).
+        if fi.gen_step() && !m.gencallee_sabotage {
+            return Vec::new();
+        }
         let closure = m.closures.contains(&f);
         if fi.func_id == u32::MAX || !(closure || m.decls.contains(&f)) {
             return Vec::new();
@@ -190,6 +194,10 @@ pub(crate) fn bodies_of_fns(
     let mut out: Vec<BodyRef> = Vec::new();
     for f in fs {
         let fi = &m.funcs[f as usize];
+        // A generator object is no function (`derive::callee::callee_set`).
+        if fi.gen_step() && !m.gencallee_sabotage {
+            return Vec::new();
+        }
         let closure = m.closures.contains(&f);
         if fi.func_id == u32::MAX || !(closure || m.decls.contains(&f)) {
             return Vec::new();
@@ -224,6 +232,10 @@ fn bodies_with_contracts(g: &Gen, nodes: &[NodeId]) -> Vec<BodyRef> {
             return Vec::new();
         };
         let fi = &m.funcs[f as usize];
+        // A generator object is no function (`derive::callee::callee_set`).
+        if fi.gen_step() && !m.gencallee_sabotage {
+            return Vec::new();
+        }
         // Contextual values share this stand-in's immutable emitted origin.
         let Some(c) = g.stand_in_fc.get(&fi.token) else {
             let closure = m.closures.contains(&f);
