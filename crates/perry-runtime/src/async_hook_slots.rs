@@ -564,15 +564,6 @@ pub fn promise_resolve(async_id: u64) {
     PROMISE_RESOLVE.get().map_or_else(|| (), |f| f(async_id))
 }
 
-static RELEASE_ASYNC_HOOKS_IN_FREED_RANGES: Hook<fn(&crate::arena::thread_exit::FreedRanges)> =
-    Hook::empty();
-#[inline]
-pub fn release_async_hooks_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges) {
-    RELEASE_ASYNC_HOOKS_IN_FREED_RANGES
-        .get()
-        .map_or_else(|| (), |f| f(freed))
-}
-
 static RESERVE_RESOURCE_IDS: Hook<fn(u64) -> AsyncResourceIds> = Hook::empty();
 #[inline]
 pub fn reserve_resource_ids(trigger_async_id: u64) -> AsyncResourceIds {
@@ -820,8 +811,6 @@ pub(crate) fn install() {
         LEAVE_RESOURCE_SCOPE.set(crate::async_hooks::leave_resource_scope);
         PROMISE_HOOKS_ACTIVE.set(crate::async_hooks::promise_hooks_active);
         PROMISE_RESOLVE.set(crate::async_hooks::promise_resolve);
-        RELEASE_ASYNC_HOOKS_IN_FREED_RANGES
-            .set(crate::async_hooks::release_async_hooks_in_freed_ranges);
         RESERVE_RESOURCE_IDS.set(crate::async_hooks::reserve_resource_ids);
         RESOLVE_ASYNC_RESOURCE_HANDLE.set(crate::async_hooks::resolve_async_resource_handle);
         SCAN_ASYNC_HOOKS_ROOTS.set(crate::async_hooks::scan_async_hooks_roots);

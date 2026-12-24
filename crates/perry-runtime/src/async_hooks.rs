@@ -6,8 +6,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ptr;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use crate::array::{js_array_length, ArrayHeader};
 use crate::closure::{
@@ -15,6 +13,7 @@ use crate::closure::{
     js_closure_set_capture_f64, ClosureHeader,
 };
 use crate::object::ObjectHeader;
+use crate::registry_latch::RegistryLatch;
 use crate::string::{js_string_from_bytes, StringHeader};
 use crate::value::{JSValue, POINTER_MASK};
 
@@ -53,21 +52,56 @@ const TAG_UNDEFINED_F64: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
 // gets an id > 1 — observable through `executionAsyncId()` inside its
 // callback (#789).
 //
-// #7680: `NEXT_ASYNC_ID`, `HOOKS_ACTIVE`, and `PROMISE_HOOKS_ACTIVE` (with `HOOKS` /
-// `GC_DESTROY_QUEUE` /
-// `ASYNC_WRAP_PROVIDERS` below) are `per_test_global!`: `reset_for_tests()`
-// clears all nine from whatever thread runs it. Global state would let a neighbour's
-// concurrent `init_resource` call turn `resource_ids_are_monotonic_even_without_hooks`'s
-// `b.async_id == a.async_id + 1` into `+ 2`, which reads as "ids are not monotonic" rather
-// than "a neighbour allocated one" (the #7672 shape). Per-thread storage needs no lock, the
-// same way #7674 did for the GC guards' own clear list.
-per_test_global! {
-    static NEXT_ASYNC_ID: AtomicU64 = AtomicU64::new(2);
-    pub static HOOKS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
-    static PROMISE_HOOKS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
-    static TOP_LEVEL_RESOURCE: AtomicU64 = AtomicU64::new(0);
-    #[cfg(test)]
-    static TEST_FORCE_RESOLVE_GC: AtomicUsize = AtomicUsize::new(0);
+// The hook list, its counters, the id sequence and the lazily made singletons
+// belong to one realm. Every `worker_threads` Worker (and every perry/thread
+// agent) is a realm with its own heap, and a hook sees the resources of its own
+// realm only, so all of this is per thread: a record holds closures of the
+// thread that made it, only that thread may call them, and only its collector
+// may move them. A reset in one test therefore cannot reach another's state
+// either (#7680).
+//
+// Nearly every program enables no hook at all, and the gates below are read on
+// every `await` and `then`: a process-wide latch, set by the first hook of any
+// thread, answers those reads without a thread-local access.
+static ANY_HOOK_ENABLED: RegistryLatch = RegistryLatch::new();
+static ANY_PROMISE_HOOK_ENABLED: RegistryLatch = RegistryLatch::new();
+
+crate::perry_thread_local! {
+    static NEXT_ASYNC_ID: Cell<u64> = const { Cell::new(2) };
+    static HOOKS_ACTIVE: Cell<usize> = const { Cell::new(0) };
+    static PROMISE_HOOKS_ACTIVE: Cell<usize> = const { Cell::new(0) };
+    // JS values (0 = not made yet), rewritten by `scan_async_hooks_roots_mut`.
+    static TOP_LEVEL_RESOURCE: Cell<u64> = const { Cell::new(0) };
+    static ASYNC_WRAP_PROVIDERS: Cell<u64> = const { Cell::new(0) };
+    static HOOKS: RefCell<Vec<HookRecord>> = const { RefCell::new(Vec::new()) };
+    static GC_DESTROY_QUEUE: RefCell<VecDeque<DestroyNotification>> =
+        const { RefCell::new(VecDeque::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_FORCE_RESOLVE_GC: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The serial, whether the resource is a promise, and the owning job domain.
+type DestroyNotification = (u64, bool, Option<crate::async_context::JobDomainToken>);
+
+fn add_to(counter: &Cell<usize>, delta: isize) {
+    counter.set(counter.get().wrapping_add_signed(delta));
+}
+
+/// Count a visible hook in or out of this thread's activity gates.
+fn count_active_hook(track_promises: bool, delta: isize) {
+    ANY_HOOK_ENABLED.arm();
+    HOOKS_ACTIVE.with(|count| add_to(count, delta));
+    if track_promises {
+        ANY_PROMISE_HOOK_ENABLED.arm();
+        PROMISE_HOOKS_ACTIVE.with(|count| add_to(count, delta));
+    }
+}
+
+fn next_async_id() -> u64 {
+    NEXT_ASYNC_ID.with(|next| next.replace(next.get() + 1))
 }
 
 pub use crate::async_hook_slots::AsyncResourceIds;
@@ -92,9 +126,6 @@ enum HookPhase {
     Destroy,
     PromiseResolve,
 }
-
-unsafe impl Send for HookCallbacks {}
-unsafe impl Sync for HookCallbacks {}
 
 impl HookCallbacks {
     fn empty() -> Self {
@@ -132,19 +163,6 @@ struct HookRecord {
     track_promises: bool,
     occupied: bool,
     order: u64,
-}
-
-// #7680: see the `NEXT_ASYNC_ID` / `HOOKS_ACTIVE` comment above — these six
-// are the rest of what `reset_for_tests()` clears, converted for the same
-// reason. `scan_async_hooks_roots_mut` (below) reaches `HOOKS` and
-// `ASYNC_WRAP_PROVIDERS` through a
-// registered scanner defined in THIS file, so `scripts/gc_runtime_root_holders.py`
-// already covers them; `per_test_global!` only changes which instance a test
-// thread resolves to, not the scanner's reach.
-per_test_global! {
-    static HOOKS: Mutex<Vec<HookRecord>> = Mutex::new(Vec::new());
-    static GC_DESTROY_QUEUE: Mutex<VecDeque<(u64, bool, Option<crate::async_context::JobDomainToken>)>> = Mutex::new(VecDeque::new());
-    static ASYNC_WRAP_PROVIDERS: AtomicU64 = AtomicU64::new(0);
 }
 
 thread_local! {
@@ -313,7 +331,7 @@ pub(crate) fn resolve_async_resource_handle(receiver: i64) -> Option<i64> {
 
 #[cfg(test)]
 pub(crate) fn test_force_next_async_resource_resolve_gc() {
-    TEST_FORCE_RESOLVE_GC.store(1, Ordering::Relaxed);
+    TEST_FORCE_RESOLVE_GC.with(|c| c.set(true));
 }
 
 /// Link a subclass receiver to its backing exactly the way
@@ -344,13 +362,13 @@ pub(crate) fn test_link_async_resource_subclass(
 
 #[inline(always)]
 pub fn hooks_active() -> bool {
-    HOOKS_ACTIVE.load(Ordering::Relaxed) != 0
+    !ANY_HOOK_ENABLED.is_idle() && HOOKS_ACTIVE.with(Cell::get) != 0
 }
 
 /// Whether any enabled `AsyncHook` opted into Promise lifecycle tracking.
 #[inline(always)]
 pub fn promise_hooks_active() -> bool {
-    PROMISE_HOOKS_ACTIVE.load(Ordering::Relaxed) != 0
+    !ANY_PROMISE_HOOK_ENABLED.is_idle() && PROMISE_HOOKS_ACTIVE.with(Cell::get) != 0
 }
 
 #[inline]
@@ -389,7 +407,7 @@ pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
         return resource;
     }
 
-    let cached = TOP_LEVEL_RESOURCE.load(Ordering::Acquire);
+    let cached = TOP_LEVEL_RESOURCE.with(Cell::get);
     if cached != 0 {
         return f64::from_bits(cached);
     }
@@ -400,7 +418,7 @@ pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
     // init hooks.
     let obj = crate::object::js_object_alloc(0, 0);
     let value = crate::value::js_nanbox_pointer(obj as i64);
-    TOP_LEVEL_RESOURCE.store(value.to_bits(), Ordering::Release);
+    TOP_LEVEL_RESOURCE.with(|c| c.set(value.to_bits()));
     value
 }
 
@@ -477,7 +495,7 @@ const ASYNC_WRAP_PROVIDER_CONSTANTS: &[(&str, f64)] = &[
 ];
 
 pub fn js_async_hooks_async_wrap_providers() -> f64 {
-    let cached = ASYNC_WRAP_PROVIDERS.load(Ordering::Acquire);
+    let cached = ASYNC_WRAP_PROVIDERS.with(Cell::get);
     if cached != 0 {
         return f64::from_bits(cached);
     }
@@ -489,7 +507,7 @@ pub fn js_async_hooks_async_wrap_providers() -> f64 {
     }
     let value = crate::value::js_nanbox_pointer(obj as i64);
     let value = crate::object::js_object_freeze(value);
-    ASYNC_WRAP_PROVIDERS.store(value.to_bits(), Ordering::Release);
+    ASYNC_WRAP_PROVIDERS.with(|c| c.set(value.to_bits()));
     value
 }
 
@@ -759,31 +777,33 @@ pub extern "C" fn js_async_hooks_create_hook(options: f64) -> f64 {
 }
 
 fn register_hook(callbacks: HookCallbacks, track_promises: bool) -> usize {
-    let mut hooks = HOOKS.lock().unwrap();
-    let order = hooks
-        .iter()
-        .filter(|record| record.occupied)
-        .map(|record| record.order)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let index = hooks
-        .iter()
-        .position(|record| !record.occupied)
-        .unwrap_or(hooks.len());
-    let record = HookRecord {
-        callbacks,
-        enabled: false,
-        track_promises,
-        occupied: true,
-        order,
-    };
-    if index == hooks.len() {
-        hooks.push(record);
-    } else {
-        hooks[index] = record;
-    }
-    index
+    HOOKS.with(|hooks| {
+        let mut hooks = hooks.borrow_mut();
+        let order = hooks
+            .iter()
+            .filter(|record| record.occupied)
+            .map(|record| record.order)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let index = hooks
+            .iter()
+            .position(|record| !record.occupied)
+            .unwrap_or(hooks.len());
+        let record = HookRecord {
+            callbacks,
+            enabled: false,
+            track_promises,
+            occupied: true,
+            order,
+        };
+        if index == hooks.len() {
+            hooks.push(record);
+        } else {
+            hooks[index] = record;
+        }
+        index
+    })
 }
 
 fn ensure_async_hook_index(receiver: i64) -> Option<usize> {
@@ -848,46 +868,39 @@ pub extern "C" fn js_async_hook_enable(receiver: i64) -> f64 {
 }
 
 fn set_hook_enabled(index: usize, enabled: bool) {
-    let mut hooks = HOOKS.lock().unwrap();
-    if let Some(record) = hooks.get_mut(index) {
+    HOOKS.with(|hooks| {
+        let mut hooks = hooks.borrow_mut();
+        let Some(record) = hooks.get_mut(index) else {
+            return;
+        };
         if record.enabled == enabled {
             return;
         }
-        let delta_is_visible = record.callbacks.has_any();
-        if delta_is_visible {
-            if enabled {
-                HOOKS_ACTIVE.fetch_add(1, Ordering::Relaxed);
-                if record.track_promises {
-                    PROMISE_HOOKS_ACTIVE.fetch_add(1, Ordering::Relaxed);
-                }
-            } else {
-                HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
-                if record.track_promises {
-                    PROMISE_HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
-                }
-            }
+        if record.callbacks.has_any() {
+            count_active_hook(record.track_promises, if enabled { 1 } else { -1 });
         }
         record.enabled = enabled;
-    }
+    });
 }
 
 fn retire_hook(index: usize) {
-    let mut hooks = HOOKS.lock().unwrap();
-    let Some(record) = hooks.get_mut(index) else {
-        return;
-    };
-    if record.enabled && record.callbacks.has_any() {
-        HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
-        if record.track_promises {
-            PROMISE_HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    // A payload is also dropped by its heap's teardown at thread exit, where
+    // the hook list may be gone already: nothing is left to retire then.
+    let _ = HOOKS.try_with(|hooks| {
+        let mut hooks = hooks.borrow_mut();
+        let Some(record) = hooks.get_mut(index) else {
+            return;
+        };
+        if record.enabled && record.callbacks.has_any() {
+            count_active_hook(record.track_promises, -1);
         }
-    }
-    record.enabled = false;
-    record.callbacks = HookCallbacks::empty();
-    record.occupied = false;
-    while hooks.last().is_some_and(|record| !record.occupied) {
-        hooks.pop();
-    }
+        record.enabled = false;
+        record.callbacks = HookCallbacks::empty();
+        record.occupied = false;
+        while hooks.last().is_some_and(|record| !record.occupied) {
+            hooks.pop();
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -917,12 +930,14 @@ fn enabled_callbacks(is_promise: bool) -> Vec<HookCallbacks> {
     if !hooks_active() {
         return Vec::new();
     }
-    let hooks = HOOKS.lock().unwrap();
-    let mut callbacks: Vec<_> = hooks
-        .iter()
-        .filter(|hook| hook.enabled && (!is_promise || hook.track_promises))
-        .map(|hook| (hook.order, hook.callbacks))
-        .collect();
+    let mut callbacks: Vec<_> = HOOKS.with(|hooks| {
+        hooks
+            .borrow()
+            .iter()
+            .filter(|hook| hook.enabled && (!is_promise || hook.track_promises))
+            .map(|hook| (hook.order, hook.callbacks))
+            .collect()
+    });
     // Reusing a retired delivery slot must not change Node's enable order.
     callbacks.sort_unstable_by_key(|(order, _)| *order);
     callbacks
@@ -1014,7 +1029,7 @@ pub(crate) fn init_esm_evaluation_promise() {
 /// be inserted into a metadata cell before any observer exists.
 pub fn reserve_resource_ids(trigger_async_id: u64) -> AsyncResourceIds {
     AsyncResourceIds {
-        async_id: NEXT_ASYNC_ID.fetch_add(1, Ordering::Relaxed),
+        async_id: next_async_id(),
         trigger_async_id: public_async_id(trigger_async_id),
     }
 }
@@ -1107,7 +1122,7 @@ fn init_resource_metadata(
     } else {
         crate::async_context::capture_context()
     };
-    let serial = NEXT_ASYNC_ID.fetch_add(1, Ordering::Relaxed);
+    let serial = next_async_id();
     AsyncResourceIds {
         async_id: resource_state::new(
             serial,
@@ -1305,10 +1320,9 @@ fn queue_destroy_notification(
     if !crate::async_context::job_domain::prepare_enqueue(&mut domain) {
         return;
     }
-    GC_DESTROY_QUEUE
-        .lock()
-        .unwrap()
-        .push_back((serial, promise, domain));
+    // The sweep of an exiting thread's heap has no one left to notify.
+    let _ =
+        GC_DESTROY_QUEUE.try_with(|queue| queue.borrow_mut().push_back((serial, promise, domain)));
 }
 fn emit_destroy_notification(serial: u64, promise: bool) {
     with_hook_callbacks(HookPhase::Destroy, promise, |callback| {
@@ -1327,18 +1341,20 @@ pub fn enqueue_gc_destroy(async_id: u64) {
 }
 
 pub(crate) fn gc_destroy_work_pending() -> bool {
-    GC_DESTROY_QUEUE
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|(_, _, domain)| crate::async_context::job_domain::eligible(domain))
+    GC_DESTROY_QUEUE.with(|queue| {
+        queue
+            .borrow()
+            .iter()
+            .any(|(_, _, domain)| crate::async_context::job_domain::eligible(domain))
+    })
 }
 
 pub(crate) fn discard_cancelled_destroy_notifications() {
-    GC_DESTROY_QUEUE
-        .lock()
-        .unwrap()
-        .retain(|(_, _, domain)| !crate::async_context::job_domain::cancelled(domain));
+    GC_DESTROY_QUEUE.with(|queue| {
+        queue
+            .borrow_mut()
+            .retain(|(_, _, domain)| !crate::async_context::job_domain::cancelled(domain));
+    });
 }
 
 pub fn drain_gc_destroy_queue() -> i32 {
@@ -1353,10 +1369,8 @@ pub fn drain_gc_destroy_queue() -> i32 {
     let mut notifications = Vec::new();
     // A checkpoint may run inside a nested job before its ancestors emit after.
     // Retain those notifications without blocking unrelated ready resources.
-    GC_DESTROY_QUEUE
-        .lock()
-        .unwrap()
-        .retain(|(serial, promise, domain)| {
+    GC_DESTROY_QUEUE.with(|queue| {
+        queue.borrow_mut().retain(|(serial, promise, domain)| {
             if active_serials.contains(serial)
                 || !crate::async_context::job_domain::eligible(domain)
             {
@@ -1366,6 +1380,7 @@ pub fn drain_gc_destroy_queue() -> i32 {
                 false
             }
         });
+    });
     let count = notifications.len() as i32;
     for (serial, promise) in notifications {
         emit_destroy_notification(serial, promise);
@@ -1578,7 +1593,7 @@ pub extern "C" fn js_async_resource_run_in_async_scope(
     // not lose the receiver. `with_mut_ptr` below refreshes from the root, so
     // the resolve still finds the backing; drop the rooting and it does not.
     #[cfg(test)]
-    if TEST_FORCE_RESOLVE_GC.swap(0, Ordering::Relaxed) != 0 {
+    if TEST_FORCE_RESOLVE_GC.with(|c| c.replace(false)) {
         let _ = crate::gc::gc_collect_minor();
     }
     let Some(handle) = receiver_handle
@@ -1854,15 +1869,15 @@ pub fn scan_async_hooks_roots(mark: &mut dyn FnMut(f64)) {
 }
 
 pub fn scan_async_hooks_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    let mut hooks = HOOKS.lock().unwrap();
-    for hook in hooks.iter_mut() {
-        visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.init);
-        visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.before);
-        visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.after);
-        visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.destroy);
-        visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.promise_resolve);
-    }
-    drop(hooks);
+    HOOKS.with(|hooks| {
+        for hook in hooks.borrow_mut().iter_mut() {
+            visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.init);
+            visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.before);
+            visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.after);
+            visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.destroy);
+            visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.promise_resolve);
+        }
+    });
     CURRENT_EXECUTION_ID.with(|current| {
         let mut id = current.get();
         resource_state::scan_token(&mut id, visitor);
@@ -1881,27 +1896,23 @@ pub fn scan_async_hooks_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_
         }
     });
 
-    let mut providers_bits = ASYNC_WRAP_PROVIDERS.load(Ordering::Relaxed);
-    if providers_bits != 0 {
-        visitor.visit_nanbox_u64_slot(&mut providers_bits);
-        ASYNC_WRAP_PROVIDERS.store(providers_bits, Ordering::Relaxed);
-    }
+    ASYNC_WRAP_PROVIDERS.with(|cached| scan_cached_value(cached, visitor));
+    TOP_LEVEL_RESOURCE.with(|cached| scan_cached_value(cached, visitor));
+}
 
-    let mut top_level_bits = TOP_LEVEL_RESOURCE.load(Ordering::Relaxed);
-    if top_level_bits != 0 {
-        visitor.visit_nanbox_u64_slot(&mut top_level_bits);
-        TOP_LEVEL_RESOURCE.store(top_level_bits, Ordering::Relaxed);
+/// Visit a lazily made singleton (0 = not made yet).
+fn scan_cached_value(cached: &Cell<u64>, visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    let mut bits = cached.get();
+    if bits != 0 && visitor.visit_nanbox_u64_slot(&mut bits) {
+        cached.set(bits);
     }
 }
 
-// #11471: thread-exit release of this module's process-global tables.
-mod thread_exit;
-pub(crate) use thread_exit::release_async_hooks_in_freed_ranges;
+/// Test probe: is `async_id` owned by a live metadata cell?
 #[doc(hidden)]
-pub use thread_exit::{
-    cached_singletons_for_test, clear_cached_singletons_for_test,
-    hook_callback_registered_for_test, resource_tracked_for_test,
-};
+pub fn resource_tracked_for_test(async_id: u64) -> bool {
+    resource_state::get(async_id).is_some_and(|meta| unsafe { !(*meta).destroyed })
+}
 
 #[cfg(test)]
 mod test_support;

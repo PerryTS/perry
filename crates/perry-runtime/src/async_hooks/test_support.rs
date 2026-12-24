@@ -1,13 +1,13 @@
 use super::*;
 
 pub fn reset_for_tests() {
-    HOOKS.lock().unwrap().clear();
-    GC_DESTROY_QUEUE.lock().unwrap().clear();
-    ASYNC_WRAP_PROVIDERS.store(0, Ordering::Relaxed);
-    TOP_LEVEL_RESOURCE.store(0, Ordering::Relaxed);
-    HOOKS_ACTIVE.store(0, Ordering::Relaxed);
-    PROMISE_HOOKS_ACTIVE.store(0, Ordering::Relaxed);
-    NEXT_ASYNC_ID.store(2, Ordering::Relaxed);
+    HOOKS.with(|hooks| hooks.borrow_mut().clear());
+    GC_DESTROY_QUEUE.with(|queue| queue.borrow_mut().clear());
+    ASYNC_WRAP_PROVIDERS.with(|c| c.set(0));
+    TOP_LEVEL_RESOURCE.with(|c| c.set(0));
+    HOOKS_ACTIVE.with(|c| c.set(0));
+    PROMISE_HOOKS_ACTIVE.with(|c| c.set(0));
+    NEXT_ASYNC_ID.with(|c| c.set(2));
     CURRENT_EXECUTION_ID.with(|c| c.set(0));
     CURRENT_TRIGGER_ID.with(|c| c.set(0));
     EXECUTION_STACK.with(|s| s.borrow_mut().clear());
@@ -17,39 +17,44 @@ pub fn reset_for_tests() {
 /// Mark hooks enabled without registering a callback, so scheduler jobs get
 /// state cells and no hook runs.
 pub(crate) fn test_set_hooks_active(active: bool) {
-    HOOKS_ACTIVE.store(usize::from(active), Ordering::Relaxed);
+    ANY_HOOK_ENABLED.arm();
+    HOOKS_ACTIVE.with(|c| c.set(usize::from(active)));
 }
 
 pub(crate) fn test_seed_async_hooks_scanner_roots(callback: *const ClosureHeader, resource: f64) {
     reset_for_tests();
-    HOOKS.lock().unwrap().push(HookRecord {
-        callbacks: HookCallbacks {
-            init: callback,
-            before: callback,
-            after: callback,
-            destroy: callback,
-            promise_resolve: callback,
-        },
-        enabled: true,
-        track_promises: true,
-        occupied: true,
-        order: 1,
+    HOOKS.with(|hooks| {
+        hooks.borrow_mut().push(HookRecord {
+            callbacks: HookCallbacks {
+                init: callback,
+                before: callback,
+                after: callback,
+                destroy: callback,
+                promise_resolve: callback,
+            },
+            enabled: true,
+            track_promises: true,
+            occupied: true,
+            order: 1,
+        })
     });
-    HOOKS_ACTIVE.store(1, Ordering::Relaxed);
-    PROMISE_HOOKS_ACTIVE.store(1, Ordering::Relaxed);
+    ANY_HOOK_ENABLED.arm();
+    ANY_PROMISE_HOOK_ENABLED.arm();
+    HOOKS_ACTIVE.with(|c| c.set(1));
+    PROMISE_HOOKS_ACTIVE.with(|c| c.set(1));
     // The scanner fixture exercises the true C bootstrap singleton, rather
     // than planting a fake resource address into an owner metadata table.
-    TOP_LEVEL_RESOURCE.store(resource.to_bits(), Ordering::Relaxed);
+    TOP_LEVEL_RESOURCE.with(|c| c.set(resource.to_bits()));
 }
 
 pub(crate) fn test_async_hooks_scanner_snapshot() -> (usize, u64) {
-    let callback = HOOKS
-        .lock()
-        .unwrap()
-        .first()
-        .map(|hook| hook.callbacks.init as usize)
-        .unwrap_or(0);
-    let resource_bits = TOP_LEVEL_RESOURCE.load(Ordering::Relaxed);
+    let callback = HOOKS.with(|hooks| {
+        hooks
+            .borrow()
+            .first()
+            .map_or(0, |hook| hook.callbacks.init as usize)
+    });
+    let resource_bits = TOP_LEVEL_RESOURCE.with(Cell::get);
     (callback, resource_bits)
 }
 
@@ -133,11 +138,11 @@ mod tests {
                     crate::value::js_nanbox_pointer(options as i64)
                 }),
             ));
-            assert!(HOOKS.lock().unwrap().is_empty());
+            assert!(HOOKS.with(|hooks| hooks.borrow().is_empty()));
             js_async_hook_enable(crate::value::js_nanbox_get_pointer(hook.get_nanbox_f64()));
-            assert_eq!(HOOKS.lock().unwrap().len(), 1);
+            assert_eq!(HOOKS.with(|hooks| hooks.borrow().len()), 1);
             js_async_hook_disable(crate::value::js_nanbox_get_pointer(hook.get_nanbox_f64()));
-            assert!(HOOKS.lock().unwrap().is_empty());
+            assert!(HOOKS.with(|hooks| hooks.borrow().is_empty()));
             assert!(matches!(
                 unsafe {
                     crate::native_payload::payload_mut::<AsyncHookPayload>(
@@ -149,7 +154,7 @@ mod tests {
             ));
             js_async_hook_enable(crate::value::js_nanbox_get_pointer(hook.get_nanbox_f64()));
             js_async_hook_disable(crate::value::js_nanbox_get_pointer(hook.get_nanbox_f64()));
-            assert!(HOOKS.lock().unwrap().is_empty());
+            assert!(HOOKS.with(|hooks| hooks.borrow().is_empty()));
         }
         reset_for_tests();
     }
@@ -202,14 +207,17 @@ mod tests {
         } else {
             callbacks.after = callback;
         }
-        HOOKS.lock().unwrap().push(HookRecord {
-            callbacks,
-            enabled: true,
-            track_promises: false,
-            occupied: true,
-            order: 1,
+        HOOKS.with(|hooks| {
+            hooks.borrow_mut().push(HookRecord {
+                callbacks,
+                enabled: true,
+                track_promises: false,
+                occupied: true,
+                order: 1,
+            })
         });
-        HOOKS_ACTIVE.store(1, Ordering::Relaxed);
+        ANY_HOOK_ENABLED.arm();
+        HOOKS_ACTIVE.with(|c| c.set(1));
     }
 
     // #7680: no lock needed here anymore. The per-test globals isolate this
@@ -280,22 +288,24 @@ mod tests {
         reset_for_tests();
         let mut callbacks = HookCallbacks::empty();
         callbacks.init = std::ptr::NonNull::<ClosureHeader>::dangling().as_ptr();
-        HOOKS.lock().unwrap().extend([
-            HookRecord {
-                callbacks,
-                enabled: false,
-                track_promises: false,
-                occupied: true,
-                order: 1,
-            },
-            HookRecord {
-                callbacks,
-                enabled: false,
-                track_promises: true,
-                occupied: true,
-                order: 2,
-            },
-        ]);
+        HOOKS.with(|hooks| {
+            hooks.borrow_mut().extend([
+                HookRecord {
+                    callbacks,
+                    enabled: false,
+                    track_promises: false,
+                    occupied: true,
+                    order: 1,
+                },
+                HookRecord {
+                    callbacks,
+                    enabled: false,
+                    track_promises: true,
+                    occupied: true,
+                    order: 2,
+                },
+            ])
+        });
         let suppressed_value = crate::native_payload::alloc(
             &ASYNC_HOOK_FAMILY,
             AsyncHookPayload { index: 0 },
@@ -334,7 +344,7 @@ mod tests {
             .join()
             .expect("the clearing thread panicked");
         assert!(resource_tracked_for_test(ids.async_id));
-        assert!(NEXT_ASYNC_ID.load(Ordering::Relaxed) > public_async_id(ids.async_id));
+        assert!(NEXT_ASYNC_ID.with(Cell::get) > public_async_id(ids.async_id));
         reset_for_tests();
     }
 
