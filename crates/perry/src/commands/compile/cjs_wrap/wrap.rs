@@ -48,7 +48,7 @@ fn resolved_native_addon(
     specifier: &str,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
 ) -> Option<(std::path::PathBuf, String)> {
-    let target = super::super::resolve::resolve_relative_import_path(specifier, source_path)?;
+    let target = super::super::resolve::resolve_relative_require_path(specifier, source_path)?;
     if target.extension().and_then(|extension| extension.to_str()) != Some("node") {
         return None;
     }
@@ -85,7 +85,7 @@ fn resolve_compiled_require_target(
     compile_packages: Option<&HashSet<String>>,
 ) -> Option<PathBuf> {
     if let Some(target) =
-        super::super::resolve::resolve_relative_import_path(specifier, source_path)
+        super::super::resolve::resolve_relative_require_path(specifier, source_path)
     {
         return Some(target);
     }
@@ -152,13 +152,22 @@ fn is_es_module_target(target: &Path) -> bool {
     }
 }
 
+/// The file of a relative `require` whose specifier names another file, or
+/// none, as an import: the import the wrapper writes for it needs the path.
+fn required_file_an_import_misses(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    let target = super::super::resolve::resolve_relative_require_path(specifier, source_path)?;
+    (super::super::resolve::resolve_relative_import_path(specifier, source_path).as_ref()
+        != Some(&target))
+    .then_some(target)
+}
+
 /// The ES module file a relative or absolute `require(specifier)` names.
 fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
     let absolute = Path::new(specifier);
     let target = if absolute.is_absolute() {
         absolute.to_path_buf()
     } else {
-        super::super::resolve::resolve_relative_import_path(specifier, source_path)?
+        super::super::resolve::resolve_relative_require_path(specifier, source_path)?
     };
     is_es_module_target(&target).then_some(target)
 }
@@ -835,7 +844,7 @@ fn wrap_form(
                     )
                 })
             } else {
-                None
+                required_file_an_import_misses(spec, source_path)
             };
             // `require()` of an ES module yields its namespace object (Node
             // 22's require(esm)). A default import would instead yield the
@@ -1290,7 +1299,7 @@ fn wrap_form(
         if export_star_specs.contains(spec) {
             continue;
         }
-        let Some(target) = super::super::resolve::resolve_relative_import_path(spec, source_path)
+        let Some(target) = super::super::resolve::resolve_relative_require_path(spec, source_path)
         else {
             continue;
         };
@@ -1666,9 +1675,10 @@ fn wrap_form(
     };
 
     // #4872: ESM `export * from` declarations for every `__exportStar`
-    // call detected above.
+    // call detected above. A JSON file has no names to declare.
     let export_star_decls = export_star_specs
         .iter()
+        .filter(|spec| required_file_an_import_misses(spec, source_path).is_none())
         .map(|spec| format!("export * from '{}';", spec))
         .collect::<Vec<_>>()
         .join("\n");
@@ -2157,7 +2167,7 @@ fn cyclic_require_specs(
         .iter()
         .filter(|specifier| {
             let Some(target) =
-                super::super::resolve::resolve_relative_import_path(specifier, source_path)
+                super::super::resolve::resolve_relative_require_path(specifier, source_path)
             else {
                 return false;
             };
@@ -2182,7 +2192,7 @@ fn parent_sensitive_require_specs(
     require_specs
         .iter()
         .filter(|specifier| {
-            super::super::resolve::resolve_relative_import_path(specifier, source_path)
+            super::super::resolve::resolve_relative_require_path(specifier, source_path)
                 .and_then(|target| std::fs::read_to_string(target).ok())
                 .is_some_and(|dependency| dependency.contains("module.parent"))
         })
@@ -2210,7 +2220,7 @@ fn cyclic_missing_property_names(
     let cycle_at = extract_require_specifiers(&target_source)
         .into_iter()
         .filter(|required| {
-            super::super::resolve::resolve_relative_import_path(required, target_path).is_some_and(
+            super::super::resolve::resolve_relative_require_path(required, target_path).is_some_and(
                 |resolved| {
                     resolved.canonicalize().unwrap_or(resolved)
                         == source_path
@@ -2279,7 +2289,7 @@ fn require_graph_reaches(
     extract_require_specifiers(&source)
         .into_iter()
         .filter_map(|specifier| {
-            super::super::resolve::resolve_relative_import_path(&specifier, &path)
+            super::super::resolve::resolve_relative_require_path(&specifier, &path)
         })
         .any(|dependency| require_graph_reaches(&dependency, target, visited, unreachable))
 }

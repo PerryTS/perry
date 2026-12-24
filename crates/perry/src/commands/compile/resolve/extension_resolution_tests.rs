@@ -5,7 +5,10 @@
 //! `.ts` (the requiring module itself), so the CJS module was never compiled and
 //! its exports read back `undefined`.
 
-use super::{resolve_with_extensions, ts_source_counterparts};
+use super::{
+    resolve_relative_import_path, resolve_relative_require_path, resolve_with_extensions,
+    ts_source_counterparts,
+};
 
 #[test]
 fn explicit_cjs_beside_same_basename_ts_resolves_to_cjs() {
@@ -68,6 +71,30 @@ fn bare_specifier_resolves_to_cts_source() {
 
     let resolved = resolve_with_extensions(&root.join("mod")).expect("resolve");
     assert_eq!(resolved, root.join("mod.cts"));
+}
+
+/// `require("./mod")` finds `mod.json` before the `.mjs` and `.cjs` Node never
+/// appends. An import without an extension, an error in Node, keeps its order.
+#[test]
+fn a_bare_require_prefers_json_over_mjs_and_cjs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().unwrap();
+    let from = root.join("entry.cjs");
+    let required = |specifier| resolve_relative_require_path(specifier, &from).expect("require");
+    let imported = |specifier| resolve_relative_import_path(specifier, &from).expect("import");
+    std::fs::create_dir(root.join("folder")).unwrap();
+    std::fs::write(root.join("mod.cjs"), "").unwrap();
+    std::fs::write(root.join("folder/index.cjs"), "").unwrap();
+    assert_eq!(required("./mod"), root.join("mod.cjs"));
+    std::fs::write(root.join("mod.mjs"), "").unwrap();
+    std::fs::write(root.join("mod.json"), "{}").unwrap();
+    std::fs::write(root.join("folder/index.json"), "{}").unwrap();
+    assert_eq!(required("./mod"), root.join("mod.json"));
+    assert_eq!(required("./folder"), root.join("folder/index.json"));
+    assert_eq!(imported("./mod"), root.join("mod.mjs"));
+    assert_eq!(imported("./folder"), root.join("folder/index.cjs"));
+    std::fs::write(root.join("mod.js"), "").unwrap();
+    assert_eq!(required("./mod"), root.join("mod.js"));
 }
 
 #[test]
