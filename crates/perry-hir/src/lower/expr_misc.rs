@@ -401,6 +401,20 @@ pub(super) fn lower_tpl(ctx: &mut LoweringContext, tpl: &ast::Tpl) -> Result<Exp
     Ok(result.unwrap_or_else(|| Expr::String(String::new())))
 }
 
+/// `super(..)` is lowered to the call and a read of `this`, its value. Drop
+/// the read where nothing uses the value.
+pub(crate) fn drop_super_value(expr: &mut Expr) {
+    let Expr::Sequence(steps) = expr else {
+        return;
+    };
+    if matches!(
+        steps.as_slice(),
+        [Expr::SuperCall(_, _) | Expr::SuperCallSpread(_), Expr::This]
+    ) {
+        *expr = steps.swap_remove(0);
+    }
+}
+
 pub(super) fn lower_seq(ctx: &mut LoweringContext, seq: &ast::SeqExpr) -> Result<Expr> {
     // Comma operator: evaluate all expressions left-to-right, return
     // the last value. e.g., `(a++, b++, c)` evaluates a++, then b++,
@@ -419,6 +433,10 @@ pub(super) fn lower_seq(ctx: &mut LoweringContext, seq: &ast::SeqExpr) -> Result
     if exprs.len() == 1 {
         Ok(exprs.pop().unwrap())
     } else {
+        // `super(a), this.x = a`: only the last value is read.
+        if let Some((_, unused)) = exprs.split_last_mut() {
+            unused.iter_mut().for_each(drop_super_value);
+        }
         Ok(Expr::Sequence(exprs))
     }
 }

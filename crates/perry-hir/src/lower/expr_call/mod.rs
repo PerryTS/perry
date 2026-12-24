@@ -548,10 +548,13 @@ fn lower_call_inner(
             // array; the flat lowering would pass the spread operand as
             // ONE positional arg (zod's ZodNumber stored the whole
             // `arguments` object into `this._def`).
-            if let Some(spread_args) = spread_args {
-                return Ok(Expr::SuperCallSpread(spread_args));
-            }
-            Ok(Expr::SuperCall(args, call.span.lo.0))
+            let construct = match spread_args {
+                Some(spread_args) => Expr::SuperCallSpread(spread_args),
+                None => Expr::SuperCall(args, call.span.lo.0),
+            };
+            // Its value is the `this` it has bound (`drop_super_value` where
+            // nothing uses it).
+            Ok(Expr::Sequence(vec![construct, Expr::This]))
         }
         ast::Callee::Expr(expr) => {
             // Check for super.method() call
