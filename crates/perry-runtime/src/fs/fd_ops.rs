@@ -540,10 +540,6 @@ pub extern "C" fn js_fs_write_string_sync_options(
     }
 }
 
-pub(crate) fn write_string_sync_inner(fd: i32, data_value: f64, position_value: f64) -> f64 {
-    write_string_sync_result(fd, data_value, position_value).unwrap_or(0.0)
-}
-
 pub(crate) fn write_string_sync_result(
     fd: i32,
     data_value: f64,

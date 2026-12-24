@@ -44,6 +44,41 @@ async function attemptAsync(label: string, run: () => Promise<unknown>): Promise
   }
 }
 
+// Every chunk of a long iterable is written, also when memory is collected.
+{
+  const count = 100_005;
+  function* chunks() {
+    for (let i = 0; i < count; i++) yield "a";
+  }
+  async function* asyncChunks() {
+    for (let i = 0; i < count; i++) yield "a";
+  }
+  for (const [name, source] of [["generator", chunks], ["async generator", asyncChunks]] as const) {
+    const handle = await fs.promises.open(file, "w");
+    await handle.writeFile(source() as any, { signal: new AbortController().signal });
+    await handle.close();
+    console.log(`${count} chunks of a ${name}:`, size());
+  }
+  fs.rmSync(file);
+}
+
+// FileHandle.write rejects for each wrong argument, and first for a closed handle.
+{
+  const handle: any = await fs.promises.open(file, "w");
+  const bytes = Buffer.from("abc");
+  const wrong: any[][] = [[5], [bytes, 10, 2], [bytes, "x"], [bytes, -1], [bytes, 1.5], [bytes, 0, 4], [bytes, { offset: 10 }]];
+  for (const args of wrong) await attemptAsync("handle.write", () => handle.write(...args));
+  const right: any[][] = [["abc"], [bytes], [bytes, null], [bytes, 1], [bytes, 0, 2], [bytes, { offset: 1 }], [Buffer.alloc(0), 1]];
+  for (const args of right) console.log("handle.write", (await handle.write(...args)).bytesWritten);
+  await handle.close();
+  console.log("size", size());
+  for (const data of [5, "abc", bytes]) {
+    const error = await handle.write(data).catch((error: any) => error);
+    console.log("handle.write after close()", error.code);
+  }
+  fs.rmSync(file);
+}
+
 for (const [kind, key] of keys) {
   console.log(kind);
   attempt("writeFileSync", () => fs.writeFileSync(file, key));
@@ -68,8 +103,25 @@ for (const [kind, key] of keys) {
   fs.closeSync(fd);
   const handle = await fs.promises.open(file, "w");
   await attemptAsync("handle.write", () => handle.write(key));
+  // The promise rejects; the call does not throw.
+  attempt("handle.write, the call", () => void handle.write(key).catch(ignore));
   await attemptAsync("handle.writeFile", () => handle.writeFile(key));
   await attemptAsync("handle.appendFile", () => handle.appendFile(key));
+  // The generator is closed, and closed before the promise rejects.
+  for (const method of ["writeFile", "appendFile"] as const) {
+    const events: string[] = [];
+    async function* chunks() {
+      try {
+        yield "a";
+        yield key;
+      } finally {
+        await null;
+        events.push("closed");
+      }
+    }
+    await handle[method](chunks()).catch((error: any) => events.push(error.code));
+    console.log(`handle.${method}, a key in a generator`, events.join());
+  }
   await handle.close();
   console.log("size", size());
   fs.rmSync(file);
@@ -92,6 +144,8 @@ for (const [kind, key] of keys) {
   const datagram = dgram.createSocket("udp4");
   attempt("dgram.send", () => datagram.send(key, 9, "127.0.0.1", ignore));
   attempt("dgram.send list", () => datagram.send([key], 9, "127.0.0.1", ignore));
+  attempt("dgram.sendto", () => (datagram as any).sendto(key, 0, 0, 9, "127.0.0.1"));
+  attempt("dgram.sendto list", () => (datagram as any).sendto([key], 0, 0, 9, "127.0.0.1"));
   datagram.close();
 
   attempt("gzipSync", () => zlib.gzipSync(key));
