@@ -21,17 +21,15 @@ let scratch = new ArrayBuffer(64 * 1024 * 1024);
 scratch = scratch.transfer(0); // detach: the 64 MB backing is released
 ```
 
-Perry gives detach real teeth: buffer bytes live inline in the GC heap, so the
-runtime hands the page-aligned interior of a detached payload back to the OS
-immediately (`madvise`). A large detached buffer stops costing RSS the moment
-you transfer it, even while the (now empty) ArrayBuffer object is still
-reachable. `transferToFixedLength()` detaches the same way, and
-`structuredClone(v, { transfer: [...] })` goes through the same path.
+When the length stays the same, `transfer()` can give the new buffer the
+source's native allocation without copying the bytes. `transferToFixedLength()`
+does the same for a fixed-length source. Perry copies inline, borrowed or
+pinned bytes and the bytes of ArrayBuffer aliases over typed arrays. Changing
+the length copies the bytes that fit and zero-fills any extra space.
 
-Resizable ArrayBuffers (`new ArrayBuffer(len, { maxByteLength })`) use the same
-inline storage: the buffer reserves `maxByteLength` of address space once and
-`resize()` only moves its length, so views never go stale and nothing is
-copied. Pages are touched as the buffer grows, and a shrink of 64 KiB or more
+A resizable ArrayBuffer (`new ArrayBuffer(len, { maxByteLength })`)
+reserves `maxByteLength` of address space once. `resize()` changes the
+length in place. Pages are touched as the buffer grows, and a shrink of 64 KiB or more
 returns the dropped pages to the OS — resident memory follows `byteLength`, not
 `maxByteLength` and not the high-water mark. `transfer()` keeps a buffer
 resizable; `transferToFixedLength()` does not.
