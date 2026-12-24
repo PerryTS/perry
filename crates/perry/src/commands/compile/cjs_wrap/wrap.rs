@@ -374,8 +374,63 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         .expect("the factory form has no module-scope collision")
 }
 
+/// The named exports of the targets that trivial re-export wrappers
+/// (`module.exports = require('./X')`) hand on. Without them,
+/// react/index.js — which has zero `exports.X =` patterns of its own —
+/// produces zero named exports and downstream `import { useState } from
+/// "react"` link-fails.
+///
+/// CRUCIAL: only specs THIS module actually re-exports
+/// (`module.exports = require('SPEC')`) qualify. A module that merely
+/// `require()`s a sibling for its own internal use — e.g. semver's
+/// `classes/comparator.js` doing `const { safeRe: re, t } =
+/// require('../internal/re')` and then defining a class that reads
+/// `re[t.COMPARATOR]` — is NOT a re-export wrapper of `../internal/re`.
+/// Forwarding the target's names there emits spurious module-scope
+/// `export const t = _cjs.t;` declarations that shadow the module's own
+/// same-named bindings and resolve to `undefined`.
+fn reexported_names(
+    source: &str,
+    source_path: &Path,
+    require_specs: &[String],
+    export_star_specs: &[String],
+) -> Vec<String> {
+    let mut names = Vec::new();
+    let reexport_specs = module_reexport_specs(source);
+    for spec in require_specs {
+        if !spec.starts_with("./") && !spec.starts_with("../") {
+            continue;
+        }
+        // Only forward exports of specs this module genuinely re-exports.
+        if !reexport_specs.iter().any(|s| s == spec) {
+            continue;
+        }
+        // #4872: specs re-exported via `__exportStar` surface through the
+        // static `export * from` emitted below — resolving to the ORIGIN
+        // module's symbols. Pulling the target's textual exports here would
+        // emit explicit `export const X = _cjs.X;` bindings that shadow the
+        // star re-export (ESM precedence) and degrade those names back to
+        // runtime property reads.
+        if export_star_specs.contains(spec) {
+            continue;
+        }
+        let Some(target) = super::super::resolve::resolve_relative_require_path(spec, source_path)
+        else {
+            continue;
+        };
+        if let Ok(target_source) = std::fs::read_to_string(&target) {
+            for name in extract_exports_from_source(&target_source) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    names
+}
+
 /// The first number N such that neither `source` nor `names`, its names written
-/// with an escape and the exports importers demand of it, holds `_req_M` or
+/// with an escape and the exports it does not write, holds `_req_M` or
 /// `_lazyreq_M` for one of the `count` numbers M from N on: no name of the
 /// source hides such an import, and no such import takes the name of an export.
 fn first_free_import_number(source: &str, names: &[String], count: usize) -> usize {
@@ -728,6 +783,19 @@ fn wrap_form(
 
     let mut names = require_sites.escaped_names.clone();
     names.extend(demanded_exports.into_iter().flatten().cloned());
+    // Issue #4872: `__exportStar(require('X'), exports)` is tsc's CJS
+    // lowering of `export * from 'X'` — emit exactly that as a real ESM
+    // re-export at module scope. The static `export *` lets compile.rs's
+    // transitive re-export propagation resolve names through multi-level
+    // barrels to their defining module (nestjs's `@nestjs/common/index.js`
+    // → `decorators/index.js` → `core/index.js` → `controller.decorator.js`),
+    // so a consumer's `import { Controller } from '@nestjs/common'` binds
+    // the origin's symbol instead of link-failing on
+    // `perry_fn_<common_index_js>__Controller`. The runtime copy inside the
+    // IIFE still runs, so `_cjs.X` property reads keep working too.
+    let export_star_specs = extract_export_star_specs(source);
+    let reexported = reexported_names(source, source_path, &require_specs, &export_star_specs);
+    names.extend(reexported.iter().cloned());
     let first_req = first_free_import_number(source, &names, require_specs.len());
     let mut import_local_names: Vec<String> = (first_req..)
         .take(require_specs.len())
@@ -1303,64 +1371,9 @@ fn wrap_form(
 
     let mut named_exports = plain_exports.clone();
 
-    // Issue #4872: `__exportStar(require('X'), exports)` is tsc's CJS
-    // lowering of `export * from 'X'` — emit exactly that as a real ESM
-    // re-export at module scope. The static `export *` lets compile.rs's
-    // transitive re-export propagation resolve names through multi-level
-    // barrels to their defining module (nestjs's `@nestjs/common/index.js`
-    // → `decorators/index.js` → `core/index.js` → `controller.decorator.js`),
-    // so a consumer's `import { Controller } from '@nestjs/common'` binds
-    // the origin's symbol instead of link-failing on
-    // `perry_fn_<common_index_js>__Controller`. The runtime copy inside the
-    // IIFE still runs, so `_cjs.X` property reads keep working too.
-    let export_star_specs = extract_export_star_specs(source);
-
-    // For trivial re-export wrappers (`module.exports = require('./X')`),
-    // recursively pull in the target's named exports. Without this,
-    // react/index.js — which has zero `exports.X =` patterns of its own —
-    // produces zero named exports and downstream `import { useState } from
-    // "react"` link-fails.
-    //
-    // CRUCIAL: only specs THIS module actually re-exports
-    // (`module.exports = require('SPEC')`) qualify. A module that merely
-    // `require()`s a sibling for its own internal use — e.g. semver's
-    // `classes/comparator.js` doing `const { safeRe: re, t } =
-    // require('../internal/re')` and then defining a class that reads
-    // `re[t.COMPARATOR]` — is NOT a re-export wrapper of `../internal/re`.
-    // Forwarding the target's names here emitted spurious module-scope
-    // `export const t = _cjs.t;` (and `re`, `src`, `safeRe`) declarations
-    // that (a) shadowed the module's own same-named bindings and (b)
-    // resolved to `undefined` because those names are not on THIS module's
-    // `exports` — the `Cannot read properties of undefined (reading
-    // 'COMPARATOR')` root for semver/pino/bluebird.
-    let reexport_specs = module_reexport_specs(source);
-    for spec in &require_specs {
-        if !spec.starts_with("./") && !spec.starts_with("../") {
-            continue;
-        }
-        // Only forward exports of specs this module genuinely re-exports.
-        if !reexport_specs.iter().any(|s| s == spec) {
-            continue;
-        }
-        // #4872: specs re-exported via `__exportStar` surface through the
-        // static `export * from` emitted below — resolving to the ORIGIN
-        // module's symbols. Pulling the target's textual exports here would
-        // emit explicit `export const X = _cjs.X;` bindings that shadow the
-        // star re-export (ESM precedence) and degrade those names back to
-        // runtime property reads.
-        if export_star_specs.contains(spec) {
-            continue;
-        }
-        let Some(target) = super::super::resolve::resolve_relative_require_path(spec, source_path)
-        else {
-            continue;
-        };
-        if let Ok(target_source) = std::fs::read_to_string(&target) {
-            for name in extract_exports_from_source(&target_source) {
-                if !named_exports.contains(&name) {
-                    named_exports.push(name);
-                }
-            }
+    for name in reexported {
+        if !named_exports.contains(&name) {
+            named_exports.push(name);
         }
     }
 
