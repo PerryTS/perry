@@ -1781,6 +1781,17 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 ));
             }
 
+            // #17822: codegen has no arm for these classes, so the by-name
+            // `Expr::New` below would allocate an empty object. Construct the
+            // export's value, like the member form.
+            if !shadowed_by_user_binding
+                && ctx.resolve_class_alias(&class_name).is_none()
+                && let Some((module, export)) = ctx.constructed_through_export(&class_name)
+            {
+                let (module, export) = (module.to_owned(), export.to_owned());
+                return lower_module_export_new(ctx, new_expr, &module, &export);
+            }
+
             let mut args = new_expr
                 .args
                 .as_ref()
