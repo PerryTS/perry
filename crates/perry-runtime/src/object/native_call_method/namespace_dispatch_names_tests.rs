@@ -8,6 +8,8 @@ use super::*;
 /// of only some imports of it.
 const DISPATCHED_BUT_UNLISTED: &[(&str, &[&str])] = &[
     ("bigint", &["asIntN", "asUintN"]),
+    // The refusal of what Perry does not support, called by its own name.
+    ("bun", &["unsupported"]),
     (
         "cluster",
         &[
