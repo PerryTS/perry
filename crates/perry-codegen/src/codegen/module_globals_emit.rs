@@ -720,9 +720,8 @@ pub(crate) fn emit_module_globals(
     for c in &hir.classes {
         for sf in &c.static_fields {
             // Computed-key static fields (`static [Symbol.for(...)] = init`)
-            // are stored in a runtime side table by
-            // `init_static_fields_late`; they don't get a string-named
-            // global. Refs #420, #894.
+            // are stored in a runtime side table at the class's evaluation;
+            // they don't get a string-named global. Refs #420, #894.
             if sf.key_expr.is_some() {
                 continue;
             }

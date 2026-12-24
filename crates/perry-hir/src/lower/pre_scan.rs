@@ -5,6 +5,7 @@
 //! `expr_*` submodules and the rest of the crate keep compiling unchanged.
 
 use swc_ecma_ast as ast;
+use swc_ecma_visit::{Visit, VisitWith};
 
 use super::*;
 use crate::ir::*;
@@ -32,6 +33,12 @@ pub(crate) use weakref_locals::pre_scan_weakref_locals;
 /// like `const Mixed = Foo(BaseClass)` can synthesize a real class.
 pub(crate) fn pre_scan_mixin_functions(ast_module: &ast::Module, ctx: &mut LoweringContext) {
     fn try_record_fn(fn_decl: &ast::FnDecl, ctx: &mut LoweringContext) {
+        // The last of several same-named declarations wins.
+        ctx.mixin_funcs.remove(fn_decl.ident.sym.as_ref());
+        // An async or generator call returns no class.
+        if fn_decl.function.is_async || fn_decl.function.is_generator {
+            return;
+        }
         if fn_decl.function.this_param.is_some() || fn_decl.function.params.len() != 1 {
             return;
         }
@@ -74,7 +81,8 @@ pub(crate) fn pre_scan_mixin_functions(ast_module: &ast::Module, ctx: &mut Lower
             }
             None => false,
         };
-        if !extends_param {
+        // The copy at the call site has no parameter for its body to read.
+        if !extends_param || names_binding(&class_expr.class.body, &param_name) {
             return;
         }
         let fn_name = fn_decl.ident.sym.to_string();
@@ -151,4 +159,17 @@ pub(crate) fn pre_register_enum(e: &ast::TsEnumDecl, ctx: &mut LoweringContext) 
     if !e.declare {
         ctx.enum_locals.extend(ctx.lookup_local(&name));
     }
+}
+
+/// Whether an identifier spelled `name` occurs in the class body.
+fn names_binding(body: &Vec<ast::ClassMember>, name: &str) -> bool {
+    struct Names<'a>(&'a str, bool);
+    impl Visit for Names<'_> {
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            self.1 |= ident.sym.as_ref() == self.0;
+        }
+    }
+    let mut scan = Names(name, false);
+    body.visit_with(&mut scan);
+    scan.1
 }
