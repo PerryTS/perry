@@ -816,6 +816,24 @@ fn material_values(
     value_to_utf8(value).map(|text| vec![text]).ok_or(())
 }
 
+/// Bytes, or an array of bytes and `{ buf, passphrase }` objects.
+fn is_pfx_material(value: f64) -> bool {
+    let Some(entries) = array_ptr(value) else {
+        return value_to_bytes(value).is_some();
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let entries = scope.root_raw_mut_ptr(entries);
+    let len =
+        entries.with_mut_ptr(|entries: *mut ArrayHeader| crate::array::js_array_length(entries));
+    (0..len).all(|i| {
+        let entry = entries
+            .with_mut_ptr(|entries: *mut ArrayHeader| crate::array::js_array_get_f64(entries, i));
+        value_to_bytes(entry).is_some()
+            || object_ptr(entry)
+                .is_some_and(|entry| value_to_bytes(get_field(entry, "buf")).is_some())
+    })
+}
+
 fn looks_like_cert_pem(s: &str) -> bool {
     s.contains("-----BEGIN CERTIFICATE-----") && s.contains("-----END CERTIFICATE-----")
 }
@@ -1136,7 +1154,7 @@ fn read_secure_context_options(options: f64) -> f64 {
     validate_material_property(&obj, "ca", false);
     let pfx = rooted_field(&obj, "pfx");
     if !JSValue::from_bits(pfx.to_bits()).is_undefined() && !is_falsy_material(pfx) {
-        if array_ptr(pfx).is_none() && value_to_bytes(pfx).is_none() {
+        if !is_pfx_material(pfx) {
             throw_error_with_code("ERR_CRYPTO_OPERATION_FAILED", "Unable to load PFX material");
         }
     }

@@ -160,6 +160,8 @@ impl TlsOptions {
     pub(crate) unsafe fn apply_context(&mut self, options: f64) {
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(options);
+        // A raw address, and the reads below can move what it names.
+        let identity_check = scope.root_addr(self.check_server_identity_callback);
         // SAFETY: `options` is rooted.
         unsafe {
             if ClientContext::given(options.get()).is_some() {
@@ -168,6 +170,7 @@ impl TlsOptions {
             }
             self.context = ClientContext::read(options.get());
         }
+        self.check_server_identity_callback = identity_check.get();
     }
 
     /// Whether these options require a dedicated TLS config instead of the
