@@ -939,10 +939,11 @@ unsafe fn open_request(
         let options = scope.root_nanbox(options);
         let callback = scope.root_addr(callback);
         ensure_gc_scanner_registered();
+        let url_auth = request_headers::url_auth(url.get(), options.get());
         let url = string_url(url.get());
         let opts = options_of(options.get());
         let method = method_from_options(&opts);
-        let mut headers = headers_from_options(&opts);
+        let mut headers = headers_from_options(&opts, url_auth);
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
         let from_url = url.is_some();
