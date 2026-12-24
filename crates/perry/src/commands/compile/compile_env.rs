@@ -697,6 +697,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_CHECK_UNIT_CACHE",
+        "Compiles every LLVM unit and compares it with the unit store; the emitted bytes are the same.",
+    ),
+    (
         "PERRY_CLASS_CAPTURE_DIAG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
@@ -1151,6 +1155,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_TYPED_LOCALS_TRACE",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_UNIT_CACHE_MAX_MB",
+        "Bounds the size of the unit store; an evicted unit is compiled again to the same bytes.",
     ),
     (
         "PERRY_UPDATE_MODE",

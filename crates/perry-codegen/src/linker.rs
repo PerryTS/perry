@@ -1072,6 +1072,31 @@ fn compile_ll_inprocess_in(
             metadata_path.display()
         );
     }
+    let stored = crate::unit_cache::current().map(|store| {
+        // The plan's paths belong to this call; what the backend reads of them
+        // is the module name, a hash of the text.
+        let paths = [
+            Some(&plan.ll_path),
+            Some(&plan.obj_path),
+            plan.asm_path.as_ref(),
+        ]
+        .map(|path| path.map(|path| path.display().to_string()));
+        let args = plan
+            .clang_args
+            .iter()
+            .filter(|arg| !paths.iter().flatten().any(|path| path == *arg))
+            .map(String::as_str);
+        let mut key = store.key(&plan.effective_target, args, native_roots);
+        key.field(b"text");
+        key.field(ll_text.as_bytes());
+        store.entry(key)
+    });
+    if let Some(object) = stored.as_ref().and_then(|entry| entry.reuse()) {
+        if env::var_os("PERRY_CODEGEN_UNIT_TIMINGS").is_some() {
+            eprintln!("[perry] codegen: {module_name}: reused object for LLVM unit 1/1");
+        }
+        return Ok(object);
+    }
     // Preserve the existing first-failure IR diagnostic on disk for owned
     // input. Successful parses can then free the source before optimization.
     let borrowed_ir = match &ll_text {
@@ -1088,7 +1113,7 @@ fn compile_ll_inprocess_in(
         Some(text) => failed_scratch.finish_with_ir(error, text),
         None => failed_scratch.finish(error),
     };
-    match crate::inprocess::compile_ll_to_object_inprocess(
+    let object = match crate::inprocess::compile_ll_to_object_inprocess(
         ll_text,
         &plan.effective_target,
         &plan.clang_args,
@@ -1184,7 +1209,11 @@ fn compile_ll_inprocess_in(
 
             Err(retain_failure(error))
         }
+    }?;
+    if let Some(entry) = &stored {
+        entry.publish(&module_name, &object)?;
     }
+    Ok(object)
 }
 
 #[cfg(not(feature = "llvm-inprocess"))]
@@ -1474,19 +1503,23 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
             .map(|_| std::sync::Mutex::new(None))
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
+        let store = crate::unit_cache::current();
         std::thread::scope(|scope| {
             for _ in 0..jobs {
-                scope.spawn(|| loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    if i >= units.len() {
-                        break;
+                scope.spawn(|| {
+                    let _store = crate::unit_cache::enter(store.clone());
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= units.len() {
+                            break;
+                        }
+                        let out = compile_ll_to_object_with_native_roots(
+                            &units[i],
+                            target_triple,
+                            native_roots,
+                        );
+                        *slots[i].lock().expect("codegen-unit slot poisoned") = Some(out);
                     }
-                    let out = compile_ll_to_object_with_native_roots(
-                        &units[i],
-                        target_triple,
-                        native_roots,
-                    );
-                    *slots[i].lock().expect("codegen-unit slot poisoned") = Some(out);
                 });
             }
         });
@@ -1523,18 +1556,25 @@ pub(crate) fn compile_streamed_units_to_object(
     let (sender, receiver) = std::sync::mpsc::sync_channel::<(usize, String)>(jobs);
     let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
     let (results, completed) = std::sync::mpsc::channel();
+    let store = crate::unit_cache::current();
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             let receiver = std::sync::Arc::clone(&receiver);
             let results = results.clone();
-            scope.spawn(move || loop {
-                let Ok((index, text)) = receiver.lock().expect("text unit queue poisoned").recv()
-                else {
-                    break;
-                };
-                let result = compile_owned_ll_with_native_roots(text, target_triple, native_roots);
-                if results.send((index, result)).is_err() {
-                    break;
+            let store = store.clone();
+            scope.spawn(move || {
+                let _store = crate::unit_cache::enter(store);
+                loop {
+                    let Ok((index, text)) =
+                        receiver.lock().expect("text unit queue poisoned").recv()
+                    else {
+                        break;
+                    };
+                    let result =
+                        compile_owned_ll_with_native_roots(text, target_triple, native_roots);
+                    if results.send((index, result)).is_err() {
+                        break;
+                    }
                 }
             });
         }

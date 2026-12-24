@@ -15,19 +15,23 @@ pub(crate) fn compile_spooled_units_to_object(
     let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>>>>> = (0..units.len())
         .map(|_| std::sync::Mutex::new(None))
         .collect();
+    let store = crate::unit_cache::current();
     std::thread::scope(|scope| {
         for _ in 0..jobs {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= units.len() {
-                    break;
+            scope.spawn(|| {
+                let _store = crate::unit_cache::enter(store.clone());
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= units.len() {
+                        break;
+                    }
+                    let result = (|| {
+                        let text = units[i].read().context("reading spooled codegen unit")?;
+                        units[i].check()?;
+                        compile_ll_to_object_with_native_roots(&text, target, native_roots)
+                    })();
+                    *slots[i].lock().expect("codegen-unit slot poisoned") = Some(result);
                 }
-                let result = (|| {
-                    let text = units[i].read().context("reading spooled codegen unit")?;
-                    units[i].check()?;
-                    compile_ll_to_object_with_native_roots(&text, target, native_roots)
-                })();
-                *slots[i].lock().expect("codegen-unit slot poisoned") = Some(result);
             });
         }
     });
