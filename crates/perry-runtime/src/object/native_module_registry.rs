@@ -278,16 +278,21 @@ pub extern "C" fn js_nm_install_events() {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_fs() {
+    // The root scanners belong to the calling thread, the rest to the process.
+    crate::fs::register_roots();
+    if nm_attached(NmBucket::Fs) {
+        return;
+    }
     super::native_module::constant_getters::fs();
     crate::fs::install_roots();
     js_nm_install_stream();
+    NM_DISPATCH_REGISTRY[NmBucket::Fs as usize]
+        .store(nm_dispatch_fs as NmDispatchFn as *mut (), Ordering::Relaxed);
+    nm_register_ctor(NmBucket::Fs, nm_ctor_fs);
     nm_register_attach(
         NmBucket::Fs,
         super::native_module::constructor_shapes::nm_attach_fs,
     );
-    NM_DISPATCH_REGISTRY[NmBucket::Fs as usize]
-        .store(nm_dispatch_fs as NmDispatchFn as *mut (), Ordering::Relaxed);
-    nm_register_ctor(NmBucket::Fs, nm_ctor_fs);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_http() {
@@ -494,20 +499,23 @@ pub extern "C" fn js_nm_install_sqlite() {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_stream() {
+    if nm_attached(NmBucket::Stream) {
+        return;
+    }
     super::native_module::constant_getters::stream();
     js_nm_install_events();
     crate::stream_hooks::install();
     super::native_module::install_nm_ee_ops();
-    nm_register_attach(
-        NmBucket::Stream,
-        super::native_module::constructor_shapes::nm_attach_stream,
-    );
     NM_DISPATCH_REGISTRY[NmBucket::Stream as usize].store(
         nm_dispatch_stream as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
     nm_register_ctor(NmBucket::Stream, nm_ctor_stream);
     install_stream_constructor_metadata();
+    nm_register_attach(
+        NmBucket::Stream,
+        super::native_module::constructor_shapes::nm_attach_stream,
+    );
 }
 
 /// Explicit-this construction belongs to each stream constructor, including
@@ -878,7 +886,15 @@ pub(crate) fn nm_attach_lookup(module: &str) -> Option<NmAttachFn> {
 /// Register a bucket's attach fn (runtime-indexed array slot — not
 /// speculatively devirtualizable, same as the ctor registry).
 fn nm_register_attach(b: NmBucket, f: NmAttachFn) {
-    NM_ATTACH_REGISTRY[b as usize].store(f as *mut (), Ordering::Relaxed);
+    NM_ATTACH_REGISTRY[b as usize].store(f as *mut (), Ordering::Release);
+}
+
+/// Did an install that registers `b`'s attach fn last run to its end, on any
+/// thread? What that install stored before is then visible here.
+fn nm_attached(b: NmBucket) -> bool {
+    !NM_ATTACH_REGISTRY[b as usize]
+        .load(Ordering::Acquire)
+        .is_null()
 }
 
 /// Per-module constant/value-export resolvers for `get_native_module_constant`

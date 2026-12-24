@@ -245,12 +245,14 @@ impl MutableRootScannerList {
         out
     }
 
-    /// Every present entry, table part then dynamic part: for order-free
-    /// questions (membership, any-of), two plain slice walks.
+    /// Every present entry, dynamic part then table part: for order-free
+    /// questions (membership, any-of), two plain slice walks. A scanner that
+    /// is registered again is a dynamic entry, so it is found first.
     pub(super) fn entries_unordered(&self) -> impl Iterator<Item = &MutableRootScannerEntry> + '_ {
-        self.table[..self.runtime_len]
+        self.dynamic
             .iter()
-            .chain(self.dynamic.iter().map(|(_, entry)| entry))
+            .map(|(_, entry)| entry)
+            .chain(&self.table[..self.runtime_len])
     }
 
     /// Entry `index` of the merged list. Linear in the dynamic entries only.
