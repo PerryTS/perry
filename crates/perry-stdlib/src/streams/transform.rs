@@ -819,23 +819,77 @@ pub(super) fn web_compression_codec(
     }
 }
 
+/// U+FFFD in UTF-8.
+const REPLACEMENT: &[u8] = "\u{FFFD}".as_bytes();
+
+/// The spec's "encode and enqueue a chunk": `text` in UTF-8, where a surrogate
+/// without its pair is U+FFFD. `high` is a high surrogate from the end of the
+/// chunk before, and takes the one that ends this chunk.
+pub(super) fn encode_text_chunk(high: &mut Option<u16>, text: &[u8]) -> Vec<u8> {
+    let surrogate = |bytes: &[u8]| match *bytes {
+        [0xED, second @ 0xA0..=0xBF, third, ..] => {
+            Some(0xD000 | u16::from(second & 0x3F) << 6 | u16::from(third & 0x3F))
+        }
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(text.len() + REPLACEMENT.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let unit = surrogate(rest);
+        let pair = unit.and_then(|unit| char::decode_utf16([(*high)?, unit]).next()?.ok());
+        if let Some(pair) = pair {
+            *high = None;
+            out.extend_from_slice(pair.encode_utf8(&mut [0; 4]).as_bytes());
+            rest = &rest[3..];
+            continue;
+        }
+        if high.take().is_some() {
+            out.extend_from_slice(REPLACEMENT);
+        }
+        let len = match unit {
+            Some(0xD800..=0xDBFF) => {
+                *high = unit;
+                3
+            }
+            Some(_) => {
+                out.extend_from_slice(REPLACEMENT);
+                3
+            }
+            None => {
+                // A surrogate is all that is not UTF-8 in WTF-8.
+                let len = match std::str::from_utf8(rest) {
+                    Ok(valid) => valid.len(),
+                    Err(error) => error.valid_up_to().max(1),
+                };
+                out.extend_from_slice(&rest[..len]);
+                len
+            }
+        };
+        rest = &rest[len..];
+    }
+    out
+}
+
 unsafe fn native_transform_write(
     native: &mut NativeTransformKind,
     readable_id: usize,
     chunk: f64,
 ) -> Result<(), u64> {
     match native {
-        NativeTransformKind::TextEncoder => {
+        NativeTransformKind::TextEncoder { high } => {
             // Coercion runs JS and the chunk allocates: the readable is read
             // back from its root.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let held = state::Held::new(&scope, readable_id);
-            let text = js_string_value_to_string(chunk, true).unwrap_or_default();
-            let bytes = alloc_uint8array_from_bytes(text.as_bytes());
-            js_readable_stream_controller_enqueue(
-                controller_value(held.id()),
-                f64::from_bits(bytes),
-            );
+            let text = js_string_value_bytes(chunk, true).unwrap_or_default();
+            let bytes = encode_text_chunk(high, &text);
+            if !bytes.is_empty() {
+                let bytes = alloc_uint8array_from_bytes(&bytes);
+                js_readable_stream_controller_enqueue(
+                    controller_value(held.id()),
+                    f64::from_bits(bytes),
+                );
+            }
             Ok(())
         }
         NativeTransformKind::TextDecoder(decoder) => {
@@ -866,7 +920,16 @@ unsafe fn native_transform_close(
     readable_id: usize,
 ) -> Result<(), u64> {
     match native {
-        NativeTransformKind::TextEncoder => Ok(()),
+        NativeTransformKind::TextEncoder { high } => {
+            if high.take().is_some() {
+                let bytes = alloc_uint8array_from_bytes(REPLACEMENT);
+                js_readable_stream_controller_enqueue(
+                    controller_value(readable_id),
+                    f64::from_bits(bytes),
+                );
+            }
+            Ok(())
+        }
         NativeTransformKind::TextDecoder(decoder) => {
             native_text_decoder_drain(decoder, readable_id, true)
         }
@@ -1003,7 +1066,7 @@ unsafe fn build_native_transform_object(object_value: f64, native: NativeTransfo
 pub unsafe extern "C" fn js_stream_web_text_encoder_stream_new() -> f64 {
     let object = perry_runtime::object::js_text_encoder_stream_new();
     attach_stream_string_field(object, b"encoding", b"utf-8");
-    build_native_transform_object(object, NativeTransformKind::TextEncoder)
+    build_native_transform_object(object, NativeTransformKind::TextEncoder { high: None })
 }
 
 #[unsafe(no_mangle)]

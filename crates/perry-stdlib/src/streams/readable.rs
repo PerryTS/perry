@@ -280,6 +280,12 @@ pub(super) unsafe fn value_string_equals(value: f64, expected: &[u8]) -> bool {
 }
 
 pub(super) unsafe fn js_string_value_to_string(value: f64, coerce: bool) -> Option<String> {
+    let bytes = js_string_value_bytes(value, coerce)?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The string's bytes in WTF-8: a surrogate without its pair is three bytes.
+pub(super) unsafe fn js_string_value_bytes(value: f64, coerce: bool) -> Option<Vec<u8>> {
     let jsval = JSValue::from_bits(value.to_bits());
     if !coerce && !jsval.is_any_string() {
         return None;
@@ -295,7 +301,7 @@ pub(super) unsafe fn js_string_value_to_string(value: f64, coerce: bool) -> Opti
     }
     let len = (*ptr).byte_len as usize;
     let data = (ptr as *const u8).add(std::mem::size_of::<perry_runtime::StringHeader>());
-    Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned())
+    Some(std::slice::from_raw_parts(data, len).to_vec())
 }
 
 #[unsafe(no_mangle)]
