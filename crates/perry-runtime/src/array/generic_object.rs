@@ -425,7 +425,31 @@ pub(crate) fn object_splice(recv: f64, args_ptr: *const f64, args_len: usize) ->
             );
         }
     }
-    let item_count = args_len.saturating_sub(2) as i64;
+    splice_move(
+        &recv_handle,
+        len,
+        actual_start,
+        delete_count,
+        args.get(2..).unwrap_or(&[]),
+    );
+    match &species {
+        Some(result) => result.get_nanbox_f64(),
+        None => nanbox_arr(removed.arr()),
+    }
+}
+
+/// ECMA-262 §23.1.3.31 steps 15-24, after the removed elements were copied:
+/// move the tail, store the items, `Set(O, "length", …, true)`. Every step
+/// asks the live receiver, whatever user code did to it since `len` was read.
+pub(super) fn splice_move(
+    recv_handle: &crate::gc::RuntimeHandle<'_>,
+    len: i64,
+    actual_start: i64,
+    delete_count: i64,
+    items: &[crate::gc::RuntimeHandle<'_>],
+) {
+    let recv = || recv_handle.get_nanbox_f64();
+    let item_count = items.len() as i64;
     if item_count < delete_count {
         // Shift the tail down to close the gap.
         let mut k = actual_start;
@@ -463,13 +487,9 @@ pub(crate) fn object_splice(recv: f64, args_ptr: *const f64, args_len: usize) ->
     }
     // Write the inserted items.
     for j in 0..item_count {
-        al_set(recv(), actual_start + j, arg(2 + j as usize));
+        al_set(recv(), actual_start + j, items[j as usize].get_nanbox_f64());
     }
     al_set_length(recv(), len - delete_count + item_count);
-    match &species {
-        Some(result) => result.get_nanbox_f64(),
-        None => nanbox_arr(removed.arr()),
-    }
 }
 
 /// `Array.prototype.sort` over an array-like (non-real-array) receiver:
