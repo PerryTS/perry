@@ -28,6 +28,7 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
             hidden_error_key(),
             err.get_nanbox_f64(),
         );
+        super::state_record::note_side_error_emitted(stream.get_nanbox_f64());
         let error = super::literal_string_value(b"error");
         let _ = super::event_emitter::emit_stream_event(
             stream.get_nanbox_f64(),
@@ -95,10 +96,12 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
         }
         return;
     }
-    if has_truthy_hidden(stream, Slot::Destroyed) {
+    // node's guard: one destroyed side is enough.
+    if super::writable_destroyed(stream) || super::stream_destroyed(stream) {
         return;
     }
     set_hidden_value(stream, Slot::Destroyed, f64::from_bits(TAG_TRUE));
+    super::state_record::set_side_destroyed(stream, true);
     super::refresh_readable_aborted_flag(stream);
     // node's `state.errored`, which cancels a request's queued 'end'. The
     // `_destroy` callback comes too late: it waits for the socket.
@@ -112,11 +115,8 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = [stream, err].map(|value| scope.root_nanbox_f64(value));
     // node's `destroy(err)`: `errored` reads the first error at once.
-    if err.to_bits() != TAG_UNDEFINED
-        && err.to_bits() != TAG_NULL
-        && super::writable_errored_value(stream).is_none()
-    {
-        set_hidden_value(stream, Slot::DestroyError, err);
+    if err.to_bits() != TAG_UNDEFINED && err.to_bits() != TAG_NULL {
+        super::state_record::note_destroy_error(stream, err);
     }
     super::write_state::queue_error_buffer(rooted[0].get_nanbox_f64());
     let [stream, err] = rooted.map(|value| value.get_nanbox_f64());
@@ -168,11 +168,13 @@ pub(super) extern "C" fn ns_destroy1(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_destroyed(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
-    f64::from_bits(if super::stream_destroyed(stream) {
-        TAG_TRUE
-    } else {
-        TAG_FALSE
-    })
+    f64::from_bits(
+        if super::writable_destroyed(stream) && super::stream_destroyed(stream) {
+            TAG_TRUE
+        } else {
+            TAG_FALSE
+        },
+    )
 }
 
 #[unsafe(no_mangle)]

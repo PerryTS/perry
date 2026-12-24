@@ -60,7 +60,7 @@ pub extern "C" fn js_node_stream_is_readable(stream: f64) -> f64 {
     // push), the stream was destroyed or it errored.
     let ended = has_truthy_hidden(stream, hidden_end_emitted_key());
     let errored = errored_value(stream).is_some();
-    if ended || errored || writable_destroyed(stream) {
+    if ended || errored || writable_destroyed(stream) || stream_destroyed(stream) {
         f64::from_bits(TAG_FALSE)
     } else {
         f64::from_bits(TAG_TRUE)

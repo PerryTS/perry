@@ -831,6 +831,7 @@ pub(super) fn install_writable_state_view(stream: f64) {
 /// or not `emitClose` lets the event itself out.
 pub(super) fn note_close_emitted(stream: f64) {
     set_hidden_value(stream, STREAM_CLOSE_EMITTED_KEY, bool_bits(true));
+    super::state_record::note_side_closed(stream, STREAM_CLOSE_EMITTED_KEY);
 }
 
 #[cfg(test)]

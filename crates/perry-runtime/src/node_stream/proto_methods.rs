@@ -947,18 +947,14 @@ impl Prop {
         let slot = |slot: Slot| read_slot(stream, slot).unwrap_or(undefined);
         let data = |data: StateData| read_state_data(stream, data).unwrap_or(undefined);
         let flag = |b: bool| f64::from_bits(if b { TAG_TRUE } else { TAG_FALSE });
-        // `destroy()` sets it for both sides.
-        let shared = |shared: Slot| {
-            let value = slot(shared);
-            if crate::value::js_is_truthy(value) != 0 && readable_side_renewed(stream) {
-                flag(false)
-            } else {
-                value
-            }
-        };
         match self {
-            Prop::Destroyed => shared(Slot::Destroyed),
-            Prop::Closed => shared(Slot::Closed),
+            // node's Duplex: both sides are.
+            Prop::Destroyed if readable_side_renewed(stream) => flag(false),
+            Prop::Destroyed => slot(Slot::Destroyed),
+            Prop::Closed if read_slot(stream, Slot::ReadableSideFlags).is_some() => {
+                flag(readable_side_flag(stream, Slot::Closed))
+            }
+            Prop::Closed => slot(Slot::Closed),
             Prop::Errored => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
             Prop::ReadableAborted => slot(Slot::ReadableAborted),
             Prop::ReadableLength => data(StateData::ReadableBuffered),
@@ -1024,7 +1020,10 @@ extern "C" fn stream_property_set(
         let stream = constructors::ensure_lazy_stream(this.as_f64());
         write_slot(stream, slot, v.get_nanbox_f64());
         if slot == Slot::Destroyed {
-            super::state_record::join_sides(stream);
+            super::state_record::set_side_destroyed(
+                stream,
+                crate::value::js_is_truthy(v.get_nanbox_f64()) != 0,
+            );
         }
     }
     f64::from_bits(TAG_UNDEFINED)

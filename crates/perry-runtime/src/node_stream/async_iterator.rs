@@ -687,7 +687,7 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
     // state, which only its public `readableEnded` getter exposes.
     if stream_destroyed(stream)
         && !has_truthy_hidden(stream, hidden_end_emitted_key())
-        && !has_truthy_hidden(stream, super::state_view::STREAM_CLOSE_EMITTED_KEY)
+        && !readable_side_flag(stream, super::state_view::STREAM_CLOSE_EMITTED_KEY)
     {
         // 'error' and 'close' are still to come, and the listeners are there.
         // Only a stream with `emitClose: false` may emit neither.
@@ -697,7 +697,7 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
                 let iterator = scope.root_nanbox_f64(iterator);
                 let reason = pipeline_premature_close_error();
                 iterator_set_error(iterator.get_nanbox_f64(), reason);
-            } else if has_truthy_hidden(stream, Slot::Closed) {
+            } else if readable_side_flag(stream, Slot::Closed) {
                 // `_destroy` is done and may have dropped the error: settle as
                 // on 'close', after the 'error' that is queued if it did not.
                 let on_close = crate::runtime_state_key!(READABLE_ITERATOR_CLOSE_CB_KEY);

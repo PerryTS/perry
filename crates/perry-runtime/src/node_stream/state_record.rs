@@ -524,11 +524,99 @@ const SIDE_DESTROYED: u64 = 2;
 const SIDE_CLOSED: u64 = 4;
 const SIDE_CLOSE_EMITTED: u64 = 8;
 
+/// `flag`, one of those `destroy()` sets, on the readable side of the stream
+/// whose record has `shared` for it and `side` in `ReadableSideFlags`.
+#[inline]
+pub(super) fn side_has(flag: Slot, shared: f64, side: f64) -> bool {
+    // An absent word is a NaN, which has no bit.
+    let side = side as u64;
+    if side & SIDE_DIFFERS == 0 {
+        return crate::value::js_is_truthy(shared) != 0;
+    }
+    let bit = match flag {
+        Slot::Closed => SIDE_CLOSED,
+        Slot::CloseEmitted => SIDE_CLOSE_EMITTED,
+        _ => SIDE_DESTROYED,
+    };
+    side & bit != 0
+}
+
+/// [`side_has`] for a stream whose record was not read yet.
+#[inline]
+pub(super) fn readable_side_flag(stream: f64, flag: Slot) -> bool {
+    let [shared, side] = read_slots(stream, [flag, Slot::ReadableSideFlags]);
+    side_has(flag, shared, side)
+}
+
+/// The error the readable side emitted, and the one given to `destroy()`.
+pub(super) fn readable_side_errors(stream: f64) -> [Option<f64>; 2] {
+    let [side, emitted, given, side_emitted, side_given] = read_slots(
+        stream,
+        [
+            Slot::ReadableSideFlags,
+            Slot::ReadableError,
+            Slot::DestroyError,
+            Slot::ReadableSideError,
+            Slot::ReadableSideDestroyError,
+        ],
+    );
+    let errors = if side as u64 & SIDE_DIFFERS == 0 {
+        [emitted, given]
+    } else {
+        [side_emitted, side_given]
+    };
+    errors.map(|err| (err.to_bits() != TAG_UNDEFINED).then_some(err))
+}
+
 /// `stream` was destroyed, but its readable side has a state that was not.
 #[inline]
 pub(super) fn readable_side_renewed(stream: f64) -> bool {
-    read_slot(stream, Slot::ReadableSideFlags)
-        .is_some_and(|flags| flags as u64 & (SIDE_DIFFERS | SIDE_DESTROYED) == SIDE_DIFFERS)
+    writable_destroyed(stream) && !readable_side_flag(stream, Slot::Destroyed)
+}
+
+/// Set `flag` of a readable side that has its own.
+fn set_side_flag(stream: f64, flag: u64, on: bool) {
+    let Some(side) = read_slot(stream, Slot::ReadableSideFlags) else {
+        return;
+    };
+    let side = side as u64;
+    let side = if on { side | flag } else { side & !flag };
+    write_slot(stream, Slot::ReadableSideFlags, side as f64);
+}
+
+/// The readable side follows `Slot::Destroyed`.
+pub(super) fn set_side_destroyed(stream: f64, destroyed: bool) {
+    set_side_flag(stream, SIDE_DESTROYED, destroyed);
+}
+
+/// The destruction of `stream` got as far as `flag`. A side given to it since
+/// was not destroyed.
+pub(super) fn note_side_closed(stream: f64, flag: Slot) {
+    if stream_destroyed(stream) {
+        let bit = if flag == Slot::Closed {
+            SIDE_CLOSED
+        } else {
+            SIDE_CLOSE_EMITTED
+        };
+        set_side_flag(stream, bit, true);
+    }
+}
+
+/// node's `destroy(err)`: each side keeps the first error it was given.
+pub(super) fn note_destroy_error(stream: f64, err: f64) {
+    if writable_errored_value(stream).is_none() {
+        write_slot(stream, Slot::DestroyError, err);
+    }
+    if read_slot(stream, Slot::ReadableSideFlags).is_some() && errored_value(stream).is_none() {
+        write_slot(stream, Slot::ReadableSideDestroyError, err);
+    }
+}
+
+/// 'error' is emitted: for a readable side with an own error, that one.
+pub(super) fn note_side_error_emitted(stream: f64) {
+    if let Some(err) = read_slot(stream, Slot::ReadableSideDestroyError) {
+        write_slot(stream, Slot::ReadableSideError, err);
+    }
 }
 
 /// Both sides of `stream` have the same flags again.

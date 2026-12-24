@@ -238,7 +238,7 @@ fn reject_write_after_end(stream: f64, callback: f64) {
     if !destroyed && stream_auto_destroy_enabled(s.get_nanbox_f64()) {
         destroy_stream(s.get_nanbox_f64(), err.get_nanbox_f64());
     } else if writable_errored_value(s.get_nanbox_f64()).is_none() {
-        set_hidden_value(s.get_nanbox_f64(), Slot::DestroyError, err.get_nanbox_f64());
+        super::state_record::note_destroy_error(s.get_nanbox_f64(), err.get_nanbox_f64());
         crate::builtins::js_queue_microtask(write_error_closure(
             crate::fn_info!(ns_emit_error_tick, 0),
             s.get_nanbox_f64(),
