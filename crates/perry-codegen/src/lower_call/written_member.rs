@@ -10,6 +10,7 @@ use perry_hir::Expr;
 
 use crate::expr::FnCtx;
 use crate::native_export_value::{default_namespace, prepare, PreparedExport};
+use crate::rooting::with_operands_rooted;
 use crate::types::{DOUBLE, I64, PTR};
 use perry_dispatch::native_callable_exports::export_value_symbol;
 
@@ -177,6 +178,29 @@ pub(super) fn try_lower_written_member_call(
             if crate::expr::method_site::method_site_enabled(ctx, property, args.len()) =>
         {
             let offset = ctx.strings.pending_call_offset();
+            // Arguments that cannot tell when the member is read: the method
+            // site reads and calls in one step, as for an unwritten static.
+            // For the name of a builtin method (`concat`) that site searches a
+            // function's member by name, so it stays two steps.
+            if !crate::expr::method_site::is_function_member_key(property)
+                && crate::builtin_proto::builtin_method(property, args.len()).is_none()
+                && !crate::expr::method_site::args_may_observe_lookup(ctx, args)
+            {
+                let operands: Vec<&Expr> = std::iter::once(object.as_ref())
+                    .chain(args.iter())
+                    .collect();
+                return with_operands_rooted(ctx, &operands, |ctx, values| {
+                    Ok(Some(
+                        super::console_promise::emit_native_method_str_dispatch(
+                            ctx,
+                            property,
+                            offset,
+                            &values[0],
+                            &values[1..],
+                        ),
+                    ))
+                });
+            }
             super::console_promise::lower_split_method_call(
                 ctx,
                 object,
