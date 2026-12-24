@@ -253,7 +253,7 @@ pub(crate) unsafe fn dispatch_stream_method(
     if is_readable {
         match method {
             "getReader" => return Some(js_readable_stream_get_reader_with_options(handle, arg0)),
-            "values" | "@@asyncIterator" => return Some(js_readable_stream_values(handle)),
+            "values" | "@@asyncIterator" => return Some(js_readable_stream_values(handle, arg0)),
             "cancel" => return Some(box_promise(js_readable_stream_cancel(handle, arg0))),
             "tee" => return Some(js_readable_stream_tee(handle)),
             "pipeTo" => {
@@ -306,14 +306,10 @@ pub(crate) unsafe fn dispatch_stream_method(
                 return Some(super::controller::program_controller_close(handle));
             }
             "terminate" if kind == 7 => {
-                let result = js_readable_stream_controller_close(handle);
-                if let Some(writable_id) = transform_writable_for_readable(controlled) {
-                    let reason = f64::from_bits(make_type_error_with_message(
-                        "Invalid state: TransformStream has been terminated",
-                    ));
-                    let _ = js_writable_stream_abort_inner(stream_value(writable_id), reason, true);
+                if let Some(t) = state::transform_of_readable(RsRef(controlled)) {
+                    transform::terminate(t);
                 }
-                return Some(result);
+                return Some(f64::from_bits(TAG_UNDEFINED));
             }
             "error" => return Some(js_readable_stream_controller_error(handle, arg0)),
             _ => return None,

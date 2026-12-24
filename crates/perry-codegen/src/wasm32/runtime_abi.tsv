@@ -3572,7 +3572,7 @@ js_readable_stream_pipe_through_validate	f64	f64,f64,f64,f64
 js_readable_stream_pipe_to	ptr	f64,f64,f64
 js_readable_stream_subclass_init	f64	f64,ptr,usize
 js_readable_stream_tee	f64	f64
-js_readable_stream_values	f64	f64
+js_readable_stream_values	f64	f64,f64
 js_reader_cancel	ptr	f64,f64
 js_reader_closed	ptr	f64
 js_reader_read	ptr	f64

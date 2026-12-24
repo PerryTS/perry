@@ -1,6 +1,7 @@
-//! Numeric-key PutValue on an existing own Array element. The Array's live
-//! header and slot supply the proof, through the ordinary dense setter's
-//! guards; no key conversion, handle scope or descriptor walk on a hit.
+//! Numeric-key PutValue on an Array element: an existing one, a hole inside
+//! the length, or the next one. The Array's live header and slot supply the
+//! proof, through the ordinary dense setter's guards; no key conversion,
+//! handle scope or descriptor walk on a hit.
 
 use crate::value::{POINTER_MASK, POINTER_TAG, TAG_MASK};
 
@@ -10,38 +11,49 @@ pub(super) fn try_set(target: f64, key: f64, value: f64, receiver: f64) -> Optio
     if bits != receiver.to_bits() || bits & TAG_MASK != POINTER_TAG {
         return None;
     }
-    // Only a Number key: objects, strings, Symbols and BigInts retain their
-    // complete ToPropertyKey path. This decoder also rejects a ClassRef that
-    // shares INTERNAL_WORD_TAG with a boxed integer.
-    let index = crate::array::value_bits_to_number(key.to_bits())?;
     let addr = (bits & POINTER_MASK) as usize;
     let header = unsafe { crate::value::addr_class::try_read_gc_header(addr) }?;
     if crate::gc_type_is_not_array!(header.obj_type) {
-        // An integer-indexed exotic object (a typed array or a Uint8Array
-        // buffer) answers every Number key itself, including -0, 1.5 and
+        // An integer-indexed exotic object (a typed array, a Uint8Array
+        // buffer or a Node Buffer) answers every Number key itself, including -0, 1.5 and
         // NaN, which are dropped: its numeric [[Set]] precedes ToPropertyKey.
         if crate::gc::is_typed_array_type(header.obj_type)
             || crate::gc::is_uint8array_buffer_type(header.obj_type)
+            || header.obj_type & !0x20 == crate::gc::GC_TYPE_BUFFER
         {
             return crate::typedarray_props::typed_array_store_number_key(addr, key, value);
         }
         return None;
     }
-    if !(index >= 0.0 && index < u32::MAX as f64 && index.fract() == 0.0)
-        || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
-    {
+    // Only a Number key: objects, strings, Symbols and BigInts retain their
+    // complete ToPropertyKey path. This decoder also rejects a ClassRef that
+    // shares INTERNAL_WORD_TAG with a boxed integer.
+    let index = crate::array::value_bits_to_number(key.to_bits())?;
+    if !(index >= 0.0 && index < u32::MAX as f64 && index.fract() == 0.0) {
         return None;
     }
-    // This helper neither allocates managed objects nor calls user code. A
-    // miss leaves the receiver untouched; frozen/descriptor-bearing Arrays,
-    // holes, growth and prototype-sensitive writes keep PutValue's Throw flag.
-    // A general value still gets the helper's layout note and write barrier.
-    crate::array::try_strict_dense_index_set(
-        addr as *mut crate::array::ArrayHeader,
-        index as u32,
-        value,
-    )
-    .map(|_| value)
+    // A grown array may be named by its old head: find the live one once.
+    let mut array = addr as *mut crate::array::ArrayHeader;
+    let mut target = target;
+    if header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+        // SAFETY: `header` is the one read from `addr` above.
+        array = unsafe { crate::array::clean_headed_arr_ptr(array, header) } as *mut _;
+        if array.is_null() {
+            return None;
+        }
+        target = crate::value::js_nanbox_pointer(array as i64);
+    }
+    // Neither helper before the append allocates a managed object or runs
+    // program code. A miss leaves the receiver untouched; frozen/descriptor-bearing
+    // Arrays and prototype-sensitive writes keep PutValue's Throw flag. A
+    // general value still gets the helper's layout note and write barrier.
+    if index < f64::from(unsafe { (*array).length }) {
+        let index = index as u32;
+        let stored = crate::array::try_strict_dense_index_set(array, index, value).is_some()
+            || crate::array::try_fill_hole(target, index, value);
+        return stored.then_some(value);
+    }
+    crate::array::try_append(target, key, value)
 }
 
 #[cfg(test)]
@@ -97,6 +109,73 @@ mod tests {
             allocated,
             "an append within the capacity must not materialize a String key"
         );
+    }
+
+    #[test]
+    fn numeric_key_put_value_fills_holes_without_a_property_key() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let ptr = crate::array::js_array_alloc_with_length(128);
+        let boxed = crate::value::js_nanbox_pointer(ptr as i64);
+        let allocated = crate::arena::arena_live_allocated_bytes();
+        for index in (0..128).rev() {
+            let value = f64::from(index) + 0.5;
+            assert_eq!(
+                super::super::js_put_value_set(boxed, f64::from(index), value, boxed, 1),
+                value
+            );
+            assert_eq!(js_array_get_f64(ptr, index), value);
+        }
+        assert_eq!(crate::array::js_array_length(ptr), 128);
+        assert_eq!(
+            crate::arena::arena_live_allocated_bytes(),
+            allocated,
+            "filling a hole must not materialize a String key"
+        );
+    }
+
+    #[test]
+    fn a_hole_is_not_filled_where_the_store_can_be_seen_or_refused() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let holes = || {
+            let ptr = crate::array::js_array_alloc_with_length(4);
+            (ptr, crate::value::js_nanbox_pointer(ptr as i64))
+        };
+        for flag in [
+            crate::gc::OBJ_FLAG_FROZEN,
+            crate::gc::OBJ_FLAG_SEALED,
+            crate::gc::OBJ_FLAG_NO_EXTEND,
+            crate::gc::GC_ARRAY_CUSTOM_PROTO,
+        ] {
+            let (ptr, boxed) = holes();
+            unsafe {
+                let header = (ptr as *mut u8)
+                    .sub(crate::gc::GC_HEADER_SIZE)
+                    .cast::<crate::gc::GcHeader>();
+                (*header)._reserved |= flag;
+            }
+            assert!(!crate::array::try_fill_hole(boxed, 1, 9.0));
+        }
+        let (ptr, boxed) = holes();
+        assert!(!crate::array::try_fill_hole(boxed, 4, 9.0), "past the end");
+        assert!(crate::array::try_fill_hole(boxed, 1, 9.0));
+        assert!(!crate::array::try_fill_hole(boxed, 1, 8.0), "no hole");
+        assert_eq!(js_array_get_f64(ptr, 1), 9.0);
+        crate::object::set_property_attrs(
+            ptr as usize,
+            "2".to_string(),
+            crate::object::PropertyAttrs::new(false, true, true),
+        );
+        assert!(!crate::array::try_fill_hole(boxed, 0, 9.0));
+        let (_, intercepted) = holes();
+        let saved = crate::array::test_swap_array_index_fast_path_invalidated(u8::MAX);
+        let filled = crate::array::try_fill_hole(intercepted, 1, 9.0);
+        crate::array::test_swap_array_index_fast_path_invalidated(saved);
+        assert!(!filled, "an index on a prototype may intercept the store");
+        let object = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64);
+        assert!(!crate::array::try_fill_hole(object, 0, 9.0));
     }
 
     #[test]
@@ -160,14 +239,15 @@ mod tests {
         assert_eq!(js_array_get_f64(ptr, 0), 11.0);
         assert_eq!(js_array_get_f64(ptr, 1), 22.0);
         assert!(
-            try_set(boxed, 2.0, 99.0, boxed).is_none(),
-            "growth keeps ordinary Set"
+            try_set(boxed, 3.0, 99.0, boxed).is_none(),
+            "a gap keeps ordinary Set"
         );
         let hole =
             crate::value::js_nanbox_pointer(crate::array::js_array_alloc_with_length(1) as i64);
+        assert!(try_set(hole, 0.0, 99.0, hole).is_some());
         assert!(
-            try_set(hole, 0.0, 99.0, hole).is_none(),
-            "a hole is not an own property"
+            try_set(hole, 1.0, 98.0, hole).is_some(),
+            "the next element is appended"
         );
         unsafe {
             let header = (ptr as *mut u8)

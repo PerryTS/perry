@@ -54,7 +54,7 @@
 //!    `do-while`; `for-of`/`for-in` desugar to `Stmt::For` before we run).
 //! 2. It is genuinely block-scoped, NOT a `var`. Two independent guards:
 //!    HIR emits a `var` as a function-top pre-declaration `Let` *plus* an
-//!    in-place `Let` sharing the same id, so `decl_sites > 1` means `var`;
+//!    in-place `Let` sharing the same id, so a `var` is declared outside too;
 //!    and a `var` read outside the loop shows up as `total_refs >
 //!    refs_inside_the_loop` (the #2308 test). A `var` must stay hoisted — one
 //!    function-scoped binding, closures see the last value, which is what node
@@ -77,9 +77,11 @@
 use crate::unroll::escape_analysis::{
     count_local_refs_expr, count_local_refs_stmt, count_local_refs_stmts,
 };
+use perry_hir::lower::receiver_local_call;
 use perry_hir::types::{LocalId, Type};
 use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{BinaryOp, Expr, Stmt, UpdateOp, WithSetFallback};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// Give each entry into a catch clause its own parameter binding.
@@ -176,55 +178,95 @@ fn captured_by_closure(id: LocalId, stmts: &[Stmt]) -> bool {
 }
 
 /// Ids whose `Stmt::Let` the state-machine transform must leave in place so
-/// each loop iteration gets a fresh binding. See the module docs.
-pub(crate) fn collect_per_iteration_ids(body: &[Stmt]) -> HashSet<LocalId> {
-    let mut total: HashMap<LocalId, usize> = HashMap::new();
-    count_local_refs_stmts(body, &mut total);
-
-    // `var` detection: HIR pre-declares a `var` at function top AND re-declares
-    // it in place, so its id owns two `Let` sites. A block-scoped `let`/`const`
-    // owns exactly one.
-    let mut decl_sites: HashMap<LocalId, usize> = HashMap::new();
-    count_decl_sites(body, &mut decl_sites);
-
+/// each loop iteration gets a fresh binding. See the module docs. `outer` are the
+/// bindings of the parameters, which `body` does not declare.
+pub(crate) fn collect_per_iteration_ids(
+    body: &[Stmt],
+    outer: &HashSet<LocalId>,
+) -> HashSet<LocalId> {
     let mut out = HashSet::new();
-    scan_stmts(body, &total, &decl_sites, &mut out);
+    scan_stmts(body, &loop_scoped_ids(body, outer), &mut out);
     out
+}
+
+/// The bindings of loop bodies and heads that are block-scoped: every
+/// declaration and use is in a loop that declares the binding.
+///
+/// HIR pre-declares a `var` at function top AND re-declares it in place, so it
+/// has a declaration outside; one that redeclares a parameter has it in `outer`.
+/// A `let` or `const` can have several too: a
+/// `finally` body is copied to each `return`, `break` and `continue` that leaves
+/// its `try`, with the same ids. A jump in an inner loop puts a copy there, inside
+/// two loops that declare the binding: the outer one counts the uses of both.
+fn loop_scoped_ids(body: &[Stmt], outer: &HashSet<LocalId>) -> HashSet<LocalId> {
+    type Counts = HashMap<LocalId, usize>;
+    fn scan(stmts: &[Stmt], counted: &HashSet<LocalId>, decls: &mut Counts, refs: &mut Counts) {
+        for s in stmts {
+            let mut nested = Cow::Borrowed(counted);
+            if let Some(l) = as_loop(s) {
+                let mut inside = Counts::new();
+                count_local_refs_stmt(l, &mut inside);
+                let mut declared = Vec::new();
+                loop_lets(l, &mut declared);
+                for id in &declared {
+                    *decls.entry(*id).or_insert(0) += 1;
+                }
+                for id in declared {
+                    if !nested.contains(&id) {
+                        nested.to_mut().insert(id);
+                        *refs.entry(id).or_insert(0) += inside.get(&id).copied().unwrap_or(0);
+                    }
+                }
+            }
+            each_child_stmt_list(s, &mut |list| scan(list, &nested, decls, refs));
+        }
+    }
+    let (mut decls, mut refs) = (Counts::new(), Counts::new());
+    scan(body, &HashSet::new(), &mut decls, &mut refs);
+    if decls.is_empty() {
+        return HashSet::new();
+    }
+    let (mut all_decls, mut all_refs) = (Counts::new(), Counts::new());
+    count_decl_sites(body, &mut all_decls);
+    count_local_refs_stmts(body, &mut all_refs);
+    decls.retain(|id, count| {
+        !outer.contains(id)
+            && all_decls.get(id) == Some(count)
+            && all_refs.get(id).copied().unwrap_or(0) == refs.get(id).copied().unwrap_or(0)
+    });
+    decls.into_keys().collect()
+}
+
+/// The `Stmt::Let` ids `loop_stmt` itself declares, once per site: its head's,
+/// and those of its body outside nested loops.
+fn loop_lets(loop_stmt: &Stmt, out: &mut Vec<LocalId>) {
+    if let Stmt::For {
+        init: Some(init), ..
+    } = loop_stmt
+    {
+        if let Stmt::Let { id, .. } = init.as_ref() {
+            out.push(*id);
+        }
+    }
+    collect_block_lets(loop_body(loop_stmt), out);
 }
 
 /// Walk every statement list looking for loops. Each loop is analyzed on its
 /// own; nested loops are reached by the recursion and analyzed against the
 /// same whole-body reference counts.
-fn scan_stmts(
-    stmts: &[Stmt],
-    total: &HashMap<LocalId, usize>,
-    decl_sites: &HashMap<LocalId, usize>,
-    out: &mut HashSet<LocalId>,
-) {
+fn scan_stmts(stmts: &[Stmt], loop_scoped: &HashSet<LocalId>, out: &mut HashSet<LocalId>) {
     for s in stmts {
         if let Some(l) = as_loop(s) {
-            analyze_loop(l, total, decl_sites, out);
+            analyze_loop(l, loop_scoped, out);
         }
-        each_child_stmt_list(s, &mut |list| scan_stmts(list, total, decl_sites, out));
+        each_child_stmt_list(s, &mut |list| scan_stmts(list, loop_scoped, out));
     }
 }
 
-fn analyze_loop(
-    loop_stmt: &Stmt,
-    total: &HashMap<LocalId, usize>,
-    decl_sites: &HashMap<LocalId, usize>,
-    out: &mut HashSet<LocalId>,
-) {
-    // Reference counts confined to this loop (init + condition + update + body).
-    // An id whose every use is inside the loop cannot be a `var` that leaks out.
+fn analyze_loop(loop_stmt: &Stmt, loop_scoped: &HashSet<LocalId>, out: &mut HashSet<LocalId>) {
     let mut inside: HashMap<LocalId, usize> = HashMap::new();
     count_local_refs_stmt(loop_stmt, &mut inside);
-
     let suspends = loop_contains_suspend(loop_stmt);
-    let block_scoped = |id: LocalId| -> bool {
-        decl_sites.get(&id).copied().unwrap_or(0) == 1
-            && total.get(&id).copied().unwrap_or(0) == inside.get(&id).copied().unwrap_or(0)
-    };
 
     // `for (let i = 0; …; i++)` — the binding is loop-carried: the condition and
     // the update re-read it *after* the body has run, so if the body suspends,
@@ -242,7 +284,9 @@ fn analyze_loop(
                 ..
             } = init.as_ref()
             {
-                if !init_expr.as_ref().is_some_and(expr_contains_suspend) && block_scoped(*id) {
+                if !init_expr.as_ref().is_some_and(expr_contains_suspend)
+                    && loop_scoped.contains(id)
+                {
                     out.insert(*id);
                 }
             }
@@ -251,7 +295,7 @@ fn analyze_loop(
 
     classify_block(
         loop_body(loop_stmt),
-        &block_scoped,
+        loop_scoped,
         suspends.then_some(&inside),
         out,
     );
@@ -265,27 +309,22 @@ fn analyze_loop(
 /// analyzes in their own right.
 fn classify_block(
     block: &[Stmt],
-    block_scoped: &dyn Fn(LocalId) -> bool,
+    loop_scoped: &HashSet<LocalId>,
     suspending_loop_refs: Option<&HashMap<LocalId, usize>>,
     out: &mut HashSet<LocalId>,
 ) {
     let block_refs = SuspendingBlockRefs::new(block, suspending_loop_refs);
     for (i, stmt) in block.iter().enumerate() {
         if let Stmt::Let { id, init, .. } = stmt {
-            // A `let __tmp = yield …;` IS the state split: the linearizer
-            // assigns it in the resumed state, so it must stay a boxed
-            // cross-state local.
-            let splits_state = init.as_ref().is_some_and(expr_contains_suspend);
-            if !splits_state
-                && block_scoped(*id)
-                && !may_need_persistent_binding(*id, &block[i + 1..], block_refs.as_ref())
+            if loop_scoped.contains(id)
+                && !crosses_states(*id, init.as_ref(), &block[i + 1..], block_refs.as_ref())
             {
                 out.insert(*id);
             }
         }
         if !is_loop(stmt) {
             each_child_stmt_list(stmt, &mut |list| {
-                classify_block(list, block_scoped, suspending_loop_refs, out);
+                classify_block(list, loop_scoped, suspending_loop_refs, out);
             });
         }
     }
@@ -308,16 +347,22 @@ impl<'a> SuspendingBlockRefs<'a> {
     }
 }
 
-/// Lowered destructuring can declare a binding inside an iterator cleanup
-/// try and use it in the enclosing loop. The declaring block cannot prove an
-/// outside use precedes suspension. Both passes must make the same decision:
-/// a persistent mutable capture needs a fresh cell, not an activation-wide box.
-fn may_need_persistent_binding(
+/// Must the binding `let id = init`, followed by `rest` in its block, live in a
+/// box of the activation? Every binding this keeps there needs a snapshot or a
+/// cell for the closures that capture it, so all passes ask this one question.
+///
+/// A `let __tmp = yield …;` IS the state split: the linearizer assigns it in the
+/// resumed state. Lowered destructuring can declare a binding inside an iterator
+/// cleanup try and use it in the enclosing loop: the declaring block cannot prove
+/// that an outside use precedes the suspension.
+fn crosses_states(
     id: LocalId,
+    init: Option<&Expr>,
     rest: &[Stmt],
     refs: Option<&SuspendingBlockRefs<'_>>,
 ) -> bool {
-    refs.is_some_and(|refs| refs.loop_refs.get(&id) != refs.block_refs.get(&id))
+    init.is_some_and(expr_contains_suspend)
+        || refs.is_some_and(|refs| refs.loop_refs.get(&id) != refs.block_refs.get(&id))
         || used_after_suspend(id, rest)
 }
 
@@ -552,8 +597,12 @@ fn each_child_stmt_list<F: FnMut(&[Stmt])>(stmt: &Stmt, f: &mut F) {
 // is only read. So we snapshot exactly `captures \ mutable_captures`. A
 // `for`-init counter is deliberately kept out of `mutable_captures` by HIR
 // despite `i++`, which is precisely the per-iteration semantics we want.
-// Bindings a closure writes (`let acc = 0; const add = () => acc += 5`) keep
-// their shared box and are untouched.
+// `mutable_captures` also lists a binding whose array or set is only mutated
+// in place (`log.push(x)`), because codegen stores the grown array back into
+// the local. The binding still holds the same object for its whole life, so its
+// value is copied too; the copy stays a mutable capture for that store.
+// A binding something assigns (`let acc = 0; const add = () => acc += 5`) is a
+// cell by now (part 3).
 
 /// Copy per-iteration bindings that outlive a suspend into a fresh local at
 /// each closure-creation site. Returns the ids of the locals it introduced;
@@ -565,16 +614,15 @@ pub(crate) fn snapshot_suspended_loop_captures(
     body: &mut Vec<Stmt>,
     next_local_id: &mut LocalId,
     per_iteration: &HashSet<LocalId>,
+    outer: &HashSet<LocalId>,
 ) -> HashSet<LocalId> {
-    let mut total: HashMap<LocalId, usize> = HashMap::new();
-    count_local_refs_stmts(body, &mut total);
-    let mut decl_sites: HashMap<LocalId, usize> = HashMap::new();
-    count_decl_sites(body, &mut decl_sites);
+    let mut assigned = HashSet::new();
+    collect_assigned_ids(body, &mut assigned);
 
     let ctx = SnapshotCtx {
-        total,
-        decl_sites,
+        loop_scoped: loop_scoped_ids(body, outer),
         per_iteration: per_iteration.clone(),
+        assigned,
     };
     let mut introduced = HashSet::new();
     walk_snapshot(body, &HashSet::new(), &ctx, next_local_id, &mut introduced);
@@ -582,9 +630,10 @@ pub(crate) fn snapshot_suspended_loop_captures(
 }
 
 struct SnapshotCtx {
-    total: HashMap<LocalId, usize>,
-    decl_sites: HashMap<LocalId, usize>,
+    loop_scoped: HashSet<LocalId>,
     per_iteration: HashSet<LocalId>,
+    /// See [`collect_assigned_ids`].
+    assigned: HashSet<LocalId>,
 }
 
 /// Per-iteration bindings of `loop_stmt` that are STILL hoisted — i.e. block
@@ -592,36 +641,20 @@ struct SnapshotCtx {
 /// `collect_per_iteration_ids` (those need no snapshot; they keep a real
 /// per-iteration declaration, which also preserves write-sharing).
 fn hoisted_loop_bindings(loop_stmt: &Stmt, ctx: &SnapshotCtx) -> HashSet<LocalId> {
-    let mut inside: HashMap<LocalId, usize> = HashMap::new();
-    count_local_refs_stmt(loop_stmt, &mut inside);
-
-    let mut declared: HashSet<LocalId> = HashSet::new();
-    if let Stmt::For {
-        init: Some(init), ..
-    } = loop_stmt
-    {
-        if let Stmt::Let { id, .. } = init.as_ref() {
-            declared.insert(*id);
-        }
-    }
-    collect_block_lets(loop_body(loop_stmt), &mut declared);
-
+    let mut declared = Vec::new();
+    loop_lets(loop_stmt, &mut declared);
     declared
         .into_iter()
-        .filter(|id| {
-            !ctx.per_iteration.contains(id)
-                && ctx.decl_sites.get(id).copied().unwrap_or(0) == 1
-                && ctx.total.get(id).copied().unwrap_or(0) == inside.get(id).copied().unwrap_or(0)
-        })
+        .filter(|id| !ctx.per_iteration.contains(id) && ctx.loop_scoped.contains(id))
         .collect()
 }
 
 /// `Stmt::Let` ids in this block and its non-loop nesting. Nested loops own
 /// their own bindings and are handled when the walk reaches them.
-fn collect_block_lets(block: &[Stmt], out: &mut HashSet<LocalId>) {
+fn collect_block_lets(block: &[Stmt], out: &mut Vec<LocalId>) {
     for s in block {
         if let Stmt::Let { id, .. } = s {
-            out.insert(*id);
+            out.push(*id);
         }
         if !is_loop(s) {
             each_child_stmt_list(s, &mut |list| collect_block_lets(list, out));
@@ -663,7 +696,7 @@ fn walk_snapshot(
     for mut stmt in taken {
         let mut snap_map: HashMap<LocalId, LocalId> = HashMap::new();
         each_expr_mut(&mut stmt, &mut |e| {
-            snapshot_closures_in_expr(e, active, &mut snap_map, next_local_id)
+            snapshot_closures_in_expr(e, active, &ctx.assigned, &mut snap_map, next_local_id)
         });
         let mut pairs: Vec<(LocalId, LocalId)> = snap_map.into_iter().collect();
         pairs.sort();
@@ -686,10 +719,11 @@ fn walk_snapshot(
 
 /// Find closures in `e` (not descending into a closure's own body — the whole
 /// subtree of a rewritten closure is handled in one go) and redirect their
-/// read-only captures of `active` bindings to per-iteration snapshots.
+/// captures of `active` bindings nothing assigns to per-iteration snapshots.
 fn snapshot_closures_in_expr(
     e: &mut Expr,
     active: &HashSet<LocalId>,
+    assigned: &HashSet<LocalId>,
     snap_map: &mut HashMap<LocalId, LocalId>,
     next_local_id: &mut LocalId,
 ) {
@@ -702,7 +736,8 @@ fn snapshot_closures_in_expr(
         let targets: Vec<LocalId> = captures
             .iter()
             .copied()
-            .filter(|id| active.contains(id) && !mutable_captures.contains(id))
+            .filter(|id| active.contains(id))
+            .filter(|id| !mutable_captures.contains(id) || !assigned.contains(id))
             .collect();
         if !targets.is_empty() {
             let mut local_map: HashMap<LocalId, LocalId> = HashMap::new();
@@ -737,7 +772,7 @@ fn snapshot_closures_in_expr(
         return;
     }
     walk_expr_children_mut(e, &mut |child| {
-        snapshot_closures_in_expr(child, active, snap_map, next_local_id)
+        snapshot_closures_in_expr(child, active, assigned, snap_map, next_local_id)
     });
 }
 
@@ -904,7 +939,7 @@ fn count_decl_sites(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
         // A `for (let i = …; …)` init is a `Stmt::Let` that `each_child_stmt_list`
         // does not surface (it owns no statement LIST). Count it explicitly, or
         // every for-init binding would look like it has zero declaration sites
-        // and be rejected by the `decl_sites == 1` block-scoped test.
+        // and be rejected by the block-scoped test (`loop_scoped_ids`).
         // `as_loop`: a labelled loop's init is surfaced no more than a bare one's.
         if let Some(Stmt::For { init: Some(i), .. }) = as_loop(s) {
             if let Stmt::Let { id, .. } = i.as_ref() {
@@ -956,122 +991,124 @@ fn count_decl_sites(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
 // so those passes see the cell form.
 
 /// Loop-body block-scoped `let` bindings that (a) some closure in the loop lists
-/// in its `mutable_captures` and (b) may be live across a suspend inside the loop.
-/// These are exactly the bindings #6345 leaves collapsed: read-only captures are
-/// snapshotted, and bindings whose live range stays in one state keep their
+/// in its `mutable_captures`, (b) something assigns, and (c) may be live across a
+/// suspend inside the loop. These are exactly the bindings #6345 leaves collapsed:
+/// captures of a binding nothing assigns are snapshotted, and bindings whose live range stays in one state keep their
 /// per-iteration declaration, so neither path covers a written binding that also
 /// outlives an `await`. The same holds for a binding a closure captures before
 /// its declaration with a suspend in between (its declaration is the write
 /// after capture; its live range starts at the prealloc that births it). Each
 /// returned id should be rewritten to a heap cell by
 /// [`rewrite_written_captures_to_cells`].
-pub(crate) fn collect_written_suspended_loop_captures(body: &[Stmt]) -> HashSet<LocalId> {
+pub(crate) fn collect_written_suspended_loop_captures(
+    body: &[Stmt],
+    outer: &HashSet<LocalId>,
+) -> HashSet<LocalId> {
     // The union of every closure's `mutable_captures` (including nested
     // closures) — HIR marks an id here iff it is assigned somewhere it is
     // captured, whether by a closure or by the enclosing scope after capture.
     let mut mutably_captured: HashSet<LocalId> = HashSet::new();
-    collect_mutable_captures_stmts(body, &mut mutably_captured);
-
-    let mut total: HashMap<LocalId, usize> = HashMap::new();
-    count_local_refs_stmts(body, &mut total);
-    let mut decl_sites: HashMap<LocalId, usize> = HashMap::new();
-    count_decl_sites(body, &mut decl_sites);
+    each_expr_deep(body, &mut |e| {
+        if let Expr::Closure {
+            mutable_captures, ..
+        } = e
+        {
+            mutably_captured.extend(mutable_captures);
+        }
+    });
+    let mut assigned: HashSet<LocalId> = HashSet::new();
+    collect_assigned_ids(body, &mut assigned);
+    mutably_captured.retain(|id| assigned.contains(id));
 
     let mut out = HashSet::new();
-    scan_written_loops(body, &total, &decl_sites, &mutably_captured, &mut out);
+    scan_written_loops(
+        body,
+        &loop_scoped_ids(body, outer),
+        &mutably_captured,
+        &mut out,
+    );
 
-    // Exclude anything referenced in a form the cell rewrite cannot express (a
-    // bare-`LocalId` array/set mutation intrinsic, or a `with` fallback). Such a
-    // binding is left as-is — the pre-existing collapse persists for that rare
-    // shape, but no new corruption is introduced.
+    // The fallback of a `with` assignment names its local, not an element of it:
+    // such a binding keeps its shared box.
     if !out.is_empty() {
-        let mut unsafe_ids: HashSet<LocalId> = HashSet::new();
-        collect_cell_unsafe_ids(body, &mut unsafe_ids);
-        out.retain(|id| !unsafe_ids.contains(id));
+        let mut fallbacks: HashSet<LocalId> = HashSet::new();
+        each_expr_deep(body, &mut |e| fallbacks.extend(with_fallback_id(e)));
+        out.retain(|id| !fallbacks.contains(id));
     }
     out
 }
 
-/// Ids that appear in a reference form [`rewrite_written_captures_to_cells`]
-/// does NOT rewrite: array/set mutation intrinsics keyed on a bare `LocalId`
-/// (`arr.push(x)` → `ArrayPush { array_id, ..  }`, `set.add(x)`, `arr.pop()`, …) and
-/// `with`-statement fallbacks. Turning such a binding into a cell would leave
-/// the intrinsic pointing at the one-element cell array instead of the value it
-/// holds, so these ids are excluded from the candidate set.
-fn collect_cell_unsafe_ids(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
-    for s in stmts {
-        each_expr(s, &mut |e| collect_cell_unsafe_ids_expr(e, out));
-        each_child_stmt_list(s, &mut |list| collect_cell_unsafe_ids(list, out));
+/// The local a `with` assignment falls back to.
+fn with_fallback_id(e: &Expr) -> Option<LocalId> {
+    match e {
+        Expr::WithSet {
+            fallback:
+                WithSetFallback::Local(id)
+                | WithSetFallback::SloppyImplicit(id)
+                | WithSetFallback::ThrowConstAssignment(id),
+            ..
+        } => Some(*id),
+        _ => None,
     }
 }
 
-fn collect_cell_unsafe_ids_expr(e: &Expr, out: &mut HashSet<LocalId>) {
-    match e {
-        Expr::ArrayPush { array_id, .. }
-        | Expr::ArrayPushSpread { array_id, .. }
-        | Expr::ArrayUnshift { array_id, .. }
-        | Expr::ArraySplice { array_id, .. }
-        | Expr::ArrayCopyWithin { array_id, .. } => {
-            out.insert(*array_id);
+/// Ids whose binding can get another value after a closure captured it: an
+/// assignment, or a box that exists before the declaration that fills it.
+fn collect_assigned_ids(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
+    fn preallocated(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
+        for s in stmts {
+            if let Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) = s {
+                out.extend(ids);
+            }
+            each_child_stmt_list(s, &mut |list| preallocated(list, out));
         }
-        Expr::ArrayPop(id) | Expr::ArrayShift(id) => {
+    }
+    preallocated(stmts, out);
+    each_expr_deep(stmts, &mut |e| match e {
+        Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
             out.insert(*id);
         }
-        Expr::SetAdd { set_id, .. } => {
-            out.insert(*set_id);
+        _ => out.extend(with_fallback_id(e)),
+    });
+}
+
+/// Invoke `f` on every expression in `stmts`, closure bodies included.
+fn each_expr_deep(stmts: &[Stmt], f: &mut dyn FnMut(&Expr)) {
+    fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+        f(e);
+        if let Expr::Closure { body, .. } = e {
+            each_expr_deep(body, f);
         }
-        Expr::WithSet { fallback, .. } => {
-            if let WithSetFallback::Local(id)
-            | WithSetFallback::SloppyImplicit(id)
-            | WithSetFallback::ThrowConstAssignment(id) = fallback
-            {
-                out.insert(*id);
-            }
-        }
-        // A closure body can mutate a captured binding the same way — descend.
-        Expr::Closure { body, .. } => collect_cell_unsafe_ids(body, out),
-        _ => {}
+        walk_expr_children(e, &mut |child| visit(child, f));
     }
-    walk_expr_children(e, &mut |child| collect_cell_unsafe_ids_expr(child, out));
+    for s in stmts {
+        each_expr(s, &mut |e| visit(e, f));
+        each_child_stmt_list(s, &mut |list| each_expr_deep(list, f));
+    }
 }
 
 fn scan_written_loops(
     stmts: &[Stmt],
-    total: &HashMap<LocalId, usize>,
-    decl_sites: &HashMap<LocalId, usize>,
+    loop_scoped: &HashSet<LocalId>,
     mutably_captured: &HashSet<LocalId>,
     out: &mut HashSet<LocalId>,
 ) {
     for s in stmts {
         if let Some(l) = as_loop(s) {
-            analyze_written_loop(l, total, decl_sites, mutably_captured, out);
+            let mut inside: HashMap<LocalId, usize> = HashMap::new();
+            count_local_refs_stmt(l, &mut inside);
+            classify_written_block(
+                loop_body(l),
+                loop_scoped,
+                loop_contains_suspend(l).then_some(&inside),
+                mutably_captured,
+                out,
+            );
         }
         each_child_stmt_list(s, &mut |list| {
-            scan_written_loops(list, total, decl_sites, mutably_captured, out)
+            scan_written_loops(list, loop_scoped, mutably_captured, out)
         });
     }
-}
-
-fn analyze_written_loop(
-    loop_stmt: &Stmt,
-    total: &HashMap<LocalId, usize>,
-    decl_sites: &HashMap<LocalId, usize>,
-    mutably_captured: &HashSet<LocalId>,
-    out: &mut HashSet<LocalId>,
-) {
-    let mut inside: HashMap<LocalId, usize> = HashMap::new();
-    count_local_refs_stmt(loop_stmt, &mut inside);
-    let block_scoped = |id: LocalId| -> bool {
-        decl_sites.get(&id).copied().unwrap_or(0) == 1
-            && total.get(&id).copied().unwrap_or(0) == inside.get(&id).copied().unwrap_or(0)
-    };
-    classify_written_block(
-        loop_body(loop_stmt),
-        &block_scoped,
-        loop_contains_suspend(loop_stmt).then_some(&inside),
-        mutably_captured,
-        out,
-    );
 }
 
 /// Mirror of `classify_block`, but selecting the bindings part 2 CANNOT fix: a
@@ -1080,7 +1117,7 @@ fn analyze_written_loop(
 /// nested loops are reached by `scan_written_loops`.
 fn classify_written_block(
     block: &[Stmt],
-    block_scoped: &dyn Fn(LocalId) -> bool,
+    loop_scoped: &HashSet<LocalId>,
     suspending_loop_refs: Option<&HashMap<LocalId, usize>>,
     mutably_captured: &HashSet<LocalId>,
     out: &mut HashSet<LocalId>,
@@ -1088,11 +1125,9 @@ fn classify_written_block(
     let block_refs = SuspendingBlockRefs::new(block, suspending_loop_refs);
     for (i, stmt) in block.iter().enumerate() {
         if let Stmt::Let { id, init, .. } = stmt {
-            let splits_state = init.as_ref().is_some_and(expr_contains_suspend);
-            if !splits_state
-                && mutably_captured.contains(id)
-                && block_scoped(*id)
-                && may_need_persistent_binding(*id, &block[i + 1..], block_refs.as_ref())
+            if mutably_captured.contains(id)
+                && loop_scoped.contains(id)
+                && crosses_states(*id, init.as_ref(), &block[i + 1..], block_refs.as_ref())
             {
                 out.insert(*id);
             }
@@ -1110,7 +1145,8 @@ fn classify_written_block(
         // read-only one, and the declaration fills the element.
         if let Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) = stmt {
             for id in ids {
-                if block_scoped(*id) && live_across_suspend_from_birth(*id, &block[i + 1..]) {
+                if loop_scoped.contains(id) && live_across_suspend_from_birth(*id, &block[i + 1..])
+                {
                     out.insert(*id);
                 }
             }
@@ -1119,7 +1155,7 @@ fn classify_written_block(
             each_child_stmt_list(stmt, &mut |list| {
                 classify_written_block(
                     list,
-                    block_scoped,
+                    loop_scoped,
                     suspending_loop_refs,
                     mutably_captured,
                     out,
@@ -1150,38 +1186,24 @@ fn live_across_suspend_from_birth(id: LocalId, rest: &[Stmt]) -> bool {
     false
 }
 
-/// Union every closure's `mutable_captures` in these statements, descending into
-/// nested closure bodies (a deeper closure's write still makes the binding
-/// "assigned after capture").
-fn collect_mutable_captures_stmts(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
-    for s in stmts {
-        each_expr(s, &mut |e| collect_mutable_captures_expr(e, out));
-        each_child_stmt_list(s, &mut |list| collect_mutable_captures_stmts(list, out));
-    }
-}
-
-fn collect_mutable_captures_expr(e: &Expr, out: &mut HashSet<LocalId>) {
-    if let Expr::Closure {
-        mutable_captures,
-        body,
-        ..
-    } = e
-    {
-        out.extend(mutable_captures.iter().copied());
-        collect_mutable_captures_stmts(body, out);
-    }
-    walk_expr_children(e, &mut |child| collect_mutable_captures_expr(child, out));
-}
-
 /// Rewrite each id in `cells` from a scalar binding into a one-element heap
 /// cell: its declaration becomes `let c = [init]`, every read/write/update of
 /// `c` becomes an indexed access on `c[0]`, and every closure that captured `c`
 /// keeps it as a now read-only capture (dropped from `mutable_captures`). See
 /// the module docs — after this, `c`'s VALUE (the array reference) is never
 /// reassigned, so part 2 hands each iteration its own cell.
-pub(crate) fn rewrite_written_captures_to_cells(body: &mut [Stmt], cells: &HashSet<LocalId>) {
+pub(crate) fn rewrite_written_captures_to_cells(
+    body: &mut [Stmt],
+    cells: &HashSet<LocalId>,
+    next_local_id: &mut LocalId,
+) {
     if cells.is_empty() {
         return;
+    }
+    for s in body.iter_mut() {
+        each_child_stmt_list_mut(s, &mut |list| {
+            split_suspended_inits(list, cells, next_local_id)
+        });
     }
     let mut hoisted = HoistedCells::default();
     for s in body.iter_mut() {
@@ -1191,6 +1213,46 @@ pub(crate) fn rewrite_written_captures_to_cells(body: &mut [Stmt], cells: &HashS
     }
     for s in body.iter_mut() {
         rewrite_cells_in_stmt(s, cells, &hoisted);
+    }
+}
+
+/// `let c = yield e` with `c` a cell becomes `let t = yield e; let c = t`: the
+/// linearizer splits a state at a `yield` that is the whole initializer, not at
+/// one inside the array that makes the cell.
+fn split_suspended_inits(
+    stmts: &mut Vec<Stmt>,
+    cells: &HashSet<LocalId>,
+    next_local_id: &mut LocalId,
+) {
+    let mut at = 0;
+    while at < stmts.len() {
+        each_child_stmt_list_mut(&mut stmts[at], &mut |list| {
+            split_suspended_inits(list, cells, next_local_id)
+        });
+        if let Stmt::Let {
+            id,
+            init: Some(init),
+            byte_offset,
+            ..
+        } = &mut stmts[at]
+        {
+            if cells.contains(id) && expr_contains_suspend(init) {
+                let resumed = super::alloc_local(next_local_id);
+                let value = std::mem::replace(init, Expr::LocalGet(resumed));
+                let first = Stmt::Let {
+                    lexical: false,
+                    byte_offset: *byte_offset,
+                    id: resumed,
+                    name: format!("__resumed_{resumed}"),
+                    ty: Type::Any,
+                    mutable: false,
+                    init: Some(value),
+                };
+                stmts.insert(at, first);
+                at += 1;
+            }
+        }
+        at += 1;
     }
 }
 
@@ -1453,6 +1515,10 @@ fn rewrite_cells_in_expr(e: &mut Expr, cells: &HashSet<LocalId>, hoisted: &Hoist
         };
         return;
     }
+    // `c.push(v)` names the local; the array is the cell's element.
+    if let Some(call) = receiver_local_call(e, cells) {
+        *e = call;
+    }
     match e {
         Expr::LocalGet(id) if cells.contains(id) => {
             let id = *id;
@@ -1649,7 +1715,7 @@ mod tests {
             ],
         }];
 
-        assert!(!collect_per_iteration_ids(&body).contains(&id));
+        assert!(!collect_per_iteration_ids(&body, &HashSet::new()).contains(&id));
     }
 
     #[test]
@@ -1674,7 +1740,7 @@ mod tests {
             ],
         }];
 
-        assert!(!collect_per_iteration_ids(&body).contains(&id));
+        assert!(!collect_per_iteration_ids(&body, &HashSet::new()).contains(&id));
     }
 
     #[test]
@@ -1698,7 +1764,7 @@ mod tests {
             }),
         }];
 
-        assert!(collect_per_iteration_ids(&body).contains(&id));
+        assert!(collect_per_iteration_ids(&body, &HashSet::new()).contains(&id));
     }
 
     /// `catch (e) { <closure reading e>; <between> }` with `body` as the try
@@ -1815,6 +1881,27 @@ mod tests {
         forward_cell_loop_in(prealloc, closure_body, between, false)
     }
 
+    fn closure_over(id: LocalId, body: Vec<Stmt>) -> Expr {
+        Expr::Closure {
+            type_params: Vec::new(),
+            byte_offset: 0,
+            func_id: 900,
+            params: Vec::new(),
+            return_type: Type::Any,
+            body,
+            captures: vec![id],
+            mutable_captures: vec![id],
+            captures_this: false,
+            captures_new_target: false,
+            construct_only: false,
+            enclosing_class: None,
+            is_arrow: true,
+            is_strict: false,
+            is_async: false,
+            is_generator: false,
+        }
+    }
+
     /// [`forward_cell_loop`], optionally with everything after the closure
     /// wrapped in a `try` the way `using` wraps the rest of its scope: the
     /// declaration is then in a list of its own, nested under the prealloc's.
@@ -1825,24 +1912,7 @@ mod tests {
         rest_in_try: bool,
     ) -> Vec<Stmt> {
         let (x, read) = (X, 3);
-        let closure = Expr::Closure {
-            type_params: Vec::new(),
-            byte_offset: 0,
-            func_id: 900,
-            params: Vec::new(),
-            return_type: Type::Any,
-            body: closure_body,
-            captures: vec![x],
-            mutable_captures: vec![x],
-            captures_this: false,
-            captures_new_target: false,
-            construct_only: false,
-            enclosing_class: None,
-            is_arrow: true,
-            is_strict: false,
-            is_async: false,
-            is_generator: false,
-        };
+        let closure = closure_over(x, closure_body);
         let mut loop_body = vec![
             prealloc,
             Stmt::Let {
@@ -1883,7 +1953,7 @@ mod tests {
             condition: Expr::Bool(true),
             body: loop_body,
         }];
-        rewrite_written_captures_to_cells(&mut body, &HashSet::from([x]));
+        rewrite_written_captures_to_cells(&mut body, &HashSet::from([x]), &mut 1000);
         let Stmt::While { body, .. } = body.remove(0) else {
             unreachable!("the loop stays a loop");
         };
@@ -2332,5 +2402,147 @@ mod tests {
             }
         }
         assert_eq!(seen, 4, "{stmts:?}");
+    }
+
+    /// `while (true) { let x = <init>; <closure>; await 0; x }` after the
+    /// passes in the order `lower` runs them.
+    fn written_loop(init: Expr, closure_body: Vec<Stmt>) -> String {
+        let mut body = vec![Stmt::While {
+            condition: Expr::Bool(true),
+            body: vec![
+                Stmt::Let {
+                    lexical: true,
+                    byte_offset: 0,
+                    id: X,
+                    name: "x".into(),
+                    ty: Type::Array(Box::new(Type::Any)),
+                    mutable: true,
+                    init: Some(init),
+                },
+                Stmt::Expr(closure_over(X, closure_body)),
+                Stmt::Expr(Expr::Yield {
+                    value: None,
+                    delegate: false,
+                    byte_offset: 0,
+                }),
+                Stmt::Expr(Expr::LocalGet(X)),
+            ],
+        }];
+        let mut next = 1000;
+        let cells = collect_written_suspended_loop_captures(&body, &HashSet::new());
+        rewrite_written_captures_to_cells(&mut body, &cells, &mut next);
+        let kept = collect_per_iteration_ids(&body, &HashSet::new());
+        snapshot_suspended_loop_captures(&mut body, &mut next, &kept, &HashSet::new());
+        format!("{body:?}")
+    }
+
+    fn push_x() -> Stmt {
+        Stmt::Expr(Expr::ArrayPush {
+            array_id: X,
+            value: Box::new(Expr::Integer(1)),
+            field_writeback: None,
+        })
+    }
+
+    /// `while (true) { let x = yield; () => x++ }`: nothing follows the closure,
+    /// but the initializer puts `x` in the box of the activation.
+    #[test]
+    fn a_written_binding_with_a_suspending_initializer_is_a_cell() {
+        let suspended = Expr::Yield {
+            value: None,
+            delegate: false,
+            byte_offset: 0,
+        };
+        let write = Stmt::Expr(Expr::Update {
+            id: X,
+            op: perry_hir::UpdateOp::Increment,
+            prefix: false,
+        });
+        let body = vec![Stmt::While {
+            condition: Expr::Bool(true),
+            body: vec![
+                Stmt::Let {
+                    lexical: true,
+                    byte_offset: 0,
+                    id: X,
+                    name: "x".into(),
+                    ty: Type::Any,
+                    mutable: true,
+                    init: Some(suspended),
+                },
+                Stmt::Expr(closure_over(X, vec![write])),
+            ],
+        }];
+        let cells = |outer: &[LocalId]| {
+            let outer = outer.iter().copied().collect();
+            assert!(collect_per_iteration_ids(&body, &outer).is_empty());
+            collect_written_suspended_loop_captures(&body, &outer)
+        };
+        assert_eq!(cells(&[]), HashSet::from([X]));
+        // `var x` that redeclares a parameter.
+        assert!(cells(&[X]).is_empty());
+    }
+
+    #[test]
+    fn a_closure_that_only_pushes_gets_a_copy_of_the_binding() {
+        let text = written_loop(Expr::Array(Vec::new(), None), vec![push_x()]);
+        assert!(text.contains("init: Some(LocalGet(2))"), "{text}");
+        assert!(text.contains("ArrayPush { array_id: 1000"), "{text}");
+        assert!(text.contains("mutable_captures: [1000]"), "{text}");
+    }
+
+    #[test]
+    fn a_pushed_and_assigned_binding_is_a_cell() {
+        let assign = Stmt::Expr(Expr::LocalSet(X, Box::new(Expr::Null)));
+        let text = written_loop(Expr::Array(Vec::new(), None), vec![push_x(), assign]);
+        assert!(!text.contains("ArrayPush"), "{text}");
+        assert!(text.contains("property: \"push\""), "{text}");
+        assert!(
+            text.contains("captures: [1000], mutable_captures: []"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_cell_with_a_suspended_initializer_is_made_after_the_resume() {
+        let assign = Stmt::Expr(Expr::LocalSet(X, Box::new(Expr::Null)));
+        let resume = Expr::Yield {
+            value: None,
+            delegate: false,
+            byte_offset: 0,
+        };
+        let text = written_loop(resume, vec![assign]);
+        assert!(
+            text.contains("id: 1000, name: \"__resumed_1000\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("init: Some(Array([LocalGet(1000)], None))"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn copies_of_a_declaration_in_one_loop_are_block_scoped_and_a_var_is_not() {
+        let x = || Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id: X,
+            name: "x".into(),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(Expr::Integer(1)),
+        };
+        let branch = |tail| Stmt::If {
+            condition: Expr::Bool(true),
+            then_branch: vec![x(), Stmt::Expr(Expr::LocalGet(X)), tail],
+            else_branch: None,
+        };
+        let copies = Stmt::While {
+            condition: Expr::Bool(true),
+            body: vec![branch(Stmt::Continue), branch(Stmt::Break)],
+        };
+        assert!(loop_scoped_ids(std::slice::from_ref(&copies), &HashSet::new()).contains(&X));
+        assert!(loop_scoped_ids(&[x(), copies], &HashSet::new()).is_empty());
     }
 }

@@ -1,0 +1,1 @@
+In a CommonJS file, a `const` or `let` bound to `require(...)` keeps its value when a block declares a function of the same name, and a `var` bound to it keeps its value until that block runs or when a second `var` declares the name again. Each read `undefined` or the block function before (#17758).

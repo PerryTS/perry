@@ -192,7 +192,7 @@ pub(super) fn retire_writable_terminal(stream_id: usize) {
         match ws_rec(WsRef(stream_id)).as_deref() {
             Some(s)
                 if matches!(s.state, WritableState::Closed | WritableState::Errored)
-                    && !s.in_flight
+                    && !s.has_in_flight()
                     && s.write_queue.is_empty() =>
             {
                 s.writer_handle

@@ -36,7 +36,7 @@ pub(super) fn pbkdf2_derive(
         // through as "sha512256".
         "sha512256" => pbkdf2_hmac::<Sha512_256>(password, salt, iterations, &mut out),
         // "sha256", and no digest argument at all (the async callback form's
-        // tolerated case, see `pbkdf2_digest_name`).
+        // tolerated case, see `kdf_digest_name`).
         _ => pbkdf2_hmac::<Sha256>(password, salt, iterations, &mut out),
     }
     out
@@ -54,22 +54,22 @@ pub(super) fn pbkdf2_derive(
 /// `TypeError [ERR_CRYPTO_INVALID_DIGEST]` instead of deriving a SHA-256 key
 /// the caller never asked for; the message names the value as the caller wrote
 /// it, like `createHmac` does.
-unsafe fn pbkdf2_digest_name(digest: f64) -> String {
+unsafe fn kdf_digest_name(digest: f64) -> String {
     let Some(raw) = name_bytes(digest) else {
         return String::new();
     };
     let raw = String::from_utf8_lossy(&raw).to_string();
     match raw.to_ascii_lowercase().as_str() {
-        // The seven PBKDF2 digests Perry implements, under the spellings node
+        // The digests Perry derives keys with, under the spellings node
         // accepts. node's remaining set (sha3-*, shake*, blake2*, ripemd160,
         // sha512-224, …) reports this error rather than a wrong key.
-        "md5" => "md5",
-        "sha1" | "sha-1" => "sha1",
-        "sha224" | "sha-224" | "sha2-224" => "sha224",
-        "sha256" | "sha-256" | "sha2-256" => "sha256",
-        "sha384" | "sha-384" | "sha2-384" => "sha384",
-        "sha512" | "sha-512" | "sha2-512" => "sha512",
-        "sha512-256" | "sha2-512/256" | "sha-512/256" => "sha512256",
+        "md5" | "rsa-md5" | "ssl3-md5" => "md5",
+        "sha1" | "sha-1" | "rsa-sha1" | "rsa-sha1-2" | "ssl3-sha1" => "sha1",
+        "sha224" | "sha-224" | "sha2-224" | "rsa-sha224" => "sha224",
+        "sha256" | "sha-256" | "sha2-256" | "rsa-sha256" => "sha256",
+        "sha384" | "sha-384" | "sha2-384" | "rsa-sha384" => "sha384",
+        "sha512" | "sha-512" | "sha2-512" | "rsa-sha512" => "sha512",
+        "sha512-256" | "sha2-512/256" | "sha-512/256" | "rsa-sha512/256" => "sha512256",
         _ => perry_runtime::fs::validate::throw_type_error_with_code(
             &format!("Invalid digest: {raw}"),
             "ERR_CRYPTO_INVALID_DIGEST",
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
 ) -> *mut perry_runtime::buffer::BufferHeader {
     perry_runtime::validators::validate_string(digest, "digest");
     let (iterations, keylen) = pbkdf2_lengths(password, salt, iterations, keylen);
-    let digest = pbkdf2_digest_name(digest);
+    let digest = kdf_digest_name(digest);
     let password = Zeroizing::new(argument_bytes(password));
     let salt = argument_bytes(salt);
     let out = pbkdf2_derive(&password, &salt, iterations, keylen, &digest);
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
         perry_runtime::validators::validate_string(digest, "digest");
     }
     let (iterations, keylen) = pbkdf2_lengths(password, salt, iterations, keylen);
-    let digest = pbkdf2_digest_name(digest);
+    let digest = kdf_digest_name(digest);
     let password = Zeroizing::new(argument_bytes(password));
     let salt = argument_bytes(salt);
     submit_with_callback(
@@ -230,9 +230,66 @@ unsafe fn check_hkdf_inputs(ikm: f64, salt: f64, info: f64) {
     }
 }
 
+/// node's checks of `hkdf`, then the derived key. `None` for a length of 0,
+/// which the derivation refuses.
+unsafe fn hkdf_checked(
+    digest: f64,
+    ikm: f64,
+    salt: f64,
+    info: f64,
+    keylen: f64,
+    callback: Option<f64>,
+) -> Option<Zeroizing<Vec<u8>>> {
+    use perry_runtime::validators;
+    const MAX_SAFE_INTEGER: f64 = 9007199254740991.0;
+    validators::validate_string(digest, "digest");
+    check_hkdf_inputs(ikm, salt, info);
+    let keylen = validators::validate_integer(keylen, "length", 0.0, MAX_SAFE_INTEGER) as usize;
+    if let Some(callback) = callback {
+        validators::validate_function(callback, "callback");
+    }
+    let digest = kdf_digest_name(digest);
+    let digest_len = match digest.as_str() {
+        "md5" => 16,
+        "sha1" => 20,
+        "sha224" => 28,
+        "sha384" => 48,
+        "sha512" => 64,
+        _ => 32,
+    };
+    // RFC 5869: at most 255 blocks.
+    if keylen > 255 * digest_len {
+        perry_runtime::fs::validate::throw_range_error_named(
+            "Invalid key length",
+            "ERR_CRYPTO_INVALID_KEYLEN",
+        );
+    }
+    if keylen == 0 {
+        return None;
+    }
+    let ikm = Zeroizing::new(argument_bytes(ikm));
+    let salt = argument_bytes(salt);
+    let info = argument_bytes(info);
+    let mut out = Zeroizing::new(vec![0u8; keylen]);
+    let expanded = match digest.as_str() {
+        "md5" => Hkdf::<Md5>::new(Some(&salt), &ikm).expand(&info, &mut out),
+        "sha1" => Hkdf::<Sha1>::new(Some(&salt), &ikm).expand(&info, &mut out),
+        "sha224" => Hkdf::<Sha224>::new(Some(&salt), &ikm).expand(&info, &mut out),
+        "sha384" => Hkdf::<Sha384>::new(Some(&salt), &ikm).expand(&info, &mut out),
+        "sha512" => Hkdf::<Sha512>::new(Some(&salt), &ikm).expand(&info, &mut out),
+        "sha512256" => Hkdf::<Sha512_256>::new(Some(&salt), &ikm).expand(&info, &mut out),
+        _ => Hkdf::<Sha256>::new(Some(&salt), &ikm).expand(&info, &mut out),
+    };
+    expanded.ok().map(|()| out)
+}
+
+fn hkdf_failure() -> *mut StringHeader {
+    let message = "HKDF derivation failed";
+    js_string_from_bytes(message.as_ptr(), message.len() as u32)
+}
+
 /// Node-compatible `crypto.hkdfSync(digest, ikm, salt, info, keylen)`.
-/// Returns bytes as a Buffer. Supports the digest family Perry already
-/// exposes through hash/HMAC.
+/// Returns bytes as a Buffer.
 ///
 /// # Safety
 /// The arguments must be live NaN-boxed values.
@@ -244,44 +301,19 @@ pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
     info: f64,
     keylen: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    perry_runtime::validators::validate_string(digest, "digest");
-    check_hkdf_inputs(ikm, salt, info);
-    let alg_bytes = argument_bytes(digest);
-    let alg = std::str::from_utf8(&alg_bytes)
-        .unwrap_or("sha256")
-        .to_ascii_lowercase();
-    let ikm = Zeroizing::new(argument_bytes(ikm));
-    let salt = argument_bytes(salt);
-    let info = argument_bytes(info);
-    let len = keylen as usize;
-    if len == 0 || len > 8160 {
-        return alloc_buffer_from_slice(&[]);
-    }
-    let mut out = Zeroizing::new(vec![0u8; len]);
-    let ok = match alg.as_str() {
-        "sha1" | "sha-1" => Hkdf::<Sha1>::new(Some(&salt), &ikm)
-            .expand(&info, &mut out)
-            .is_ok(),
-        "sha224" | "sha-224" => Hkdf::<Sha224>::new(Some(&salt), &ikm)
-            .expand(&info, &mut out)
-            .is_ok(),
-        "sha384" | "sha-384" => Hkdf::<Sha384>::new(Some(&salt), &ikm)
-            .expand(&info, &mut out)
-            .is_ok(),
-        "sha512" | "sha-512" => Hkdf::<Sha512>::new(Some(&salt), &ikm)
-            .expand(&info, &mut out)
-            .is_ok(),
-        _ => Hkdf::<Sha256>::new(Some(&salt), &ikm)
-            .expand(&info, &mut out)
-            .is_ok(),
-    };
-    if ok {
-        alloc_buffer_from_slice(&out)
-    } else {
-        alloc_buffer_from_slice(&[])
+    match hkdf_checked(digest, ikm, salt, info, keylen, None) {
+        Some(out) => alloc_buffer_from_slice(&out),
+        None => perry_runtime::exception::throw_core(perry_runtime::error::CoreError::error(
+            hkdf_failure(),
+        )),
     }
 }
 
+/// `crypto.hkdf(digest, ikm, salt, info, keylen, callback)`. Bad arguments
+/// throw; only a failed derivation reaches the callback as an error.
+///
+/// # Safety
+/// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
     digest: f64,
@@ -291,19 +323,23 @@ pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
     keylen: f64,
     callback_bits: f64,
 ) -> f64 {
-    let buf = js_crypto_hkdf_bytes_alg(digest, ikm, salt, info, keylen);
-    let value = if buf.is_null() {
-        f64::from_bits(JSValue::undefined().bits())
-    } else {
-        f64::from_bits(JSValue::pointer(buf as *const u8).bits())
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback_bits);
+    let (error, value) = match hkdf_checked(digest, ikm, salt, info, keylen, Some(callback_bits)) {
+        Some(out) => {
+            let buf = alloc_buffer_from_slice(&out);
+            let value = f64::from_bits(JSValue::pointer(buf as *const u8).bits());
+            (f64::from_bits(JSValue::null().bits()), value)
+        }
+        None => {
+            let error = perry_runtime::error::js_error_new_with_message(hkdf_failure());
+            let error = f64::from_bits(JSValue::pointer(error as *const u8).bits());
+            (error, undefined)
+        }
     };
-    schedule_node_style_callback2(
-        callback_bits,
-        f64::from_bits(JSValue::null().bits()),
-        value,
-        "DERIVEBITSREQUEST",
-    );
-    f64::from_bits(JSValue::undefined().bits())
+    schedule_node_style_callback2(callback.get_nanbox_f64(), error, value, "DERIVEBITSREQUEST");
+    undefined
 }
 
 #[unsafe(no_mangle)]

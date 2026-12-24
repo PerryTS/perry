@@ -2,8 +2,9 @@
 use super::*;
 use crate::object::runtime_layouts::{
     emitter_slot, incoming_slot, readable_slot, INCOMING_MESSAGE,
+    INCOMING_MESSAGE_PROTOTYPE as proto,
 };
-use crate::object::slot_value::{Bool, SlotValue, Undef};
+use crate::object::slot_value::{Bool, LayoutKey, SlotValue, Undef};
 use crate::object::ObjectHeader;
 
 /// [`super::init_readable_native`] on a request just born on its
@@ -41,11 +42,37 @@ pub(crate) fn init_readable_in_slots(this: f64) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let events = scope.root_nanbox_f64(new_stream_events_object(StreamEvents::Readable));
-    if !crate::node_stream::state_record::ensure_record(this.get_nanbox_f64()) {
+    if !crate::node_stream::state_record::create_incoming_record(this.get_nanbox_f64()) {
         return false;
     }
-    init_readable_record(this.get_nanbox_f64());
-    let state = scope.root_nanbox_f64(new_readable_state_view(this.get_nanbox_f64()));
+    let pipes = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
+    let buffer = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
+    let hwm = default_hwm(false);
+    // The exact chain proves both hooks are IncomingMessage.prototype's
+    // ordinary methods (not FN_BUILTIN). Reload the holder after allocation.
+    let obj = receiver(this.get_nanbox_f64()).expect("a rooted request");
+    let holder = JSValue::from_bits(unsafe { crate::object::shapes::object_prototype_word(obj) });
+    let hook = |slot| unsafe {
+        let value = crate::object::field_get_set::object_field_at_with_live(
+            holder.as_pointer(),
+            slot,
+            proto::SLOT_COUNT as u32,
+        );
+        f64::from_bits(value.bits())
+    };
+    crate::node_stream::state_record::initialize_slots(
+        this.get_nanbox_f64(),
+        &[
+            (hidden_read_key(), hook(proto::NP_ATOM_U_READ::SLOT)),
+            (STREAM_DESTROY_KEY, hook(proto::NP_ATOM_U_DESTROY::SLOT)),
+        ],
+        &[
+            (StateData::ReadableHwm, hwm),
+            (StateData::Pipes, pipes.get_nanbox_f64()),
+            (StateData::ReadableChunks, buffer.get_nanbox_f64()),
+        ],
+    );
+    let state = new_readable_state_view(&scope, &this, hwm, &pipes, &buffer);
     let obj = receiver(this.get_nanbox_f64()).expect("a rooted request");
     for (slot, value) in [
         (emitter_slot::EVENTS, events.get_nanbox_f64()),
@@ -61,50 +88,6 @@ pub(crate) fn init_readable_in_slots(this: f64) -> bool {
     // Reading the live `EventEmitter.prototype` can run a program getter.
     init_event_emitter_capture(this.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED));
     true
-}
-
-/// The state record of a byte stream constructed without options, as
-/// `init_lifecycle_state` and `init_readable_state` normalize it.
-fn init_readable_record(stream: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let pipes = box_pointer(crate::array::js_array_alloc(0).cast());
-    let (on, off) = (f64::from_bits(TAG_TRUE), f64::from_bits(TAG_FALSE));
-    let null = f64::from_bits(TAG_NULL);
-    // The sealed chain holds both as plain data: these reads collect nothing.
-    let hook = |name| {
-        builders::subclass_hook(stream.get_nanbox_f64(), name)
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED))
-    };
-    crate::node_stream::state_record::initialize_slots(
-        stream.get_nanbox_f64(),
-        &[
-            (Slot::Destroyed, off),
-            (Slot::Closed, off),
-            (Slot::ReadableFlag, on),
-            (Slot::ReadableLivePush, on),
-            (Slot::ReadableAborted, off),
-            (Slot::ReadableObjectMode, off),
-            (Slot::ReadableFlowing, null),
-            (Slot::Readable, on),
-            (Slot::ReadableEnded, off),
-            (Slot::EndEmitted, off),
-            (Slot::Disturbed, off),
-            (Slot::ReadableEncoding, null),
-            (Slot::EmitClose, on),
-            (Slot::AutoDestroy, on),
-            (hidden_read_key(), hook(crate::runtime_state_key!(b"_read"))),
-            (
-                STREAM_DESTROY_KEY,
-                hook(crate::runtime_state_key!(b"_destroy")),
-            ),
-        ],
-        &[
-            (StateData::ReadableBuffered, 0.0),
-            (StateData::ReadableHwm, default_hwm(false)),
-            (StateData::Pipes, pipes),
-        ],
-    );
 }
 
 #[cfg(test)]
@@ -129,6 +112,7 @@ mod tests {
             "a constructed request declines"
         );
         init_readable_native(slow);
+        crate::node_stream::mark_http_incoming(slow);
         // A pointer names each request's own cell.
         let scalar = |bits: u64| match JSValue::from_bits(bits).is_pointer() {
             true => None,
@@ -139,6 +123,27 @@ mod tests {
             words.unwrap().into_iter().map(scalar).collect::<Vec<_>>()
         };
         assert_eq!(record(fast), record(slow));
+        for slot in [hidden_read_key(), STREAM_DESTROY_KEY] {
+            let hook =
+                |request| crate::node_stream::state_record::read_slot(request, slot).unwrap();
+            assert_eq!(hook(fast).to_bits(), hook(slow).to_bits(), "{slot:?}");
+        }
+        let state = crate::runtime_state_key!(b"_readableState").read_value(fast);
+        let state = object_ptr_from_value(state).unwrap();
+        for data in [
+            StateData::ReadableChunks,
+            StateData::Pipes,
+            StateData::ReadableHwm,
+        ] {
+            let word = crate::node_stream::state_record::constructor_data(fast, data).unwrap();
+            let field = crate::node_stream::state_view::read_birth_data(state, data).unwrap();
+            assert_eq!(field.to_bits(), word.to_bits(), "{data:?}");
+        }
+        let existing = birth();
+        assert!(crate::node_stream::state_record::ensure_record(existing));
+        let before = record(existing);
+        assert!(!init_readable_in_slots(existing));
+        assert_eq!(record(existing), before);
         let slots = |stream| {
             let obj = object_ptr_from_value(stream).unwrap();
             let fields = unsafe { (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) };

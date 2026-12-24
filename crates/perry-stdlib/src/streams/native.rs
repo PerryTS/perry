@@ -229,9 +229,9 @@ pub(super) fn cancel_native(id: usize) {
 
 pub(crate) unsafe fn native_enqueue(stream: RsRef, bytes: &[u8]) {
     let id = stream.0;
-    let usable = rs_rec(RsRef(id))
-        .as_deref()
-        .is_some_and(|s| s.state == ReadableState::Readable);
+    let usable = rs_rec(RsRef(id)).as_deref().is_some_and(|s| {
+        s.state == ReadableState::Readable && s.pending_error_after_chunks().is_none()
+    });
     if !usable || bytes.is_empty() {
         return;
     }
@@ -375,9 +375,7 @@ pub(super) unsafe fn advance_body(id: usize) {
         .as_deref()
         .is_some_and(|s| s.body_consumer.is_some())
     {
-        // Whole-body consumption signals demand just like a reader. A
-        // transform with a zero high-water mark cannot write until then.
-        super::transform::transform_release_writes(held.id());
+        // Whole-body consumption signals demand just like a reader.
         maybe_pull(held.id());
     }
 }

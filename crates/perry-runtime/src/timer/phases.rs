@@ -130,6 +130,7 @@ pub(crate) fn run_timers_phase() -> i32 {
         PROFILE_INTERVAL_TIMERS_FIRED.fetch_add(interval_fired, Ordering::Relaxed);
     }
     super::sync_loop_timer();
+    crate::event_pump::note_phase_ran(fired);
     fired
 }
 
@@ -160,6 +161,7 @@ pub(crate) fn run_poll_callbacks() -> i32 {
         fired += 1;
     }
     store::with_current(|timers| timers.promote_pending());
+    crate::event_pump::note_phase_ran(fired);
     fired
 }
 
@@ -202,6 +204,7 @@ pub(crate) fn run_check_phase() -> i32 {
         PROFILE_CALLBACK_TIMERS_FIRED.fetch_add(fired as u64, Ordering::Relaxed);
     }
     super::sync_loop_timer();
+    crate::event_pump::note_phase_ran(fired);
     fired
 }
 

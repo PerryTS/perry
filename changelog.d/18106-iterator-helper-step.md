@@ -1,0 +1,1 @@
+A program that gives an object an iterator helper (`map`, `drop`, ...) as its `next` or `return` method finishes compiling, and so does the npm `iovalkey` package: the whole-program analysis no longer makes a new call for each step of such a helper.

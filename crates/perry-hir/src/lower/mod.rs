@@ -155,6 +155,7 @@ mod definition_closures;
 mod late_capture_cells;
 mod loop_head_cells;
 pub(crate) mod shared_mutable_capture;
+pub use shared_mutable_capture::receiver_local_call;
 pub(crate) mod type_widening;
 pub(crate) mod unrebound_params;
 pub(crate) use closure_analysis::*;

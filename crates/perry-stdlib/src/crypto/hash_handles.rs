@@ -254,9 +254,8 @@ pub(super) unsafe fn update_bytes(args: &[f64]) -> Vec<u8> {
 pub(super) unsafe fn hash_digest_value(
     state: Option<HashState>,
     output_len: Option<usize>,
-    arg: Option<f64>,
+    enc: super::hash_chain::DigestEncoding,
 ) -> f64 {
-    let enc = super::hash_chain::DigestEncoding::parse(arg);
     let Some(digest) = finalize_hash_state(state, output_len, enc.output_len) else {
         return f64::from_bits(0x7FFC_0000_0000_0001);
     };
@@ -266,9 +265,14 @@ pub(super) unsafe fn hash_digest_value(
 /// `hmac.digest(outputEncoding?)` on a taken state. A finalized HMAC digests
 /// to an empty value in the requested shape, as node does. Shared with the
 /// chain path (#11516).
-pub(super) unsafe fn hmac_digest_value(state: Option<HmacState>, arg: Option<f64>) -> f64 {
-    let digest = finalize_hmac_state(state);
-    super::hash_chain::DigestEncoding::parse(arg).output(&digest)
+pub(super) unsafe fn hmac_digest_value(
+    state: Option<HmacState>,
+    enc: super::hash_chain::DigestEncoding,
+) -> f64 {
+    match state {
+        Some(state) => enc.output(&finalize_hmac_state(Some(state))),
+        None => enc.empty(),
+    }
 }
 
 pub enum HmacState {
@@ -379,10 +383,9 @@ impl HashPayload {
     }
 
     /// Finalize the hasher (once) and return the digest.
-    fn close_digest(&mut self, option_len: Option<usize>) -> Vec<u8> {
+    fn close_digest(&mut self) -> Vec<u8> {
         if let Some(state) = self.state.take() {
-            let bytes =
-                finalize_hash_state(Some(state), self.output_len, option_len).unwrap_or_default();
+            let bytes = finalize_hash_state(Some(state), self.output_len, None).unwrap_or_default();
             self.digest = Some(bytes.clone());
             return bytes;
         }
@@ -641,12 +644,12 @@ unsafe fn feed(this: f64, kind: DigestKind, bytes: &[u8]) -> bool {
 /// Finalize the payload as its `digest()` / `final()` method does and return
 /// the digest bytes (`None` for a foreign receiver or a finalized Mac). The
 /// payload stays: the stream side still reads it.
-unsafe fn finish(this: f64, kind: DigestKind, option_len: Option<usize>) -> Option<Vec<u8>> {
+unsafe fn finish(this: f64, kind: DigestKind) -> Option<Vec<u8>> {
     match kind {
         DigestKind::Hash => {
             let p = native_payload::payload_mut::<HashPayload>(this, &HASH_FAMILY).ok()?;
             p.finalized = true;
-            Some(p.close_digest(option_len))
+            Some(p.close_digest())
         }
         DigestKind::Hmac => {
             let p = native_payload::payload_mut::<HmacPayload>(this, &HMAC_FAMILY).ok()?;
@@ -777,36 +780,48 @@ extern "C" fn mac_final_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) 
         Ok(()) => {}
     }
     let encoding = unsafe { super::mac::mac_encoding(enc, "outputEncoding", true) };
-    let tag = unsafe { finish(this, DigestKind::Mac, None) }.unwrap_or_default();
+    let tag = unsafe { finish(this, DigestKind::Mac) }.unwrap_or_default();
     unsafe { mac_tag_value(&tag, encoding) }
 }
 
 extern "C" fn hash_digest_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) -> f64 {
-    let this = this.as_f64();
-    match payload_state(this, DigestKind::Hash) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this.as_f64());
+    match payload_state(this.get_nanbox_f64(), DigestKind::Hash) {
         Err(PayloadMiss::Foreign) => return UNDEFINED,
         Err(PayloadMiss::Closed) => throw_digest_already_called(),
         Ok(()) => {}
     }
-    let arg = (!is_undefined(enc)).then_some(enc);
-    let encoding = unsafe { super::hash_chain::DigestEncoding::parse(arg) };
-    let digest = unsafe { finish(this, DigestKind::Hash, encoding.output_len) };
+    let encoding = unsafe { super::hash_chain::DigestEncoding::from_argument(enc) };
+    // The conversion can run a `toString` that finalizes this hash.
+    let this = this.get_nanbox_f64();
+    if payload_state(this, DigestKind::Hash).is_err() {
+        throw_digest_already_called();
+    }
+    let digest = unsafe { finish(this, DigestKind::Hash) };
     unsafe { encoding.output(&digest.unwrap_or_default()) }
 }
 
 /// `hmac.digest(enc?)`. node keeps a second `digest()` idempotent in shape:
 /// an empty string for an encoded digest, an empty Buffer otherwise.
 extern "C" fn hmac_digest_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) -> f64 {
-    let this = this.as_f64();
-    let arg = (!is_undefined(enc)).then_some(enc);
-    match payload_state(this, DigestKind::Hmac) {
-        Err(PayloadMiss::Foreign) => UNDEFINED,
-        Err(PayloadMiss::Closed) => unsafe { hmac_digest_value(None, arg) },
-        Ok(()) => {
-            let digest = unsafe { finish(this, DigestKind::Hmac, None) }.unwrap_or_default();
-            unsafe { super::hash_chain::DigestEncoding::parse(arg).output(&digest) }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this.as_f64());
+    match payload_state(this.get_nanbox_f64(), DigestKind::Hmac) {
+        Err(PayloadMiss::Foreign) => return UNDEFINED,
+        Err(PayloadMiss::Closed) => {
+            return unsafe { super::hash_chain::DigestEncoding::of_used_hmac(enc) }
         }
+        Ok(()) => {}
     }
+    let encoding = unsafe { super::hash_chain::DigestEncoding::from_argument(enc) };
+    // The conversion can run a `toString` that finalizes this Hmac.
+    let this = this.get_nanbox_f64();
+    if payload_state(this, DigestKind::Hmac).is_err() {
+        return unsafe { encoding.empty() };
+    }
+    let digest = unsafe { finish(this, DigestKind::Hmac) }.unwrap_or_default();
+    unsafe { encoding.output(&digest) }
 }
 
 /// `hash.copy()` (#1369): an independent Hash whose state is a snapshot of
@@ -906,7 +921,7 @@ fn flush_digest(this: JsThis, callback: f64, finalize: bool) -> f64 {
     let digest = unsafe {
         if hash {
             native_payload::payload_mut::<HashPayload>(receiver, &HASH_FAMILY)
-                .map(|p| p.close_digest(None))
+                .map(|p| p.close_digest())
         } else {
             native_payload::payload_mut::<HmacPayload>(receiver, &HMAC_FAMILY)
                 .map(|p| finalize_hmac_state(p.state.take()))
@@ -1017,7 +1032,7 @@ unsafe extern "C" fn hash_stream_step(payload: *mut c_void, op: &StepIn, out: &m
             }
             None => Err(UPDATE_FAILED_CODE),
         },
-        StreamOp::FINAL => Ok(p.close_digest(None)),
+        StreamOp::FINAL => Ok(p.close_digest()),
         _ => Ok(Vec::new()),
     };
     report_step(

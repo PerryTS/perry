@@ -660,27 +660,37 @@ unsafe extern "C" fn eof_end_tick(closure: *const RawClosureHeader, _: JsThis) -
 pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    // Most writes have no JS acknowledgement. Keep this callback-free window
-    // on the proven payload: no user Vec, callback roots or provider lookup.
-    // SAFETY: The receiver is rooted and projection validates its agent, family and open lifecycle;
-    // the pointer is consumed before allocation/JS or freshly projected afterward.
-    unsafe {
-        if let Ok(window) = np::project::<p::SocketPayload>(owner.get(), &p::SOCKET) {
-            let payload = &mut *window.payload;
-            if user == 0
-                && !payload.ext.tls_parent
-                && payload.ext.coalesced_users.is_empty()
-                && !payload.ext.need_drain
-                && payload.ext.drain_end.is_none()
-            {
-                if tl::link_snapshot_handle(&mut payload.core, window.link).is_none() {
-                    return;
-                }
-                payload.ext.bytes_written = payload.ext.bytes_written.saturating_add(len as u64);
-                payload.ext.queued = queued.saturating_add(payload.ext.cork_bytes.len());
-                socket::refresh_timeout_proven(payload, window.link);
+    // SAFETY: The rooted receiver is checked for family and open lifecycle.
+    // No native borrow survives callback dispatch.
+    if let Ok(window) = unsafe { np::project::<p::SocketPayload>(owner.get(), &p::SOCKET) } {
+        let link = window.link;
+        // SAFETY: The projection is live until allocation or JS.
+        let payload = unsafe { &mut *window.payload };
+        if !payload.ext.tls_parent
+            && (user == 0 || payload.ext.tls.is_none())
+            && payload.ext.coalesced_users.is_empty()
+            && !payload.ext.need_drain
+            && payload.ext.drain_end.is_none()
+        {
+            if tl::link_snapshot_handle(&mut payload.core, link).is_none() {
                 return;
             }
+            payload.ext.bytes_written = payload.ext.bytes_written.saturating_add(len as u64);
+            payload.ext.queued = queued.saturating_add(payload.ext.cork_bytes.len());
+            socket::refresh_timeout_proven(payload, link);
+            if user != 0 {
+                let resource = if sync {
+                    None
+                } else {
+                    Some(scope.root_nanbox(p::record_get(window.state, provider::TCP)))
+                };
+                let callback =
+                    scope.root_nanbox(socket::take_callback_from_state(&scope, window.state, user));
+                call_write_callback(callback.get(), resource.as_ref());
+                // The callback itself can end, destroy or reopen the socket.
+                finish_drained_end(owner.get(), link);
+            }
+            return;
         }
     }
     let link = socket::link(owner.get());
@@ -739,29 +749,32 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
     // Node emits drain before the completed write callbacks. They are already
     // successful completions, including if the drain listener closed its old
     // transport; none of these calls projects the possibly replaced payload.
-    let null = f64::from_bits(JsValue::NULL.bits());
     for callback in callbacks {
-        if !socket::is_callback(callback.get()) {
-            continue;
-        }
-        if sync {
-            // Node's `onwrite` for a write the kernel took at once defers
-            // `afterWrite` with `process.nextTick`. The transport already
-            // queued that tick inside the caller's `write()`
-            // (`turnloop_net::transport::post_whole`), and this completion
-            // runs in it: the real queued TickObject owns the job's async
-            // context, hooks and exception restoration, so the callback is a
-            // plain call, not a second TickObject.
-            events::call(callback.get(), JsThis::UNDEFINED, &[null]);
-        } else {
-            events::call_in(resource.get(), callback.get(), JsThis::UNDEFINED, &[null]);
-        }
+        call_write_callback(callback.get(), (!sync).then_some(&resource));
     }
+    finish_drained_end(owner.get(), link);
+}
+
+fn call_write_callback(callback: f64, resource: Option<&perry_ffi::TransientRootedNanbox>) {
+    if !socket::is_callback(callback) {
+        return;
+    }
+    let null = f64::from_bits(JsValue::NULL.bits());
+    if let Some(resource) = resource {
+        events::call_in(resource.get(), callback, JsThis::UNDEFINED, &[null]);
+    } else {
+        // A synchronous write already runs in the TickObject queued by
+        // post_whole. That tick owns its hooks, context and exception restoration.
+        events::call(callback, JsThis::UNDEFINED, &[null]);
+    }
+}
+
+fn finish_drained_end(owner: f64, link: OwnerLink) {
     // The last acknowledged write completes an end() the transport could not
     // shut down (a pipe drains instead).
     if snapshot(link).is_some() {
         if let Some(user) = socket::take_drained_end(link) {
-            shutdown(owner.get(), user);
+            shutdown(owner, user);
         }
     }
 }

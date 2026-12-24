@@ -25,10 +25,50 @@ pub(super) extern "C" fn pipeline_success_callback(
     if !mark_pipeline_callback_called(state) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    if is_callable_value(callback) {
-        call_listener_args(f64::from_bits(TAG_UNDEFINED), callback, &[]);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let stages = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
+    if pipeline_ended_before_its_source(&stages) {
+        let err = scope.root_nanbox_f64(pipeline_premature_close_error());
+        // The last stage has finished: node reports no error on it.
+        for i in 0..rooted_array_len(&stages) - 1 {
+            destroy_stream(rooted_array_at(&stages, i), err.get_nanbox_f64());
+        }
+        if is_callable_value(callback.get_nanbox_f64()) {
+            call_listener_args(
+                f64::from_bits(TAG_UNDEFINED),
+                callback.get_nanbox_f64(),
+                &[err.get_nanbox_f64()],
+            );
+        }
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    if is_callable_value(callback.get_nanbox_f64()) {
+        call_listener_args(
+            f64::from_bits(TAG_UNDEFINED),
+            callback.get_nanbox_f64(),
+            &[],
+        );
     }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// The source has handed out everything it had, so its destinations may end.
+fn pipeline_source_delivered(source: f64) -> bool {
+    has_truthy_hidden(source, hidden_end_emitted_key())
+        || (stream_hidden_ended(source) && pending_readable_chunk_count(source) == 0)
+}
+
+/// The last stage finished, but some stage was ended by the program and not by
+/// its source: node's `pipe` in pipeline.js reports a destination that closes
+/// before its source `ended`. What the source still had to send is lost.
+pub(super) fn pipeline_ended_before_its_source(stages: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let last = rooted_array_len(stages) - 1;
+    (0..last).any(|i| {
+        get_hidden_value(rooted_array_at(stages, i), hidden_readable_flag_key()).is_some()
+            && !pipeline_source_delivered(rooted_array_at(stages, i))
+            && (i + 1 == last || writable_side_ended(rooted_array_at(stages, i + 1)))
+    })
 }
 
 pub(super) extern "C" fn pipeline_error_callback(
@@ -329,7 +369,7 @@ pub(super) fn add_pipeline_callback_listeners(
     let success = rooted_closure(
         &scope,
         crate::fn_info!(pipeline_success_callback, 0; with_declared(0)),
-        &[&state, callback],
+        &[&state, callback, stages],
     );
     add_pipeline_listener(
         success_stage.get_nanbox_f64(),
@@ -954,8 +994,11 @@ pub(super) fn start_pipeline_readable(stream: f64) {
     flush_pending_readable_chunks(stream.get_nanbox_f64());
     invoke_read_once(stream.get_nanbox_f64());
     schedule_readable_from_drain(stream.get_nanbox_f64());
-    if stream_hidden_ended(stream.get_nanbox_f64())
-        || has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key())
+    // Chunks that wait for 'drain' come first; the flow that hands out the last
+    // one ends the destinations. A destroyed source sends nothing any more.
+    if pipeline_source_delivered(stream.get_nanbox_f64())
+        || (stream_hidden_ended(stream.get_nanbox_f64())
+            && stream_destroyed(stream.get_nanbox_f64()))
     {
         end_pipe_destinations(stream.get_nanbox_f64());
     }

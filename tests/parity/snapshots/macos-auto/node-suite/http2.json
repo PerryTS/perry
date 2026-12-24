@@ -211,13 +211,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http2/test_gap_http2_wire_flow_control": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http2/test_gap_http2_wire_frame_errors": {
       "status": "parity_fail",
       "issue": null,

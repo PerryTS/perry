@@ -403,10 +403,45 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
 /// Create a Buffer from an array of numbers
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_from_array(arr_ptr: *const ArrayHeader) -> *mut BufferHeader {
-    buffer_from_array_with_brand(arr_ptr, crate::gc::GC_TYPE_BUFFER)
+    buffer_from_array_with_brand(arr_ptr, crate::gc::GC_TYPE_BUFFER, false)
 }
 
-fn buffer_from_array_with_brand(arr_ptr: *const ArrayHeader, brand: u8) -> *mut BufferHeader {
+/// The bytes of the first `len` elements of `arr`. An element's `valueOf` can
+/// collect and can change the array, so every read goes through the root.
+/// `list_first` reads every element before it converts the first one (a typed
+/// array's constructor lists its source's values); otherwise each element is
+/// read and converted in turn (`%TypedArray%.prototype.set`, `Buffer.from`).
+fn array_element_bytes(arr: *const ArrayHeader, len: u32, list_first: bool) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(len as usize);
+    // Converting a Number runs no code: only from the first other value on can
+    // the array move or change, and does the order of the reads show.
+    let done = crate::array::dense_number_prefix(arr, |n| bytes.push(buffer_byte_from_js_value(n)));
+    if done == len {
+        return bytes;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_raw_const_ptr(arr);
+    let get = |i: u32| {
+        source.with_const_ptr::<ArrayHeader, _>(|arr| crate::array::js_array_get_f64(arr, i))
+    };
+    if list_first {
+        let values: Vec<_> = (done..len).map(|i| scope.root_nanbox_f64(get(i))).collect();
+        for value in &values {
+            bytes.push(buffer_byte_from_js_value(value.get_nanbox_f64()));
+        }
+    } else {
+        for i in done..len {
+            bytes.push(buffer_byte_from_js_value(get(i)));
+        }
+    }
+    bytes
+}
+
+fn buffer_from_array_with_brand(
+    arr_ptr: *const ArrayHeader,
+    brand: u8,
+    list_first: bool,
+) -> *mut BufferHeader {
     // #6486: `clean_arr_ptr` (rather than a manual tag strip + raw deref)
     // follows the GC_FLAG_FORWARDED chain a `push`-grown array leaves at its
     // old address (#233). A caller holding the stale pre-grow pointer —
@@ -428,9 +463,7 @@ fn buffer_from_array_with_brand(arr_ptr: *const ArrayHeader, brand: u8) -> *mut 
         // whose logical length exceeds dense capacity (far slots live in
         // the named properties), so walking `length` raw slots reads out of
         // bounds; the getter bounds-checks and resolves far indices.
-        let bytes: Vec<u8> = (0..len)
-            .map(|i| buffer_byte_from_js_value(crate::array::js_array_get_f64(arr_ptr, i)))
-            .collect();
+        let bytes = array_element_bytes(arr_ptr, len, list_first);
 
         let buf = super::pool::place(brand, super::pool::Init::PoolCopy, len);
         super::store::set_length(buf as usize, len);
@@ -490,9 +523,7 @@ pub extern "C" fn js_buffer_from_arraybuffer_slice(
 /// marks the resulting buffer so it formats as `Uint8Array(N) [ ... ]`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_from_array(arr_ptr: *const ArrayHeader) -> *mut BufferHeader {
-    let buf = buffer_from_array_with_brand(arr_ptr, crate::gc::GC_TYPE_BUFFER_UINT8ARRAY);
-
-    buf
+    buffer_from_array_with_brand(arr_ptr, crate::gc::GC_TYPE_BUFFER_UINT8ARRAY, true)
 }
 
 /// Materialize non-Array Uint8Array sources through the shared TypedArray path.
@@ -670,10 +701,10 @@ pub extern "C" fn js_uint8array_new(val: f64) -> *mut BufferHeader {
                 return result.with_mut_ptr(|r| r);
             }
         }
-        // The raw helper requires an actual ArrayHeader layout.
-        if unsafe { crate::value::addr_class::try_read_gc_header(raw) }
-            .is_some_and(|header| crate::gc_type_is_array!(header.obj_type))
-        {
+        // An Array whose iteration nobody can observe lists exactly its
+        // elements. Any other one (its own `@@iterator`, an index getter) goes
+        // through the iterator below.
+        if crate::array::dense_spread_source(val).is_some() {
             return js_uint8array_from_array(raw as *const ArrayHeader);
         }
         return js_uint8array_from_source(val);

@@ -108,10 +108,10 @@ pub(in crate::commands::compile) fn is_commonjs(source: &str) -> bool {
 /// Does the file at `path` run as CommonJS? [`is_commonjs`] knows the export
 /// and `require` tokens. A file without one can still read the wrapper binding
 /// `exports` or `module` as a value (`var base64 = exports;` in
-/// @protobufjs/base64, `typeof exports` in UMD headers), redeclare
-/// `__dirname` or `__filename`, or `return` outside every function, and then
-/// the format is observable: an ES module has no such binding and no such
-/// `return`. Node decides it by the
+/// @protobufjs/base64, `typeof exports` in UMD headers) or redeclare
+/// `__dirname` or `__filename`, or `return` outside a function, and then the
+/// format is observable: an ES module has no such binding, and there the
+/// `return` is a syntax error. Node decides it by the
 /// declared format, then by syntax: a file that is not declared an ES module
 /// and has no ES module syntax (`import`/`export`, `import.meta`, top-level
 /// `await`) is CommonJS.
@@ -125,12 +125,13 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
             || !declared_module_format_is_esm(path)
                 .unwrap_or_else(|| has_top_level_await(source, path));
     }
-    !has_top_level_esm(&stripped)
+    (reads_free_wrapper_binding(&stripped)
+        || super::flat::redeclares_path_binding(source, path)
+        || (stripped.contains("return")
+            && super::flat::top_level_return(source, path) == Some(true)))
+        && !has_top_level_esm(&stripped)
         && !has_import_meta(&stripped)
         && declared_module_format_is_esm(path) != Some(true)
-        && (reads_free_wrapper_binding(&stripped)
-            || super::flat::redeclares_path_binding(source, path)
-            || (stripped.contains("return") && super::flat::returns_at_top_level(source, path)))
         && !(stripped.contains("await") && has_top_level_await(source, path))
 }
 

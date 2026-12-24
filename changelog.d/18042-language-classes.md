@@ -1,0 +1,5 @@
+- Fixed: an arrow in a class field, a constructor or a static block that reads `super` crashed or read the wrong class when it also captured a local.
+- Fixed: a function declaration that runs before a class of its block throws a `ReferenceError` when it uses the class, as Node does.
+- Fixed: a source with a body that is never closed (`{`, `for (;;) {`) is a `SyntaxError` in `eval` and at compile time. `eval("for (;;) {")` never returned.
+- Fixed: a decorator factory declared as an arrow in a `const` compiles.
+- Fixed: on macOS and Linux arm64, `err.stack` keeps the functions below a callback that the runtime calls through many of its own frames.

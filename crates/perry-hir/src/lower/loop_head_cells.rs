@@ -164,7 +164,7 @@ impl Pass<'_> {
             .filter(|id| self.class_cells.contains(id) && self.prelude.contains(id))
             .collect();
         if !cells.is_empty() {
-            let census = DeclCensus::of_body(&[], region);
+            let census = DeclCensus::of_body(&[], region, HashSet::new());
             cells.retain(|id| census.is_one_binding(*id));
         }
         let in_init_slot = match as_for(&region[region.len() - 1]) {

@@ -106,17 +106,27 @@ fn installed_export_begin(
     canonical_module: &'static str,
     canonical_property: &'static str,
 ) -> ExportStep {
-    if !super::callable_export_check::is_listed_callable_export(module, property) {
+    // A filled cell belongs to a member the module has: only a store on the
+    // namespace comes before it.
+    let cell = native_esm_export_cell(module, property);
+    if cell.is_none() && !super::callable_export_check::is_listed_callable_export(module, property)
+    {
         return ExportStep::Done(f64::from_bits(crate::value::TAG_UNDEFINED));
+    }
+    if let Some(value) = cell {
+        // No getter of the program can run: the cell read above still holds.
+        if !observe_writes || !native_namespace_member_is_written(module, property) {
+            return ExportStep::Done(value);
+        }
     }
     if observe_writes {
         if let Some(value) = native_namespace_user_value(module, property) {
             return ExportStep::Done(value);
         }
     }
-    let key = format!("{module}\0{property}");
-    if let Some(bits) = NATIVE_ESM_EXPORT_VALUES.with(|v| v.borrow().get(&key).copied()) {
-        return ExportStep::Done(f64::from_bits(bits));
+    // Read again: the probe above can run a getter and collect.
+    if let Some(value) = native_esm_export_cell(module, property) {
+        return ExportStep::Done(value);
     }
     // ESM aliases have separate live cells; the underlying callable is shared.
     let (module, property) = (canonical_module, canonical_property);
@@ -221,19 +231,45 @@ fn export_value(
     }
 }
 
+/// Out of line: every export's getter and call body carries `with_arguments`.
+#[cold]
+#[inline(never)]
+fn heap_cells(input: &[f64]) -> Vec<std::cell::UnsafeCell<f64>> {
+    input
+        .iter()
+        .map(|v| std::cell::UnsafeCell::new(*v))
+        .collect()
+}
+
 #[inline(always)]
-unsafe fn with_arguments<R>(args: *const f64, len: usize, f: impl FnOnce(*const f64) -> R) -> R {
+pub(crate) unsafe fn with_arguments<R>(
+    args: *const f64,
+    len: usize,
+    f: impl FnOnce(*const f64) -> R,
+) -> R {
     let input = if len == 0 {
         &[]
     } else {
         std::slice::from_raw_parts(args, len)
     };
-    let cells: Vec<std::cell::UnsafeCell<f64>> = input
-        .iter()
-        .map(|v| std::cell::UnsafeCell::new(*v))
-        .collect();
+    if len == 0 {
+        return f(std::ptr::NonNull::<f64>::dangling().as_ptr());
+    }
+    // The usual argument counts need no heap block. Declared before the
+    // scope: the roots are dropped before the cells they name.
+    let few = [const { std::cell::UnsafeCell::new(0.0f64) }; 4];
+    let many: Vec<std::cell::UnsafeCell<f64>>;
+    let cells = if len <= few.len() {
+        for (cell, value) in few.iter().zip(input) {
+            *cell.get() = *value;
+        }
+        &few[..len]
+    } else {
+        many = heap_cells(input);
+        &many[..]
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
-    for cell in &cells {
+    for cell in cells {
         scope.root_nanbox_cell(cell);
     }
     f(cells.as_ptr().cast::<f64>())
@@ -288,14 +324,14 @@ pub(crate) fn selected_value(
         }
     }
     let live = native_module_constant_is_live(module, property);
-    let key = format!("{module}\0{property}");
     if !live {
-        if let Some(bits) = NATIVE_ESM_EXPORT_VALUES.with(|v| v.borrow().get(&key).copied()) {
-            return f64::from_bits(bits);
+        if let Some(value) = native_esm_export_cell(module, property) {
+            return value;
         }
     }
     let value = initialize();
     if !live && value.to_bits() != crate::value::TAG_UNDEFINED {
+        let key = format!("{module}\0{property}");
         NATIVE_ESM_EXPORT_VALUES.with(|v| {
             v.borrow_mut().insert(key, value.to_bits());
         });

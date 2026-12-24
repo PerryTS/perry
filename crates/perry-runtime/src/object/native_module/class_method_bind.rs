@@ -295,6 +295,25 @@ pub(super) fn build_bound_method_closure_with_private_brand(
     method_name_len: usize,
     private_brand: Option<f64>,
 ) -> f64 {
+    let info = &crate::closure::BOUND_METHOD_INFO;
+    build_bound_closure(
+        info,
+        instance,
+        method_name_ptr,
+        method_name_len,
+        private_brand,
+    )
+}
+
+/// [`build_bound_method_closure_with_private_brand`] for the bound-method kind
+/// `info`, which decides how a call finds its body.
+pub(super) fn build_bound_closure(
+    info: &'static crate::closure::JsFunctionInfo,
+    instance: f64,
+    method_name_ptr: *const u8,
+    method_name_len: usize,
+    private_brand: Option<f64>,
+) -> f64 {
     // `js_closure_alloc` can collect before it returns, so keep the receiver
     // live across that allocation. The metadata installation below allocates a
     // string for `.name` and can collect again; keep the newly-created closure
@@ -306,7 +325,6 @@ pub(super) fn build_bound_method_closure_with_private_brand(
     let scope = crate::gc::RuntimeHandleScope::new();
     let instance_handle = scope.root_nanbox_f64(instance);
     let private_brand_handle = private_brand.map(|brand| scope.root_nanbox_f64(brand));
-    let info = &crate::closure::BOUND_METHOD_INFO;
     let fourth = private_brand_handle;
     #[cfg(feature = "native-host-objects")]
     let (info, fourth) = if fourth.is_none() && !method_name_ptr.is_null() && method_name_len != 0 {
