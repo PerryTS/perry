@@ -963,13 +963,17 @@ unsafe fn sort_array_receiver(
     // elements sort to the very end (after all defined values) WITHOUT the
     // comparator / ToString ever running for them. Detect their presence up
     // front; a dense, all-defined array keeps the fast in-place path.
+    // An object among the elements: its conversion to a string can change the
+    // receiver, so the default sort works on a copy too.
     let mut has_special = false;
+    let mut has_object = false;
     for i in 0..length {
         let bits = (*elements_ptr.add(i)).to_bits();
         if bits == crate::value::TAG_HOLE || is_undefined_bits(bits) {
             has_special = true;
             break;
         }
+        has_object |= crate::value::is_reference_bits(bits);
     }
     if has_special {
         // Gather defined (non-hole, non-undefined) elements into a rooted
@@ -1007,12 +1011,26 @@ unsafe fn sort_array_receiver(
         return publish_sorted_values(&arr_handle, &temp, count, undef_count, length, None);
     }
 
+    let copied = || {
+        let temp = RootedArrayElems::new(&scope, js_array_alloc_with_length(length as u32));
+        // Re-derive after the temp allocation above (which can GC).
+        let arr = arr_handle.get_raw_mut_ptr::<ArrayHeader>();
+        let recv_elems = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let dest = crate::array::array_elements_ptr(temp.arr() as *const ArrayHeader) as *mut f64;
+        // GC_STORE_AUDIT(BARRIERED): initializing the private snapshot has no
+        // safepoint before the layout/remembered-edge rebuild immediately below.
+        std::ptr::copy_nonoverlapping(recv_elems, dest, length);
+        rebuild_array_layout(temp.arr());
+        temp
+    };
+    if cmp.is_none() && has_object {
+        let temp = copied();
+        sort_default_rooted(&temp, length);
+        return publish_sorted_values(&arr_handle, &temp, length, 0, length, None);
+    }
     let Some(c) = cmp else {
-        // Dense all-defined default sort: rank-permutation on owned string
-        // keys over the rooted receiver — a user `toString` can allocate and
-        // sweep/move the array mid-key-materialization, so element bits are
-        // only ever read fresh from the rooted handle. A throwing `toString`
-        // unwinds during the key pass, leaving the elements untouched.
+        // Dense default sort of primitives, in place: rank-permutation on
+        // owned string keys over the rooted receiver.
         let vals = RootedArrayElems::new(&scope, arr);
         sort_default_rooted(&vals, length);
         return vals.arr();
@@ -1025,17 +1043,7 @@ unsafe fn sort_array_receiver(
     // The merge engine moves only indices; every comparison reads the source
     // through its current handle after any prior callback moved its values.
     let cmp_handle = cmp_handle.unwrap();
-    let temp = RootedArrayElems::new(&scope, js_array_alloc_with_length(length as u32));
-    {
-        // Re-derive after the temp allocation above (which can GC).
-        let arr = arr_handle.get_raw_mut_ptr::<ArrayHeader>();
-        let recv_elems = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
-        let dest = crate::array::array_elements_ptr(temp.arr() as *const ArrayHeader) as *mut f64;
-        // GC_STORE_AUDIT(BARRIERED): initializing the private snapshot has no
-        // safepoint before the layout/remembered-edge rebuild immediately below.
-        std::ptr::copy_nonoverlapping(recv_elems, dest, length);
-    }
-    rebuild_array_layout(temp.arr());
+    let temp = copied();
     // Consume the permutation directly while its workspace is still rooted.
     // The source stays immutable; this avoids permuting/rebuilding it only
     // to copy it into the receiver. Exotic write-back may call setters and

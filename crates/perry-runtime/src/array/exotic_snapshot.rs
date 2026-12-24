@@ -24,15 +24,27 @@ use super::*;
 /// result). Getters can run and collect: the receiver and the result are
 /// rooted, and the returned pointer is the result's address after the last
 /// collection point.
-#[cold]
-#[inline(never)]
 pub(super) unsafe fn exotic_snapshot(
     arr: *const ArrayHeader,
     keep_holes: bool,
 ) -> *mut ArrayHeader {
+    exotic_snapshot_to(arr, (*arr).length, keep_holes)
+}
+
+/// [`exotic_snapshot`] of the elements `[0, len)`: the length a method read
+/// before the conversion of an argument changed the receiver.
+///
+/// # Safety
+/// As for [`exotic_snapshot`].
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn exotic_snapshot_to(
+    arr: *const ArrayHeader,
+    len: u32,
+    keep_holes: bool,
+) -> *mut ArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_mut_ptr(arr as *mut ArrayHeader);
-    let len = (*arr).length;
     let out = scope.root_raw_mut_ptr(js_array_alloc(len));
     {
         let out = out.with_mut_ptr::<ArrayHeader, _>(|out_ptr| out_ptr);
