@@ -142,7 +142,15 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
         }
         None => live,
     };
+    let resolved = proven
+        .then(|| crate::expr::ta_resolve::slots(ctx, id, kind))
+        .flatten();
     let data = match (fixed.and_then(|f| f.native), &shared) {
+        // R-TA-RESOLVE-ONCE: known since the binding was made.
+        _ if resolved.is_some() => {
+            let (_, data_slot) = resolved.expect("resolved");
+            ctx.block().load(I64, &data_slot)
+        }
         (Some(native), _) => {
             let address = crate::expr::typed_element::owner_address(ctx.block(), &boxed);
             crate::expr::fixed_owner::data_base(ctx.block(), &address, native)
