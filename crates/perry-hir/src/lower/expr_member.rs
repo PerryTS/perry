@@ -1800,16 +1800,13 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         }
     }
 
-    // TextEncoder / TextDecoder property access
+    // TextDecoder property access. `encoder.encoding` is an ordinary read: a
+    // constant would drop the receiver.
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
         let obj_name = obj_ident.sym.to_string();
         if let ast::MemberProp::Ident(prop_ident) = &member.prop {
             let prop_name = prop_ident.sym.as_ref();
-            let is_text_encoder = ctx.local_is_builtin_instance(&obj_name, "TextEncoder");
             let is_text_decoder = ctx.local_is_builtin_instance(&obj_name, "TextDecoder");
-            if is_text_encoder && prop_name == "encoding" {
-                return Ok(Expr::String("utf-8".to_string()));
-            }
             if is_text_decoder {
                 match prop_name {
                     "encoding" => {

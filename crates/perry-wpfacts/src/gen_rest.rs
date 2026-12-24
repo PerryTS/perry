@@ -997,7 +997,6 @@ impl<'a> Gen<'a> {
             }
             Expr::DateValueOf(..) => self.receiver_method(fx, e, "valueOf"),
             Expr::DateToString(..) => self.receiver_method(fx, e, "toString"),
-            Expr::DateToUTCString(..) => self.receiver_method(fx, e, "toUTCString"),
             // Static Date conversions do not read a receiver. parse
             // ToString's one operand; UTC ToNumber's at most 7 components.
             Expr::DateNow => self.prim_node(prim::NUM),
@@ -1559,6 +1558,7 @@ impl<'a> Gen<'a> {
             | Expr::DateToLocaleString { .. }
             | Expr::DateToLocaleTimeString { .. }
             | Expr::DateToTimeString { .. }
+            | Expr::DateToUTCString { .. }
             | Expr::MapDelete { .. }
             | Expr::MapGet { .. }
             | Expr::MapHas { .. }
