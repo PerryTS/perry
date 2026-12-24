@@ -70,7 +70,7 @@ unsafe fn property(object: f64, name: &str) -> f64 {
 }
 
 /// A closure over the traced values `captures`.
-fn capturing(
+pub(super) fn capturing(
     info: *const JsFunctionInfo,
     captures: &[perry_runtime::gc::RuntimeHandle<'_>],
 ) -> *mut ClosureHeader {
@@ -81,7 +81,7 @@ fn capturing(
     closure
 }
 
-fn captured(closure: *const ClosureHeader, index: u32) -> f64 {
+pub(super) fn captured(closure: *const ClosureHeader, index: u32) -> f64 {
     f64::from_bits(js_closure_get_capture_ptr(closure, index) as u64)
 }
 

@@ -1,5 +1,6 @@
 //! `ReadableStreamDefaultReader`: `read()`, `releaseLock()`, `closed`, `cancel()`, and the async iterator over a readable stream.
 
+use super::from_source::{captured, capturing};
 use super::{
     box_promise, build_iter_result, byob, close_pending, js_array_alloc, js_array_push,
     js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr, js_object_alloc,
@@ -128,6 +129,18 @@ pub(super) extern "C" fn readable_stream_iterator_next(
     if !iterator_holds_lock(reader.get_nanbox_f64()) {
         return resolved_done_promise();
     }
+    if let Some(returned) = state::iterator_return(ReaderRef(stream_id(reader.get_nanbox_f64()))) {
+        let returned = scope.root_raw_mut_ptr(returned);
+        let done = js_closure_alloc(
+            perry_runtime::fn_info!(readable_stream_iterator_cancelled, 1; with_declared(1)),
+            0,
+        );
+        let ended = js_promise_then(returned.get_raw_mut_ptr(), done, done);
+        let ended = scope.root_raw_mut_ptr(ended);
+        let reader = ReaderRef(stream_id(reader.get_nanbox_f64()));
+        state::set_iterator_return(reader, ended.get_raw_mut_ptr());
+        return box_promise(ended.get_raw_mut_ptr());
+    }
     unsafe {
         let read = scope.root_raw_mut_ptr(js_reader_read(reader.get_nanbox_f64()));
         let promise = read.get_raw_mut_ptr::<Promise>();
@@ -170,6 +183,46 @@ unsafe fn is_done(reader: f64, result: f64) -> bool {
     }
 }
 
+/// A `return()` waits for the reads that `next()` parked: their chunks still
+/// arrive, and `method`, the `return()` itself, runs again after the last one.
+/// `None` when no read is parked.
+unsafe fn return_after_reads(method: *const ClosureHeader, reason: f64) -> Option<f64> {
+    let reader = ReaderRef(stream_id(closure_capture_value_get(method)));
+    let stream = RsRef(reader_rec(reader).filter(|r| r.locked)?.stream_handle);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let read = with_rs(stream, |s| s.last_read_request()).flatten()?;
+    // The calls settle in order: another one behind a `return()` waits for it.
+    let last = scope.root_raw_mut_ptr(state::iterator_return(reader).unwrap_or(read));
+    let method = scope.root_nanbox_u64(JSValue::pointer(method as *const u8).bits());
+    let reason = scope.root_nanbox_f64(reason);
+    let resume = capturing(
+        perry_runtime::fn_info!(readable_stream_iterator_resume_return, 1; with_declared(1)),
+        &[method, reason],
+    );
+    let returned = js_promise_then(last.get_raw_mut_ptr(), resume, resume);
+    let returned = scope.root_raw_mut_ptr(returned);
+    let method = perry_runtime::value::js_nanbox_get_pointer(method.get_nanbox_f64());
+    let reader = closure_capture_value_get(method as *const ClosureHeader);
+    state::set_iterator_return(ReaderRef(stream_id(reader)), returned.get_raw_mut_ptr());
+    Some(box_promise(returned.get_raw_mut_ptr()))
+}
+
+extern "C" fn readable_stream_iterator_resume_return(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _read: f64,
+) -> f64 {
+    let [method, reason] = [0, 1].map(|i| captured(closure, i));
+    let method = perry_runtime::value::js_nanbox_get_pointer(method) as *const ClosureHeader;
+    unsafe {
+        super::js_closure_call1(
+            method,
+            perry_runtime::closure::plain_call_receiver(),
+            reason,
+        )
+    }
+}
+
 /// `return()` of the iterator, which a `break` calls: the source is cancelled
 /// before the lock is released.
 extern "C" fn readable_stream_iterator_return(
@@ -177,6 +230,9 @@ extern "C" fn readable_stream_iterator_return(
     _this: perry_runtime::closure::JsThis,
     reason: f64,
 ) -> f64 {
+    if let Some(waiting) = unsafe { return_after_reads(closure, reason) } {
+        return waiting;
+    }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reader = scope.root_nanbox_f64(closure_capture_value_get(closure));
     if !iterator_holds_lock(reader.get_nanbox_f64()) {
@@ -209,7 +265,11 @@ extern "C" fn readable_stream_iterator_cancelled(
 extern "C" fn readable_stream_iterator_release(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
+    reason: f64,
 ) -> f64 {
+    if let Some(waiting) = unsafe { return_after_reads(closure, reason) } {
+        return waiting;
+    }
     unsafe { js_reader_release_lock(closure_capture_value_get(closure)) };
     resolved_done_promise()
 }
@@ -266,7 +326,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
     set_method(
         1,
         capturing_reader(if prevent_cancel {
-            perry_runtime::fn_info!(readable_stream_iterator_release, 0; with_declared(0))
+            perry_runtime::fn_info!(readable_stream_iterator_release, 1; with_declared(0))
         } else {
             perry_runtime::fn_info!(readable_stream_iterator_return, 1; with_declared(0))
         }),

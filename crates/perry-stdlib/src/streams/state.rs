@@ -470,6 +470,12 @@ impl ReadableStreamData {
         objects::queue_len(self.obj(), rs_slot::READ_REQUESTS)
     }
 
+    pub(super) fn last_read_request(&self) -> Option<*mut Promise> {
+        let last = self.read_request_count().checked_sub(1)?;
+        let last = objects::queue_get(self.obj(), rs_slot::READ_REQUESTS, last);
+        Some(promise_of(last))
+    }
+
     /// Detach every pending read request: a JS array value (walk it with
     /// `objects::array_len` / `array_get` + [`promise_of`]; keep it in a
     /// local, never on the Rust heap).
@@ -1466,8 +1472,23 @@ pub(super) fn mark_iterator(r: ReaderRef) {
 }
 
 pub(super) fn reader_is_iterator(r: ReaderRef) -> bool {
-    reader_object(r)
-        .is_some_and(|(obj, _)| objects::slot(obj, reader_slot::ITERATOR).to_bits() == TAG_TRUE)
+    reader_object(r).is_some_and(|(obj, _)| {
+        objects::slot(obj, reader_slot::ITERATOR).to_bits() == TAG_TRUE
+            || iterator_return(r).is_some()
+    })
+}
+
+/// The last call of the iterator of `r`, once a `return()` waits for a parked
+/// read.
+pub(super) fn iterator_return(r: ReaderRef) -> Option<*mut Promise> {
+    let promise = promise_of(objects::slot(reader_object(r)?.0, reader_slot::ITERATOR));
+    (!promise.is_null()).then_some(promise)
+}
+
+pub(super) fn set_iterator_return(r: ReaderRef, promise: *mut Promise) {
+    if let Some((obj, _)) = reader_object(r) {
+        objects::set_slot(obj, reader_slot::ITERATOR, promise_value(promise));
+    }
 }
 
 /// Give the reader `r` another `closed` promise.
