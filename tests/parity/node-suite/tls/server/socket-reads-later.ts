@@ -1,0 +1,70 @@
+// What a client sends waits until the program reads from the accepted socket.
+import * as fs from "node:fs";
+import * as tls from "node:tls";
+import { once } from "node:events";
+import { join } from "node:path";
+
+const fixtures = join(import.meta.dirname, "../fixtures");
+const cert = fs.readFileSync(join(fixtures, "localhost-cert.pem"));
+const key = fs.readFileSync(join(fixtures, "localhost-key.pem"));
+
+type Log = (...parts: unknown[]) => void;
+const count = (s: any, log: Log) => {
+  let n = 0;
+  s.on("data", (d: Buffer) => { n += d.length; });
+  s.on("end", () => log("end", n));
+};
+const cases: [string, (socket: any, log: Log) => void, any?][] = [
+  ["paused", (s, log) => {
+    log(s.readableFlowing, s.isPaused(), s.pause() === s, s.readableFlowing, s.isPaused());
+    setTimeout(() => { count(s, log); log(s.readableFlowing); log(s.resume() === s, s.readableFlowing); }, 40);
+  }],
+  ["no listener yet", (s, log) => setTimeout(() => { log(s.readableLength); count(s, log); }, 40)],
+  ["resumed without a listener", (s, log) => { s.on("end", () => log("end")); s.resume(); }],
+  ["large", (s, log) => { s.pause(); setTimeout(() => { count(s, log); s.resume(); }, 60); }, { size: 5_000_000 }],
+  ["one chunk at a time", (s, log) => {
+    let n = 0;
+    s.on("data", (d: Buffer) => { n += d.length; s.pause(); setTimeout(() => s.resume(), 1); });
+    s.on("end", () => log("end", n));
+  }, { size: 1_000_000 }],
+  ["read()", (s, log) => setTimeout(() => {
+    s.on("end", () => log("end"));
+    log(s.read(2)?.toString(), s.read()?.toString(), s.read());
+  }, 40)],
+  ["readable", (s, log) => {
+    let text = "";
+    s.on("readable", () => { for (let d; (d = s.read()) !== null;) text += d; });
+    s.on("end", () => log("end", text));
+  }],
+  ["answer after a late read", (s, log) => setTimeout(() => { count(s, log); s.on("end", () => s.write("answer")); }, 40)],
+  ["half open", (s, log) => setTimeout(() => {
+    count(s, log);
+    s.on("end", () => setTimeout(() => s.end("answer"), 20));
+  }, 40), { allowHalfOpen: true }],
+  ["destroyed while paused", (s, log) => { s.pause(); s.on("end", () => log("end")); setTimeout(() => s.destroy(), 40); }],
+  ["destroyed in 'data'", (s, log) => s.on("data", (d: Buffer) => { log("data", d.length > 0); s.destroy(); })],
+];
+
+for (const [name, act, how = {}] of cases) {
+  const lines: string[] = [];
+  const log: Log = (...parts) => { lines.push(parts.map(String).join(" ")); };
+  const server = tls.createServer({ key, cert, allowHalfOpen: how.allowHalfOpen }, (socket: any) => {
+    socket.on("error", () => {});
+    socket.on("close", () => log("close"));
+    act(socket, log);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as any;
+  const client: any = tls.connect({ port, host: "127.0.0.1", rejectUnauthorized: false }, () => {
+    client.end(how.size ? Buffer.alloc(how.size, "x") : "hello");
+  });
+  let text = "";
+  client.on("error", () => {});
+  client.on("data", (d: Buffer) => { text += d; });
+  await new Promise<void>((done) => client.on("close", () => done()));
+  server.close();
+  await once(server, "close");
+  await new Promise((done) => setTimeout(done, 10));
+  console.log(`${name}:`, lines.join(" | "), "| client", text);
+}

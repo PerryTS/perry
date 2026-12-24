@@ -105,6 +105,7 @@ pub(super) fn register_listener(
     prepend: bool,
 ) {
     ensure_tls_gc_scanner_registered();
+    flow::listener_added(handle, &name);
     let mut all = listeners().lock().unwrap();
     let events = all.entry(handle).or_default();
     let listener = Listener { callback, once };
@@ -282,6 +283,22 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
         call_value(cb.get_nanbox_f64(), this, &values);
     }
     true
+}
+
+/// Run a listener from the event loop: what it throws is an uncaught exception,
+/// and the events after it still arrive.
+pub(super) fn caught(run: impl FnOnce() -> f64) {
+    if let Err(error) = perry_runtime::exception::catch_js_throw(run) {
+        perry_ext_net::native_transport::uncaught(error);
+    }
+}
+
+/// `emit` from the event loop.
+pub(super) unsafe fn notify(handle: i64, name: &EventName, args: &[f64]) {
+    caught(|| {
+        emit(handle, name, args);
+        undefined()
+    });
 }
 
 pub(super) unsafe fn dispatch_event(handle: i64, method: &str, args: &[f64]) -> f64 {
