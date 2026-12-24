@@ -155,8 +155,8 @@ crate::perry_thread_local! {
     /// monkey-patching like Next.js's
     /// `require('node:timers').setImmediate = patched` must store and win
     /// subsequent property reads instead of throwing read-only.
-    static NATIVE_NAMESPACE_PROP_OVERRIDES: RefCell<HashMap<String, u64>> =
-        RefCell::new(HashMap::new());
+    static NATIVE_NAMESPACE_PROP_OVERRIDES: RefCell<HashMap<String, u64, crate::fast_hash::AHashState>> =
+        RefCell::new(HashMap::default());
     /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in creation order, the
     /// order `Object.keys` lists a namespace's added properties in.
     static NATIVE_NAMESPACE_OVERRIDE_ORDER: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -603,17 +603,13 @@ pub(crate) fn worker_messaging_constructor_value(module: &str, property: &str) -
 /// its realm; values already handed out stay valid.
 pub(crate) fn forget_image_run_values() -> usize {
     let mut forgotten = 0usize;
+    NATIVE_MODULE_ACCESSOR_EXPORTS.with(|m| {
+        let mut m = m.borrow_mut();
+        forgotten += m.len();
+        m.clear();
+    });
     for map in [
-        NATIVE_MODULE_ACCESSOR_EXPORTS.erase(),
         NATIVE_NAMESPACE_PROP_OVERRIDES.erase(),
-    ] {
-        map.with(|m| {
-            let mut m = m.borrow_mut();
-            forgotten += m.len();
-            m.clear();
-        });
-    }
-    for map in [
         NATIVE_MODULE_NAMESPACES.erase(),
         NATIVE_ESM_EXPORT_VALUES.erase(),
     ] {

@@ -333,6 +333,12 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         DOUBLE,
         &[PTR, I64, PTR, I64],
     );
+    module.declare_function("js_native_module_default_namespace", DOUBLE, &[PTR, I64]);
+    module.declare_function(
+        "js_native_namespace_member",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, I64, PTR],
+    );
     module.declare_function(
         "js_native_module_esm_export_value",
         DOUBLE,

@@ -160,6 +160,7 @@ mod ui_styling;
 mod ui_tables;
 pub(crate) mod web_ffi;
 mod web_storage;
+mod written_member;
 
 use buffer_intrinsic::{try_emit_buffer_equals_intrinsic, try_emit_buffer_read_intrinsic};
 use builtin::lower_builtin_new;
@@ -1080,6 +1081,11 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
         if let Some(v) = console_promise::try_lower_closure_call_fallthrough(ctx, callee, args)? {
             return Ok(v);
         }
+    }
+
+    // A member of a node module or of a builtin that the program writes.
+    if let Some(v) = written_member::try_lower_written_member_call(ctx, callee, args)? {
+        return Ok(v);
     }
 
     // String / array / class / Map / Set / Promise / fetch / static /

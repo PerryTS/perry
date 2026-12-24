@@ -827,6 +827,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     for install in crate::nm_install::namespace_value_dependencies(module_name) {
                         ctx.block().call_void(install, &[]);
                     }
+                    if let Some(name) = crate::native_export_value::default_namespace(module_name) {
+                        let idx = ctx.strings.intern(name);
+                        let bytes = format!("@{}", ctx.strings.entry(idx).bytes_global);
+                        return Ok(ctx.block().call(
+                            DOUBLE,
+                            "js_native_module_default_namespace",
+                            &[(PTR, &bytes), (I64, &name.len().to_string())],
+                        ));
+                    }
                 }
                 // `fs.promises` is backed by the `fs_promises` submodule
                 // registry, not the parent fs dispatch bucket. Direct

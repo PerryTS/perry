@@ -404,7 +404,13 @@ pub(in crate::lower) fn written_node_member_callee(
     fn roots_native_module(e: &Expr) -> bool {
         match e {
             Expr::NativeModuleRef(_) => true,
-            Expr::PropertyGet { object, .. } => roots_native_module(object),
+            // `(process as any).cwd()` reads the global by its name.
+            Expr::PropertyGet {
+                object, property, ..
+            } => {
+                roots_native_module(object)
+                    || property == "process" && matches!(object.as_ref(), Expr::GlobalGet(_))
+            }
             _ => false,
         }
     }
