@@ -390,3 +390,40 @@ console.log(s);
     let off = entry(&function_of(source, "shift", &[("PERRY_REGION_PAIR", "0")]));
     assert!(off.contains("fptosi"), "{off}");
 }
+
+/// An argument that is an element or `undefined` crosses a direct call in an
+/// integer register, and the callee's own copy of it takes that register, not
+/// a double (R-INT-ARG).
+#[test]
+fn an_integer_argument_crosses_in_a_register() {
+    let source = r#"
+function find(pages: Uint32Array, root: number, k: number): number {
+  let p = root;
+  for (let d = 0; d < 9; d++) {
+    const g = p * 4096;
+    if (pages[g] === 1) return p;
+    let lo = 1, hi = pages[g + 1];
+    while (lo < hi) {
+      const m = (lo + hi) >>> 1;
+      if (pages[g + 4 + 2 * m] <= k) lo = m + 1;
+      else hi = m;
+    }
+    p = pages[g + 5 + 2 * (lo - 1)];
+  }
+  return p;
+}
+const pages = new Uint32Array(1 << 16), st = new Uint32Array(2);
+pages[4096] = 1; pages[1] = 3; pages[5] = 1; pages[7] = 1; pages[9] = 1;
+let s = 0;
+for (let i = 0; i < Number(process.argv[2] ?? 9); i++) s += find(pages, st[i], i);
+console.log(s);
+"#;
+    let registers = |env: &[(&str, &str)]| {
+        let ir = function_of(source, "find", env);
+        let define = ir.lines().next().unwrap_or_default().to_owned();
+        define.matches("i64 %arg").count()
+    };
+    // The array's pointer, and the page number.
+    assert_eq!(registers(&[]), 2);
+    assert_eq!(registers(&[("PERRY_INT_ARG", "0")]), 1);
+}
