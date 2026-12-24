@@ -1,0 +1,6 @@
+- Fixed: a derived constructor that calls `super()` in an arrow function and then reads `this` threw `Must call super constructor in derived class`.
+- Fixed: `super()` used as a value is `this`. It was `undefined`.
+- Fixed: a derived constructor that completes without calling `super()` in any of its arrows, and without returning an object, throws a `ReferenceError`.
+- Fixed: `this[key] = value` before `super()` throws even when the key or the value calls `super()`.
+- Fixed: a derived constructor that can call `super()` in an arrow or, on another path, in its own body binds `this` on both paths, and throws a `ReferenceError` when it completes on a path without either.
+- Fixed: when a parent constructor stores a field only on some paths, and the subclass calls `super()` in an arrow, an `if` or a `try`, a field of the instance read as `undefined` or as the value of another field.

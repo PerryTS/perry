@@ -17,11 +17,17 @@ from test_release_assets import ReleaseAssetTests
 
 ROOT = Path(__file__).resolve().parents[3]
 JOBS = yaml.safe_load((ROOT / '.github/workflows/release-packages.yml').read_text())['jobs']
+LLVM_STEPS = yaml.safe_load(
+    (ROOT / '.github/actions/setup-llvm23/action.yml').read_text())['runs']['steps']
 SHA, BASE = 'a' * 40, 'b' * 40
 
 
 def step(job, name):
     return next(s['run'] for s in JOBS[job]['steps'] if s.get('name', '').startswith(name))
+
+
+def llvm_step(name):
+    return next(s['run'] for s in LLVM_STEPS if s['name'].startswith(name))
 
 
 def shell(script, *args, cwd=ROOT, env=None):
@@ -363,157 +369,141 @@ npm() { printf '%s\n' "$*" >> "$CALLS"; }
             self.assertIn('publish ./platform.tgz', calls)
             self.assertNotIn('publish ./wrapper.tgz', calls)
 
-    def test_intel_llvm_kegs_are_kept_whole_and_relinked(self):
-        action = yaml.safe_load((ROOT / '.github/actions/setup-llvm23/action.yml').read_text())
-        steps = {s['name'].removesuffix(' (macOS x86_64)'): s for s in action['runs']['steps']}
-        names = list(steps)
-        make_name, adopt, pack = (steps[n]['run'] for n in (
-            'LLVM 23 keg name', 'Adopt LLVM 23 kegs', 'Pack LLVM 23 kegs'))
-        install = steps['LLVM 23 (macOS, brew)']
-        # The save follows the install and the pack, before anything else can fail.
-        first = names.index('LLVM 23 (macOS, brew)')
-        self.assertEqual(names[first + 1:first + 3], ['Pack LLVM 23 kegs', 'Save LLVM 23 kegs'])
-        self.assertEqual(steps['Save LLVM 23 kegs']['if'],
-                         "steps.llvm-kegs-pack.outputs.packed == 'true'")
-        guard = steps['Pack LLVM 23 kegs']['if']
-        self.assertIn("&& github.ref == 'refs/heads/main'", guard)
-        self.assertIn('&& contains(fromJSON(\'["schedule", "push", "workflow_dispatch"]\'), '
-                      'github.event_name)', guard)
-        # The formulae and the name come from one homebrew-core commit, on Intel only.
-        self.assertRegex(action['inputs']['homebrew-core']['default'], r'^[0-9a-f]{40}$')
-        self.assertEqual(steps['LLVM 23 keg name']['env']['CORE_PIN'], '${{ inputs.homebrew-core }}')
-        self.assertEqual(install['env']['CORE_PIN'],
-                         "${{ runner.arch == 'X64' && inputs.homebrew-core || '' }}")
-        name = '${{ steps.llvm-kegs.outputs.name }}'
-        download, save = steps['Download LLVM 23 kegs'], steps['Save LLVM 23 kegs']
-        self.assertEqual((download['env']['KEGS'], save['with']['name']), (name, name))
-        self.assertIs(download['continue-on-error'], True)
-        self.assertEqual(steps['Adopt LLVM 23 kegs']['if'],
-                         "steps.llvm-kegs-download.outputs.downloaded == 'true'")
+    def test_intel_llvm_is_saved_before_anything_else_can_cut_the_job(self):
+        steps = {s['name'].removesuffix(' (macOS x86_64)'): s for s in LLVM_STEPS}
+        self.assertEqual(list(steps)[:5], [
+            'Download LLVM 23 archive', 'Unpack or build LLVM 23', 'Pack LLVM 23', 'Save LLVM 23',
+            'LLVM 23 (macOS, brew)'])
+        download, build, pack, save, brew = list(steps.values())[:5]
+        for optional in (download, build, pack, save):
+            self.assertIs(optional['continue-on-error'], True)
+        for intel_only in (download, build):
+            self.assertEqual(intel_only['if'], "runner.os == 'macOS' && runner.arch == 'X64'")
+        self.assertEqual(brew['env'], {'PREFIX': '${{ steps.llvm-build.outputs.prefix }}'})
+        self.assertEqual(
+            pack['if'],
+            "(steps.llvm-build.outputs.built == 'true' || (steps.llvm-build.outputs.prefix != ''"
+            " && steps.llvm-download.outputs.old == 'true')) && github.ref == 'refs/heads/main'"
+            ' && contains(fromJSON(\'["schedule", "push", "workflow_dispatch"]\'), github.event_name)')
+        self.assertEqual(save['if'], "steps.llvm-pack.outputs.packed == 'true'")
         self.assertTrue(save['uses'].endswith('/upload-artifact'))
-        self.assertEqual(save['with']['path'], '${{ runner.temp }}/llvm23-kegs.tar')
+        self.assertEqual(save['with']['path'], '${{ runner.temp }}/llvm23.tar')
         self.assertEqual((save['with']['retention-days'], save['with']['overwrite']), (90, True))
+        # The recipe names the archive: other flags or another LLVM, another name.
+        recipe = '.github/actions/setup-llvm23/build-llvm-macos.sh'
+        self.assertTrue((ROOT / recipe).is_file())
+        name = "llvm23-macos-x86_64-${{ hashFiles('" + recipe + "') }}"
+        self.assertEqual((download['env']['NAME'], save['with']['name']), (name, name))
         for job in ('prime-macos-x86_64-cache', 'build'):
             self.assertEqual(JOBS[job]['permissions'], {'contents': 'read', 'actions': 'read'})
-        # The kegs are an artifact of the release run, and no release asset.
+        # LLVM is an artifact of the release run, and no release asset.
         for job in JOBS.values():
             for used in job.get('steps', ()):
                 if used.get('uses', '').endswith('/download-artifact') and 'name' not in used['with']:
-                    self.assertRegex(used['with']['pattern'], r'^(!llvm23-kegs-\*|(?!llvm|\*).+)$')
-        # Unusable kegs do not fail the job: the install runs unless they were adopted.
-        self.assertIs(steps['Adopt LLVM 23 kegs']['continue-on-error'], True)
-        self.assertEqual(install['env']['KEGS_PREFIX'],
-                         '${{ steps.llvm-kegs-adopt.outputs.prefix }}')
-        self.assertTrue(guard.startswith(
-            "(steps.llvm-install.outputs.pinned == 'true' || (steps.llvm-kegs-adopt.outputs.prefix"
-            " != '' && steps.llvm-kegs-download.outputs.old == 'true')) && "), guard)
-        # Like brew: unlink acts on the keg opt/ names, and link refuses while
-        # another version is linked.
-        brew = r'''#!/bin/bash
-name="${!#}"
-case "$1" in
-  --prefix) echo "$PREFIX" ;;
-  unlink) [[ $(readlink "$PREFIX/opt/$name") == "../Cellar/$(cat "$PREFIX/linked/$name")" ]] \
-    && rm "$PREFIX/linked/$name"; exit 0 ;;
-  link) [[ ! -e $PREFIX/linked/$name ]] || { echo "already linked: $name" >&2; exit 1; }
-    [[ $name != llvm ]] || { echo 'llvm is keg-only' >&2; exit 1; }
-    readlink "$PREFIX/opt/$name" | sed 's,^../Cellar/,,' > "$PREFIX/linked/$name" ;;
-  *) echo "unexpected brew $*" >&2; exit 99 ;;
-esac
-'''
+                    self.assertRegex(used['with']['pattern'], r'^(!llvm23-macos-\*|(?!llvm|\*).+)$')
+
+    def test_intel_llvm_is_unpacked_or_built_or_left_to_brew(self):
+        build, pack, brew = (llvm_step(n) for n in (
+            'Unpack or build LLVM 23', 'Pack LLVM 23', 'LLVM 23 (macOS, brew)'))
+        config = ('#!/bin/bash\n[ "$1" != --version ] || { echo 23.1.8; exit; }\n'
+                  'lib="${0%/bin/*}/lib/libLLVMCore.a"\n'
+                  '[ -f "$lib" ] || { echo "error: missing: $lib" >&2; exit 1; }\n')
+        tools = {
+            # The build of the real recipe: `cut` is a compile that is killed.
+            'curl': 'while [ "$1" != -o ]; do shift; done; cp "$SOURCE" "$2"\n',
+            'shasum': 'cat > /dev/null; [ "$CASE" != tampered ]\n',
+            'cmake': r'''echo "$*" >> "$ROOT/cmake"
+for arg; do case "$arg" in -DCMAKE_INSTALL_PREFIX=*) echo "${arg#*=}" > "$ROOT/dest" ;; esac; done
+[ "$1" = --build ] || exit 0
+mkdir -p "$(cat "$ROOT/dest")/bin"
+[ "$CASE" != cut ] || kill -9 "$PPID"
+cp -R "$ROOT/llvm/." "$(cat "$ROOT/dest")"
+''',
+            'brew': r'''echo "$*" >> "$ROOT/brew"
+[ "$1" != --prefix ] || echo "$ROOT/llvm"
+''',
+            'sysctl': 'echo 4\n'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / 'bin').mkdir()
-            for tool, source in (('brew', brew), ('sw_vers', '#!/bin/bash\necho 26.2\n')):
-                (root / 'bin' / tool).write_text(source)
-                (root / 'bin' / tool).chmod(0o755)
-            env = {'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': tmp,
-                   'ADOPTED': '', 'OLD': 'false',
-                   'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'X64', 'GITHUB_OUTPUT': str(root / 'out')}
+            for directory in ('tools', 'llvm/bin', 'llvm/lib', 'source/llvm-project'):
+                (root / directory).mkdir(parents=True)
+            for tool, source in tools.items():
+                (root / 'tools' / tool).write_text('#!/bin/bash\n' + source)
+                (root / 'tools' / tool).chmod(0o755)
+            (root / 'llvm/bin/llvm-config').write_text(config)
+            (root / 'llvm/bin/llvm-config').chmod(0o755)
 
-            def run(source, prefix, **extra):
-                return shell(source, cwd=root, env={**env, 'PREFIX': str(root / prefix), **extra})
+            def tar(name, directory):
+                subprocess.run(['tar', '-cf', str(root / name), '-C', str(root / directory), '.'],
+                               check=True)
+                return (root / name).read_bytes()
 
-            def name_of(pin):
-                (root / 'out').write_text('')
-                self.assertEqual(run(make_name, 'old', CORE_PIN=pin).returncode, 0)
-                return (root / 'out').read_text()
-
-            self.assertEqual(name_of(SHA), f'name=llvm23-kegs-macOS-X64-26-{SHA}\n')
-
-            kegs, tar = ['llvm/23.1.8', 'zstd/1.6.0_1'], root / 'llvm23-kegs.tar'
-            (root / 'old/opt').mkdir(parents=True)
+            tar('source.tar', 'source')
+            incomplete = tar('incomplete.tar', 'llvm')
+            (root / 'llvm/lib/libLLVMCore.a').write_text('core' * 5000)
+            good = tar('good.tar', 'llvm')
             head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+            # case, downloaded archive, is it old -> source of LLVM, is it saved
+            for case, archive, old, used, saved in (
+                    ('hit', good, 'false', 'archive', False),
+                    ('old', good, 'true', 'archive', True),
+                    ('miss', None, '', 'build', True),
+                    ('damaged', good[:len(good) // 2], 'false', 'build', True),
+                    ('damaged old', good[:len(good) // 2], 'true', 'build', True),
+                    ('incomplete', incomplete, 'false', 'build', True),
+                    ('tampered', None, '', 'brew', False),
+                    ('cut', None, '', 'brew', False)):
+                with self.subTest(case=case):
+                    temp = root / 'runner temp'
+                    shutil.rmtree(temp, ignore_errors=True)
+                    temp.mkdir()
+                    for log in ('cmake', 'brew', 'out', 'env'):
+                        (root / log).write_text('')
+                    if archive:
+                        (temp / 'llvm23.tar').write_bytes(archive)
+                    env = {'PATH': f"{root / 'tools'}{os.pathsep}{os.environ['PATH']}",
+                           'ROOT': tmp, 'CASE': case, 'SOURCE': str(root / 'source.tar'),
+                           'RUNNER_TEMP': str(temp), 'GITHUB_SHA': head,
+                           'ACTION_DIR': str(ROOT / '.github/actions/setup-llvm23'),
+                           'DOWNLOADED': 'true' if archive else '', 'OLD': old,
+                           'GITHUB_OUTPUT': str(root / 'out'), 'GITHUB_ENV': str(root / 'env')}
 
-            def packed(sha=head):
-                (root / 'out').write_text('')
-                result = shell(pack, env={
-                    **env, 'PREFIX': str(root / 'old'), 'GITHUB_SHA': sha,
-                    'LLVM_SYS_231_PREFIX': str(root / 'old/opt/llvm')})
-                self.assertEqual('packed=true' in (root / 'out').read_text(), tar.exists())
-                return result.returncode == 0, tar.exists()
+                    def outputs():
+                        return dict(line.split('=', 1) for line in (root / 'out').read_text().splitlines())
 
-            receipt = json.dumps({'runtime_dependencies': [{'full_name': 'zstd'}]})
-            for keg in kegs:
-                self.assertEqual(packed(), (False, False), 'an incomplete install must not be packed')
-                (root / 'old/Cellar' / keg / 'bin').mkdir(parents=True)
-                (root / 'old/opt' / keg.split('/')[0]).symlink_to(f'../Cellar/{keg}')
-                self.assertEqual(packed(), (False, False), 'a keg without its receipt is incomplete')
-                (root / 'old/Cellar' / keg / 'INSTALL_RECEIPT.json').write_text(receipt)
-            tools = root / 'old/Cellar/llvm/23.1.8/bin'
-            for tool in ('llvm-config', 'opt', 'clang'):
-                (tools / tool).write_text('#!/bin/bash\necho 23.1.8\n')
-                (tools / tool).chmod(0o755)
-            # A release rebuilt from a tag runs on main with another commit checked out.
-            self.assertEqual(packed(SHA), (True, False))
-            self.assertEqual(packed(), (True, True))
-            good = tar.read_bytes()
-            (tools / 'opt').write_text('#!/bin/bash\necho "Library not loaded" >&2; exit 134\n')
-            self.assertEqual(packed(), (True, True))
-            broken = tar.read_bytes()
+                    result = shell(build, env=env)
+                    self.assertEqual(result.returncode == 0, used != 'brew',
+                                     result.stdout + result.stderr)
+                    out = outputs()
+                    self.assertEqual(out, {} if used == 'brew' else {
+                        'prefix': str(temp / 'llvm23'), **({'built': 'true'} if used == 'build' else {})})
+                    self.assertEqual('install-distribution' in (root / 'cmake').read_text(),
+                                     used == 'build' or case == 'cut')
 
-            def tree(prefix):
-                return {str(p.relative_to(prefix)): p.is_symlink() and os.readlink(p)
-                        or p.is_file() and p.read_text() for p in prefix.rglob('*')}
+                    # The pack step runs under the condition asserted above.
+                    if 'built' in out or ('prefix' in out and old == 'true'):
+                        # A release rebuilt from a tag has another commit checked out.
+                        result = shell(pack, env={**env, 'GITHUB_SHA': SHA, 'BUILT': out.get('built', '')})
+                        self.assertEqual((result.returncode, outputs()), (0, out))
+                        result = shell(pack, env={**env, 'BUILT': out.get('built', '')})
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        again = root / 'again'
+                        shutil.rmtree(again, ignore_errors=True)
+                        again.mkdir()
+                        subprocess.run(['tar', '-xf', str(temp / 'llvm23.tar'), '-C', str(again)], check=True)
+                        self.assertTrue((again / 'lib/libLLVMCore.a').is_file())
+                        self.assertTrue(os.access(again / 'bin/llvm-config', os.X_OK))
+                    self.assertEqual('packed' in outputs(), saved)
+                    self.assertEqual((temp / 'llvm23.tar').exists(), saved)
 
-            for name, archive, usable in (('good', good, True), ('again', good, True),
-                                          ('broken', broken, False),
-                                          ('cut', good[:len(good) // 4], False)):
-                with self.subTest(archive=name):
-                    new = root / name
-                    for directory in ('opt', 'linked', 'Cellar/zstd/1.5.0'):
-                        (new / directory).mkdir(parents=True)
-                    (new / 'opt/zstd').symlink_to('../Cellar/zstd/1.5.0')
-                    (new / 'linked/zstd').write_text('zstd/1.5.0\n')
-                    before = tree(new)
-                    tar.write_bytes(archive)
-                    (root / 'out').write_text('')
-                    old = 'true' if name != 'good' else 'false'
-                    result = run(adopt, name, OLD=old)
-                    self.assertEqual(result.returncode == 0, usable, result.stdout + result.stderr)
-                    self.assertEqual((root / 'out').read_text(),
-                                     f'prefix={new}/opt/llvm\n' if usable else '')
-                    self.assertFalse((root / 'llvm23-kegs').exists())
-                    self.assertEqual(tar.exists(), name == 'again')
-                    if not usable:
-                        self.assertEqual(tree(new), before, 'the image must be left as it was')
-                        continue
-                    for keg in kegs:
-                        linked = new / 'opt' / keg.split('/')[0]
-                        self.assertEqual(linked.resolve(), (new / 'Cellar' / keg).resolve())
-                    self.assertEqual((new / 'linked/zstd').read_text().strip(), 'zstd/1.6.0_1')
-                    if name == 'again':
-                        # The downloaded archive itself is saved again.
-                        (root / 'out').write_text('')
-                        self.assertEqual(shell(pack, env={
-                            **env, 'GITHUB_SHA': head, 'ADOPTED': 'x'}).returncode, 0)
-                        self.assertEqual((root / 'out').read_text(), 'packed=true\n')
-                        self.assertEqual(tar.read_bytes(), good)
+                    result = shell(brew, env={**env, 'PREFIX': out.get('prefix', '')})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual('install llvm@23' in (root / 'brew').read_text(), used == 'brew')
+                    prefix = root / 'llvm' if used == 'brew' else temp / 'llvm23'
+                    self.assertEqual((root / 'env').read_text(), f'LLVM_SYS_231_PREFIX={prefix}\n')
 
-    def test_intel_llvm_kegs_come_only_from_a_release_run_of_main(self):
-        action = yaml.safe_load((ROOT / '.github/actions/setup-llvm23/action.yml').read_text())
-        download = next(s['run'] for s in action['runs']['steps']
-                        if s['name'].startswith('Download LLVM 23 kegs'))
+    def test_intel_llvm_comes_only_from_a_release_run_of_main(self):
+        download = llvm_step('Download LLVM 23 archive')
         gh = r'''#!/bin/bash
 [ "$1" = api ] || exit 99
 file="$REPLIES/$(tr '/?=&' '____' <<< "${2#repos/o/r/}")"
@@ -546,7 +536,7 @@ cat "$file"
                     def reply(path, value):
                         (root / 'replies' / path).write_text(json.dumps(value))
                     with zipfile.ZipFile(root / f'replies/actions_artifacts_{number}_zip', 'w') as z:
-                        z.writestr('llvm23-kegs.tar', f'kegs {number}')
+                        z.writestr('llvm23.tar', f'llvm {number}')
                     data = (root / f'replies/actions_artifacts_{number}_zip').read_bytes()
                     sha = str(number) * 40
                     made = (datetime.now(timezone.utc)
@@ -560,91 +550,18 @@ cat "$file"
                     if spec['event']:
                         reply(f'actions_runs_{number}', {'event': spec['event'], 'path': spec['path']})
                     reply(f'compare_refs_heads_main...{sha}', {'status': spec['status']})
-                reply('actions_artifacts_name_kegs_per_page_100', {'artifacts': artifacts})
+                reply('actions_artifacts_name_llvm_per_page_100', {'artifacts': artifacts})
                 (root / 'out').write_text('')
                 result = shell(download, cwd=root, env={
                     'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                    'REPLIES': str(root / 'replies'), 'RUNNER_TEMP': tmp, 'KEGS': 'kegs',
+                    'REPLIES': str(root / 'replies'), 'RUNNER_TEMP': tmp, 'NAME': 'llvm',
                     'GITHUB_REPOSITORY': 'o/r', 'GITHUB_OUTPUT': str(root / 'out')})
-                tar, out = root / 'llvm23-kegs.tar', (root / 'out').read_text()
-                self.assertFalse((root / 'llvm23-kegs.reply').exists())
+                tar, out = root / 'llvm23.tar', (root / 'out').read_text()
+                self.assertFalse((root / 'llvm23.reply').exists())
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(tar.read_text(), 'kegs 2' if taken else 'kegs 1')
+                self.assertEqual(tar.read_text(), 'llvm 2' if taken else 'llvm 1')
                 old = 'true' if not taken or name == 'old' else 'false'
                 self.assertEqual(out, f'downloaded=true\nold={old}\n')
-
-    def test_intel_llvm_is_installed_from_the_pinned_formulae(self):
-        action = yaml.safe_load((ROOT / '.github/actions/setup-llvm23/action.yml').read_text())
-        install = next(s['run'] for s in action['runs']['steps']
-                       if s['name'] == 'LLVM 23 (macOS, brew)')
-        # Like brew: formulae come from the homebrew-core checkout only without
-        # the API. `deps` fails where brew cannot load the pinned formulae.
-        brew = r'''#!/bin/bash
-from=api; [[ -z $HOMEBREW_NO_INSTALL_FROM_API ]] || from="$(cat "$CORE/llvm.rb")"
-echo "$* from=$from auto_update=${HOMEBREW_NO_AUTO_UPDATE:-yes}" >> "$CALLS"
-case "$1" in
-  --repository) echo "$CORE" ;;
-  --prefix) echo "$BREW_LLVM" ;;
-  deps) exit "$DEPS_RC" ;;
-  install) ;;
-  *) echo "unexpected brew $*" >&2; exit 99 ;;
-esac
-'''
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for directory in ('bin', 'llvm/bin', 'remote'):
-                (root / directory).mkdir(parents=True)
-            for path, source in (('bin/brew', brew), ('bin/sleep', '#!/bin/bash\n'),
-                                 ('llvm/bin/llvm-config', '#!/bin/bash\necho 23.1.8\n')):
-                (root / path).write_text(source)
-                (root / path).chmod(0o755)
-
-            def git(*args):
-                return subprocess.check_output(
-                    ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
-                     '-c', 'commit.gpgsign=false', '-C', str(root / 'remote'), *args], text=True).strip()
-
-            git('init', '-q')
-            (root / 'remote/llvm.rb').write_text('pin')
-            git('add', '.')
-            git('commit', '-qm', 'pin')
-            pin = git('rev-parse', 'HEAD')
-            (root / 'remote/llvm.rb').write_text('later')
-            git('commit', '-qam', 'later')
-            git('config', 'uploadpack.allowAnySHA1InWant', 'true')
-            # name, pin, adopted prefix, can brew load the pin -> install line, output
-            pinned, latest = 'from=pin auto_update=1', 'from=api auto_update=yes'
-            for name, sha, prefix, deps_rc, line, output in (
-                    ('pinned', pin, '', 0, pinned, 'pinned=true\n'),
-                    ('unfetchable', SHA, '', 0, latest, 'pinned=false\n'),
-                    ('unloadable', pin, '', 1, latest, 'pinned=false\n'),
-                    ('arm64', '', '', 0, latest, 'pinned=false\n'),
-                    ('adopted', pin, str(root / 'llvm'), 0, None, '')):
-                with self.subTest(case=name):
-                    for file in ('calls', 'out', 'env'):
-                        (root / file).write_text('')
-                    (root / 'core').mkdir()
-                    (root / 'core/llvm.rb').write_text("the image's")
-                    result = shell(install, cwd=root, env={
-                        'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                        'CORE': str(root / 'core'), 'CALLS': str(root / 'calls'),
-                        'BREW_LLVM': str(root / 'llvm'), 'DEPS_RC': str(deps_rc),
-                        'KEGS_PREFIX': prefix, 'CORE_PIN': sha,
-                        'GITHUB_OUTPUT': str(root / 'out'), 'GITHUB_ENV': str(root / 'env'),
-                        'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_VALUE_0':
-                            'https://github.com/Homebrew/homebrew-core',
-                        'GIT_CONFIG_KEY_0': f"url.{root / 'remote'}.insteadOf"})
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    installs = [c for c in (root / 'calls').read_text().splitlines()
-                                if c.startswith('install')]
-                    self.assertEqual(installs, [f'install llvm@23 {line}'] if line else [])
-                    self.assertEqual((root / 'out').read_text(), output)
-                    self.assertEqual((root / 'env').read_text(),
-                                     f"LLVM_SYS_231_PREFIX={root / 'llvm'}\n")
-                    # No checkout of ours stays behind for a later `brew update`.
-                    if name in ('arm64', 'adopted'):
-                        shutil.rmtree(root / 'core')
-                    self.assertFalse((root / 'core').exists())
 
     def test_apt_install_still_gates_after_update_failure(self):
         workflows = [JOBS, yaml.safe_load((ROOT / '.github/workflows/test.yml').read_text())['jobs']]

@@ -160,6 +160,11 @@ pub unsafe fn pipe_connect(core: *mut TransportCore, link: OwnerLink, _: &Path) 
     bind(core, link, "connect")?;
     Err(errors::unsupported("connect"))
 }
+/// WASI sockets have no linger option: the caller closes normally.
+pub unsafe fn reset_on_close(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    bind(core, link, "reset")?;
+    Err(errors::unsupported("reset"))
+}
 pub unsafe fn adopt_stream(core: *mut TransportCore, link: OwnerLink, fd: i32) -> NetResult<()> {
     // Ownership transfers on every outcome, including invalid owner/core pairs.
     let handle = Handle::new(fd, 0);

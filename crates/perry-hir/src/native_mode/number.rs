@@ -192,6 +192,14 @@ impl Typed {
             _ => None,
         }
     }
+    fn can_be_zero(&self) -> bool {
+        match (self.range(), &self.value) {
+            (Some(range), _) => range.has(0),
+            (None, Value::Float(value)) => *value == 0.0,
+            _ => true,
+        }
+    }
+
     pub(super) fn constant(&self) -> Option<i128> {
         match self.value {
             Value::Int(ty, value) => {
@@ -448,9 +456,13 @@ pub(super) fn step(value: Typed, by: i128) -> Typed {
 }
 
 pub(super) fn divide(left: Typed, right: Typed) -> Typed {
-    let (a, b) = (left.to_double(), right.to_double());
+    let can_be_zero_by_zero = left.can_be_zero() && right.can_be_zero();
+    let (mut a, b) = (left.to_double(), right.to_double());
     if let (Value::Float(a), Value::Float(b)) = (&a, &b) {
         return Typed::number(a / b);
+    }
+    if can_be_zero_by_zero {
+        a = Value::Intrinsic(Intrinsic::HideZero, Machine::F64, vec![a]);
     }
     Typed::float(binary(Op::FDiv, a, b))
 }

@@ -159,6 +159,8 @@ pub enum Intrinsic {
     Minimum,
     Maximum,
     Abs,
+    /// The same double. The optimizer cannot tell when it is zero.
+    HideZero,
     Sqrt,
     Floor,
     Ceil,

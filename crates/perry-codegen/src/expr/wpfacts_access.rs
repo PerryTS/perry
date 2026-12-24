@@ -751,8 +751,9 @@ fn facts_chain_is_family_chain(ctx: &FnCtx<'_>, cid: u32) -> bool {
 }
 
 /// `object` is the instance a constructor is initializing: `this` of the
-/// standalone constructor being lowered (`FnCtx::ctor_receiver`) or of an
-/// inlined `new C(...)` body (`FnCtx::inline_new_leaf`).
+/// standalone constructor being lowered (`FnCtx::ctor_receiver`), of an
+/// inlined `new C(...)` body (`FnCtx::inline_new_leaf`) or of an arrow of a
+/// derived constructor, whose `super(...)` may inline the parent's body.
 fn constructor_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     if !matches!(object, Expr::This) {
         return false;
@@ -765,6 +766,7 @@ fn constructor_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
             .ctor_receiver
             .as_ref()
             .is_some_and(|(slot, _)| slot == top)
+        || ctx.lexical_this_uses_derived_binding.is_some()
 }
 
 /// The zero-guard proof for `object.property`, if the facts give one.

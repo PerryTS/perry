@@ -64,6 +64,7 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 }
 
 fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    crate::lower_call::check_stored_this(ctx, expr);
     // #7590: TAKE the "this expression's value is discarded" flag before doing
     // anything else. `lower_stmt` set it for the statement's own expression;
     // taking it here means every operand lowered below reads `false`, so a

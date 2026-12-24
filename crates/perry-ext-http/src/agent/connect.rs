@@ -1068,9 +1068,9 @@ unsafe fn remove_socket(agent: &Rooted, socket: &Rooted, options: &Rooted, key: 
     let scope = TransientRootScope::enter();
     unsafe {
         let writable = truthy(runtime_get(socket.get(), b"writable"));
-        pool::remove(agent, List::Sockets, &key, socket.get());
+        pool::remove_listed(agent, List::Sockets, &key, socket.get());
         if !writable {
-            pool::remove(agent, List::Free, &key, socket.get());
+            pool::remove_listed(agent, List::Free, &key, socket.get());
         }
         let mut next = pool::first(agent, List::Requests, key).map(|req| (req, options.get()));
         if next.is_none() {

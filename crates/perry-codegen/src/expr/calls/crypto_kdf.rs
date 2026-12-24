@@ -147,14 +147,12 @@ pub(crate) fn arm_crypto_scrypt(
         )
     };
     let blk = ctx.block();
-    let pwd_handle = unbox_ffi_str_arg(blk, &pwd_box);
-    let salt_handle = unbox_ffi_str_arg(blk, &salt_box);
     let result = blk.call(
         DOUBLE,
         "js_crypto_scrypt_async",
         &[
-            (I64, &pwd_handle),
-            (I64, &salt_handle),
+            (DOUBLE, &pwd_box),
+            (DOUBLE, &salt_box),
             (DOUBLE, &len_box),
             (DOUBLE, &opts_box),
             (DOUBLE, &cb_box),
@@ -255,17 +253,13 @@ pub(crate) fn arm_crypto_scrypt_sync(
     } else {
         double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
     };
-    // #2013/#3146: node validates keylen as an integer in [0, 2^31-1].
-    emit_validate_integer_arg(ctx, &keylen_box, "keylen", 0.0, i32::MAX as f64);
     let blk = ctx.block();
-    let pwd_handle = unbox_ffi_str_arg(blk, &pwd_box);
-    let salt_handle = unbox_ffi_str_arg(blk, &salt_box);
     let buf_handle = blk.call(
         I64,
         "js_crypto_scrypt_bytes",
         &[
-            (I64, &pwd_handle),
-            (I64, &salt_handle),
+            (DOUBLE, &pwd_box),
+            (DOUBLE, &salt_box),
             (DOUBLE, &keylen_box),
             (DOUBLE, &opts_box),
         ],

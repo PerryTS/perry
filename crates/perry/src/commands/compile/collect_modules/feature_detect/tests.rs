@@ -216,6 +216,10 @@ fn promise_producers_without_a_promise_token_are_detected() {
         detect_for_source(r#"const a: any = Array; a[["from", "Async"].join("")]({ length: 0 });"#);
     assert!(computed.uses_computed_member_keys);
     assert!(detect_for_source("new AsyncDisposableStack().disposeAsync();").uses_promises);
+    assert!(
+        detect_for_source(r#"import { setTimeout as wait } from "node:timers/promises"; wait(1);"#)
+            .uses_promises
+    );
 }
 
 #[test]

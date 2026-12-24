@@ -53,7 +53,7 @@ fn member_at<'s>(scope: &'s RuntimeHandleScope, of: &RuntimeHandle<'_>, i: u32) 
     }
 }
 
-fn has_key(value: &RuntimeHandle<'_>, key: f64) -> bool {
+fn holds_key(value: &RuntimeHandle<'_>, key: f64) -> bool {
     match backing(value) {
         CollectionBacking::Map(map) => crate::map::js_map_has(map, key) != 0,
         CollectionBacking::Set(set) => crate::set::js_set_has(set, key) != 0,
@@ -109,14 +109,14 @@ impl Walk<'_> {
         let mut pending = Vec::new();
         for i in 0..size(b) {
             let key = key_at(b, i);
-            if has_key(a, key) {
+            if holds_key(a, key) {
                 continue;
             }
             let key = scope.root_nanbox_f64(key);
             if !is_object(key.get_nanbox_f64()) {
                 let possible = loose
                     && loose_match(key.get_nanbox_f64())
-                        .unwrap_or_else(|other| !has_key(b, other) && has_key(a, other));
+                        .unwrap_or_else(|other| !holds_key(b, other) && holds_key(a, other));
                 if !possible {
                     return false;
                 }
@@ -130,7 +130,7 @@ impl Walk<'_> {
             return pair_some(
                 &mut pending,
                 a,
-                |member| !has_key(b, member.key.get_nanbox_f64()),
+                |member| !holds_key(b, member.key.get_nanbox_f64()),
                 |member, key| self.keys_equal(member, key),
             );
         }
@@ -139,7 +139,7 @@ impl Walk<'_> {
             a,
             |member| {
                 let key = member.key.get_nanbox_f64();
-                if has_key(b, key) {
+                if holds_key(b, key) {
                     Step::Done
                 } else if loose || is_object(key) {
                     Step::Pair
@@ -167,13 +167,13 @@ impl Walk<'_> {
             let key = scope.root_nanbox_f64(key_at(b, i));
             let bits = || key.get_nanbox_f64();
             if !is_object(bits()) {
-                if has_key(a, bits()) && value_equals(lookup(a, bits()), bits()) {
+                if holds_key(a, bits()) && value_equals(lookup(a, bits()), bits()) {
                     continue;
                 }
                 let possible = loose
                     && loose_match(bits()).unwrap_or_else(|other| {
-                        has_key(a, other)
-                            && !has_key(b, other)
+                        holds_key(a, other)
+                            && !holds_key(b, other)
                             && value_equals(lookup(a, other), bits())
                     });
                 if !possible {
@@ -204,7 +204,7 @@ impl Walk<'_> {
                 let key = member.key.get_nanbox_f64();
                 if is_object(key) {
                     Step::Pair
-                } else if has_key(b, key) {
+                } else if holds_key(b, key) {
                     if !loose
                         || value_equals(member.value.get_nanbox_f64(), member.key.get_nanbox_f64())
                     {

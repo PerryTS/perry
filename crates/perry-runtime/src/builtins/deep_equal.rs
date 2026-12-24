@@ -246,9 +246,7 @@ fn builtin_tag(kind: Kind, object: &RuntimeHandle<'_>) -> &'static str {
 }
 
 impl Walk<'_> {
-    /// Node's `innerDeepEqual`. Not named `values`: the identity audit
-    /// (perry-runtime-manifest) follows method calls by name, and would read
-    /// every `.values()` as this comparison.
+    /// Node's `innerDeepEqual`.
     fn equal_values(self, left: f64, right: f64) -> bool {
         if identical(left, right) {
             // `0 === -0`, but only `Loose` takes them for equal. A KeyObject

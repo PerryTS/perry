@@ -342,15 +342,6 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
     };
     // SSO-safe StringHeader pointer (matches `unbox_to_i64` on the direct path).
     let str_ptr = |n: usize| -> i64 { perry_runtime::js_get_string_pointer_unified(arg(n)) as i64 };
-    // A buffer-or-string arg's raw pointer (bytes_from_ptr handles both).
-    let bytes_ptr = |n: usize| -> i64 {
-        let v = arg(n);
-        if JSValue::from_bits(v.to_bits()).is_any_string() {
-            perry_runtime::js_get_string_pointer_unified(v) as i64
-        } else {
-            perry_runtime::js_nanbox_get_pointer(v)
-        }
-    };
     let pointer_value = |ptr: *mut u8| -> f64 {
         if ptr.is_null() {
             undefined
@@ -424,9 +415,9 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             arg(1),
             args_len as usize,
         ),
-        "generateKeyPair" => js_crypto_generate_key_pair_async(str_ptr(0), arg(1), arg(2)),
+        "generateKeyPair" => js_crypto_generate_key_pair_async(arg(0), arg(1), arg(2)),
         "generateKeyPairSync" => {
-            let pair = js_crypto_generate_key_pair_sync_named(str_ptr(0), arg(1));
+            let pair = js_crypto_generate_key_pair_sync_named(arg(0), arg(1));
             pointer_value(pair as *mut u8)
         }
         "generateKey" => js_crypto_generate_key_async(str_ptr(0), arg(1), arg(2)),
@@ -515,13 +506,11 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "scrypt" => {
             let options = if args_len >= 5 { arg(3) } else { undefined };
             let callback = if args_len >= 5 { arg(4) } else { arg(3) };
-            js_crypto_scrypt_async(bytes_ptr(0), bytes_ptr(1), arg(2), options, callback)
+            js_crypto_scrypt_async(arg(0), arg(1), arg(2), options, callback)
         }
         "scryptSync" => {
             let options = if args_len >= 4 { arg(3) } else { undefined };
-            pointer_value(
-                js_crypto_scrypt_bytes(bytes_ptr(0), bytes_ptr(1), arg(2), options) as *mut u8,
-            )
+            pointer_value(js_crypto_scrypt_bytes(arg(0), arg(1), arg(2), options) as *mut u8)
         }
         "randomInt" => js_crypto_random_int_call(arg(0), arg(1), arg(2)),
         "randomFill" => js_crypto_random_fill_async(arg(0), arg(1), arg(2), arg(3)),
@@ -628,12 +617,8 @@ fn random_fill_element_size(buf: f64) -> usize {
 }
 
 fn raw_addr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
+    perry_runtime::buffer::object_address(value)
+        .unwrap_or_else(|| throw_invalid_random_fill_buffer(value))
 }
 
 fn throw_invalid_random_fill_buffer(value: f64) -> ! {

@@ -90,32 +90,6 @@ pub(crate) fn emit_validate_crypto_key_arg(ctx: &mut FnCtx<'_>, value_box: &str,
     );
 }
 
-/// #2013/#3146: emit a setup-time `validateInteger(value, name, min, max)`
-/// call. Used for `pbkdf2*` iterations/keylen and `scryptSync` keylen, which
-/// node validates as integers in a fixed range before deriving. Emitted in
-/// node's argument order so the first bad argument reports the matching error.
-pub(crate) fn emit_validate_integer_arg(
-    ctx: &mut FnCtx<'_>,
-    value_box: &str,
-    name: &str,
-    min: f64,
-    max: f64,
-) {
-    let name_label = emit_string_literal_global(ctx, name);
-    let name_len = name.len();
-    let blk = ctx.block();
-    blk.call_void(
-        "js_runtime_validate_integer_arg",
-        &[
-            (DOUBLE, value_box),
-            (PTR, &name_label),
-            (I32, &name_len.to_string()),
-            (DOUBLE, &double_literal(min)),
-            (DOUBLE, &double_literal(max)),
-        ],
-    );
-}
-
 /// Whether a `createHash(...).update(e)` / `createHmac(alg, e)` argument is a
 /// Buffer / Uint8Array — either a direct buffer-producing expression or a
 /// local/field whose static type is `Buffer` / `Uint8Array`. Such inputs must

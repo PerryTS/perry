@@ -3067,7 +3067,8 @@ fn bigint_binary_result_live_across_collection_keeps_a_precise_root() {
                 init: Some(Expr::Binary {
                     byte_offset: 0,
                     op: BinaryOp::Mul,
-                    left: Box::new(Expr::BigInt("1n".to_string())),
+                    // Too wide for a native integer, so the result is a heap BigInt.
+                    left: Box::new(Expr::BigInt(format!("0x1{}n", "0".repeat(32)))),
                     right: Box::new(Expr::BigInt("2n".to_string())),
                 }),
             },
@@ -3088,17 +3089,24 @@ fn bigint_binary_result_live_across_collection_keeps_a_precise_root() {
     let collection = probe
         .find("call void @js_console_log_spread")
         .expect("fixture should contain a collection-capable console call");
+    let result = probe
+        .lines()
+        .find_map(|l| l.trim().split_once(" = call double @js_dynamic_mul("))
+        .map(|(register, _)| register)
+        .unwrap_or_else(|| panic!("the product must be a heap BigInt:\n{probe}"));
+    let slot = probe
+        .split_once(&format!("store double {result}, ptr "))
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap_or_else(|| panic!("the BigInt result has no slot:\n{probe}"));
     assert!(
-        probe[..collection].contains("call void @js_shadow_slot_bind"),
+        probe[..collection]
+            .lines()
+            .any(|l| l.contains("call void @js_shadow_slot_bind(")
+                && l.ends_with(&format!(", ptr {slot})"))),
         "the BigInt result local must be bound as a precise root before the collection point:\n{probe}"
     );
-    assert_eq!(
-        probe.matches("call void @js_shadow_slot_bind").count(),
-        1,
-        "the fixture has exactly one pointer-bearing frame local, so its root must be the BigInt result:\n{probe}"
-    );
     assert!(
-        probe[collection..].contains("load double, ptr "),
+        probe[collection..].contains(&format!("load double, ptr {slot}")),
         "the returned BigInt must be reloaded from its rooted slot after the collection point:\n{probe}"
     );
 }

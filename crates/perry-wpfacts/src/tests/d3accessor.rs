@@ -138,10 +138,39 @@ fn d3_keep_export_getter_runs_on_read() {
     );
 }
 
+/// A getter under a key of unknown value may be the accessor of any key of
+/// `o`, and it is the only thing that define writes (10.1.6.3): each key of
+/// `o` may hold the getter instead of its data (`o` is E5 HARD), and a read
+/// of it may give what the getter returns.
+///
+/// This test wanted `p.v.x` unproven, because the define was taken to write
+/// every primitive into every field. It writes the getter's result alone: the
+/// base `p.v` is a `V`, `undefined` or the getter's value, all named, so
+/// `.x` of it is decided. The reads of `o` itself stay unproven: they run the
+/// getter where the key is the accessor.
 #[test]
-fn d3_keep_computed_key_writes_every_field() {
+fn d3_keep_computed_key_may_be_any_key() {
     let p = prog(
         "const key = String(Math.random());\nObject.defineProperty(o, key, { get: function () { return 2; } });",
+    );
+    some_unproven(&p, "v");
+    some_unproven(&p, "name");
+    let (pf, _) = facts(&p);
+    let x = verdicts(&pf, "x", p.find("function use").expect("use"));
+    assert!(
+        !x.is_empty()
+            && x.iter()
+                .all(|(_, v, _)| *v == crate::Verdict::OwnDataOrAbsent),
+        "{x:?}"
+    );
+}
+
+/// The getter's result reaches the read behind the key: an object with an
+/// accessor `x` leaves `p.v.x` unproven.
+#[test]
+fn d3_keep_computed_key_getter_result_reaches_every_key() {
+    let p = prog(
+        "const key = String(Math.random());\nObject.defineProperty(o, key, { get: function (): any { return { get x() { return 3; } }; } });",
     );
     some_unproven(&p, "x");
 }

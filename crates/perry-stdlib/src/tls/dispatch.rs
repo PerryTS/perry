@@ -10,7 +10,7 @@
 use perry_runtime::JSValue;
 
 use super::{
-    dispatch_event, is_closed_tls_handle, is_tls_server_handle, is_tls_socket_handle,
+    dispatch_event, flow, is_closed_tls_handle, is_tls_server_handle, is_tls_socket_handle,
     js_tls_server_add_context, js_tls_server_address, js_tls_server_close,
     js_tls_server_get_ticket_keys, js_tls_server_listen, js_tls_server_set_secure_context,
     js_tls_server_set_ticket_keys, js_tls_socket_export_keying_material,
@@ -19,13 +19,11 @@ use super::{
     js_tls_socket_get_peer_finished, js_tls_socket_get_peer_x509_certificate,
     js_tls_socket_get_protocol, js_tls_socket_get_session, js_tls_socket_get_shared_sigalgs,
     js_tls_socket_get_x509_certificate, js_tls_socket_is_session_reused,
-    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment, jsvalue_to_bytes,
-    nanbox_handle, nanbox_str, raw_handle_value, server_tls, servers, sockets, turnloop_server,
-    undefined, TAG_UNDEFINED_BITS,
+    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment, nanbox_handle, nanbox_str,
+    raw_handle_value, server_tls, servers, sockets, undefined, TAG_UNDEFINED_BITS,
 };
 
-/// Whether `handle` is an established server-side connection whose turnloop
-/// transport accepts `write` / `end` / `destroy`.
+/// Whether `handle` is an established server-side connection.
 fn has_live_transport(handle: i64) -> bool {
     sockets()
         .lock()
@@ -93,12 +91,9 @@ fn tls_socket_introspection_method_name_static(method: &str) -> Option<&'static 
 }
 
 fn tls_socket_server_method_name_static(method: &str) -> Option<&'static [u8]> {
-    tls_socket_introspection_method_name_static(method).or_else(|| match method {
-        "write" => Some(b"write"),
-        "end" => Some(b"end"),
-        "destroy" => Some(b"destroy"),
-        _ => event_method_name_static(method),
-    })
+    tls_socket_introspection_method_name_static(method)
+        .or_else(|| flow::method_name(method))
+        .or_else(|| event_method_name_static(method))
 }
 
 /// `js_class_method_bind` retains the name pointer in the closure, so make a
@@ -113,7 +108,8 @@ unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
 
 pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
     // A program can count until the last connection of a closed server ends.
-    if method == "getConnections" && is_closed_tls_handle(handle) {
+    // `null` ends the loop of a program that reads a closed socket.
+    if matches!(method, "getConnections" | "read") && is_closed_tls_handle(handle) {
         return true;
     }
     if is_tls_server_handle(handle) {
@@ -151,6 +147,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
         let count = count.unwrap_or(0) as f64;
         perry_ext_net::native_transport::report_connections(undefined(), callback, count);
         return nanbox_handle(handle);
+    }
+    if method == "read" && is_closed_tls_handle(handle) {
+        return flow::null();
     }
     if is_tls_server_handle(handle) {
         match method {
@@ -213,35 +212,16 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
         }
 
         match method {
-            "write" if !args.is_empty() => {
-                perry_runtime::validators::refuse_key_chunk(args[0]);
-                if has_live_transport(handle) {
-                    if let Some(bytes) = jsvalue_to_bytes(args[0]) {
-                        turnloop_server::write(handle, bytes);
-                    }
-                }
-                return f64::from_bits(TAG_UNDEFINED_BITS);
+            _ if has_live_transport(handle) && flow::method_name(method).is_some() => {
+                return flow::dispatch(handle, method, args);
             }
-            "end" => {
+            "write" | "end" => {
                 if let Some(chunk) = args.first() {
                     perry_runtime::validators::refuse_key_chunk(*chunk);
                 }
-                if has_live_transport(handle) {
-                    let bytes = args
-                        .first()
-                        .copied()
-                        .and_then(|value| jsvalue_to_bytes(value))
-                        .filter(|bytes| !bytes.is_empty());
-                    turnloop_server::end(handle, bytes);
-                }
-                return f64::from_bits(TAG_UNDEFINED_BITS);
+                return undefined();
             }
-            "destroy" => {
-                if has_live_transport(handle) {
-                    turnloop_server::destroy(handle);
-                }
-                return f64::from_bits(TAG_UNDEFINED_BITS);
-            }
+            _ if flow::method_name(method).is_some() => return undefined(),
             "getProtocol" => return js_tls_socket_get_protocol(handle),
             "getCipher" => return js_tls_socket_get_cipher(handle),
             "getPeerCertificate" => {
@@ -416,26 +396,16 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
                             }),
                     );
                 }
-                return Some(
-                    sockets()
-                        .lock()
-                        .unwrap()
-                        .get(&handle)
-                        .map(|socket| {
-                            socket
-                                .alpn_protocol
-                                .as_ref()
-                                .map(|protocol| nanbox_str(protocol))
-                                .unwrap_or_else(|| {
-                                    if socket.locally_constructed {
-                                        f64::from_bits(JSValue::null().bits())
-                                    } else {
-                                        f64::from_bits(JSValue::bool(false).bits())
-                                    }
-                                })
-                        })
-                        .unwrap_or_else(|| f64::from_bits(JSValue::null().bits())),
-                );
+                let socket = sockets()
+                    .lock()
+                    .unwrap()
+                    .get(&handle)
+                    .map(|socket| (socket.alpn_protocol.clone(), socket.locally_constructed));
+                return Some(match socket {
+                    Some((Some(protocol), _)) => nanbox_str(&protocol),
+                    Some((None, false)) => f64::from_bits(JSValue::bool(false).bits()),
+                    _ => f64::from_bits(JSValue::null().bits()),
+                });
             }
             "allowHalfOpen" => {
                 let value = sockets()
@@ -446,6 +416,7 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
                     .unwrap_or(false);
                 return Some(f64::from_bits(JSValue::bool(value).bits()));
             }
+            _ if let Some(value) = flow::property(handle, property) => return Some(value),
             "server" => {
                 return Some(
                     sockets()
