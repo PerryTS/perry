@@ -4,7 +4,7 @@
 //! ⊤ value; the solve dropped the new target there, so a method the
 //! program then called on the result was called inactive while Node ran it
 //! (check mode: "inactive body: body entered" on
-//! map/test_gap_weakz2_birth_site).
+//! map/weakz2-birth-site).
 //! Each program's marker function `hit` runs only through a member of the
 //! new target's `prototype`; the control is the same solve without the rule
 //! (`noreachnewtarget`, what `PERRY_FACTS_REACH_NEW_TARGET=0` gives).

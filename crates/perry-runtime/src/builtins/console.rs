@@ -44,6 +44,7 @@ pub extern "C" fn js_console_log(value: JSValue) {
 /// - Objects are stored as NaN-boxed pointers (tag 0x7FFD)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_log_dynamic(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
     let p = console_group_prefix();
 
@@ -258,6 +259,7 @@ pub extern "C" fn js_console_error_i32(value: i32) {
 /// Print a dynamic value to stderr (console.error for union types)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_error_dynamic(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
 
     if jsval.is_undefined() {
@@ -317,6 +319,7 @@ pub extern "C" fn js_console_warn_i32(value: i32) {
 /// Print a dynamic value to stderr (console.warn for union types)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_warn_dynamic(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
 
     if jsval.is_undefined() {
@@ -976,7 +979,7 @@ fn color_mode_received(value: f64) -> String {
         }
         return n.to_string();
     }
-    if jsval.is_any_string() {
+    if crate::validators::is_string(value) {
         return format!("'{}'", jsvalue_string_content(value).unwrap_or_default());
     }
     format_jsvalue(value, 0)
@@ -1526,12 +1529,12 @@ pub extern "C" fn js_console_assert_spread(cond: f64, args_arr_handle: i64) {
         }
         let elements = crate::array::array_elements_ptr(arr_ptr as *const crate::array::ArrayHeader)
             as *const f64;
-        let first = JSValue::from_bits((*elements).to_bits());
+        let first_is_text = crate::validators::is_string(*elements);
         let formatted = js_util_format(arr_ptr);
         let msg = jsvalue_string_content(formatted).unwrap_or_default();
         if msg.is_empty() {
             eprintln!("Assertion failed");
-        } else if first.is_any_string() {
+        } else if first_is_text {
             eprintln!("Assertion failed: {}", msg);
         } else {
             eprintln!("Assertion failed {}", msg);
@@ -1550,6 +1553,7 @@ pub extern "C" fn js_console_assert_spread(cond: f64, args_arr_handle: i64) {
 // release builds every frame symbolicated to `__mh_execute_header` anyway.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_trace(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {
         eprintln!("Trace");

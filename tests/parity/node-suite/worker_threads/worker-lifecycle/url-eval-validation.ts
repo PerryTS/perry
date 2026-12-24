@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 
 const filename = new URL(
-  "./internal-thread-worker.cjs",
+  "./fixtures/internal-thread-worker.cjs",
   import.meta.url,
 );
 

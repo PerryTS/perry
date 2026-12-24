@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./termination-worker.cjs");
+const worker = new Worker("./fixtures/termination-worker.cjs");
 worker.on("message", (message) => {
   console.log("ready:", message);
   console.log("unref return:", worker.unref() === worker);

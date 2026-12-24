@@ -81,6 +81,9 @@ pub(super) enum NativeRetKind {
     NullableGcPtr,
     /// Returns an integer registry id or provider sentinel.
     HandleId,
+    /// Returns a Perry allocation or a registry id: a class with objects of
+    /// both kinds. The address range tells them apart.
+    Reference,
     /// Returns i64 promise handle → NaN-box as POINTER, but record the async
     /// boundary separately from generic native handles.
     Promise,
@@ -130,6 +133,7 @@ pub(super) const NA_VARARGS: NativeArgKind = NativeArgKind::VarArgsAsArray;
 pub(super) const NR_GCPTR: NativeRetKind = NativeRetKind::GcPtr;
 pub(super) const NR_NULLABLE_GCPTR: NativeRetKind = NativeRetKind::NullableGcPtr;
 pub(super) const NR_HANDLE_ID: NativeRetKind = NativeRetKind::HandleId;
+pub(super) const NR_REFERENCE: NativeRetKind = NativeRetKind::Reference;
 pub(super) const NR_PROMISE: NativeRetKind = NativeRetKind::Promise;
 pub(super) const NR_STR: NativeRetKind = NativeRetKind::Str;
 pub(super) const NR_OBJ_FROM_JSON_STR: NativeRetKind = NativeRetKind::ObjFromJsonStr;
@@ -245,6 +249,7 @@ fn ret_kind_tag(r: &NativeRetKind) -> &'static str {
         NativeRetKind::GcPtr => "NR_GCPTR",
         NativeRetKind::NullableGcPtr => "NR_NULLABLE_GCPTR",
         NativeRetKind::HandleId => "NR_HANDLE_ID",
+        NativeRetKind::Reference => "NR_REFERENCE",
         NativeRetKind::Promise => "NR_PROMISE",
         NativeRetKind::Str => "NR_STR",
         NativeRetKind::ObjFromJsonStr => "NR_OBJ_FROM_JSON_STR",

@@ -3159,6 +3159,13 @@ pub struct Model {
     /// no "written by unknown code" seed yet; the first HARD mark of another
     /// kind gives it (`mark_hard_as`).
     pub hard_unseeded: crate::pts::FxHashSet<Tok>,
+    /// Tokens HARD through a define under a computed key whose values the
+    /// solver names (`Model::mark_hard_any_define`): no "written by unknown
+    /// code" seed yet, as `hard_unseeded`, but any key may be an accessor or
+    /// have other attributes, so no claim of `hard_unseeded` holds.
+    pub hard_any_define: crate::pts::FxHashSet<Tok>,
+    /// The (`DefineAny::id`, receiver) pairs marked so.
+    pub any_define_marked: crate::pts::FxHashSet<((NodeId, NodeId), Tok)>,
     pub escaped: FxHashMap<Tok, u32>,
     /// `escaped` as a bitset by token (the hot membership test).
     pub esc_bits: Vec<u64>,
@@ -4488,6 +4495,12 @@ pub struct Model {
     /// `registerHooks` call is reached.
     pub import_hook_url: NodeId,
     pub cjs_main: NodeId,
+    /// `syncBuiltinESMExports` may run (`builtins::esm_sync_may_run`): a
+    /// node module's namespace then also reads what its `default` export
+    /// holds. Per namespace token read so far, the node that holds that
+    /// export from then on (empty before).
+    pub esm_sync_runs: bool,
+    pub esm_synced_exports: FxHashMap<Tok, NodeId>,
     /// The keys of `process` the realm declares as host arrays of strings
     /// (`argv`, `execArgv`) or a host object of strings (`env`): per key,
     /// what the property holds (the one array / object the runtime makes,
@@ -4594,7 +4607,9 @@ pub struct Model {
     /// GLOBK3: the holder node of a computed-key define's old path (E5
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
-    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// The second node holds the receivers whose HARD mark writes every
+    /// field.
+    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
     /// One per key: `Some(key)` for each String constant of a key of

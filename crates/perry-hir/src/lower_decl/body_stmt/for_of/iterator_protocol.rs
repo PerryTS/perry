@@ -2,7 +2,7 @@ use super::*;
 use crate::lower::stmt_loops::for_await_targets::{
     is_fs_dir_for_await_target, is_node_readable_expr, is_readline_interface_for_await_target,
 };
-use crate::lower::{lazy_iter_for_stmts, wrap_lazy_for_of_body_close_on_throw};
+use crate::lower::{iterator_of_call, lazy_iter_for_stmts, wrap_lazy_for_of_body_close_on_throw};
 use crate::lower_decl::helpers::{
     async_iterator_method_call, is_filehandle_readlines_for_await_target,
 };
@@ -33,20 +33,7 @@ pub(super) fn lower_iterator_protocol_for_of(
     } else {
         false
     };
-    let callee_is_async_gen = if let ast::Expr::Call(call) = &*for_of_stmt.right {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = &**callee_expr {
-                ctx.async_generator_func_names.contains(ident.sym.as_ref())
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    let needs_await = for_of_stmt.is_await || callee_is_async_gen;
+    let needs_await = for_of_stmt.is_await;
 
     let is_timer_promises_interval_call = for_of_stmt.is_await
         && if let ast::Expr::Call(call) = &*for_of_stmt.right {
@@ -141,11 +128,10 @@ pub(super) fn lower_iterator_protocol_for_of(
                 method: "iterator".to_string(),
                 args: vec![],
             }
-        } else if for_of_stmt.is_await && is_generator_call && !callee_is_async_gen {
-            // Use CreateAsyncFromSyncIterator for a synchronous
-            // generator in `for await`; the adapter awaits each
-            // yielded value and performs IteratorClose on rejection.
-            Expr::GetAsyncIterator(Box::new(iter_expr_raw))
+        } else if is_generator_call {
+            // `for await` adapts a sync generator with CreateAsyncFromSyncIterator,
+            // which awaits each yielded value and closes the generator.
+            iterator_of_call(ctx, iter_expr_raw, for_of_stmt.is_await)
         } else {
             iter_expr_raw
         };
@@ -238,6 +224,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_head_binding(head_is_var, &name, Type::Any, ident.id.span);
+                ctx.mark_head_immutable(&for_of_stmt.left, &[(name.clone(), id)]);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: stmt.span().lo.0,
@@ -251,6 +238,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             Some(pat) => {
                 let mut var_ids = Vec::new();
                 crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
+                ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,

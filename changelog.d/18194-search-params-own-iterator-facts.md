@@ -1,0 +1,1 @@
+A `Symbol.iterator` getter of a `URLSearchParams` subclass counts as code that `super()` runs when the constructor is given an object. The whole-program facts took the getter as never run, so a variable it sets was read as still empty (#18089).

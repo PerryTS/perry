@@ -1,0 +1,1 @@
+fix(hir): in sloppy code a generator or async function declared in a block no longer replaces a `var` of its name in the enclosing function. Only a plain function does (Annex B). Such an async function is no longer visible after its block, as in Node.

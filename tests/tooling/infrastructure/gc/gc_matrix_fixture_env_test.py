@@ -9,7 +9,6 @@ check the environment actually delivered to each compile/run command.
 from __future__ import annotations
 
 import json
-import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -19,18 +18,14 @@ import tempfile
 
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts'))
-
-from gc_corpus_sources import resolve_sources
-
-
 ROOT = Path(__file__).resolve().parents[4]
-TEST = "test_gap_gc_string_suffix_cursor"
+TEST = "language/string/gc/string-suffix-cursor"
+SOURCE = f"tests/parity/{TEST}.ts"
 ARMS = "loop_polls,safepoint_minor,shipped_default,wb_off"
 
 
 def real_fixture(case_id: str) -> Path:
-    return resolve_sources(ROOT, [case_id])[0][1]
+    return ROOT / "tests/parity" / f"{case_id}.ts"
 
 
 def assignments(text: str) -> dict[str, str]:
@@ -40,7 +35,7 @@ def assignments(text: str) -> dict[str, str]:
 def run_probe(root: Path, matrix: str, metadata: str | None = None) -> subprocess.CompletedProcess[str]:
     (root / "scripts/gc_repsel_matrix.sh").write_text(matrix)
     if metadata is not None:
-        (root / f"tests/fixtures/programs/{TEST}.ts").write_text(metadata)
+        (root / SOURCE).write_text(metadata)
     env = {key: value for key, value in os.environ.items() if not key.startswith("PERRY_")}
     # The routing probes own a fake compiler under this temporary target.
     # A caller's Cargo target must never select the real compiler instead.
@@ -50,7 +45,7 @@ def run_probe(root: Path, matrix: str, metadata: str | None = None) -> subproces
     receipts = root / "receipts.jsonl"
     receipts.unlink(missing_ok=True)
     return subprocess.run(
-        ["bash", str(root / "scripts/gc_repsel_matrix.sh"), "--no-build", "--arms", ARMS,
+        ["bash", str(root / "scripts/gc_repsel_matrix.sh"), "--no-build", "--arms", ARMS, "--filter", "/gc/",
          "--jobs", "1", "--defer-liveness", "--json", str(root / "report.json")],
         env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
     )
@@ -92,10 +87,10 @@ def check_receipts(root: Path, result: subprocess.CompletedProcess[str]) -> None
 
 
 def self_test() -> None:
-    for fixture, seed in [("protected_poll_reclaim", "1"), ("ic_leaf_json", "12435")]:
+    for fixture, seed in [("language/object/gc/protected-poll-reclaim", "1"), ("language/object/gc/ic-leaf-json", "12435")]:
         result = subprocess.run(
             [sys.executable, "-B", str(ROOT / "scripts/gc_matrix_fixture_env.py"),
-             str(real_fixture(f"test_gap_gc_{fixture}"))],
+             str(real_fixture(fixture))],
             capture_output=True, text=True, check=True,
         )
         settings = assignments(result.stdout)
@@ -103,24 +98,26 @@ def self_test() -> None:
         assert settings["PERRY_GC_SCHEDULE_RATE"] == "1"
         assert settings["PERRY_GC_SCHEDULE_ALLOC_KB"] == "0"
         assert settings["PERRY_GC_PROTECT_FROMSPACE"] == "1"
-        if fixture == "ic_leaf_json":
+        if fixture == "language/object/gc/ic-leaf-json":
             assert settings["PERRY_GC_VERIFY_EVACUATION"] == "1"
     matrix = (ROOT / "scripts/gc_repsel_matrix.sh").read_text()
     original_fixture = real_fixture(TEST).read_text()
     with tempfile.TemporaryDirectory(prefix="gc-matrix-routing-test-") as work:
         root = Path(work)
-        for directory in ("scripts", "tests/fixtures/programs", "tests/parity", "probes", "target/release"):
+        for directory in ("scripts", "probes", "target/release"):
             (root / directory).mkdir(parents=True)
-        (root / "tests/parity/node-suite/http").mkdir(parents=True)
+        (root / SOURCE).parent.mkdir(parents=True)
+        # Each witness folder kind must list a case; the matrix filter drops this one.
+        other = root / "tests/parity/language/string/representation/unused.ts"
+        other.parent.mkdir(parents=True)
+        other.write_text("")
         shutil.copy(ROOT / "scripts/gc_matrix_fixture_env.py", root / "scripts")
         shutil.copy(ROOT / "scripts/parity_fixture_limits.py", root / "scripts")
         shutil.copy(ROOT / "scripts/gc_corpus_sources.py", root / "scripts")
         shutil.copy(ROOT / "scripts/parity.py", root / "scripts")
         shutil.copy(ROOT / "scripts/parity_normalize.py", root / "scripts")
         shutil.copy(ROOT / ".node-version", root)
-        (root / f"tests/fixtures/programs/{TEST}.ts").write_text(original_fixture)
-        (root / f"tests/parity/node-suite/http/{TEST}.ts").write_text(original_fixture)
-        (root / "tests/parity/gc_repsel_corpus.txt").write_text(TEST + "\n")
+        (root / SOURCE).write_text(original_fixture)
         (root / "probes/node").write_text(
             "#!/usr/bin/env python3\nimport json, os, sys\nfrom pathlib import Path\n"
             "if '--version' not in sys.argv:\n"
@@ -149,63 +146,27 @@ def self_test() -> None:
         )
         compiler.chmod(0o755)
         (root / "probes/node").chmod(0o755)
-        legacy = root / f"tests/fixtures/programs/{TEST}.ts"
-        moved_source = f"tests/parity/node-suite/http/{TEST}.ts"
-        legacy.unlink()
-        moved = run_probe(root, matrix)
-        assert moved.returncode == 0, moved.stdout[-2000:]
-        moved_receipts = [json.loads(line) for line in (root / "receipts.jsonl").read_text().splitlines()]
-        assert any(r["stage"] == "oracle" and r["source"] == moved_source
-                   for r in moved_receipts), moved_receipts
-        compiles = [r for r in moved_receipts if r["stage"] == "compile"]
-        assert compiles and all(r["source"] == moved_source for r in compiles), compiles
-        assert len([r for r in moved_receipts if r["stage"] == "oracle"]) == 1
+        check_receipts(root, run_probe(root, matrix))
+        receipts = [json.loads(line) for line in (root / "receipts.jsonl").read_text().splitlines()]
+        assert [r["source"] for r in receipts if r["stage"] == "oracle"] == [SOURCE], receipts
+        compiles = [r for r in receipts if r["stage"] == "compile"]
+        assert compiles and all(r["source"] == SOURCE for r in compiles), compiles
         report = json.loads((root / "report.json").read_text())
-        assert len(report["cells"]) == 4 and {c["test"] for c in report["cells"]} == {TEST}
-        assert {c["arm"] for c in report["cells"]} == set(ARMS.split(",")), report["cells"]
-        assert any(r["stage"] == "run" and r["compile_env"].get("PERRY_GC_SCHEDULE_SEED") == "10061"
-                   for r in moved_receipts), moved_receipts
-        (root / "tests/parity/gc_repsel_corpus.txt").write_text(TEST + "\n" + TEST + "\n")
-        repeated = run_probe(root, matrix)
-        assert repeated.returncode == 0, repeated.stdout[-2000:]
-        repeated_report = json.loads((root / "report.json").read_text())
-        assert len(repeated_report["cells"]) == 8
-        assert [cell["test"] for cell in repeated_report["cells"]] == [TEST] * 8
-        (root / "tests/parity/gc_repsel_corpus.txt").write_text(TEST + "\n")
-        (root / moved_source).unlink()
-        legacy.write_text(original_fixture)
-        check_receipts(root, run_probe(root, matrix))
-        # Bad IDs and duplicate basenames fail before receipts or replacing a prior report.
-        report_path = root / "report.json"
-        report_before = report_path.read_bytes()
-        source_path = legacy
-        source_before = hashlib.sha256(source_path.read_bytes()).digest()
-        (root / "tests/parity/gc_repsel_corpus.txt").write_text("unknown_gc_case\n")
-        unknown = run_probe(root, matrix)
-        assert unknown.returncode == 3, unknown.stdout
-        assert unknown.stdout.strip() == (
-            f"manifest lists unknown_gc_case but tests/fixtures/programs/unknown_gc_case.ts does not exist"
-        ), unknown.stdout
+        assert {c["test"] for c in report["cells"]} == {TEST}, report["cells"]
+        # An empty witness folder kind fails before receipts or replacing a prior report.
+        report_before = (root / "report.json").read_bytes()
+        other.unlink()
+        empty = run_probe(root, matrix)
+        assert empty.returncode == 3 and "representation/" in empty.stdout, empty.stdout
         assert not (root / "receipts.jsonl").exists()
-        assert report_path.read_bytes() == report_before
-        assert hashlib.sha256(source_path.read_bytes()).digest() == source_before
-        (root / "tests/parity/gc_repsel_corpus.txt").write_text(TEST + "\n")
-        (root / moved_source).write_text(original_fixture)
-        ambiguous = run_probe(root, matrix)
-        assert ambiguous.returncode == 3 and "ambiguous GC witness source" in ambiguous.stdout, ambiguous.stdout
-        assert not (root / "receipts.jsonl").exists()
-        assert report_path.read_bytes() == report_before
-        assert hashlib.sha256(source_path.read_bytes()).digest() == source_before
-        (root / moved_source).unlink()
-        assert any(r["stage"] == "compile" and r["source"] == moved_source
-                   for r in moved_receipts), moved_receipts
-        check_receipts(root, run_probe(root, matrix))
+        assert (root / "report.json").read_bytes() == report_before
+        other.write_text("")
         exposed = "// parity-node-argv: --expose-gc\n" + original_fixture
         check_receipts(root, run_probe(root, matrix, exposed))
         oracle = [json.loads(line) for line in (root / "receipts.jsonl").read_text().splitlines()
                   if json.loads(line)["stage"] == "oracle"]
         assert len(oracle) == 1 and "--expose-gc" in oracle[0]["argv"], oracle
-        (root / f"tests/fixtures/programs/{TEST}.ts").write_text(original_fixture)
+        (root / SOURCE).write_text(original_fixture)
         mutations = {
             "missing compile-time instruments": (
                 'effective_cenv="$effective_cenv ${FIXTURE_ENVS[$ti]}"', 'effective_cenv="$effective_cenv"'),
@@ -226,13 +187,13 @@ def self_test() -> None:
         result = run_probe(root, matrix, "// parity-env: PERRY_NO_AUTO_OPTIMIZE=1\n" + original_fixture)
         assert result.returncode == 2, result.stdout
         assert not (root / "receipts.jsonl").exists(), "malformed metadata reached compiler"
-        for name in ("fetch_streaming_chunks", "worker_transfer_ownership", "ic_leaf_json", "protected_poll_reclaim"):
-            fixture = real_fixture(f"test_gap_gc_{name}")
+        for name in ("node-suite/fetch/gc/fetch-streaming-chunks", "node-suite/worker_threads/gc/worker-transfer-ownership", "language/object/gc/ic-leaf-json", "language/object/gc/protected-poll-reclaim"):
+            fixture = real_fixture(name)
             result = run_probe(root, matrix, fixture.read_text())
             report = json.loads((root / "report.json").read_text())
             receipts = [json.loads(line) for line in (root / "receipts.jsonl").read_text().splitlines()]
             oracle = next(r for r in receipts if r["stage"] == "oracle")
-            assert ("--expose-gc" in oracle["argv"]) == (name in ("fetch_streaming_chunks", "worker_transfer_ownership"))
+            assert ("--expose-gc" in oracle["argv"]) == (name in ("node-suite/fetch/gc/fetch-streaming-chunks", "node-suite/worker_threads/gc/worker-transfer-ownership"))
             expected = assignments(subprocess.check_output(
                 [sys.executable, "-B", str(ROOT / "scripts/gc_matrix_fixture_env.py"), str(fixture)], text=True))
             for cell in report["cells"]:
@@ -244,13 +205,13 @@ def self_test() -> None:
                         else:
                             assert key not in delivered, (name, cell["arm"], key)
                 if cell["arm"] == "loop_polls" and "exit=125" in cell["evidence"]:
-                    assert name == "protected_poll_reclaim" and cell["result"] == "FAIL"
+                    assert name == "language/object/gc/protected-poll-reclaim" and cell["result"] == "FAIL"
                     assert not any(r["stage"] == "run" and
                                    r["compile_env"].get("PERRY_GC_SCHEDULE_SEED") == expected["PERRY_GC_SCHEDULE_SEED"]
                                    for r in receipts), "unsupported ceiling must not run witness"
                 else:
                     assert cell["result"] == ("PASS" if cell["arm"] == "shipped_default" else "UNVER")
-            if name == "protected_poll_reclaim":
+            if name == "language/object/gc/protected-poll-reclaim":
                 for receipt in (r for r in receipts if r["stage"] == "run"):
                     if "PERRY_GC_SCHEDULE_SEED" in receipt["compile_env"]:
                         assert all(0 < limit <= 2147483648 for limit in receipt["limit_as"])

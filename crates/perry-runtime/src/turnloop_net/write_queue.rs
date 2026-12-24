@@ -112,6 +112,28 @@ fn try_send(_driver: &turnloop::Loop, _handle: Handle, _bytes: &[u8]) -> usize {
     0
 }
 
+/// Whether a read of `handle` would not block.
+#[cfg(unix)]
+pub(super) fn unread(driver: &turnloop::Loop, handle: Handle) -> bool {
+    let Ok(turnloop::RawTransport::Fd(fd)) = driver.raw_transport(handle) else {
+        return false;
+    };
+    let mut byte = 0u8;
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    // SAFETY: `fd` is the loop's live socket and `byte` is writable.
+    let read = unsafe { libc::recv(fd, (&raw mut byte).cast(), 1, flags) };
+    read >= 0
+        || !matches!(
+            std::io::Error::last_os_error().kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        )
+}
+
+#[cfg(not(unix))]
+pub(super) fn unread(_driver: &turnloop::Loop, _handle: Handle) -> bool {
+    false
+}
+
 /// Submit the write-side shutdown. Returns whether it went to a Windows pipe
 /// drain job instead (a job, not a handle operation: a link route must hold a
 /// ref for it until its terminal completion).

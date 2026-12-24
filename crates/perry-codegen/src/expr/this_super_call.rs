@@ -127,7 +127,12 @@ pub(crate) fn check_derived_this_initialized(ctx: &mut FnCtx<'_>) {
         ctx.block().unreachable();
 
         ctx.current_block = initialized_idx;
-    } else if let Some(class_id) = ctx.lexical_this_uses_derived_binding {
+    } else if let Some(class_id) = ctx
+        .lexical_this_uses_derived_binding
+        // A base constructor inlined into the arrow's `super()` has its own
+        // `this`, as above.
+        .filter(|class_id| *class_id == current_class_id(ctx))
+    {
         // Arrows are emitted as separate LLVM functions and therefore cannot
         // name the enclosing constructor's alloca. The runtime stack holds
         // the active bindings; the arrow's receiver and class pick its own
@@ -1712,8 +1717,10 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     bind_watch: None,
                 });
                 ctx.class_stack.push(effective_parent_name.clone());
+                let mut parent_binding = None;
                 if parent_is_derived {
                     push_shared_super_called_slot(ctx);
+                    parent_binding = ctx.super_called_stack.last().cloned();
                 }
                 // This body is inlined into the caller, but a `return` in the
                 // base constructor completes only that constructor.  It must
@@ -1740,6 +1747,12 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     pop_shared_super_called_slot(ctx);
                 }
                 let parent_raw = ctx.block().load(DOUBLE, &parent_return.result_slot);
+                crate::lower_call::check_derived_completion(
+                    ctx,
+                    effective_parent_class,
+                    parent_binding,
+                    &parent_raw,
+                );
                 if let Some(this_slot) = ctx.this_stack.last().cloned() {
                     let inherited_this = ctx.block().load(DOUBLE, &this_slot);
                     let effective_this = crate::lower_call::emit_ctor_return_override(

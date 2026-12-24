@@ -1,6 +1,6 @@
 //! #10762: which lowering the number-to-string spellings and a following
 //! `charCodeAt` select. The runtime answers are pinned by
-//! `test_gap_10762_inline_number_to_string.ts`; these pin that the inline arms
+//! `language/number/inline-number-to-string.ts`; these pin that the inline arms
 //! are actually emitted, and emitted only where the operand is a number.
 
 use crate::{compile_module, CompileOptions};
@@ -39,6 +39,7 @@ fn module_with(params: Vec<Param>, body: Vec<Stmt>) -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),

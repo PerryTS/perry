@@ -499,7 +499,11 @@ pub struct LoweringContext {
     /// Test262 assignment name inference: when lowering `lhs = rhs`, a bare
     /// identifier lhs can provide the `NamedEvaluation` name for an anonymous
     /// function/class rhs. This slot is set only while lowering that rhs.
+    /// The function or class it names takes it, so nothing inside is named.
     pub(crate) assignment_inferred_name: Option<String>,
+    /// The NamedEvaluation name of the value an expression-bodied arrow
+    /// returns: set by a lowering that wraps a named position in an arrow.
+    pub(crate) arrow_result_name: Option<String>,
     /// Binding names whose class registration was created BY the binding's
     /// own class-expression init (`const E2 = class extends Event {}` — the
     /// anonymous expression claimed the inferred binding name as its
@@ -773,7 +777,7 @@ pub struct LoweringContext {
     /// block scope (not the function-body top level) by
     /// `pre_register_forward_captured_lets`. These are lexical bindings, so
     /// unlike top-level pre-registrations they must NOT be name-visible for
-    /// the whole body: `lower_block_stmt` / the switch-case lowering re-bind
+    /// the whole body: `lower_block_stmt_scoped` / the switch-case lowering re-bind
     /// them into `ctx.locals` exactly when their block scope is entered, and
     /// `pop_block_scope` drops them at block exit (overriding the
     /// `var_hoisted_ids` keep that would otherwise leak them into the
@@ -915,14 +919,13 @@ pub struct LoweringContext {
     /// symbol in the importer and drop every namespace member. Closes the zod
     /// `import { z }` breakage (zod's index does `import * as z; export { z }`).
     pub(crate) namespace_import_sources: std::collections::HashMap<String, String>,
-    /// Names of functions declared with `function*` — used to detect generator
-    /// calls in `for...of` so the iterator protocol loop is emitted instead of
-    /// the array-index loop.
+    /// Names bound to a `function*` somewhere in the module: a hint that a call
+    /// may return a generator. Another binding of the same name may be any
+    /// function, so a use must hold for every return value.
     pub(crate) generator_func_names: HashSet<String>,
-    /// Subset of `generator_func_names` that were `async function*`. Used by
-    /// the for-of generator-call path so it can wrap `__iter.next()` in
-    /// `await` (async generators always return `Promise<{value, done}>`).
-    pub(crate) async_generator_func_names: HashSet<String>,
+    /// The `function*` declarations, `true` for an `async` one. A call of such
+    /// a `FuncRef` does return a generator.
+    pub(crate) generator_func_ids: HashMap<FuncId, bool>,
     /// Names of nested `function*` declarations that are referenced by an
     /// EARLIER sibling statement in the same enclosing function/IIFE body
     /// (forward reference). Such a generator cannot use the top-level-Function
@@ -1068,6 +1071,9 @@ pub struct LoweringContext {
     pub(crate) class_renames: std::collections::HashMap<String, (String, u32)>,
     /// Monotonic suffix source for `class_renames` unique names.
     pub(crate) next_class_rename_id: u32,
+    /// Class declarations whose name is also used outside of their scope
+    /// (`class_names_outside`).
+    pub(crate) class_decls_named_outside: std::collections::HashSet<u32>,
     /// Names of TOP-LEVEL `class X { … }` declarations in the module being
     /// lowered (populated by the module pre-pass). A NAMED class EXPRESSION
     /// nested in a function body — e.g. minimatch's `defaults()` returns

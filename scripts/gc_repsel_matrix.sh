@@ -38,17 +38,16 @@
 # matrix of green cells from inert arms would license exactly the false
 # confidence this gate exists to remove.
 #
-# `test_gap_repsel_gc_stress` is the corpus member deliberately built to be
+# `language/object/representation/gc-stress` is the corpus member deliberately built to be
 # LIVE: it collects even in the shipped configuration with no pressure knob at
 # all, which almost nothing else in the corpus does. If a collector change stops
 # it collecting, its cells go UNVER, the arm liveness summary drops, and the
 # liveness gate fails -- that is the signal to re-tune its churn budget. (Its
 # per-run cycle counts belong in the run's own output, not here.)
 #
-# ADDING A REPRESENTATION: register its gap file in
-# tests/parity/gc_repsel_corpus.txt. This script FAILS if a `test_gap_repsel_*`
-# or `test_gap_specabi_*` file exists that is not registered (see
-# docs/representation-selection-rfc.md 5.6).
+# ADDING A WITNESS: put the program case in a `gc/` or `representation/` folder
+# of its subject under tests/parity/. The folder is the registration: this script
+# runs every case scripts/gc_corpus_sources.py lists.
 #
 # ***AND LIVENESS IS NOW GATED, NOT MERELY REPORTED (#7255).***
 # UNVER was "not green" but it was never red either: the exit status counts only
@@ -106,7 +105,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT"
 
-MANIFEST="tests/parity/gc_repsel_corpus.txt"
 TRIAGE="tests/parity/gc_repsel_triage.txt"
 ARMS_SEL="pr"
 FILTER=""
@@ -412,48 +410,13 @@ esac
 SELECTED="${SELECTED%,}"
 
 # ---------------------------------------------------------------------------
-# Corpus + registration enforcement.
+# Corpus: every case in a gc/ or representation/ folder, sorted by case id.
 # ---------------------------------------------------------------------------
-[ -f "$MANIFEST" ] || { echo "missing corpus manifest $MANIFEST" >&2; exit 2; }
-CORPUS=()
-while IFS= read -r line; do
-    line="${line%%#*}"
-    line="$(printf '%s' "$line" | tr -d '[:space:]')"
-    [ -n "$line" ] && CORPUS+=("$line")
-done < "$MANIFEST"
-
-missing_reg=0
-REGISTRATION_MAP="$(python3 "$SCRIPT_DIR/gc_corpus_sources.py" --root "$ROOT" \
-    --pattern 'test_gap_repsel_*.ts' --pattern 'test_gap_specabi_*.ts' --allow-empty-patterns)" || exit 3
-while IFS="$(printf '\t')" read -r b f; do
-    [ -n "$f" ] || continue
-    found=0
-    for c in "${CORPUS[@]}"; do [ "$c" = "$b" ] && found=1 && break; done
-    if [ "$found" = 0 ]; then
-        echo "${RED}UNREGISTERED${NC} $f is a representation-selection gap file but is not in $MANIFEST" >&2
-        missing_reg=1
-    fi
-done <<< "$REGISTRATION_MAP"
-if [ "$missing_reg" = 1 ]; then
-    echo "A NEW REPRESENTATION MUST REGISTER ITS GAP FILE in $MANIFEST." >&2
-    echo "See docs/representation-selection-rfc.md 5.6 (GC under unboxed representations)." >&2
-    exit 3
-fi
-
-# GC ids remain bare manifest names. Resolve them to one runnable source before
-# any oracle/compiler receipt can be produced; keep the id/path pairs aligned
-# while filtering and sharding so report names and flat artifacts stay stable.
-SOURCE_MAP="$(python3 "$SCRIPT_DIR/gc_corpus_sources.py" --root "$ROOT" "${CORPUS[@]}")" || exit 3
-CORPUS_SOURCE_PATHS=()
-source_index=0
+SOURCE_MAP="$(python3 "$SCRIPT_DIR/gc_corpus_sources.py" --root "$ROOT")" || exit 3
+CORPUS=(); CORPUS_SOURCE_PATHS=()
 while IFS="$(printf '\t')" read -r source_id source_path; do
-    [ "$source_id" = "${CORPUS[$source_index]}" ] || {
-        echo "GC source resolver returned an out-of-order id: $source_id" >&2; exit 3;
-    }
-    CORPUS_SOURCE_PATHS+=("$source_path")
-    source_index=$((source_index+1))
+    CORPUS+=("$source_id"); CORPUS_SOURCE_PATHS+=("$source_path")
 done <<< "$SOURCE_MAP"
-[ "$source_index" -eq "${#CORPUS[@]}" ] || { echo "GC source resolver returned an incomplete mapping" >&2; exit 3; }
 
 if [ -n "$FILTER" ]; then
     FILTERED=(); FILTERED_SOURCES=()
@@ -484,7 +447,7 @@ if [ "$SHARD_COUNT" -gt 1 ]; then
     CORPUS_SOURCE_PATHS=(${SHARDED_SOURCES[@]+"${SHARDED_SOURCES[@]}"})
 fi
 [ "${#CORPUS[@]}" -gt 0 ] || { echo "empty corpus in shard $SHARD_INDEX/$SHARD_COUNT" >&2; exit 2; }
-echo "==> shard $SHARD_INDEX/$SHARD_COUNT: ${#CORPUS[@]}/$CORPUS_TOTAL corpus files (stable manifest round-robin)"
+echo "==> shard $SHARD_INDEX/$SHARD_COUNT: ${#CORPUS[@]}/$CORPUS_TOTAL corpus files (round-robin by case id)"
 progress "selected files=${#CORPUS[@]} corpus_total=$CORPUS_TOTAL"
 
 # Fixture settings belong only to the explicit loop-poll witness arm. Validate
@@ -534,7 +497,13 @@ fi
 [ -x "$PERRY_BIN" ] || { echo "${RED}missing $PERRY_BIN${NC}" >&2; exit 2; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/perry-gcmatrix.XXXXXX")"
-mkdir -p "$WORK/oracle" "$WORK/bin" "$WORK/out"
+# Case ids are paths, so every per-case artifact needs its folder.
+case_dirs() { # $1 = artifact root
+    local b
+    for b in "${CORPUS[@]}"; do dirname "$1/$b"; done | sort -u | tr '\n' '\0' | xargs -0 mkdir -p
+}
+mkdir -p "$WORK/bin"
+case_dirs "$WORK/oracle"; case_dirs "$WORK/out"; case_dirs "$WORK/source"
 
 echo "==> oracle: node $NODE_V x ${#CORPUS[@]} corpus files"
 oracle_fail=0
@@ -639,8 +608,7 @@ echo "==> compiling ${#CORPUS[@]} files x ${#GROUP_SLUGS[@]} compile-env groups 
 gi=0
 while [ "$gi" -lt "${#GROUP_SLUGS[@]}" ]; do
     slug="${GROUP_SLUGS[$gi]}"; cenv="${GROUP_ENVS[$gi]}"
-    mkdir -p "$WORK/bin/$slug" "$WORK/env/$slug"
-    mkdir -p "$WORK/source"
+    case_dirs "$WORK/bin/$slug"; case_dirs "$WORK/env/$slug"
     ti=0
     for b in "${CORPUS[@]}"; do
         effective_cenv="$cenv"
@@ -764,7 +732,7 @@ while [ "$ai" -lt "$NARMS" ]; do
             #
             # BOTH spellings are read, `k=N` and `"k": N`. Only the JSON form
             # carries the malloc sweep's bytes, and reading only `k=N` scored
-            # `test_gap_gc_symbol_local_rooting` -- 86 malloc-count-triggered
+            # `language/symbol/gc/symbol-local-rooting` -- 86 malloc-count-triggered
             # cycles that free 31.9 MB of symbols -- as reclaiming zero.
             #
             # This is a conservative proxy and says so: a mid-program cycle over
@@ -842,7 +810,7 @@ echo
 ti=0
 while [ "$ti" -lt "${#CORPUS[@]}" ]; do
     b="${CORPUS[$ti]}"
-    printf '%-40s' "${b#test_gap_}"
+    printf '%-40s' "$b"
     ai=0
     while [ "$ai" -lt "$NARMS" ]; do
         c="${CELLS[$((ti*NARMS+ai))]:-?}"

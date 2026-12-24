@@ -377,7 +377,7 @@ pub(crate) const STRING_FLAG_WTF8_VALIDATED: u32 = 1 << 2;
 /// (`STRING_FLAG_KEY_OBJECT_KIND`).
 const KEY_OBJECT_KIND_SHIFT: u32 = 5;
 const KEY_OBJECT_TYPE_SHIFT: u32 = 7;
-const KEY_OBJECT_KIND_MASK: u32 = 0b11 << KEY_OBJECT_KIND_SHIFT;
+pub(crate) const KEY_OBJECT_KIND_MASK: u32 = 0b11 << KEY_OBJECT_KIND_SHIFT;
 const KEY_OBJECT_TYPE_MASK: u32 = 0b1111 << KEY_OBJECT_TYPE_SHIFT;
 
 /// Brand `s` as an asymmetric `KeyObject`. `kind`: 1 public, 2 private.
@@ -391,6 +391,28 @@ pub unsafe fn mark_as_asymmetric_key(s: *mut StringHeader, kind: u8, asym_type: 
     debug_assert!(matches!(kind, 1 | 2) && asym_type < 16);
     (*s).flags |=
         ((kind as u32) << KEY_OBJECT_KIND_SHIFT) | ((asym_type as u32) << KEY_OBJECT_TYPE_SHIFT);
+}
+
+/// An asymmetric `KeyObject` of the key `text`; see [`mark_as_asymmetric_key`].
+pub fn new_asymmetric_key(text: &str, kind: u8, asym_type: u8) -> *mut StringHeader {
+    let key = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    unsafe { mark_as_asymmetric_key(key, kind, asym_type) };
+    key
+}
+
+/// Calls `read` with the key text of an asymmetric `KeyObject`, or answers `None`
+/// for every other value. `read` must not allocate a value.
+pub fn with_asymmetric_key<R>(value: f64, read: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    asymmetric_key_meta(value)?;
+    let key = crate::value::JSValue::from_bits(value.to_bits()).as_string_ptr();
+    Some(read(unsafe { string_as_bytes(key) }))
+}
+
+/// Whether two asymmetric `KeyObject`s hold one key; `None` when `right` is none.
+pub fn same_asymmetric_key(left: f64, right: f64) -> Option<bool> {
+    with_asymmetric_key(right, |right| {
+        with_asymmetric_key(left, |left| left == right) == Some(true)
+    })
 }
 
 /// The `(kind, asym_type)` of an asymmetric `KeyObject` value, as
@@ -408,6 +430,15 @@ pub fn asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
         let asym_type = (flags & KEY_OBJECT_TYPE_MASK) >> KEY_OBJECT_TYPE_SHIFT;
         (kind as u8, asym_type as u8)
     })
+}
+
+/// Whether the string cell `s` is an asymmetric `KeyObject`.
+///
+/// # Safety
+/// `s` is a live heap string.
+#[inline]
+pub(crate) unsafe fn header_is_key_object(s: *const StringHeader) -> bool {
+    (*s).flags & KEY_OBJECT_KIND_MASK != 0
 }
 
 /// What an asymmetric `KeyObject` prints as in an error message. Its string holds

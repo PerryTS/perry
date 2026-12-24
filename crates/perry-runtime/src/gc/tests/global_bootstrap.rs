@@ -12,7 +12,7 @@
 //! a back-edge poll only fires while user JS runs, and the bootstrap runs no
 //! user JS. It is reachable on the allocation-point route, where the
 //! bootstrap's own block allocations are the collection points — which is why
-//! `test_gap_gc_spread_accessor_rooting` still SIGSEGV'd 10/10 under
+//! `language/spread/gc/spread-accessor-rooting` still SIGSEGV'd 10/10 under
 //! `PERRY_GC_HEAP_LIMIT=8 PERRY_GC_INCREMENTAL=0
 //! PERRY_CONSERVATIVE_STACK_SCAN=off` after three rooting fixes that were all
 //! green at safepoints.

@@ -5816,6 +5816,9 @@ dependencies = [
 name = "perry-tls-session"
 version = "0.5.1663"
 dependencies = [
+ "p256",
+ "p384",
+ "p521",
  "perry-x509",
  "ring",
  "rustls-webpki",
@@ -6272,6 +6275,7 @@ dependencies = [
  "pbkdf2",
  "rand_core 0.10.1",
  "scrypt",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "spki",
 ]

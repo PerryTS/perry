@@ -146,7 +146,8 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     return Ok(result);
                 }
             }
-            let expr = lower_expr(ctx, &expr_stmt.expr)?;
+            let mut expr = lower_expr(ctx, &expr_stmt.expr)?;
+            crate::lower::drop_super_value(&mut expr);
             if matches!(
                 &expr,
                 Expr::SyntaxErrorNew(msg, _)
@@ -303,19 +304,26 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             //       `generator_func_names` so iteration still detects it.
             if fn_decl.function.body.is_some() && fn_decl.function.is_generator {
                 let func_name = fn_decl.ident.sym.to_string();
-                let use_closure_path =
-                    nested_generator_references_outer_locals(ctx, &fn_decl.function, &func_name)
-                        || ctx.nested_generator_forward_referenced.contains(&func_name);
+                // The name is bound already: by the block, by a variable or
+                // parameter of this function, or by an enclosing function,
+                // where it is another variable. The body of a top-level
+                // `Function` cannot call itself through such a binding.
+                let use_closure_path = ctx.lookup_local(&func_name).is_some()
+                    || nested_generator_references_outer_locals(ctx, &fn_decl.function, &func_name)
+                    || ctx.nested_generator_forward_referenced.contains(&func_name);
                 if use_closure_path {
-                    if ctx.lookup_local(&func_name).is_none() {
+                    if ctx.lookup_local_in_current_scope(&func_name).is_none() {
                         ctx.define_local(func_name.clone(), Type::Any);
                     }
                     ctx.generator_func_names.insert(func_name.clone());
-                    if fn_decl.function.is_async {
-                        ctx.async_generator_func_names.insert(func_name.clone());
-                    }
                     nested_fn_decl::lower_nested_fn_decl(ctx, fn_decl, &mut result)?;
                     return Ok(result);
+                }
+                // `lower_fn_decl` takes the id a pre-pass gave the name. In a
+                // function body or block that is another, outer function.
+                if ctx.scope_depth > 0 || ctx.inside_block_scope > 0 {
+                    let id = ctx.fresh_func();
+                    ctx.register_func(func_name.clone(), id);
                 }
                 let func = lower_fn_decl(ctx, fn_decl)?;
                 let func_id = func.id;
@@ -325,9 +333,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 // resolves to the FuncRef. We use a Let with `init: Some(FuncRef)`
                 // so existing code that does `let it = gen()` lowers via
                 // the LocalGet path → FuncRef → known generator name.
-                let local_id = ctx
-                    .lookup_local(&func_name)
-                    .unwrap_or_else(|| ctx.define_local(func_name.clone(), Type::Any));
+                let local_id = ctx.define_local(func_name.clone(), Type::Any);
                 ctx.function_valued_locals.insert(local_id);
                 result.push(Stmt::Let {
                     lexical: false,
@@ -484,7 +490,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     ctx.catch_param_scopes.push(set);
                 }
                 // Lower catch body
-                let catch_body = lower_block_stmt(ctx, &catch_clause.body);
+                let catch_body = lower_block_stmt_scoped(ctx, &catch_clause.body);
                 if pushed_catch_scope {
                     ctx.catch_param_scopes.pop();
                 }

@@ -14,7 +14,8 @@ WORKFLOWS = ROOT / '.github/workflows'
 CATALOG = json.loads((ROOT / 'scripts/actions_catalog.json').read_text())
 EXPECTED = {
     'test.yml', 'gc.yml', 'compiler-runtime.yml',
-    'release-packages.yml', 'release-hono-server.yml', 'maintenance.yml',
+    'release-packages.yml', 'release-hono-server.yml', 'release-native.yml',
+    'maintenance.yml',
 }
 
 
@@ -75,7 +76,7 @@ def main() -> int:
                 errors.append(f'{parent}/{category_id}: {route_job} must decide workflow_run eligibility in its job-level if')
         concurrency = workflow.get('concurrency') or {}
         parent_group = str(concurrency.get('group') or '')
-        if category_id not in {'ci', 'release-packages', 'release-hono-server'}:
+        if category_id not in {'ci', 'release-packages', 'release-hono-server', 'release-native'}:
             if 'github.run_id' not in parent_group:
                 errors.append(f'{parent}: non-PR concurrency must use github.run_id')
             if "github.event_name == 'pull_request'" not in str(concurrency.get('cancel-in-progress') or ''):
@@ -177,8 +178,8 @@ def main() -> int:
         errors.append('release-packages.yml/build-cross: expected matrix with exactly eight include rows')
     if 'uses' in cross or not {'preflight', 'await-tests'}.issubset(set(cross.get('needs') or [])):
         errors.append('release-packages.yml/build-cross: malformed job or missing release test dependencies')
-    if len(owners) != 40:
-        errors.append(f'catalog owns {len(owners)} distinct source workflows; expected 40')
+    if len(owners) != 41:
+        errors.append(f'catalog owns {len(owners)} distinct source workflows; expected 41')
 
     if errors:
         print('Actions topology FAILED:', file=sys.stderr)

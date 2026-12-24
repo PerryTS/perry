@@ -3,9 +3,9 @@
 use super::{
     is_object_value, js_nanbox_get_pointer, js_object_get_field_by_name,
     js_promise_mark_internally_handled, js_readable_stream_pipe_to, js_stream_unwrap_handle,
-    js_string_from_bytes, js_transform_stream_readable, js_transform_stream_writable, rs_exists,
-    stream_id, subclass, throw_type_error, with_rs, ws_rec, ObjectHeader, RsRef, WsRef,
-    TAG_UNDEFINED,
+    js_string_from_bytes, js_transform_stream_new, js_transform_stream_readable,
+    js_transform_stream_writable, rs_exists, stream_id, subclass, throw_type_error, with_rs,
+    ws_rec, ObjectHeader, RsRef, WsRef, TAG_UNDEFINED,
 };
 
 pub(super) fn pipe_through_validation_error(
@@ -101,6 +101,25 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through_pair(
     let pipe = js_readable_stream_pipe_to(readable_handle, writable, options);
     js_promise_mark_internally_handled(pipe);
     output
+}
+
+/// `source` through an identity transform, the proxy that a copied Request
+/// reads: `source` stays with its owner, locked and disturbed.
+pub(crate) unsafe fn proxy_readable(source: RsRef) -> RsRef {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(source.value());
+    let transform = scope.root_nanbox_f64(js_transform_stream_new(
+        undefined, undefined, undefined, undefined, undefined,
+    ));
+    let output = scope.root_nanbox_f64(js_transform_stream_readable(transform.get_nanbox_f64()));
+    let writable = js_transform_stream_writable(transform.get_nanbox_f64());
+    js_promise_mark_internally_handled(js_readable_stream_pipe_to(
+        source.get_nanbox_f64(),
+        writable,
+        undefined,
+    ));
+    RsRef::from_value(output.get_nanbox_f64())
 }
 
 // Keep the scoped-root frame out of the stream-handle path. The object path

@@ -25,15 +25,15 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
         // gc.relocate, 69 typed reloads with or without the inline arm
         // (PERRY_SMALL_STRINGS=0 measures 4830).
         (
-            "tests/parity/language/string/test_gap_rs4gc_root_launder_budget.ts",
+            "tests/parity/language/string/representation/rs4gc-root-launder-budget.ts",
             Some("6200"),
         ),
         (
-            "tests/parity/language/function/test_gap_rs4gc_capture_reload_budget.ts",
+            "tests/parity/language/function/representation/rs4gc-capture-reload-budget.ts",
             Some("6290"),
         ),
         (
-            "tests/parity/language/typed-array/test_gap_gc_byte_view_binding_identity.ts",
+            "tests/parity/language/typed-array/gc/byte-view-binding-identity.ts",
             None,
         ),
     ] {

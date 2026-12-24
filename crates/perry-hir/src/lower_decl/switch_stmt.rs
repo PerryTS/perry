@@ -25,7 +25,7 @@ pub(crate) fn lower_switch_stmt(
     let switch_scope_mark = ctx.push_block_scope();
     // Case statement-lists share the switch's block scope without
     // being a `BlockStmt`, so they don't pass through
-    // `lower_block_stmt` — re-bind their pre-registered
+    // `lower_block_stmt_scoped` — re-bind their pre-registered
     // forward-captured lets here (all cases up front: one scope), and
     // (#9466) disambiguate the `class` declarations they hold for the
     // same reason. Every case shares ONE lexical scope.

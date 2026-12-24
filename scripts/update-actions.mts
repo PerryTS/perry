@@ -1,19 +1,17 @@
 #!/usr/bin/env node
 /**
- * Refresh pinned upstream action reference snapshots.
- * Workflows never execute from upstream/; Perry-owned implementations live in
- * .github/actions/perry/ and simpler steps remain inline.
+ * Keep the upstream action pins current. Workflows run the vendored copies in
+ * .github/actions/perry/; when a tag moves, this prints the upstream diff to
+ * review and never touches those copies.
  */
 import { realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 type ActionPin = {
-  path: string
   implementationPath: string
   version: string
   tag: string
@@ -25,15 +23,7 @@ type PinFile = { schema: number; policy: string; actions: Record<string, ActionP
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
-const PINS_PATH = path.join(REPO_ROOT, 'upstream/actions/pins.json')
-const SPARSE_PATHS = [
-  '/action.yml', '/action.yaml', '/**/action.yml', '/**/action.yaml',
-  '/dist/**', '/**/dist/**', '/restore/action.yml', '/save/action.yml',
-  '/restore/dist/**', '/save/dist/**', '/src/**', '/scripts/**',
-  '/externals/**', '/*.js', '/*.ps1', '/*.sh', '/LICENSE*', '/NOTICE*',
-  '/node_modules/**', '/.gitmodules',
-]
-
+const PINS_PATH = path.join(REPO_ROOT, '.github/actions/perry/pins.json')
 async function workflowFiles(directory: string): Promise<string[]> {
   const files: string[] = []
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -55,18 +45,13 @@ async function externalActionReferences(): Promise<string[]> {
       if (!ref.startsWith('./') && !ref.startsWith('docker://')) {
         refs.push(path.relative(REPO_ROOT, file) + ':' + (index + 1) + ' ' + ref)
       }
-      if (ref.includes('upstream/')) {
-        refs.push(path.relative(REPO_ROOT, file) + ':' + (index + 1) + ' runtime reference into upstream/')
-      }
     })
   }
   return refs
 }
 
-function runGit(args: string[], cwd?: string, input?: string): string {
-  const result = spawnSync('git', args, {
-    cwd, encoding: 'utf8', input, maxBuffer: 16 * 1024 * 1024,
-  })
+function runGit(args: string[]): string {
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
   if (result.error) throw result.error
   if (result.status !== 0) {
     throw new Error('git ' + args.join(' ') + ' failed: ' + result.stderr.trim())
@@ -95,28 +80,6 @@ function resolveTag(repository: string, tag: string): string {
   const sha = commitForTagListing(listing, tag)
   if (!sha) throw new Error('could not resolve ' + repository + '@' + tag)
   return sha
-}
-
-async function refreshSnapshot(pin: ActionPin, sha: string): Promise<void> {
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'perry-action-pin-'))
-  const source = path.join(tempRoot, 'source')
-  const destination = path.join(REPO_ROOT, pin.path)
-  try {
-    runGit(['init', source])
-    runGit(['remote', 'add', 'origin', pin.source], source)
-    runGit(['fetch', '--depth=1', '--filter=blob:none', 'origin', sha], source)
-    runGit(['checkout', '--detach', 'FETCH_HEAD'], source)
-    runGit(['sparse-checkout', 'init', '--no-cone'], source)
-    runGit(['sparse-checkout', 'set', '--no-cone', '--stdin'], source, SPARSE_PATHS.join('\n') + '\n')
-    await rm(destination, { recursive: true, force: true })
-    await cp(source, destination, {
-      recursive: true,
-      filter: (entry) => !entry.split(path.sep).includes('.git'),
-    })
-    await writeFile(path.join(destination, '.upstream-sha'), sha + '\n')
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true })
-  }
 }
 
 function parseArgs(argv: string[]): { check: boolean; dryRun: boolean } {
@@ -150,35 +113,24 @@ async function inspectActionPins(check: boolean): Promise<{
       const sha = resolveTag(name, pin.tag)
       resolved.set(name, sha)
       if (sha !== pin.sha) {
-        const message = name + ' ' + pin.tag + ': ' + pin.sha + ' -> ' + sha
+        const message = name + ' ' + pin.tag + ': ' + pin.sha + ' -> ' + sha +
+          ' (' + pin.source + '/compare/' + pin.sha + '...' + sha + ')'
         if (check) errors.push(message)
         else console.log('[actions:update] ' + message)
       } else {
         console.log('[actions:update] ' + name + ' ' + pin.tag + ' unchanged (' + sha + ')')
       }
-      const snapshotMarker = path.join(REPO_ROOT, pin.path, '.upstream-sha')
-      let snapshotSha = ''
-      try { snapshotSha = (await readFile(snapshotMarker, 'utf8')).trim() } catch {
-        if (check) errors.push(name + ': missing reference snapshot marker at ' + pin.path)
+      const implementationMarker = path.join(REPO_ROOT, pin.implementationPath, '.upstream-sha')
+      let implementationSha = ''
+      try { implementationSha = (await readFile(implementationMarker, 'utf8')).trim() } catch {
+        errors.push(name + ': missing Perry implementation source marker at ' + pin.implementationPath)
+        continue
       }
-      if (snapshotSha && snapshotSha !== sha) {
-        const message = name + ': reference snapshot is ' + snapshotSha + ', selected tag resolves to ' + sha
+      if (implementationSha !== sha) {
+        const message = name + ': Perry implementation is based on ' + implementationSha +
+          '; upstream is ' + sha + ' (review/adapt implementation)'
         if (check) errors.push(message)
-        else console.log('[actions:update] ' + message)
-      }
-      if (!String(pin.usage ?? '').startsWith('Inline')) {
-        const implementationMarker = path.join(REPO_ROOT, pin.implementationPath, '.upstream-sha')
-        let implementationSha = ''
-        try { implementationSha = (await readFile(implementationMarker, 'utf8')).trim() } catch {
-          errors.push(name + ': missing Perry implementation source marker at ' + pin.implementationPath)
-          continue
-        }
-        if (implementationSha !== sha) {
-          const message = name + ': Perry implementation is based on ' + implementationSha +
-            '; upstream reference is ' + sha + ' (review/adapt implementation)'
-          if (check) errors.push(message)
-          else console.warn('[actions:update] ' + message)
-        }
+        else console.warn('[actions:update] ' + message)
       }
     } catch (error) {
       errors.push(name + ': ' + (error instanceof Error ? error.message : String(error)))
@@ -197,6 +149,10 @@ export async function checkActionPins(): Promise<number> {
 }
 
 export async function updateActionPins(argv = process.argv.slice(2)): Promise<number> {
+  if (argv.includes('--help')) {
+    console.log('usage: node scripts/update-actions.mts [--check | --fix] [--dry-run]')
+    return 0
+  }
   const { check, dryRun } = parseArgs(argv)
   if (check) return checkActionPins()
   const { pins, resolved, errors } = await inspectActionPins(false)
@@ -205,22 +161,10 @@ export async function updateActionPins(argv = process.argv.slice(2)): Promise<nu
     return 1
   }
   if (dryRun) {
-    console.log('[actions:update] dry run; no pins or snapshots changed')
+    console.log('[actions:update] dry run; no pins changed')
     return 0
   }
-  for (const [name, pin] of Object.entries(pins.actions)) {
-    const sha = resolved.get(name)!
-    const markerPath = path.join(REPO_ROOT, pin.path, '.upstream-sha')
-    let snapshotSha = ''
-    try { snapshotSha = (await readFile(markerPath, 'utf8')).trim() } catch {
-      // Older snapshots need one canonical refresh.
-    }
-    if (sha !== pin.sha || snapshotSha !== sha) {
-      await refreshSnapshot(pin, sha)
-      pin.sha = sha
-      console.log('[actions:update] refreshed ' + name + ' reference snapshot')
-    }
-  }
+  for (const [name, pin] of Object.entries(pins.actions)) pin.sha = resolved.get(name)!
   await writeFile(PINS_PATH, JSON.stringify(pins, null, 2) + '\n')
   return 0
 }

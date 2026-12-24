@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./builtin-data-worker.cjs", {
+const worker = new Worker("./fixtures/builtin-data-worker.cjs", {
   workerData: {
     date: new Date("2021-02-03T04:05:06.000Z"),
     map: new Map([["key", 17]]),

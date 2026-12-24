@@ -94,6 +94,20 @@ impl LockHolder {
         )
     }
 
+    /// The prototypes that never gain a `return` ([`LockKey::Close`]): the
+    /// add-locked ones, and the iterator prototypes of a `Map`, a `Set` and a
+    /// string. A `for...of` over a value typed as one of those walks it by
+    /// index and makes no iterator, so an early exit has no `IteratorClose` to
+    /// find the method with; any other member may be added there.
+    #[inline(always)]
+    pub const fn close_locked(self) -> bool {
+        self.add_locked()
+            || matches!(
+                self,
+                LockHolder::MapIterator | LockHolder::SetIterator | LockHolder::StringIterator
+            )
+    }
+
     /// The prototypes that never gain an array index (DEC 250 (i)): the
     /// add-locked ones and `%Array.prototype%`, which has no element room
     /// (array hole and out-of-bounds reads rely on it).
@@ -127,6 +141,9 @@ pub enum LockKey {
     /// image put on the chain, the `%Object.prototype%` accessor. Node admits
     /// the add; a compiled program meets a TypeError.
     Proto,
+    /// `"return"` when the image does not give it to the prototype: what
+    /// `IteratorClose` (ECMA-262 7.4.11) looks up ([`read_by_close`]).
+    Close,
     /// Any other key (not own, or own because the program added it).
     Absent,
 }
@@ -155,14 +172,16 @@ pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -
         (LockKey::Constructor | LockKey::Replaceable, _) => false,
         (LockKey::Image, _) => true,
         // Not own: nothing to replace, delete or redefine.
-        (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Replace)
-        | (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Delete)
-        | (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Redefine) => false,
+        (
+            LockKey::Index | LockKey::Proto | LockKey::Close | LockKey::Absent,
+            LockMutation::Replace | LockMutation::Delete | LockMutation::Redefine,
+        ) => false,
         (LockKey::Index, LockMutation::Add) => holder.index_locked(),
         (LockKey::Proto, LockMutation::Add) => !matches!(
             holder,
             LockHolder::Runtime(InstanceReads::Chain | InstanceReads::Own)
         ),
+        (LockKey::Close, LockMutation::Add) => holder.close_locked(),
         (LockKey::Absent, LockMutation::Add) => holder.add_locked(),
     }
 }
@@ -180,7 +199,7 @@ pub const fn final_on(holder: LockHolder, key: LockKey) -> bool {
                 && refuses(holder, key, LockMutation::Delete)
                 && refuses(holder, key, LockMutation::Redefine)
         }
-        LockKey::Index | LockKey::Proto | LockKey::Absent => {
+        LockKey::Index | LockKey::Proto | LockKey::Close | LockKey::Absent => {
             refuses(holder, key, LockMutation::Add)
         }
     }
@@ -192,6 +211,13 @@ pub const fn final_on(holder: LockHolder, key: LockKey) -> bool {
 /// answers, as in node, so its key is [`LockKey::Replaceable`].
 pub fn read_by_protocol(key: &str) -> bool {
     key.starts_with("@@")
+}
+
+/// Is `key` the member `IteratorClose` reads (ECMA-262 7.4.11 step 3,
+/// GetMethod(iterator, "return"))? Where the image does not give it to the
+/// prototype, its key is [`LockKey::Close`].
+pub fn read_by_close(key: &str) -> bool {
+    key == "return"
 }
 
 #[cfg(test)]
@@ -231,7 +257,20 @@ mod tests {
                 assert!(!refuses(h, LockKey::Constructor, m));
                 assert!(!refuses(h, LockKey::Replaceable, m));
                 assert!(!refuses(h, LockKey::Absent, m));
+                assert!(!refuses(h, LockKey::Close, m));
             }
+            let closes = [
+                object,
+                function,
+                LockHolder::Iterator,
+                LockHolder::ArrayIterator,
+                LockHolder::MapIterator,
+                LockHolder::SetIterator,
+                LockHolder::StringIterator,
+            ]
+            .contains(&h);
+            assert_eq!(refuses(h, LockKey::Close, LockMutation::Add), closes);
+            assert_eq!(final_on(h, LockKey::Close), closes);
             let reads = match h {
                 LockHolder::Runtime(reads) => reads,
                 _ => InstanceReads::Name,

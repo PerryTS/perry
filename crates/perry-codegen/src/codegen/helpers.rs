@@ -14,7 +14,7 @@ use super::opts::{NamespaceEntry, NamespaceEntryKind};
 
 // Relocated to `static_fields.rs` (file-size cap); re-exported so the
 // existing `helpers::init_static_fields_*` paths keep resolving.
-pub(super) use super::static_fields::{init_static_fields_early, init_static_fields_late};
+pub(super) use super::static_fields::init_static_fields_early;
 
 // The generator body predicates are the function prototype-kind
 // predicate's (`perry_hir::fn_proto`), which the whole-program solver reads

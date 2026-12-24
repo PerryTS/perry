@@ -344,9 +344,17 @@ unsafe fn symbol_prototype_word(owner: usize) -> Option<u64> {
     }
     crate::object::prototype_chain::object_static_prototype(owner).or_else(|| {
         crate::object::is_class_object_ptr(owner as *const u8)
-            .then(|| crate::object::class_object_pinned_parent(owner as *const crate::ObjectHeader))
+            .then(|| {
+                // `%Function.prototype%` may need materializing; the walker
+                // holds raw addresses.
+                let _no_move = crate::gc::GcSuppressScope::new();
+                let proto = crate::object::class_object_birth_prototype(
+                    owner as *const crate::ObjectHeader,
+                )
+                .to_bits();
+                (proto & crate::value::POINTER_MASK != 0).then_some(proto)
+            })
             .flatten()
-            .map(f64::to_bits)
     })
 }
 

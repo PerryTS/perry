@@ -6,7 +6,7 @@ const shared = new SharedArrayBuffer(4);
 const view = new Uint8Array(shared);
 view.set([1, 2, 3, 4]);
 
-const worker = new Worker("./postmessage-shared-array-buffer-worker.cjs");
+const worker = new Worker("./fixtures/postmessage-shared-array-buffer-worker.cjs");
 worker.on("online", () => worker.postMessage({ shared }));
 worker.on("message", (message) => {
   console.log("worker:", message.brand, message.before, message.after);

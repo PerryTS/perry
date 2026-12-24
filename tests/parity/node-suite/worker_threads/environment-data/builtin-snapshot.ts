@@ -12,7 +12,7 @@ const map = new Map<string, any>([
 ]);
 setEnvironmentData("builtins", map);
 
-const worker = new Worker("./builtin-snapshot-worker.cjs");
+const worker = new Worker("./fixtures/builtin-snapshot-worker.cjs");
 worker.on("message", (message) => {
   console.log(
     "worker brands:",

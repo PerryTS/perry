@@ -35,6 +35,7 @@ use std::sync::{Mutex, OnceLock};
 
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::JsNativeAsyncCompletion;
+use perry_tls_session::client::SharedConfig;
 
 use crate::codec::Role;
 use crate::handshake::ClientUpgrade;
@@ -602,45 +603,23 @@ pub(crate) fn connect(
 fn new_tls_session(host: &str) -> Result<perry_tls_session::TlsClientSession, String> {
     let config = tls_config()?;
     let name = perry_tls_session::server_name(host)?;
-    let mut session = perry_tls_session::TlsClientSession::new(config, name)?;
+    let mut session = perry_tls_session::TlsClientSession::new(&config, name)?;
     // Produce the ClientHello now, so `on_connect` has something to write.
     session.pump();
     Ok(session)
 }
 
-fn tls_config() -> Result<&'static turnloop_tls::ClientConfig, String> {
-    static CONFIG: OnceLock<Result<turnloop_tls::ClientConfig, String>> = OnceLock::new();
+fn tls_config() -> Result<turnloop_tls::ClientConfig, String> {
+    static CONFIG: SharedConfig = SharedConfig::new();
     CONFIG
-        .get_or_init(|| {
+        .get(&[], perry_ffi::replaced_default_ca, || {
             let environment = perry_ffi::node_tls_client_environment();
-            let mut extra_ca_pem = Vec::new();
-            for pem in environment.ca_pems() {
-                extra_ca_pem.extend_from_slice(pem);
-                if !pem.ends_with(b"\n") {
-                    extra_ca_pem.push(b'\n');
-                }
-            }
-            let options = turnloop_tls::ClientOptions {
-                alpn: Vec::new(),
-                ca: None,
-                extra_ca_pem,
-                reject_unauthorized: !environment.accepts_invalid_certificates(),
-                enable_sni: true,
-                // `None` = perry-tls-session's client provider (ring, no key loader).
-                provider: None,
-            };
-            perry_tls_session::client::client_config(options, unix_seconds())
-                .map_err(|e| e.to_string())
+            (
+                environment.ca_pems(),
+                !environment.accepts_invalid_certificates(),
+            )
         })
-        .as_ref()
         .map_err(|e| format!("TLS configuration: {e}"))
-}
-
-fn unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// RFC 6455 §4.1's nonce, which must be unpredictable rather than merely

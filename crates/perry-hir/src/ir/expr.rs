@@ -3266,7 +3266,12 @@ impl Expr {
     /// names its key, an element read `[]`, a call `key()`. `None`: another
     /// expression, one the compiler built with no position, or a call that
     /// returns the state of a hash chain (`crypto_chain`).
+    /// Neither is a dead-zone operation (`tdz_check`): it starts where a read
+    /// or call of the program does, and is none.
     pub fn value_site(&self) -> Option<(u32, String)> {
+        if crate::tdz_check::is_dead_zone_op(self) {
+            return None;
+        }
         let (offset, key) = match self {
             Expr::PropertyGet {
                 property,

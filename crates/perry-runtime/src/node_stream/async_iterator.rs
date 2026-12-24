@@ -314,14 +314,11 @@ fn iterator_set_stream_ended(iterator: f64) {
 }
 
 /// `destroy()` came before 'end'. node's iterator takes no chunk from such a
-/// stream, not even a buffered one: it waits for 'error' or 'close'.
-fn iterator_source_was_cut(iterator: f64) -> bool {
-    !iterator_stream_ended(iterator)
-        && get_hidden_value(
-            iterator,
-            crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
-        )
-        .is_some_and(stream_destroyed)
+/// stream, not even a buffered one: it waits for 'error' or 'close'. Asked for
+/// every chunk, so the stream's flag goes first: it is a slot of its record,
+/// and what the iterator keeps is looked up by name.
+fn iterator_source_was_cut(iterator: f64, stream: f64) -> bool {
+    stream_destroyed(stream) && !iterator_stream_ended(iterator)
 }
 
 fn iterator_stored_error(iterator: f64) -> Option<f64> {
@@ -438,9 +435,19 @@ extern "C" fn ns_readable_iter_on_data(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let iterator = iterator_from_listener(closure);
-    if iterator_is_done(iterator) || iterator_source_was_cut(iterator) {
+    if iterator_is_done(iterator) {
         return f64::from_bits(TAG_UNDEFINED);
     }
+    let stream = get_hidden_value(
+        iterator,
+        crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+    );
+    if stream.is_some_and(|stream| iterator_source_was_cut(iterator, stream)) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(iterator);
+    let stream = stream.map(|stream| scope.root_nanbox_f64(stream));
     if let Some(pending) = iterator_shift_pending(iterator) {
         note_yield(iterator);
         // Resolve the waiting `next()` with the same awaited-chunk handling the
@@ -459,14 +466,11 @@ extern "C" fn ns_readable_iter_on_data(
     } else {
         iterator_enqueue(iterator, chunk);
     }
-    if let Some(stream) = get_hidden_value(
-        iterator,
-        crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
-    ) {
-        if iterator_has_pending(iterator) {
-            resume_iterator_source(stream);
+    if let Some(stream) = stream {
+        if iterator_has_pending(rooted.get_nanbox_f64()) {
+            resume_iterator_source(stream.get_nanbox_f64());
         } else {
-            pause_iterator_source(stream);
+            pause_iterator_source(stream.get_nanbox_f64());
         }
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -837,6 +841,8 @@ extern "C" fn ns_readable_iterator_next(
     ) else {
         return readable_iterator_done();
     };
+    // The loop body can give the stream another state.
+    follow_replaced_state(stream);
     let stream = scope.root_nanbox_f64(stream);
 
     if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
@@ -902,7 +908,7 @@ extern "C" fn ns_readable_iterator_next(
     iterator_ensure_attached(iterator.get_nanbox_f64(), stream.get_nanbox_f64());
 
     // A chunk is already buffered → resolve immediately.
-    let cut = iterator_source_was_cut(iterator.get_nanbox_f64());
+    let cut = iterator_source_was_cut(iterator.get_nanbox_f64(), stream.get_nanbox_f64());
     if !cut {
         if let Some(chunk) = iterator_dequeue(iterator.get_nanbox_f64()) {
             note_yield(iterator.get_nanbox_f64());
@@ -1113,6 +1119,7 @@ fn set_rooted_iterator_value(
 }
 
 pub(super) fn build_readable_async_iterator(stream: f64, destroy_on_return: bool) -> f64 {
+    follow_replaced_state(stream);
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let methods = [

@@ -1111,7 +1111,7 @@ pub fn lower_class_decl(
                         // The dispose family needs no silent-drop fallback: the hidden-field rewrite that lets
                         // `log() { captured.push(...) }` work (issue #212) also lets
                         // `[Symbol.dispose]() { disposed.push(...) }` work. See
-                        // `test_issue_154_using_dispose.ts` for the regression test.
+                        // `language/scope/using-dispose.ts` for the regression test.
                         // `*[Symbol.iterator]()` — install the generator itself
                         // under the computed `Symbol.iterator` key, keeping the
                         // ordinary method receiver (#5128, #11170). See the
@@ -1506,9 +1506,8 @@ pub fn lower_class_decl(
     // `this` in a STATIC field initializer is the class constructor per
     // ClassDefinitionEvaluation. Substitute lexically — including inside
     // arrow / this-capturing closure BODIES (which compile from these very
-    // exprs) — so every consumer (the inline init stmts at the class-decl
-    // source position, init_static_fields_late) evaluates with the right
-    // receiver. Without the in-place rewrite, a stmt-level clone substitution
+    // exprs) — so the inline init stmts at the class-decl source position
+    // evaluate with the right receiver. Without the in-place rewrite, a stmt-level clone substitution
     // desyncs the closure creation site from the compiled body (the body is
     // compiled from this original) and `static f = () => this` returned the
     // unpatched capture slot (test262 static-field-init-this-inside-arrow).

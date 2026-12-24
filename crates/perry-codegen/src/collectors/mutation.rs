@@ -47,7 +47,7 @@ fn stmts_declare_local(stmts: &[perry_hir::Stmt], id: u32) -> bool {
 /// over: the caller may already have stored it in a global, captured it in a
 /// closure, or hung it off another live object before calling us. So an
 /// "escape analysis" over our own argument lists is not sufficient — measured,
-/// see the `poison()` case in `test_gap_specabi_ordinary_param_guards.ts`,
+/// see the `poison()` case in `language/function/representation/spec-abi-ordinary-param-guards.ts`,
 /// where the parameter is never passed anywhere and is still mutated. The
 /// sound question is therefore "did unknown code run", not "did the reference
 /// escape".

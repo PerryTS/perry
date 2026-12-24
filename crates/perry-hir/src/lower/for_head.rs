@@ -78,6 +78,7 @@ pub(crate) fn predefine_for_head(
                         var_decl.kind == ast::VarDeclKind::Var,
                         &mut var_ids,
                     );
+                    ctx.mark_head_immutable(left, &var_ids);
                     Ok(ForHeadBinding::DeclPattern {
                         pat: pat.clone(),
                         var_ids,

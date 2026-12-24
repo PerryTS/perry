@@ -176,10 +176,19 @@ pub unsafe extern "C" fn js_node_http2_connect(
         let secure = authority.starts_with("https:");
         let (host, port, host_port) = parse_authority(&authority);
         // A bad option throws, so the session does not exist yet.
+        let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
+        let identity = if secure {
+            perry_ext_net::identity_callback(options.get())
+        } else {
+            None
+        };
+        let judged = identity.is_some();
+        let identity = roots.root_nanbox(identity.unwrap_or(undefined));
         let tls = secure.then(|| crate::server::turnloop_h2::ClientTls {
             servername: client_servername(options.get()).unwrap_or_else(|| host.clone()),
-            verify: client_reject_unauthorized(options.get()),
+            verify: perry_ext_net::reject_unauthorized(options.get()).unwrap_or(true),
             context: perry_ext_net::ClientContext::read(options.get()),
+            custom_identity: judged,
         });
         let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
         let mut listeners = HashMap::new();
@@ -218,6 +227,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
+            identity_callback: closure_arg(Some(identity.get())),
             turnloop_conn: 0,
         });
 
@@ -260,23 +270,6 @@ pub(crate) fn decline_client_session(session_handle: i64) {
         other_host: None,
     });
     push_h2_event(Http2PendingEvent::ClientClose { session_handle });
-}
-
-/// `options.rejectUnauthorized` for `http2.connect`, defaulting to Node's own
-/// `true`.
-///
-/// `options` may not be an object at all: `http2.connect(authority, listener)`
-/// puts the callback in this argument, and a lookup on a function answers
-/// `undefined` — which is the same as "unset", so no special case is needed.
-unsafe fn client_reject_unauthorized(options: f64) -> bool {
-    let value = perry_ffi::object_field_by_name(
-        JsValue::from_bits(options.to_bits()),
-        "rejectUnauthorized",
-    );
-    if value.is_undefined() || value.is_null() {
-        return true;
-    }
-    value.to_bool()
 }
 
 /// `options.servername`: the name sent as SNI and verified against the
@@ -412,6 +405,7 @@ pub(crate) mod tests {
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
+            identity_callback: 0,
             turnloop_conn,
         }
     }

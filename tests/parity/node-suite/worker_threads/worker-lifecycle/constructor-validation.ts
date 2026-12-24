@@ -15,7 +15,7 @@ async function outcome(create: () => Worker): Promise<string> {
 async function main() {
   console.log(
     "uncloneable workerData:",
-    await outcome(() => new Worker("./constructor-validation-worker.cjs", {
+    await outcome(() => new Worker("./fixtures/constructor-validation-worker.cjs", {
       workerData: () => {},
     })),
   );
@@ -23,7 +23,7 @@ async function main() {
   const duplicate = new ArrayBuffer(8);
   console.log(
     "duplicate transfer:",
-    await outcome(() => new Worker("./constructor-validation-worker.cjs", {
+    await outcome(() => new Worker("./fixtures/constructor-validation-worker.cjs", {
       workerData: duplicate,
       transferList: [duplicate, duplicate],
     })),
@@ -32,7 +32,7 @@ async function main() {
 
   console.log(
     "invalid transfer:",
-    await outcome(() => new Worker("./constructor-validation-worker.cjs", {
+    await outcome(() => new Worker("./fixtures/constructor-validation-worker.cjs", {
       transferList: [null as any],
     })),
   );
@@ -40,7 +40,7 @@ async function main() {
   const channel = new MessageChannel();
   console.log(
     "missing port transfer:",
-    await outcome(() => new Worker("./constructor-validation-worker.cjs", {
+    await outcome(() => new Worker("./fixtures/constructor-validation-worker.cjs", {
       workerData: channel.port1,
     })),
   );

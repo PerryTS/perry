@@ -93,9 +93,12 @@
 //! was open):
 //! every call or invoke in it that is not an intrinsic, inline asm or on the
 //! skip list must be followed by the stores of both slots of every served
-//! hold before the next call. A call that misses them (a raw call line, a new
-//! emitter) is a compile error, in every build: no second lowering without
-//! holds, which no test would exercise.
+//! hold before the next call. When a call misses them (a raw call line, a new
+//! emitter), the region's holds are given back: every read of a slot computes
+//! the pair first, as an access without a hold does. A check build
+//! (`PERRY_VERIFY_FACTS=1`) stops instead, and
+//! `PERRY_TA_HOLD_SABOTAGE=refuse` gives every region back, so that tests can
+//! run that code.
 //!
 //! Nothing else changes a held pair: an owner is never resized, detaching or
 //! externalizing it is a runtime call, a collection runs only at a call
@@ -198,6 +201,11 @@ pub(super) fn diag() -> bool {
 /// Negative control: no refresh after calls (entry computation kept).
 pub(crate) fn sabotaged_norefresh() -> bool {
     std::env::var("PERRY_TA_HOLD_SABOTAGE").as_deref() == Ok("norefresh")
+}
+
+/// Control: every region is given back as if its proof had failed.
+fn sabotaged_refuse() -> bool {
+    std::env::var("PERRY_TA_HOLD_SABOTAGE").as_deref() == Ok("refuse")
 }
 
 /// An element site `id[..]` with its element offset.
@@ -1449,22 +1457,56 @@ fn restore_entry(ctx: &mut FnCtx<'_>, index: usize) {
 
 /// Run the region proof (`prove_region`) on every live region of the
 /// function, once its lowering is finished (after the stack guard moved).
+///
+/// A refused region is a mistake in the compiler, not in the program: its
+/// holds are given back (`give_back`) and the body compiles. Only a check
+/// build (`PERRY_VERIFY_FACTS=1`), which looks for such mistakes, stops.
 pub(crate) fn prove_regions(ctx: &mut FnCtx<'_>) -> anyhow::Result<()> {
     let regions = std::mem::take(&mut ctx.ta_hold_regions);
-    if regions.is_empty() || sabotaged_norefresh() {
+    if sabotaged_norefresh() {
         // The negative control drops every refresh on purpose.
         return Ok(());
     }
     for region in &regions {
-        prove_region(ctx.func.blocks(), ctx.func.reg_counter(), region).map_err(|why| {
-            anyhow::anyhow!(
+        let proof = prove_region(ctx.func.blocks(), ctx.func.reg_counter(), region);
+        let why = match proof {
+            Err(why) => format!(
                 "R-TA-HOLD region proof failed in {}: {why} (a call that does not pass \
                  LlBlock's call emitters inside a live typed-array hold region)",
                 ctx.func.name
-            )
-        })?;
+            ),
+            Ok(()) if sabotaged_refuse() => "PERRY_TA_HOLD_SABOTAGE=refuse".to_string(),
+            Ok(()) => continue,
+        };
+        if crate::verify_facts::enabled() && !sabotaged_refuse() {
+            anyhow::bail!("{why}");
+        }
+        if diag() {
+            eprintln!("[ta-hold] given back: {why}");
+        }
+        for block in ctx.func.blocks_mut() {
+            give_back(block, region);
+        }
     }
     Ok(())
+}
+
+/// Compute the holds of `region` from their bindings in front of every read
+/// of their slots: what an access does without a hold. No call lies between
+/// the two, so it does not matter which call is missing its refresh, or
+/// where an `invoke` returns.
+fn give_back(block: &mut crate::block::LlBlock, region: &Region) {
+    for at in (0..block.insts().len()).rev() {
+        for hold in &region.holds {
+            let slots = [hold.len_slot.as_str(), hold.data_slot.as_str()];
+            if reads_slot(&block.insts()[at], &slots) {
+                block.emit_before(at, |b| {
+                    b.emit_raw("; ta.hold.given_back");
+                    emit_refresh(b, hold);
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]

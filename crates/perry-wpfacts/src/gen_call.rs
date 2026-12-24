@@ -1443,14 +1443,13 @@ impl<'a> Gen<'a> {
                 ret
             }
             "js_tdz_check_binding" | "js_tdz_check_binding_then" => {
-                let out = self.tmp("tdz");
-                if let Some(v) = arg(0) {
-                    self.m.edge(v, out);
+                // `perry_hir::tdz_check`: the check evaluates to `undefined`,
+                // `check_then` to its value operand; the binding and its name
+                // are no value of either.
+                match (name, arg(2)) {
+                    ("js_tdz_check_binding_then", Some(value)) => value,
+                    _ => self.prim_node(prim::UNDEF),
                 }
-                for a in args.iter().skip(1) {
-                    self.m.edge(*a, out);
-                }
-                out
             }
             "js_to_property_key"
             | "js_object_literal_to_property_key"

@@ -19,12 +19,14 @@ pub use server_tls::{
     ServerTls,
 };
 pub use tls::{
-    certificate_common_name, js_ext_tls_connect, js_tls_connect, parse_alpn, AcceptAnyChain,
-    Algorithms, ClientContext, Identity, NodeVerifier, PeerIssuers,
+    certificate_common_name, identity_callback, js_ext_tls_connect, js_tls_connect, parse_alpn,
+    reject_unauthorized, AcceptAnyChain, Algorithms, ClientContext, Identity, NodeVerifier,
+    PeerIssuers,
 };
 mod classes;
 pub use classes::*;
 mod jsvalue;
+pub use jsvalue::jsvalue_to_encoded_socket_bytes;
 pub mod native_transport;
 mod payload_callbacks;
 mod payload_closed;

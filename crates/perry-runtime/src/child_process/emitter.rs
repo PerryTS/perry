@@ -448,6 +448,7 @@ pub(crate) extern "C" fn cp_method_stdin_write(
     };
     let mut result = TAG_TRUE_F64;
     let mut callback_queued = false;
+    crate::validators::refuse_key_chunk(chunk);
     if let Some(handle) = cp_handle_of(this) {
         let bytes = cp_value_to_bytes(chunk);
         let callback_bits = callback.as_ref().map(|cb| cb.get_nanbox_f64().to_bits());
@@ -669,6 +670,7 @@ pub(crate) extern "C" fn cp_method_stdin_end(
             && bits != 0
             && crate::fs::extract_closure_ptr(chunk).is_null()
         {
+            crate::validators::refuse_key_chunk(chunk);
             let bytes = cp_value_to_bytes(chunk);
             if !bytes.is_empty() {
                 let _ = reactor::cp_live_stdin_write(handle, &bytes, None);

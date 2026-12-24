@@ -26,5 +26,5 @@ so do not impose their absolute budgets on Linux. Report emitted `.text` too.
 Cheap regression ratchets run in the codegen field-initializer and runtime
 class-layout unit suites: ordered definitions must preserve the completed
 numeric ShapeId, keyless reservations must fail admission, and a contradictory
-store must revoke it. `test_gap_class_completed_layout.ts` checks observable
+store must revoke it. `language/class/class-completed-layout.ts` checks observable
 undefined defaults, key order, inheritance, class expressions and mutations.

@@ -19,7 +19,7 @@ pub(crate) use global_this_webassembly::{
 // Topical sub-modules split out of the original monolithic `global_this.rs`
 // (pure code move; see the per-module re-exports below for the resolving paths).
 
-mod array_error;
+pub(crate) mod array_error;
 mod bigint_promise;
 pub(super) mod builtin_thunks;
 pub(super) mod ctor_thunks;

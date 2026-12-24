@@ -198,7 +198,11 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
     } else {
         chunk_bits
     };
-    let _chunk_root = scope.root_nanbox_u64(chunk_bits);
+    let chunk_root = scope.root_nanbox_u64(chunk_bits);
+    if is_byte_stream && transfer {
+        byob::drop_auto_allocated(&held);
+    }
+    let chunk_bits = chunk_root.get_nanbox_u64();
     let (id, chunk) = (held.id(), f64::from_bits(chunk_bits));
     // #5989 + Node tick parity: a tee'd source's enqueue stays in the SOURCE
     // queue; branches receive chunks only through the demand-driven pull
@@ -303,7 +307,10 @@ pub(super) unsafe fn program_controller_close(stream_handle: f64) -> f64 {
     if tee_branches_of(id).is_none() && byob::parked_filled(id) > 0 {
         perry_runtime::exception::throw_core(byob::error_partial_read(id, byob::PARTIAL_READ));
     }
-    controller_close(stream_handle, false)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, id);
+    byob::park_auto_allocated_if_it_fits(held.id());
+    controller_close(super::controller_value(held.id()), false)
 }
 
 /// Close from a producer of the runtime (a body, a file), which never answers

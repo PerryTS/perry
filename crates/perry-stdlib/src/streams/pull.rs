@@ -248,10 +248,20 @@ pub(super) unsafe fn raise_error_after_chunks(stream_id: usize) -> bool {
     }
 }
 
+/// A read waits for the stream's next bytes. A body consumer waits for every
+/// chunk, and a tee's source has a read waiting while a branch does.
+pub(super) fn read_waits(stream_id: usize) -> bool {
+    with_rs(RsRef(stream_id), |s| {
+        s.body_consumer.is_some() || s.read_request_count() != 0
+    })
+    .unwrap_or(false)
+        || byob::has_pending(stream_id)
+        || tee::tee_source_read_waits(stream_id)
+}
+
 /// ReadableStreamDefaultControllerShouldCallPull: a waiting read justifies a
-/// pull, and so does a queue under the high water mark. A body consumer waits
-/// for every chunk, and a tee's source has a read waiting while a branch does.
-/// The settled `start()` asks again.
+/// pull, and so does a queue under the high water mark. The settled `start()`
+/// asks again.
 pub(super) fn should_call_pull(stream_id: usize) -> bool {
     let own = with_rs(RsRef(stream_id), |s| {
         if s.state != ReadableState::Readable
@@ -260,13 +270,10 @@ pub(super) fn should_call_pull(stream_id: usize) -> bool {
         {
             return Some(false);
         }
-        (s.queue_total_size < s.high_water_mark
-            || s.body_consumer.is_some()
-            || s.read_request_count() != 0)
-            .then_some(true)
+        (s.queue_total_size < s.high_water_mark).then_some(true)
     });
     own.unwrap_or(Some(false))
-        .unwrap_or_else(|| byob::has_pending(stream_id) || tee::tee_source_read_waits(stream_id))
+        .unwrap_or_else(|| read_waits(stream_id))
 }
 
 /// True marks the stream as pulling: the caller runs the pull, now or in a

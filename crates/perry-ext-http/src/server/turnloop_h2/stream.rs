@@ -1038,9 +1038,9 @@ fn cancel_pending(conn: &mut H2Conn, i: usize, cause: Option<&str>) {
 }
 
 /// The transport is gone before these streams opened.
-pub(crate) fn cancel_all_pending(conn: &mut H2Conn, cause: &str) {
+pub(crate) fn cancel_all_pending(conn: &mut H2Conn, cause: Option<&str>) {
     while let Some(i) = conn.streams.iter().position(|s| s.pending_head.is_some()) {
-        cancel_pending(conn, i, Some(cause));
+        cancel_pending(conn, i, cause);
     }
 }
 

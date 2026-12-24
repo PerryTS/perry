@@ -449,7 +449,13 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
         )) as *mut crate::array::ArrayHeader
     };
     let chunk = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
-    while readable_is_flowing(s.get_nanbox_f64()) && !hands_out_nothing(s.get_nanbox_f64()) {
+    // A `data` listener can give the stream another state. node's `flow()` asks
+    // the state it began with whether it flows, so it reads the new one to its
+    // end.
+    let mut replaced = false;
+    while (replaced || readable_is_flowing(s.get_nanbox_f64()))
+        && !hands_out_nothing(s.get_nanbox_f64())
+    {
         if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
             // node's `read()` never calls `_read` after EOF: an ended stream
             // does not even look its hook up.
@@ -474,7 +480,9 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
                 s.get_nanbox_f64(),
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
-            if !readable_is_flowing(s.get_nanbox_f64()) || hands_out_nothing(s.get_nanbox_f64()) {
+            if !(replaced || readable_is_flowing(s.get_nanbox_f64()))
+                || hands_out_nothing(s.get_nanbox_f64())
+            {
                 break;
             }
         }
@@ -484,6 +492,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             chunk.get_nanbox_f64(),
         );
         emit_readable_data_unchecked(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+        replaced |= super::follow_replaced_state(s.get_nanbox_f64());
     }
     if stream_hidden_ended(s.get_nanbox_f64())
         && pending_readable_chunk_count(s.get_nanbox_f64()) == 0
@@ -510,13 +519,25 @@ pub(super) fn readable_listener_added(stream: f64) {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return;
     }
-    if has_read_hook(stream)
-        && get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0) <= 0.0
-        && !super::read_in_flight(stream)
-    {
-        super::read_more::schedule_read_zero(stream);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    let empty = get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0) <= 0.0;
+    if empty && stream_hidden_ended(s()) {
+        let [emitted, scheduled] =
+            read_slots(s(), [hidden_end_emitted_key(), hidden_end_scheduled_key()]);
+        if crate::value::js_is_truthy(emitted) == 0 && crate::value::js_is_truthy(scheduled) == 0 {
+            // Nobody listened when the stream ended: node emits the event now,
+            // and its `read(0)` ends the stream.
+            queue_readable_event(s());
+            super::read_more::schedule_read_zero(s());
+        }
+        return;
     }
-    schedule_readable_event(stream);
+    if empty && has_read_hook(s()) && !super::read_in_flight(s()) {
+        super::read_more::schedule_read_zero(s());
+    }
+    schedule_readable_event(s());
 }
 
 pub(super) fn schedule_readable_resume(stream: f64) {

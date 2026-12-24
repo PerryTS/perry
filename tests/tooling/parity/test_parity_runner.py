@@ -9,7 +9,6 @@ produced by the real compile/run/compare path, not by a mocked judge.
 import io
 import json
 import re
-import shlex
 import os
 import shutil
 import subprocess
@@ -29,6 +28,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import parity  # noqa: E402  (needs the sys.path entry above)
 import parity_normalize  # noqa: E402
 import wasi_run  # noqa: E402
+import ci_plan  # noqa: E402
 import test_owners  # noqa: E402
 
 LIB_SUFFIX = ".lib" if os.name == "nt" else ".a"
@@ -166,26 +166,21 @@ class Discovery(unittest.TestCase):
                                                 "perry/thread/c", "typescript/enum/x/b"])
             self.assertEqual(parity.subject_of("typescript/enum/x/b"), "typescript/enum")
 
-    def test_subjects_preserve_legacy_module_formats(self):
+    def test_every_program_of_a_subject_is_a_case(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_repo(Path(tmp)).resolve()
-            names = ["test_gap_ts.ts", "test_gap_cts.cts", "test_gap_mts.mts", "test_gap_cjs.cjs"]
-            legacy = ["test_gap_ts", "test_gap_cts", "test_gap_mts", "test_gap_cjs.cjs"]
-            for name in names:
-                write(root / "tests/fixtures/programs" / name)
-            self.assertEqual(sorted(cid for cid, _ in parity.select(root, ["test-files"])),
-                             sorted(legacy))
+            names = ["ts.ts", "cts.cts", "mts.mts", "js.js", "mjs.mjs", "cjs.cjs"]
+            ids = ["ts", "cts", "mts", "js.js", "mjs.mjs", "cjs.cjs"]
             for subject_root in parity.SUBJECT_ROOTS:
                 subject = root / "tests/parity" / subject_root / "formats"
                 for name in names:
                     write(subject / name)
                     write(subject / "fixtures" / name)
-                write(subject / "helper.cjs")
-                write(subject / "test_helper.js")
-                selected = parity.select(root, [f"{subject_root}/formats"], filters=["test_gap_"])
+                    write(subject / "node_modules/pkg" / name)
+                write(subject / "types.json")
+                selected = parity.select(root, [f"{subject_root}/formats"])
                 self.assertEqual([cid for cid, _ in selected],
-                                 sorted(f"{subject_root}/formats/{cid}" for cid in legacy))
-                self.assertEqual(len(parity.select(root, [f"{subject_root}/formats"])), 4)
+                                 sorted(f"{subject_root}/formats/{cid}" for cid in ids))
                 for cid, path in selected:
                     self.assertEqual(parity.case_id(root, path), cid)
 
@@ -210,40 +205,16 @@ class Discovery(unittest.TestCase):
 
 
 class GapLane(Repo):
-    def workflow_args(self):
+    def test_the_lane_runs_the_folders_the_plan_names(self):
         workflow = (ROOT / ".github/workflows/test.yml").read_text()
-        match = re.search(r"args=\((run --suite [^\n]+)\)", workflow)
+        match = re.search(r'parity\.py (run "\$\{folders\[@\]\}" --mode fast [^\n]+)', workflow)
         self.assertIsNotNone(match)
-        return [arg.replace("$GAP_SHARD/$GAP_TOTAL", "1/1")
-                for arg in shlex.split(match.group(1))[1:]]
-
-    def test_moving_cases_to_subjects_preserves_gap_lane_verdicts(self):
-        retained = ["test_gap_cts.cts", "test_gap_mts.mts", "test_gap_cjs.cjs"]
-        for name in retained:
-            write(self.root / "tests/fixtures/programs" / name)
-        write(self.root / "tests/fixtures/programs/test_parity_excluded.ts")
-        mapping = {}
-        for subject_root in parity.SUBJECT_ROOTS:
-            old_id = f"test_gap_{subject_root}"
-            mapping[old_id] = f"{subject_root}/subject/{old_id}"
-            write(self.root / "tests/fixtures/programs" / f"{old_id}.ts")
-
-        before_code, before = self.run_cli(*self.workflow_args())
-        self.assertEqual(before_code, 0)
-        self.assertEqual(len(before["results"]), len(retained) + len(mapping))
-        for old_id, new_id in mapping.items():
-            old_path = self.root / "tests/fixtures/programs" / f"{old_id}.ts"
-            new_path = self.root / "tests/parity" / f"{new_id}.ts"
-            new_path.parent.mkdir(parents=True)
-            old_path.rename(new_path)
-            write(new_path.parent / "fixtures/test_gap_helper.ts")
-            write(new_path.parent / "test_parity_excluded.ts")
-
-        after_code, after = self.run_cli(*self.workflow_args())
-        self.assertEqual(after_code, before_code)
-        self.assertEqual(self.statuses(after), {
-            mapping.get(cid, cid): status for cid, status in self.statuses(before).items()
-        })
+        for subject_root in (*ci_plan.GAP_FOLDERS, "node-suite"):
+            write(self.root / "tests/parity" / subject_root / "subject/any-name.ts")
+        code, data = self.run_cli(*ci_plan.GAP_FOLDERS)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(self.statuses(data)),
+                         sorted(f"{r}/subject/any-name" for r in ci_plan.GAP_FOLDERS))
 
     def test_worker_subject_paths_are_trackable(self):
         shutil.copyfile(ROOT / ".gitignore", self.root / ".gitignore")
@@ -254,8 +225,8 @@ class GapLane(Repo):
         paths = {
             "worker": True,
             "examples/worker/source.ts": True,
-            "tests/parity/perry/worker/test_gap_worker_not_compiled.ts": False,
-            "tests/parity/expected/perry/worker/test_gap_worker_not_compiled.txt": False,
+            "tests/parity/perry/worker/worker-not-compiled.ts": False,
+            "tests/parity/expected/perry/worker/worker-not-compiled.txt": False,
             "tests/parity/perry/worker/worker": True,
         }
         for relative, ignored in paths.items():
@@ -266,12 +237,6 @@ class GapLane(Repo):
                      "check-ignore", "--no-index", "--quiet", relative],
                     cwd=self.root, env=env, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0 if ignored else 1, result.stderr)
-
-    def test_gap_snapshot_artifact_includes_subject_snapshots(self):
-        workflow = (ROOT / ".github/workflows/test.yml").read_text()
-        upload = workflow.split("- name: Upload re-baselined gap snapshot", 1)[1]
-        upload = upload.split("- name:", 1)[0]
-        self.assertRegex(upload, r"path: tests/parity/snapshots/linux-fast/\*\*/\*\.json")
 
 
 class Headers(unittest.TestCase):
@@ -296,18 +261,15 @@ class Headers(unittest.TestCase):
 
 
 class Expected(unittest.TestCase):
-    def test_case_id_path_wins_over_basename(self):
+    def test_looked_up_by_the_whole_case_id(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write(root / "tests/parity/expected/a.txt", "base")
             write(root / "tests/parity/expected/node-suite/m/a.txt", "byid")
-            write(root / "tests/parity/expected-exit/a.txt", " 3\n")
+            write(root / "tests/parity/expected-exit/node-suite/m/a.txt", " 3\n")
             path, code = parity.expected_for(root, "node-suite/m/a")
-            self.assertEqual(path.read_text(), "byid")
-            self.assertEqual(code, 3)
-            path, _ = parity.expected_for(root, "node-suite/other/a")
-            self.assertEqual(path.read_text(), "base")
-            self.assertEqual(parity.expected_for(root, "node-suite/m/b"), (None, 0))
+            self.assertEqual((path.read_text(), code), ("byid", 3))
+            self.assertEqual(parity.expected_for(root, "node-suite/other/a"), (None, 0))
 
 
 class Verdicts(Repo):
@@ -322,7 +284,6 @@ class Verdicts(Repo):
             "test_crash": "// node-out: hi\n// perry-out: hi\n// perry-signal\n",
             "test_timeout": "// perry-sleep: 5\n",
             "test_skip": "// parity-skip: needs a server\n",
-            "test_timer": "",
             "test_cfail": "// perry-compile-fail\n",
             "test_env": "// parity-env: PARITY_PROBE=probe\n// node-out: probe\n",
         }
@@ -341,7 +302,6 @@ class Verdicts(Repo):
             "test_crash": "crash",
             "test_timeout": "crash",
             "test_skip": "skipped",
-            "test_timer": "skipped",
             "test_cfail": "compile_fail",
             "test_env": "pass",
         })
@@ -349,6 +309,14 @@ class Verdicts(Repo):
         self.assertEqual(data["platform"], "linux")
         self.assertEqual(data["summary"]["crash_fail"], 2)
         self.assertEqual(sorted(data["failures"]["crash"]), ["test_crash", "test_timeout"])
+
+    def test_a_failed_globals_script_retries_as_commonjs(self):
+        write(self.root / "tests/parity/node-suite/globals/sloppy.ts",
+              "// node-out: boom\n// node-exit: 1\n// perry-out: boom\n// perry-exit: 1\n")
+        with mock.patch.object(parity, "compile_case", wraps=parity.compile_case) as compiled:
+            _, data = self.run_cli("--unpinned-oracle", "node-suite/globals")
+        self.assertEqual(self.statuses(data), {"node-suite/globals/sloppy": "pass"})
+        self.assertIn("sloppy.cts", [call.args[5].name for call in compiled.call_args_list])
 
     def test_expected_output_replaces_node(self):
         write(self.root / "tests/fixtures/programs/test_x.ts", "// node-out: node\n// perry-out: perry\n// perry-exit: 2\n")
@@ -572,72 +540,13 @@ class Accept(Repo):
         self.assertFalse((self.root / "tests/parity/snapshots").exists())
 
 
-class WasiGapSources(unittest.TestCase):
-    """WASI's fixed sample IDs survive subject relocation without compiling."""
-
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="wasi-gap-sources-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-
-    def test_subject_sources_keep_sample_order_and_artifact_basenames(self):
-        paths = {
-            "test_gap_array_methods": "tests/parity/language/array/test_gap_array_methods.ts",
-            "test_gap_string_methods": "tests/fixtures/programs/test_gap_string_methods.ts",
-            "test_gap_json_advanced": "tests/parity/language/json/test_gap_json_advanced.ts",
-        }
-        for path in reversed(list(paths.values())):
-            write(self.root / path)
-        write(self.root / "tests/parity/language/array/fixtures/test_gap_array_methods.ts")
-        sources = wasi_run.gap_sources(self.root, ["json_advanced", "array_methods", "string_methods", "array"])
-        self.assertEqual(sources, [self.root / path for path in paths.values()])
-        self.assertEqual([path.stem for path in sources], [
-            "test_gap_array_methods", "test_gap_string_methods", "test_gap_json_advanced",
-        ])
-
-    def test_flat_sources_keep_the_complete_fixed_sample_set(self):
-        names = [
-            "test_gap_array_methods", "test_gap_string_methods", "test_gap_closures",
-            "test_gap_class_advanced", "test_gap_map_set_extended", "test_gap_json_advanced",
-            "test_gap_regexp_advanced", "test_gap_async_advanced", "test_gap_error_extensions",
-            "test_gap_object_methods",
-        ]
-        paths = [write(self.root / f"tests/fixtures/programs/{name}.ts") for name in names]
-        write(self.root / "tests/fixtures/programs/test_gap_array_methods_extra.ts")
-        self.assertEqual(wasi_run.gap_sources(self.root), paths)
-        self.assertEqual(wasi_run.gap_sources(self.root, ["array_methods"]), paths[:1])
-
-    def test_filters_ignore_unselected_missing_or_ambiguous_samples(self):
-        source = write(self.root / "tests/parity/language/string/test_gap_string_methods.ts")
-        write(self.root / "tests/fixtures/programs/test_gap_json_advanced.ts")
-        write(self.root / "tests/parity/language/json/test_gap_json_advanced.ts")
-        self.assertEqual(wasi_run.gap_sources(self.root, ["string"]), [source])
-        self.assertEqual(wasi_run.gap_sources(self.root, ["absent"]), [])
-        self.assertEqual(wasi_run.gap_sources(self.root, ["string*"]), [])
-
-    def test_missing_selected_source_keeps_legacy_locator_without_changing_sources(self):
-        write(self.root / "tests/parity/language/json/fixtures/test_gap_json_advanced.ts")
-        source = write(self.root / "tests/parity/language/string/test_gap_string_methods.ts")
-        before = {path.relative_to(self.root): path.read_bytes()
-                  for path in self.root.rglob("*") if path.is_file()}
-        self.assertEqual(wasi_run.gap_sources(self.root, ["json_advanced", "string_methods"]),
-                         [source, self.root / "tests/fixtures/programs/test_gap_json_advanced.ts"])
-        self.assertEqual(before, {path.relative_to(self.root): path.read_bytes()
-                                  for path in self.root.rglob("*") if path.is_file()})
-
-    def test_existing_legacy_source_takes_precedence_over_subject_duplicates(self):
-        legacy = write(self.root / "tests/fixtures/programs/test_gap_json_advanced.ts")
-        write(self.root / "tests/parity/language/json/test_gap_json_advanced.ts")
-        self.assertEqual(wasi_run.gap_sources(self.root, ["json_advanced"]), [legacy])
-
-    def test_canonical_only_duplicate_basename_fails_closed(self):
-        write(self.root / "tests/parity/language/json/test_gap_json_advanced.ts")
-        write(self.root / "tests/parity/language/object/test_gap_json_advanced.ts")
-        with self.assertRaisesRegex(ValueError, "ambiguous.*test_gap_json_advanced"):
-            wasi_run.gap_sources(self.root, ["json_advanced"])
+class WasiGapSamples(unittest.TestCase):
+    def test_every_sample_is_a_case(self):
+        for name in wasi_run.GAP_SAMPLES:
+            self.assertTrue((ROOT / "tests/parity" / f"{name}.ts").is_file(), name)
 
     def test_smoke_and_acceptance_locators_reach_compiler_preflight(self):
-        compiler = (self.root / "missing-compiler").resolve()
+        compiler = (ROOT / "missing-compiler").resolve()
         for suite, flavour in (("smoke", "p2"), ("acceptance", "p2"), ("acceptance", "p1")):
             with self.subTest(suite=suite, flavour=flavour):
                 result = subprocess.run([
@@ -649,50 +558,29 @@ class WasiGapSources(unittest.TestCase):
                 self.assertIn(f"compiler not found: {compiler}", result.stderr)
 
 
-class SourcePatterns(Repo):
+class GcWitnesses(Repo):
     def source_cli(self, *args):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts/gc_corpus_sources.py"),
              "--root", str(self.root), *args], capture_output=True, text=True, timeout=10)
 
-    def test_patterns_preserve_order_repeats_and_subject_sources(self):
-        write(self.root / "tests/fixtures/programs/test_gap_gc_a.ts")
-        write(self.root / "tests/parity/language/object/test_gap_gc_b.ts")
-        write(self.root / "tests/parity/language/class/test_gap_class_c.ts")
-        write(self.root / "tests/parity/language/object/fixtures/test_gap_gc_fake.ts")
-        result = self.source_cli("--pattern", "test_gap_gc_*.ts",
-                                 "--pattern", "test_gap_class*.ts",
-                                 "--pattern", "test_gap_gc_a.ts")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), [
-            "test_gap_gc_a\ttests/fixtures/programs/test_gap_gc_a.ts",
-            "test_gap_gc_b\ttests/parity/language/object/test_gap_gc_b.ts",
-            "test_gap_class_c\ttests/parity/language/class/test_gap_class_c.ts",
-            "test_gap_gc_a\ttests/fixtures/programs/test_gap_gc_a.ts",
-        ])
-        self.assertEqual(result.stderr, "")
+    def test_the_folder_registers_a_witness(self):
+        write(self.root / "tests/parity/language/object/gc/b.ts")
+        write(self.root / "tests/parity/language/object/plain.ts")
+        write(self.root / "tests/parity/language/object/gc/fixtures/helper.ts")
+        write(self.root / "tests/parity/node-suite/util/inspect/gc/a.ts")
+        write(self.root / "tests/parity/language/array/representation/c.ts")
+        gc = ["language/object/gc/b\ttests/parity/language/object/gc/b.ts",
+              "node-suite/util/inspect/gc/a\ttests/parity/node-suite/util/inspect/gc/a.ts"]
+        rep = ["language/array/representation/c\ttests/parity/language/array/representation/c.ts"]
+        self.assertEqual(self.source_cli("--folder", "gc").stdout.splitlines(), gc)
+        self.assertEqual(self.source_cli().stdout.splitlines(), rep + gc)
 
-
-    def test_missing_pattern_fails_before_emitting_sources(self):
-        write(self.root / "tests/fixtures/programs/test_gap_gc_a.ts")
-        before = {path.relative_to(self.root): path.read_bytes()
-                  for path in self.root.rglob("*") if path.is_file()}
-        result = self.source_cli("--pattern", "test_gap_gc_*.ts",
-                                 "--pattern", "test_gap_missing*.ts")
-        self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr,
-                         "::error::pattern 'test_gap_missing*.ts' matched nothing; it is stale. "
-                         "Remove it or fix it.\n")
-        self.assertEqual(before, {path.relative_to(self.root): path.read_bytes()
-                                  for path in self.root.rglob("*") if path.is_file()})
-
-
-    def test_optional_registration_patterns_can_be_empty(self):
-        result = self.source_cli("--pattern", "test_gap_repsel_*.ts",
-                                 "--pattern", "test_gap_specabi_*.ts",
-                                 "--allow-empty-patterns")
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+    def test_an_empty_folder_kind_is_an_error(self):
+        write(self.root / "tests/parity/language/object/gc/b.ts")
+        result = self.source_cli()
+        self.assertEqual((result.returncode, result.stdout), (3, ""))
+        self.assertIn("representation/", result.stderr)
 
 
 class ArchivePreflight(Repo):
@@ -736,11 +624,12 @@ class Lanes(unittest.TestCase):
         self.assertFalse(parity.runs_serially("test_gap_x", 'import zlib from "node:zlib";'))
 
     def test_only_auto_mode_rebuilds_a_runtime(self):
-        forced = sorted(parity.FORCE_NO_AUTO)[0]
-        self.assertTrue(parity.auto_optimizes("test_gap_x", "auto"))
-        self.assertFalse(parity.auto_optimizes(f"node-suite/http/{forced}", "auto"))
+        plain = parity.parse_headers("")
+        pinned = parity.parse_headers("// parity-env: PERRY_NO_AUTO_OPTIMIZE=1\n")
+        self.assertTrue(parity.auto_optimizes(plain, "auto"))
+        self.assertFalse(parity.auto_optimizes(pinned, "auto"))
         for mode in ("fast", "web", "web-legacy"):
-            self.assertFalse(parity.auto_optimizes("test_gap_x", mode), mode)
+            self.assertFalse(parity.auto_optimizes(plain, mode), mode)
 
 
 class SerialLane(Repo):

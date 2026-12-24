@@ -516,6 +516,59 @@ impl Model {
         }
     }
 
+    /// Rule TA-ATTACHED: nothing the program can reach detaches, transfers
+    /// or resizes the storage of typed array `t`. ECMA-262 25.1.3.5
+    /// DetachArrayBuffer empties the ONE data block of a buffer, and every
+    /// typed array over it is then out of bounds (10.4.5.x
+    /// IsTypedArrayOutOfBounds): the array itself, and every view made from
+    /// it or it was made from (`subarray`, `new K(t.buffer)`, a DataView, a
+    /// view of a view). They all name the same buffer tokens
+    /// (`VIEWED_BUFFER`), so the rule asks
+    /// - `t` itself: neither escaped nor HARD (B1 `.buffer` read and every
+    ///   other mark);
+    /// - every buffer it views: an ArrayBuffer of the program, no marker,
+    ///   neither escaped nor HARD. A detach is a `transfer` (B2), a
+    ///   transfer list (B3), or a byte stream taking a view (`enqueue`,
+    ///   BYOB `read`, `respondWithNewView`) on the buffer itself, also when
+    ///   another view exposed it; a `resize` needs the buffer too. A buffer
+    ///   that is not a program ArrayBuffer (a WebAssembly memory's, a
+    ///   foreign or unknown one) may change at any time.
+    /// The one predicate of the length rule (`ta_fixed_len`) and of the
+    /// owner seal (`bindings::sealed_owner`): a length that is fixed is the
+    /// length of an attached owner. Every condition only turns false during
+    /// a solve.
+    pub(crate) fn ta_attached(&self, t: Tok) -> bool {
+        if t == TOP {
+            return false;
+        }
+        let sabotage = self.seal_setter_sabotage(t);
+        if (self.is_escaped(t) || self.hard.contains_key(&t)) && !sabotage {
+            return false;
+        }
+        let vb = self
+            .internal_atoms
+            .get(VIEWED_BUFFER)
+            .and_then(|a| self.fields.get(&(t, *a)));
+        let Some(&f) = vb else {
+            return true;
+        };
+        let nd = &self.nodes[f as usize];
+        if nd.prim != 0 {
+            return false;
+        }
+        sabotage
+            || nd.pts.to_sorted().into_iter().all(|b| {
+                b != TOP
+                    && matches!(self.toks[b as usize], TokKind::Obj(bm, _)
+                        if matches!(self.tmpls[bm as usize].kind,
+                            TmplKind::BObj { what: "ArrayBuffer", .. })
+                            && !self.foreign.contains_key(&bm))
+                    && !self.is_marker(b)
+                    && !self.is_escaped(b)
+                    && !self.hard.contains_key(&b)
+            })
+    }
+
     /// Rule TA-LEN: the length typed array `t` keeps for its whole life, if
     /// it is known. ECMA-262 10.4.5.4 / 10.4.5.15: a [[Get]] under a
     /// numeric key never reaches the prototype; it is `undefined` exactly
@@ -526,12 +579,9 @@ impl Model {
     /// detached. So the length is the birth length (`ta_birth_len`, a fresh
     /// buffer) while
     /// - `t` is a typed array of this program (not foreign, no marker, not
-    ///   a per-unit solve), neither escaped nor HARD (B1 `.buffer` read and
-    ///   every other mark);
-    /// - every buffer it views (`VIEWED_BUFFER`) is an ArrayBuffer of the
-    ///   program neither escaped nor HARD: a detach is a `transfer` (B2) or
-    ///   a transfer list (B3) on the buffer itself, also when another view
-    ///   (`subarray`) exposed it;
+    ///   a per-unit solve);
+    /// - nothing detaches or resizes its storage (rule TA-ATTACHED,
+    ///   `ta_attached`: the array and every buffer it views);
     /// - each Array literal it was built from still iterates intrinsically
     ///   (`record_entry_holds`: its own and inherited `@@iterator` and
     ///   `%ArrayIteratorPrototype%.next` are the builtins), so the
@@ -542,7 +592,7 @@ impl Model {
             || self.unit_mode
             || !self.typed_array_elements(t)
             || self.is_marker(t)
-            || (self.is_escaped(t) || self.hard.contains_key(&t)) && !self.seal_setter_sabotage(t)
+            || !self.ta_attached(t)
         {
             return None;
         }
@@ -555,29 +605,6 @@ impl Model {
         let (len, srcs) = self.ta_birth_len.get(&tm)?;
         if *len < 0 {
             return None;
-        }
-        let vb = self
-            .internal_atoms
-            .get(VIEWED_BUFFER)
-            .and_then(|a| self.fields.get(&(t, *a)));
-        if let Some(&f) = vb {
-            let nd = &self.nodes[f as usize];
-            if nd.prim != 0 {
-                return None;
-            }
-            for b in nd.pts.to_sorted() {
-                let fresh = b != TOP
-                    && matches!(self.toks[b as usize], TokKind::Obj(bm, _)
-                        if matches!(self.tmpls[bm as usize].kind,
-                            TmplKind::BObj { what: "ArrayBuffer", .. })
-                            && !self.foreign.contains_key(&bm))
-                    && !self.is_marker(b)
-                    && !self.is_escaped(b)
-                    && !self.hard.contains_key(&b);
-                if !fresh && !self.seal_setter_sabotage(t) {
-                    return None;
-                }
-            }
         }
         for &s in srcs {
             let nd = &self.nodes[s as usize];

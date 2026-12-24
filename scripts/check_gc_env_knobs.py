@@ -69,11 +69,6 @@ CLAIM_SUFFIXES = {".json", ".md", ".po", ".pot", ".py", ".sh", ".yaml", ".yml"}
 # this list path-exact: adding a whole directory would let a new current page
 # inherit an exemption accidentally.
 HISTORICAL_DOCS = {
-    "docs/ecs-perf-case-study.md",
-    "docs/generational-gc-plan.md",
-    "docs/statepoint-gc-experiment.md",
-    "docs/engine-plan-history.md",
-    "docs/audits/statepoints-only-12023.md",
     "docs/src/internals/weakmap-owned-index-validation.md",
 }
 
@@ -221,9 +216,9 @@ def self_test() -> int:
     if any(live in problem for problem in found):
         failures.append("a claimed knob with a live parser failed")
 
-    historical = Path("docs/generational-gc-plan.md").as_posix()
+    historical = Path("docs/src/internals/weakmap-owned-index-validation.md").as_posix()
     if historical not in HISTORICAL_DOCS:
-        failures.append("the historical generational plan lost its exact exemption")
+        failures.append("the historical weakmap record lost its exact exemption")
 
     page = "src/internals/weakmap-owned-index-validation.md"
     catalog = (

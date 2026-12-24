@@ -227,7 +227,10 @@ fn fragmented_response(public_factory: bool) {
                 .bits(),
             ));
             let request = unsafe { crate::js_http_request(url.get(), callback.get()) };
-            crate::client_request_surface::set_header(request, "TE", "trailers".into());
+            let text = scope.root_nanbox(f64::from_bits(
+                JsValue::from_string_ptr(perry_ffi::alloc_string("trailers").as_raw()).bits(),
+            ));
+            crate::client_request_surface::set_header(request, "TE", text.get());
             let socket = scope.root_nanbox(boxed(
                 perry_ffi::get_handle::<ClientRequestHandle>(request)
                     .unwrap()

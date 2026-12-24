@@ -97,7 +97,7 @@ fn corpus_roundtrip(path: &str) {
 fn corpus_spike() {
     corpus_roundtrip(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../experiments/llvm-inprocess-spike/spike_text.ll"
+        "/tests/fixtures/llvm-corpus/spike_text.ll"
     ));
 }
 
@@ -110,7 +110,7 @@ fn corpus_spike() {
 fn corpus_exception_handling() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../experiments/llvm-inprocess-spike/eh_text.ll"
+        "/tests/fixtures/llvm-corpus/eh_text.ll"
     );
     // Assert the subject is LIVE: a corpus that lost its EH forms would
     // still round-trip, and would silently stop testing invoke.
@@ -131,7 +131,7 @@ fn corpus_exception_handling() {
 fn corpus_batch_kernel() {
     corpus_roundtrip(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../experiments/llvm-inprocess-spike/batch_kernel.ll"
+        "/tests/fixtures/llvm-corpus/batch_kernel.ll"
     ));
 }
 
@@ -140,7 +140,7 @@ fn corpus_batch_kernel() {
 // ---------------------------------------------------------------------------
 //
 // The three `corpus_*` tests above are the reader's primary gate, and they are
-// all **snapshots**: `.ll` files checked in under `experiments/`. A form the
+// all **snapshots**: `.ll` files checked in under `tests/fixtures/llvm-corpus/`. A form the
 // emitters started producing *after* those files were captured is invisible to
 // them, and the reader is only the DEFAULT for split (multi-unit) modules
 // (`native_emit::native_units_mode`) — every gap/parity fixture is a single

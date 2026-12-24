@@ -104,6 +104,7 @@ pub(crate) use expr_member::{
     wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
 };
 mod expr_misc;
+pub(crate) use expr_misc::drop_super_value;
 /// The Web constructors exported by node:buffer and the argument index
 /// of their options dictionary. A bare global is a live property read,
 /// while a resolved module export holds the intrinsic.
@@ -147,6 +148,7 @@ pub(crate) mod dead_zone;
 mod enum_image;
 mod eval_super_scan;
 pub(crate) mod fn_ctor_env;
+mod generator_bindings;
 mod global_eval_hoist;
 mod run_once;
 pub use run_once::class_names as run_once_class_names;
@@ -263,6 +265,7 @@ mod typed_for_of_admission_tests;
 #[cfg(test)]
 mod wtf8_key_tests;
 
+mod class_names_outside;
 pub(crate) mod dynamic_eval;
 mod early_class_use;
 

@@ -708,7 +708,7 @@ pub extern "C" fn js_form_data_entries(handle: f64) -> f64 {
         );
         arr_handle.set_raw_mut_ptr(arr);
     }
-    nanbox_array_pointer(arr_handle.get_raw_mut_ptr())
+    perry_runtime::array::array_values_iter(nanbox_array_pointer(arr_handle.get_raw_mut_ptr()))
 }
 
 #[unsafe(no_mangle)]
@@ -721,7 +721,7 @@ pub extern "C" fn js_form_data_keys(handle: f64) -> f64 {
         .get(&id)
         .map(|form| form.entries.iter().map(|(k, _)| k.clone()).collect())
         .unwrap_or_default();
-    form_data_string_array(values)
+    perry_runtime::array::array_values_iter(form_data_string_array(values))
 }
 
 #[unsafe(no_mangle)]
@@ -734,7 +734,7 @@ pub extern "C" fn js_form_data_values(handle: f64) -> f64 {
         .get(&id)
         .map(|form| form.entries.iter().map(|(_, v)| v.clone()).collect())
         .unwrap_or_default();
-    form_data_value_array(values)
+    perry_runtime::array::array_values_iter(form_data_value_array(values))
 }
 
 #[unsafe(no_mangle)]

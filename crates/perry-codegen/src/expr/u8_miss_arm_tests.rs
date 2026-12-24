@@ -133,8 +133,8 @@ fn the_exits_share_one_store_and_the_hot_path_has_no_flag() {
 }
 
 /// The exit's blocks are inside the loop's live hold region: the `[[Set]]`
-/// refreshes the hold like any other call, and the region proof refuses a
-/// call in the exit's store that does not.
+/// refreshes the hold like any other call, and the region proof gives the hold
+/// back for a call in the exit's store that does not.
 #[test]
 fn the_exit_is_inside_the_live_hold_region() {
     let ir = compile().expect("module compiles");
@@ -152,14 +152,8 @@ fn the_exit_is_inside_the_live_hold_region() {
     crate::expr::u8_arith::INJECT_RAW_CALL.with(|c| c.set(true));
     let result = compile();
     crate::expr::u8_arith::INJECT_RAW_CALL.with(|c| c.set(false));
-    let err = match result {
-        Ok(_) => panic!("a raw call in the exit's store compiled"),
-        Err(e) => format!("{e:#}"),
-    };
-    assert!(
-        err.contains("R-TA-HOLD region proof failed")
-            && err.contains("u8.miss.store")
-            && err.contains("@js_gc_collect"),
-        "unexpected error: {err}"
-    );
+    let refused = result.expect("module compiles");
+    let back = "; ta.hold.given_back";
+    assert!(!f.contains(back), "{f}");
+    assert!(body(&refused, "sub").contains(back), "{refused}");
 }

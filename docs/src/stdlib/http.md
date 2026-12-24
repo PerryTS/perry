@@ -26,9 +26,15 @@ Supported on `ServerResponse`: `.statusCode` (get/set),
 `.statusMessage` (set), `.setHeader/.getHeader/.removeHeader/.hasHeader/
 .getHeaders/.getHeaderNames`, `.headersSent`, `.writableEnded`,
 `.writableFinished`, `.writeHead(status, msg?, headers?)`,
-`.write(chunk)`, `.end(chunk?)`, `.flushHeaders()`,
+`.write(chunk, encoding?, callback?)`, `.end(chunk?)`, `.flushHeaders()`,
 `.on('finish'|'close', cb)`. Auto Content-Length on `.end()` when no
 `Transfer-Encoding` was set.
+
+A header, trailer or early hint with a character that HTTP does not allow, such
+as a line break, throws `ERR_INVALID_CHAR` or `ERR_INVALID_HTTP_TOKEN`; a bad
+`link` hint throws `ERR_INVALID_ARG_VALUE`. A `statusMessage` is checked when the
+head is written. On a client request, `options.headers` and `setHeader()` check
+the same way.
 
 `createServer({ ServerResponse: MyResponse }, handler)` constructs each HTTP/1
 response from that class. The `IncomingMessage` option is not supported yet.
@@ -49,6 +55,8 @@ and EventEmitter members as callable methods and as property reads (`typeof`,
 `destroy`. Listeners run with `this` set to the response, `emit('error')` with
 no listener throws, and `unpipe` emits `'unpipe'` on each destination. A fresh
 response lists Node's internal `'end'` listener (`listenerCount('end')` is 1).
+`for await` reads the body, `iterator({ destroyOnReturn })` included, and a
+response that is cut throws `ECONNRESET` there.
 
 Two members are absent (`typeof` reads `undefined`):
 
@@ -147,6 +155,8 @@ A program can open the connections itself, as in Node:
   `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
   `key`, `cert`, `pfx`, `secureContext`, TLS versions, `ciphers`, `sigalgs` and
   `ecdhCurve` are the ones it offers.
+  `agent.options.rejectUnauthorized` counts as it is when a request is made; a
+  `ca` or `checkServerIdentity` set after the Agent was made does not.
 
 Such a request runs only on the socket it is given. A thrown error, an error
 passed to the callback or no answer at all never makes Perry connect by itself.
@@ -174,9 +184,12 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 - The host is compared with the DNS names of the certificate, or with its Common
   Name when it lists none. One `*` may stand for part of the first label, when at
   least two labels follow it. A `checkServerIdentity` function replaces this
-  comparison, and is called only for a trusted chain. `http2.connect` does not
-  call it: it always makes the comparison above, so a pin in that option has no
-  effect there.
+  comparison, and is called only for a trusted chain. `http2.connect` calls it
+  before any request leaves.
+- Only `rejectUnauthorized: false` accepts a server that Node would refuse; any
+  other value, such as `0`, checks it.
+- `fetch` and `WebSocket` trust what `tls.setDefaultCACertificates()` sets, from
+  the next connection on.
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code. A certificate that cannot be read
   ends the connection all the same.
@@ -189,8 +202,8 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
   `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
   1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
 - `tls.setDefaultCACertificates()`, `tls.DEFAULT_CIPHERS` and
-  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. They do not reach
-  `fetch` and `WebSocket`.
+  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. The last two do not
+  reach `fetch` and `WebSocket`.
 
 `fetch` and `WebSocket` judge a certificate by the same rules. They trust
 Mozilla's roots and those of `NODE_EXTRA_CA_CERTS`.
@@ -207,12 +220,12 @@ These options choose the algorithms, with OpenSSL's names and errors:
 | --- | --- |
 | `ciphers`, TLS 1.3 | `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` |
 | `ciphers`, TLS 1.2 | `ECDHE-ECDSA-` and `ECDHE-RSA-` with `AES256-GCM-SHA384`, `AES128-GCM-SHA256` and `CHACHA20-POLY1305` |
-| `sigalgs` | RSA PKCS#1 and RSA-PSS with SHA-256, SHA-384 or SHA-512, ECDSA with P-256 or P-384, Ed25519 |
+| `sigalgs` | RSA PKCS#1 and RSA-PSS with SHA-256, SHA-384 or SHA-512, ECDSA with P-256, P-384 or P-521 (no server key can be P-521), Ed25519 |
 | `ecdhCurve` | X25519, P-256 and P-384 |
 | `secureOptions` | `SSL_OP_NO_TLSv1_2` and `SSL_OP_NO_TLSv1_3`; nothing else in it changes what a client accepts |
 
-Anything else OpenSSL has, such as CBC and DHE ciphers, SHA-1 signatures, P-521
-and ML-KEM, is left out of a list as if the server did not support it. A list with
+Anything else OpenSSL has, such as CBC and DHE ciphers, SHA-1 signatures, the
+P-521 curve and ML-KEM, is left out of a list as if the server did not support it. A list with
 nothing left throws. So does a security level above 2 (`@SECLEVEL=3`).
 
 A client with a `crl`, a `pskCallback`, a `clientCertEngine` or a
@@ -229,7 +242,9 @@ are the operating system's, so a chain can end in a root that Node's own list
 does not have; pin the server's or an intermediate's `fingerprint256` rather than
 the last certificate when `ca` is not set.
 
-Not supported: certificates with a P-521 or Ed448 key are never authorized.
+Not supported: a peer whose certificate has an Ed448 key is refused, even with
+`rejectUnauthorized: false`. Perry cannot check that it holds the key, so its
+certificate could be a copy of another server's.
 
 ### Client certificates a server accepts
 

@@ -7,8 +7,11 @@ mod algorithms;
 pub mod certificate;
 mod context_options;
 mod roots;
+pub(crate) mod server_prototype;
+pub use server_prototype::{js_tls_server_get_data, js_tls_server_set_data};
 
 use crate::array::ArrayHeader;
+use crate::buffer::BufferBrand;
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
@@ -315,8 +318,7 @@ fn value_to_string(value: f64) -> Option<String> {
 }
 
 fn strict_string(value: f64) -> Option<String> {
-    JSValue::from_bits(value.to_bits())
-        .is_any_string()
+    crate::validators::is_string(value)
         .then(|| value_to_string(value))
         .flatten()
 }
@@ -326,7 +328,10 @@ fn value_to_bytes(value: f64) -> Option<Vec<u8>> {
         return Some(text.into_bytes());
     }
     let js = JSValue::from_bits(value.to_bits());
-    if js.is_pointer() && crate::buffer::is_any_array_buffer(js.as_pointer::<u8>() as usize) {
+    let brand = js
+        .is_pointer()
+        .then(|| crate::buffer::buffer_brand(js.as_pointer::<u8>() as usize));
+    if let Some(Some(BufferBrand::ArrayBuffer | BufferBrand::KeyMaterial)) = brand {
         return None;
     }
     crate::buffer::bytes::no_gc(|scope| {
@@ -515,8 +520,13 @@ pub unsafe extern "C" fn js_tls_client_record_start(
             .ok()
             .map(str::to_string)
     };
+    // An inherited one is no option, as in Node.
+    let own = object_ptr(options.get_nanbox_f64()).is_some_and(|options| {
+        object_has_own(&scope.root_raw_mut_ptr(options), "checkServerIdentity")
+    });
     let callback = scope.root_nanbox_f64(
         object_ptr(options.get_nanbox_f64())
+            .filter(|_| own)
             .map(|obj| get_field(obj, "checkServerIdentity"))
             .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED)),
     );
@@ -656,6 +666,56 @@ pub extern "C" fn js_tls_client_check_identity(
     if host.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
         host = scope.root_nanbox_f64(state_field(state.get_nanbox_f64(), "servername"));
     }
+    crate::exception::catch_js_throw(|| {
+        crate::closure::js_closure_call2(
+            crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64())
+                as *const crate::ClosureHeader,
+            crate::closure::plain_call_receiver(),
+            host.get_nanbox_f64(),
+            certificate.get_nanbox_f64(),
+        )
+    })
+    .unwrap_or_else(|thrown| {
+        *threw = 1;
+        thrown
+    })
+}
+
+/// `callback(host, certificate)` of a client without a TLSSocket, with the
+/// detailed certificate of a chain that verified. `threw` is set to 1, and the
+/// thrown value returned, when it throws.
+///
+/// # Safety
+/// `callback` is a live function, and each pointer is readable for its length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_tls_ask_identity(
+    callback: f64,
+    host: *const u8,
+    host_len: usize,
+    certificate: *const u8,
+    certificate_len: usize,
+    sent: *const u8,
+    sent_len: usize,
+    trusted: *const u8,
+    trusted_len: usize,
+    default_roots: i32,
+    threw: &mut i32,
+) -> f64 {
+    let bytes = |start: *const u8, len| unsafe { std::slice::from_raw_parts(start, len) };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let host = String::from_utf8_lossy(bytes(host, host_len));
+    let host = scope.root_nanbox_f64(string_value(&host));
+    let trusted = certificate::Trusted {
+        certificates: bytes(trusted, trusted_len),
+        default_roots: default_roots != 0,
+        authorized: true,
+    };
+    let certificate = scope.root_nanbox_f64(certificate::certificate_chain_object(
+        bytes(certificate, certificate_len),
+        bytes(sent, sent_len),
+        trusted,
+    ));
     crate::exception::catch_js_throw(|| {
         crate::closure::js_closure_call2(
             crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64())
@@ -871,6 +931,31 @@ pub extern "C" fn js_tls_defaults_are_changed() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_default_ca_is_configured() -> i32 {
     DEFAULT_CA_CONFIGURED.load(Ordering::Acquire) as i32
+}
+
+/// How often `tls.setDefaultCACertificates` replaced the default roots; zero
+/// leaves the built-in ones.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_default_ca_version() -> u64 {
+    DEFAULT_CA_GENERATION.load(Ordering::Acquire) - 1
+}
+
+/// Gives `take` the PEM text of the list that replaced the default roots, for
+/// the clients that keep their TLS configuration between connections.
+///
+/// # Safety
+/// `take` accepts `context` and a slice that lives only through the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_tls_with_default_ca(
+    context: *mut core::ffi::c_void,
+    take: unsafe extern "C" fn(*mut core::ffi::c_void, *const u8, usize),
+) {
+    let pem = DEFAULT_CA_CONFIG
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map_or_else(String::new, |certificates| certificates.join("\n"));
+    unsafe { take(context, pem.as_ptr(), pem.len()) }
 }
 
 fn validate_protocol_version(value: f64, field: &str) {

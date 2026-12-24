@@ -3,7 +3,7 @@
 //! is the method call it folds: compiled code still runs an own or inherited
 //! user method of that name (a data method or an accessor's result), so the
 //! model resolves the call through the receiver. SOUND3/SOUND5:
-//! test_parity_own_override_beats_builtin.
+//! language/function/own-override-beats-builtin.
 use super::*;
 
 fn hit_runs(src: &str) -> bool {

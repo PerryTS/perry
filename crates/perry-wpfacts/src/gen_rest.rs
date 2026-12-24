@@ -95,11 +95,26 @@ impl<'a> Gen<'a> {
         Some((class_name, args, arg("get"), arg("set")))
     }
 
-    /// The class whose method home `home` reads, when it is that home.
-    pub(crate) fn class_home_of(&self, fx: &Fx, home: &Expr) -> Option<TmplId> {
+    /// Notes a local that is bound to the home object of a class element. The
+    /// binding is an ordinary value; what tells it from the home parameter of
+    /// an object-literal method, which no expression here writes, is that it
+    /// is bound at all.
+    pub(crate) fn note_class_home(&mut self, mi: u32, id: u32, value: &Expr) {
+        if matches!(
+            value,
+            Expr::ClassMethodHome { .. } | Expr::This | Expr::LocalGet(_)
+        ) {
+            self.class_homes.insert((mi, id));
+        }
+    }
+
+    /// Whether `home` is the home object of a class element, not the home
+    /// parameter of an object-literal method.
+    pub(crate) fn is_class_home(&self, fx: &Fx, home: &Expr) -> bool {
         match home {
-            Expr::LocalGet(id) => self.class_homes.get(&(fx.module, *id)).copied(),
-            _ => None,
+            Expr::LocalGet(id) => self.class_homes.contains(&(fx.module, *id)),
+            Expr::ClassMethodHome { .. } | Expr::This => true,
+            _ => false,
         }
     }
 
@@ -384,18 +399,19 @@ impl<'a> Gen<'a> {
                     let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
-                } else if let Some(t) = (object.is_some() && args.is_empty())
-                    .then(|| self.native_getter_callee(module, method))
-                    .flatten()
-                {
+                } else if let Some((recv, t)) = o.zip(
+                    args.is_empty()
+                        .then(|| self.native_getter_callee(module, method))
+                        .flatten(),
+                ) {
                     // The HIR's fold of the read `recv.k` of a realm data
                     // getter (`res.body` on a Response): codegen calls the
                     // getter's runtime body on the receiver, whatever the
                     // program stored under the key. The call runs the
-                    // getter's declaration, which names no receiver: the
-                    // receiver reaches nothing.
+                    // getter's declaration with the receiver as `this`: the
+                    // receiver reaches what that names, no unknown code.
                     let callee = self.tok_node(t);
-                    let (call, ret) = self.new_call(ThisArg::Undef, vec![], vec![]);
+                    let (call, ret) = self.new_call(ThisArg::Node(recv), vec![], vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
                 } else if let Some((recv, t)) = o.zip(
@@ -465,8 +481,8 @@ impl<'a> Gen<'a> {
                 home,
                 key,
                 receiver,
-            } => match self.class_home_of(fx, home) {
-                Some(_) => {
+            } => match self.is_class_home(fx, home) {
+                true => {
                     let k = self.super_key(fx, key);
                     let r = self.expr(fx, receiver);
                     let dst = self.tmp("super.get");
@@ -474,15 +490,15 @@ impl<'a> Gen<'a> {
                     self.super_access(homes, r, k, ChainAct::Load(dst, self.region()));
                     dst
                 }
-                None => self.fail_closed(fx, e, "object-literal super"),
+                false => self.fail_closed(fx, e, "object-literal super"),
             },
             Expr::ObjectSuperPropertySet {
                 home,
                 key,
                 value,
                 receiver,
-            } => match self.class_home_of(fx, home) {
-                Some(_) => {
+            } => match self.is_class_home(fx, home) {
+                true => {
                     let k = self.super_key(fx, key);
                     let r = self.expr(fx, receiver);
                     let v = self.expr(fx, value);
@@ -491,7 +507,7 @@ impl<'a> Gen<'a> {
                     self.super_access(homes, r, k, ChainAct::Store(v, self.region()));
                     v
                 }
-                None => self.fail_closed(fx, e, "object-literal super"),
+                false => self.fail_closed(fx, e, "object-literal super"),
             },
             Expr::ObjectSuperMethodCall {
                 home,
@@ -499,12 +515,12 @@ impl<'a> Gen<'a> {
                 receiver,
                 args,
                 ..
-            } => match self.class_home_of(fx, home) {
-                Some(_) => {
+            } => match self.is_class_home(fx, home) {
+                true => {
                     let a = self.evaluate_all(fx, args);
                     self.object_super_call(fx, home, key, receiver, a, Vec::new())
                 }
-                None => self.fail_closed(fx, e, "object-literal super"),
+                false => self.fail_closed(fx, e, "object-literal super"),
             },
             Expr::EnvGet(_) | Expr::EnvGetDynamic(_) => self.prim_kids(
                 fx,

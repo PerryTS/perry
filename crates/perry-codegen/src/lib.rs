@@ -116,6 +116,7 @@ pub mod module;
 pub mod nanbox;
 #[cfg(feature = "llvm-inprocess")]
 pub mod native_emit;
+pub mod native_mode;
 /// Coverage for the native-roots (RS4GC statepoint) lowering that ships —
 /// #7502. Test-only; see the module docs for what it asserts and why the
 /// shadow-pinned suites are not a substitute.
@@ -181,18 +182,19 @@ pub use codegen::helpers::body_has_fixed_generator_state;
 pub use codegen::{
     assign_static_shape_ids, cjs_class_ref_key, cjs_class_ref_namespace, compile_module,
     compile_module_owned, context_free_ctor_abi, context_free_ctor_param_count, decode_static_seed,
-    encode_static_seed, module_birth_shapes, namespace_member_class_key, namespace_member_func_key,
-    namespace_member_var_key, resolve_target_triple, take_module_static_seeds, target_os_of,
-    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, ClassMethodCall,
-    CompileOptions, ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi,
-    ElisionFacts, ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody,
-    FactsClass, FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall,
-    FactsIndexedOwner, FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth,
-    FactsRecordFn, FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume,
-    FactsSignature, FpContractMode, ImportedClass, ImportedObjectLiteral,
-    ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry, NamespaceEntryKind,
-    ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
-    ResolvedConstructorContracts, TypedMasks, UnlistedField, STATIC_SEED_FORMAT, TARGET_NAMES,
+    encode_static_seed, imported_append_key, module_birth_shapes, namespace_member_class_key,
+    namespace_member_func_key, namespace_member_var_key, resolve_target_triple,
+    take_module_static_seeds, target_os_of, user_function_symbol, AccessorKind, AppMetadata,
+    BirthProto, BirthShape, ClassMethodCall, CompileOptions, ConstFnBirth, ConstructorContracts,
+    CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts, ExportReceiver,
+    ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
+    FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
+    FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
+    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
+    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth,
+    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds,
+    ProgramFactsView, ResolvedConstructorContracts, TypedMasks, UnlistedField, STATIC_SEED_FORMAT,
+    TARGET_NAMES,
 };
 // Whether the stacks of a target list the frames of copied loop helpers.
 pub use codegen::copied_frames_named;
@@ -201,7 +203,7 @@ pub use codegen::copied_frames_named;
 pub use codegen::is_nextjs_runtime_module;
 // #10399: worker entries supplied by the driver before module codegen.
 pub use codegen::{set_worker_entries, worker_entries};
-pub use collectors::CjsPreambleCensus;
+pub use collectors::{exported_append_targets, CjsPreambleCensus};
 // #10073: proper tail calls (`--platform bun`), set by the driver.
 pub use function::{program_proper_tail_calls, set_program_proper_tail_calls};
 // Function layout from a recorded first-execution order, set by the driver.
@@ -316,7 +318,8 @@ pub struct NativeMethodRef {
     /// param-count drift test (#512).
     pub arg_kinds: &'static [&'static str],
     /// Return-kind tag. Pointer-boxed results explicitly distinguish
-    /// `"NR_GCPTR"`, `"NR_NULLABLE_GCPTR"` and `"NR_HANDLE_ID"`; the
+    /// `"NR_GCPTR"`, `"NR_NULLABLE_GCPTR"`, `"NR_HANDLE_ID"` and
+    /// `"NR_REFERENCE"` (either of an address and an id); the
     /// existing `"NR_PROMISE"`, `"NR_STR"`, `"NR_F64"`,
     /// `"NR_I32"`, and `"NR_VOID"` tags are unchanged.
     pub ret_kind: &'static str,

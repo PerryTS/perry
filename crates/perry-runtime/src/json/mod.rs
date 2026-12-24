@@ -137,8 +137,10 @@ static PARSE_KEY_CACHE_OVERSIZED_THREADS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 thread_local! {
-    /// Stack of object pointers currently being stringified (for circular detection).
-    pub(crate) static STRINGIFY_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// Stack of object pointers currently being stringified (for circular
+    /// detection). A root: `scan_parse_roots_mut` visits every entry.
+    pub(crate) static STRINGIFY_STACK: RefCell<OpenObjects> =
+        const { RefCell::new(OpenObjects { list: Vec::new(), epoch: 0 }) };
 
     /// Reusable scratch buffer for JSON.stringify (issue #64). Avoids the
     /// per-call `String::with_capacity` allocate+free that dominated the
@@ -761,6 +763,63 @@ pub(crate) fn make_pointer_bits(ptr: *const u8) -> u64 {
     JSValue::pointer((ptr as u64 & POINTER_MASK) as *const u8).bits()
 }
 
+/// The objects being written, outermost first.
+pub(crate) struct OpenObjects {
+    list: Vec<usize>,
+    /// The array growth epoch at which every array of `list` was listed by its
+    /// live head.
+    epoch: u64,
+}
+
+impl std::ops::Deref for OpenObjects {
+    type Target = Vec<usize>;
+    fn deref(&self) -> &Vec<usize> {
+        &self.list
+    }
+}
+
+impl std::ops::DerefMut for OpenObjects {
+    fn deref_mut(&mut self) -> &mut Vec<usize> {
+        &mut self.list
+    }
+}
+
+impl OpenObjects {
+    /// List the array with the live head `arr`; false when it is listed already.
+    /// An array that has grown since then is listed by its former head, so after
+    /// a growth the entries are brought to the live heads once.
+    #[inline(always)]
+    fn open_array(&mut self, arr: usize, epoch: u64) -> bool {
+        if self.epoch != epoch {
+            self.refresh(epoch);
+        }
+        let new = !self.list.contains(&arr);
+        if new {
+            self.list.push(arr);
+        }
+        new
+    }
+
+    #[cold]
+    fn refresh(&mut self, epoch: u64) {
+        self.epoch = epoch;
+        for open in self.list.iter_mut() {
+            *open = crate::value::resolve_forwarding(*open);
+        }
+    }
+}
+
+/// List the array with the live head `arr` as being written; throws when it is
+/// already. The caller takes it from the list when it has written it.
+pub(crate) fn open_array(arr: usize) {
+    let epoch = crate::array::array_growth_epoch();
+    if !STRINGIFY_STACK.with(|open| open.borrow_mut().open_array(arr, epoch)) {
+        let msg = "Converting circular structure to JSON";
+        let msg = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+        crate::exception::throw_core(crate::error::CoreError::type_error(msg));
+    }
+}
+
 // ─── GC root scanners ────────────────────────────────────────────────────────
 
 /// Root scanner called by GC — marks every value in PARSE_ROOTS as live.
@@ -784,6 +843,13 @@ pub fn scan_parse_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
                 visitor.visit_raw_mut_ptr_slot(&mut keys_arr);
                 template.keys_arr.set(keys_arr);
             }
+        }
+    });
+    // The objects being written, compared by address with each one reached: an
+    // entry follows its object.
+    STRINGIFY_STACK.with(|stack| {
+        for open in stack.borrow_mut().iter_mut() {
+            visitor.visit_usize_slot(open);
         }
     });
     // #6009: the once-resolved default-`Object.prototype` cache must be

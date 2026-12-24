@@ -79,8 +79,7 @@ fn managed_arithmetic(body: &str) -> Vec<&str> {
 
 #[test]
 fn the_push_loop_has_only_offset_zero_derived_pointers() {
-    let source =
-        include_str!("../../../../tests/parity/language/array/test_gap_gc_derived_push_loop.ts");
+    let source = include_str!("../../../../tests/parity/language/array/gc/derived-push-loop.ts");
     for target in NATIVE_TARGETS {
         let ir = rewritten_ir("push_loop", source, target);
         let f = bodies(&ir, "f");
@@ -100,9 +99,8 @@ fn the_push_loop_has_only_offset_zero_derived_pointers() {
 
 #[test]
 fn the_run_receiver_handle_is_a_nonzero_offset_derived_pointer() {
-    let source = include_str!(
-        "../../../../tests/parity/language/class/test_gap_gc_receiver_handle_relocation.ts"
-    );
+    let source =
+        include_str!("../../../../tests/parity/language/class/gc/receiver-handle-relocation.ts");
     for target in NATIVE_TARGETS {
         let ir = rewritten_ir("receiver_handle", source, target);
         let sum = bodies(&ir, "sum");

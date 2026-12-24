@@ -31,6 +31,7 @@ mod mac;
 mod pkcs12;
 mod prime;
 mod random;
+mod rsa_cipher;
 pub(crate) mod rsa_keygen;
 mod sign;
 pub(crate) mod util;

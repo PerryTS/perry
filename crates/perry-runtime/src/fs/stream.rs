@@ -406,6 +406,10 @@ pub(crate) fn bytes_from_value(v: f64) -> Vec<u8> {
 }
 
 pub(super) fn is_direct_write_data(value: f64) -> bool {
+    // A key is stored as its text or bytes.
+    if crate::validators::is_key(value) {
+        return false;
+    }
     let js = JSValue::from_bits(value.to_bits());
     if js.is_any_string() || crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
         return true;

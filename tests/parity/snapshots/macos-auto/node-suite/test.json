@@ -36,7 +36,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/test/test_parity_test": {
+    "node-suite/test/module-surface": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

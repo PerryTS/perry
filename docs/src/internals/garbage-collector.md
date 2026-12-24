@@ -518,16 +518,9 @@ The dedicated performance/rooting workflows have broader compiler and host
 requirements; their workflow files are the authority for exact commands and
 relevance filters.
 
-## Historical evidence
+## Related documents
 
-- [Generational GC plan][generational-plan]: original design and
-  phase-by-phase landing log.
-- [Statepoint GC experiment][statepoint-experiment]: chronological
-  prototype measurements and corrections leading to the native-root default.
 - [GC rooting invariant](gc-rooting-invariant.md): current codegen soundness
   rule, checker modes, known blind spots, and debugging instruments.
 - [Memory Model](memory-model.md): NaN-boxing, allocation representation, and
   platform memory-tooling notes.
-
-[generational-plan]: https://github.com/PerryTS/perry/blob/main/docs/generational-gc-plan.md
-[statepoint-experiment]: https://github.com/PerryTS/perry/blob/main/docs/statepoint-gc-experiment.md

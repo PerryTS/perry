@@ -42,6 +42,22 @@ pub(super) fn pbkdf2_derive(
     out
 }
 
+/// The digests Perry derives keys with, under the spellings node accepts, all
+/// in lower case. node's remaining set (sha3-*, shake*, blake2*, ripemd160,
+/// sha512-224, …) is `None`, so that no caller gets another digest.
+pub(super) fn digest_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "md5" | "rsa-md5" | "ssl3-md5" => "md5",
+        "sha1" | "sha-1" | "rsa-sha1" | "rsa-sha1-2" | "ssl3-sha1" => "sha1",
+        "sha224" | "sha-224" | "sha2-224" | "rsa-sha224" => "sha224",
+        "sha256" | "sha-256" | "sha2-256" | "rsa-sha256" => "sha256",
+        "sha384" | "sha-384" | "sha2-384" | "rsa-sha384" => "sha384",
+        "sha512" | "sha-512" | "sha2-512" | "rsa-sha512" => "sha512",
+        "sha512-256" | "sha2-512/256" | "sha-512/256" | "rsa-sha512/256" => "sha512256",
+        _ => return None,
+    })
+}
+
 /// Normalize and validate the digest-name argument. `undefined` (no argument
 /// passed at all) selects SHA-256 for the async callback form, which node
 /// itself rejects.
@@ -59,23 +75,13 @@ unsafe fn kdf_digest_name(digest: f64) -> String {
         return String::new();
     };
     let raw = String::from_utf8_lossy(&raw).to_string();
-    match raw.to_ascii_lowercase().as_str() {
-        // The digests Perry derives keys with, under the spellings node
-        // accepts. node's remaining set (sha3-*, shake*, blake2*, ripemd160,
-        // sha512-224, …) reports this error rather than a wrong key.
-        "md5" | "rsa-md5" | "ssl3-md5" => "md5",
-        "sha1" | "sha-1" | "rsa-sha1" | "rsa-sha1-2" | "ssl3-sha1" => "sha1",
-        "sha224" | "sha-224" | "sha2-224" | "rsa-sha224" => "sha224",
-        "sha256" | "sha-256" | "sha2-256" | "rsa-sha256" => "sha256",
-        "sha384" | "sha-384" | "sha2-384" | "rsa-sha384" => "sha384",
-        "sha512" | "sha-512" | "sha2-512" | "rsa-sha512" => "sha512",
-        "sha512-256" | "sha2-512/256" | "sha-512/256" | "rsa-sha512/256" => "sha512256",
-        _ => perry_runtime::fs::validate::throw_type_error_with_code(
+    match digest_name(&raw.to_ascii_lowercase()) {
+        Some(name) => name.to_string(),
+        None => perry_runtime::fs::validate::throw_type_error_with_code(
             &format!("Invalid digest: {raw}"),
             "ERR_CRYPTO_INVALID_DIGEST",
         ),
     }
-    .to_string()
 }
 
 /// node's checks of the arguments after the digest. They copy nothing, so a
@@ -649,10 +655,12 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
             bits as usize
         }
     };
+    let is_key = perry_runtime::validators::is_key(value);
     if let Some(bytes) = perry_runtime::buffer::bytes::no_gc(|scope| {
         let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
         perry_runtime::buffer::bytes::bytes(value, scope)
             .ok()
+            .filter(|_| !is_key)
             .map(<[u8]>::to_vec)
     }) {
         return bytes;

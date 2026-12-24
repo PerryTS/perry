@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const HTTP_FIXTURE: &str =
-    include_str!("../../../tests/parity/node-suite/http/test_issue_8907_http_link.ts");
+const HTTP_FIXTURE: &str = include_str!("../../../tests/parity/node-suite/http/http-link.ts");
 const ARCHIVES: [&str; 2] = ["libperry_runtime.a", "libperry_stdlib.a"];
 
 fn prebuilt_archives() -> Vec<PathBuf> {

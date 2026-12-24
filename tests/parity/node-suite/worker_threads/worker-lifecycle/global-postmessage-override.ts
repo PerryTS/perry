@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
-const worker = new Worker("./global-postmessage-worker.cjs");
+const worker = new Worker("./fixtures/global-postmessage-worker.cjs");
 worker.on("message", (message) => {
   if (message === "ready") {
     worker.postMessage("value");

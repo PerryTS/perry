@@ -873,8 +873,7 @@ fn locale_compare_default(a_str: Wtf8Str<'_>, b_str: Wtf8Str<'_>) -> f64 {
 /// **What this guarantees, and what it deliberately does not.** Perry ships no
 /// collation table — no DUCET or CLDR root weights — and no locale tailoring:
 /// the `locales` argument is accepted and ignored. The ordering is
-/// *approximate by design*, not an unimplemented path. See #10094 and the
-/// `localeCompare()` row of `docs/typescript-parity-gaps.md`, which record the
+/// *approximate by design*, not an unimplemented path. See #10094, which records the
 /// decision not to link ICU data (~27 MB) for this. What it does guarantee:
 ///
 /// 1. **Canonical equivalence.** Decomposed and precomposed spellings of the

@@ -1705,7 +1705,7 @@ mod tests {
     /// across every collection point in its scope and the malloc sweep inside
     /// the copying minor frees it while it is live — exactly what
     /// `gc_root_dominance_check.py --unrooted-allocas --moving-only` reported
-    /// twice on `test_gap_class_forward_capture_6523`.
+    /// twice on `language/class/class-forward-capture`.
     #[test]
     fn a_symbol_typed_local_gets_a_shadow_slot() {
         let stmts = vec![Stmt::Let {

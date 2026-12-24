@@ -256,7 +256,7 @@ pub(crate) fn unsupported(syscall: &'static str) -> NodeError {
 /// is **-4091**, not -10048. Negating the OS code therefore produced a number
 /// no Node program would recognise — `err.errno === -4091` silently never
 /// matched. The committed fixtures cannot see this because they assert only
-/// that `errno` is negative (`test_gap_turnloop_listen_error.ts` prints
+/// that `errno` is negative (`node-suite/http/turnloop-listen-error.ts` prints
 /// `errno<0`), which both the right and the wrong value satisfy.
 ///
 /// Values read from the pinned oracle itself —

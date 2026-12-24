@@ -1,0 +1,1 @@
+`super.x op= v`, `super.x ??= v`, `super.x++` and `--super[k]` compile, also with parentheses or a type assertion around the target. The key expression runs once, the value is read from the parent and written with the current `this`, and a BigInt stays a BigInt.
