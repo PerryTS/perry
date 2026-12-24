@@ -1,0 +1,3 @@
+n undefined true false dflt f NaN undefined true true
+n number false false 5 t 6 5 false false
+2 5
