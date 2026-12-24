@@ -51,6 +51,11 @@ use perry_ext_http::client_turnloop;
 #[path = "../src/test_async_shims.rs"]
 mod test_async_shims;
 
+/// A request without an `agent` option asks the `http` module for its
+/// `globalAgent`, which a program's installers put there before `main`.
+#[path = "../src/test_runtime.rs"]
+mod test_runtime;
+
 /// The Bun-server bridge lives in `perry-stdlib`, which a `perry-ext-http`
 /// test binary deliberately does not link (that would be a dependency edge the
 /// crate does not have). `server/bun_server.rs` stubs these under
@@ -105,6 +110,49 @@ unsafe extern "C" fn js_bun_http_body_cancel(_reader: f64) {}
 // All requests and Agents below use their actual public app records.
 unsafe extern "C" {
     fn js_http_agent_new(options: f64) -> i64;
+}
+/// An `http.Agent` keeps its listeners, the one that pools a free socket
+/// included, as properties in the bag of its handle. In a program
+/// `perry-stdlib` reads and writes them; this binary does not link it.
+mod handle_properties {
+    use perry_runtime::object::handle_expando::{handle_expando_set, handle_own_property_get};
+
+    unsafe extern "C" {
+        fn js_register_native_property_bag_dispatch(
+            dispatch: unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool,
+        );
+        fn js_register_handle_property_dispatch(
+            dispatch: unsafe extern "C" fn(i64, *const u8, usize) -> f64,
+        );
+        fn js_register_handle_property_set_dispatch(
+            dispatch: unsafe extern "C" fn(i64, *const u8, usize, f64),
+        );
+    }
+
+    unsafe extern "C" fn bag(handle: i64, operation: u32, bits: u64, out: *mut u64) -> bool {
+        let Some(previous) = perry_ffi::native_handle_props(handle) else {
+            return false;
+        };
+        unsafe { *out = previous };
+        operation == 0 || perry_ffi::set_native_handle_props(handle, bits)
+    }
+
+    unsafe extern "C" fn get(handle: i64, name: *const u8, len: usize) -> f64 {
+        unsafe { handle_own_property_get(handle, name, len) }.unwrap_or_else(super::undefined)
+    }
+
+    unsafe extern "C" fn set(handle: i64, name: *const u8, len: usize, value: f64) {
+        let name = unsafe { std::slice::from_raw_parts(name, len) };
+        handle_expando_set(handle, std::str::from_utf8(name).unwrap(), value);
+    }
+
+    pub(super) fn install() {
+        unsafe {
+            js_register_native_property_bag_dispatch(bag);
+            js_register_handle_property_dispatch(get);
+            js_register_handle_property_set_dispatch(set);
+        }
+    }
 }
 fn undefined() -> f64 {
     f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits())
@@ -296,7 +344,8 @@ fn no_headers() -> HashMap<String, String> {
 
 #[test]
 fn every_client_shape_is_carried_end_to_end_on_turnloop() {
-    perry_runtime::gc::initialize_runtime_fixture();
+    handle_properties::install();
+    test_runtime::initialize();
     // ── Become this agent's loop owner ───────────────────────────────────
     // No skip arm: turning the loop is what publishes the route, and if it
     // never becomes available every assertion below would be vacuous.
@@ -506,15 +555,17 @@ fn a_deadline_tears_down_an_exchange_the_server_never_answers() {
         let _ = stream.read_to_end(&mut rest);
     });
 
-    let timed_out_before = client_turnloop::timed_out_total();
+    // The request's own timer and the transport's deadline race.
+    let timed_out =
+        || client_turnloop::timed_out_total() + client_turnloop::deferred_fired_total();
+    let timed_out_before = timed_out();
     let completed_before = client_turnloop::completed_total();
     let url = format!("http://127.0.0.1:{port}/silent");
     let started = Instant::now();
     assert!(dispatch("GET", &url, &no_headers(), &[], Some(150), 0));
     drive("deadline");
-    assert_eq!(
-        client_turnloop::timed_out_total(),
-        timed_out_before + 1,
+    assert!(
+        timed_out() > timed_out_before,
         "the deadline, not anything else, must have ended the exchange"
     );
     assert_eq!(client_turnloop::completed_total(), completed_before);
