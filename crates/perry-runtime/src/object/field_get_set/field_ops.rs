@@ -341,32 +341,32 @@ pub extern "C" fn js_object_set_field_by_index(
             let name_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let name_len = (*key).byte_len as usize;
             let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
-            if let Ok(name) = std::str::from_utf8(name_bytes) {
-                // Gate on the per-object descriptor flag: `ACCESSOR_DESCRIPTORS`
-                // is keyed by raw address, so a fresh object reusing a freed
-                // address must not pick up the previous tenant's stale accessor
-                // (it would silently drop `obj.k = v` for a getter-only stale
-                // entry). A fresh allocation has the flag clear.
-                if super::super::object_has_descriptors(obj as usize) {
-                    if let Some(acc) = get_accessor_descriptor(obj as usize, name) {
-                        if acc.set != 0 {
-                            let closure = (acc.set & crate::value::POINTER_MASK)
-                                as *const crate::closure::ClosureHeader;
-                            if !closure.is_null() {
-                                crate::closure::js_closure_call1(
-                                    closure,
-                                    crate::closure::plain_call_receiver(),
-                                    value,
-                                );
-                            }
+            // Gate on the per-object descriptor flag: `ACCESSOR_DESCRIPTORS`
+            // is keyed by raw address, so a fresh object reusing a freed
+            // address must not pick up the previous tenant's stale accessor
+            // (it would silently drop `obj.k = v` for a getter-only stale
+            // entry). A fresh allocation has the flag clear.
+            if super::super::object_has_descriptors(obj as usize) {
+                if let Some(acc) =
+                    super::super::get_accessor_descriptor_bytes(obj as usize, name_bytes)
+                {
+                    if acc.set != 0 {
+                        let closure = (acc.set & crate::value::POINTER_MASK)
+                            as *const crate::closure::ClosureHeader;
+                        if !closure.is_null() {
+                            crate::closure::js_closure_call1(
+                                closure,
+                                crate::closure::plain_call_receiver(),
+                                value,
+                            );
                         }
-                        return;
                     }
+                    return;
                 }
-                if let Some(attrs) = get_property_attrs(obj as usize, name) {
-                    if !attrs.writable() {
-                        return;
-                    }
+            }
+            if let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, name_bytes) {
+                if !attrs.writable() {
+                    return;
                 }
             }
         }

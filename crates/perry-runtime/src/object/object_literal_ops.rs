@@ -221,23 +221,19 @@ pub extern "C" fn js_object_define_accessor(
         }
         let key_handle = scope.root_string_ptr(key_str);
         let obj = extract_obj_ptr(f64::from_bits(obj_value_handle.get_nanbox_u64()));
-        let key_rust: Option<String> = {
+        let key_bytes: Vec<u8> = {
             let key_str = key_handle.get_raw_const_ptr::<crate::StringHeader>();
             let name_ptr = (key_str as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let name_len = (*key_str).byte_len as usize;
-            let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
-            std::str::from_utf8(name_bytes).ok().map(|s| s.to_string())
+            std::slice::from_raw_parts(name_ptr, name_len).to_vec()
         };
         super::object_ops::ensure_key_in_keys_array(
             obj,
             key_handle.get_raw_const_ptr::<crate::StringHeader>() as *mut crate::StringHeader,
         );
         let obj_value = f64::from_bits(obj_value_handle.get_nanbox_u64());
-        let Some(k) = key_rust else {
-            return obj_value;
-        };
         let obj = extract_obj_ptr(obj_value);
-        let existing = get_accessor_descriptor(obj as usize, &k).unwrap_or_default();
+        let existing = get_accessor_descriptor_bytes(obj as usize, &key_bytes).unwrap_or_default();
         // The previously installed accessor pair is a pair of NaN-boxed closure
         // pointers too — they are carried across the `clone_closure_rebind_this`
         // allocations below, so root them as well.
@@ -260,15 +256,19 @@ pub extern "C" fn js_object_define_accessor(
             crate::closure::clone_closure_rebind_this(setter_handle.get_nanbox_u64(), recv_box)
         };
         let obj = extract_obj_ptr(f64::from_bits(obj_value_handle.get_nanbox_u64()));
-        set_accessor_descriptor(
+        set_accessor_descriptor_bytes(
             obj as usize,
-            k.clone(),
+            &key_bytes,
             AccessorDescriptor {
                 get: get_bits_handle.get_nanbox_u64(),
                 set: set_bits,
             },
         );
-        set_property_attrs(obj as usize, k, PropertyAttrs::new(true, true, true));
+        set_property_attrs_bytes(
+            obj as usize,
+            &key_bytes,
+            PropertyAttrs::new(true, true, true),
+        );
         f64::from_bits(obj_value_handle.get_nanbox_u64())
     }
 }
