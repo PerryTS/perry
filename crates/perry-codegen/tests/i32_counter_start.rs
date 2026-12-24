@@ -82,6 +82,7 @@ export function fromLocal(a: number[], n: number): number {
 "#,
         "fromLocal",
     );
+    assert!(has_i32_copy(&body), "{body}");
     assert_eq!(i32_copies(&body), negative_zero_tests(&body), "{body}");
 }
 
@@ -129,6 +130,7 @@ export function fromLiteral(a: number[], n: number): number {
 "#,
         "fromLiteral",
     );
+    assert!(has_i32_copy(&body), "{body}");
     // Only the ordinary loop, which a cut enters mid-loop, tests its counter.
     assert_eq!(
         i32_copies(&body),
