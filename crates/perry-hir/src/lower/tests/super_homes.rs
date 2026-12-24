@@ -50,3 +50,14 @@ fn code_that_is_not_the_members_own_reads_a_bound_home() {
         0
     );
 }
+
+#[test]
+fn a_super_reference_is_updated_through_one_key() {
+    let class = "function key(): any { return 1; } class A extends P { a() { super[key()]++; super[key()] += 1; ++super.w; } }";
+    assert_eq!(count(class, "ObjectSuperPropertyGet"), 3);
+    assert_eq!(count(class, "ObjectSuperPropertySet"), 3);
+    // Four values are held once: the key of each computed reference (two) and
+    // the old value of each update (two). `+=` holds no old value, and a
+    // named property holds no key.
+    assert_eq!(count(class, "ScopedTemp { id"), 4);
+}

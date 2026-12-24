@@ -167,6 +167,15 @@ pub(super) fn class_super_home(ctx: &LoweringContext) -> Option<Expr> {
     })
 }
 
+/// The home object of a `super` property here: the binding of the enclosing
+/// member, or else [`class_super_home`].
+pub(super) fn super_home(ctx: &LoweringContext) -> Option<Expr> {
+    match ctx.object_super_home_stack.last() {
+        Some(id) => Some(Expr::LocalGet(*id)),
+        None => class_super_home(ctx),
+    }
+}
+
 pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) -> Result<Expr> {
     // Handle ++x, x++, --x, x--
     let binary_op = match update.op {
@@ -267,6 +276,7 @@ pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) 
                 prefix: update.prefix,
             })
         }
+        ast::Expr::SuperProp(target) => super::expr_assign::lower_super_update(ctx, update, target),
         // Member expression: this.count++ or obj.prop++ or obj[key]++
         ast::Expr::Member(member) => {
             let object = lower_expr(ctx, &member.obj)?;
