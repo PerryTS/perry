@@ -1,0 +1,1 @@
+- `util.inspect` and `console.log` print an array element with an accessor as `[Getter]`, `[Setter]` or `[Getter/Setter]`, not its old value. With `getters`, what a getter throws is printed as `[Getter: <Inspection threw (…)>]`, on objects too, and `'get'` and `'set'` choose the getters that run, as in Node.

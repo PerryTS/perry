@@ -105,6 +105,8 @@ struct EntryRuns {
     next: usize,
     /// How many entries fit; the slots past them are only counted.
     limit: usize,
+    /// An absent index was seen before a present one.
+    holed: bool,
 }
 
 impl EntryRuns {
@@ -113,7 +115,14 @@ impl EntryRuns {
             parts: Vec::new(),
             next: 0,
             limit,
+            holed: false,
         }
+    }
+
+    /// Whether an absent index comes before the present `index`.
+    fn past_hole(&mut self, index: usize) -> bool {
+        self.holed |= index > self.next;
+        self.holed
     }
 
     /// Reports whether another element can follow this one.
@@ -150,13 +159,19 @@ impl EntryRuns {
 /// A sparse Array (`length > capacity`) keeps its far elements in its named
 /// layout: they are read from there, never as slots past the store
 /// (`array_for_each_own_element`), so `[]; a[3000000] = 1` is
-/// `[ <3000000 empty items>, 1 ]`.
+/// `[ <3000000 empty items>, 1 ]`. An element with an accessor prints its
+/// label (`[Getter]`), as any other property does; `depth` is the Array's.
+///
+/// From the first hole on, Node walks `Object.keys` and starts at the entry
+/// with the hole's index. So an element that is not enumerable counts as empty
+/// there, and each one before the hole hides one more element after it.
 ///
 /// # Safety
 ///
 /// `arr` roots a live, forwarding-resolved plain Array.
 pub(crate) unsafe fn array_entries<F>(
     arr: &crate::gc::RuntimeHandle<'_>,
+    depth: usize,
     mut render: F,
 ) -> Vec<ArrayEntry>
 where
@@ -166,8 +181,40 @@ where
     let len = (*current()).length as usize;
     let limit = super::inspect_settings().max_array_length;
     let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
-    crate::array::array_for_each_own_element_at(current, |index, elem| {
-        runs.present(index as usize, || render(elem))
+    let mut hidden_before_hole = 0usize;
+    crate::array::array_for_each_own_slot_at(current, |index, elem| {
+        let live = current();
+        let hidden = crate::array::array_has_element_descriptors_resolved(live)
+            && crate::object::get_property_attrs(live as usize, &index.to_string())
+                .is_some_and(|attrs| !attrs.enumerable());
+        if runs.past_hole(index as usize) {
+            if hidden {
+                return true;
+            }
+            if hidden_before_hole > 0 {
+                hidden_before_hole -= 1;
+                return true;
+            }
+        } else if hidden {
+            hidden_before_hole += 1;
+        }
+        runs.present(index as usize, || {
+            // Asked for each entry: a getter that ran under `getters` may have
+            // changed the ones after it.
+            let live = current();
+            let accessor = if crate::array::array_has_element_descriptors_resolved(live) {
+                crate::object::get_accessor_descriptor(live as usize, &index.to_string())
+            } else {
+                None
+            };
+            match accessor {
+                Some(accessor) => ArrayEntry::new(
+                    super::format_accessor_property(accessor, arr.get_nanbox_f64(), depth),
+                    false,
+                ),
+                None => render(elem),
+            }
+        })
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.

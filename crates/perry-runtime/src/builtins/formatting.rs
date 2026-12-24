@@ -41,7 +41,7 @@ mod hook_arguments;
 pub(crate) use hook_arguments::primitive_options;
 mod settings;
 pub(crate) use settings::{
-    inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
+    inspect_settings, retire_inspect_settings, Getters, InspectSettings, InspectSettingsGuard,
 };
 mod strip_vt;
 mod url_search_params;
@@ -798,7 +798,7 @@ unsafe fn format_array_value(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
-    let mut parts = value_repr::array_entries(&arr, |elem| {
+    let mut parts = value_repr::array_entries(&arr, depth, |elem| {
         let numeric = value_repr::entry_is_numeric(elem);
         let rendered = if json || JSValue::from_bits(elem.to_bits()).is_any_string() {
             format_jsvalue_for_json(elem, depth + 1)
@@ -1812,8 +1812,11 @@ fn format_accessor_property(
         (false, false) => return "undefined".to_string(),
     };
 
-    if inspect_settings().getters && has_getter {
-        if acc.get & crate::value::POINTER_MASK != 0 {
+    if has_getter
+        && inspect_settings().getters.runs(has_setter)
+        && acc.get & crate::value::POINTER_MASK != 0
+    {
+        let shown = crate::exception::catch_js_throw(|| {
             let own_settings = InspectSettingsGuard::for_program_code();
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
             drop(own_settings);
@@ -1821,12 +1824,17 @@ fn format_accessor_property(
             // Node prints an object or function after the label, a primitive inside it.
             let is_object = crate::builtins::arithmetic::js_value_is_object(value);
             let rendered = format_jsvalue_for_json(value, depth + 1);
-            return if is_object {
+            if is_object {
                 format!("[{label}] {rendered}")
             } else {
                 format!("[{label}: {rendered}]")
-            };
-        }
+            }
+        });
+        // What the getter, or the print of its value, throws is part of the text.
+        return shown.unwrap_or_else(|thrown| {
+            let thrown = format_jsvalue_for_json(thrown, depth + 1);
+            format!("[{label}: <Inspection threw ({thrown})>]")
+        });
     }
 
     format!("[{}]", label)

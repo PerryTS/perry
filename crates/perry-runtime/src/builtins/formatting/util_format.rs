@@ -523,8 +523,8 @@ pub extern "C" fn js_util_format_with_options(
     let custom_inspect =
         unsafe { crate::builtins::console::decode_dir_bool_option(options, "customInspect") }
             .unwrap_or(true);
-    let getters = unsafe { crate::builtins::console::decode_dir_bool_option(options, "getters") }
-        .unwrap_or(false);
+    let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
+        .map_or(Getters::None, Getters::from_option);
     let sorted = unsafe { crate::builtins::console::decode_dir_bool_option(options, "sorted") }
         .unwrap_or(false);
     let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
@@ -556,7 +556,11 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     // symbol property. Refs #1201.
     let custom_inspect =
         inspect_bool_option(options, default_options, "customInspect").unwrap_or(true);
-    let getters = inspect_bool_option(options, default_options, "getters").unwrap_or(false);
+    let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
+        .or_else(|| unsafe {
+            crate::builtins::console::decode_dir_option(default_options, "getters")
+        })
+        .map_or(Getters::None, Getters::from_option);
     let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let settings = InspectSettings {
