@@ -45,11 +45,11 @@ fn a_computed_read_on_a_described_holder_mints_no_builtin_function() {
 /// The computed read is the named reads of its table: where every member
 /// the key may spell keeps a foreign receiver as its named read does (an
 /// array's, a primitive's chain), so does the computed read. The other
-/// holders' tables hold a member whose NAMED read, called as a method of
-/// the witness's holder, already escapes it (`Map.prototype.get`,
-/// `Function.prototype.call`, `Object.create`; node: each throws a
-/// TypeError on that receiver or ignores it): the computed read sees the
-/// same (`the_computed_read_is_the_named_reads`).
+/// holders' members, called as a method of the witness's holder
+/// (`Map.prototype.get`, `Function.prototype.call`, `Object.create`), throw a
+/// TypeError on that receiver (ECMA-262 24.1.3.6, 20.2.3.3, 20.1.2.2) or
+/// ignore it, by name and by a computed key alike
+/// (`the_computed_read_is_the_named_reads`).
 #[test]
 fn a_computed_read_on_a_described_holder_keeps_the_receiver() {
     for (holder, _) in &HOLDERS[..3] {
@@ -58,10 +58,9 @@ fn a_computed_read_on_a_described_holder_keeps_the_receiver() {
     }
 }
 
-/// Controls of the above: a member of the table whose named read escapes
-/// the receiver makes the computed read escape it, and the computed read
-/// escapes it for no other reason (no generic builtin function:
-/// `a_computed_read_on_a_described_holder_mints_no_builtin_function`).
+/// The other holders: the member read by its name keeps the receiver, and so
+/// does the computed read, which mints no generic builtin function
+/// (`a_computed_read_on_a_described_holder_mints_no_builtin_function`).
 #[test]
 fn the_computed_read_is_the_named_reads() {
     for (holder, named) in [
@@ -71,9 +70,9 @@ fn the_computed_read_is_the_named_reads() {
     ] {
         let named_body = body(holder).replace("o[k]", named);
         let (by_name, d) = run(SETUP_ARGV, &named_body);
-        assert!(!by_name, "{named}\n{d}");
+        assert!(by_name, "{named}\n{d}");
         let (computed, d) = run(SETUP_ARGV, &body(holder));
-        assert!(!computed, "{holder}\n{d}");
+        assert!(computed, "{holder}\n{d}");
     }
 }
 
