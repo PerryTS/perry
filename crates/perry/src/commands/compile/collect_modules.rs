@@ -508,6 +508,7 @@ fn collect_module_one(
         computed_require_warnings,
         wrap_dump,
         stdlib_modules,
+        create_require_specifiers,
         debug_prefix_line_count,
     } = prepared?;
     if is_in_compiled_pkg && !ctx.aot_discovered_modules.contains(&canonical) {
@@ -539,6 +540,7 @@ fn collect_module_one(
     };
     ctx.uses_dns |= super::cjs_wrap::extract_require_specifiers(&source)
         .iter()
+        .chain(&create_require_specifiers)
         .any(|spec| is_dns(spec));
     if source.contains("getBuiltinModule") {
         ctx.uses_dns |= node_specifier_literals(&source)
@@ -820,7 +822,7 @@ fn collect_module_one(
         dynamic_ast,
         perry_codegen::realm_manifest::REALM,
     ));
-    let patched_before = ctx.patched_builtins.len();
+    let patched_before = ctx.patched_builtins.len_without_statics();
     let guarded_before = ctx
         .patched_builtins
         .dynamic_code_reach
@@ -861,7 +863,9 @@ fn collect_module_one(
         .patched_builtins
         .dynamic_code_reach
         .rebinds_global_functions();
-    if (ctx.patched_builtins.len() != patched_before || guarded_now != guarded_before)
+    if (ctx.patched_builtins.len_without_statics() != patched_before
+        || guarded_now != guarded_before
+        || perry_hir::patched_builtins::static_queries_flip(&ctx.patched_builtins))
         && ctx.patched_builtins_lowered_modules > 0
     {
         ctx.patched_builtins_grew_after_lower = true;

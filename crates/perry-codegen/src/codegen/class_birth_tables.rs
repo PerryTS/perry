@@ -87,8 +87,9 @@ pub(super) fn build_class_birth_tables(
             // `lower_call::new_alloc::constructor_added_key_count`): such a
             // class is born with a live bound of keys + slack, minted beside
             // this image by the string pool (`birth_live`, 0 = the key count).
-            // The private fields' entries are key-adds of construction too
-            // (#11791): reserve their inline slots the same way.
+            // The entries of private and computed-key fields are key-adds of
+            // construction too (#11791, #17828): reserve their inline slots
+            // the same way.
             let slack = if imported_stub_names.contains(class_name.as_str()) {
                 0
             } else {

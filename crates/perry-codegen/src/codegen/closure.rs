@@ -1353,10 +1353,8 @@ pub(super) fn compile_closure(
     } else {
         super::facts_number_locals::facts_number_cells(
             &cross_module.wpfacts,
-            closure_boxed_vars
-                .iter()
-                .chain(closure_captures.keys())
-                .copied(),
+            closure_boxed_vars.iter().copied(),
+            closure_captures.keys().copied(),
             body,
             &cross_module.defaulted_params,
             module_globals,
@@ -1633,6 +1631,7 @@ pub(super) fn compile_closure(
         nopoll_private: None,
         nopoll_resumed_init: None,
         ta_held: Default::default(),
+        ta_resolves: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
@@ -1942,6 +1941,7 @@ pub(super) fn compile_closure(
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
+    crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
     let ic_end = ctx.ic_site_counter;

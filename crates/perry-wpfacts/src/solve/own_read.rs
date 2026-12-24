@@ -591,6 +591,104 @@ impl Model {
             self.enum_key_any(o, src, site);
         }
         for &t in toks {
+            self.enum_key_store_tok(o, src, site, from, t);
+        }
+    }
+
+    /// R-FNPROTO-NOENUM (b), the pairing: `X[k] = src` in `for (k in X)`
+    /// with `X` one binding not written between the head and the store and
+    /// `k` the key as yielded (`Model::enum_self_sites`): the object stored
+    /// into is the object enumerated, so each subject token `r` is written
+    /// only under the keys the enumeration of `r` itself yields (ECMA-262
+    /// 14.7.5.6 ForIn/OfHeadEvaluation evaluates `X` once, 14.7.5.10 yields
+    /// the enumerable String keys of that object and its chain; keys added
+    /// or deleted in the loop are still keys of `r`), never under a key of
+    /// another value of `X`. The stores of `r`'s keys (`enum_key_store_tok`,
+    /// the unpaired rule, its chain walk and late keys included) go to a
+    /// node that holds `r` alone. A Proxy token keeps every String key (its
+    /// ownKeys trap chooses them), into itself alone
+    /// (`proxy_apply`); so does a value from unmodeled code. A primitive
+    /// subject is its own receiver too: the any-key store into the
+    /// primitives of `X`.
+    pub(super) fn enum_pair_store(
+        &mut self,
+        o: NodeId,
+        src: NodeId,
+        site: SiteId,
+        toks: crate::delta::Tokens<'_>,
+        prim: u16,
+    ) {
+        let p = prim & !(prim::NULL | prim::UNDEF);
+        if p != 0 {
+            let pn = match self.enum_pair_prim {
+                Some(n) => n,
+                None => {
+                    let n = self.node_l("enum-pair-prim");
+                    self.enum_pair_prim = Some(n);
+                    n
+                }
+            };
+            self.add_prim(pn, p);
+            self.enum_key_any(pn, src, site);
+        }
+        for &t in toks {
+            if t == TOP {
+                if self.enum_key_done.insert((t, o, src, site)) {
+                    let key = Key::Any(self.any_string_shape());
+                    let saved = (self.store_at, self.store_region);
+                    self.store_at = Some(o);
+                    self.store_region = Some(self.thrown);
+                    self.store_into(t, key, src, site);
+                    (self.store_at, self.store_region) = saved;
+                }
+                continue;
+            }
+            let ot = self.enum_pair_recv(t);
+            self.enum_key_store_tok(ot, src, site, None, t);
+        }
+    }
+
+    /// The node that holds subject token `t` of a paired for-in store
+    /// alone (`enum_pair_store`).
+    pub(crate) fn enum_pair_recv(&mut self, t: Tok) -> NodeId {
+        if let Some(&n) = self.enum_pair_recv.get(&t) {
+            return n;
+        }
+        let n = self.node_l("enum-pair-recv");
+        self.enum_pair_recv.insert(t, n);
+        self.enum_pair_of.insert(n, t);
+        self.add_tok(n, t);
+        n
+    }
+
+    /// R-FNPROTO-NOENUM: the key of a for-in store no rule names, into
+    /// receiver node `o`: any String; for the paired receiver of a function
+    /// born with `prototype` (`enum_pair_recv`, `born_fixed_enum`) every
+    /// String but `prototype`, which no enumeration of that function yields
+    /// (its own key is non-enumerable for life and hides an inherited one,
+    /// 14.7.5.10).
+    fn enum_self_key(&mut self, o: NodeId) -> Key {
+        let fixed = match self.enum_pair_of.get(&o) {
+            Some(&t) => self.born_proto_fn(t),
+            None => self.fnproto_noenum_sabotage == 2,
+        };
+        match fixed {
+            true => Key::Any(self.except_shape(vec!["prototype".to_owned()])),
+            false => Key::Any(self.any_string_shape()),
+        }
+    }
+
+    /// `enum_key_store` for one token `t` of the subject (`from: None`) or
+    /// of the prototype node of chain link `from`.
+    fn enum_key_store_tok(
+        &mut self,
+        o: NodeId,
+        src: NodeId,
+        site: SiteId,
+        from: Option<Tok>,
+        t: Tok,
+    ) {
+        {
             // An unknown String and a known enumerable name give separate
             // stores. Only a known "__proto__" can invoke the inherited
             // setter under decision 217.
@@ -623,11 +721,11 @@ impl Model {
                 // Index keys leave an array's enumeration open. Its own
                 // named fields and its prototype still supply concrete keys.
                 if !self.enum_obj(t) && !self.is_elem_array(t) {
-                    continue;
+                    return;
                 }
             }
             if !self.enum_key_done.insert((t, o, src, site)) {
-                continue;
+                return;
             }
             self.enum_key_stores
                 .entry(t)
@@ -869,6 +967,18 @@ impl Model {
         if self.atoms[a as usize] == crate::STAR_KEY {
             return self.enum_key_any(o, src, site);
         }
+        // R-FNPROTO-NOENUM: no enumeration of a function born with
+        // `prototype` yields that key, off a chain link either
+        // (`enum_self_key`).
+        if self.atoms[a as usize] == "prototype" {
+            let fixed = match self.enum_pair_of.get(&o) {
+                Some(&t) => self.born_proto_fn(t),
+                None => self.fnproto_noenum_sabotage == 2,
+            };
+            if fixed {
+                return;
+            }
+        }
         if !self.enum_named_stores.insert((o, src, site, a)) {
             return;
         }
@@ -886,7 +996,7 @@ impl Model {
     /// The store of a for-in key no rule names: under any String key.
     pub(super) fn enum_key_any(&mut self, o: NodeId, src: NodeId, site: SiteId) {
         if self.enum_any_stores.insert((o, src, site)) {
-            let key = Key::Any(self.any_string_shape());
+            let key = self.enum_self_key(o);
             self.cons(
                 o,
                 Cons::Store {

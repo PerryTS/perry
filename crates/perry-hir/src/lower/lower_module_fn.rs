@@ -630,6 +630,7 @@ pub fn lower_module_full_with_browser_context(
     browser_code_type: Option<crate::BrowserCodeType>,
 ) -> Result<(Module, ClassId)> {
     let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
+    crate::patched_builtins::begin_direct_calls(source_file_path);
     #[cfg(feature = "native-frontend-host")]
     let native_facts = super::native_compiled_module::parse(ast_module, source_file_path);
     if browser_code_type.is_some() && !crate::NATIVE_FRONTEND_HOST {
@@ -799,6 +800,9 @@ pub fn lower_module_full_with_browser_context(
     // Class definitions evaluated at most once keep their captured
     // environment with the class (`synthesize_class_captures`).
     ctx.run_once_class_spans = super::run_once::run_once_class_spans(ast_module);
+    let early = super::early_class_use::spans(ast_module);
+    ctx.run_once_class_spans
+        .retain(|span| !early.contains(span));
     ctx.construct_only_fn_spans = super::pre_scan::construct_only_fn_spans(ast_module);
 
     // Enum IIFEs over a fresh object are born from one image.

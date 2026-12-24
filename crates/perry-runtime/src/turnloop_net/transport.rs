@@ -1151,6 +1151,24 @@ pub unsafe fn close(core: *mut TransportCore, link: OwnerLink) -> NetResult<bool
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// A zero linger: the close discards unsent bytes and sends RST.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn reset_on_close(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    let (c, _) = bind(core, link, "reset")?;
+    with_driver(|driver| match c.entry.as_ref() {
+        Some(entry) if !entry.closing => driver
+            .set_option(
+                entry.handle,
+                turnloop::SocketOption::Linger(Some(std::time::Duration::ZERO)),
+            )
+            .map_err(|e| map_error(e, "reset")),
+        _ => Err(not_found("reset")),
+    })
+    .unwrap_or_else(|| Err(no_loop()))
+}
+
 /// Node's `ref()`/`unref()`: remembered on the core, so a handle installed
 /// later inherits it.
 ///
@@ -1547,12 +1565,19 @@ extern "C" fn posted_tick(
 unsafe fn complete_posted(link: OwnerLink) {
     if let Some(c) = core_of(link) {
         let route = c.route;
-        let mut retired = Vec::new();
         if let Some(entry) = c.entry.as_mut() {
             entry.posted = false;
-            retire_posted(entry, &mut retired);
+            // Detach the entire posted prefix before a callback can queue another write.
+            if let Some(first) = pop_posted(entry) {
+                if entry.writes.front().is_some_and(|w| w.posted) {
+                    let mut retired = vec![first];
+                    retire_posted(entry, &mut retired);
+                    emit_wrote(route, link, &retired);
+                } else {
+                    emit_wrote(route, link, &[first]);
+                }
+            }
         }
-        emit_wrote(route, link, &retired);
         if let Some(c) = core_of(link) {
             with_driver(|driver| settle_ref(driver, c));
         }
@@ -1564,12 +1589,19 @@ unsafe fn complete_posted(link: OwnerLink) {
 /// sync, posted)`.
 type Retired = (u64, usize, usize, bool, bool);
 
+fn pop_posted(entry: &mut Entry) -> Option<Retired> {
+    if !entry.writes.front()?.posted {
+        return None;
+    }
+    let w = entry.writes.pop_front()?;
+    Some((w.user, w.len, 0, w.sync, true))
+}
+
 /// Pop the posted writes now in front: the kernel took them whole, and they
 /// complete before anything written after them.
 fn retire_posted(entry: &mut Entry, retired: &mut Vec<Retired>) {
-    while entry.writes.front().is_some_and(|w| w.posted) {
-        let w = entry.writes.pop_front().expect("observed front");
-        retired.push((w.user, w.len, 0, w.sync, true));
+    while let Some(write) = pop_posted(entry) {
+        retired.push(write);
     }
 }
 

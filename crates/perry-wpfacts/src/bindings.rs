@@ -495,6 +495,9 @@ pub struct BindingFacts {
     /// Number it holds is an integer, never `-0`, in `[lo, hi]`. `None`: no
     /// such bound. Read beside `prims` and `other`.
     pub int_range: Option<(i64, i64)>,
+    /// Without `int_range`: the interval of its shared node, where only
+    /// instance copies lack one. No proof, a price input (`int_webs`).
+    pub price_range: Option<(i64, i64)>,
     /// It holds only strings and ordinary Array births: its `length` is a
     /// Number (a String's code-unit count, an Array's non-configurable
     /// `length`), whatever its declared type says.
@@ -556,6 +559,9 @@ pub struct IndexedOwner {
     /// no `transfer`, transfer list or resize reaches them). Not
     /// `exact_len`: that is the birth length, which a detach drops to 0.
     pub fixed_len: Option<u32>,
+    /// With `fixed_len`: the path of the module whose code gives birth to
+    /// every value; `None` when more than one does.
+    pub birth_module: Option<String>,
     pub allocations: Vec<String>,
     /// Rule R-SEAL-NAME: a value was written under a name no object on its
     /// chain declares (`Model::seal_named`). The seal holds, but a store
@@ -773,6 +779,10 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
         if let Some(k) = birth_interval_sabotage(m, tm) {
             (len, exact_len, fixed_len) = (k, Some(k), Some(k));
         }
+        let birth_module = m
+            .ta_birth_module
+            .get(&tm)
+            .map(|&mi| g.mods[mi as usize].path.clone());
         let d = m.tmpls[tm as usize].display.clone();
         let named = m.seal_named.contains(&tm);
         match &mut out {
@@ -786,6 +796,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     _ => None,
                 };
+                if o.birth_module != birth_module {
+                    o.birth_module = None;
+                }
                 o.allocations.push(d);
             }
             Some(_) => return None,
@@ -795,6 +808,7 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     min_len: len,
                     exact_len,
                     fixed_len,
+                    birth_module,
                     allocations: vec![d],
                     named,
                 })
@@ -910,6 +924,10 @@ pub struct ModuleBindings {
     /// integer Number at every copy and may lie past the int32 range, with
     /// the hull of its interval; sorted (`element_keys::collect_wide`).
     pub wide_keys: Vec<(u32, (i64, i64))>,
+    /// Check mode only (`value_kinds`): what each located read or call may
+    /// evaluate to (`perry_hir::ValueKinds`), by position and site key
+    /// (`perry_hir::Expr::value_site`), where that is not everything. Sorted.
+    pub value_kinds: Vec<(u32, String, u16)>,
     /// Quiet sites (`quiet_sites`): the named reads (byte offset, key) and
     /// the element sites (`element_offset`: reads, stores, updates) that run
     /// no program code at any copy, and the named reads and element reads
@@ -1205,6 +1223,12 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.indexed_owner = indexed_owner(g, nodes);
     if !unbounded {
         out.int_range = Some((range.lo, range.hi));
+    } else if let Some(shared) = nodes
+        .first()
+        .map(|&n| m.nodes[n as usize].range)
+        .filter(|r| !r.is_top() && !r.is_empty())
+    {
+        out.price_range = Some((shared.lo, shared.hi));
     }
     out.const_length = const_length(m, nodes);
     out.bodies = bodies_with_contracts(g, nodes);

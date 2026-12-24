@@ -3,7 +3,7 @@
 //! Split out of `native_module.rs` to keep that file under the 2k-LOC gate
 //! (`scripts/check_file_size.sh`).
 
-use super::build_bound_method_closure;
+use super::class_method_bind::build_bound_closure;
 
 /// Method names of the internal `perf_*` namespace tags whose objects carry
 /// PER-INSTANCE state: a registry index in field[1] for a histogram or an
@@ -39,7 +39,8 @@ fn instance_bound_perf_method_names(module_name: &str) -> Option<&'static [&'sta
 
 /// Bind `property_name` to `receiver` when the module is one of the
 /// per-instance `perf_*` tags. `&'static str` bytes give the closure the stable
-/// method-name pointer `build_bound_method_closure` requires.
+/// method-name pointer [`build_bound_closure`] requires. Its call runs the
+/// native method on `receiver`, also after the program replaced the member.
 pub(crate) fn instance_bound_perf_method(
     module_name: &str,
     property_name: &str,
@@ -48,9 +49,11 @@ pub(crate) fn instance_bound_perf_method(
     let name = instance_bound_perf_method_names(module_name)?
         .iter()
         .find(|candidate| **candidate == property_name)?;
-    Some(build_bound_method_closure(
+    Some(build_bound_closure(
+        &crate::closure::BOUND_NATIVE_EXPORT_INFO,
         receiver,
         name.as_ptr(),
         name.len(),
+        None,
     ))
 }

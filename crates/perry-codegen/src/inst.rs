@@ -233,6 +233,9 @@ pub enum LlInst {
         /// The call sits in a slow arm the emitter created
         /// (`LlFunction::create_cold_block`): the site says `cold`.
         cold: bool,
+        /// The function whose copied statement makes the call
+        /// (`RegCounter::copied_frame`).
+        frame: Option<std::sync::Arc<str>>,
     },
     /// Opaque-pointer indirect call. The callee operand itself is a `ptr`;
     /// argument types remain explicit at the call site.
@@ -248,6 +251,9 @@ pub enum LlInst {
         gc_leaf: bool,
         /// As on [`LlInst::Call`].
         cold: bool,
+        /// The function whose copied statement makes the call
+        /// (`RegCounter::copied_frame`).
+        frame: Option<std::sync::Arc<str>>,
     },
     /// `call void asm sideeffect "", ""()` — the loop-preservation barrier.
     AsmBarrier,
@@ -280,6 +286,12 @@ pub enum LlInst {
         /// (value, block-label-without-%) pairs.
         pairs: Vec<(String, String)>,
     },
+}
+
+/// The call-site attribute that names `symbol` as the function whose copied
+/// statement makes the call (`inprocess/inline_frames.rs` reads it).
+pub(crate) fn copied_frame_attr(symbol: &str) -> String {
+    format!(" \"{}\"=\"{symbol}\"", crate::function::COPIED_FRAME_ATTR)
 }
 
 impl LlInst {
@@ -440,6 +452,7 @@ impl LlInst {
                 gc_leaf,
                 no_inline,
                 cold,
+                frame,
             } => {
                 out.push_str("  ");
                 if let Some(d) = dst {
@@ -458,6 +471,9 @@ impl LlInst {
                 if *cold {
                     out.push_str(" cold");
                 }
+                if let Some(frame) = frame {
+                    out.push_str(&copied_frame_attr(frame));
+                }
                 if *no_inline {
                     out.push_str(" noinline");
                 }
@@ -472,12 +488,16 @@ impl LlInst {
                 args,
                 gc_leaf,
                 cold,
+                frame,
             } => {
                 let _ = write!(out, "  {dst} = call {ret} {fptr}(");
                 push_args(out, args);
                 out.push(')');
                 if *cold {
                     out.push_str(" cold");
+                }
+                if let Some(frame) = frame {
+                    out.push_str(&copied_frame_attr(frame));
                 }
                 if *gc_leaf {
                     out.push_str(" \"gc-leaf-function\"");
@@ -603,6 +623,10 @@ impl LlInst {
                 !callee.starts_with("llvm.")
                     && callee != "js_shadow_slot_set"
                     && callee != "perry_verify_facts_tick"
+                    // A read-only test of one value that ends the process or
+                    // returns: it runs no code and collects nothing.
+                    && callee != "perry_verify_facts_value"
+                    && !callee.starts_with(crate::codegen::thread_guard::PREFIX)
             }
             LlInst::CallIndirect { .. } => true,
             _ => false,

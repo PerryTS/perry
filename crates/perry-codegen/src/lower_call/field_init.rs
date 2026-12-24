@@ -848,24 +848,26 @@ pub(crate) fn apply_field_initializers_recursive(
         // slot of a computed key the compiler cannot name).
         let mut init_pairs: Vec<(String, Expr, bool, Option<String>)> = Vec::new();
         // An imported stub's fields are the defining class's key names, all
-        // `Definition` here. A static family's keys are constructor stores
-        // (`layout_families::own_keys` admits no declared field): its own
-        // constructor adds them, as at the defining module's `new`. Defining
-        // them here first would add every key at birth (the overflow of a
-        // family object, whose keys are holes until stored).
-        let family_stub = ctx
+        // `Definition` here. The constructor of the defining module makes
+        // them, as at its own `new`. Defining them here first would add every
+        // key at birth: before the computed keys and the keys of a parent
+        // this module does not know, which come first in the class's order,
+        // and into the overflow of a family object, whose keys are holes
+        // until stored.
+        let made_by_definer = ctx
             .classes
             .get(&class_name_in_chain)
             .is_some_and(|class| class.is_imported_stub())
-            && ctx
-                .class_ids
-                .get(&class_name_in_chain)
-                .is_some_and(|cid| ctx.program_layouts.families.contains_key(cid));
+            && (ctx.imported_class_ctors.contains_key(&class_name_in_chain)
+                || ctx
+                    .class_ids
+                    .get(&class_name_in_chain)
+                    .is_some_and(|cid| ctx.program_layouts.families.contains_key(cid)));
         for field in &class_fields {
             // The defining module's constructor makes an imported entry.
             if field.origin.is_reservation()
                 || field.origin == perry_hir::ClassFieldOrigin::ImportedEntry
-                || family_stub
+                || made_by_definer
             {
                 continue;
             }

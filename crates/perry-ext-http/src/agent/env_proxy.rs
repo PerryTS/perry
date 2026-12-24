@@ -88,6 +88,10 @@ pub(super) unsafe fn connect(secure: bool, args: [f64; 4]) -> Option<Handle> {
         .unwrap_or_else(|message| {
             perry_ffi::throw_with_code(&message, "ERR_PROXY_INVALID_CONFIG", ErrorKind::Error)
         })?;
+    if secure {
+        // Throws for a bad option before anything connects.
+        unsafe { perry_ext_net::ClientContext::read(options.get()) };
+    }
     let connected = match args.iter().rev().find(|arg| is_function(arg.get())) {
         Some(callback) if !secure => callback.get(),
         _ => f64::from_bits(TAG_UNDEFINED),

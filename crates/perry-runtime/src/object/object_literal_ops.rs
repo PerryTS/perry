@@ -43,7 +43,8 @@ pub(super) unsafe fn object_literal_key_to_string(key_value: f64) -> *mut crate:
         live_obj(&key_handle),
         value_of_key.get_raw_const_ptr::<crate::StringHeader>(),
     );
-    if crate::object::shapes::object_prototype_is_null(live_obj(&key_handle))
+    // The key can be a cell of any kind, a Date or an Error for example.
+    if crate::object::shapes::cell_prototype_is_null(live_obj(&key_handle) as usize)
         && to_string.is_undefined()
         && value_of.is_undefined()
     {
@@ -82,20 +83,18 @@ pub unsafe extern "C" fn js_object_literal_set_computed(
         return value;
     }
     if crate::symbol::js_is_symbol(key_value) != 0 {
-        js_object_literal_define(obj_value, key_value, value);
-        return value;
+        return js_object_literal_define(obj_value, key_value, value);
     }
     if super::property_key_coercion_is_inert(key_value) {
         let key_str = object_literal_key_to_string(key_value);
         if key_str.is_null() {
             return value;
         }
-        js_object_literal_define(
+        return js_object_literal_define(
             obj_value,
             crate::value::js_nanbox_string(key_str as i64),
             value,
         );
-        return value;
     }
     // #6935: `object_literal_key_to_string` runs the user key coercion, so it
     // can allocate → GC → evacuate. The receiver `obj` and the `value` about to
@@ -116,8 +115,7 @@ pub unsafe extern "C" fn js_object_literal_set_computed(
         crate::value::js_nanbox_pointer(obj as i64),
         crate::value::js_nanbox_string(key_handle.get_raw_const_ptr::<crate::StringHeader>() as i64),
         value,
-    );
-    value
+    )
 }
 
 crate::cteval!(pure);

@@ -77,6 +77,12 @@ pub(crate) fn set_verify() {
     VERIFY.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Is check mode on ([`set_verify`])?
+#[inline]
+pub(crate) fn verifying() -> bool {
+    VERIFY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn handle(v: f64) -> *mut ArrayHeader {
     crate::array::clean_arr_ptr_mut((v.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader)
 }
@@ -463,8 +469,7 @@ pub extern "C" fn js_object_rest_get(obj: f64, key: f64) -> f64 {
 /// `value`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest_set(obj: f64, key: f64, value: f64, strict: i32) -> f64 {
-    crate::object::property_ops::put_value::js_put_value_set(obj, key, value, obj, strict);
-    value
+    crate::object::property_ops::put_value::js_put_value_set(obj, key, value, obj, strict)
 }
 
 /// The I32 lanes of a class born keyless (PR C): after its field definitions

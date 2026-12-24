@@ -91,8 +91,7 @@ mod web_streams {
             let readable = s::stream_id(s::js_transform_stream_readable(transform));
             let writable = s::stream_id(s::js_transform_stream_writable(transform));
             // readableStrategy undefined => highWaterMark 0 => initial
-            // backpressure: the write job parks in TRANSFORM_BACKPRESSURED_JOBS
-            // (keyed by the readable) and counts in TRANSFORM_PENDING_WRITES.
+            // backpressure: the write waits in the writable's record.
             let writer = s::js_writable_stream_get_writer(s::stream_value(writable));
             s::js_writer_write(writer, string_value("chunk-11471"));
             let transform = s::stream_id(transform);

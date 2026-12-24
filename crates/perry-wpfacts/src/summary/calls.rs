@@ -125,6 +125,14 @@ impl Model {
     /// root only merge their value sets in the shared call (sound,
     /// monotone); what the call births (`site_tmpl` keys templates by the
     /// call) is finite with it.
+    ///
+    /// UNREAD-OPERAND: a maker states what it has of its own. `cs.ret` is
+    /// `NO_NODE` when it reads no result, or reads it on the call it gets
+    /// back; an entry of `cs.args` is `NO_NODE` when it writes that argument
+    /// on the call it gets back. A JOIN then makes neither node nor edge for
+    /// it: the copy would have no reader, or no writer. The first call of a
+    /// ROOTKEY key makes the nodes left out (`own_call_nodes`), so every
+    /// call holds nodes at every place.
     #[track_caller]
     pub(crate) fn chain_call(
         &mut self,
@@ -174,6 +182,7 @@ impl Model {
                     self.chain_join(c, tg, target, &cs);
                     return c;
                 }
+                let cs = self.own_call_nodes(by, cs);
                 let cs = self.own_call_operands(cs);
                 let id = self.solver_call_raw(by, cs);
                 self.chain_calls.insert(k, (id, target));
@@ -250,9 +259,24 @@ impl Model {
         c
     }
 
+    /// The result and argument nodes a maker left out (`NO_NODE`), made for
+    /// the call `cs` it makes for `by`: nodes of `by`'s run.
+    fn own_call_nodes(&mut self, by: CallId, mut cs: CallSite) -> CallSite {
+        let run = self.call_run(by);
+        let operands = cs.args.iter_mut().map(|a| (a, "native-call-arg"));
+        for (n, label) in operands.chain([(&mut cs.ret, "native-call-ret")]) {
+            if *n == crate::model::NO_NODE {
+                *n = self.node_l(label);
+                self.set_native_frame(*n, run);
+            }
+        }
+        cs
+    }
+
     /// `chain_call`'s JOIN: the caller's `this`, arguments, spreads and
     /// `target` into the shared call `c`'s (target `tg`), the shared result
-    /// and throw node into the caller's.
+    /// and throw node into the caller's. Nothing where the caller has no node
+    /// of its own (UNREAD-OPERAND).
     fn chain_join(&mut self, c: CallId, tg: NodeId, target: NodeId, cs: &CallSite) {
         let sc = self.calls[c as usize].clone();
         debug_assert_eq!(sc.arg_list, cs.arg_list);
@@ -264,12 +288,14 @@ impl Model {
             }
         }
         for (&a, &p) in cs.args.iter().zip(sc.args.iter()) {
-            self.edge(a, p);
+            if a != crate::model::NO_NODE {
+                self.edge(a, p);
+            }
         }
         for (&a, &p) in cs.spread.iter().zip(sc.spread.iter()) {
             self.edge(a, p);
         }
-        if sc.ret != cs.ret {
+        if cs.ret != crate::model::NO_NODE && sc.ret != cs.ret {
             self.edge(sc.ret, cs.ret);
         }
         // The shared call's own throw node reaches every joining maker's

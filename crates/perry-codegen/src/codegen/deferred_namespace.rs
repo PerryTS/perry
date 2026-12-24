@@ -72,10 +72,12 @@ pub(super) fn emit_readiness(
     has_tla: bool,
     program_has_tla: bool,
     worker_image: bool,
+    // The entry's own initializer defines the guard.
+    entry_in_init: bool,
     deps: &[String],
 ) {
     let guard = format!("__perry_init_done_{prefix}");
-    if is_entry && !llmod.program_has_worker {
+    if is_entry && !llmod.program_has_worker && !entry_in_init {
         llmod.add_internal_global(&guard, I8, "0");
     } else if is_entry && worker_image {
         // No module initializer defines it: the guard is agent-local state.

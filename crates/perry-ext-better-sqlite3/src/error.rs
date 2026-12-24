@@ -8,15 +8,22 @@ use rusqlite::ffi;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Failure {
+    Error(&'static str),
     Type(&'static str),
     Range(String),
-    Sqlite { message: String, code: i32 },
+    Sqlite {
+        message: String,
+        code: i32,
+    },
+    /// A value that JS threw. It is not rooted: throw it before any allocation.
+    Js(f64),
 }
 
 impl Failure {
     /// Throw it. Every lock and lease is released by now.
     pub(crate) fn throw(self) -> ! {
         match self {
+            Self::Error(message) => perry_ffi::throw_with_code(message, "", ErrorKind::Error),
             Self::Type(message) => perry_ffi::throw_with_code(message, "", ErrorKind::TypeError),
             // A throw runs no destructors: the message is freed before it.
             Self::Range(message) => {
@@ -24,6 +31,7 @@ impl Failure {
                 drop(message);
                 perry_ffi::throw_program_value(f64::from_bits(error.bits()))
             }
+            Self::Js(value) => perry_ffi::throw_program_value(value),
             Self::Sqlite { message, code } => {
                 let error = sqlite_error(&message, code);
                 drop(message);

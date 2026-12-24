@@ -1671,7 +1671,10 @@ fn writable_write_after_end_emits_error_without_calling_write() {
     );
 
     assert_eq!(result.to_bits(), TAG_FALSE);
-    ERROR_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
+    let errors = || ERROR_COUNT.with(|count| *count.borrow());
+    assert_eq!(errors(), 0, "the event waits until write() has returned");
+    crate::promise::js_promise_run_microtasks();
+    assert_eq!(errors(), 1);
     WRITE_CAPTURED.with(|captured| assert_eq!(captured.borrow().as_slice(), &[b"a".to_vec()]));
 }
 

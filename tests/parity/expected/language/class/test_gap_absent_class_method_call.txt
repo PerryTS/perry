@@ -1,0 +1,170 @@
+== take_plain
+S1
+TypeError: b.addS is not a function
+arg1,arg2
+== take_guard
+10 -10
+== take_two
+S1
+S21
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+arg1,arg1,arg2,arg3
+== take_static
+S1
+TypeError: b.addS is not a function
+arg1,arg2
+static4
+== take_nullish
+S1
+TypeError: b.addS is not a function
+TypeError: Cannot read properties of null (reading 'addS')
+TypeError: Cannot read properties of undefined (reading 'addS')
+arg1,arg2,arg3,arg4
+== take_subhas
+S1
+TypeError: b.addS is not a function
+V3
+arg1,arg2,arg3
+== take_inherit
+S1
+TypeError: b.addS is not a function
+S3
+TypeError: b.addS is not a function
+arg1,arg2,arg3,arg3
+== take_argthrows
+S1
+TypeError: b.addS is not a function
+RangeError: from the argument
+arg1,arg2,boom
+== take_expr
+S1
+TypeError: b.addS is not a function
+TypeError: os[1].addS is not a function
+TypeError: box.v.addS is not a function
+TypeError: (intermediate value)(intermediate value)(intermediate value).addS is not a function
+arg1,arg2,arg3,arg4,arg5
+== take_rest
+S1
+TypeError: b.addS is not a function
+S7
+TypeError: b.addS is not a function
+S6
+TypeError: b?.addS is not a function
+undefined
+arg1,arg9,arg2,arg9,arg6,arg6
+== take_catchreuse
+4022
+S1
+TypeError: b.addS is not a function
+arg0,arg1,arg2,arg3
+== no_own
+S1
+own2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_ownctor
+S1
+ctor2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_computed
+S1
+comp2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_proto
+S1
+proto2
+arg1,arg2
+== no_protolate
+S1
+TypeError: b.addS is not a function
+late3
+arg1,arg2,arg3
+== no_protocomp
+S1
+protok2
+arg1,arg2
+== no_getter
+S1
+getter2
+arg1,arg2,get
+== no_owngetter
+S1
+owng2
+TypeError: b.addS is not a function
+arg1,arg2,get,arg3
+== no_assign
+S1
+assign2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_setproto
+S1
+S2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_dunder
+S1
+dunder2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_protorelink
+S1
+S2
+arg1,arg2
+== no_proxy
+S1
+proxy2
+TypeError: b.addS is not a function
+arg1,arg2,arg3
+== no_literal
+S1
+TypeError: b.addS is not a function
+lit3
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+arg1,arg2,arg3,arg4,arg5,arg6
+== no_subproto
+S1
+base2
+base3
+arg1,arg2,arg3
+== no_evaltwice
+S1
+TypeError: b.addS is not a function
+D3
+arg1,arg2,arg3
+== no_plainobjects
+S1
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+S2
+TypeError: b.addS is not a function
+S3
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+== no_reshaped
+S1
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+S2
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+TypeError: b.addS is not a function
+== no_field
+S1
+field2
+arg1,arg2

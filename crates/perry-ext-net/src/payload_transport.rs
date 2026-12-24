@@ -104,6 +104,10 @@ pub(crate) struct TlsLayer {
     pub pending: VecDeque<TlsWrite>,
     pub pending_shutdown: Option<u64>,
     pub secure_emitted: bool,
+    /// Data came with the end of the handshake and waits for the `secure`
+    /// listeners. Their writes drive the layer too, and must not report the
+    /// peer's end ahead of it.
+    pub data_waits: bool,
     /// The client's `checkServerIdentity` step is running: nothing encrypted
     /// for the peer leaves until it accepted.
     pub verifying: bool,
@@ -111,6 +115,9 @@ pub(crate) struct TlsLayer {
     pub held: Vec<u8>,
     pub closing: bool,
     pub server: bool,
+    /// When a server gives up on a client that is still handshaking. Its own
+    /// clock: neither a received byte nor `socket.setTimeout` moves it.
+    pub handshake_deadline: Option<std::time::Instant>,
 }
 /// The session operations the socket's TLS layer drives. Only the TLS install
 /// functions create a session, so a program without TLS reaches none of them.

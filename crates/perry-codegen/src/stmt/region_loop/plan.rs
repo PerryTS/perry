@@ -804,15 +804,15 @@ pub(super) fn pure_math_args(e: &Expr) -> Option<Vec<&Expr>> {
     }
 }
 
-/// Anything that makes a body unsuitable for a split: a closure (a second
-/// lowering would emit it twice), `try` (handlers), labels, generators.
+/// Anything that makes a body unsuitable for a split: a closure that captures
+/// anything around it (a second lowering would emit it twice; the inliner keeps
+/// the same rule in `inline/numeric_loop.rs`), `try` (handlers), labels, generators.
 pub(super) fn body_refused(ss: &[Stmt]) -> bool {
     fn e_bad(e: &Expr) -> bool {
-        if matches!(
-            e,
-            Expr::Closure { .. } | Expr::Yield { .. } | Expr::Await(_, _)
-        ) {
-            return true;
+        match e {
+            Expr::Yield { .. } | Expr::Await(_, _) => return true,
+            Expr::Closure { .. } => return !e.is_standalone_function_literal(),
+            _ => {}
         }
         let mut bad = false;
         perry_hir::walker::walk_expr_children(e, &mut |c| bad |= e_bad(c));

@@ -736,6 +736,11 @@ pub(super) fn apply_pkg_and_toml_config(
     if args.allow_computed_proto_writes {
         unsafe { std::env::set_var(perry_codegen::proto_guard_flag::ENV, "1") };
     }
+    // The built-in-member write guard: read by the HIR scan and by codegen
+    // through its environment form, a build-cache input as well.
+    if args.allow_computed_builtin_writes {
+        unsafe { std::env::set_var(perry_hir::builtin_write_flag::ENV, "1") };
+    }
     match std::env::var("PERRY_FP_CONTRACT") {
         Ok(v) => {
             ctx.fp_contract_mode = parse_fp_contract_mode(&v, "PERRY_FP_CONTRACT")?;
@@ -975,6 +980,10 @@ pub(super) fn apply_pkg_and_toml_config(
         .iter()
         .filter_map(|p| p.strip_suffix("/*").map(|s| s.to_string()))
         .collect();
+    ctx.package_wildcard = super::package_wildcard::PackageWildcard::of(
+        &ctx.compile_packages,
+        &ctx.allow_compile_packages,
+    );
     if has_universal || !scope_wildcards.is_empty() {
         // Preserve exact entries when they are combined with a wildcard. An
         // exact opt-in must still receive the native-addon hard error; only

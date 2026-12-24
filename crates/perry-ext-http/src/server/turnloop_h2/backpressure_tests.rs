@@ -33,7 +33,8 @@ fn connection(id: i64) -> H2Conn {
         closing: false,
         read_eof: false,
         destroyed: false,
-        queued_opens: Vec::new(),
+        shutdown_due: false,
+        last_pending: 0,
         allow_http1: false,
         settings: Http2SettingsState::default(),
         preface_done: true,
@@ -54,28 +55,9 @@ impl Fixture {
     fn new() -> Self {
         let conn = perry_ffi::reserve_handle_id();
         let mut connection = connection(conn);
-        connection.streams.push(super::super::stream::H2Stream {
-            h2_id: 1,
-            handle: 0,
-            request_handle: 0,
-            response_handle: 0,
-            headers: HashMap::new(),
-            raw_headers: Vec::new(),
-            body: Vec::new(),
-            trailers: Vec::new(),
-            outbox: Vec::new(),
-            outbox_end: false,
-            send_trailers: Vec::new(),
-            head_received: false,
-            headers_sent: false,
-            remote_end: false,
-            bodyless: false,
-            local_end: false,
-            dispatched: false,
-            no_body: false,
-            unreleased: 0,
-            withheld: 0,
-        });
+        connection
+            .streams
+            .push(super::super::stream::H2Stream::new(1));
         insert(connection);
         let mut response = response::ServerResponse::new();
         let session = crate::server::http2_server::register_turnloop_server_session(
@@ -151,6 +133,27 @@ fn http2_drain_waits_for_stream_outbox_not_just_socket_queue() {
     assert!(response::take_drain_listeners_if_ready(f.response).is_empty());
 }
 
+/// Another stream can fill the connection between the drain and its event. The
+/// writer then waits for the next drain, or it never writes again.
+#[test]
+fn a_drain_that_comes_too_late_is_asked_for_again() {
+    let f = Fixture::new();
+    let stream = crate::server::http2_server::register_turnloop_stream_handle(f.session, f.conn, 1);
+    crate::server::http2_server::server_stream::attach_exchange(stream, 0, f.response, false);
+    get_handle_mut::<response::ServerResponse>(f.response)
+        .unwrap()
+        .needs_drain = true;
+    with_owned(f.conn, |c| {
+        c.streams[0].blocked = true;
+        super::super::stream::announce_drains(c);
+        assert!(!c.streams[0].blocked);
+        c.streams[0].outbox.resize(64 * 1024, 0);
+    });
+    crate::server::http2_server::server_stream::drained(stream);
+    assert_eq!(peek(f.conn, |c| c.streams[0].blocked), Some(true));
+    perry_ffi::drop_handle(stream);
+}
+
 #[test]
 fn http2_compat_pump_keeps_unfinished_response_alive() {
     let f = Fixture::new();
@@ -188,12 +191,7 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
 fn a_retired_pair_is_named_by_neither_the_transport_nor_the_stream() {
     let f = Fixture::new();
     let request = register_handle(String::from("request fixture"));
-    let stream = crate::server::http2_server::register_turnloop_stream_handle(
-        f.session,
-        f.conn,
-        1,
-        Vec::new(),
-    );
+    let stream = crate::server::http2_server::register_turnloop_stream_handle(f.session, f.conn, 1);
     with_owned(f.conn, |c| c.streams[0].request_handle = request);
     crate::server::http2_server::server_stream::attach_exchange(stream, request, f.response, false);
     get_handle_mut::<response::ServerResponse>(f.response)

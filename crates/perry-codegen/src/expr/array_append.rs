@@ -262,6 +262,7 @@ pub(super) fn try_lower(
                 ctx.note_ek_frontier(&handle, &length, &value_bits);
                 ctx.block().br(&done);
             }
+            let fast_end = ctx.current_block_label();
             ctx.current_block = slow_idx;
             // Keep root allocas in the recognized load/store protocol. Their
             // addresses cannot escape through a runtime call under RS4GC.
@@ -269,23 +270,29 @@ pub(super) fn try_lower(
                 .as_ref()
                 .map(|slot| ctx.block().load(DOUBLE, slot))
                 .unwrap_or_else(|| receiver.clone());
-            let selected = ctx.block().call(
-                DOUBLE,
-                "js_array_append_set",
-                &[
-                    (DOUBLE, receiver),
-                    (DOUBLE, key),
-                    (DOUBLE, stored),
-                    (I32, if strict { "1" } else { "0" }),
-                    (DOUBLE, &current),
-                ],
-            );
+            let (selected, kept) =
+                super::helpers::store_keeping_value(ctx, stored, !scalar, |ctx| {
+                    ctx.block().call(
+                        DOUBLE,
+                        "js_array_append_set",
+                        &[
+                            (DOUBLE, receiver),
+                            (DOUBLE, key),
+                            (DOUBLE, stored),
+                            (I32, if strict { "1" } else { "0" }),
+                            (DOUBLE, &current),
+                        ],
+                    )
+                });
             if let Some(slot) = &home {
                 super::emit_root_nanbox_store_on_block(ctx.block(), &selected, slot);
             }
+            let slow_end = ctx.current_block_label();
             ctx.block().br(&done);
             ctx.current_block = done_idx;
-            Ok(stored.clone())
+            Ok(ctx
+                .block()
+                .phi(DOUBLE, &[(stored, &fast_end), (&kept, &slow_end)]))
         })?;
     Ok(Some(result))
 }

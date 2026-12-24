@@ -5406,6 +5406,7 @@ dependencies = [
  "libc",
  "perry-ffi",
  "perry-runtime",
+ "perry-tls-session",
  "perry-x509",
  "rustls",
  "rustls-native-certs",

@@ -39,7 +39,42 @@ pub extern "C" fn js_class_object_refresh_capture_values(
     if object.is_null() {
         return;
     }
+    // The capture list is no property of the program: `Object.freeze(C)` does
+    // not fix it. A frozen class object keeps its array and takes the values.
+    let frozen = unsafe {
+        crate::value::addr_class::try_read_gc_header(object as usize)
+            .is_some_and(|header| header._reserved & crate::gc::OBJ_FLAG_FROZEN != 0)
+    };
+    if frozen {
+        if let (Some(held), Some(current)) = (capture_array(class_value), array_of(captures)) {
+            let len =
+                crate::array::js_array_length(held).min(crate::array::js_array_length(current));
+            for index in 0..len {
+                let value = crate::array::js_array_get_f64(current, index);
+                crate::array::js_array_set_f64(held, index, value);
+            }
+        }
+        return;
+    }
     super::js_object_set_field_by_name(object, key as *const crate::StringHeader, captures);
+}
+
+fn array_of(value: f64) -> Option<*mut crate::array::ArrayHeader> {
+    let value = crate::value::JSValue::from_bits(value.to_bits());
+    if !value.is_pointer() {
+        return None;
+    }
+    let array = value.as_pointer::<crate::array::ArrayHeader>();
+    (!array.is_null()).then_some(array as *mut crate::array::ArrayHeader)
+}
+
+/// The capture list a class object carries.
+fn capture_array(class_value: f64) -> Option<*mut crate::array::ArrayHeader> {
+    array_of(super::js_object_get_own_field_or_undef(
+        class_value,
+        b"__perry_ctor_caps".as_ptr(),
+        17,
+    ))
 }
 
 /// Read a static method capture from the actual receiver when it is a fresh
@@ -139,14 +174,8 @@ pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f6
 /// (`capture_owner_for_template` only answers with one), so this does not
 /// repeat that registry check on the static-method prologue's hot path.
 fn class_object_capture_slot(class_value: f64, index: u32) -> Option<f64> {
-    let caps_value =
-        super::js_object_get_own_field_or_undef(class_value, b"__perry_ctor_caps".as_ptr(), 17);
-    let caps = crate::value::JSValue::from_bits(caps_value.to_bits());
-    if !caps.is_pointer() {
-        return None;
-    }
-    let array = caps.as_pointer::<crate::array::ArrayHeader>();
-    if array.is_null() || index >= crate::array::js_array_length(array) {
+    let array = capture_array(class_value)?;
+    if index >= crate::array::js_array_length(array) {
         return None;
     }
     Some(crate::array::js_array_get_f64(array, index))
@@ -1642,7 +1671,7 @@ unsafe fn replay_class_object_constructor_impl(
     // pinned heritage rather than the template's last-wins stash. `capture_owner`
     // is the class object that owns `ctor_ptr` — the same object whose captured
     // environment fills the trailing cap params — so it is also the object whose
-    // heritage that constructor's `super()` means. The guard pops on unwind.
+    // heritage that constructor's `super()` means.
     let _active_evaluation =
         super::class_registry::push_active_class_evaluation(capture_owner_handle.get_nanbox_f64());
     inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
@@ -1680,6 +1709,15 @@ pub(crate) unsafe fn construct_registered_class_resolved(
         args_len,
     ) {
         return value;
+    }
+    // This constructor is the class value's own: an evaluation of the same
+    // template that constructs it must not answer for its `super`. Without one
+    // there is no guard, so the constructor is a tail call and a throw has one
+    // frame less to walk.
+    if super::class_registry::class_evaluation_is_active() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let _hidden = super::class_registry::push_active_class_evaluation(undefined);
+        return construct_registered_class_resolved(class_cid, inst, args_ptr, args_len, entry);
     }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
@@ -1768,6 +1806,43 @@ mod construct_entry_tests {
 
     extern "C" fn root_count(_: f64) -> f64 {
         crate::gc::RuntimeHandleScope::active_len_for_tests() as f64
+    }
+
+    extern "C" fn sees_an_evaluation(_: f64) -> f64 {
+        let active =
+            super::super::class_registry::evaluation_heritage::active_class_evaluation_value(
+                0x6f25,
+            );
+        f64::from(u8::from(active.is_some()))
+    }
+
+    /// A later evaluation whose constructor constructs the class of the first
+    /// one does not answer for it.
+    #[test]
+    fn a_class_constructed_by_id_hides_the_evaluation_around_it() {
+        unsafe {
+            let cid = 0x6f25;
+            let code = sees_an_evaluation as *const () as usize;
+            js_register_class_constructor(cid as i64, code as i64, 0, 0);
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let class = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
+            let instance = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
+            class.with_mut_ptr::<ObjectHeader, _>(|p| {
+                crate::object::class_registry::js_object_mark_class(p as i64)
+            });
+            let outer = class
+                .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
+            let _outer = super::super::class_registry::push_active_class_evaluation(outer);
+            assert_eq!(
+                sees_an_evaluation(0.0),
+                1.0,
+                "fixture: the outer one is active"
+            );
+            let seen = instance.with_mut_ptr::<ObjectHeader, _>(|p| {
+                construct_registered_class_resolved(cid, p, std::ptr::null(), 0, None)
+            });
+            assert_eq!(seen, 0.0);
+        }
     }
 
     #[test]

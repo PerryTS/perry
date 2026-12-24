@@ -424,23 +424,26 @@ thread_local! {
     // in `take_pending_fetch_body_stream`, whose callers must not hold
     // unrooted heap pointers across the call. Visited by the fetch GC scanner.
     static PENDING_FETCH_BODY_ITERABLE: Cell<u64> = const { Cell::new(0) };
-    // Codegen coerces BodyInit to a StringHeader before js_response_new, so
-    // preserve whether the original value was a string long enough for the
-    // Response constructor to install Fetch's default Content-Type.
-    static PENDING_FETCH_BODY_CONTENT_TYPE: Cell<Option<&'static str>> =
+    // The Content-Type a BodyInit gives its Request or Response.
+    static PENDING_FETCH_BODY_CONTENT_TYPE: Cell<Option<BodyContentType>> =
         const { Cell::new(None) };
-    // A binary BodyInit (Buffer / typed array / ArrayBuffer / Blob /
-    // IncomingMessage) copied to its raw bytes. Carried here, like a stream
-    // body, instead of as a StringHeader: a body may be longer than the
-    // maximum string length, which only `text()` / `json()` refuse. `Err` is a
-    // `Bun.file` body whose read failed.
+    // A binary BodyInit (Buffer / typed array / ArrayBuffer / Blob) copied to
+    // its raw bytes. Carried here, like a stream body, instead of as a
+    // StringHeader: a body may be longer than the maximum string length, which
+    // only `text()` / `json()` refuse. `Err` is a `Bun.file` body whose read
+    // failed.
     static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Result<Vec<u8>, BodyFileError>>> =
         const { std::cell::RefCell::new(None) };
 }
 
+pub(super) type BodyContentType = std::borrow::Cow<'static, str>;
+
+pub(super) const BODY_UNUSABLE_STREAM_MESSAGE: &str =
+    "Response body object should not be disturbed or locked";
+
 pub(super) const BODY_CONTENT_TYPE_TEXT_PLAIN: &str = "text/plain;charset=UTF-8";
 
-pub(super) fn set_pending_fetch_body_content_type(content_type: Option<&'static str>) {
+pub(super) fn set_pending_fetch_body_content_type(content_type: Option<BodyContentType>) {
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.set(content_type));
 }
 
@@ -512,7 +515,7 @@ fn visit_pending_fetch_body_iterable<V: gc::FetchRootVisitor>(visitor: &mut V) {
     });
 }
 
-fn take_pending_fetch_body_content_type() -> Option<&'static str> {
+fn take_pending_fetch_body_content_type() -> Option<BodyContentType> {
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.replace(None))
 }
 
@@ -524,19 +527,18 @@ fn take_pending_fetch_body_stream() -> Option<crate::streams::RsRef> {
     });
     let iterable = PENDING_FETCH_BODY_ITERABLE.with(|pending| pending.replace(0));
     stream.or_else(|| {
-        (iterable != 0).then(|| unsafe {
-            crate::streams::RsRef::from_value(crate::streams::js_readable_stream_from_iterable(
-                f64::from_bits(iterable),
-            ))
+        (iterable != 0).then(|| {
+            let iterable = f64::from_bits(iterable);
+            let stream = if dispatch::is_native_readable(iterable) {
+                perry_runtime::node_stream::js_node_stream_readable_to_web(iterable)
+            } else {
+                perry_runtime::node_stream::async_iterable_to_web(iterable).unwrap_or_else(
+                    || unsafe { crate::streams::js_readable_stream_from_iterable(iterable) },
+                )
+            };
+            crate::streams::RsRef::from_value(stream)
         })
     })
-}
-
-/// Drain a body stream, returning the error it ended with (if any) alongside
-/// the bytes it produced before that.
-fn drain_body_stream(stream: crate::streams::RsRef) -> (Vec<u8>, Option<f64>) {
-    let bytes = crate::streams::drain_readable_into_bytes(stream);
-    (bytes, crate::streams::readable_stream_error(stream))
 }
 
 /// Strict decode of a Web Fetch HANDLE_TAG value; numbers and heap addresses
@@ -625,9 +627,9 @@ pub unsafe extern "C" fn js_fetch_get(url_ptr: *const StringHeader) -> *mut perr
             method: "GET".to_string(),
             headers: Vec::new(),
             body: None,
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -665,9 +667,9 @@ pub unsafe extern "C" fn js_fetch_get_with_auth(
                 .then(Vec::new)
                 .unwrap_or_else(|| vec![("authorization".to_string(), auth_header)]),
             body: None,
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -708,9 +710,9 @@ pub unsafe extern "C" fn js_fetch_post_with_auth(
             method: "POST".to_string(),
             headers,
             body: Some(body.into_bytes()),
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -760,9 +762,9 @@ pub unsafe extern "C" fn js_fetch_post(
             method: "POST".to_string(),
             headers: vec![("content-type".to_string(), content_type)],
             body: Some(body),
-            abort_key: None,
             redirect: FetchRedirectMode::Follow,
         },
+        None,
         promise_ptr,
     );
 
@@ -778,21 +780,19 @@ pub unsafe extern "C" fn js_fetch_with_options(
     method_ptr: *const StringHeader,
     body_ptr: *const StringHeader,
 ) -> *mut perry_runtime::Promise {
-    // Consume the pending `AbortSignal` (stashed by the fetch thunk / codegen)
-    // on the main thread BEFORE allocating the promise, so a GC during the
-    // allocation can't move the still-TLS-stashed signal before we read it.
-    let abort_state = abort_bridge::take_pending_signal_watch();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let abort_watch = abort_bridge::take_pending_signal_watch(&scope);
     let pending_redirect = js_fetch_take_pending_redirect();
 
     let promise = perry_runtime::js_promise_new_cross_thread();
     let promise_ptr = promise as usize;
 
-    // An already-aborted signal rejects the request up front; otherwise keep the
-    // optional watch to race the request against.
-    let abort_watch = match abort_bridge::watch_or_reject(abort_state, promise_ptr) {
-        Some(watch) => watch,
-        None => return promise,
-    };
+    if abort_watch
+        .as_ref()
+        .is_some_and(|signal| abort_bridge::reject_if_aborted(signal, promise_ptr))
+    {
+        return promise;
+    }
 
     // `fetch(Request)` form: callers (axios/gaxios / any WHATWG-fetch) build a
     // `Request` object and call `fetch(request, init)`; its handle id lands in
@@ -809,10 +809,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
         .map(|(body, _)| body)
         .or_else(|| fetch_request_body_bytes(body_ptr))
         .or(pending_bytes);
-    // Last: may run an async-iterable body's JS (the strings above are owned).
-    let body_bytes = take_pending_fetch_body_stream()
-        .map(crate::streams::drain_readable_into_bytes)
-        .or(body_bytes);
     let mut inputs = match request_handle::resolve_fetch_inputs(
         url,
         method,
@@ -833,12 +829,10 @@ pub unsafe extern "C" fn js_fetch_with_options(
         inputs.default_header("content-type", &content_type);
     }
 
-    // The watch's only job from here on is its key: the engine owns
-    // cancellation, and `js_fetch_notify_signal_aborted` reaches it directly.
-    let abort_key = abort_watch
-        .as_ref()
-        .map(abort_bridge::FetchAbortWatch::signal_ptr);
-    turnloop_bridge::dispatch_inputs(inputs, abort_key, promise_ptr);
+    match inputs.body_stream.take() {
+        Some(stream) => body_upload::start(stream, inputs, abort_watch.as_ref(), promise_ptr),
+        None => turnloop_bridge::dispatch_inputs(inputs, abort_watch.as_ref(), promise_ptr),
+    }
 
     promise
 }
@@ -1087,14 +1081,11 @@ struct RequestRecord {
     /// (`req.headers === req.headers`). Mirrors
     /// `FetchResponse::cached_headers` (#1649).
     cached_headers: u64,
-    /// The error the body's stream ended with; consuming the body rejects
-    /// with it. A GC root, visited with `signal`.
-    body_error: Option<f64>,
-    /// `request.body` once the body was read: the stream that read it,
-    /// closed, disturbed and still locked to its reader (Node's
-    /// `fullyReadBody`), allocated on the first `.body` read after use so
-    /// repeat reads return the same stream.
-    read_body_stream_id: Option<crate::streams::RsRef>,
+    /// The body's stream (value bits, a GC root visited with `signal`); `body`
+    /// is then empty. For a `body` of bytes that was read, it is the stream
+    /// that read them, closed, disturbed and still locked to its reader
+    /// (Node's `fullyReadBody`), allocated on the first `.body` read after use.
+    body_stream: Option<u64>,
 }
 
 static REQUEST_REGISTRY: std::sync::LazyLock<Mutex<HashMap<usize, RequestRecord>>> =
@@ -1337,6 +1328,7 @@ pub unsafe extern "C" fn js_blob_slice(
 
 mod body_clone;
 mod body_read;
+pub(crate) mod body_upload;
 pub use body_clone::*;
 
 /// Shared `request.headers` resolver used by both the typed codegen path
@@ -1440,35 +1432,52 @@ pub extern "C" fn js_request_get_body(handle: f64) -> f64 {
 /// disturbed and locked, as Node leaves it after `text()` and friends, so
 /// `getReader()` on it throws and `bodyUsed` agrees with it.
 pub(super) fn request_body_value(id: usize) -> f64 {
-    enum Body {
-        Bytes(Vec<u8>),
-        Stream(crate::streams::RsRef),
-        ReadNoStream,
-    }
     // #8163: snapshot under the guard, allocate after (see `js_request_get_url`).
-    let body = match REQUEST_REGISTRY.lock().unwrap().get(&id) {
-        Some(req) => match (&req.body, req.body_used, req.read_body_stream_id) {
-            (None, _, _) => return f64::from_bits(TAG_NULL),
-            (Some(_), true, Some(stream)) => Body::Stream(stream),
-            (Some(_), true, None) => Body::ReadNoStream,
-            (Some(b), false, _) => Body::Bytes(b.clone()),
+    let unread = match REQUEST_REGISTRY.lock().unwrap().get(&id) {
+        Some(req) => match (&req.body, req.body_stream) {
+            (None, _) => return f64::from_bits(TAG_NULL),
+            (Some(_), Some(stream)) => return f64::from_bits(stream),
+            (Some(_), None) if req.body_used => None,
+            (Some(bytes), None) => Some(bytes.clone()),
         },
         None => return f64::from_bits(TAG_NULL),
     };
-    match body {
-        Body::Bytes(body) => {
-            let s = js_string_from_bytes(body.as_ptr(), body.len() as u32);
-            f64::from_bits(JSValue::string_ptr(s).bits())
-        }
-        Body::Stream(stream) => crate::streams::stream_value(stream.0),
-        Body::ReadNoStream => {
-            let stream = crate::streams::alloc_read_body_stream();
-            if let Some(req) = REQUEST_REGISTRY.lock().unwrap().get_mut(&id) {
-                req.read_body_stream_id = Some(stream);
-            }
-            crate::streams::stream_value(stream.0)
-        }
+    if let Some(bytes) = unread {
+        let s = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
+        return f64::from_bits(JSValue::string_ptr(s).bits());
     }
+    let stream = crate::streams::alloc_read_body_stream();
+    if let Some(req) = REQUEST_REGISTRY.lock().unwrap().get_mut(&id) {
+        req.body_stream = Some(stream.bits());
+    }
+    stream.value()
+}
+
+/// Whether the Request's body was read, through its methods or its stream.
+pub(super) fn request_body_is_used(id: usize) -> bool {
+    let state = REQUEST_REGISTRY
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|req| (req.body_used, req.body_stream));
+    state.is_some_and(|(used, stream)| {
+        used || stream.is_some_and(|bits| {
+            crate::streams::readable_body_state(crate::streams::RsRef::from_bits(bits)).1
+        })
+    })
+}
+
+/// Undici's `bodyUnusable`: a body that was read, or whose stream is locked.
+fn request_body_is_unusable(id: usize) -> bool {
+    let stream = REQUEST_REGISTRY
+        .lock()
+        .unwrap()
+        .get(&id)
+        .and_then(|req| req.body_stream);
+    request_body_is_used(id)
+        || stream.is_some_and(|bits| {
+            crate::streams::readable_body_state(crate::streams::RsRef::from_bits(bits)).0
+        })
 }
 
 /// request.bodyUsed -> boolean
@@ -1476,8 +1485,7 @@ pub(super) fn request_body_value(id: usize) -> f64 {
 pub extern "C" fn js_request_body_used(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
-    let guard = REQUEST_REGISTRY.lock().unwrap();
-    tagged_bool(guard.get(&id).map(|req| req.body_used).unwrap_or(false))
+    tagged_bool(request_body_is_used(id))
 }
 
 /// request.clone() — duplicates the request unless its body was consumed.
@@ -1485,19 +1493,28 @@ pub extern "C" fn js_request_body_used(handle: f64) -> f64 {
 pub extern "C" fn js_request_clone(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
-    // #8163: the `unusable` throw MUST NOT happen under the guard. It allocates
-    // an Error (a collection point, and the scanner takes this same lock) and
-    // then unwinds through this frame without running `Drop`, so the registry
-    // mutex would stay locked for the life of the process. Decide under the
-    // guard, throw after it is dropped. `Err(())` is "unusable".
-    #[allow(clippy::result_unit_err)]
-    let cloned: Option<Result<RequestRecord, ()>> = {
-        let guard = REQUEST_REGISTRY.lock().unwrap();
-        guard.get(&id).map(|req| {
-            if req.body.is_some() && req.body_used {
-                return Err(());
-            }
-            Ok(RequestRecord {
+    // #8163: neither the `unusable` throw nor the stream tee may run under the
+    // guard. Both allocate (a collection point, and the scanner takes this same
+    // lock), and a throw unwinds through this frame without running `Drop`, so
+    // the registry mutex would stay locked for the life of the process.
+    if request_body_is_unusable(id) {
+        unsafe { throw_fetch_type_error("unusable") };
+    }
+    let stream = REQUEST_REGISTRY
+        .lock()
+        .unwrap()
+        .get(&id)
+        .and_then(|req| req.body_stream)
+        .map(crate::streams::RsRef::from_bits);
+    let teed = stream.map(|stream| unsafe { crate::streams::tee_readable_stream(stream) });
+    let cloned = {
+        let mut guard = REQUEST_REGISTRY.lock().unwrap();
+        guard.get_mut(&id).map(|req| {
+            let cloned_stream = teed.map(|(original, cloned)| {
+                req.body_stream = Some(original.bits());
+                cloned.bits()
+            });
+            RequestRecord {
                 props: 0,
                 url: req.url.clone(),
                 method: req.method.clone(),
@@ -1516,14 +1533,12 @@ pub extern "C" fn js_request_clone(handle: f64) -> f64 {
                 duplex: req.duplex.clone(),
                 signal: req.signal,
                 cached_headers: 0,
-                body_error: req.body_error,
-                read_body_stream_id: None,
-            })
+                body_stream: cloned_stream,
+            }
         })
     };
     match cloned {
-        Some(Err(())) => unsafe { throw_fetch_type_error("unusable") },
-        Some(Ok(new_req)) => {
+        Some(new_req) => {
             let new_id = alloc_fetch_handle_id();
             gc::ensure_gc_registered();
             REQUEST_REGISTRY.lock().unwrap().insert(new_id, new_req);
@@ -1533,107 +1548,49 @@ pub extern "C" fn js_request_clone(handle: f64) -> f64 {
     }
 }
 
-/// Read and consume a request's stored body. Bodiless requests are reusable and
-/// resolve to an empty body, matching Node's Fetch Body behavior.
-fn consume_request_body(handle: f64) -> Result<Vec<u8>, RequestBodyError> {
-    let id = handle_id(handle);
+/// A Request's body as it is consumed.
+enum RequestBody {
+    Bytes(Vec<u8>),
+    Stream(crate::streams::RsRef),
+}
+
+/// Consume a request's body. Bodiless requests are reusable and give an empty
+/// body, matching Node's Fetch Body behavior.
+fn consume_request_body(id: usize) -> Result<RequestBody, &'static str> {
+    let unusable = request_body_is_unusable(id);
     let mut guard = REQUEST_REGISTRY.lock().unwrap();
-    let req = guard
-        .get_mut(&id)
-        .ok_or(RequestBodyError::Message("Invalid request handle"))?;
+    let req = guard.get_mut(&id).ok_or("Invalid request handle")?;
     if req.body.is_none() {
-        return Ok(Vec::new());
+        return Ok(RequestBody::Bytes(Vec::new()));
     }
-    if req.body_used {
-        return Err(RequestBodyError::Message(BODY_ALREADY_USED_MESSAGE));
+    if unusable {
+        return Err(BODY_ALREADY_USED_MESSAGE);
     }
     req.body_used = true;
-    // Reading consumes the body: the reader owns the bytes and the record
-    // keeps only the fact that a (now used) body was present.
+    if let Some(bits) = req.body_stream {
+        return Ok(RequestBody::Stream(crate::streams::RsRef::from_bits(bits)));
+    }
+    // The reader owns the bytes and the record keeps only the fact that a
+    // (now used) body was present.
     let body = req.body.as_mut().map(std::mem::take).unwrap_or_default();
-    match req.body_error {
-        Some(error) => Err(RequestBodyError::Thrown(error)),
-        None => Ok(body),
-    }
+    Ok(RequestBody::Bytes(body))
 }
 
-enum RequestBodyError {
-    Message(&'static str),
-    /// The body's stream ended with this error; reject with it unchanged.
-    Thrown(f64),
-}
-
-unsafe fn reject_request_body(promise: *mut perry_runtime::Promise, err: RequestBodyError) {
-    match err {
-        RequestBodyError::Message(msg) if msg == BODY_ALREADY_USED_MESSAGE => {
-            reject_fetch_type_error(promise, BODY_ALREADY_USED_MESSAGE);
-        }
-        RequestBodyError::Message(msg) => {
-            perry_runtime::js_promise_reject(promise, f64::from_bits(fetch_error_bits(msg)));
-        }
-        RequestBodyError::Thrown(error) => perry_runtime::js_promise_reject(promise, error),
-    }
-}
-
-/// request.text() -> Promise<string>. Mirrors `js_fetch_response_text`: the
-/// body is in-memory, so resolve the promise synchronously (the LLVM await
-/// loop doesn't drain the deferred pump). A bodiless request resolves to "".
+/// request.text() -> Promise<string>. A bodiless request resolves to "".
 /// (#1688)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_text(handle: f64) -> *mut perry_runtime::Promise {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let promise = perry_runtime::js_promise_new_cross_thread();
-    match consume_request_body(handle) {
-        Ok(body) => match perry_runtime::buffer::utf8_string_or_too_long_error(&body) {
-            Ok(result_str) => {
-                let result_nan = f64::from_bits(JSValue::string_ptr(result_str).bits());
-                perry_runtime::js_promise_resolve(promise, result_nan);
-            }
-            Err(error) => perry_runtime::js_promise_reject(promise, error),
-        },
-        Err(err) => reject_request_body(promise, err),
-    }
-    promise
+    body_read::read_request(handle, body_read::Kind::Text)
 }
 
-/// request.json() -> Promise<object>. Parses the stored body as JSON, mirroring
-/// `js_fetch_response_json`. (#1688)
+/// request.json() -> Promise<object>. (#1688)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_json(handle: f64) -> *mut perry_runtime::Promise {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let promise = perry_runtime::js_promise_new_cross_thread();
-    let body = match consume_request_body(handle) {
-        Ok(b) => b,
-        Err(err) => {
-            reject_request_body(promise, err);
-            return promise;
-        }
-    };
-    match parse_json_body(&body) {
-        Ok(js_value) => {
-            perry_runtime::js_promise_resolve(promise, f64::from_bits(js_value.bits()));
-        }
-        Err(error) => {
-            perry_runtime::js_promise_reject(promise, error);
-        }
-    }
-    promise
+    body_read::read_request(handle, body_read::Kind::Json)
 }
 
-/// request.arrayBuffer() -> Promise<ArrayBuffer>. Resolves with a real
-/// BufferHeader over the body bytes, mirroring `js_response_array_buffer`. (#1688)
+/// request.arrayBuffer() -> Promise<ArrayBuffer>. (#1688)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_array_buffer(handle: f64) -> *mut perry_runtime::Promise {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let promise = perry_runtime::js_promise_new_cross_thread();
-    let body = match consume_request_body(handle) {
-        Ok(b) => b,
-        Err(err) => {
-            reject_request_body(promise, err);
-            return promise;
-        }
-    };
-    let val = body_read::body_bytes(body, perry_runtime::buffer::bytes::Brand::ArrayBuffer);
-    perry_runtime::js_promise_resolve(promise, val);
-    promise
+    body_read::read_request(handle, body_read::Kind::ArrayBuffer)
 }

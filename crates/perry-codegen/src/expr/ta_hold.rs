@@ -114,7 +114,7 @@
 //! `tests/parity/language/typed-array/ta-hold-rebind.ts`, whose held global
 //! is replaced by a valueOf running inside a call of the loop, must then
 //! differ from node. A collection alone never makes a held pair stale: byte
-//! cells are old-arena cells and never move (`ta-hold-gc.ts` is a stress case).
+//! cells never move (`BYTE_CELLS_MOVE`; `ta-hold-gc.ts` is a stress case).
 use std::collections::BTreeMap;
 
 use perry_hir::{Expr, Stmt};
@@ -124,10 +124,13 @@ use super::FnCtx;
 use crate::block::TaHold;
 use crate::types::{DOUBLE, I1, I32, I64, I8};
 
-/// The zeroed frame cell a non-owner addresses at the inline entry
-/// computation: the handle sits this far into it.
+/// The zeroed cell a non-owner addresses at the inline entry computation:
+/// the handle sits this far into it.
 const EMPTY_HANDLE_OFFSET: i64 = 16;
 const EMPTY_BYTES: u32 = 64;
+/// Name prefix of the module's constant empty cell ([`empty_cell_global`]).
+const EMPTY_CELL: &str = "perry_ta_hold_empty";
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
 const _: () = assert!(crate::target_layout::GC_HEADER_SIZE_BYTES as i64 <= EMPTY_HANDLE_OFFSET);
 const _: () =
     assert!(crate::runtime_abi::BYTES_STORE as i64 + 8 + EMPTY_HANDLE_OFFSET <= EMPTY_BYTES as i64);
@@ -188,7 +191,7 @@ const REFRESH_VIEW: i64 = 108;
 /// stored before the loop and loaded after it.
 const ACROSS_LOOP: i64 = 4;
 
-fn diag() -> bool {
+pub(super) fn diag() -> bool {
     std::env::var("PERRY_TA_HOLD_DIAG").as_deref() == Ok("1")
 }
 
@@ -288,6 +291,27 @@ fn element_receiver(e: &Expr) -> Option<&Expr> {
         | Expr::PutValueSet { target: object, .. } => Some(object),
         _ => None,
     }
+}
+
+/// An element site of `id` stands in a loop of `stmts`.
+fn site_in_loop(stmts: &[Stmt], id: u32) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => {
+            sites_in(std::slice::from_ref(s), id) > 0
+        }
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            site_in_loop(then_branch, id)
+                || else_branch.as_ref().is_some_and(|b| site_in_loop(b, id))
+        }
+        Stmt::Switch { cases, .. } => cases.iter().any(|c| site_in_loop(&c.body, id)),
+        Stmt::Labeled { body, .. } => site_in_loop(std::slice::from_ref(body.as_ref()), id),
+        // A body with a `try` holds and resolves nothing (`install`).
+        _ => false,
+    })
 }
 
 /// A loop statement somewhere in `stmts` (not inside a closure body).
@@ -421,6 +445,17 @@ pub(crate) fn install(
         };
         if !source.is_empty() && binding_written(body, id) {
             continue;
+        }
+        // R-TA-RESOLVE-ONCE takes the binding out of the loops' hands.
+        if !views.contains(&id) && site_in_loop(body, id) {
+            let global = ctx.module_globals.contains_key(&id);
+            if !source.is_empty() && !global {
+                if super::ta_resolve::param(ctx, id, kind, &source) {
+                    continue;
+                }
+            } else if !global && const_let_once(body, id) {
+                super::ta_resolve::expect_let(ctx, id, kind);
+            }
         }
         // The frame slots are made when a region first serves the hold
         // (`enter_loop`): a hold no loop serves costs the frame nothing.
@@ -659,7 +694,7 @@ fn writes_of(stmts: &[Stmt], id: u32) -> u32 {
 /// descriptor, a scalar-replaced object, array or uppercase source (their
 /// `locals` entry is a dummy slot), or a box made after `install` (boxes,
 /// scope objects, TDZ boxes).
-fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
+pub(super) fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
     let slot = ctx.locals.get(&id)?;
     let other_rep = ctx.pod_records.contains_key(&id)
         || ctx.array_stack_records.contains_key(&id)
@@ -1026,7 +1061,10 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
                     super::typed_element::hold_site_kind(c, offset),
                     c.ta_held.get(&id),
                 ) {
-                    if *held_kind == kind && !candidates.iter().any(|(i, _)| *i == id) {
+                    if *held_kind == kind
+                        && !candidates.iter().any(|(i, _)| *i == id)
+                        && !super::ta_resolve::is_resolved(c, id)
+                    {
                         let mut hold = hold.clone();
                         if hold.source.is_empty() {
                             match local_home(c, id) {
@@ -1151,8 +1189,49 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     true
 }
 
+/// R-TA-HOLD-EMPTY: `PERRY_TA_HOLD_EMPTY=0` keeps the empty cell in the frame
+/// of every function with a hold, zeroed at its entry.
+fn constant_empty_cell() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_TA_HOLD_EMPTY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// The module's empty cell (no `@`). It carries the module prefix for the
+/// reason `LlModule::null_guard_global` does.
+fn empty_cell_global(module_prefix: &str) -> String {
+    format!("{EMPTY_CELL}_{module_prefix}")
+}
+
+/// Define the module's empty cell; a module without a hold drops it.
+///
+/// It is a constant: nothing may write it. The held base of a non-owner lies
+/// inside the cell (its flags are zero, so the elements count as inline), and
+/// its held length is 0. A store through a held base therefore
+/// - tested its index below that length, or
+/// - is an in-bounds site (R-TA-INBOUNDS), or
+/// - tested its index below a constant length (R-TA-LEN-CONST).
+///
+/// The last two do not see a held length of 0. Their site's proof carries
+/// them: every value of the binding is an owner of that length. A `var` or an
+/// unassigned `let` keeps `undefined` among its values and has no such proof,
+/// and a `const` or `let` read before its declaration ran throws in front of
+/// the access (`typed-array/fixed-length-before-birth.ts`).
+pub(crate) fn define_empty_cell(module: &mut crate::module::LlModule, module_prefix: &str) {
+    if constant_empty_cell() {
+        module.add_raw_global(format!(
+            "@{} = internal constant [{EMPTY_BYTES} x i8] zeroinitializer, align 8",
+            empty_cell_global(module_prefix)
+        ));
+    }
+}
+
 /// The frame slots of the hold of `id`, made on its first served region. One
-/// zeroed empty cell per function, shared by every hold.
+/// zeroed empty cell, shared by every hold.
 fn materialize_slots(ctx: &mut FnCtx<'_>, id: u32) {
     if ctx
         .ta_held
@@ -1163,6 +1242,9 @@ fn materialize_slots(ctx: &mut FnCtx<'_>, id: u32) {
     }
     let empty = match ctx.ta_held.values().find(|(_, h)| !h.empty.is_empty()) {
         Some((_, h)) => h.empty.clone(),
+        None if constant_empty_cell() => {
+            format!("@{}", empty_cell_global(ctx.strings.module_prefix()))
+        }
         None => {
             let cell = ctx.func.alloca_entry_bytes_aligned(EMPTY_BYTES, 8);
             ctx.func
@@ -1535,6 +1617,22 @@ fn call_in_line(t: &str) -> LineCall<'_> {
     }
 }
 
+/// The callee of the call one rendered IR line makes, when it may collect
+/// (the filter of `LlBlock::keep_byte_owners_after_call`).
+pub(super) fn collecting_call(counter: &crate::block::RegCounter, t: &str) -> Option<String> {
+    match call_in_line(t) {
+        LineCall::None => None,
+        LineCall::Invoke | LineCall::Indirect => Some(t.chars().take(120).collect()),
+        LineCall::Direct(callee) => {
+            // A call marked as a leaf gets no safepoint (the module's own
+            // helpers: the view refresh, the index normalization).
+            let leaf =
+                t.contains("\"gc-leaf-function\"") || crate::block::never_collects(counter, callee);
+            (!leaf).then(|| callee.to_owned())
+        }
+    }
+}
+
 /// The live hold of `id` (kind `kind`), if its region is open and serves it.
 pub(crate) fn live_slots(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<(String, String)> {
     let (held_kind, hold) = ctx.ta_held.get(&id)?;
@@ -1596,8 +1694,8 @@ fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
 /// storage can move, at a call, and every call in the live region is
 /// followed by the refresh. Anything else: length 0 (every access takes the
 /// one slow exit). Every load addresses a cell the previous select admitted
-/// or the zeroed frame cell (a zero link and a zero owner word select the
-/// frame cell again), so nothing dereferences a non-cell.
+/// or the zeroed empty cell (a zero link and a zero owner word select the
+/// empty cell again), so nothing dereferences a non-cell.
 fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     let value = blk.load(DOUBLE, &hold.source);
     let (len, data) = view_pair(blk, &value, &hold.empty, &hold.brands);

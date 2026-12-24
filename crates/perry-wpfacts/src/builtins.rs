@@ -73,7 +73,7 @@ pub(crate) use call_effects::host_events::{
     worker_options, worker_slot_atom, worker_value_on, WorkerSite,
 };
 pub(crate) use call_effects::results::runtime_global_event;
-use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
+use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok, ret_undescribed};
 pub(crate) use call_effects::site_births::{
     buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_born, site_tmpl_image,
     site_tmpl_result, slice_births_enabled, to_object, to_object_into, trap_args_array,
@@ -233,7 +233,8 @@ pub(crate) use proto_chain::seeds::{
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
-    plain_namespace_own_store, program_global_key, realm_reads_store, undeclared,
+    plain_namespace_own_store, program_global_key, realm_reads_every_key, realm_reads_store,
+    undeclared,
 };
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).

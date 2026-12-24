@@ -36,11 +36,15 @@ macro_rules! method {
                 let handle = (this.as_f64().to_bits() & super::types::PTR_MASK) as i64;
                 if len.checked_sub($min).is_none()
                     || js_node_http_response_layout_receiver(this.as_f64()) == 0
-                    || !super::response_payload::is_response(handle)
-                    || ($server_only
-                        && !super::response_lean::is_lean(handle)
-                        && super::response::response_state(handle)
-                            .is_some_and(|s| s.outgoing_message_only))
+                {
+                    return js_node_http_method_fallback(c, this, a, b, d);
+                }
+                // Only native responses can be standalone OutgoingMessages.
+                if !super::response_lean::is_lean(handle)
+                    && (!super::response_payload::has_native_response(handle)
+                        || ($server_only
+                            && super::response::response_state(handle)
+                                .is_some_and(|s| s.outgoing_message_only)))
                 {
                     return js_node_http_method_fallback(c, this, a, b, d);
                 }
@@ -218,16 +222,14 @@ pub(super) unsafe fn flush_headers(handle: i64, _args: &[f64]) -> f64 {
 
 pub(super) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
     unsafe {
-        let response_scope = TransientRootScope::enter();
-        let response_root = response_scope.root_addr(handle);
-
-        super::response::js_node_http_res_write_head(
-            response_root.get(),
+        // Both paths return the live receiver after any allocating header work.
+        let response = super::response::js_node_http_res_write_head(
+            handle,
             number_arg(Some(args[0]), 200.0),
             raw_arg(args.get(1).copied()),
             raw_arg(args.get(2).copied()),
         );
-        handle_to_pointer_f64(response_root.get())
+        handle_to_pointer_f64(response)
     }
 }
 

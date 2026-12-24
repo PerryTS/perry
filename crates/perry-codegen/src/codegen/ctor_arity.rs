@@ -225,6 +225,41 @@ pub(super) fn constructor_layout_params<'a>(
     None
 }
 
+/// The imported constructor a class without one of its own reaches through its
+/// `super(...args)` forwarder, by the consumer's name for its class, or `None`
+/// when a local or a native constructor comes first. The forwarder's slots
+/// follow that constructor's ABI: whoever fills them packs its trailing lists,
+/// and a forwarder that does not call its symbol spreads them again.
+pub(crate) fn imported_parent_ctor<'c>(
+    class: &perry_hir::Class,
+    classes: &HashMap<String, &perry_hir::Class>,
+    imported: &'c HashMap<String, super::opts::ImportedCtor>,
+) -> Option<(&'c str, &'c super::opts::ImportedCtor)> {
+    if class.constructor.is_some() || class.native_extends.is_some() {
+        return None;
+    }
+    let mut parent = class.extends_name.as_deref();
+    for _ in 0..64 {
+        let name = parent?;
+        let ancestor = classes.get(name);
+        if ancestor.is_some_and(|c| c.constructor.is_some() || c.native_extends.is_some()) {
+            return None;
+        }
+        if let Some((key, ctor)) = imported
+            .get_key_value(name)
+            .filter(|(_, ctor)| ctor.stops_constructor_walk())
+        {
+            return Some((key, ctor));
+        }
+        parent = ancestor?.extends_name.as_deref();
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "ctor_arity_imported_parent_tests.rs"]
+mod imported_parent_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

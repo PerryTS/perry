@@ -1,0 +1,341 @@
+//! perry/thread workers and file-level variables, through calls.
+//!
+//! A function a worker calls may not write a file-level variable or use one
+//! that holds a heap object: a compile error where the call is resolved
+//! (`commands/compile/thread_reach.rs`), a TypeError on the worker otherwise
+//! (`perry-codegen` `codegen/thread_guard.rs`).
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const HEAD: &str = r#"
+import { spawn, parallelMap, parallelFilter } from "perry/thread";
+async function run(f: () => Promise<any>, main: () => any) {
+  try { console.log("resolved " + String(await f())); }
+  catch (e: any) { console.log("rejected " + (e instanceof TypeError) + " " + e.message); }
+  console.log("main " + JSON.stringify(main()));
+}
+// A callee the compiler cannot resolve.
+function any(f: any, i: number): any { return i > 5 ? parseInt : f; }
+"#;
+
+fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.ts");
+    std::fs::write(&entry, format!("{HEAD}{source}")).unwrap();
+    if let Some(lib) = lib {
+        std::fs::write(dir.path().join("lib.ts"), lib).unwrap();
+    }
+    let exe = dir.path().join("main_bin");
+    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")))
+        .current_dir(dir.path())
+        .env("PERRY_NO_CACHE", "1")
+        .args(["compile", "--no-auto-optimize"])
+        .arg(&entry)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run perry");
+    (dir, exe, out)
+}
+
+fn refused(source: &str, lib: Option<&str>, parts: &[&str]) {
+    let (_dir, _, out) = compile(source, lib);
+    let text =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "compiled, wanted {parts:?}\n{text}");
+    for part in parts.iter().chain(&["SharedArrayBuffer", "Return values"]) {
+        assert!(text.contains(part), "missing {part:?} in\n{text}");
+    }
+}
+
+fn runs(source: &str, lib: Option<&str>, expected: &[&str]) {
+    let (_dir, exe, out) = compile(source, lib);
+    assert!(
+        out.status.success(),
+        "compile failed\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for evacuate in [false, true] {
+        let mut cmd = Command::new(&exe);
+        if evacuate {
+            cmd.env("PERRY_GC_FORCE_EVACUATE", "1");
+        }
+        let run = cmd.output().expect("run program");
+        let text = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success(),
+            "{:?} evacuate={evacuate}\n{text}",
+            run.status
+        );
+        for part in expected {
+            assert!(
+                text.contains(part),
+                "missing {part:?} (evacuate={evacuate}) in\n{text}"
+            );
+        }
+    }
+}
+
+// ── Resolved calls: compile errors ───────────────────────────────────────────
+
+#[test]
+fn named_function_writes() {
+    refused(
+        "let box: any = 1; function put() { let n = 0; for (let i = 0; i < 9; i++) n += i; box = { n }; return n; }
+function outer() { let n = 0; for (let i = 0; i < 3; i++) { if (i > 5) continue; n += put(); } return n; }
+run(() => spawn(() => outer()), () => box);",
+        None,
+        &["function `put` writes file-level variable `box`", "spawn -> outer -> put"],
+    );
+}
+
+#[test]
+fn named_function_updates_and_destructures() {
+    refused(
+        "let count = 1; function bump() { count++; return count; }
+run(() => spawn(() => bump()), () => count);",
+        None,
+        &["writes file-level variable `count`"],
+    );
+    refused(
+        "let a: any = 1, b: any = 2; function put() { [a, b] = [{ x: 3 }, { x: 4 }]; return 1; }
+run(() => spawn(() => put()), () => [a, b]);",
+        None,
+        &["function `put` writes file-level variable `a`"],
+    );
+}
+
+#[test]
+fn named_function_reads_and_mutates_a_heap_object() {
+    refused(
+        "const cfg = { n: 7 }; function get() { return cfg.n; }
+run(() => spawn(() => get()), () => cfg);",
+        None,
+        &["function `get` uses file-level variable `cfg`, which holds a heap object"],
+    );
+    refused(
+        "const list: any[] = []; function add() { list.push({ w: 1 }); return list.length; }
+console.log(parallelMap([1, 2, 3], (x: number) => add() + x).length);",
+        None,
+        &[
+            "function `add` uses file-level variable `list`",
+            "parallelMap -> add",
+        ],
+    );
+}
+
+#[test]
+fn imported_function_writes() {
+    refused(
+        "import { setShared, shared } from './lib';
+run(() => spawn(() => setShared()), () => shared);",
+        Some("export let shared: any = 0; export function setShared() { shared = { q: 1 }; return 1; }"),
+        &["function `setShared` writes file-level variable `shared`"],
+    );
+}
+
+#[test]
+fn imported_object_is_used() {
+    refused(
+        "import { cfg } from './lib'; function get() { return cfg.n; }
+run(() => spawn(() => get()), () => cfg);",
+        Some("export const cfg: any = { n: 1, list: [1, 2] }; cfg.n = 2;"),
+        &["function `get` uses imported file-level variable `cfg`"],
+    );
+}
+
+#[test]
+fn methods_and_static_fields() {
+    refused(
+        "let n: any = 0; class C { go() { return this.deep(); } deep() { n = { q: 1 }; return 1; } }
+run(() => spawn(() => new C().go()), () => n);",
+        None,
+        &["function `C.deep` writes file-level variable `n`", "spawn -> C.go -> C.deep"],
+    );
+    refused(
+        "class C { static v: any = 1; static put() { C.v = { q: 1 }; return 1; } }
+run(() => spawn(() => C.put()), () => C.v);",
+        None,
+        &["function `C.put` writes static field `C.v`"],
+    );
+}
+
+#[test]
+fn static_field_holding_an_object_is_used() {
+    refused(
+        "class C { static list: any = { n: 1 }; static get() { return C.list.n; } }
+run(() => spawn(() => C.get()), () => C.list);",
+        None,
+        &["function `C.get` uses static field `C.list`, which holds a heap object"],
+    );
+}
+
+#[test]
+fn constructors_and_field_initializers() {
+    refused(
+        "let made: any = 0; class B { constructor() { made = { q: 1 }; } } class C extends B { v = 1; }
+run(() => spawn(() => new C().v), () => made);",
+        None,
+        &["function `new B` writes file-level variable `made`"],
+    );
+    refused(
+        "let n = 0; function next() { return ++n; } class C { id = next(); }
+run(() => spawn(() => new C().id), () => n);",
+        None,
+        &[
+            "function `next` writes file-level variable `n`",
+            "spawn -> new C -> next",
+        ],
+    );
+}
+
+#[test]
+fn a_local_instance_and_an_array_callback() {
+    refused(
+        "let sum = 0; class C { add(xs: number[]) { xs.forEach((x) => { sum += x; }); return 1; } }
+run(() => spawn(() => { const c = new C(); return c.add([1, 2]); }), () => sum);",
+        None,
+        &["function `C.add` writes file-level variable `sum`"],
+    );
+}
+
+/// A replaced method is not the declared one: no compile error, and no
+/// refusal either when what runs touches nothing of the main thread.
+#[test]
+fn a_method_the_program_replaces_is_not_followed() {
+    runs(
+        "let n: any = 0; class C { m(): any { n = { q: 1 }; return 1; } }
+run(() => spawn(() => { const c: any = new C(); c.m = () => 7; return c.m(); }), () => n);",
+        None,
+        &["resolved 7", "main 0"],
+    );
+}
+
+#[test]
+fn a_static_field_named_in_the_closure() {
+    refused(
+        "class C { static list: any = { n: 1 }; }
+run(() => spawn(() => C.list.n), () => C.list);",
+        None,
+        &["the closure passed to `spawn` uses static field `C.list`"],
+    );
+}
+
+/// The program may replace any method through a computed name.
+#[test]
+fn a_method_replaced_through_a_computed_name_is_not_followed() {
+    runs(
+        "let n: any = 0; class C { m(): any { n = { q: 1 }; return 1; } }
+function patch(k: string) { (C.prototype as any)[k] = () => 7; }
+run(() => spawn(() => { patch('m'); return new C().m(); }), () => n);",
+        None,
+        &["resolved 7", "main 0"],
+    );
+}
+
+// ── Unresolved calls: a TypeError on the worker ──────────────────────────────
+
+#[test]
+fn unresolved_write_is_a_type_error() {
+    runs(
+        "let box: any = 5; function put() { box = { n: 2 }; return 1; }
+run(() => spawn(() => any(put, 1)()), () => box);",
+        None,
+        &[
+            "rejected true perry/thread: a worker cannot write file-level variable 'box'",
+            "main 5",
+        ],
+    );
+}
+
+#[test]
+fn unresolved_write_inside_try_is_caught_on_the_worker() {
+    runs(
+        "let box: any = 5; function put() { try { box = { n: 2 }; } catch (e: any) { return 'inner ' + e.name; } return 1; }
+run(() => spawn(() => any(put, 1)()), () => box);",
+        None,
+        &["resolved inner TypeError", "main 5"],
+    );
+}
+
+#[test]
+fn unresolved_read_of_an_object_is_a_type_error() {
+    runs(
+        "const list: any[] = []; function add() { list.push({ w: 1 }); return list.length; }
+run(() => spawn(() => any(add, 1)()), () => list);",
+        None,
+        &["rejected true perry/thread: a worker cannot read the object or string held by file-level variable 'list'", "main []"],
+    );
+}
+
+/// The initializer may be a string, so the binding has a transfer plan; the
+/// value it turns out to hold is an object.
+#[test]
+fn unresolved_read_of_a_computed_object_is_a_type_error() {
+    runs(
+        "function make(): any { return process.argv.length > 90 ? 'text' : { n: 1 }; }
+const held: any = make(); function get() { return held.n; }
+run(() => spawn(() => any(get, 1)()), () => held);",
+        None,
+        &["rejected true", "'held'", "main {\"n\":1}"],
+    );
+}
+
+#[test]
+fn unresolved_read_of_a_reassigned_string_is_a_type_error() {
+    runs(
+        "let s = 'first-string-on-the-heap'; function get() { return s; }
+s = 'second-string-on-the-heap-' + process.argv.length;
+run(() => spawn(() => any(get, 1)()), () => s);",
+        None,
+        &["rejected true", "'s'", "main \"second-string"],
+    );
+}
+
+#[test]
+fn unresolved_static_write_and_imported_reads() {
+    runs(
+        "class C { static v: any = 1; } function put() { C.v = { q: 1 }; return 1; }
+run(() => spawn(() => any(put, 1)()), () => C.v);",
+        None,
+        &["rejected true", "write static field 'C.v'", "main 1"],
+    );
+    runs(
+        "import * as L from './lib'; function get() { return L.grow(); }
+run(() => spawn(() => any(get, 1)()), () => L.cfg);",
+        Some("export const cfg: any = { n: 1 }; const g: any = { f() { cfg.n = cfg.n + 1; return cfg.n; } }; export function grow() { return g.f(); }"),
+        &["rejected true", "main {\"n\":1}"],
+    );
+}
+
+#[test]
+fn a_worker_error_reaches_parallel_map_and_filter_callers() {
+    runs(
+        "let n: any = 0; function put() { n = { q: 1 }; return 1; }
+const xs = Array.from({ length: 4000 }, (_, i) => i);
+try { parallelMap(xs, (x: number) => any(put, 1)() + x); } catch (e: any) { console.log('map ' + (e instanceof TypeError)); }
+try { parallelFilter(xs, (x: number) => any(put, 1)() > x); } catch (e: any) { console.log('filter ' + (e instanceof TypeError)); }
+run(() => spawn(() => { throw new RangeError('own'); }), () => n);",
+        None,
+        &["map true", "filter true", "rejected false own", "main 0"],
+    );
+}
+
+// ── Still allowed ────────────────────────────────────────────────────────────
+
+#[test]
+fn constants_functions_classes_and_shared_memory() {
+    runs(
+        "const N = 4, S = 'a string that is longer', B = 12345678901234567890n, T = true;
+let later = 1; later = 5;
+class K { v = 3; m() { return this.v + helper(); } static twice(x: number) { return x * 2; } }
+function helper() { return later; }
+const sab = new SharedArrayBuffer(8);
+function bump() { Atomics.add(new Int32Array(sab), 0, 5); return 1; }
+function all() { const own: any = { list: [1] }; own.list.push(2); return [N, S, B, T, own.list.length, new K().m(), K.twice(4), bump()].join('|'); }
+run(async () => (await spawn(() => all())) + ' ' + (await spawn(() => any(all, 1)())), () => new Int32Array(sab)[0]);",
+        None,
+        &["resolved 4|a string that is longer|12345678901234567890|true|2|8|8|1 4|a string that is longer|12345678901234567890|true|2|8|8|1", "main 10"],
+    );
+}

@@ -1,0 +1,7 @@
+same done
+Object TypeError Cannot change the prototype of built-in Uint8Array: this program was compiled to call its inherited member from directly
+Reflect TypeError Cannot change the prototype of built-in Uint8Array: this program was compiled to call its inherited member from directly
+__proto__ TypeError Cannot change the prototype of built-in Uint8Array: this program was compiled to call its inherited member from directly
+1 true
+other done
+1

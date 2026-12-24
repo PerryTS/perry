@@ -1,0 +1,1 @@
+An error thrown by top-level code, by an imported module or after a top-level `await` reaches the `uncaughtException` listeners, and when one takes it the event loop goes on. Such an error ended the process without asking them. Programs that name no uncaught-exception event or capture callback compile as before.

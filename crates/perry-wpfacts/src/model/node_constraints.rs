@@ -6,6 +6,14 @@
 //! its own set; a long one also carries the positions of its members,
 //! open-addressed by the rule's hash. The list keeps attach order, and the
 //! solver visits the rules in that order.
+//!
+//! Rule GUARD-ONCE: a node that holds member guards (`Cons::Guard`) also
+//! keeps them apart (`Guards`): per test the guards no pop has fired yet,
+//! and the positions of every other entry. A fired guard has made its edge
+//! for every run and can only make it again, so a pop walks the other
+//! entries and the open guards of the tests its values admit
+//! (`solve/guard_once.rs`).
+use super::guard::Admit;
 use super::Cons;
 use crate::builtins::DeclaredArm;
 use crate::pts::FxHasher;
@@ -62,9 +70,82 @@ const EMPTY: u32 = u32::MAX;
 #[derive(Default, Clone, Debug)]
 pub struct NodeConstraints {
     list: Vec<Entry>,
+    /// What a long list, or one that holds a member guard, carries beside
+    /// the list.
+    more: Option<Box<More>>,
+}
+
+#[derive(Default, Clone, Debug)]
+struct More {
     /// Past `SCAN` entries: the positions of the members in `list`, at
-    /// least twice as many slots as entries (a power of two).
-    index: Option<Box<Vec<u32>>>,
+    /// least twice as many slots as entries (a power of two). Empty for a
+    /// short list.
+    index: Vec<u32>,
+    /// From the first member guard on.
+    guards: Option<Guards>,
+}
+
+/// Rule GUARD-ONCE: the entries of a list that holds member guards.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Guards {
+    /// The positions of the entries that are no member guard, ascending.
+    rest: Vec<u32>,
+    /// Per test, in the order the tests first attached.
+    tests: Vec<TestGuards>,
+}
+
+/// The member guards of one test on one node.
+#[derive(Clone, Debug)]
+pub(crate) struct TestGuards {
+    pub(crate) test: u8,
+    /// The positions of the guards no pop has fired, ascending.
+    open: Vec<u32>,
+    /// The verdict of the test on the node's whole set at the last replay
+    /// that could be kept (`Model::guard_learn`).
+    pub(crate) seen: Option<GuardSeen>,
+}
+
+/// A test's verdict on a node's whole set: the set's size and the node's
+/// primitive kinds it was taken on, and what admitted it (`None`: nothing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GuardSeen {
+    pub(crate) len: u32,
+    pub(crate) prim: u16,
+    pub(crate) by: Option<Admit>,
+}
+
+impl Guards {
+    pub(crate) fn rest(&self) -> &[u32] {
+        &self.rest
+    }
+
+    pub(crate) fn tests(&self) -> &[TestGuards] {
+        &self.tests
+    }
+
+    fn of(&mut self, test: u8) -> &mut TestGuards {
+        let at = match self.tests.iter().position(|t| t.test == test) {
+            Some(at) => at,
+            None => {
+                // Most nodes guard one test, and there are millions of
+                // nodes: grow by one (a `Vec` starts at four entries).
+                self.tests.reserve_exact(1);
+                self.tests.push(TestGuards {
+                    test,
+                    open: Vec::new(),
+                    seen: None,
+                });
+                self.tests.len() - 1
+            }
+        };
+        &mut self.tests[at]
+    }
+}
+
+impl TestGuards {
+    pub(crate) fn open(&self) -> &[u32] {
+        &self.open
+    }
 }
 
 fn slot(rule: &Cons, slots: usize) -> usize {
@@ -97,7 +178,12 @@ impl NodeConstraints {
 
     /// The position of `rule` when it is a member of the node's set.
     pub(crate) fn find(&self, rule: &Cons) -> Option<u32> {
-        let Some(index) = &self.index else {
+        let Some(index) = self
+            .more
+            .as_ref()
+            .map(|m| &m.index)
+            .filter(|i| !i.is_empty())
+        else {
             return self
                 .list
                 .iter()
@@ -143,9 +229,10 @@ impl NodeConstraints {
         }
         self.list.push(entry);
         let len = self.list.len();
-        let grow = match &self.index {
-            Some(index) => len * 2 > index.len(),
-            None => len > SCAN,
+        let slots = self.more.as_ref().map_or(0, |m| m.index.len());
+        let grow = match slots {
+            0 => len > SCAN,
+            _ => len * 2 > slots,
         };
         if grow {
             let mut index = vec![EMPTY; (len * 2).next_power_of_two()];
@@ -154,10 +241,68 @@ impl NodeConstraints {
                     place(&mut index, rule, i as u32);
                 }
             }
-            self.index = Some(Box::new(index));
-        } else if let (Some(index), Some(rule)) = (&mut self.index, self.list[at as usize].member())
-        {
-            place(index, rule, at);
+            self.more.get_or_insert_with(Default::default).index = index;
+        } else if let (Some(more), Some(rule)) = (
+            self.more.as_mut().filter(|m| !m.index.is_empty()),
+            self.list[at as usize].member(),
+        ) {
+            place(&mut more.index, rule, at);
+        }
+        // Rule GUARD-ONCE: a member guard joins its test's open guards; in
+        // a list that holds one, every other entry is of the rest.
+        match self.list[at as usize] {
+            Entry::Rule(Cons::Guard { test, .. }) => {
+                let more = self.more.get_or_insert_with(Default::default);
+                let guards = more.guards.get_or_insert_with(|| Guards {
+                    rest: (0..at).collect(),
+                    tests: Vec::new(),
+                });
+                guards.of(test).open.push(at);
+            }
+            _ => {
+                if let Some(guards) = self.more.as_mut().and_then(|m| m.guards.as_mut()) {
+                    guards.rest.push(at);
+                }
+            }
+        }
+    }
+
+    /// The list holds a member guard: its guards apart from the rest.
+    pub(crate) fn guards(&self) -> Option<&Guards> {
+        self.more.as_ref().and_then(|m| m.guards.as_ref())
+    }
+
+    /// A pop fired guards of test group `group`: of its first `upto` open
+    /// guards only `kept` stay open.
+    pub(crate) fn guards_fired(&mut self, group: usize, upto: usize, kept: &[u32]) {
+        let Some(guards) = self.more.as_mut().and_then(|m| m.guards.as_mut()) else {
+            return;
+        };
+        let open = &mut guards.tests[group].open;
+        open.splice(..upto, kept.iter().copied());
+    }
+
+    /// The kept verdict of `test` on this node's whole set.
+    pub(crate) fn guard_seen(&self, test: u8) -> Option<GuardSeen> {
+        self.guards()?.tests.iter().find(|t| t.test == test)?.seen
+    }
+
+    /// Keeps the verdict `seen` of `test`, a test of a member guard here.
+    pub(crate) fn set_guard_seen(&mut self, test: u8, seen: GuardSeen) {
+        if let Some(guards) = self.more.as_mut().and_then(|m| m.guards.as_mut()) {
+            if let Some(t) = guards.tests.iter_mut().find(|t| t.test == test) {
+                t.seen = Some(seen);
+            }
+        }
+    }
+
+    /// Negative control `guardonce-attach-fired`: the guard at `at` leaves
+    /// its test's open guards without a pop having fired it.
+    pub(crate) fn guard_close(&mut self, test: u8, at: u32) {
+        if let Some(guards) = self.more.as_mut().and_then(|m| m.guards.as_mut()) {
+            if let Some(t) = guards.tests.iter_mut().find(|t| t.test == test) {
+                t.open.retain(|&x| x != at);
+            }
         }
     }
 

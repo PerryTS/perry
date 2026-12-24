@@ -732,3 +732,69 @@ fn set_from_base64_reads_its_receiver_after_the_options_getter() {
     assert_ne!(options.get_nanbox_f64().to_bits(), before, "nothing moved");
     assert_eq!(join(view.get_nanbox_f64()), "9,9,9,9,9,9,9,9");
 }
+
+/// `valueOf`: the captured array (capture 1) loses its elements, a moving
+/// minor runs, then the captured number.
+extern "C" fn emptying_value_of(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let value = crate::closure::js_closure_get_capture_f64(closure, 0);
+    let array = crate::closure::js_closure_get_capture_f64(closure, 1);
+    let array = crate::value::js_nanbox_get_pointer(array) as *mut crate::array::ArrayHeader;
+    for i in 0..crate::array::js_array_length(array) {
+        crate::array::js_array_set_f64(array, i, 0.0);
+    }
+    crate::gc::gc_collect_minor();
+    value
+}
+
+/// `[7, { valueOf }, 5, 3]`, whose conversion answers 6 after a collection,
+/// and with `empties` after zeroing every element of the array.
+fn converting_array<'s>(scope: &'s RuntimeHandleScope, empties: bool) -> RuntimeHandle<'s> {
+    let object = operand(scope, 6.0);
+    let array = scope.root_nanbox_f64(pointer(array(&[7.0, 0.0, 5.0, 3.0]) as usize));
+    if empties {
+        let closure = crate::closure::js_closure_alloc(
+            crate::fn_info!(emptying_value_of, 0; with_declared(0)),
+            2,
+        );
+        crate::closure::js_closure_set_capture_f64(closure, 0, 6.0);
+        crate::closure::js_closure_set_capture_f64(closure, 1, array.get_nanbox_f64());
+        let value_of = scope.root_nanbox_f64(pointer(closure as usize));
+        let key = crate::string::js_string_from_bytes(b"valueOf".as_ptr(), 7);
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as *mut _,
+            key,
+            value_of.get_nanbox_f64(),
+        );
+    }
+    crate::array::js_array_set_f64(
+        crate::value::js_nanbox_get_pointer(array.get_nanbox_f64()) as *mut _,
+        1,
+        object.get_nanbox_f64(),
+    );
+    array
+}
+
+#[test]
+fn an_array_argument_is_read_from_its_root_after_a_conversion() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let addr = |empties| {
+        let array = converting_array(&scope, empties);
+        crate::value::js_nanbox_get_pointer(array.get_nanbox_f64())
+    };
+    // The constructor and a spread list every element before the first
+    // conversion; `Buffer.from` reads each element when it converts it.
+    for (empties, in_turn) in [(false, "7,6,5,3"), (true, "7,6,0,0")] {
+        let bytes = crate::buffer::js_uint8array_from_array(addr(empties) as *const _);
+        assert_eq!(join(pointer(bytes as usize)), "7,6,5,3");
+        let bytes = crate::buffer::js_uint8array_new(pointer(addr(empties) as usize));
+        assert_eq!(join(pointer(bytes as usize)), "7,6,5,3");
+        let bytes = crate::buffer::js_buffer_from_array(addr(empties) as *const _);
+        assert_eq!(join(pointer(bytes as usize)), in_turn);
+        assert_eq!(crate::math::js_math_min_array(addr(empties)), 3.0);
+        assert_eq!(crate::math::js_math_max_array(addr(empties)), 7.0);
+    }
+}

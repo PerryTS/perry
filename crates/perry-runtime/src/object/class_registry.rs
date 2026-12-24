@@ -20,20 +20,19 @@
 pub use super::class_handles::{
     fetch_handle_kind_probe, handle_method_dispatch, handle_own_property_names_dispatch,
     handle_property_dispatch, handle_property_set_dispatch, handle_prototype_dispatch,
-    handle_receiver_value, http_client_handle_kind_probe, http_incoming_body,
-    http_server_handle_kind_probe, js_register_fetch_handle_kind_probe,
-    js_register_handle_method_dispatch, js_register_handle_own_property_names_dispatch,
-    js_register_handle_property_dispatch, js_register_handle_property_set_dispatch,
-    js_register_handle_prototype_dispatch, js_register_http_client_handle_kind_probe,
-    js_register_http_server_handle_kind_probe, js_register_net_socket_handle_probe,
-    js_register_stream_expando_set, js_register_stream_handle_kind_probe,
-    js_register_stream_handle_probe, js_register_tls_handle_kind_probe, net_socket_handle_probe,
-    stream_expando_set, stream_handle_id, stream_handle_kind_probe, stream_handle_probe,
-    tls_handle_kind_probe, FetchHandleKindProbeFn, HandleMethodDispatchFn,
-    HandleOwnPropertyNamesDispatchFn, HandlePropertyDispatchFn, HandlePropertySetDispatchFn,
-    HandlePrototypeDispatchFn, HttpClientHandleKindProbeFn, HttpServerHandleKind,
-    HttpServerHandleKindProbeFn, NetSocketHandleProbeFn, StreamHandleKindProbeFn,
-    StreamHandleProbeFn, TlsHandleKindProbeFn,
+    handle_receiver_value, http_client_handle_kind_probe, http_server_handle_kind_probe,
+    js_register_fetch_handle_kind_probe, js_register_handle_method_dispatch,
+    js_register_handle_own_property_names_dispatch, js_register_handle_property_dispatch,
+    js_register_handle_property_set_dispatch, js_register_handle_prototype_dispatch,
+    js_register_http_client_handle_kind_probe, js_register_http_server_handle_kind_probe,
+    js_register_net_socket_handle_probe, js_register_stream_expando_set,
+    js_register_stream_handle_kind_probe, js_register_stream_handle_probe,
+    js_register_tls_handle_kind_probe, net_socket_handle_probe, stream_expando_set,
+    stream_handle_id, stream_handle_kind_probe, stream_handle_probe, tls_handle_kind_probe,
+    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandleOwnPropertyNamesDispatchFn,
+    HandlePropertyDispatchFn, HandlePropertySetDispatchFn, HandlePrototypeDispatchFn,
+    HttpClientHandleKindProbeFn, HttpServerHandleKind, HttpServerHandleKindProbeFn,
+    NetSocketHandleProbeFn, StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn,
 };
 use super::*;
 
@@ -64,8 +63,8 @@ mod dispatch;
 pub(crate) mod evaluation_heritage;
 pub(crate) mod inherited_evaluation;
 pub(crate) use evaluation_heritage::{
-    active_class_evaluation_parent, instance_pinned_constructing_class, is_self_heritage_value,
-    pin_instance_constructing_class, push_active_class_evaluation,
+    active_class_evaluation_parent, class_evaluation_is_active, instance_pinned_constructing_class,
+    is_self_heritage_value, pin_instance_constructing_class, push_active_class_evaluation,
 };
 #[cfg(test)]
 #[path = "class_registry/decl_method_slots_tests.rs"]

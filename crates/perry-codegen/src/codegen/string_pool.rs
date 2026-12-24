@@ -6,7 +6,7 @@ use crate::module::LlModule;
 use crate::strings::StringPool;
 use crate::types::{DOUBLE, I32, I64, I8, PTR, VOID};
 
-use super::ctor_arity::constructor_layout_params;
+use super::ctor_arity::{constructor_layout_params, imported_parent_ctor};
 use super::helpers::scoped_static_method_name;
 use super::spec_function_length;
 
@@ -205,6 +205,7 @@ pub(super) fn emit_string_pool(
     // `class.constructor.params.len()` (which is 0 for a no-own-ctor class) so
     // the registered `total_params` matches the emitted ctor's real signature.
     ctor_arity_overrides: &HashMap<String, u32>,
+    imported_class_ctors: &HashMap<String, super::opts::ImportedCtor>,
     closure_rest_params: &HashMap<u32, usize>,
     // Declared ABI arity for non-rest closures, used for runtime padding.
     closure_arities: &HashMap<u32, u32>,
@@ -366,7 +367,11 @@ pub(super) fn emit_string_pool(
         let mut named: Vec<(u32, String)> = Vec::new();
         for &(cid, class) in &local_classes {
             let class_name = &class.name;
-            if !class_name.starts_with("__AnonShape_") {
+            // The layouts of an object literal and of a module's `exports` are
+            // no class of the program. The runtime takes a named id for one:
+            // `console.log` printed the name, and `assert.deepStrictEqual`
+            // held the prototypes different.
+            if !class_name.starts_with("__AnonShape_") && !class.is_declared_keys_record() {
                 // #5592: prefer the recorded JS name when the registration
                 // key was uniquified (e.g. a second `C = class {…}`).
                 let js_name = class_display_names
@@ -1199,6 +1204,13 @@ pub(super) fn emit_string_pool(
         let ctor_rest_fixed = shape_params
             .and_then(|params| params.iter().position(|p| p.is_rest))
             .map_or(-1, |rest_idx| rest_idx as i64);
+        let imported_parent = imported_parent_ctor(class, classes, imported_class_ctors)
+            .map(|(_, ctor)| ctor)
+            .filter(|ctor| ctor.param_count == ctor_params as usize);
+        if let Some((ctor, fixed)) = imported_parent.and_then(|c| Some((c, c.fixed_params()?))) {
+            let lists = (ctor.has_synthetic_arguments, ctor.has_rest);
+            ctor_flag_regs.push((cid, lists.0, lists.1, fixed as i64));
+        }
         // Record the ctor's trailing-param shape so the `super(...spread)`
         // apply path forwards the flat spread args and packs the trailing slot:
         // a synthesized `arguments` slot receives ALL args (from index 0), a

@@ -15,7 +15,7 @@ pub(super) fn queue_thread_result(
     queue_thread_result_with_mode(owner, promise_usize, result, false);
 }
 
-fn queue_thread_result_with_mode(
+pub(super) fn queue_thread_result_with_mode(
     owner: crate::agent::AgentId,
     promise_usize: usize,
     result: SerializedValue,

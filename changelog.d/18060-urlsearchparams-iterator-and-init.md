@@ -1,0 +1,2 @@
+- `[...params]`, `for…of`, destructuring, `Array.from`, `new Map` and `Object.fromEntries` over a `URLSearchParams` call the `[Symbol.iterator]` it has: one a subclass declares, one put on the object, or a replaced prototype one. They walked the stored list. They still do while the method and the iterator's `next` are the built-in ones, and `Array.from` and spread take about 40 % fewer instructions.
+- A pair that user code adds to a `URLSearchParams` while its constructor reads the argument stays in the list. It was lost.

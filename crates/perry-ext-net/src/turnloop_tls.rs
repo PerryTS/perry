@@ -367,6 +367,9 @@ impl TlsSession {
         for _ in 0..4096 {
             let action = match &mut self.session {
                 Session::Client(c) => step(c.as_mut(), &mut self.buffers),
+                Session::Server(s) if perry_tls_session::needs_header(s, &self.buffers.input) => {
+                    break;
+                }
                 Session::Server(s) => step(s.as_mut(), &mut self.buffers),
             };
             if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
@@ -400,7 +403,10 @@ fn step<E: Endpoint>(tls: &mut E, b: &mut Buffers) -> Action {
     let mut discard = discard;
     let action = match state {
         Err(error) => {
-            b.failed = Some(node_message(&error));
+            b.failed = Some(match perry_tls_session::not_tls_code(&error, &b.input) {
+                Some(code) => format!("{code}: {error}"),
+                None => node_message(&error),
+            });
             Action::Blocked
         }
         Ok(ConnectionState::EncodeTlsData(mut encode)) => {
@@ -655,14 +661,13 @@ pub fn node_code(error: &rustls::Error) -> &'static str {
 /// Construct a pure client codec for an independently owned phase-C transport.
 /// The caller stores this session in its existing connection record and owns
 /// all driver submissions; this function has no transport or JS side effects.
-/// Without a `ca` the platform's roots are trusted; an empty one trusts nothing.
 pub fn open_client_session(
     servername: &str,
     verify: bool,
     alpn: Vec<Vec<u8>>,
-    ca: Option<Vec<Vec<u8>>>,
+    context: crate::ClientContext,
 ) -> Result<TlsSession, String> {
-    let config = crate::tls::TlsClientConfigData::for_alpn(alpn, ca);
+    let config = crate::tls::TlsClientConfigData::for_alpn(alpn, context);
     let config = crate::tls::build_client_config(verify, Some(&config))?;
     TlsSession::client(config, server_name(servername)?)
 }

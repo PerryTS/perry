@@ -17,15 +17,25 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     if closure.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
     let err = js_closure_get_capture_f64(closure, 1);
     let bits = err.to_bits();
     if bits != TAG_UNDEFINED && bits != TAG_NULL {
-        set_hidden_value(stream, hidden_error_key(), err);
+        let err = scope.root_nanbox_f64(err);
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            hidden_error_key(),
+            err.get_nanbox_f64(),
+        );
         let error = super::literal_string_value(b"error");
-        let _ = super::event_emitter::emit_stream_event(stream, error, &[err]);
+        let _ = super::event_emitter::emit_stream_event(
+            stream.get_nanbox_f64(),
+            error,
+            &[err.get_nanbox_f64()],
+        );
     }
-    super::mark_stream_closed_and_emit_close(stream);
+    super::mark_stream_closed_and_emit_close(stream.get_nanbox_f64());
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -90,29 +100,49 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     }
     set_hidden_value(stream, Slot::Destroyed, f64::from_bits(TAG_TRUE));
     super::refresh_readable_aborted_flag(stream);
+    // node's `state.errored`, which cancels a request's queued 'end'. The
+    // `_destroy` callback comes too late: it waits for the socket.
+    if crate::value::js_is_truthy(err) != 0 && super::http_incoming::is_incoming_message(stream) {
+        set_hidden_value(stream, hidden_error_key(), err);
+    }
     // A native-payload stream releases its codec now, before any event is
     // queued: the native memory returns at once, not at the next sweep, and
     // a still-queued step finds the stream destroyed (STREAM-PAYLOAD §2).
     super::native_hooks::release_on_destroy(stream);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = [stream, err].map(|value| scope.root_nanbox_f64(value));
+    // node's `destroy(err)`: `errored` reads the first error at once.
+    if err.to_bits() != TAG_UNDEFINED
+        && err.to_bits() != TAG_NULL
+        && super::errored_value(stream).is_none()
+    {
+        set_hidden_value(stream, Slot::DestroyError, err);
+    }
+    super::write_state::queue_error_buffer(rooted[0].get_nanbox_f64());
+    let [stream, err] = rooted.map(|value| value.get_nanbox_f64());
     if let Some(destroy) = get_hidden_value(stream, super::STREAM_DESTROY_KEY) {
         if super::is_callable_value(destroy) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let stream = scope.root_nanbox_f64(stream);
+            let err = scope.root_nanbox_f64(err);
+            let destroy = scope.root_nanbox_f64(destroy);
             let cb = js_closure_alloc(
                 crate::fn_info!(ns_destroy_option_done, 1; with_declared(1)),
                 2,
             );
-            js_closure_set_capture_f64(cb, 0, stream);
-            js_closure_set_capture_f64(cb, 1, err);
+            js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
+            js_closure_set_capture_f64(cb, 1, err.get_nanbox_f64());
             let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
-            let destroy_arg = if err.to_bits() == TAG_UNDEFINED {
+            let destroy_arg = if err.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
                 f64::from_bits(TAG_NULL)
             } else {
-                err
+                err.get_nanbox_f64()
             };
             let args = [destroy_arg, cb_value];
             unsafe {
                 let _ = crate::closure::native_call_value_this(
-                    destroy,
-                    crate::closure::JsThis::from_f64(stream),
+                    destroy.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
                     args.as_ptr(),
                     args.len(),
                 );
@@ -128,9 +158,10 @@ pub(super) extern "C" fn ns_destroy1(
     this: crate::closure::JsThis,
     err: f64,
 ) -> f64 {
-    let stream = this_value(closure, this);
-    destroy_stream(stream, err);
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(this_value(closure, this));
+    destroy_stream(stream.get_nanbox_f64(), err);
+    stream.get_nanbox_f64()
 }
 
 /// `stream.destroyed` property getter on typed stream instances.
@@ -146,6 +177,8 @@ pub extern "C" fn js_node_stream_method_destroy(stream_handle: i64, err: f64) ->
     if let Some(result) = crate::fs_hook_slots::utf8_stream_destroy_value(stream) {
         return result;
     }
-    destroy_stream(stream, err);
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    destroy_stream(stream.get_nanbox_f64(), err);
+    stream.get_nanbox_f64()
 }

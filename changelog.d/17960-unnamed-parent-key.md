@@ -1,0 +1,1 @@
+A class that extends or constructs a built-in class (`Readable`, `AsyncResource`, `Request`, `Promise`, ...) no longer gets another file's class of the same name, when this file imports only a subclass of that class (#17836).

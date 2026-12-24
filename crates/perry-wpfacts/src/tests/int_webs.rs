@@ -112,6 +112,34 @@ fn the_costs_are_the_targets() {
     );
 }
 
+/// `hi` holds elements or `undefined`, so it is no member; the operations it
+/// shares with the web of `lo` and `m` are integer ones all the same.
+#[test]
+fn a_bound_that_may_be_undefined_is_no_double_partner() {
+    let search = |hi: &str| {
+        format!(
+            "function lower(a: Uint32Array, g: number, k: number): number {{
+                let lo = 0, hi = {hi};
+                while (lo < hi) {{
+                    const m = (lo + hi) >>> 1;
+                    if (a[g + 2 + m] < k) lo = m + 1; else hi = m;
+                }}
+                return lo;
+            }}
+            const a = new Uint32Array(64);
+            let s = 0;
+            for (let i = 0; i < 9; i++) s += lower(a, i, i + 1);
+            console.log(s);"
+        )
+    };
+    let reps = |hi: &str| -> Vec<String> { webs(&search(hi)).into_iter().map(|w| w.1).collect() };
+    let element = reps("a[g + 1]");
+    assert!(element.iter().any(|r| r == "i64"), "{element:?}");
+    // A bound that may be a fraction stays a double partner.
+    let fraction = reps("a[g + 1] / 2");
+    assert!(!fraction.iter().any(|r| r == "i64"), "{fraction:?}");
+}
+
 /// `receiveAndExtend` of jpeg-js: a parameter that is passed on as a double
 /// and used by two shifts. The double form pays ToInt32 at each shift (a
 /// range test and a branch beside the convert), so the web stays integer.

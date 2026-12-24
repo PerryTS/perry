@@ -119,6 +119,12 @@ impl Drop for NativeRootsPin {
 /// yes where the emitter says no, the compile fails outright; the emitter is
 /// the authority and this must not be looser than it.
 pub(crate) fn set_native_roots_for_target(triple: &str) {
+    NATIVE_ROOTS_TARGET_OK.with(|c| c.set(native_roots_for_target(triple)));
+}
+
+/// The decision [`set_native_roots_for_target`] records, for a reader that
+/// runs before any module of the program is compiled.
+pub(crate) fn native_roots_for_target(triple: &str) -> bool {
     // aarch64/arm64 and x86_64 only, mirroring gc_map's `arch_supported`.
     let arch_ok = (triple.starts_with("aarch64")
         || triple.starts_with("arm64")
@@ -137,7 +143,7 @@ pub(crate) fn set_native_roots_for_target(triple: &str) {
         target_os_of(triple),
         Some("macos" | "ios" | "tvos" | "watchos" | "visionos" | "windows" | "linux")
     );
-    NATIVE_ROOTS_TARGET_OK.with(|c| c.set(arch_ok && windows_ok && reader_ok));
+    arch_ok && windows_ok && reader_ok
 }
 
 thread_local! {

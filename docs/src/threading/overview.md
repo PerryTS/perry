@@ -181,6 +181,32 @@ This eliminates data races by design. If you need to aggregate results, use the 
 {{#include ../../examples/runtime/thread_snippets.ts:overview-reduce-instead}}
 ```
 
+The same rule covers every function the closure calls, directly or through other
+functions. File-level variables belong to the main thread: a worker may not write
+one, and may not use one that holds an object, an array or another heap value.
+
+```text
+let total = 0;
+function add(n: number) { total += n; return n; }
+
+// COMPILE ERROR: function `add` writes file-level variable `total`,
+// and a worker thread calls it (spawn -> add)
+spawn(() => add(1));
+```
+
+When the compiler cannot tell which function is called (a callback, a function taken
+from an object), the access throws a `TypeError` on the worker before anything is
+read or written. An error the worker does not catch rejects the `spawn` promise; in
+`parallelMap` and `parallelFilter` it is thrown to the caller. Class static fields
+follow the same rule, except that a string or BigInt in one can still be read.
+
+Functions, classes, and file-level numbers, booleans, strings and BigInts that are
+never reassigned stay usable. A number or boolean that the main thread reassigns can
+be read, but a worker may or may not see later changes. A reassigned string or BigInt
+counts as a heap value.
+
+To share memory between threads, use `SharedArrayBuffer` with `Atomics`.
+
 The one explicit shared-state escape hatch is `SharedArrayBuffer`: a SAB captured
 into a `spawn` / `parallelMap` closure aliases the same physical bytes across
 agents, and the `Atomics` API (including a real blocking `Atomics.wait` /

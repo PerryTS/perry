@@ -1093,3 +1093,56 @@ fn abort_keys_follow_a_signal_moved_by_a_copying_minor() {
     );
     assert_eq!(aborts[&after], vec![7]);
 }
+
+/// `fetch` allocates its body stream before it submits. A collection there can
+/// move the signal, and the engine must be given the address it has afterwards.
+#[test]
+fn a_fetch_submits_its_signals_address_after_the_stream_allocation() {
+    use crate::streams::pipe_gc::{arm, armed, Point};
+    let _owner = super::become_the_owner_for_test();
+    crate::test_runtime::initialize();
+    struct RestoreGc(i32);
+    impl Drop for RestoreGc {
+        fn drop(&mut self) {
+            perry_runtime::gc::js_gc_write_barriers_emitted(0);
+            perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
+        }
+    }
+    let _restore = RestoreGc(perry_runtime::gc::js_gc_force_evacuation_test_override(1));
+    perry_runtime::gc::js_gc_write_barriers_emitted(1);
+
+    // Accepts nothing: the request only has to be in flight.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let url = scope.root_string_ptr(perry_runtime::js_string_from_bytes(
+        url.as_ptr(),
+        url.len() as u32,
+    ));
+    use perry_runtime::event_target_hook_slots as events;
+    let controller = scope.root_raw_mut_ptr(events::js_abort_controller_new());
+    let signal = scope.root_raw_mut_ptr(events::js_abort_controller_signal(
+        controller.get_raw_mut_ptr(),
+    ));
+    let address = || signal.get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as usize;
+    let before = address();
+    unsafe extern "C" {
+        fn js_fetch_set_pending_signal(signal: f64);
+    }
+    arm(Point::NativeReadable);
+    unsafe {
+        js_fetch_set_pending_signal(perry_runtime::value::js_nanbox_pointer(before as i64));
+        crate::fetch::js_fetch_with_options(
+            url.get_raw_const_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+    }
+    assert!(!armed(), "the fetch must reach the collection point");
+    assert_ne!(before, address(), "the collection must move the signal");
+    assert_eq!(
+        super::abort_signal(address(), 0),
+        1,
+        "an abort must find the request under the signal's current address"
+    );
+}

@@ -121,6 +121,11 @@ impl Model {
     /// ENUM3: `n`, field `a` of `t`, is an enumerable own property: the
     /// keyed stores `t`'s for-in keys decide store under it too.
     pub(crate) fn enum_key_mark(&mut self, n: NodeId, t: Tok, a: Atom) {
+        // A [[Set]] of a key born non-enumerable and non-configurable
+        // changes its value alone (`born_fixed_enum`).
+        if self.born_fixed_enum(t, a) {
+            return;
+        }
         if !self.nodes[n as usize].enum_key() {
             self.nodes[n as usize].set_enum_key(true);
             if super::own_read::enum_diag()
@@ -162,7 +167,50 @@ impl Model {
     /// function's `prototype`, `name`, `length` (10.2.6, 10.2.9, 10.2.10),
     /// an array's `length` (10.4.2.2): definitions `field_r` makes.
     pub(crate) fn enum_own(&self, t: Tok, f: NodeId, a: Atom) -> bool {
-        self.nodes[f as usize].enum_key() || self.is_num_atom(a) || self.is_escaped(t)
+        self.nodes[f as usize].enum_key()
+            || self.is_num_atom(a)
+            || self.is_escaped(t) && !self.born_fixed_enum(t, a)
+    }
+
+    /// R-FNPROTO-NOENUM: `t` is a function object born with an own
+    /// `prototype`: a function declaration or expression (ECMA-262 10.2.5
+    /// MakeConstructor step 5: { [[Enumerable]]: false, [[Configurable]]:
+    /// false }), a generator or an async generator function (15.5.x, 15.6.x
+    /// InstantiateGeneratorFunctionObject & co.: the same two attributes).
+    /// Not an arrow, a method, an accessor, an async function, a bound or a
+    /// built-in function: those have no own `prototype` until a store makes
+    /// one, enumerable and configurable (10.1.9.2 step 2.e
+    /// CreateDataProperty). Not a generator's step closure, which stands for
+    /// the generator object. The test is the kind gen registered
+    /// (`Model::born_proto_fns`).
+    pub(crate) fn born_proto_fn(&self, t: Tok) -> bool {
+        let TokKind::Func(f, _) = self.toks[t as usize] else {
+            return false;
+        };
+        let fi = &self.funcs[f as usize];
+        (self.born_proto_fns.contains(&f) || self.fnproto_noenum_sabotage == 1 && fi.lexical_this)
+            && !fi.gen_step()
+    }
+
+    /// R-FNPROTO-NOENUM: key `a` of `t` is non-enumerable and
+    /// non-configurable from `t`'s birth: the `prototype` of a function born
+    /// with it (`born_proto_fn`) or of a class constructor
+    /// (`final_class_proto`). No [[DefineOwnProperty]] changes
+    /// [[Enumerable]] of a non-configurable property (10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor step 5) and [[Delete]] refuses it
+    /// (10.1.10), so for the object's whole life, also in unknown code's
+    /// hands, no enumeration yields the key (14.7.5.10
+    /// %ForInIteratorPrototype%.next, 7.3.23 EnumerableOwnProperties, 7.3.26
+    /// CopyDataProperties, 20.1.2.1 Object.assign, 25.5.2
+    /// SerializeJSONObject: own [[Enumerable]] keys only; an own
+    /// non-enumerable key also hides an inherited one of its name from a
+    /// for-in). A function's `name` and `length` and the `constructor` of
+    /// its default prototype object are born non-enumerable but
+    /// configurable (10.2.9, 10.2.10, 10.2.5 step 4.b): unknown code may
+    /// redefine them enumerable (`enum_own`'s escape arm).
+    pub(crate) fn born_fixed_enum(&self, t: Tok, a: Atom) -> bool {
+        self.atoms[a as usize] == "prototype"
+            && (self.born_proto_fn(t) || self.final_class_proto(t, a))
     }
 
     /// Key `a` of `t` (field `n`) passed `enum_own`: every spread of `t`
@@ -188,7 +236,10 @@ impl Model {
         self.enum_lost_widen(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
-            if self.nodes[f as usize].enum_key() || self.is_num_atom(a) {
+            if self.nodes[f as usize].enum_key()
+                || self.is_num_atom(a)
+                || self.born_fixed_enum(t, a)
+            {
                 continue;
             }
             if let Some(&e) = self.enum_key_fields.get(&t) {
@@ -348,7 +399,8 @@ impl Model {
             // read the slot (`Promise.prototype.then` hands on
             // [[PromiseResult]], 27.2.5.4 PerformPromiseThen): what it holds
             // leaves with `t` (`escape_inner`), a slot made later too.
-            if let Some(&r) = self.escaped.get(&t) {
+            // (a host object's: `held_state_sink`).
+            if let Some(&r) = self.escaped.get(&t).or_else(|| self.held_state.get(&t)) {
                 self.cons(n, Cons::TopSink { reason: r });
             }
             return n;

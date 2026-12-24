@@ -180,7 +180,7 @@ mod proven_view_guarded;
 mod range_facts;
 mod regex_literal;
 mod strings;
-mod typed_feedback;
+pub(crate) mod typed_feedback;
 mod url_helpers;
 mod v8_interop;
 pub(crate) mod wpfacts_access;
@@ -199,9 +199,9 @@ pub(crate) use buffer_access::{
 pub(crate) use buffer_views::{
     alias_buffer_view_slot, attach_buffer_view_facts, attach_buffer_view_pointer_state_for_expr,
     buffer_access_materialization_reason, buffer_view_lowered_value, downgrade_buffer_alias,
-    downgrade_buffer_aliases_in_expr, invalidate_buffer_view_pointer,
-    invalidate_native_owned_views_for_dispose, native_arena_canonical_owner_id,
-    record_native_arena_owner_assignment, update_buffer_view_for_assignment,
+    downgrade_buffer_aliases_in_expr, end_buffer_view_at_assignment,
+    invalidate_buffer_view_pointer, invalidate_native_owned_views_for_dispose,
+    native_arena_canonical_owner_id, record_native_arena_owner_assignment,
 };
 pub(crate) use channel::{
     extract_array_of_object_shape, lower_channel_reduction, try_match_channel_reduction,
@@ -222,8 +222,8 @@ pub(crate) use i32_fast_path::{
     bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
     flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
     is_exact_int32_write, is_known_i32_range, lower_expr_as_i32, lower_expr_native,
-    lower_imul_operand_i32, lower_packed_u32_loop_index_get, try_flat_const_2d_int,
-    try_lower_flat_const_index_get,
+    lower_imul_operand_i32, lower_packed_u32_loop_index_get, selection_lowers_as_i32,
+    try_flat_const_2d_int, try_lower_flat_const_index_get,
 };
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
@@ -1498,6 +1498,8 @@ pub(crate) struct FnCtx<'a> {
     pub nopoll_resumed_init: Option<usize>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
+    /// R-TA-RESOLVE-ONCE: the bindings whose element base is known.
+    pub ta_resolves: crate::expr::ta_resolve::Resolves,
     /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
     pub ta_hold_regions: Vec<crate::expr::ta_hold::Region>,
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
@@ -3583,6 +3585,7 @@ pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
 pub(crate) mod exact_local;
+pub(crate) mod fixed_owner;
 pub(crate) mod heal_holder;
 pub(crate) mod held_extent;
 pub(crate) mod held_len;
@@ -3623,6 +3626,7 @@ mod ptr_numarray_access;
 pub(crate) mod ta_element_read;
 pub(crate) mod ta_hold;
 mod ta_param_f64_read;
+pub(crate) mod ta_resolve;
 mod toint32;
 #[cfg(test)]
 mod toint32_tests;
@@ -3639,6 +3643,7 @@ pub(crate) use index_get::{
     packed_f64_loop_index_parts,
 };
 pub(crate) use masked_window::masked_window_fact_for_index;
+pub(crate) mod builtin_write_guard;
 /// Rooting coverage for the computed-store arms the TS corpora cannot reach
 /// (#7637, #7638, #7639) — see the module header for why they cannot.
 #[cfg(test)]
@@ -5496,6 +5501,8 @@ mod compare_chain_tests;
 #[cfg(test)]
 mod byte_scanning_tests;
 
+#[cfg(test)]
+mod buffer_view_assignment_tests;
 #[cfg(test)]
 mod byte_prepass_tests;
 

@@ -54,6 +54,8 @@ mod let_object_facts;
 mod let_scalar_new;
 #[cfg(test)]
 mod let_scalar_new_locals_tests;
+#[cfg(test)]
+mod let_scalar_new_param_tests;
 mod let_stmt;
 mod let_stmt_facts;
 #[cfg(test)]
@@ -493,6 +495,22 @@ fn lower_return_expr(ctx: &mut FnCtx<'_>, expr: &perry_hir::Expr) -> Result<Stri
 }
 
 pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
+    if let Some(border) = perry_hir::CopiedFrame::of(stmt) {
+        match border {
+            perry_hir::CopiedFrame::Start(func) => {
+                let symbol = ctx.func_names.get(&func).cloned().ok_or_else(|| {
+                    anyhow::anyhow!("statements copied from function {func}, which has no symbol")
+                })?;
+                ctx.func.enter_copied_frame(&symbol);
+            }
+            perry_hir::CopiedFrame::End => ctx.func.leave_copied_frame(),
+            perry_hir::CopiedFrame::Emptied => {
+                ctx.block().call_void("llvm.trap", &[]);
+                ctx.block().unreachable();
+            }
+        }
+        return Ok(());
+    }
     // A receiver run is straight-line code; it never enters or
     // leaves a branch, a loop or a handler.
     let straight = matches!(stmt, Stmt::Expr(_) | Stmt::Let { .. } | Stmt::Return(_, _));
@@ -513,6 +531,9 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     }
     if held {
         crate::expr::ta_hold::exit_loop(ctx);
+    }
+    if lowered.is_ok() {
+        crate::expr::ta_resolve::declared(ctx, stmt);
     }
     if !straight {
         crate::expr::layout_read::end_run(ctx);

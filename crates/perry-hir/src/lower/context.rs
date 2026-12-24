@@ -1020,6 +1020,14 @@ impl LoweringContext {
             || self.lookup_class(name).is_some()
     }
 
+    /// Is the local `local` typed as the builtin class `class`? A type holds
+    /// only a name, and a class, import or function that binds the name in the
+    /// program is what the name means.
+    pub(crate) fn local_is_builtin_instance(&self, local: &str, class: &str) -> bool {
+        matches!(self.lookup_local_type(local), Some(Type::Named(name)) if name == class)
+            && !self.shadows_unqualified_global(class)
+    }
+
     pub(crate) fn lookup_local_type(&self, name: &str) -> Option<&Type> {
         self.locals.lookup_type(name)
     }
@@ -2061,6 +2069,15 @@ impl LoweringContext {
             }
         }
         self.functions.truncate(mark);
+    }
+
+    /// Whether the code being lowered runs at most once: module code outside
+    /// every function, class, block and loop. `false` says nothing.
+    pub(crate) fn runs_once(&self) -> bool {
+        self.scope_depth == 0
+            && self.inside_block_scope == 0
+            && self.current_class_scope_depth.is_none()
+            && !self.in_module_loop
     }
 
     /// Enter a nested block scope for `{ ... }`, `if`/`else`, loop body, etc.

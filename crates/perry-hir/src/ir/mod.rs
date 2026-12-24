@@ -86,12 +86,12 @@ pub use decl::{
 };
 
 // ---- stmt.rs ----
-pub use stmt::{CatchClause, Stmt, SwitchCase};
+pub use stmt::{CatchClause, CopiedFrame, Stmt, SwitchCase};
 
 // ---- expr.rs ----
 pub use expr::{
     ArrayBirthLayout, ArrayLikeSource, BirthLayout, BoxedPrimitiveKind, ClassFreshStaticInit, Expr,
-    ObjectPart, PathWin32Method, ProcessStdinLifecycleMethod, WithSetFallback,
+    ObjectPart, PathWin32Method, ProcessStdinLifecycleMethod, ValueKinds, WithSetFallback,
 };
 
 // ---- ops.rs ----

@@ -184,7 +184,6 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
     if p::server_link(owner.get()).is_ok() {
         match event.kind {
             tl::NET_ACCEPT => server::accepted(owner.get(), completion),
-            tl::NET_CLOSED => server::listener_closed(owner.get(), event),
             tl::NET_ERROR => {
                 // SAFETY: The retained link belongs to this agent; projection checks family/open
                 // lifecycle, and field/core access ends before allocation or JS.
@@ -332,7 +331,9 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
             }
         }
         tl::NET_TIMER => {
-            events::emit(owner.get(), "timeout", &[]);
+            if !super::payload_tls::timed_out(owner.get()) {
+                events::emit(owner.get(), "timeout", &[]);
+            }
         }
         // SAFETY: The runtime keeps the completion and its spans valid until this sink returns.
         tl::NET_LOOKUP => super::payload_lookup::resolved(owner.get(), unsafe { event.bytes() }),
@@ -486,6 +487,9 @@ pub(crate) fn eof(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
+    if super::payload_tls::handshaking(link) {
+        return super::payload_tls::hang_up(owner.get());
+    }
     // SAFETY: Receipt only marks the callback-free transport state. Deliver
     // end on the existing generation-bound nextTick, like endReadableNT,
     // so promise continuations cannot overtake the deferred writable end.
@@ -656,27 +660,37 @@ unsafe extern "C" fn eof_end_tick(closure: *const RawClosureHeader, _: JsThis) -
 pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    // Most writes have no JS acknowledgement. Keep this callback-free window
-    // on the proven payload: no user Vec, callback roots or provider lookup.
-    // SAFETY: The receiver is rooted and projection validates its agent, family and open lifecycle;
-    // the pointer is consumed before allocation/JS or freshly projected afterward.
-    unsafe {
-        if let Ok(window) = np::project::<p::SocketPayload>(owner.get(), &p::SOCKET) {
-            let payload = &mut *window.payload;
-            if user == 0
-                && !payload.ext.tls_parent
-                && payload.ext.coalesced_users.is_empty()
-                && !payload.ext.need_drain
-                && payload.ext.drain_end.is_none()
-            {
-                if tl::link_snapshot_handle(&mut payload.core, window.link).is_none() {
-                    return;
-                }
-                payload.ext.bytes_written = payload.ext.bytes_written.saturating_add(len as u64);
-                payload.ext.queued = queued.saturating_add(payload.ext.cork_bytes.len());
-                socket::refresh_timeout_proven(payload, window.link);
+    // SAFETY: The rooted receiver is checked for family and open lifecycle.
+    // No native borrow survives callback dispatch.
+    if let Ok(window) = unsafe { np::project::<p::SocketPayload>(owner.get(), &p::SOCKET) } {
+        let link = window.link;
+        // SAFETY: The projection is live until allocation or JS.
+        let payload = unsafe { &mut *window.payload };
+        if !payload.ext.tls_parent
+            && (user == 0 || payload.ext.tls.is_none())
+            && payload.ext.coalesced_users.is_empty()
+            && !payload.ext.need_drain
+            && payload.ext.drain_end.is_none()
+        {
+            if tl::link_snapshot_handle(&mut payload.core, link).is_none() {
                 return;
             }
+            payload.ext.bytes_written = payload.ext.bytes_written.saturating_add(len as u64);
+            payload.ext.queued = queued.saturating_add(payload.ext.cork_bytes.len());
+            socket::refresh_timeout_proven(payload, link);
+            if user != 0 {
+                let resource = if sync {
+                    None
+                } else {
+                    Some(scope.root_nanbox(p::record_get(window.state, provider::TCP)))
+                };
+                let callback =
+                    scope.root_nanbox(socket::take_callback_from_state(&scope, window.state, user));
+                call_write_callback(callback.get(), resource.as_ref());
+                // The callback itself can end, destroy or reopen the socket.
+                finish_drained_end(owner.get(), link);
+            }
+            return;
         }
     }
     let link = socket::link(owner.get());
@@ -735,29 +749,32 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
     // Node emits drain before the completed write callbacks. They are already
     // successful completions, including if the drain listener closed its old
     // transport; none of these calls projects the possibly replaced payload.
-    let null = f64::from_bits(JsValue::NULL.bits());
     for callback in callbacks {
-        if !socket::is_callback(callback.get()) {
-            continue;
-        }
-        if sync {
-            // Node's `onwrite` for a write the kernel took at once defers
-            // `afterWrite` with `process.nextTick`. The transport already
-            // queued that tick inside the caller's `write()`
-            // (`turnloop_net::transport::post_whole`), and this completion
-            // runs in it: the real queued TickObject owns the job's async
-            // context, hooks and exception restoration, so the callback is a
-            // plain call, not a second TickObject.
-            events::call(callback.get(), JsThis::UNDEFINED, &[null]);
-        } else {
-            events::call_in(resource.get(), callback.get(), JsThis::UNDEFINED, &[null]);
-        }
+        call_write_callback(callback.get(), (!sync).then_some(&resource));
     }
+    finish_drained_end(owner.get(), link);
+}
+
+fn call_write_callback(callback: f64, resource: Option<&perry_ffi::TransientRootedNanbox>) {
+    if !socket::is_callback(callback) {
+        return;
+    }
+    let null = f64::from_bits(JsValue::NULL.bits());
+    if let Some(resource) = resource {
+        events::call_in(resource.get(), callback, JsThis::UNDEFINED, &[null]);
+    } else {
+        // A synchronous write already runs in the TickObject queued by
+        // post_whole. That tick owns its hooks, context and exception restoration.
+        events::call(callback, JsThis::UNDEFINED, &[null]);
+    }
+}
+
+fn finish_drained_end(owner: f64, link: OwnerLink) {
     // The last acknowledged write completes an end() the transport could not
     // shut down (a pipe drains instead).
     if snapshot(link).is_some() {
         if let Some(user) = socket::take_drained_end(link) {
-            shutdown(owner.get(), user);
+            shutdown(owner, user);
         }
     }
 }
@@ -853,25 +870,25 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
                 // returns; these reads do not retain the borrowed metadata.
                 unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
             ));
-            let group = scope.root_nanbox(p::record_get(state.get(), "serverGroup"));
-            p::record_set(record.get(), "serverGroup", group.get());
         }
-        socket::cache_before_release(owner.get(), link);
+        socket::prepare_release(owner.get(), link);
         if own != link {
-            socket::cache_before_release(parent.get(), link);
+            socket::prepare_release(parent.get(), link);
             let parent_state = scope.root_nanbox(socket::state(parent.get()));
             let parent_record = scope.root_nanbox(closed::record(
                 // SAFETY: The runtime keeps the completion and its spans valid until this sink
                 // returns; these reads do not retain the borrowed metadata.
                 unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
             ));
-            let group = scope.root_nanbox(p::record_get(parent_state.get(), "serverGroup"));
-            p::own_set(parent_record.get(), "serverGroup", group.get());
             provider::capture_socket(parent_state.get(), parent_record.get());
             closed::append(parent_state.get(), parent_record.get());
         }
         let error = scope.root_nanbox(socket::error("ERR_STREAM_DESTROYED", "Socket is closed"));
         socket::cancel_callbacks(owner.get(), state.get(), error.get());
+        socket::leave_server(owner.get());
+        if own != link {
+            socket::leave_server(parent.get());
+        }
         provider::capture_socket(state.get(), record.get());
         super::native_transport::release_codec(owner.get());
         // The driver already retired this handle. No close is submitted here.
@@ -891,10 +908,11 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
                 // returns; these reads do not retain the borrowed metadata.
                 unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
             ));
-            socket::cache_before_release(owner.get(), link);
+            socket::prepare_release(owner.get(), link);
             let error =
                 scope.root_nanbox(socket::error("ERR_STREAM_DESTROYED", "Socket is closed"));
             socket::cancel_callbacks(owner.get(), state.get(), error.get());
+            socket::leave_server(owner.get());
             provider::capture_socket(state.get(), record.get());
         }
         // The driver resource belongs to the parent. Dispose the wrapper's
@@ -918,11 +936,6 @@ fn emit_socket_closed(owner: f64, record: f64) {
     } else {
         p::undefined()
     });
-    let group = scope.root_nanbox(if record_exists {
-        p::record_get(record.get(), "serverGroup")
-    } else {
-        p::undefined()
-    });
     let had_error = !JsValue::from_bits(error.get().to_bits()).is_undefined()
         && !JsValue::from_bits(error.get().to_bits()).is_null();
     let resource = scope.root_nanbox(if record_exists {
@@ -930,7 +943,6 @@ fn emit_socket_closed(owner: f64, record: f64) {
     } else {
         p::undefined()
     });
-    server::child_closed(owner.get(), group.get());
     let had_handle = !record_exists
         || p::record_get(record.get(), "hadHandle").to_bits() != JsValue::FALSE.bits();
     let args = if had_handle {

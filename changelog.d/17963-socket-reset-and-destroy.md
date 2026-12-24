@@ -1,0 +1,1 @@
+`socket.resetAndDestroy()` closes a TCP connection with RST, so the peer gets ECONNRESET. It closed like `destroy()`, which looks like a normal end. It waits for a connection in progress, reports ERR_SOCKET_CLOSED on a socket that never connected, and throws ERR_INVALID_HANDLE_TYPE on a pipe or TLS socket.

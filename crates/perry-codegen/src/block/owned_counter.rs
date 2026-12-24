@@ -19,6 +19,7 @@ pub(crate) struct OwnedCounter {
     cold_arm_labels: RefCell<HashSet<String>>,
     exact_i64_doubles: RefCell<HashMap<String, String>>,
     unsigned_index_i32s: RefCell<HashSet<String>>,
+    copied_frames: RefCell<Vec<Arc<str>>>,
 }
 impl RegCounter {
     pub(crate) fn into_owned(self) -> OwnedCounter {
@@ -32,6 +33,7 @@ impl RegCounter {
             shadow_slot_allocas,
             preserve_none_fns,
             fn_infos,
+            thread_guards,
             null_guard_symbol,
             stable_packed_revalidation_slots,
             byte_access_dirty_slots,
@@ -42,8 +44,9 @@ impl RegCounter {
             cold_arm_labels,
             exact_i64_doubles,
             unsigned_index_i32s,
+            copied_frames,
         } = self;
-        drop((preserve_none_fns, fn_infos));
+        drop((preserve_none_fns, fn_infos, thread_guards));
         OwnedCounter {
             value,
             map_entry_slots,
@@ -62,6 +65,7 @@ impl RegCounter {
             cold_arm_labels,
             exact_i64_doubles,
             unsigned_index_i32s,
+            copied_frames,
         }
     }
 }
@@ -85,6 +89,7 @@ impl OwnedCounter {
             cold_arm_labels,
             exact_i64_doubles,
             unsigned_index_i32s,
+            copied_frames,
         } = self;
         RegCounter {
             value,
@@ -104,8 +109,10 @@ impl OwnedCounter {
             cold_arm_labels,
             exact_i64_doubles,
             unsigned_index_i32s,
+            copied_frames,
             preserve_none_fns: RefCell::new(None),
             fn_infos: RefCell::new(None),
+            thread_guards: RefCell::new(None),
         }
     }
 }

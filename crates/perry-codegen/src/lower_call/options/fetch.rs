@@ -11,7 +11,7 @@ use perry_hir::Expr;
 
 use crate::expr::{lower_expr, nanbox_pointer_inline, nanbox_string_inline, FnCtx};
 use crate::nanbox::double_literal;
-use crate::rooting::{any_operand_may_collect, with_rooted_group};
+use crate::rooting::{with_rooted_group, Repr};
 use crate::types::{DOUBLE, I64};
 
 /// Dispatch for the Web Fetch API family: Response/Headers/Request
@@ -70,7 +70,9 @@ fn lower_fetch_native_method_unguarded(
                 // fields keep their sentinels (status 200, no statusText, no
                 // headers) so the default `Response.json(data)` is unchanged.
                 let (status_val, status_text_ptr, headers_handle) = if args.len() >= 2 {
-                    lower_response_init(ctx, &args[1])?
+                    let (_, status, text, headers) =
+                        lower_response_init(ctx, &args[1], |_| Ok(None))?;
+                    (status, text, headers)
                 } else {
                     ("200.0".to_string(), "0".to_string(), "0.0".to_string())
                 };
@@ -942,121 +944,89 @@ fn lower_fetch_native_method_unguarded(
 /// Lower a `Response` init (`{ status?, statusText?, headers? }`, or any
 /// runtime value standing for one) to the three values `js_response_new` /
 /// `js_response_static_json` take: the NaN-boxed status, the RAW `statusText`
-/// string pointer, and the Headers handle.
+/// string pointer, and the headers value.
 ///
-/// Shared by `Response.json(data, init)` and `new Response(body, init)`, which
-/// had two copies of this and both lowered each field into a bare register.
-/// #11789 sweep: every field value is lowered and rooted FIRST, in source
-/// order, each across the ones after it (a header literal builds an
-/// allocating Headers handle, and a field expression is arbitrary user code);
-/// the raw `statusText` pointer is taken from the re-read, so nothing
-/// collects between it and the call that consumes it. A Headers handle is a
-/// plain registry id, not a heap reference, so one built from a literal
-/// needs no root.
-pub(in crate::lower_call) fn lower_response_init(
-    ctx: &mut FnCtx<'_>,
+/// Shared by `Response.json(data, init)` and `new Response(body, init)`.
+/// Every field value is rooted across the steps after it (a field expression,
+/// a getter and the `toString` of the body or of `statusText` are arbitrary
+/// user code); the results are re-read below the last one, so nothing collects
+/// between them and the call that consumes them.
+///
+/// `convert_body` emits the conversion of the body, which node runs after the
+/// init expression is evaluated and before the init is read; its boxed result
+/// comes back first.
+pub(in crate::lower_call) fn lower_response_init<'f>(
+    ctx: &mut FnCtx<'f>,
     init: &Expr,
-) -> Result<(String, String, String)> {
-    let mut status_val = "200.0".to_string();
-    let mut status_text_ptr = "0".to_string();
-    let mut headers_handle = "0.0".to_string();
-    if let Some(props) = super::extract_options_fields(ctx, init) {
-        enum Slot {
-            Status(usize),
-            StatusText(usize),
-            Headers(usize),
-            HeadersBuilt(String),
-            Discard,
-        }
-        let mut group = crate::rooting::open_rooted_group(props.len());
-        let mut slots: Vec<Slot> = Vec::with_capacity(props.len());
-        for (i, (k, vexpr)) in props.iter().enumerate() {
-            let collects = props[i + 1..].iter().any(|(later_key, later)| {
-                later_key == "headers" || any_operand_may_collect(ctx, std::iter::once(later))
-            });
-            match k.as_str() {
-                "status" => slots.push(Slot::Status(group.lower(ctx, vexpr, collects)?)),
-                "statusText" => slots.push(Slot::StatusText(group.lower(ctx, vexpr, collects)?)),
-                "headers" => {
-                    // Inline object → build a Headers handle.
-                    // Phase 3 anon-class → same via extract_options.
-                    // Other expressions → use as-is (handle f64).
-                    if let Some(hprops) = super::extract_options_fields(ctx, vexpr) {
-                        slots.push(Slot::HeadersBuilt(super::build_headers_from_object(
-                            ctx, &hprops,
-                        )?));
-                    } else {
-                        slots.push(Slot::Headers(group.lower(ctx, vexpr, collects)?));
-                    }
-                }
-                _ => {
-                    group.lower(ctx, vexpr, collects)?;
-                    slots.push(Slot::Discard);
-                }
+    convert_body: impl FnOnce(&mut FnCtx<'f>) -> Result<Option<String>>,
+) -> Result<(Option<String>, String, String, String)> {
+    with_rooted_group(ctx, 0, |ctx, group| {
+        let (mut status, mut status_text, mut headers) = (None, None, None);
+        let body;
+        if let Some(props) = super::extract_options_fields(ctx, init) {
+            for (k, vexpr) in &props {
+                // An inline `headers` object builds the Headers directly.
+                let header_fields = (k == "headers")
+                    .then(|| super::extract_options_fields(ctx, vexpr))
+                    .flatten();
+                let value = match header_fields {
+                    Some(fields) => super::build_headers_from_object(ctx, &fields)?,
+                    None => lower_expr(ctx, vexpr)?,
+                };
+                let field = match k.as_str() {
+                    "status" => &mut status,
+                    "statusText" => &mut status_text,
+                    "headers" => &mut headers,
+                    _ => continue,
+                };
+                let on_heap = !matches!(vexpr, Expr::Integer(_) | Expr::Number(_));
+                *field = Some(group.adopt_emitted(ctx, Repr::Boxed, &value, on_heap));
+            }
+            body = convert_body(ctx)?.map(|b| group.adopt_emitted(ctx, Repr::Boxed, &b, true));
+        } else {
+            let opts = lower_expr(ctx, init)?;
+            let opts = group.adopt_emitted(ctx, Repr::Boxed, &opts, true);
+            body = convert_body(ctx)?.map(|b| group.adopt_emitted(ctx, Repr::Boxed, &b, true));
+            for (key, field) in [
+                ("status", &mut status),
+                ("statusText", &mut status_text),
+                ("headers", &mut headers),
+            ] {
+                let opts = group.reread_emitted(ctx, opts);
+                let key_idx = ctx.strings.intern(key);
+                let key_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+                let blk = ctx.block();
+                let key_box = blk.load(DOUBLE, &key_global);
+                let key_bits = blk.bitcast_double_to_i64(&key_box);
+                let key_raw = blk.and(I64, &key_bits, crate::nanbox::POINTER_MASK_I64);
+                // `init` need not be an object (`Response.json(x, 3.14)`): the
+                // boxed helper validates the receiver and answers `undefined`.
+                let value = blk.call(
+                    DOUBLE,
+                    "js_object_get_field_by_name_boxed",
+                    &[(DOUBLE, &opts), (I64, &key_raw)],
+                );
+                *field = Some(group.adopt_emitted(ctx, Repr::Boxed, &value, true));
             }
         }
-        for slot in slots {
-            match slot {
-                Slot::Status(root) => status_val = group.reread(ctx, root)?,
-                Slot::StatusText(root) => {
-                    let text = group.reread(ctx, root)?;
-                    status_text_ptr = super::raw_string_ptr_of(ctx, &text);
-                }
-                Slot::Headers(root) => headers_handle = group.reread(ctx, root)?,
-                Slot::HeadersBuilt(handle) => headers_handle = handle,
-                Slot::Discard => {}
+        let status_text = match status_text {
+            Some(text) => {
+                // ToString, whose `undefined` is the default "".
+                let text = group.reread_emitted(ctx, text);
+                let text = ctx
+                    .block()
+                    .call(DOUBLE, "js_blob_options_type", &[(DOUBLE, &text)]);
+                super::raw_string_ptr_of(ctx, &text)
             }
-        }
-        group.release(ctx);
-    } else {
-        // The init is a RUNTIME object, not a literal -- a bound variable
-        // (`Response.json(data, init)` where `init` is a param or local, or
-        // another `Response`). `extract_options_fields` only sees object
-        // literals, so the whole init was dropped and the status defaulted to
-        // 200: `Response.json(x, {status:401})` returned 401 at module scope
-        // (literal) but 200 the moment the init was passed through a variable
-        // -- e.g. inside `NextResponse.json`, so every authenticated route's
-        // 401 became a 200. Mirror the `new Response(body, init)` runtime path
-        // and read the fields at runtime.
-        //
-        // `init` is a runtime value that need not be an object:
-        // `Response.json(x, 3.14)` is legal TS. Unboxing it to a raw pointer
-        // and dereferencing would SIGSEGV (a non-integer double's bits land in
-        // the heap-pointer magnitude window). Read each field through the
-        // boxed helper, which validates the receiver and returns `undefined`
-        // for a non-object instead of derefing.
-        let mut group = crate::rooting::open_rooted_group(3);
-        let opts_root = group.lower(ctx, init, true)?;
-        let get_field = |ctx_inner: &mut FnCtx<'_>, opts_val: &str, key: &str| -> String {
-            let key_idx = ctx_inner.strings.intern(key);
-            let key_global = format!("@{}", ctx_inner.strings.entry(key_idx).handle_global);
-            let blk = ctx_inner.block();
-            let key_box = blk.load(DOUBLE, &key_global);
-            let key_bits = blk.bitcast_double_to_i64(&key_box);
-            let key_raw = blk.and(I64, &key_bits, crate::nanbox::POINTER_MASK_I64);
-            blk.call(
-                DOUBLE,
-                "js_object_get_field_by_name_boxed",
-                &[(DOUBLE, opts_val), (I64, &key_raw)],
-            )
+            None => "0".to_string(),
         };
-        // Each field read can run a getter, so the values already read and the
-        // options object itself stay rooted across the reads after them.
-        let opts = group.reread(ctx, opts_root)?;
-        let status_box = get_field(ctx, &opts, "status");
-        let status_root = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &status_box, true);
-        let opts = group.reread(ctx, opts_root)?;
-        let st_box = get_field(ctx, &opts, "statusText");
-        let st_root = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &st_box, true);
-        let opts = group.reread(ctx, opts_root)?;
-        headers_handle = get_field(ctx, &opts, "headers");
-        let headers_root =
-            group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &headers_handle, true);
-        status_val = group.reread_emitted(ctx, status_root);
-        let st_box = group.reread_emitted(ctx, st_root);
-        headers_handle = group.reread_emitted(ctx, headers_root);
-        status_text_ptr = super::raw_string_ptr_of(ctx, &st_box);
-        group.release(ctx);
-    }
-    Ok((status_val, status_text_ptr, headers_handle))
+        let status = status.map(|v| group.reread_emitted(ctx, v));
+        let headers = headers.map(|v| group.reread_emitted(ctx, v));
+        Ok((
+            body.map(|v| group.reread_emitted(ctx, v)),
+            status.unwrap_or_else(|| "200.0".to_string()),
+            status_text,
+            headers.unwrap_or_else(|| "0.0".to_string()),
+        ))
+    })
 }

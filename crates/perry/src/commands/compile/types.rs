@@ -542,6 +542,17 @@ pub struct CompileArgs {
     #[arg(long)]
     pub allow_computed_proto_writes: bool,
 
+    /// Let a write whose key the compiler cannot read (`o[k] = v`, an
+    /// `Object.assign` copy, `Object.defineProperty(o, k, d)`) replace a
+    /// built-in static such as `Buffer.from` or a built-in global function, as
+    /// in Node. By default such a write throws a TypeError, because calls of
+    /// a built-in member the source never writes by name are compiled as
+    /// direct calls; with this flag a program that has such writes calls
+    /// those members through their current value. Also settable via
+    /// `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`.
+    #[arg(long)]
+    pub allow_computed_builtin_writes: bool,
+
     /// Control floating-point contraction separately from broad fast-math.
     /// `off` preserves independent multiply/add rounding. `on` and `fast`
     /// emit LLVM `contract` on f64 ops so FMA-shaped code may fuse without
@@ -1000,6 +1011,8 @@ pub struct CompilationContext {
     pub solid_client_recollect: bool,
     /// Packages to compile natively instead of routing to V8 (from perry.compilePackages)
     pub compile_packages: HashSet<String>,
+    /// The wildcards `compile_packages` was expanded from.
+    pub package_wildcard: Option<super::package_wildcard::PackageWildcard>,
     /// Node native-addon packages omitted from wildcard/automatic whole-package
     /// AOT routing. A statically imported pure JS/TS subpath may still be
     /// promoted file-by-file; reaching an actual `.node` binary remains a hard
@@ -1267,6 +1280,9 @@ pub struct CompilationContext {
     /// the same feature and degrade gracefully when it's off, so they're absent
     /// from size-optimized binaries unless one of these APIs is also used.
     pub uses_diagnostics: bool,
+    /// A module names an uncaught-error event or capture setter of `process`
+    /// (`AppMetadata::may_take_uncaught`).
+    pub may_take_uncaught: bool,
     /// Whether any TS module imports `node:dgram` (UDP sockets). Installs
     /// `perry-runtime/mod-dgram` (`crate::dgram` + `crate::dgram_reactor`,
     /// ~43 KB, incl. the `js_dgram_*` externs codegen emits direct calls to).
@@ -1605,6 +1621,11 @@ pub struct CompilationContext {
     /// callee, so the facts the annotations come from would miss its
     /// arguments. The inliner's other passes still run.
     pub inline_functions: bool,
+    /// `err.stack` can name a function the HIR inliner copied.
+    pub copied_frames_named: bool,
+    /// What the copies of loop helpers added to the modules so far
+    /// (`perry_transform::inline::set_program_growth`).
+    pub loop_copy_growth: perry_transform::inline::ProgramGrowth,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1783,6 +1804,7 @@ impl CompilationContext {
             solid_client: false,
             solid_client_recollect: false,
             compile_packages: HashSet::new(),
+            package_wildcard: None,
             auto_skipped_node_addon_packages: HashSet::new(),
             aot_discovered_modules: HashSet::new(),
             embedded_assets: Vec::new(),
@@ -1853,6 +1875,7 @@ impl CompilationContext {
             uses_intl_locale: false,
             uses_intl_datetime: false,
             uses_diagnostics: false,
+            may_take_uncaught: false,
             uses_dgram: false,
             uses_child_process: false,
             uses_node_test: false,
@@ -1919,6 +1942,8 @@ impl CompilationContext {
             cjs_require_diagnostics: true,
             debug_symbols: false,
             inline_functions: true,
+            copied_frames_named: true,
+            loop_copy_growth: Default::default(),
             source_prep_workers: None,
         }
     }

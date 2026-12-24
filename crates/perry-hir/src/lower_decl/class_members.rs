@@ -69,7 +69,9 @@ pub fn lower_constructor(
     // A deferred member body never resolves a pending forward class binding
     // (see `with_pending_forward_class_bindings_hidden`).
     with_pending_forward_class_bindings_hidden(ctx, |ctx| {
-        lower_constructor_in_scope(ctx, class_name, ctor, field_inits)
+        super::class_home::outside_homes(ctx, |ctx| {
+            lower_constructor_in_scope(ctx, class_name, ctor, field_inits)
+        })
     })
 }
 
@@ -95,6 +97,9 @@ fn lower_constructor_in_scope(
 
     // Add 'this' as a special local
     let _this_id = ctx.define_local("this".to_string(), Type::Any);
+
+    // Before the parameters: an arrow in a default reads it too.
+    let home = super::class_home::begin_for_arrows(ctx, ctor, field_inits);
 
     // Lower parameters with type extraction (using context for class type param resolution)
     let mut params = Vec::new();
@@ -321,6 +326,7 @@ fn lower_constructor_in_scope(
         body = new_body;
     }
     super::super_arrow_this::bind_super_argument_arrows(ctx, &mut body);
+    super::class_home::finish(ctx, &mut body, home, false);
     let class_expr_entries = ctx
         .body_class_expr_captures
         .split_off(class_expr_capture_mark);
@@ -1126,7 +1132,12 @@ pub fn lower_static_block_body(
         // boundary, so a `var` declared in one block leaked into the
         // next block/module scope instead of staying local (test262
         // static-init-scope-var-close.js).
-        let body = lower_fn_body_block_stmt(ctx, block.body.span, &block.body.stmts)?;
+        let body = super::class_home::outside_homes(ctx, |ctx| {
+            let home = super::class_home::begin_for_arrows(ctx, block, &[]);
+            let mut body = lower_fn_body_block_stmt(ctx, block.body.span, &block.body.stmts)?;
+            super::class_home::finish(ctx, &mut body, home, true);
+            Ok::<_, anyhow::Error>(body)
+        })?;
         ctx.exit_scope(scope_mark);
         ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
         Ok(body)
@@ -1217,11 +1228,13 @@ pub fn lower_class_prop(ctx: &mut LoweringContext, prop: &ast::ClassProp) -> Res
                     lower_expr(ctx, e)
                 }
             };
-            if prop.is_static {
-                lower_init(ctx)
-            } else {
-                with_pending_forward_class_bindings_hidden(ctx, lower_init)
-            }
+            super::class_home::lower_initializer(ctx, e, prop.is_static, |ctx| {
+                if prop.is_static {
+                    lower_init(ctx)
+                } else {
+                    with_pending_forward_class_bindings_hidden(ctx, lower_init)
+                }
+            })
         })
         .transpose();
     ctx.in_class_field_init = saved_field_init;

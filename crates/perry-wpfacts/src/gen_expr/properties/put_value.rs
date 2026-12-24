@@ -75,8 +75,19 @@ impl<'a> Gen<'a> {
                     let mut subj = self.enum_key_subject(fx, key);
                     let named = self.same_key_proto_src(fx, key, value);
                     let copy = self.same_key_copy(fx, key, value, named, &mut subj);
+                    // R-FNPROTO-NOENUM (b): `X[k] = v` in `for (k in X)`,
+                    // target and receiver both the never-written local the
+                    // loop enumerates and `k` its key as yielded (ENUM1):
+                    // the object stored into is the enumerated object
+                    // itself.
+                    let paired = copy.is_none()
+                        && self.enum_delete_subject(fx.module, target, key)
+                        && self.enum_delete_subject(fx.module, receiver, key);
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
+                        if paired {
+                            self.m.enum_self_sites.insert(site);
+                        }
                         if let Some((nm, _)) = named {
                             self.m.stores[site as usize].proto_named = true;
                             let ps = self.store_site(

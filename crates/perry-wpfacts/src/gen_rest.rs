@@ -96,11 +96,30 @@ impl<'a> Gen<'a> {
     }
 
     /// The class whose method home `home` reads, when it is that home.
-    fn class_home_of(&self, fx: &Fx, home: &Expr) -> Option<TmplId> {
+    pub(crate) fn class_home_of(&self, fx: &Fx, home: &Expr) -> Option<TmplId> {
         match home {
             Expr::LocalGet(id) => self.class_homes.get(&(fx.module, *id)).copied(),
             _ => None,
         }
+    }
+
+    /// A call of `super[key]` in a method of the class `home` holds, on
+    /// `receiver`, with the evaluated arguments `args` and `spread`.
+    pub(crate) fn object_super_call(
+        &mut self,
+        fx: &Fx,
+        home: &Expr,
+        key: &Expr,
+        receiver: &Expr,
+        args: Vec<NodeId>,
+        spread: Vec<NodeId>,
+    ) -> NodeId {
+        let k = self.super_key(fx, key);
+        let r = self.expr(fx, receiver);
+        let (call, ret) = self.new_call(ThisArg::Node(r), args, spread);
+        let homes = self.expr(fx, home);
+        self.super_access(homes, r, k, ChainAct::Call(call));
+        ret
     }
 
     /// The value of builtin module `m` (`require(m)`, a namespace import
@@ -482,14 +501,8 @@ impl<'a> Gen<'a> {
                 ..
             } => match self.class_home_of(fx, home) {
                 Some(_) => {
-                    let k = self.super_key(fx, key);
-                    let r = self.expr(fx, receiver);
                     let a = self.evaluate_all(fx, args);
-                    let sp = Vec::new();
-                    let (call, ret) = self.new_call(ThisArg::Node(r), a, sp);
-                    let homes = self.expr(fx, home);
-                    self.super_access(homes, r, k, ChainAct::Call(call));
-                    ret
+                    self.object_super_call(fx, home, key, receiver, a, Vec::new())
                 }
                 None => self.fail_closed(fx, e, "object-literal super"),
             },
@@ -536,6 +549,30 @@ impl<'a> Gen<'a> {
                 self.m.edge(a, n);
                 n
             }
+            // `os.userInfo({ encoding: "buffer" })`: an ordinary object whose
+            // text fields are Buffers (Node lib/os.js; perry-runtime os.rs
+            // `js_os_user_info_impl(true)`), `shell` null where the system
+            // has none, `uid` and `gid` Numbers.
+            Expr::OsUserInfoBuffer => {
+                let (info, n) = self.bobj(fx.module, "Object()");
+                for key in ["username", "homedir", "shell"] {
+                    let (text, held) = self.bobj(fx.module, "Buffer");
+                    let bytes = self.m.field_any(text);
+                    self.m.add_prim(bytes, prim::NUM);
+                    let name = self.m.atom(key);
+                    let field = self.m.field(info, name);
+                    self.m.edge(held, field);
+                    if key == "shell" {
+                        self.m.add_prim(field, prim::NULL);
+                    }
+                }
+                for key in ["uid", "gid"] {
+                    let key = self.m.atom(key);
+                    let field = self.m.field(info, key);
+                    self.m.add_prim(field, prim::NUM);
+                }
+                n
+            }
             Expr::ProcessEnv
             | Expr::ProcessMemoryUsage
             | Expr::ProcessVersions
@@ -548,7 +585,6 @@ impl<'a> Gen<'a> {
             | Expr::OsCpus
             | Expr::OsNetworkInterfaces
             | Expr::OsUserInfo
-            | Expr::OsUserInfoBuffer
             | Expr::OsLoadavg
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
@@ -568,9 +604,14 @@ impl<'a> Gen<'a> {
                     for k in cooked {
                         let _ = self.expr(fx, k);
                     }
-                    return self.primbox_kids_none(fx, "primitive container builtin");
+                    // GetTemplateObject (13.2.8.4): an Array of the cooked
+                    // Strings whose `raw` is an Array of the raw ones.
+                    return self.primbox_kids_none(fx, "primitive container builtin", true);
                 }
-                self.primbox_kids(fx, e, "primitive container builtin", proto)
+                // An Array of records with a `times` record; a record of
+                // Arrays of records.
+                let nested = matches!(e, Expr::OsCpus | Expr::OsNetworkInterfaces);
+                self.primbox_kids(fx, e, "primitive container builtin", proto, nested)
             }
             // The calls they lower (`builtins` Object.keys, Reflect.ownKeys):
             // a fresh Array of the operand's own keys, no primitive.

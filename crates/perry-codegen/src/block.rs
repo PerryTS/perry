@@ -63,6 +63,8 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
         // (`expr/index_key.rs`): it reads no heap, writes none, never
         // collects and runs no JavaScript.
         || callee == crate::expr::index_key::NORMALIZE
+        // A file-level variable guard returns having done nothing, or throws.
+        || callee.starts_with(crate::codegen::thread_guard::PREFIX)
         // The view hold refresh helper itself (a GC leaf that only reads;
         // its caller stores the pair it returns: `expr::ta_hold::emit_refresh`).
         || callee.starts_with(crate::expr::ta_hold::VIEW_REFRESH_PREFIX)
@@ -71,6 +73,15 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
             crate::module::HelperMemoryEffect::None | crate::module::HelperMemoryEffect::ReadOnly
         ) && counter.gc_effects().classify_direct_callee(callee)
             == crate::gc_call_effects::GcCallEffect::CannotCollect)
+}
+
+/// A direct call of `name` cannot collect.
+pub(crate) fn never_collects(counter: &RegCounter, name: &str) -> bool {
+    name.starts_with("llvm.")
+        || name.starts_with("js_shadow_")
+        || name.starts_with("js_write_barrier")
+        || counter.gc_effects().classify_direct_callee(name)
+            == crate::gc_call_effects::GcCallEffect::CannotCollect
 }
 
 impl LlBlock {
@@ -102,19 +113,15 @@ impl LlBlock {
         if std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("owner_call_edge") {
             return;
         }
-        if callee.is_some_and(|name| {
-            name.starts_with("llvm.")
-                || name.starts_with("js_shadow_")
-                || name.starts_with("js_write_barrier")
-                || self.counter.gc_effects().classify_direct_callee(name)
-                    == crate::gc_call_effects::GcCallEffect::CannotCollect
-        }) {
+        if callee.is_some_and(|name| never_collects(&self.counter, name)) {
             return;
         }
         let slots = self.counter.byte_owner_root_slots();
-        if slots.is_empty() {
-            return;
-        }
+        self.keep_byte_owners(&slots);
+    }
+
+    /// Read `slots` into empty instructions LLVM cannot remove.
+    pub(crate) fn keep_byte_owners(&mut self, slots: &[String]) {
         // Bound register operands even in a function with many byte locals.
         // These markers are on call edges, never on a bare element access.
         for group in slots.chunks(4) {
@@ -150,6 +157,10 @@ impl LlBlock {
             i64_from_double: HashMap::new(),
             double_from_i64: HashMap::new(),
         }
+    }
+
+    pub(crate) fn counter(&self) -> &RegCounter {
+        &self.counter
     }
 
     pub fn is_terminated(&self) -> bool {
@@ -213,15 +224,71 @@ impl LlBlock {
             // An intrinsic is no call, and neither is a root-lowering
             // directive (`js_shadow_*`): the native-roots lowering reads it
             // as written and erases it (`function/precise_roots.rs`).
-            crate::inst::LlInst::Call { callee, cold, .. }
-                if !crate::gc_call_effects::site_never_cold(callee) =>
-            {
+            crate::inst::LlInst::Call {
+                callee,
+                cold,
+                frame,
+                ..
+            } if !crate::gc_call_effects::site_never_cold(callee) => {
                 *cold = self.cold_call_sites();
+                *frame = self.counter.copied_frame();
             }
-            crate::inst::LlInst::CallIndirect { cold, .. } => *cold = self.cold_call_sites(),
+            crate::inst::LlInst::CallIndirect { cold, frame, .. } => {
+                *cold = self.cold_call_sites();
+                *frame = self.counter.copied_frame();
+            }
+            crate::inst::LlInst::Store { ptr, .. } => {
+                if let Some(guard) = self.counter.thread_guard(ptr) {
+                    let (callee, args) = guard.before_store();
+                    self.emit_thread_guard(callee, args);
+                }
+            }
+            crate::inst::LlInst::Load { dst, ty, ptr, .. } => {
+                if let Some(guard) = self.counter.thread_guard(ptr) {
+                    let (dst, ty) = (dst.clone(), *ty);
+                    self.instructions.push(inst);
+                    let value = if ty == crate::types::I64 {
+                        self.bitcast_i64_to_double(&dst)
+                    } else {
+                        debug_assert_eq!(ty, crate::types::DOUBLE, "a file-level slot is a word");
+                        dst
+                    };
+                    if let Some((callee, args)) = guard.after_load(&value) {
+                        self.emit_thread_guard(callee, args);
+                    }
+                    return;
+                }
+            }
             _ => {}
         }
         self.instructions.push(inst);
+    }
+
+    /// Call a file-level variable guard (`codegen::thread_guard`). It returns
+    /// having done nothing or throws, and never collects: no revalidation, no
+    /// root refresh, only the unwind edge of an open handler scope.
+    fn emit_thread_guard(&mut self, callee: &str, args: Vec<(LlvmType, String)>) {
+        if let Some(lpad) = self.counter.current_eh_unwind_label() {
+            let cont = format!("eh.cont{}", self.counter.next());
+            let args: Vec<String> = args.iter().map(|(t, v)| format!("{t} {v}")).collect();
+            self.emit(format!(
+                "invoke void @{callee}({}) \"gc-leaf-function\" to label %{cont} unwind label %{lpad}",
+                args.join(", ")
+            ));
+            self.emit_inline_label(&cont);
+        } else {
+            self.instructions.push(crate::inst::LlInst::Call {
+                dst: None,
+                ret: "void",
+                callee: callee.to_string(),
+                args,
+                cconv: None,
+                gc_leaf: true,
+                no_inline: false,
+                cold: false,
+                frame: self.counter.copied_frame(),
+            });
+        }
     }
 
     fn emit(&mut self, line: impl Into<String>) {
@@ -749,6 +816,22 @@ impl LlBlock {
         r
     }
 
+    /// Load the word of a file-level slot only to compare it with a value the
+    /// code already holds. Nothing is read through it, so it takes no thread
+    /// guard (`codegen::thread_guard`): on a worker it equals no local object.
+    pub(crate) fn load_slot_identity(&mut self, ty: LlvmType, ptr: &str) -> String {
+        let r = self.reg();
+        if !self.terminated {
+            self.instructions.push(crate::inst::LlInst::Load {
+                dst: r.clone(),
+                ty,
+                ptr: ptr.to_string(),
+                flavor: crate::inst::LoadFlavor::Plain,
+            });
+        }
+        r
+    }
+
     pub fn load_aligned(&mut self, ty: LlvmType, ptr: &str, alignment: u32) -> String {
         let r = self.reg();
         self.push_inst(crate::inst::LlInst::Load {
@@ -1085,6 +1168,7 @@ impl LlBlock {
                 gc_leaf: false,
                 no_inline: false,
                 cold: false,
+                frame: None,
             });
             return r;
         }
@@ -1618,7 +1702,7 @@ impl LlBlock {
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
             let inline_attr = if no_inline { " noinline" } else { "" };
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
-            let cold_attr = self.cold_site_attr();
+            let cold_attr = self.site_attrs();
             // `nothrow_callee` keeps intrinsics and directives out of this
             // path, so `cold` here never lands on one of them.
             debug_assert!(
@@ -1639,6 +1723,7 @@ impl LlBlock {
                 gc_leaf,
                 no_inline,
                 cold: false,
+                frame: None,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1669,7 +1754,7 @@ impl LlBlock {
         if let Some((cont, lpad)) = self.eh_invoke_suffix(func_name) {
             let arg_str = format_args(args);
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
-            let cold_attr = self.cold_site_attr();
+            let cold_attr = self.site_attrs();
             debug_assert!(
                 cold_attr.is_empty() || !crate::gc_call_effects::site_never_cold(func_name)
             );
@@ -1688,6 +1773,7 @@ impl LlBlock {
                 gc_leaf: false,
                 no_inline: false,
                 cold: false,
+                frame: None,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1745,7 +1831,7 @@ impl LlBlock {
             let arg_str = format_args(args);
             let cont = format!("eh.cont{}", self.counter.next());
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
-            let cold_attr = self.cold_site_attr();
+            let cold_attr = self.site_attrs();
             self.emit(format!(
                 "{} = invoke {} {}({}){}{} to label %{} unwind label %{}",
                 r, ret_ty, fn_ptr, arg_str, cold_attr, leaf_attr, cont, lpad
@@ -1759,6 +1845,7 @@ impl LlBlock {
                 args: args.iter().map(|(t, v)| (*t, v.to_string())).collect(),
                 gc_leaf,
                 cold: false,
+                frame: None,
             });
         }
         self.keep_byte_owners_after_call(None);
@@ -1836,12 +1923,12 @@ impl LlBlock {
         self.counter.is_cold_arm(&self.label) && crate::module::cold_paths_enabled()
     }
 
-    fn cold_site_attr(&self) -> &'static str {
-        if self.cold_call_sites() {
-            " cold"
-        } else {
-            ""
-        }
+    /// What [`Self::push_inst`] states at a call, for an `invoke` line.
+    fn site_attrs(&self) -> String {
+        let cold = if self.cold_call_sites() { " cold" } else { "" };
+        let frame = self.counter.copied_frame();
+        let frame = frame.map(|f| crate::inst::copied_frame_attr(&f));
+        format!("{cold}{}", frame.unwrap_or_default())
     }
 
     pub fn cond_br(&mut self, cond: &str, true_label: &str, false_label: &str) {

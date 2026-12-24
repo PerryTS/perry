@@ -233,8 +233,14 @@ fn assert_operands_rooted_only_when_the_window_collects(
     callee: &str,
     build: impl Fn(Expr) -> Vec<Stmt>,
 ) {
-    let hot = compile_body(&format!("{label}_hot"), build(allocating_value()));
-    let cold = compile_body(&format!("{label}_cold"), build(inert_value()));
+    assert_store_window(label, callee, true, build);
+}
+
+fn assert_store_window(label: &str, callee: &str, strict: bool, build: impl Fn(Expr) -> Vec<Stmt>) {
+    let compile =
+        |name: &str, value| compile_body_with_params_and_strict(name, vec![], build(value), strict);
+    let hot = compile(&format!("{label}_hot"), allocating_value());
+    let cold = compile(&format!("{label}_cold"), inert_value());
 
     // Subject liveness first: a frame width measured over a store that never
     // got emitted proves nothing (CLAUDE.md hazard 4).
@@ -300,38 +306,41 @@ fn arr_length_store_roots_the_receiver_across_an_allocating_rhs() {
 /// setter a pre-move `StringHeader*`.
 #[test]
 fn array_string_key_store_roots_both_operands_across_an_allocating_rhs() {
-    assert_operands_rooted_only_when_the_window_collects(
+    let build = |value| {
+        vec![
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: 1,
+                name: "arr".to_string(),
+                ty: Type::Array(Box::new(Type::Any)),
+                mutable: false,
+                init: Some(Expr::Array(vec![Expr::Number(1.0)], None)),
+            },
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: 2,
+                name: "key".to_string(),
+                ty: Type::String,
+                mutable: false,
+                init: Some(Expr::String("k".to_string())),
+            },
+            Stmt::Expr(Expr::index_set_at(
+                Box::new(Expr::LocalGet(1)),
+                Box::new(Expr::LocalGet(2)),
+                Box::new(value),
+                0,
+            )),
+        ]
+    };
+    assert_store_window(
         "array_string_key",
         "js_typed_feedback_array_set_string_key",
-        |value| {
-            vec![
-                Stmt::Let {
-                    lexical: false,
-                    byte_offset: 0,
-                    id: 1,
-                    name: "arr".to_string(),
-                    ty: Type::Array(Box::new(Type::Any)),
-                    mutable: false,
-                    init: Some(Expr::Array(vec![Expr::Number(1.0)], None)),
-                },
-                Stmt::Let {
-                    lexical: false,
-                    byte_offset: 0,
-                    id: 2,
-                    name: "key".to_string(),
-                    ty: Type::String,
-                    mutable: false,
-                    init: Some(Expr::String("k".to_string())),
-                },
-                Stmt::Expr(Expr::index_set_at(
-                    Box::new(Expr::LocalGet(1)),
-                    Box::new(Expr::LocalGet(2)),
-                    Box::new(value),
-                    0,
-                )),
-            ]
-        },
+        false,
+        build,
     );
+    assert_store_window("strict_array_string_key", "js_put_value_set", true, build);
 }
 
 /// #7639 arm 1 — the polymorphic `o[k] = f()` fallback, reached when nothing

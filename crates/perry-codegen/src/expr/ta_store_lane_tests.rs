@@ -68,6 +68,7 @@ fn lane_ir_for(target: Option<&str>, kind: u8, value: Box<Expr>, key: Expr) -> S
             min_len: 0,
             exact_len: None,
             fixed_len: None,
+            entry_born: true,
             allocations: vec!["birth:a".into()],
             named: false,
         },
@@ -157,6 +158,43 @@ fn a_discarded_int_chain_store_takes_the_lane() {
             !put.contains("call double @js_dyn_index_set_strict("),
             "{name}: a Number past the end of a proven owner needs no exit:\n{put}"
         );
+    }
+}
+
+/// An element read as the key is `undefined` past its end: the property
+/// "undefined" gets the value itself. The exit evaluates a value of element
+/// reads again for that, so it keeps the lane; any other value takes the
+/// Number store.
+#[test]
+fn a_key_that_can_miss_stores_the_value_itself_at_its_exit() {
+    let read = |index: i64| {
+        Box::new(Expr::IndexGet {
+            object: Box::new(Expr::LocalGet(1)),
+            index: int(index),
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        })
+    };
+    // The store block itself converts a Number; a lane's i32 is only narrowed.
+    let converts = |f: &str| {
+        let at = f.split("\ntael.set.store").nth(1).expect("an inline store");
+        let block = at.split("\n\n").next().unwrap();
+        let sum = |l: &str| l.contains("trunc i64") && l.ends_with("to i32");
+        block.contains("fptosi double")
+            || block.contains("fjcvtzs(double")
+            || block.lines().any(sum)
+    };
+    for (name, kind) in KINDS.into_iter().filter(|(_, kind)| *kind <= 5) {
+        // The sum of an element of at most 16 bits is an exact int32.
+        if kind < 4 {
+            let ir = lane_ir_key(kind, bin(BinaryOp::Add, read(1), int(1)), *read(9));
+            let put = body(&ir, "put");
+            assert!(!converts(put), "{name}: the lane is not taken:\n{put}");
+            assert!(exit(put).is_some(), "{name}: no exit:\n{put}");
+        }
+        let put = &lane_ir_key(kind, chain(), *read(9));
+        assert!(converts(body(put, "put")), "{name}: a lane:\n{put}");
     }
 }
 

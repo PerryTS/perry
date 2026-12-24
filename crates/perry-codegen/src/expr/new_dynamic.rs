@@ -351,7 +351,8 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     if let Expr::LocalGet(id) = object.as_ref() {
                         let is_date = matches!(
                             ctx.stable_local_type_proof(id),
-                            Some(HirType::Named(name)) if name == "Date"
+                            Some(HirType::Named(name))
+                                if name == "Date" && !ctx.classes.contains_key(name)
                         );
                         if is_date {
                             let synth = Expr::DateNew(args.to_vec());

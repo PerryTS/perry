@@ -9,6 +9,7 @@
 
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
 use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
@@ -44,12 +45,40 @@ pub struct ServerOptions {
     pub unsupported: Option<&'static str>,
     pub alpn: Vec<Vec<u8>>,
     pub ticketer: Option<Arc<dyn ProducesTickets>>,
+    /// Milliseconds; `None` is Node's 120 seconds.
+    pub handshake_timeout: Option<f64>,
+}
+
+/// `options.handshakeTimeout`; throws what Node throws for one of a wrong type.
+fn handshake_timeout(value: f64) -> Option<f64> {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+        fn js_runtime_describe_received(value: f64) -> f64;
+    }
+    // SAFETY: both take any live JS value.
+    unsafe {
+        if js_is_truthy(value) == 0 {
+            return None;
+        }
+        if !perry_ffi::JsValue::from_bits(value.to_bits()).is_number() {
+            let received = js_runtime_describe_received(value);
+            let received = crate::jsvalue_to_owned_string(received).unwrap_or_default();
+            perry_ffi::throw_with_code(
+                &format!(
+                    "The \"options.handshakeTimeout\" property must be of type number. \
+                     Received {received}"
+                ),
+                "ERR_INVALID_ARG_TYPE",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
+    }
+    Some(value)
 }
 
 unsafe extern "C" {
     fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64;
     fn js_tls_create_secure_context(options: f64) -> f64;
-    fn js_tls_effective_version_mask(options: f64) -> i32;
     fn js_tls_is_secure_context(value: f64) -> bool;
     fn js_tls_secure_context_fields(value: f64) -> f64;
 }
@@ -85,6 +114,7 @@ impl ServerOptions {
             request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
             accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
             unsupported: context.unsupported.or(sni.then_some("SNICallback")),
+            handshake_timeout: handshake_timeout(field(b"handshakeTimeout")),
             ..context
         }
     }
@@ -118,12 +148,7 @@ impl ServerOptions {
                 key: tls::material_list(field(b"key")).unwrap_or_default(),
                 cert: tls::material_list(field(b"cert")).unwrap_or_default(),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
-                version_mask: match crate::jsvalue_to_owned_string(field(b"secureProtocol")) {
-                    Some(method) if method.ends_with("_client_method") => {
-                        perry_ffi::TLS_VERSIONS_NONE
-                    }
-                    _ => js_tls_effective_version_mask(context.get()),
-                },
+                version_mask: tls::context_versions(context.get(), "_client_method"),
                 unsupported: (!tls::is_empty_material(field(b"crl"))).then_some("crl"),
                 ..Self::default()
             }
@@ -168,6 +193,7 @@ pub struct ServerTls {
     accept_unauthorized: bool,
     alpn: Vec<Vec<u8>>,
     ticketer: Option<Arc<dyn ProducesTickets>>,
+    handshake_timeout: Option<Duration>,
 }
 
 impl ServerTls {
@@ -181,7 +207,16 @@ impl ServerTls {
             accept_unauthorized: options.accept_unauthorized,
             alpn: options.alpn,
             ticketer: options.ticketer,
+            // One of zero or less is none; the cap is that of a Node timer.
+            handshake_timeout: Some(options.handshake_timeout.unwrap_or(120_000.0))
+                .filter(|ms| *ms > 0.0)
+                .map(|ms| Duration::from_millis(ms.clamp(1.0, f64::from(i32::MAX)) as u64)),
         }))
+    }
+
+    /// How long a client may take to complete the handshake.
+    pub fn handshake_timeout(&self) -> Option<Duration> {
+        self.handshake_timeout
     }
 
     /// `server.setSecureContext(options)`, for the connections after it.

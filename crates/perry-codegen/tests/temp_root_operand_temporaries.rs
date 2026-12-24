@@ -1598,13 +1598,26 @@ fn assert_inline_instance_homes_bound(f: &str) {
     }
 }
 
-/// `Object.assign(<target>, …sources)` with every source an empty literal.
-fn object_assign_ir(target: Expr, sources: usize) -> String {
+/// The two per-source entries of `Object.assign`, each with a source that takes
+/// it: an object literal's keys are names the compiler read, so it links
+/// through `js_object_assign_one_named`; any other source links through
+/// `js_object_assign_one`, which first asks the built-in-member write guard
+/// (`expr/builtin_write_guard.rs`). Both take `(accumulator, source)` and
+/// return the target's post-collection address, so both carry #7200.
+fn object_assign_entries() -> [(&'static str, Expr); 2] {
+    [
+        ("js_object_assign_one_named", Expr::Object(Vec::new())),
+        ("js_object_assign_one", Expr::MapNew),
+    ]
+}
+
+/// `Object.assign(<target>, …sources)` with every source `source`.
+fn object_assign_ir(target: Expr, source: &Expr, sources: usize) -> String {
     let module = module_with_init(
         "object_assign_acc.ts",
         vec![Stmt::Expr(Expr::ObjectAssign {
             target: Box::new(target),
-            sources: (0..sources).map(|_| Expr::Object(Vec::new())).collect(),
+            sources: vec![source.clone(); sources],
         })],
     );
     String::from_utf8(compile_module(&module, entry_opts()).unwrap())
@@ -1633,22 +1646,22 @@ fn line_may_collect(line: &str) -> bool {
         && !t.contains("@llvm.")
 }
 
-/// #7200, for every `js_object_assign_one` link of an `Object.assign`: the
+/// #7200, for every per-source link (`entry`) of an `Object.assign`: the
 /// accumulator operand is re-read from its root below the previous link and
 /// the previous source's lowering (never carried in a register), and the
 /// root is republished after each link with the helper's result (the
 /// helper returns the target's POST-collection address).
-fn assert_assign_links_reread_and_republished(f: &str, links: usize) {
-    let calls = calls_to(f, "js_object_assign_one");
+fn assert_assign_links_reread_and_republished(f: &str, entry: &str, links: usize) {
+    let calls = calls_to(f, entry);
     assert_eq!(
         calls.len(),
         links,
-        "expected one js_object_assign_one per rooted link in:\n{f}"
+        "expected one {entry} per rooted link in:\n{f}"
     );
     for call in &calls {
-        // `call double @js_object_assign_one(double %acc, double %src)`.
+        // `call double @<entry>(double %acc, double %src)`.
         let acc = call
-            .split_once("@js_object_assign_one(")
+            .split_once(&format!("@{entry}("))
             .expect("argument list")
             .1
             .split(", ")
@@ -1675,7 +1688,7 @@ fn assert_assign_links_reread_and_republished(f: &str, links: usize) {
     });
     assert!(
         republished,
-        "each js_object_assign_one result must be written back into the \
+        "each {entry} result must be written back into the \
          accumulator's root (the initial accumulator and {links} link results) — \
          the helper returns the moved target (#7200). Slot traffic: {:#?}\n{f}",
         slot_traffic(f)
@@ -1701,27 +1714,29 @@ fn assert_assign_links_reread_and_republished(f: &str, links: usize) {
 /// load.
 #[test]
 fn the_object_assign_accumulator_is_rooted_across_each_source() {
-    let target = Expr::Object(vec![("k".to_string(), Expr::Number(1.0))]);
-    // Two sources so the accumulator is provably live across a second
-    // lowering as well as across the first helper call.
-    let ir = object_assign_ir(target, 2);
-    let f = init_ir(&ir);
-    assert_eq!(
-        calls_to(f, "js_object_assign_fresh").len(),
-        0,
-        "a non-empty target literal is no fresh target:\n{f}"
-    );
-    let target = first_call_result(f, "js_object_assign_validate_target")
-        .unwrap_or_else(|| panic!("the general lowering validates its target:\n{f}"));
-    // The validated target is parked before the first source is lowered and
-    // re-read for the first link.
-    assert_rooted_across(
-        f,
-        &target,
-        "js_object_assign_one",
-        "Object.assign's validated target across the first source",
-    );
-    assert_assign_links_reread_and_republished(f, 2);
+    for (entry, source) in object_assign_entries() {
+        // Two sources so the accumulator is provably live across a second
+        // lowering as well as across the first helper call.
+        let target = Expr::Object(vec![("k".to_string(), Expr::Number(1.0))]);
+        let ir = object_assign_ir(target, &source, 2);
+        let f = init_ir(&ir);
+        assert_eq!(
+            calls_to(f, "js_object_assign_fresh").len(),
+            0,
+            "a non-empty target literal is no fresh target:\n{f}"
+        );
+        let target = first_call_result(f, "js_object_assign_validate_target")
+            .unwrap_or_else(|| panic!("the general lowering validates its target:\n{f}"));
+        // The validated target is parked before the first source is lowered and
+        // re-read for the first link.
+        assert_rooted_across(
+            f,
+            &target,
+            entry,
+            "Object.assign's validated target across the first source",
+        );
+        assert_assign_links_reread_and_republished(f, entry, 2);
+    }
 }
 
 /// #14499: `Object.assign({}, s1, s2, s3)` creates its empty target after
@@ -1743,27 +1758,29 @@ fn the_object_assign_accumulator_is_rooted_across_each_source() {
 /// a slot load.
 #[test]
 fn the_fresh_object_assign_target_is_born_after_its_first_source_and_rooted_across_the_rest() {
-    let ir = object_assign_ir(Expr::Object(Vec::new()), 3);
-    let f = init_ir(&ir);
-    let fresh = calls_to(f, "js_object_assign_fresh");
-    assert_eq!(
-        fresh.len(),
-        1,
-        "an empty target literal is born by the fresh link:\n{f}"
-    );
-    assert!(
-        calls_to(f, "js_object_assign_validate_target").is_empty(),
-        "the fresh target is not lowered as an expression of its own:\n{f}"
-    );
-    assert_first_source_reaches_the_fresh_link_without_a_safepoint(f);
-    let acc = first_call_result(f, "js_object_assign_fresh").expect("the fresh link's result");
-    assert_rooted_across(
-        f,
-        &acc,
-        "js_object_assign_one",
-        "the fresh Object.assign target across the second source",
-    );
-    assert_assign_links_reread_and_republished(f, 2);
+    for (entry, source) in object_assign_entries() {
+        let ir = object_assign_ir(Expr::Object(Vec::new()), &source, 3);
+        let f = init_ir(&ir);
+        let fresh = calls_to(f, "js_object_assign_fresh");
+        assert_eq!(
+            fresh.len(),
+            1,
+            "an empty target literal is born by the fresh link:\n{f}"
+        );
+        assert!(
+            calls_to(f, "js_object_assign_validate_target").is_empty(),
+            "the fresh target is not lowered as an expression of its own:\n{f}"
+        );
+        assert_first_source_reaches_the_fresh_link_without_a_safepoint(f);
+        let acc = first_call_result(f, "js_object_assign_fresh").expect("the fresh link's result");
+        assert_rooted_across(
+            f,
+            &acc,
+            entry,
+            "the fresh Object.assign target across the second source",
+        );
+        assert_assign_links_reread_and_republished(f, entry, 2);
+    }
 }
 
 /// #14499 with one source: `Object.assign({}, s)` is the fresh link alone.
@@ -1771,11 +1788,13 @@ fn the_fresh_object_assign_target_is_born_after_its_first_source_and_rooted_acro
 /// with no safepoint between, and its result is the expression's value).
 #[test]
 fn a_single_source_fresh_object_assign_holds_nothing_across_a_safepoint() {
-    let ir = object_assign_ir(Expr::Object(Vec::new()), 1);
-    let f = init_ir(&ir);
-    assert_eq!(calls_to(f, "js_object_assign_fresh").len(), 1, "{f}");
-    assert!(calls_to(f, "js_object_assign_one").is_empty(), "{f}");
-    assert_first_source_reaches_the_fresh_link_without_a_safepoint(f);
+    for (entry, source) in object_assign_entries() {
+        let ir = object_assign_ir(Expr::Object(Vec::new()), &source, 1);
+        let f = init_ir(&ir);
+        assert_eq!(calls_to(f, "js_object_assign_fresh").len(), 1, "{f}");
+        assert!(calls_to(f, entry).is_empty(), "{f}");
+        assert_first_source_reaches_the_fresh_link_without_a_safepoint(f);
+    }
 }
 
 /// The first source's value is produced by a call (its allocation) and

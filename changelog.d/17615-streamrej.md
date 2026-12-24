@@ -1,0 +1,2 @@
+- Web Streams refusals (locked `abort`/`cancel`/`pipeTo`, a released writer's `write` or reader's `cancel`, an invalid `pipeTo` signal, a wrong receiver, a TransformStream write after close or error) return a live rejected promise across a collection, no longer allocate under a stream registry lock, and a TransformStream write after close rejects with a TypeError as in node.
+- Web Streams `abort(reason)`, `cancel(reason)` and `pipeTo(dest, { signal })` keep the reason, the signal and the returned promise alive and current across the allocations they make.

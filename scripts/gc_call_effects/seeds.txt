@@ -518,7 +518,7 @@ indirect exact js_runtime_install_perf_hooks => exact perry_runtime::perf_hook_s
 
 indirect exact perry_runtime::os_hook_slots::add_internal_process_listener => exact perry_runtime::os::os_process_emitter::add_internal_process_listener -- process/OS installer selects the concrete operation
 indirect exact perry_runtime::os_hook_slots::emit_process_event => exact perry_runtime::os::os_process_emitter::emit_process_event -- process/OS installer selects the concrete operation
-indirect exact perry_runtime::os_hook_slots::emit_process_uncaught_exception => exact perry_runtime::os::os_process_emitter::emit_process_uncaught_exception -- process/OS installer selects the concrete operation
+indirect exact perry_runtime::os_hook_slots::take_uncaught_exception => exact perry_runtime::os::os_process_emitter::take_uncaught_exception -- process/OS installer selects the concrete operation
 indirect exact perry_runtime::os_hook_slots::enable_process_stdin_keypress_events => exact perry_runtime::os::process_streams::enable_process_stdin_keypress_events -- process/OS installer selects the concrete operation
 indirect exact perry_runtime::os_hook_slots::is_process_stdin_handle => exact perry_runtime::os::process_streams::is_process_stdin_handle -- process/OS installer selects the concrete operation
 indirect exact perry_runtime::os_hook_slots::js_process_add_listener => exact js_process_add_listener -- process/OS installer selects the concrete operation

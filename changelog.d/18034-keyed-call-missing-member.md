@@ -1,0 +1,1 @@
+A call of a missing member through a string key with a lone surrogate (`o["\ud800x"]()`) throws a TypeError instead of giving `undefined`. A computed spread call that fails (`o[k](...args)`) names its callee as written.

@@ -121,7 +121,7 @@ pub(crate) mod concat_parts;
 pub(crate) mod concat_site;
 mod format;
 mod html;
-mod intern;
+pub(crate) mod intern;
 mod io;
 mod iter_object;
 #[cfg(feature = "native-host-objects")]

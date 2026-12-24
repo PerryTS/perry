@@ -65,6 +65,9 @@ stream_slots! {
     TransformFlag,
     ReadableSourceIterator,
     ReadableError,
+    /// The error `destroy(err)` was given, until 'error' is emitted: `errored`
+    /// reads it, and whoever waits for the event does not see it yet.
+    DestroyError,
     ReadableSignal,
     ReadableRead,
     ReadableReadInvoked,
@@ -76,6 +79,9 @@ stream_slots! {
     ReadableFlowScheduled,
     ReadableDefaultReadError,
     ReadableObjectMode,
+    /// `true` once node's IncomingMessage constructor ran on the stream: no
+    /// change to its keys, class or prototype takes that away.
+    HttpIncoming,
     /// HTTP response JS state, traced with the payload and native alias.
     HttpResponseState,
     ReadablePending,
@@ -322,6 +328,20 @@ pub(crate) fn read_slot(stream: f64, slot: Slot) -> Option<f64> {
     record_word(stream, slot as usize)
 }
 
+/// Snapshot private words under one record check. An ordinary state Get
+/// can reenter JS, so callers take a new snapshot after any such access.
+#[inline]
+pub(super) fn read_slots<const N: usize>(stream: f64, slots: [Slot; N]) -> [f64; N] {
+    let Some(record) = record_of(stream) else {
+        return [f64::from_bits(TAG_UNDEFINED); N];
+    };
+    // SAFETY: every Slot is inside the checked record; no call can move it.
+    unsafe {
+        let words = crate::array::array_elements_ptr(record);
+        slots.map(|slot| f64::from_bits(*words.add(slot as usize)))
+    }
+}
+
 #[inline]
 fn record_word(stream: f64, index: usize) -> Option<f64> {
     let record = record_of(stream)?;
@@ -464,9 +484,50 @@ pub(crate) fn constructor_data(stream: f64, data: StateData) -> Option<f64> {
 /// [`Slot::NativeAlias`]. An object whose `native_state` belongs to another
 /// kind (a weak collection's storage, a packed scalar) gets none.
 pub(crate) fn ensure_record(stream: f64) -> bool {
-    if record_of(stream).is_some() {
-        return true;
+    record_of(stream).is_some() || allocate_record(stream, &EMPTY_RECORD)
+}
+
+const EMPTY_RECORD: [u64; STREAM_RECORD_SLOT_COUNT] = [TAG_UNDEFINED; STREAM_RECORD_SLOT_COUNT];
+
+/// Seed the pointer-free defaults of a request's Readable in the record's
+/// initial fill. An already-owned record needs the general constructor.
+pub(super) fn create_incoming_record(stream: f64) -> bool {
+    const READABLE: [u64; STREAM_RECORD_SLOT_COUNT] = {
+        let mut words = EMPTY_RECORD;
+        words[Slot::Destroyed as usize] = TAG_FALSE;
+        words[Slot::Closed as usize] = TAG_FALSE;
+        words[Slot::ReadableFlag as usize] = TAG_TRUE;
+        words[Slot::ReadableLivePush as usize] = TAG_TRUE;
+        words[Slot::ReadableAborted as usize] = TAG_FALSE;
+        words[Slot::ReadableObjectMode as usize] = TAG_FALSE;
+        words[Slot::ReadableFlowing as usize] = TAG_NULL;
+        words[Slot::Readable as usize] = TAG_TRUE;
+        words[Slot::ReadableEnded as usize] = TAG_FALSE;
+        words[Slot::EndEmitted as usize] = TAG_FALSE;
+        words[Slot::Disturbed as usize] = TAG_FALSE;
+        words[Slot::ReadableEncoding as usize] = TAG_NULL;
+        words[Slot::EmitClose as usize] = TAG_TRUE;
+        words[Slot::AutoDestroy as usize] = TAG_TRUE;
+        words[Slot::HttpIncoming as usize] = TAG_TRUE;
+        words[StateData::ReadableBuffered.record_index()] = 0.0f64.to_bits();
+        words
+    };
+    allocate_record(stream, &READABLE)
+}
+
+/// Mark a stream the general Readable constructor initialized. A receiver
+/// that is no stream has no record, and gets none here.
+pub(crate) fn mark_http_incoming(stream: f64) {
+    if let Some(record) = record_of(stream) {
+        store(
+            record,
+            Slot::HttpIncoming as usize,
+            f64::from_bits(TAG_TRUE),
+        );
     }
+}
+
+fn allocate_record(stream: f64, initial: &'static [u64; STREAM_RECORD_SLOT_COUNT]) -> bool {
     let Some(obj) = object_ptr_from_value(stream) else {
         return false;
     };
@@ -489,14 +550,11 @@ pub(crate) fn ensure_record(stream: f64) -> bool {
     }
     let previous = scope.root_nanbox_f64(f64::from_bits(word));
     let record = crate::array::js_array_alloc_with_length_exact(STREAM_RECORD_SLOT_COUNT as u32);
-    // SAFETY: a fresh array of exactly that length. The cell word (a malloc
-    // cell, never moved) and `undefined` need no barrier on a newborn array.
+    // SAFETY: the fresh array spans the entire pointer-free template.
     unsafe {
         let elements = crate::array::array_elements_ptr(record);
-        for i in 0..STREAM_RECORD_SLOT_COUNT {
-            // GC_STORE_AUDIT(POINTER_FREE): the absent marker.
-            elements.add(i).write(crate::value::TAG_UNDEFINED);
-        }
+        // GC_STORE_AUDIT(POINTER_FREE): undefined, booleans, null and zero only.
+        std::ptr::copy_nonoverlapping(initial.as_ptr(), elements, STREAM_RECORD_SLOT_COUNT);
     }
     if alias {
         store(
@@ -637,4 +695,30 @@ pub extern "C" fn js_node_http_request_lean_flags(request: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_request_set_lean_flags(request: f64, flags: f64) {
     write_slot(request, Slot::HttpResponseState, flags);
+}
+
+#[test]
+fn http_receivers_without_payloads_keep_distinct_lean_state() {
+    use crate::object::node_http_prototypes as http;
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let request = unsafe { http::js_node_http_incoming_message_create(undef) };
+    unsafe { http::js_node_http_incoming_message_init(request, undef) };
+    js_node_http_request_set_lean_flags(request, 3.0);
+    assert_eq!(js_node_http_request_lean_flags(request), 3.0);
+    assert_eq!(http::js_node_http_response_layout_receiver(request), 0);
+
+    let response = unsafe { http::js_node_http_server_response_birth(undef, request) };
+    let state = box_pointer(crate::array::js_array_alloc(0).cast());
+    js_node_http_response_state_set(response, state);
+    assert_eq!(http::js_node_http_response_layout_receiver(response), 1);
+    assert_eq!(
+        http::js_node_http_response_lean_state(response).to_bits(),
+        state.to_bits()
+    );
+    assert_eq!(
+        js_node_http_request_lean_flags(response).to_bits(),
+        TAG_UNDEFINED
+    );
 }

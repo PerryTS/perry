@@ -71,6 +71,8 @@ struct Plan {
     int_writes: BTreeMap<u32, Lane>,
     nested: BTreeMap<u32, i64>,
     carried: BTreeSet<u32>,
+    /// The initializers of the locals the body declares.
+    inits: BTreeMap<u32, Expr>,
     depth: u32,
     /// Receiver, index, and the bytes or elements the access reaches past it.
     indices: Vec<(u32, Expr, u32)>,
@@ -475,6 +477,7 @@ impl Plan {
                         if !*mutable || self.fixed.contains(id) {
                             self.defs.insert(*id, init.clone());
                         }
+                        self.inits.insert(*id, init.clone());
                     }
                     self.locals.insert(*id);
                 }
@@ -1636,11 +1639,29 @@ fn emit_body(
     }
 }
 
+/// Negative control `PERRY_FACTS_SABOTAGE=regionstart`: a local some iteration
+/// may leave unwritten enters its integer slot untested.
+fn sabotaged_start() -> bool {
+    std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("regionstart")
+}
+
 /// The region's scalar inputs, each a Number or the original loop.
-fn admit_inputs(ctx: &mut FnCtx<'_>, p: &Plan, slow: &str) -> BTreeMap<u32, Number> {
+/// `integers`: the inputs an index, a bound or a start is made of. Only such a
+/// one is read from its pair: a region that needs no more than a Number also
+/// runs for NaN.
+fn admit_inputs(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    integers: &BTreeSet<u32>,
+    slow: &str,
+) -> BTreeMap<u32, Number> {
     let mut values = BTreeMap::new();
     for id in &p.inputs {
-        if let Some(held) = integer_binding(ctx, *id) {
+        let held = integer_binding(ctx, *id).or_else(|| {
+            let integer = integers.contains(id);
+            integer.then(|| pair_binding(ctx, *id, slow)).flatten()
+        });
+        if let Some(held) = held {
             values.insert(*id, held);
             continue;
         }
@@ -1844,7 +1865,14 @@ pub(super) fn lower(
     // is not split: `nopoll_clone::admit`.)
     let from_counter = Expr::LocalGet(counter);
     let headless = start_expr.is_none();
-    let start_expr = start_expr.filter(|_| !down).unwrap_or(&from_counter);
+    // Counting down from a local held as an integer, that local spares the
+    // counter's double.
+    let start_expr = start_expr
+        .filter(|e| {
+            let held = matches!(e, Expr::LocalGet(id) if integer_source(ctx, *id));
+            !down || (!assigned && held && p.numeric(ctx, e) && p.invariant(e))
+        })
+        .unwrap_or(&from_counter);
     if !(down || headless) && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
         return Ok(false);
     }
@@ -1956,7 +1984,15 @@ pub(super) fn lower(
     let done_l = ctx.block_label(done_idx);
     let entry_blocks_start = ctx.func.num_blocks();
     let entry_block = ctx.current_block;
-    let mut values = admit_inputs(ctx, &p, &slow_l);
+    // An assign-init loop's entry has no test (`proof_only`).
+    let mut integers = BTreeSet::new();
+    if !assigned {
+        let own = indices.iter().map(|(_, e, _)| e);
+        for e in own.chain([bound_expr, start_expr]) {
+            index_locals(e, &mut integers);
+        }
+    }
+    let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
     if !p.strings.is_empty() {
         string::prove_pristine(ctx, &slow_l);
     }
@@ -2181,13 +2217,21 @@ pub(super) fn lower(
     }
     for id in &p.carried {
         if !slots.contains_key(id) {
-            let lane = Lane::of_sum(&p, *id);
+            let lane = match Lane::of_sum(&p, *id) {
+                Lane::F64 => Lane::of_let(&p, *id, &slots),
+                sum => sum,
+            };
             slots.insert(*id, (ctx.func.alloca_entry(lane.ty()), lane));
         }
     }
     // Integer slots require that the INITIAL value is in the lane too:
     // ToInt32 on entry alone would change an addition/read before first write.
     for (id, (_, lane)) in &slots {
+        // A local the body declares has no value here (`Lane::of_let`). Any
+        // other one does, also one some iteration may leave unwritten.
+        if !values.contains_key(id) || (sabotaged_start() && p.carried.contains(id)) {
+            continue;
+        }
         if !lane.holds(ctx, *id) {
             let f = values[id].f64(ctx);
             let i = values[id].i32(ctx);

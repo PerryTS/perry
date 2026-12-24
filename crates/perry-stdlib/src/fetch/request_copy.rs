@@ -41,20 +41,15 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
             duplex: "half".to_string(),
             signal: f64::from_bits(TAG_UNDEFINED),
             cached_headers: 0,
-            body_error: None,
-            read_body_stream_id: None,
+            body_stream: None,
         }
     });
     let signal_root = scope.root_nanbox_f64(request.signal);
-    let body_error_root = scope.root_nanbox_f64(
-        request
-            .body_error
-            .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED)),
-    );
-    let mut body_error = request.body_error.is_some();
     request.headers = request_headers_snapshot(&request);
     request.cached_headers = 0;
-    request.read_body_stream_id = None;
+    // The input keeps its stream, which the getters below can move, until the
+    // transfer at the end.
+    request.body_stream = None;
     request.body_used = false;
 
     // Re-read the rooted init after allocating the key: a getter may allocate
@@ -87,7 +82,7 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
 
     // Read each init member once. An absent (or undefined) member inherits;
     // an explicit headers value replaces the whole header list.
-    let body_root = scope.root_nanbox_f64(field(b"body"));
+    let body_root = scope.root_nanbox_f64(js_response_body_convert(field(b"body")));
     if let Some(value) = string_field(b"cache") {
         request.cache = value;
     }
@@ -194,53 +189,34 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
     {
         throw_fetch_type_error("Request with GET/HEAD method cannot have body.");
     }
+    let mut body_stream = None;
     if has_override_body {
-        body_error = false;
-        let form_data = body_metadata::serialize_form_data(handle_id(body_root.get_nanbox_f64()));
-        let content_type = if let Some((bytes, content_type)) = form_data {
-            request.body = Some(bytes);
-            Some(content_type)
+        // The body's bytes are copied before the stream is taken, which may
+        // run an async iterable's JS.
+        let ptr = js_response_body_init_ptr(body_root.get_nanbox_f64()) as *const StringHeader;
+        let bytes = dispatch::body_bytes_from_header(ptr).or_else(take_pending_fetch_body_bytes);
+        let content_type = take_pending_fetch_body_content_type();
+        let stream =
+            take_pending_fetch_body_stream().map(|stream| scope.root_nanbox_f64(stream.value()));
+        if stream.is_some() {
+            if request.keepalive {
+                throw_fetch_type_error("keepalive");
+            }
+            if duplex.is_none() {
+                throw_fetch_type_error(
+                    "RequestInit: duplex option is required when sending a body.",
+                );
+            }
+            if !matches!(request.mode.as_str(), "same-origin" | "cors") {
+                throw_fetch_type_error("Streaming requests require same-origin or cors mode");
+            }
+        }
+        request.body = if stream.is_some() {
+            Some(Vec::new())
         } else {
-            let outer_content_type = take_pending_fetch_body_content_type();
-            let ptr = js_response_body_init_ptr(body_root.get_nanbox_f64()) as *const StringHeader;
-            let pending_bytes = take_pending_fetch_body_bytes();
-            let stream = take_pending_fetch_body_stream();
-            if stream.is_some() {
-                if request.keepalive {
-                    throw_fetch_type_error("keepalive");
-                }
-                if duplex.is_none() {
-                    throw_fetch_type_error(
-                        "RequestInit: duplex option is required when sending a body.",
-                    );
-                }
-                if !matches!(request.mode.as_str(), "same-origin" | "cors") {
-                    throw_fetch_type_error("Streaming requests require same-origin or cors mode");
-                }
-            }
-            let content_type = take_pending_fetch_body_content_type().map(str::to_owned);
-            set_pending_fetch_body_content_type(outer_content_type);
-            // Non-body handles (e.g. Headers) are synthetic addresses, not
-            // StringHeaders. Match the URL constructor's guarded fallback.
-            // Copy real bytes before draining: a stream pull may allocate.
-            let bytes = if perry_runtime::value::addr_class::is_handle_band(ptr as usize) {
-                None
-            } else {
-                dispatch::body_bytes_from_header(ptr)
-            }
-            .or(pending_bytes);
-            request.body = match stream.map(drain_body_stream) {
-                Some((drained, error)) => {
-                    if let Some(error) = error {
-                        body_error = true;
-                        body_error_root.set_nanbox_f64(error);
-                    }
-                    Some(drained)
-                }
-                None => bytes,
-            };
-            content_type
+            bytes
         };
+        body_stream = stream;
         if let Some(content_type) = content_type {
             if !request.headers.has("content-type") {
                 request.headers.set("content-type", &content_type);
@@ -249,23 +225,21 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
     } else if from_request && request.body.is_some() {
         // Transfer only after validation. An override body leaves the input's
         // body untouched; inheriting consumes it, including an empty body.
-        let used = {
-            let mut registry = REQUEST_REGISTRY.lock().unwrap();
-            let source = registry.get_mut(&source_id).expect("pinned Request");
-            let used = source.body_used;
-            if !used {
-                source.body_used = true;
-            }
-            used
-        };
-        if used {
+        if request_body_is_unusable(source_id) {
             throw_fetch_type_error(
                 "Cannot construct a Request with a Request object that has already been used.",
             );
         }
+        let stream = {
+            let mut registry = REQUEST_REGISTRY.lock().unwrap();
+            let source = registry.get_mut(&source_id).expect("pinned Request");
+            source.body_used = true;
+            source.body_stream.take()
+        };
+        body_stream = stream.map(|bits| scope.root_nanbox_u64(bits));
     }
     request.signal = body_metadata::signal_or_default(signal_root.get_nanbox_f64());
-    request.body_error = body_error.then(|| body_error_root.get_nanbox_f64());
+    request.body_stream = body_stream.map(|stream| stream.get_nanbox_u64());
     let id = alloc_fetch_handle_id();
     gc::ensure_gc_registered();
     REQUEST_REGISTRY.lock().unwrap().insert(id, request);

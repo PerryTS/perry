@@ -1,6 +1,7 @@
 //! Main-thread TLS event delivery and active-handle accounting.
 
 use super::*;
+use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 
 pub fn record_tls_client_handle(handle: i64) {
     if handle <= 0 {
@@ -69,15 +70,24 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
             }
             PendingTlsEvent::SocketEnd(id) => {
                 emit(id, &"end".into(), &[]);
+                // What a tick or a microtask of a listener writes is sent too.
+                run_poll_callback_checkpoint();
+                turnloop_server::after_end(id);
             }
-            PendingTlsEvent::SocketClose(socket_id) => {
-                emit(socket_id, &"close".into(), &[]);
+            event @ (PendingTlsEvent::SocketClose(socket_id)
+            | PendingTlsEvent::SocketGone(socket_id)) => {
+                if matches!(event, PendingTlsEvent::SocketClose(_)) {
+                    emit(socket_id, &"close".into(), &[]);
+                }
                 if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
                     liveness::step(liveness::socket_keeps_alive(&socket), false);
                 }
                 clear_listeners(socket_id);
             }
         }
+        // Each event is a callback of its own: its ticks and microtasks run
+        // before the next one, as in Node.
+        run_poll_callback_checkpoint();
     }
     count
 }

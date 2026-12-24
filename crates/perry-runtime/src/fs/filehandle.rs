@@ -453,7 +453,6 @@ pub(crate) extern "C" fn filehandle_readable_web_stream_impl(
     _this: crate::closure::JsThis,
     options: f64,
 ) -> f64 {
-    let raw = READABLE_WEB_STREAM_FACTORY.load(Ordering::Acquire);
     let handle = filehandle_object(closure).unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
     let fallback_fd = filehandle_fd(closure);
     let fd = filehandle_field_fd(handle).unwrap_or(fallback_fd);
@@ -465,7 +464,7 @@ pub(crate) extern "C" fn filehandle_readable_web_stream_impl(
     }
     set_filehandle_bool_field(handle, FILEHANDLE_WEBSTREAM_LOCKED, true);
     let auto_close = readable_webstream_auto_close(options);
-    if raw.is_null() {
+    if !web_streams_linked() {
         throw_filehandle_invalid_state("Invalid state: ReadableStream is unavailable");
     }
     let pull = make_filehandle_webstream_callback(
@@ -480,6 +479,21 @@ pub(crate) extern "C" fn filehandle_readable_web_stream_impl(
         auto_close,
         crate::fn_info!(filehandle_webstream_cancel_impl, 1; with_declared(1)),
     );
+    web_byte_stream(pull, cancel)
+}
+
+/// Whether the program links stdlib's web streams.
+pub(crate) fn web_streams_linked() -> bool {
+    !READABLE_WEB_STREAM_FACTORY
+        .load(Ordering::Acquire)
+        .is_null()
+}
+
+/// A web byte stream over native callbacks: each `pull` call returns the next
+/// `Uint8Array`, `undefined` at the end, or throws. Needs [`web_streams_linked`].
+pub(crate) fn web_byte_stream(pull: f64, cancel: f64) -> f64 {
+    let raw = READABLE_WEB_STREAM_FACTORY.load(Ordering::Acquire);
+    assert!(!raw.is_null(), "web streams are linked");
     // NOT-A-JS-BODY: a native Rust helper registered by another crate.
     let factory: ReadableWebStreamFactory = unsafe { std::mem::transmute(raw) };
     unsafe { factory(pull, cancel) }

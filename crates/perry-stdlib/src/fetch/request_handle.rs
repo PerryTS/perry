@@ -10,6 +10,8 @@ pub(crate) struct FetchInputs {
     /// Request body as raw bytes — preserved byte-for-byte so binary payloads
     /// are never corrupted by a lossy UTF-8 round-trip.
     pub body: Option<Vec<u8>>,
+    /// A body still to be read; `body` is then empty.
+    pub body_stream: Option<crate::streams::RsRef>,
     /// The header fields in the order they are sent, one per (lowercase) name.
     pub custom_headers: Vec<(String, String)>,
     pub redirect: super::FetchRedirectMode,
@@ -31,6 +33,7 @@ struct RequestFetchFields {
     url: String,
     method: String,
     body: Option<Vec<u8>>,
+    body_stream: Option<crate::streams::RsRef>,
     headers: Vec<(String, String)>,
     redirect: String,
 }
@@ -41,22 +44,24 @@ struct RequestBodyUsed;
 /// Recover url/method/body/headers from a live `Request` handle, or `None` when
 /// the id isn't a live Request handle (e.g. a genuinely bad/undefined first arg).
 /// Without an `init.body` (`inherit_body`), the fetch takes the Request's body
-/// the way Node's `new Request(input, init)` does: the bytes move out and the
-/// Request is used, and a Request whose body was already used is refused.
+/// the way Node's `new Request(input, init)` does: the bytes move out, or the
+/// stream is handed over still unread, and the Request is used, and a Request whose body was already used is refused.
 fn request_fields_from_handle(
     maybe_handle: usize,
     inherit_body: bool,
 ) -> Option<Result<RequestFetchFields, RequestBodyUsed>> {
+    let unusable = super::request_body_is_unusable(maybe_handle);
     let mut guard = super::REQUEST_REGISTRY.lock().unwrap();
     let req = guard.get_mut(&maybe_handle)?;
-    let body = if inherit_body && req.body.is_some() {
-        if req.body_used {
+    let (body, body_stream) = if inherit_body && req.body.is_some() {
+        if unusable {
             return Some(Err(RequestBodyUsed));
         }
         req.body_used = true;
-        req.body.as_mut().map(std::mem::take)
+        let stream = req.body_stream.map(crate::streams::RsRef::from_bits);
+        (req.body.as_mut().map(std::mem::take), stream)
     } else {
-        None
+        (None, None)
     };
     let headers = req.headers.request_fields();
     Some(Ok(RequestFetchFields {
@@ -65,6 +70,7 @@ fn request_fields_from_handle(
         // Keep the body as raw bytes; never lossy-convert to `String` (which
         // would replace invalid UTF-8 with U+FFFD and corrupt binary bodies).
         body,
+        body_stream,
         headers,
         redirect: req.redirect.clone(),
     }))
@@ -115,6 +121,8 @@ pub(crate) fn resolve_fetch_inputs(
     // bytes), so use it as-is and only fall back to the Request's own body.
     let body = body_bytes.or_else(|| request_fields.as_mut().and_then(|rf| rf.body.take()));
 
+    let body_stream = request_fields.as_ref().and_then(|rf| rf.body_stream);
+
     let custom_headers = request_fields
         .as_mut()
         .map(|rf| std::mem::take(&mut rf.headers))
@@ -149,6 +157,7 @@ pub(crate) fn resolve_fetch_inputs(
         url,
         method,
         body,
+        body_stream,
         custom_headers,
         redirect,
     };
@@ -183,6 +192,7 @@ mod tests {
             url: String::new(),
             method: String::new(),
             body: None,
+            body_stream: None,
             custom_headers: store.request_fields(),
             redirect: super::super::FetchRedirectMode::Follow,
         };

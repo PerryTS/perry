@@ -59,6 +59,11 @@ pub(crate) enum PreinlineAfterNaming {
 /// ([`LlFunction::js_frame`]).
 pub(crate) const JS_FRAME_ATTR: &str = "perry-js-frame";
 
+/// On a call of statements copied from another function by the HIR inliner:
+/// that function, whose frame `err.stack` lists in front of the caller's
+/// (`inprocess/inline_frames.rs`).
+pub(crate) const COPIED_FRAME_ATTR: &str = "perry-copied-frame";
+
 /// The attribute of a function whose calls in tail position may drop its
 /// frame (`inprocess::tail_calls`): every function of a `--platform bun`
 /// compile, as in JavaScriptCore. Node has no proper tail calls.
@@ -655,6 +660,14 @@ impl LlFunction {
         self.reg_counter.push_eh_scope_entry(scope);
     }
 
+    pub(crate) fn enter_copied_frame(&self, symbol: &str) {
+        self.reg_counter.enter_copied_frame(symbol);
+    }
+
+    pub(crate) fn leave_copied_frame(&self) {
+        self.reg_counter.leave_copied_frame();
+    }
+
     pub fn pop_eh_scope(&self) -> Option<crate::block::EhScope> {
         self.reg_counter.pop_eh_scope()
     }
@@ -1173,6 +1186,14 @@ impl LlFunction {
     /// module-prefixed) null-guard global. See `RegCounter::null_guard_symbol`.
     pub(crate) fn set_null_guard_global(&self, global: &str) {
         self.reg_counter.set_null_guard_global(global);
+    }
+
+    /// See `RegCounter::set_thread_guards`.
+    pub(crate) fn set_thread_guards(
+        &self,
+        guards: Option<crate::codegen::thread_guard::ThreadGuards>,
+    ) {
+        self.reg_counter.set_thread_guards(guards);
     }
 
     /// Whether this function's define header (and every declare of it) must
