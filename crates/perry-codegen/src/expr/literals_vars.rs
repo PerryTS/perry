@@ -410,9 +410,17 @@ pub(crate) fn receiver_free_string_method(property: &str) -> bool {
 /// than its loads, so `codegen::closure::returned_capture` does not answer
 /// for it.
 pub(crate) fn string_read_marks_held(ctx: &FnCtx<'_>, id: u32) -> bool {
-    (persistent_binding(ctx, id) || ctx.string_accumulator_locals.is_append_target(&id))
-        && (matches!(ctx.local_type_hint(&id), Some(HirType::String))
-            || ctx.string_accumulator_locals.is_accumulator(&id))
+    let persistent = persistent_binding(ctx, id);
+    let appended = ctx.string_accumulator_locals.is_append_target(&id);
+    match ctx.local_type_hint(&id) {
+        Some(HirType::String) => persistent || appended,
+        Some(HirType::Number | HirType::Int32 | HirType::Boolean | HirType::BigInt) => {
+            ctx.string_accumulator_locals.is_accumulator(&id)
+        }
+        // The function that appends to a persistent binding can know it for a
+        // string where this one does not.
+        _ => persistent && appended || ctx.string_accumulator_locals.is_accumulator(&id),
+    }
 }
 
 /// A binding other code can write: a capture, a box or a module binding.

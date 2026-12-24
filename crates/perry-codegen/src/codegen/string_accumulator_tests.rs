@@ -297,3 +297,22 @@ fn an_append_whose_value_is_read_through_an_operand_marks_the_string_held() {
         );
     }
 }
+
+#[test]
+fn an_append_inside_the_right_side_does_not_change_the_left_one() {
+    const CUT: &str = "call i64 @js_string_slice(";
+    let part = |text: &str| Expr::String(text.to_string());
+    let ir = |rhs| {
+        probe_ir(module(
+            Expr::String(String::new()),
+            vec![self_append(rhs), Stmt::Return(None, 0)],
+        ))
+    };
+    let grown = ir(append_expr(part("tok")));
+    assert!(
+        grown.contains(CUT),
+        "the inner append grows the string the outer one has already read:\n{grown}"
+    );
+    let plain = ir(part("tok"));
+    assert!(!plain.contains(CUT), "nothing here can grow it:\n{plain}");
+}

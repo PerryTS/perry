@@ -80,3 +80,36 @@ function stores() {
   return [list, Array.from(bytes), object, count, read];
 }
 console.log(JSON.stringify(stores()));
+
+// The right side appends to the same string: the left side is read before it.
+function inner(yes: boolean) {
+  let s = long;
+  const append = (text: string) => { s += "<" + text + ">"; return "r"; };
+  const object: any = { toString() { s += "!"; return "o"; } };
+  for (let i = 0; i < 3; i++) {
+    yes && (s += "a");
+    yes && (s += (s += "b"));
+    yes && (s += append("c"));
+    yes && (s += "d" + append("e") + "f");
+    yes && (s += object);
+    s += "g";
+    s += append("h");
+    s = s + "i" + append("j") + append("k");
+  }
+  return s;
+}
+console.log(inner(true));
+
+// The closure that appends knows `s` for a string, this function does not.
+function read(yes: boolean) {
+  let s = long;
+  s += "0";
+  const append = () => { yes && (s += "x"); };
+  append();
+  const kept = s;
+  append();
+  return [kept, s];
+}
+console.log(read(true));
+await 0;
+export {};
