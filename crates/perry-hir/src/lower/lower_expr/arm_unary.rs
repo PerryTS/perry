@@ -410,10 +410,7 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             // which `delete` rejects). Peel parens to catch
             // `delete (super.x)`. Args of a computed super key are
             // evaluated first for side effects.
-            let mut del_arg = unary.arg.as_ref();
-            while let ast::Expr::Paren(p) = del_arg {
-                del_arg = p.expr.as_ref();
-            }
+            let del_arg = crate::lower::expr_call::unwrap_call_callee_ts_wrappers(&unary.arg);
             if let ast::Expr::SuperProp(super_prop) = del_arg {
                 let throw = throw_reference_error_expr("js_throw_reference_error_super_delete");
                 if let ast::SuperProp::Computed(computed) = &super_prop.prop {
