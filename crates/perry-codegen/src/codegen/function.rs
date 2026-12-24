@@ -1736,6 +1736,7 @@ pub(super) fn compile_function(
         nopoll_private: None,
         nopoll_resumed_init: None,
         ta_held: Default::default(),
+        ta_resolves: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
@@ -1948,8 +1949,8 @@ pub(super) fn compile_function(
     // data pointer stays valid because the HEADER itself never moves —
     // `typed_array_alloc` allocates header + inline payload in the OLD arena
     // (`arena_alloc_gc_old`, `GC_FLAG_TENURED`), which the nursery copying
-    // minor never relocates, and old-page defrag skips it because
-    // `gc_type_is_movable(GC_TYPE_TYPED_ARRAY)` is `false`. Note the reason is
+    // minor never relocates, and old-page defrag skips its type
+    // (`BYTE_CELLS_MOVE`, asserted in `spec_abi.rs`). Note the reason is
     // header residency, not "storage is non-movable": the value in `%arg` is
     // the header, and hoisting data+length reads THROUGH it (#6981). The
     // data pointer and length stay valid only because every call site passes
@@ -2152,6 +2153,7 @@ pub(super) fn compile_function(
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
+    crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
     let ic_end = ctx.ic_site_counter;
@@ -2170,10 +2172,10 @@ pub(super) fn compile_function(
         llmod.declare_function(&name, ret, &params);
     }
     for ic_name in &ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
     }
     for raw in &typed_parse_rodata {
-        llmod.add_raw_global(raw.clone());
+        llmod.add_site_global(raw.clone());
     }
     // A specialized clone whose lowered body is small flattens into its
     // direct callers (and its guarded trampoline) before statepoint

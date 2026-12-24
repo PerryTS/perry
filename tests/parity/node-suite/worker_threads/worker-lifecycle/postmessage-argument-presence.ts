@@ -35,7 +35,7 @@ check("broadcast closed undefined:", () => sender.postMessage(undefined));
 receiver.close();
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
-const worker = new Worker("./postmessage-presence-worker.cjs");
+const worker = new Worker("./fixtures/postmessage-presence-worker.cjs");
 worker.on("online", () => {
   const original = worker.postMessage;
   check("worker direct:", () => worker.postMessage());

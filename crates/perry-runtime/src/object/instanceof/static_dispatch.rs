@@ -290,7 +290,7 @@ fn instanceof_dispatch(
     // aliased-column proxies + `is(value, type)`.)
     if !lhs_non_proxy {
         let mut depth = 0;
-        while depth < 16 && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+        while depth < super::MAX_PROXY_LAYERS && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
             value = crate::proxy_hooks::proxy_target(value);
             depth += 1;
         }

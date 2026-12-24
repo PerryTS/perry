@@ -1902,7 +1902,7 @@ fn lower_stmt_inner(
                         pushed_catch_scope = true;
                     }
                 }
-                let mut catch_body = lower_block_stmt(ctx, &catch_clause.body)?;
+                let mut catch_body = lower_block_stmt_scoped(ctx, &catch_clause.body)?;
                 if pushed_catch_scope {
                     ctx.catch_param_scopes.pop();
                 }

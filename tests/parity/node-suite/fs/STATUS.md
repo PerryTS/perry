@@ -1,6 +1,6 @@
 # node:fs parity status
 
-This split suite replaces the legacy monolithic `tests/fixtures/programs/test_parity_fs.ts` and `tests/fixtures/programs/test_parity_fs_promises.ts` coverage with granular cases that can be expanded per area.
+One case per behavior, grouped by area.
 
 ## Current coverage
 

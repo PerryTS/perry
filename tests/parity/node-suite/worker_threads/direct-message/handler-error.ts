@@ -2,7 +2,7 @@ import { postMessageToThread, Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/direct-message");
 
-const worker = new Worker("./handler-error-worker.cjs");
+const worker = new Worker("./fixtures/handler-error-worker.cjs");
 worker.on("message", async (message) => {
   if (message !== "ready") {
     return;

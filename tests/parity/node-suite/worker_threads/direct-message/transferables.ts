@@ -7,7 +7,7 @@ import {
 
 process.chdir("tests/parity/node-suite/worker_threads/direct-message");
 
-const worker = new Worker("./transferables-worker.cjs");
+const worker = new Worker("./fixtures/transferables-worker.cjs");
 const { port1, port2 } = new MessageChannel();
 const buffer = new Uint8Array([2, 4, 6, 8]).buffer;
 

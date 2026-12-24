@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./parent-port-onmessage-worker.cjs");
+const worker = new Worker("./fixtures/parent-port-onmessage-worker.cjs");
 const values: string[] = [];
 let valuesLogged = false;
 

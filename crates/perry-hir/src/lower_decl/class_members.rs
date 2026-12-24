@@ -1127,7 +1127,7 @@ pub fn lower_static_block_body(
         let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
         ctx.in_nonarrow_fn = true;
         // A static block is its own var-scope (OrdinaryFunctionCreate
-        // per ClassStaticBlockDefinitionEvaluation): `lower_block_stmt`
+        // per ClassStaticBlockDefinitionEvaluation): `lower_block_stmt_scoped`
         // only lowers nested statements without hoisting `var`s to this
         // boundary, so a `var` declared in one block leaked into the
         // next block/module scope instead of staying local (test262

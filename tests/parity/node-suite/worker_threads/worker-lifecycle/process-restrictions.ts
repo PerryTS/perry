@@ -4,7 +4,7 @@ console.log("main:", isMainThread, (process.abort as any).disabled === true);
 
 function run(env: Record<string, string>): Promise<void> {
   return new Promise((resolve) => {
-    const worker = new Worker(new URL("./process-restrictions-worker.cjs", import.meta.url), { env });
+    const worker = new Worker(new URL("./fixtures/process-restrictions-worker.cjs", import.meta.url), { env });
     worker.on("message", (message) => console.log("worker:", JSON.stringify(message)));
     worker.on("error", (error: any) => console.log("error:", error.name, error.code));
     worker.on("exit", (code) => { console.log("exit:", code); resolve(); });

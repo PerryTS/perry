@@ -72,13 +72,11 @@ fn node_worker_starts_through_declarations_aliases_and_url_arguments() {
     .unwrap();
     let stdout = compile_and_run(
         dir.path(),
-        &include_str!(
-            "../../../tests/parity/node-suite/worker_threads/test_gap_9744_static_worker_helpers.ts"
-        )
-        .replace(
-            "../../../fixtures/programs/_helpers/${name}.ts",
-            "./_helpers/${name}.ts",
-        ),
+        &include_str!("../../../tests/parity/node-suite/worker_threads/static-worker-helpers.ts")
+            .replace(
+                "../../../fixtures/programs/_helpers/${name}.ts",
+                "./_helpers/${name}.ts",
+            ),
         false,
     );
     assert_eq!(stdout.trim(), "node ready");

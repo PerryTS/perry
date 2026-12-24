@@ -1,7 +1,7 @@
 # Test Registration (dark tests)
 
 > **A new test file must be registered in its suite's registry, or it will not
-> run.** Most of Perry's suites glob their inputs, but four do not — they read an
+> run.** Most of Perry's suites glob their inputs, but some do not — they read an
 > explicit list. A file added to one of those without its registry line is not a
 > failing test, it is *no test at all*.
 
@@ -21,23 +21,12 @@ A dark test is invisible in exactly the way that matters. The PR is green. The
 reviewer sees a witness in the diff and a passing CI run next to it and reads
 the two together as "covered". Nothing says otherwise, because nothing ran.
 
-It happened four times against `tests/parity/gc_repsel_corpus.txt` alone:
-
-| PR | What went dark |
-|----|----------------|
-| #7192 | a `test_gap_gc_*` stale-root witness, dark from merge |
-| #7216 | a second one, same shape |
-| #7252 | `test_gap_gc_call_argument_rooting`, caught only once #7192/#7216's own registration assert reached `main` |
-| #7270 / #7271 | two more (rest-argument and same-module call-argument rooting), caught by the maintainer at merge |
-
-Two partial gates already existed and neither could catch the pull request that
-needed it. `scripts/gc_repsel_matrix.sh` auto-detects unregistered
-`test_gap_repsel_*` / `test_gap_specabi_*` files, and `gc-moving-witnesses.yml`
-adds `test_gap_gc_*` — but both sit behind a full release build of the compiler,
-behind a changed-paths relevance filter, and in workflows that are not in branch
-protection's required contexts. This script is the cheap half of those checks,
-pulled out to somewhere it can block a merge, and generalised to the other three
-places in the tree with the same shape.
+It happened four times to the GC witnesses (#7192, #7216, #7252, #7270) while a
+corpus file listed them, and the checks that would have caught it sat behind a
+full compiler build outside the required contexts. Those witnesses now run by
+folder: a case in a `gc/` or `representation/` folder under `tests/parity/` is in
+the matrix because it is there. Prefer that for a new suite, and keep a registry
+only when each entry carries data a folder cannot.
 
 ## Registry-driven suites
 
@@ -45,7 +34,6 @@ Run `--list` for the authoritative version with every exclusion and its reason.
 
 | Registry | Candidate files | Runner |
 |----------|-----------------|--------|
-| `tests/parity/gc_repsel_corpus.txt` | `tests/fixtures/programs/test_gap_{gc,repsel,specabi}_*.ts` | `scripts/gc_repsel_matrix.sh` (`gc-stress`, `gc-moving-witnesses`, `gc-ptr-shape-off-witness`) |
 | `tests/features/feature_matrix.toml` | `tests/features/probes/**/*.ts` | `scripts/gen_feature_matrix.py` (`feature-matrix`) |
 | `benchmarks/compiler_output/workloads.toml` | `benchmarks/compiler_output/fixtures/**/*.ts` | `scripts/compiler_output_regression.py` (`compiler-output-regression`) |
 | a `mod` declaration in the parent module | `crates/*/**/tests/**/*.rs` below a suite root | `cargo test` |
@@ -67,9 +55,9 @@ Per CLAUDE.md's *four ways a gate can be unable to fail*:
   candidate set and fails if the glob stops matching. "0 dark files over 0
   candidates" and "0 dark files over 157 candidates" print the same verdict and
   mean opposite things, so the summary always names the counts:
-  `checked 157 files against 4 registries`.
+  `checked N files against M registries`.
 - **It is proven able to fail.** `--self-test` plants an unregistered file into
-  each of the four mechanisms — over the real registries, via an in-memory
+  each mechanism — over the real registries, via an in-memory
   overlay, so nothing touches your working tree — asserts the gate names it,
   then removes it and asserts the gate goes green again. It also asserts a
   collapsed candidate set fails, a stale exclusion fails, and a registry entry
@@ -92,11 +80,11 @@ You will see something like:
 ```
 TEST REGISTRATION: a test file exists that nothing runs.
 
-  - DARK TEST tests/parity/language/function/test_gap_gc_rest_argument_rooting.ts
-      exists on disk but is not registered in tests/parity/gc_repsel_corpus.txt, so
-      scripts/gc_repsel_matrix.sh (gc-stress, gc-moving-witnesses) never runs it.
-      Register it there, or add it to this script's `gc-repsel-corpus` exclusions
-      with a reason.
+  - DARK TEST tests/features/probes/closures/new-probe.ts
+      exists on disk but is not registered in tests/features/feature_matrix.toml, so
+      scripts/gen_feature_matrix.py (feature-matrix.yml) never runs it.
+      Register it there, or add it to this script's `feature-matrix-probes`
+      exclusions with a reason.
 ```
 
 Two ways out, and only two:
@@ -129,9 +117,7 @@ acceptance on a supported host; an uncapped run is not a substitute.
 
 ## Not covered
 
-`tests/*.sh`, `tests/*.py` and `tests/*.ts` have no registry to diff against —
-143 of the 171 files there are referenced by nothing in the tree. That is a
-separate archaeology problem (triage each one: wire it up, or delete it), not an
-unregistered-file problem, and inventing a registry for it retroactively would
-make this gate red on day one for reasons that have nothing to do with the four
-dark witnesses it was written for.
+Standalone scripts under `tests/integration/` and `tests/tooling/` have no registry
+to diff against: each needs a caller in a workflow or a harness.
+`scripts/run_compiler_scripts.sh` runs all of `tests/integration/compiler/`, so a
+script placed there needs no further wiring.

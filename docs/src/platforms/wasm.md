@@ -100,7 +100,7 @@ The other notification and audio functions, `getLocale`, `getDeviceModel` and
 `Math.exp` gives x86-64 Node's result on every host. Node on arm64 differs in
 the last bit for about 1 in 4000 inputs, because V8 fuses a multiply-add there
 and WebAssembly's baseline has no such instruction, so
-`test_gap_math_exp_node_exact` differs on an arm64 host.
+`language/math/math-exp-node-exact` differs on an arm64 host.
 
 A failed `fetch` in a page is `TypeError: fetch failed` with `cause.code`
 `ERR_WEB_FETCH`: a browser does not say why it failed. An http(s) request Node

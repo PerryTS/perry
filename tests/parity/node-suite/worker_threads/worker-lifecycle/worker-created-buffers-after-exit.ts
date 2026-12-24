@@ -5,7 +5,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 let arrayBuffer: any;
 let sharedBuffer: any;
 let detachedLength: any = "missing";
-const worker = new Worker("./worker-created-buffers-worker.cjs");
+const worker = new Worker("./fixtures/worker-created-buffers-worker.cjs");
 
 worker.on("message", (value: any) => {
   if ("detachedLength" in value) {

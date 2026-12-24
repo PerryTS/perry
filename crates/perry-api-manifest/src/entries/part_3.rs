@@ -554,7 +554,7 @@ pub(crate) const API_MANIFEST_PART_3: &[ApiEntry] = &[
     method("querystring", "unescapeBuffer", false, None),
     method("querystring", "parse", false, None),
     method("querystring", "stringify", false, None),
-    // `decode` / `encode` are aliases the test_parity_querystring fixture
+    // `decode` / `encode` are aliases the node-suite/querystring/module-surface fixture
     // verifies are *identity-equal* to parse/stringify. Native dispatch
     // routes both names to the same runtime symbol so the closures live
     // at the same address.

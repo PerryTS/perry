@@ -3860,6 +3860,8 @@ pub struct Model {
     /// literal nodes it was constructed from, whose iteration must stay the
     /// intrinsic one.
     pub ta_birth_len: FxHashMap<TmplId, (i64, Vec<NodeId>)>,
+    /// The module whose code gives birth to such a template.
+    pub ta_birth_module: FxHashMap<TmplId, u32>,
     /// Typed-array tokens whose length node was born fixed under rule
     /// TA-LEN; `settle_ta_len` widens one once the rule stops holding.
     pub ta_len_watch: Vec<Tok>,

@@ -649,10 +649,12 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
             bits as usize
         }
     };
+    let is_key = perry_runtime::validators::is_key(value);
     if let Some(bytes) = perry_runtime::buffer::bytes::no_gc(|scope| {
         let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
         perry_runtime::buffer::bytes::bytes(value, scope)
             .ok()
+            .filter(|_| !is_key)
             .map(<[u8]>::to_vec)
     }) {
         return bytes;

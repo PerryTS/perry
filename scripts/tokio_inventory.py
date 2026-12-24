@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The tokio gate: tokio is GONE from Perry's workspace, and this keeps it gone.
 
-Perry migrated off tokio onto turnloop (`docs/turnloop/`). From turnloop P8 to
+Perry migrated off tokio onto turnloop. From turnloop P8 to
 the final tokio lane this script was a *ratchet*: every remaining manifest edge
 to a tokio-family crate, and every tokio-family package in `Cargo.lock`, was
 recorded in `scripts/tokio_inventory.json` with the JS surface that reached it

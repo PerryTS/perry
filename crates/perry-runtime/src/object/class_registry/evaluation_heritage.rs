@@ -134,9 +134,11 @@ pub(crate) fn active_class_evaluation_parent(class_id: u32) -> Option<f64> {
 pub(crate) fn active_class_evaluation_value(class_id: u32) -> Option<f64> {
     let bits = ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow().last().copied())?;
     let value = f64::from_bits(bits);
+    if !is_class_object_value(value) {
+        return None;
+    }
     let obj = crate::value::JSValue::from_bits(bits).as_pointer::<ObjectHeader>();
-    (is_class_object_value(value) && !obj.is_null() && js_object_get_class_id(obj) == class_id)
-        .then_some(value)
+    (!obj.is_null() && js_object_get_class_id(obj) == class_id).then_some(value)
 }
 
 /// Visit + forward the class objects held by the active replay frames.

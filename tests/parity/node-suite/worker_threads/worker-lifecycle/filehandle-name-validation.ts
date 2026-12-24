@@ -4,9 +4,9 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 async function main() {
-  const handle = await open("./process-env-option-worker.cjs", "r");
+  const handle = await open("./fixtures/process-env-option-worker.cjs", "r");
   try {
-    const worker = new Worker("./natural-exit-worker.cjs", {
+    const worker = new Worker("./fixtures/natural-exit-worker.cjs", {
       name: {} as any,
       workerData: { handle },
       transferList: [handle as any],

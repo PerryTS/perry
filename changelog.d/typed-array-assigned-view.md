@@ -1,0 +1,1 @@
+Fixed a crash and wrong values when a module with a top-level `await` reads a typed array or `Buffer` after the `await`, and writes that were lost when a closure had assigned a new typed array to the same variable.

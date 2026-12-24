@@ -13,7 +13,7 @@ const view = new Uint8Array(buffer);
 view.set([1, 2, 3, 4]);
 const events: string[] = [];
 
-const worker = new Worker("./data-worker.cjs", {
+const worker = new Worker("./fixtures/data-worker.cjs", {
   name: "data-worker",
   workerData: { buffer, view, nested: { value: "worker-value" } },
   transferList: [buffer],

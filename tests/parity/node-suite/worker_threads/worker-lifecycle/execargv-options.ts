@@ -4,7 +4,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 function run(label: string, options: Record<string, any>): Promise<void> {
   return new Promise((resolve) => {
-    const worker = new Worker("./execargv-worker.cjs", options);
+    const worker = new Worker("./fixtures/execargv-worker.cjs", options);
     worker.on("message", (message) => console.log(label, message));
     worker.on(
       "error",
@@ -29,7 +29,7 @@ async function main() {
   await run("nonstrings:", { execArgv: [1, null, true] as any });
 
   try {
-    new Worker("./execargv-worker.cjs", {
+    new Worker("./fixtures/execargv-worker.cjs", {
       execArgv: ["--not-a-real-node-flag"],
     });
     console.log("invalid flag: ok");

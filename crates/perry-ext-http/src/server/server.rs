@@ -425,6 +425,16 @@ pub(crate) fn with_base_server<R>(handle: i64, f: impl FnOnce(&HttpServer) -> R)
         .map(|server| f(&server.base))
 }
 
+/// `getConnections(callback)` of an `http2` server.
+pub(crate) fn connections(handle: i64, callback: f64) {
+    use perry_ext_net::native_transport as net;
+    let listener = with_base_server(handle, |server| server.transport_listener);
+    match listener.filter(|it| net::server_link(*it).is_ok()) {
+        Some(listener) => drop(net::get_connections(listener, callback)),
+        None => net::report_connections(f64::from_bits(TAG_UNDEFINED), callback, 0.0),
+    }
+}
+
 /// Mutate the same base server used by connection admission. The callback must
 /// finish before invoking JS, which can re-enter or close the server.
 pub(crate) fn with_base_server_mut<R>(

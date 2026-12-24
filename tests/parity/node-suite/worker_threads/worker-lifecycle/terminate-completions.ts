@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./termination-worker.cjs");
+const worker = new Worker("./fixtures/termination-worker.cjs");
 let exits = 0;
 worker.on("online", async () => {
   const first = worker.terminate();

@@ -453,7 +453,7 @@ pub(crate) fn lower_native_method_call(
     // "util", method: "format" | "formatWithOptions", args }`. Before
     // this arm, both fell into the receiver-less fall-through below
     // and returned `TAG_UNDEFINED` — `console.log(util.format("hi %s",
-    // "x"))` printed `undefined` and `test_util_format_with_options`
+    // "x"))` printed `undefined` and `node-suite/util/util-format-with-options`
     // failed the parity gate on every PR.
     //
     // Bundle the substitution args into a heap array (same shape

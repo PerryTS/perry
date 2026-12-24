@@ -1,4 +1,4 @@
-// Helper module for test_gap_10420_call_arity_limits.ts (#10420): function
+// Helper module for language/function/call-arity-limits.ts (#10420): function
 // VALUES exported across a module boundary -- an arrow `const`, a qs-shaped
 // named function expression bound to a `var`, and a rest arrow.
 

@@ -319,8 +319,11 @@ fn event_loop_poll(may_block: bool) {
     // stops reading after a short read, so the EOF reaches Node one poll
     // later (`turnloop_net::defer_eof`).
     #[cfg(not(target_arch = "wasm32"))]
-    while crate::turnloop_net::deliver_due_eof() {
-        crate::promise::microtasks::run_poll_callback_checkpoint();
+    {
+        while crate::turnloop_net::deliver_due_eof() {
+            crate::promise::microtasks::run_poll_callback_checkpoint();
+        }
+        crate::turnloop_net::poll_phase_begin();
     }
     let previous = POLL_CHECKPOINT.with(|c| c.replace(true));
     if may_block {

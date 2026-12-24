@@ -1,0 +1,1 @@
+**A `tls.createServer` server answers a client that has already called `end()`.** What its `data` and `end` listeners wrote was dropped. With `allowHalfOpen: true` the socket also stays writable until the server ends it, and an answer still being sent is no longer cut when the client ends.

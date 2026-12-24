@@ -10,7 +10,7 @@ const requested = {
 };
 
 console.log("main:", JSON.stringify(resourceLimits));
-const worker = new Worker("./resource-limits-metadata-worker.cjs", {
+const worker = new Worker("./fixtures/resource-limits-metadata-worker.cjs", {
   resourceLimits: requested,
 });
 console.log("parent live:", JSON.stringify(worker.resourceLimits));

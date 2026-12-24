@@ -10,28 +10,14 @@ compiles nowhere, runs nowhere, and reports nothing. The PR that added it is
 green, the reviewer sees a witness in the diff, and the defect it was written to
 catch stays uncovered.
 
-That has now happened four times, all against `tests/parity/gc_repsel_corpus.txt`:
+It happened four times to the GC witnesses (#7192, #7216, #7252, #7270) while a
+corpus file listed them. Those now run by folder (scripts/gc_corpus_sources.py),
+which is the better answer: give a suite a registry only when each entry carries
+data a folder cannot.
 
-  * #7192 and #7216 — two `test_gap_gc_*` stale-root witnesses, each of which
-    says in its own header that it is LIVE BY CONSTRUCTION, both dark from merge;
-  * #7252 — a third (`test_gap_gc_call_argument_rooting`), caught only once the
-    `gc-moving-witnesses` job's own registration assert reached `main`;
-  * #7270/#7271 — two more (rest-argument and same-module call-argument
-    rooting), caught by the maintainer while merging.
-
-Four occurrences of one mistake is not carelessness, it is a missing gate. Two
-partial gates already existed and neither could catch a PR:
-`scripts/gc_repsel_matrix.sh` auto-detects unregistered `test_gap_repsel_*` /
-`test_gap_specabi_*` files, and `gc-moving-witnesses.yml` adds the
-`test_gap_gc_*` prefix — but BOTH live behind a full release build of the
-compiler (a 90-minute job), behind a changed-paths relevance filter, and in
-workflows that are not in branch protection's required contexts. The check that
-mattered could not run on the pull request that needed it.
-
-This script is the cheap half, pulled out to where it can actually block: pure
+This script covers the suites that still keep a registry (see MECHANISMS): pure
 filesystem and text, no compiler, no Node, ~1 second, run from `lint`, which IS
-a required context. It also generalises past that one corpus — the same shape
-exists in three other places in the tree (see MECHANISMS).
+a required context.
 
 HOW IT IS BUILT TO BE ABLE TO FAIL (CLAUDE.md, "four ways a gate can be unable
 to fail")
@@ -68,14 +54,11 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(Path(__file__).parent))
-from gc_corpus_sources import SourceResolutionError, resolve_sources
-import parity
 
 
 class MissingRegistry(Exception):
@@ -166,7 +149,7 @@ def _fnmatch_path(path: str, pattern: str) -> bool:
 # Registry readers.
 # ---------------------------------------------------------------------------
 def _read_hash_list(tree: Tree, rel: str) -> set[str]:
-    """One entry per line, `#` starts a comment (gc_repsel_corpus.txt)."""
+    """One entry per line, `#` starts a comment."""
     out = set()
     for line in tree.read(rel).splitlines():
         line = line.split("#", 1)[0].strip()
@@ -275,7 +258,7 @@ class Mechanism:
     registered: Callable[[Tree], set[str]]
     # A floor, not a target. Raise it when the corpus grows; NEVER lower it to
     # make a run pass — a collapsed candidate set is the finding, not the
-    # obstacle. (Same discipline as MIN_COMPILED in gc_root_dominance_corpus.sh.)
+    # obstacle.
     min_candidates: int
     # candidate key -> why it is legitimately not registered. Justified, dated
     # to its reason, and checked for staleness.
@@ -293,26 +276,6 @@ def _stem(rel: str) -> str:
 
 
 MECHANISMS: tuple[Mechanism, ...] = (
-    Mechanism(
-        id="gc-repsel-corpus",
-        what=(
-            "GC x representation-selection witnesses. Each file reproduces one "
-            "stale-root or representation defect and only bites on a moving arm; "
-            "unregistered, it is compiled by nothing and run by nothing."
-        ),
-        candidates=(
-            "tests/fixtures/programs/test_gap_gc_*.ts",
-            "tests/fixtures/programs/test_gap_repsel_*.ts",
-            "tests/fixtures/programs/test_gap_specabi_*.ts",
-            *(f"tests/parity/{root}/**/*.ts" for root in parity.SUBJECT_ROOTS),
-        ),
-        registry="tests/parity/gc_repsel_corpus.txt",
-        runner="scripts/gc_repsel_matrix.sh (gc-stress, gc-moving-witnesses, gc-ptr-shape-off-witness)",
-        key=_stem,
-        registered=lambda t: _read_hash_list(t, "tests/parity/gc_repsel_corpus.txt"),
-        entry_to_path=lambda e: "tests/fixtures/programs/%s.ts" % e,
-        min_candidates=45,
-    ),
     Mechanism(
         id="feature-matrix-probes",
         what=(
@@ -416,12 +379,13 @@ MECHANISMS: tuple[Mechanism, ...] = (
 # reader can tell "considered and safe" from "not looked at" — an unexplained
 # absence from MECHANISMS is exactly the silence this gate exists to remove.
 GLOB_DRIVEN = (
-    ("scripts/parity.py", "every tests/fixtures/programs/*.{ts,cts,mts} and test_*.cjs; "
-     "every tests/parity/node-suite/**/*.ts outside a fixtures/ directory "
+    ("scripts/parity.py", "every program under tests/parity/<root>/<subject>/ "
+     "outside fixtures/ and node_modules/, and every tests/fixtures/programs/*.ts "
      "(is_case; tests/tooling/parity/test_parity_runner.py pins it)"),
-    ("scripts/gc_root_dominance_corpus.sh", "PATTERNS globs over tests/fixtures/programs/; "
-     "a pattern that matches nothing is already loud, and MIN_COMPILED floors "
-     "the corpus size"),
+    ("scripts/gc_repsel_matrix.sh", "every case in a gc/ or representation/ "
+     "folder (scripts/gc_corpus_sources.py); an empty folder list is an error"),
+    ("scripts/gc_root_dominance_corpus.sh", "the same folders, plus the paths of "
+     "scripts/gc_root_dominance_corpus.txt; a listed path that is gone is an error"),
     ("scripts/gc_root_dominance_dep_corpus.sh", "ONE fixed entry point; the "
      "rest of tests/fixtures/programs/gc-dep-corpus/ reaches the compiler only by being "
      "imported from it, so the registry is the import graph. The script "
@@ -453,12 +417,6 @@ def evaluate(tree: Tree, m: Mechanism, exclusions: dict[str, str] | None = None)
     for pattern in m.candidates:
         paths.extend(tree.glob(pattern))
     paths = sorted(set(paths))
-    if m.id == "gc-repsel-corpus":
-        paths = [
-            p for p in paths
-            if Path(p).stem.startswith(("test_gap_gc_", "test_gap_repsel_", "test_gap_specabi_"))
-            and parity.is_case(tree.root, tree.root / p)
-        ]
     if m.id == "rust-test-modules":
         # cargo auto-discovers crates/<c>/tests/<suite>.rs; only deeper files
         # need a declaration. `mod.rs` names itself.
@@ -515,19 +473,7 @@ def evaluate(tree: Tree, m: Mechanism, exclusions: dict[str, str] | None = None)
     # either skips it silently or dies on a path that no longer exists. Reuse
     # registered_keys rather than re-reading the registry — a second raw call
     # to m.registered(tree) would also re-raise MissingRegistry above.
-    if m.id == "gc-repsel-corpus" and m.check_reverse:
-        try:
-            resolve_sources(tree.root, sorted(registered_keys), discover=tree.glob)
-        except SourceResolutionError as exc:
-            for issue in exc.issues:
-                if issue.kind == "unknown":
-                    res.problems.append(
-                        "ROTTED ENTRY %s lists %r but %s does not exist."
-                        % (m.registry, issue.case_id, m.entry_to_path(issue.case_id))
-                    )
-                else:
-                    res.problems.append(issue.diagnostic(tree.root))
-    elif m.check_reverse and m.entry_to_path is not None:
+    if m.check_reverse and m.entry_to_path is not None:
         for entry in sorted(registered_keys):
             rel = m.entry_to_path(entry)
             if not tree.exists(rel):
@@ -574,7 +520,6 @@ def run(tree: Tree, mechanisms: Iterable[Mechanism] = MECHANISMS) -> tuple[list[
 # so a pass here is evidence about this repo's registries, not about a fixture.
 # ---------------------------------------------------------------------------
 _PLANT = {
-    "gc-repsel-corpus": "tests/fixtures/programs/test_gap_gc_selftest_planted_witness.ts",
     "feature-matrix-probes": "tests/features/probes/closures/selftest-planted.ts",
     "compiler-output-workloads": "benchmarks/compiler_output/fixtures/selftest_planted.ts",
     "wasip1-host-cases": "tests/integration/wasi/p1-host/cases/selftest_planted.ts",
@@ -662,11 +607,8 @@ def _self_test(root: Path) -> int:
         # 6. a registry entry pointing at nothing fails.
         if m.check_reverse:
             body = Tree(root).read(m.registry)
-            if m.id == "gc-repsel-corpus":
-                body += "\ntest_gap_gc_selftest_entry_with_no_file\n"
-            else:
-                keyname = "source" if m.id == "compiler-output-workloads" else "path"
-                body += '\n%s = "no/such/registered/file.ts"\n' % keyname
+            keyname = "source" if m.id == "compiler-output-workloads" else "path"
+            body += '\n%s = "no/such/registered/file.ts"\n' % keyname
             rotted = evaluate(Tree(root, overrides={m.registry: body}), m)
             check(
                 "%s fails on a rotted registry entry" % m.id,
@@ -683,48 +625,6 @@ def _self_test(root: Path) -> int:
                 any("MISSING REGISTRY" in p for p in missing.problems),
                 repr(missing.problems),
             )
-
-    # GC source ids stay bare basenames, but discovery may resolve them from a
-    # subject tree after a move. Keep these probes on Tree's virtual glob seam.
-    gc = next(m for m in MECHANISMS if m.id == "gc-repsel-corpus")
-    moved = "tests/parity/node-suite/http/test_gap_gc_moved_witness.ts"
-    legacy = "tests/fixtures/programs/test_gap_gc_moved_witness.ts"
-    gc_registry = gc.registry
-
-    def gc_tree(added: Iterable[str], manifest: str) -> Tree:
-        return Tree(Path("/synthetic/gc-check"), added=added, overrides={gc_registry: manifest})
-
-    registered_move = evaluate(
-        gc_tree([moved], "test_gap_gc_moved_witness\n"),
-        replace(gc, min_candidates=0),
-    )
-    check("GC subject-tree witness has a green registration result",
-          not registered_move.problems and registered_move.n_candidates == 1
-          and registered_move.n_registered == 1, repr(registered_move))
-    unregistered_move = evaluate(gc_tree([moved], ""), gc)
-    check("unregistered GC subject-tree witness is dark",
-          any("DARK TEST %s" % moved in p for p in unregistered_move.problems),
-          repr(unregistered_move.problems))
-    unknown_source = evaluate(gc_tree([], "test_gap_gc_unknown_witness\n"), gc)
-    check("GC unknown registry source remains rotted",
-          any("ROTTED ENTRY" in p and "tests/fixtures/programs/test_gap_gc_unknown_witness.ts" in p
-              for p in unknown_source.problems), repr(unknown_source.problems))
-    ambiguous_source = evaluate(gc_tree([moved, legacy], "test_gap_gc_moved_witness\n"), gc)
-    check("GC duplicate requested basenames are rejected as ambiguous",
-          any("ambiguous GC witness source" in p for p in ambiguous_source.problems),
-          repr(ambiguous_source.problems))
-    fixture = "tests/parity/node-suite/http/fixtures/test_gap_gc_fixture_only.ts"
-    fixture_result = evaluate(gc_tree([fixture], "test_gap_gc_fixture_only\n"), gc)
-    check("GC subject fixtures are not eligible sources",
-          any("ROTTED ENTRY" in p for p in fixture_result.problems)
-          and fixture_result.n_candidates == 0, repr(fixture_result.problems))
-    unrelated_duplicates = gc_tree([
-        "tests/parity/node-suite/http/basic.ts", "tests/parity/node-suite/net/basic.ts"
-    ], "")
-    duplicate_result = evaluate(unrelated_duplicates, gc)
-    check("unrelated duplicate subject basenames do not enter GC candidate lookup",
-          not any("ambiguous GC witness source" in p for p in duplicate_result.problems)
-          and duplicate_result.n_candidates == 0, repr(duplicate_result.problems))
 
     # 7. ★ FALSE-POSITIVE GUARD. `resolve/tests/declaration_sidecar_tests/
     #    compile_package.rs` IS declared — by `mod compile_package;` inside an

@@ -8,14 +8,14 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/typed-array/ta-view-nullish-mixed": {
+    "language/typed-array/gc-native-purge-reclaim": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
     },
-    "language/typed-array/test_gc_native_purge_reclaim": {
+    "language/typed-array/ta-view-nullish-mixed": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

@@ -1623,11 +1623,21 @@ pub(super) fn is_host(ns: BuiltinNs) -> bool {
 /// regexp's), and a constructor that owns `@@species` owns a getter without
 /// a setter, which an ordinary store does not change. Operand protocols, a
 /// pattern's symbol methods and the formatter's hook are loads and calls on
-/// the value, which read what the program stored there.
+/// the value, which read what the program stored there. `*` is every key.
 pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
     match ns {
         BuiltinNs::Error | BuiltinNs::AggregateError => &["prepareStackTrace", "stackTraceLimit"],
         BuiltinNs::Promise => &["resolve"],
+        // `util.inspect` reads any entry, and calls a style that is a function.
+        BuiltinNs::Module("node:sys.inspect.styles" | "node:sys.inspect.colors") => &["*"],
+        _ => &[],
+    }
+}
+
+/// [`realm_read_statics`] of the native function value `identity`.
+pub(super) fn realm_read_members(identity: &str) -> &'static [&'static str] {
+    match identity {
+        "node:sys.inspect" => &["styles", "colors"],
         _ => &[],
     }
 }

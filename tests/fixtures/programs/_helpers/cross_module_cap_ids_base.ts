@@ -1,4 +1,4 @@
-// Helper module for test_gap_cross_module_class_capture_ids.ts.
+// Helper module for language/class/cross-module-class-capture-ids.ts.
 //
 // Shaped like next/dist/server/base-server.js: a class whose members read
 // module-scope locals (class captures), including a virtual method the

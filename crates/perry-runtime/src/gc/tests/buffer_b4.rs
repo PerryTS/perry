@@ -284,7 +284,7 @@ extern "C" fn collect_in_typed_loop(
     value + 1.0
 }
 
-/// `test_gap_gc_uint8_buffer_callback_rooting`'s `protoMap 1`: a full
+/// `language/typed-array/gc/uint8-buffer-callback-rooting`'s `protoMap 1`: a full
 /// mark-sweep inside a `%TypedArray%` callback loop reclaimed `map`'s fresh
 /// result, which only that native frame referenced. Each loop's receiver and
 /// callback must be marked inside the callback, and `map`'s result must come

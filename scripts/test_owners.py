@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Map a pull request's changed paths to the program cases it should run.
 
-    test_owners.py [--base REF]      print one scripts/parity.py selector per line
-    test_owners.py --no-new-gap-vs REF   fail when HEAD adds tests/fixtures/programs/test_gap_* over REF
+    test_owners.py [--base REF]              the cases this diff owns, for the auto-mode lane
+    test_owners.py --compiler [--base REF]   the language folders, when the diff can move them
+    test_owners.py --no-new-program-vs REF   fail when HEAD adds files to tests/fixtures/programs over REF
     test_owners.py --self-test
 
-A changed case, or its expected output, selects that case; a changed snapshot
-selects its subject; a changed source path selects the subjects OWNERS gives
-it. A source path no row owns is cross-cutting and selects nothing here: the
-pull-request gap lane already runs for every change, so selection only adds to
-it and never runs less than it. Changed paths come from `git diff BASE...HEAD`
-with --base, else one per line on stdin (CI pipes scripts/ci_pr_files.py).
-See docs/src/testing/test-structure.md.
+Selection reads folders, never file names. A changed case, or its expected
+output, selects that case; a changed snapshot or helper file selects its subject;
+a changed source path selects the subjects OWNERS gives it. A compiled source no row owns
+(the compiler, the heap, the object model) selects COMPILER_ROOTS, which the
+fast-mode `gap-suite` job runs. Everything else waits for the full pass.
+Changed paths come from `git diff BASE...HEAD` with --base, else one per line on
+stdin (CI pipes scripts/ci_pr_files.py). See docs/src/testing/test-structure.md.
 """
 
 from __future__ import annotations
@@ -33,8 +34,8 @@ TABLE = "crates/perry-codegen/src/lower_call/native_table/"
 CG = "crates/perry-codegen/src/"
 HIR = "crates/perry-hir/src/lower/expr_call/"
 
-# (fnmatch pattern, node-suite modules). `*` crosses `/`. A path matching
-# several rows selects the union.
+# (fnmatch pattern, subjects). A bare name is a node-suite module. `*` crosses
+# `/`. A path matching several rows selects the union.
 OWNERS: list[tuple[str, tuple[str, ...]]] = [
     (RT + "async_hooks*", ("async_hooks",)),
     (RT + "async_hook_slots.rs", ("async_hooks",)),
@@ -136,6 +137,11 @@ OWNERS: list[tuple[str, tuple[str, ...]]] = [
     ("crates/perry-ext-http/*", ("http", "https", "http2")),
     ("crates/perry-ext-net/*", ("net", "tls")),
     ("crates/perry-ext-zlib/*", ("zlib",)),
+    ("crates/perry-ext-argon2/*", ("npm/argon2",)),
+    ("crates/perry-ext-bcrypt/*", ("npm/bcrypt",)),
+    ("crates/perry-ext-better-sqlite3/*", ("npm/better-sqlite3",)),
+    ("crates/perry-ext-parcel-watcher/*", ("npm/parcel-watcher",)),
+    ("crates/perry-ext-ws/*", ("npm/ws",)),
     ("crates/perry-http-server/*", ("http",)),
     ("crates/perry-tls-session/*", ("fetch", "https", "tls")),
     (TABLE + "async_hooks.rs", ("async_hooks",)),
@@ -169,8 +175,35 @@ OWNERS: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 
+# What the compiler and the runtime core are judged by.
+COMPILER_ROOTS = ("language", "typescript")
+# Inputs of the program every case compiles to, helpers many subjects share, and the runner.
+COMPILED = ("crates/*", "third_party/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
+            ".cargo/*", "scripts/parity*.py", "tests/fixtures/programs/*")
+# Paths under COMPILED that no program case links or runs.
+NOT_COMPILED = (
+    "*.md", "crates/*/tests/*", "crates/*/examples/*",
+    "crates/perry-ui*", "crates/perry-ext-*", "crates/perry-codegen-*",
+    "crates/perry-container-*", "crates/perry-doc-tests/*", "crates/perry-audio-miniaudio/*",
+    "crates/perry-updater/*", "crates/perry-update-manifest/*",
+    "crates/perry-component-*", "crates/perry-wasi/*", "crates/perry-wit/*",
+)
+
+
+def matches(path: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+
 def owners(path: str) -> set[str]:
-    return {m for pattern, modules in OWNERS if fnmatch.fnmatchcase(path, pattern) for m in modules}
+    return {m if "/" in m else f"node-suite/{m}"
+            for pattern, modules in OWNERS if fnmatch.fnmatchcase(path, pattern) for m in modules}
+
+
+def compiler_selectors(changed: list[str]) -> list[str]:
+    """COMPILER_ROOTS when a changed path reaches every program and no subject owns it."""
+    reached = any(matches(p, COMPILED) and not matches(p, NOT_COMPILED) and not owners(p)
+                  for p in changed)
+    return list(COMPILER_ROOTS) if reached else []
 
 
 def selectors(root: Path, changed: list[str]) -> list[str]:
@@ -181,22 +214,25 @@ def selectors(root: Path, changed: list[str]) -> list[str]:
         if path.is_file() and parity.is_case(root, path):
             picked.add(rel)
         elif rel.startswith(("tests/parity/expected/", "tests/parity/expected-exit/")):
-            # parity.expected_for looks an expectation up by case id, then by basename.
             key = (rel.removeprefix("tests/parity/expected/")
                    .removeprefix("tests/parity/expected-exit/").rsplit(".", 1)[0])
             cases = cases or parity.select(root)
             picked.update(path.relative_to(root).as_posix() for cid, path in cases
-                          if key in (cid, cid.rsplit("/", 1)[-1]))
+                          if key == cid)
         elif rel.startswith("tests/parity/snapshots/") and rel.endswith(".json"):
             _, _, subject = rel.removeprefix("tests/parity/snapshots/").partition("/")
             subject = subject.removesuffix(".json")
             if subject != "test-files" and (root / "tests/parity" / subject).is_dir():
                 picked.add(subject)
+        elif rel.startswith(tuple(f"tests/parity/{r}/" for r in parity.SUBJECT_ROOTS)):
+            # A file its cases read or import, so any case of the subject may move.
+            subject = "/".join(rel.split("/")[2:4])
+            if not rel.endswith(".md") and (root / "tests/parity" / subject).is_dir():
+                picked.add(subject)
         else:
-            picked.update(f"node-suite/{m}" for m in owners(rel)
-                          if (root / "tests/parity" / "node-suite" / m).is_dir())
+            picked.update(s for s in owners(rel) if (root / "tests/parity" / s).is_dir())
     # A whole subject covers any of its cases also named on their own.
-    subjects = {p for p in picked if not p.endswith((".ts", ".cts", ".mts", ".cjs"))}
+    subjects = {p for p in picked if not p.startswith("tests/")}
     return sorted(p for p in picked if p in subjects
                   or not any(p.startswith(f"tests/parity/{s}/") for s in subjects))
 
@@ -207,22 +243,19 @@ def changed_paths(base: str) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
-def new_gap_files(base: str) -> list[str]:
-    out = subprocess.run(["git", "diff", "--name-only", "--diff-filter=A", base, "HEAD", "--",
-                          "tests/fixtures/programs/test_gap_*"], cwd=ROOT, check=True,
-                         capture_output=True, text=True).stdout
-    return out.split()
-
-
 def self_test() -> int:
-    tracked = subprocess.run(["git", "ls-files", "crates"], cwd=ROOT, check=True,
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True,
                              capture_output=True, text=True).stdout.splitlines()
     problems = []
     for pattern, modules in OWNERS:
         if not any(fnmatch.fnmatchcase(f, pattern) for f in tracked):
             problems.append(f"row {pattern!r} matches no tracked file")
-        problems += [f"row {pattern!r} names missing subject node-suite/{m}" for m in modules
-                     if not (ROOT / "tests/parity" / "node-suite" / m).is_dir()]
+        problems += [f"row {pattern!r} names missing subject {s}" for s in
+                     (m if "/" in m else f"node-suite/{m}" for m in modules)
+                     if not (ROOT / "tests/parity" / s).is_dir()]
+    for pattern in COMPILED + NOT_COMPILED:
+        if not any(fnmatch.fnmatchcase(f, pattern) for f in tracked):
+            problems.append(f"pattern {pattern!r} matches no tracked file")
     case = "tests/parity/node-suite/path/apply-call/basic.ts"
     examples = {
         (RT + "fs/mod.rs",): ["node-suite/fs", "node-suite/fs-promises"],
@@ -233,12 +266,34 @@ def self_test() -> int:
         (RT + "object/field_get_set/enumeration.rs",): ["node-suite/child_process", "node-suite/process", "node-suite/worker_threads"],
     }
     examples[(case,)] = [case]
-    examples[("tests/parity/expected/array-generic-copywithin.txt",)] = [
+    examples[("tests/parity/expected/node-suite/globals/array-generic-copywithin.txt",)] = [
         "tests/parity/node-suite/globals/array-generic-copywithin.ts"]
+    helper = "tests/parity/language/module/fixtures/import_cycle/vars_entry_caller.ts"
+    examples[(helper,)] = ["language/module"]
+    examples[("tests/parity/node-suite/fs/README.md",)] = []
     for changed, want in examples.items():
         got = selectors(ROOT, list(changed))
         if got != want:
             problems.append(f"{list(changed)} selected {got}, want {want}")
+    compiler = {
+        "crates/perry-runtime/src/gc/mod.rs": True,
+        "crates/perry-codegen/src/lib.rs": True,
+        "Cargo.lock": True,
+        "scripts/parity.py": True,
+        "tests/fixtures/programs/_helpers/h2_wire.ts": True,
+        RT + "fs/mod.rs": False,
+        "crates/perry-ui-macos/src/app.rs": False,
+        "crates/perry-runtime/README.md": False,
+        "crates/perry/tests/cli.rs": False,
+        case: False,
+        "docs/src/SUMMARY.md": False,
+    }
+    for path, want_roots in compiler.items():
+        if bool(compiler_selectors([path])) != want_roots:
+            problems.append(f"{path} {'misses' if want_roots else 'selects'} {COMPILER_ROOTS}")
+    problems += [f"{f}: name what the case checks, without a test_ prefix" for f in tracked
+                 if f.startswith("tests/parity/") and "/fixtures/" not in f
+                 and f.rsplit("/", 1)[1].startswith("test_")]
     for problem in problems:
         print(f"test_owners --self-test: {problem}", file=sys.stderr)
     print(f"test_owners --self-test: {len(OWNERS)} rows, "
@@ -246,24 +301,29 @@ def self_test() -> int:
     return 1 if problems else 0
 
 
+def new_programs(base: str) -> list[str]:
+    out = subprocess.run(["git", "diff", "--name-only", "--diff-filter=A", base, "HEAD", "--",
+                          "tests/fixtures/programs"], cwd=ROOT, check=True, capture_output=True, text=True)
+    return out.stdout.splitlines()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base")
     ap.add_argument("--self-test", action="store_true")
-    ap.add_argument("--no-new-gap-vs", metavar="REF")
+    ap.add_argument("--compiler", action="store_true")
+    ap.add_argument("--no-new-program-vs", metavar="REF")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
-    if args.no_new_gap_vs:
-        added = new_gap_files(args.no_new_gap_vs)
+    if args.no_new_program_vs:
+        added = new_programs(args.no_new_program_vs)
         for path in added:
-            print(f"{path}: test_gap_* takes no new files. Put a new program case under "
-                  "tests/parity/<root>/<subject>/: node-suite/<module>, language/<area>, "
-                  "typescript/<feature>, perry/<api> or npm/<package> "
+            print(f"{path}: put a program case under tests/parity/<root>/<subject>/ "
                   "(docs/src/testing/test-structure.md, \"Where a test goes\").", file=sys.stderr)
         return 1 if added else 0
     changed = changed_paths(args.base) if args.base else [l.strip() for l in sys.stdin if l.strip()]
-    print("\n".join(selectors(ROOT, changed)))
+    print("\n".join(compiler_selectors(changed) if args.compiler else selectors(ROOT, changed)))
     return 0
 
 

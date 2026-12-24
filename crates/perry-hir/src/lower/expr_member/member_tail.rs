@@ -473,7 +473,7 @@ pub(crate) fn lower_member_tail(
                     // Confirmed byte-identical against Node for both the call form
                     // (`console[m](...)`) and the value-read form (`console[m]`,
                     // separately guarded by `receiver_is_detached_console_read`
-                    // above) in `test_gap_10483_computed_key_namespace_member.ts`.
+                    // above) in `language/object/computed-key-namespace-member.ts`.
                     let outer_is_dynamic_computed_key = matches!(
                         &member.prop,
                         ast::MemberProp::Computed(c)
@@ -707,7 +707,7 @@ pub(crate) fn lower_member_tail(
         // the time we're here the imported Ident has already been
         // value-form-lowered to `NativeModuleRef(module)` and the
         // original symbol name is no longer reachable from `object`.
-        // Issue #859: `test_issue_pino_prototype_undefined` hits exactly this
+        // Issue #859: `node-suite/events/pino-prototype-undefined` hits exactly this
         // with `(EventEmitter as any).prototype`.
         let obj_is_named_import = match member.obj.as_ref() {
             ast::Expr::Ident(obj_ident) => matches!(

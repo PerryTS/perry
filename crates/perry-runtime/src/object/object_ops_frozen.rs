@@ -201,7 +201,7 @@ unsafe fn test_integrity_level_proxy(obj_value: f64, frozen: bool) -> bool {
 /// gc_malloc registry) instead of trusting `addr - 8` to be a header. A value
 /// it refuses takes the no-op path these functions already have for a handle
 /// (`Object.freeze(handle)` returns the handle —
-/// `test_gap_handle_band_object_ops`).
+/// `node-suite/zlib/handle-band-object-ops`).
 #[inline]
 unsafe fn integrity_flags_are_writable(obj: *const ObjectHeader) -> bool {
     !obj.is_null() && crate::value::addr_class::try_read_tracked_gc_header(obj as usize).is_some()
@@ -288,7 +288,7 @@ pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
         // whose `- 8` is not a header, and the `gc_header_for(obj)` write just
         // below then stored into memory belonging to something else. The
         // no-op-and-return-the-value behaviour for a rejected receiver is
-        // unchanged (`test_gap_handle_band_object_ops` `Object.freeze(blob)`).
+        // unchanged (`node-suite/zlib/handle-band-object-ops` `Object.freeze(blob)`).
         if integrity_flags_are_writable(obj) {
             set_integrity_flags(
                 obj,

@@ -1846,17 +1846,17 @@ jobs:
           Compress-Archive -Path host-staging/* -DestinationPath "${{ matrix.artifact }}.zip"
 
       # SHA256 sidecars uploaded next to each archive so package-manager
-      # manifests (Scoop autoupdate, future winget/chocolatey/Homebrew bumps)
+      # manifests (winget, Homebrew)
       # can resolve hashes by URL without re-downloading the archive on the
       # bumper machine. The sidecar format is `<hash>  <filename>` (two
-      # spaces — same as `sha256sum`'s default), which Scoop's hash.url
-      # mode parses out of the box.
+      # spaces — same as `sha256sum`'s default), which
+      # package managers parse out of the box.
       - name: Compute SHA256 sidecar (Unix)
         if: runner.os != 'Windows'
         run: |
           # Linux ships `sha256sum` (coreutils); macOS ships `shasum -a 256`
           # but no `sha256sum`. Both produce the same `<hash>  <filename>`
-          # output format that Scoop / Homebrew / dpkg parse from the first
+          # output format that Homebrew / dpkg parse from the first
           # whitespace-separated field. Pre-fix the macOS legs of this matrix
           # bombed at v0.5.386's release-packages.yml run with
           # `sha256sum: command not found` (exit 127), cancelling the

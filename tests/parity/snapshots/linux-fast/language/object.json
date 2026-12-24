@@ -8,6 +8,48 @@
       "category": "known-gap",
       "reason": "The fixture replaces Map.prototype.set with Object.defineProperty after a construction on the born Map.prototype; Node uses the replacement, Perry refuses to replace a built-in member in a compiled program (DEC 250: \"Cannot replace built-in member Map.prototype.set\"). Passes once that refusal is removed."
     },
+    "language/object/descriptor-decode": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-24",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "language/object/gc-shared-allocation-fast-path": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "language/object/inherited-store-chain-traps": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "language/object/late-key-integrity": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-24",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "language/object/lazy-realm-namespace-members": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-24",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "language/object/object-literal-semantics": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "reason": ""
+    },
     "language/object/unborn-call-map-set-patched-after": {
       "status": "parity_fail",
       "issue": null,

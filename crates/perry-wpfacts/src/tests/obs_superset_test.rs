@@ -69,7 +69,7 @@ console.log(f({ a: { l: [1, 2, 3] } }));
 
 #[test]
 fn an_arm_after_instanceof_in_a_nested_for_in_reaches_the_shared_local() {
-    // The `cloneUniforms` shape (test_gap_own_store_read): `h` is 1 and 0.5.
+    // The `cloneUniforms` shape (language/object/own-store-read): `h` is 1 and 0.5.
     let r = rep_of(
         r#"
 class V { n: number; constructor(n: number) { this.n = n; } clone(): V { return new V(this.n + 1); } }
