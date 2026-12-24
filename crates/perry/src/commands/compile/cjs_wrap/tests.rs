@@ -5,7 +5,8 @@ use super::extract_exports::{
     module_reexport_specs,
 };
 use super::extract_requires::{
-    extract_require_aliases_with_ranges, extract_require_specifiers, function_local_specs,
+    extract_create_require_specifiers, extract_require_aliases_with_ranges,
+    extract_require_specifiers, function_local_specs,
 };
 use super::hoist_classes::{extract_top_level_class_decls, top_level_class_names};
 use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_body_offset};
@@ -236,6 +237,25 @@ fn ignores_require_text_split_across_string_concatenation() {
     let src = r#"console.warn("[HMR] unexpected require(" + request + ") from disposed module " + moduleId);"#;
     assert!(extract_require_specifiers(src).is_empty());
     assert!(function_local_specs(src).is_empty());
+}
+
+#[test]
+fn create_require_calls_name_their_modules_whatever_the_function_is_called() {
+    let src = r#"
+import { createRequire } from "node:module";
+const load = createRequire(import.meta.url);
+load("node:http"); load( 'crypto', );
+createRequire(import.meta.url)("node:net").createServer();
+loaders[0]("zlib");
+// load("vm")
+const text = 'load("tls")';
+load(name); load("a", "b"); load("node:http");
+"#;
+    assert_eq!(
+        extract_create_require_specifiers(src),
+        ["node:http", "crypto", "node:net", "zlib"]
+    );
+    assert!(extract_create_require_specifiers("load(\"http\")").is_empty());
 }
 
 #[test]
