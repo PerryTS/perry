@@ -344,6 +344,7 @@ pub(crate) fn lower_channel_reduction(
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     );
     let base_idx_i32 = if base_idx_can_i32 {
         lower_expr_as_i32(ctx, &r.base_idx)?
@@ -368,6 +369,7 @@ pub(crate) fn lower_channel_reduction(
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     );
     let k_i32 = if k_can_i32 {
         lower_expr_as_i32(ctx, &r.k_expr)?

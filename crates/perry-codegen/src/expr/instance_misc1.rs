@@ -405,7 +405,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // BELOW the re-read; the HasBinding probe still runs after the RHS.
             rooting::with_operands_rooted(ctx, &[object, value], |ctx, vals| {
                 let (obj, value_reg) = (vals[0].clone(), vals[1].clone());
-                let (key_box, key_raw) = emit_with_key(ctx, property);
+                // HasBinding can run a proxy trap or a Symbol.unscopables getter.
+                let mut roots = rooting::open_rooted_group(2);
+                let owner = roots.adopt_emitted(ctx, rooting::Repr::Boxed, &obj, true);
+                let rhs = roots.adopt_emitted(
+                    ctx,
+                    rooting::Repr::Boxed,
+                    &value_reg,
+                    !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+                );
+                let (_, key_raw) = emit_with_key(ctx, property);
                 // HasBinding probe AFTER the RHS evaluates — matches V8/node
                 // (`with (o) { var x = delete o.x; }` writes the hoisted var,
                 // not o.x — test262 variable/binding-resolution.js judges
@@ -415,6 +424,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     "js_with_has_binding",
                     &[(DOUBLE, &obj), (I64, &key_raw)],
                 );
+                let obj = roots.reread_emitted(ctx, owner);
+                let value_reg = roots.reread_emitted(ctx, rhs);
+                roots.release(ctx);
+                let (key_box, key_raw) = emit_with_key(ctx, property);
                 let had_bool = ctx.block().icmp_ne(I32, &had, "0");
 
                 let hit_idx = ctx.new_block("with.set.hit");
@@ -988,6 +1001,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "js_require_object_coercible",
                             &[(DOUBLE, &obj_box)],
                         );
+                        super::builtin_write_guard::check(ctx, index, &obj_box, &key_box, None);
                         let strict = if ctx.is_strict_fn { "1" } else { "0" };
                         let blk = ctx.block();
                         // SSO-safe key unbox — `js_object_delete_field`
@@ -1014,6 +1028,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "js_require_object_coercible",
                             &[(DOUBLE, &obj_box)],
                         );
+                        super::builtin_write_guard::check(ctx, index, &obj_box, &idx_box, None);
                         let strict = if ctx.is_strict_fn { "1" } else { "0" };
                         let blk = ctx.block();
                         // Raw receiver: primitive `delete prim[expr]` no-ops to `true`.

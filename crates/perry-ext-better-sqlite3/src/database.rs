@@ -2,6 +2,7 @@
 //! `verbose` logger, with better-sqlite3's checks and messages.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, Once};
 use std::time::Duration;
 
@@ -13,21 +14,13 @@ use perry_ffi::{
 use rusqlite::{config::DbConfig, ffi, types::Value as SqliteValue, Connection, OpenFlags};
 
 use crate::error::Failure;
-use crate::{
-    bits, check_count, owned_rows, prepare_statement, with_connection, SqliteDbHandle, NOT_A_STRING,
-};
+use crate::rows::{Mode, RowShape};
+use crate::statement::{check_database, check_not_busy, owned_rows};
+use crate::{bits, js, js_value_typeof_tag, prepare_statement, with_connection};
+use crate::{SqliteDbHandle, NOT_A_STRING, TYPEOF_FUNCTION, TYPEOF_OBJECT};
 
 unsafe extern "C" {
     fn js_object_has_property(object: f64, key: f64) -> f64;
-    fn js_value_typeof_tag(value: f64) -> u32;
-}
-
-// `ValueTypeofTag` in perry-runtime.
-const TYPEOF_OBJECT: u32 = 1;
-const TYPEOF_FUNCTION: u32 = 5;
-
-fn js(value: f64) -> JsValue {
-    JsValue::from_bits(value.to_bits())
 }
 
 fn nullish(value: f64) -> bool {
@@ -189,6 +182,9 @@ pub(crate) fn open(filename: f64, options: f64) -> Result<Handle, Failure> {
         memory,
         readonly,
         verbose: verbose.get(),
+        busy: false.into(),
+        iterators: 0.into(),
+        transactions: false.into(),
     }))
 }
 
@@ -226,6 +222,9 @@ impl ParkedPayloadOwner for ClosedDatabases {
 /// proves that no JS value names it.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
+    if let Err(failure) = check_not_busy(db_handle, true) {
+        failure.throw();
+    }
     let conn = perry_ffi::with_handle_mut::<SqliteDbHandle, _, _>(db_handle, |db| {
         db.verbose = undefined();
         db.lock().take()
@@ -275,12 +274,19 @@ pub unsafe extern "C" fn js_better_sqlite3_pragma(
     options: f64,
 ) -> f64 {
     match pragma_rows(db_handle, source, options) {
-        Ok((names, rows, simple)) => unsafe { pragma_value(&names, &rows, simple) },
+        Ok((shape, rows, simple)) => unsafe {
+            if simple {
+                let first = rows.first();
+                bits(first.map_or(JsValue::UNDEFINED, |row| shape.value(row, false)))
+            } else {
+                bits(JsValue::from_object_ptr(shape.array(&rows, false)))
+            }
+        },
         Err(failure) => failure.throw(),
     }
 }
 
-pub(crate) type PragmaRows = (Vec<String>, Vec<Vec<SqliteValue>>, bool);
+pub(crate) type PragmaRows = (RowShape, Vec<Vec<SqliteValue>>, bool);
 
 pub(crate) fn pragma_rows(
     db_handle: Handle,
@@ -296,23 +302,14 @@ pub(crate) fn pragma_rows(
         .flag("simple", r#"Expected the "simple" option to be a boolean"#)?;
     let source = js(source.get()).to_owned_string().unwrap_or_default();
     let sql = format!("PRAGMA {source}");
-    with_connection(db_handle, |_| Ok(()))?;
-    log(db_handle, &sql);
-    let (names, rows) = with_connection(db_handle, |conn| {
-        owned_rows(&mut conn.prepare(&sql)?, &[], simple)
+    check_database(db_handle, true)?;
+    with_connection(db_handle, |conn| check_one_statement(conn, &sql))?;
+    log(db_handle, &sql)?;
+    let mode = if simple { Mode::Pluck } else { Mode::Flat };
+    let (shape, rows) = with_connection(db_handle, |conn| {
+        owned_rows(&mut conn.prepare(&sql)?, &[], mode, simple)
     })?;
-    Ok((names, rows, simple))
-}
-
-unsafe fn pragma_value(names: &[String], rows: &[Vec<SqliteValue>], simple: bool) -> f64 {
-    if !simple {
-        let rows = unsafe { crate::rows_array(names, rows, false, false) };
-        return bits(JsValue::from_object_ptr(rows));
-    }
-    let first = rows.first().and_then(|row| row.first());
-    first.map_or_else(undefined, |value| {
-        bits(crate::sqlite_value_to_jsvalue_with(value, false))
-    })
+    Ok((shape, rows, simple))
 }
 
 fn has_logger(db_handle: Handle) -> bool {
@@ -321,14 +318,26 @@ fn has_logger(db_handle: Handle) -> bool {
 }
 
 /// Call the `verbose` function with `sql`. It runs JS: no lock may be held.
-fn log(db_handle: Handle, sql: &str) {
+/// Every call it makes on the database is refused.
+pub(crate) fn log(db_handle: Handle, sql: &str) -> Result<(), Failure> {
     if !has_logger(db_handle) {
-        return;
+        return Ok(());
     }
+    let set_busy = |busy| {
+        perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+            db.busy.store(busy, Ordering::Relaxed);
+        });
+    };
     let sql = bits(JsValue::from_string_ptr(alloc_string(sql).as_raw()));
     // Read after the allocation: a collection moves the function.
     let logger = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.verbose);
-    unsafe { call_value(logger.unwrap_or_else(undefined), JsThis::UNDEFINED, &[sql]) };
+    let logger = logger.unwrap_or_else(undefined);
+    set_busy(true);
+    let logged = perry_ffi::catch_throw(|| unsafe {
+        call_value(logger, JsThis::UNDEFINED, &[sql]);
+    });
+    set_busy(false);
+    logged.map_err(Failure::Js)
 }
 
 /// Log a statement with its parameters in place, before it runs.
@@ -342,25 +351,24 @@ pub(crate) fn log_statement(
     }
     let expanded = with_connection(db_handle, |conn| {
         let mut prepared = prepare_statement(conn, sql)?;
-        check_count(&prepared, values)?;
         for (index, value) in values.iter().enumerate() {
             prepared.raw_bind_parameter(index + 1, value)?;
         }
         Ok(prepared.expanded_sql().unwrap_or_default())
     })?;
-    log(db_handle, &expanded);
-    Ok(())
+    log(db_handle, &expanded)
 }
 
 /// `db.exec(sql)`. With a logger, one statement at a time: each is logged
 /// before it runs, and a later one can need what an earlier one creates.
 pub(crate) fn exec(db_handle: Handle, mut sql: &str) -> Result<(), Failure> {
+    check_database(db_handle, true)?;
     while has_logger(db_handle) {
         // better-sqlite3 leaves these out of the logged text.
-        sql = sql.trim_start_matches([' ', '\t', '\n', '\r', '\x0c', ';']);
+        sql = sql.trim_start_matches(SKIPPED);
         let (length, expanded) = with_connection(db_handle, |conn| first_statement(conn, sql))?;
         if let Some(expanded) = expanded {
-            log(db_handle, &expanded);
+            log(db_handle, &expanded)?;
         }
         let (statement, rest) = sql.split_at(length);
         with_connection(db_handle, |conn| Ok(conn.execute_batch(statement)?))?;
@@ -370,6 +378,42 @@ pub(crate) fn exec(db_handle: Handle, mut sql: &str) -> Result<(), Failure> {
         sql = rest;
     }
     with_connection(db_handle, |conn| Ok(conn.execute_batch(sql)?))
+}
+
+/// What better-sqlite3 skips around a statement.
+const SKIPPED: [char; 7] = [' ', '\t', '\n', '\x0b', '\x0c', '\r', ';'];
+
+/// Refuse SQL with a second statement without compiling that statement: SQLite
+/// applies a flag pragma when it compiles it, and rusqlite compiles the rest of
+/// the text to learn whether it holds a statement.
+pub(crate) fn check_one_statement(conn: &Connection, sql: &str) -> Result<(), Failure> {
+    // Only SQLite tells a semicolon that ends a statement from one in a string,
+    // a name or a comment.
+    if !sql.trim_end_matches(SKIPPED).contains(';') {
+        return Ok(());
+    }
+    let (length, _) = first_statement(conn, sql)?;
+    if has_statement(&sql[length..]) {
+        return Err(rusqlite::Error::MultipleStatement.into());
+    }
+    Ok(())
+}
+
+/// Whether text after a statement has more than semicolons and comments.
+fn has_statement(mut sql: &str) -> bool {
+    loop {
+        sql = sql.trim_start_matches(SKIPPED);
+        let comment_end = if sql.starts_with("/*") {
+            "*/"
+        } else if sql.starts_with("--") {
+            "\n"
+        } else {
+            return !sql.is_empty() && !sql.starts_with('\0');
+        };
+        sql = sql[2..]
+            .split_once(comment_end)
+            .map_or("", |(_, rest)| rest);
+    }
 }
 
 /// The length of the first statement of `sql`, and its text to log. Text that

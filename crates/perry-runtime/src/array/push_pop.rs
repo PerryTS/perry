@@ -1252,6 +1252,11 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     if crate::array::array_iteration_is_exotic(cleaned) {
         return push_array_spec_path(cleaned, value);
     }
+    // As in `push_spec_if_plain`, which declines an array with named
+    // properties: the internal append below leaves such a receiver as it is.
+    if array_is_sealed_or_no_extend(cleaned) && !array_is_frozen(cleaned) {
+        throw_non_extensible_array_push(cleaned);
+    }
     js_array_push_f64(cleaned, value)
 }
 
@@ -1808,7 +1813,14 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
     if arr.is_null() {
         return Ok(());
     }
-    let n = array_length_from_property_value_or_throw(new_length);
+    let (arr, n) = if crate::value::JSValue::from_bits(new_length.to_bits()).is_number() {
+        (arr, array_length_from_property_value_or_throw(new_length))
+    } else {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
+        let n = array_length_from_property_value_or_throw(new_length);
+        (receiver.with_mut_ptr(clean_arr_ptr_mut), n)
+    };
     unsafe {
         let cur = (*arr).length;
         // The head was resolved a line ago; read its flags directly when the

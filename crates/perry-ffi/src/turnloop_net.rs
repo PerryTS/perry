@@ -1229,6 +1229,7 @@ unsafe extern "C" {
     ) -> i32;
     fn js_perry_net_link_set_ref(core: *mut std::ffi::c_void, link: usize, referenced: i32) -> i32;
     fn js_perry_net_link_queued_bytes(core: *mut std::ffi::c_void, link: usize) -> usize;
+    fn js_perry_net_link_reset_on_close(core: *mut std::ffi::c_void, link: usize) -> i32;
     fn js_perry_net_link_deadline_arm(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1787,6 +1788,21 @@ pub fn link_set_ref(core: &mut TransportCore, link: OwnerLink, referenced: bool)
         },
         {
             let _ = (core, link, referenced);
+            false
+        }
+    )
+}
+
+/// Make the close of this TCP connection discard unsent bytes and send RST.
+/// `false` when there is no connection or the platform refuses.
+pub fn link_reset_on_close(core: &mut TransportCore, link: OwnerLink) -> bool {
+    runtime_call!(
+        {
+            // SAFETY: `core`/`link` name one payload of this thread.
+            unsafe { js_perry_net_link_reset_on_close(core.raw(), link.raw()) == OK }
+        },
+        {
+            let _ = (core, link);
             false
         }
     )

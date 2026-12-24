@@ -53,6 +53,7 @@ use std::sync::Once;
 use perry_ffi::{gc_register_mutable_root_scanner_named, iter_handles_of_mut, GcRootVisitor};
 
 mod bun_server;
+pub(crate) use bun_server::call_catching;
 mod client_error;
 mod cluster_bind;
 mod dispatch_ext;
@@ -81,7 +82,6 @@ mod turnloop_serve;
 mod types;
 mod upgrade;
 
-pub(crate) use bun_server::call_catching;
 pub use http2_server::*;
 pub use https_server::*;
 pub use request::*;
@@ -111,10 +111,6 @@ pub(crate) fn ensure_gc_scanner_registered() {
     gc_register_mutable_root_scanner_named("perry-ext-http-server", scan_http_server_roots);
     GC_REGISTERED.call_once(|| {
         perry_ffi::agent_post::register_retire_hook(retire_transport_edges);
-        unsafe extern "C" {
-            fn js_register_http_incoming_body_reader(f: unsafe extern "C" fn(f64) -> f64);
-        }
-        unsafe { js_register_http_incoming_body_reader(request::incoming_body_reader) };
         unsafe extern "C" {
             fn js_register_http_incoming_read_hook(f: unsafe extern "C" fn(f64));
         }

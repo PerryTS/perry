@@ -132,6 +132,9 @@ pub(crate) struct TlsOptions {
     /// `options.ALPNProtocols`, in preference order. An Agent's empty list
     /// replaces the request's.
     pub(crate) alpn_protocols: Option<Vec<Vec<u8>>>,
+    /// `options.allowPartialTrustChain`: a certificate of `ca` that another one
+    /// issued also ends a chain.
+    pub(crate) allow_partial_trust_chain: Option<bool>,
 }
 
 impl TlsOptions {
@@ -163,6 +166,7 @@ impl TlsOptions {
             || self.ca_pems.is_some()
             || !self.client_pfx.is_empty()
             || self.alpn_protocols.is_some()
+            || self.allow_partial_trust_chain == Some(true)
             || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
@@ -208,7 +212,8 @@ impl TlsOptions {
     pub(crate) fn node_verifier(&self) -> NodeVerifier {
         let skip_hostname = self.check_server_identity_callback != 0;
         if let Some(ca) = &self.ca_pems {
-            return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname);
+            return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname)
+                .allow_partial_chain(self.allow_partial_trust_chain == Some(true));
         }
         let public = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
         let environment = perry_ffi::node_tls_client_environment();
@@ -217,6 +222,7 @@ impl TlsOptions {
             environment.ca_pems(),
             skip_hostname,
         )
+        .allow_partial_chain(self.allow_partial_trust_chain == Some(true))
     }
 }
 
@@ -275,6 +281,7 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
                 tls.reject_unauthorized = Some(b);
             }
             tls.ca_pems = opts.get("ca").and_then(explicit_ca);
+            tls.allow_partial_trust_chain = opts.get("allowPartialTrustChain").map(is_truthy);
             let default_passphrase = opts
                 .get("passphrase")
                 .and_then(|value| value.as_str())
@@ -436,6 +443,9 @@ pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
     if agent.ca_pems.is_some() {
         request.ca_pems = agent.ca_pems.clone();
     }
+    if agent.allow_partial_trust_chain.is_some() {
+        request.allow_partial_trust_chain = agent.allow_partial_trust_chain;
+    }
     if !agent.client_pfx.is_empty() {
         request.client_pfx = agent.client_pfx.clone();
         request.peer_certificate_cn = agent.peer_certificate_cn.clone();
@@ -558,13 +568,21 @@ fn pfx_certificate_and_key(
     Ok((certificates, private_key))
 }
 
+/// JavaScript's ToBoolean of an option that went through JSON.
+fn is_truthy(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64() != Some(0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 /// Node reads a falsy `ca` as absent.
 fn explicit_ca(ca: &serde_json::Value) -> Option<Vec<Vec<u8>>> {
-    use serde_json::Value;
-    if matches!(ca, Value::Null | Value::Bool(false))
-        || ca.as_str() == Some("")
-        || ca.as_f64() == Some(0.0)
-    {
+    if !is_truthy(ca) {
         return None;
     }
     let mut pems = Vec::new();

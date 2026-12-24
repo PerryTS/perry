@@ -1220,6 +1220,18 @@ pub unsafe extern "C" fn js_perry_net_link_queued_bytes(core: *mut c_void, link:
     unsafe { transport::queued_bytes(core.cast(), link_arg(link)) }
 }
 
+/// Make the close of this TCP connection discard unsent bytes and send RST.
+///
+/// # Safety
+/// As [`js_perry_net_link_tcp_listen`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_reset_on_close(core: *mut c_void, link: usize) -> i32 {
+    match unsafe { transport::reset_on_close(core.cast(), link_arg(link)) } {
+        Ok(()) => PERRY_NET_OK,
+        Err(_) => PERRY_NET_ERR,
+    }
+}
+
 /// Arm or move the socket's deadline (link form of [`js_perry_net_timer_arm`]).
 ///
 /// # Safety

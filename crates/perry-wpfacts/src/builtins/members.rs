@@ -953,13 +953,66 @@ pub(super) fn ownless_inherited(
     proto_inherited(&format!("{what}.prototype"), name)
 }
 
+/// The realm declaration to look member `name` of an object of kind `what`
+/// up from, when no prototype below `Object.prototype` declares it: a view's
+/// chain is its kind's prototype, `%TypedArray%.prototype`, then
+/// `Object.prototype`; a TextEncoder's, a TextDecoder's and a Timeout's
+/// prototypes declare none of `Object.prototype`'s methods.
+pub(super) fn object_proto_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let born = realm_entry(match what {
+        "Buffer" => "Buffer.prototype",
+        "TypedArray" => "%TypedArray%.prototype",
+        "TextCodec" | "Timer" => "Object.prototype",
+        _ => return None,
+    })?;
+    match realm_chain_find(born, name) {
+        found if held_by_object_proto(&found) => Some(born),
+        // A symbol key no prototype of the chain declares.
+        RealmFind::Absent if name.starts_with(super::WK_PREFIX) && what != "Timer" => Some(born),
+        _ => None,
+    }
+}
+
+/// Is member `name` of an object of kind `what` one its realm chain declares
+/// as an accessor or a primitive data property, never as a method?
+pub(super) fn declared_value_member(what: &str, name: &str) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let start = match what {
+        "Buffer" | "TypedArray" => super::loads::view_chain(Some(what)),
+        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "Date" | "RegExp" | "URL"
+        | "URLSearchParams" => realm_entry(&format!("{what}.prototype")),
+        _ => None,
+    };
+    start.is_some_and(|p| {
+        matches!(
+            realm_chain_find(p, name),
+            RealmFind::Own(
+                RealmOwn {
+                    value: V::Accessor { .. }
+                        | V::Undefined
+                        | V::Null
+                        | V::Boolean
+                        | V::Number
+                        | V::String
+                        | V::Symbol,
+                    ..
+                },
+                _
+            )
+        )
+    })
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,
     name: &str,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     let p = realm_entry(proto).filter(|e| e.kind == RealmKind::Prototype)?;
-    let own = name.starts_with(super::WK_PREFIX) || p.own.iter().any(|o| realm_key_is(o, name));
+    let own = matches!(realm_chain_find(p, name), RealmFind::Own(_, h) if h.name == p.name);
     (!own).then_some(p)
 }
 
@@ -1002,6 +1055,12 @@ pub(crate) fn realm_chain_find(
             None => return RealmFind::Unstated,
         }
     }
+}
+
+/// Is the member a chain lookup found `Object.prototype`'s, with no link below
+/// it declaring the key?
+pub(super) fn held_by_object_proto(found: &RealmFind) -> bool {
+    matches!(found, RealmFind::Own(_, holder) if holder.name == "Object.prototype")
 }
 
 /// The keys the realm declares on `start` and on every [[Prototype]] of its

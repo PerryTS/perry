@@ -601,6 +601,9 @@ pub struct LoweringContext {
     /// `inside_block_scope == 0`; `const captured = i` inside a top-level for
     /// loop must still be per-iteration box, not a shared global slot.
     pub(crate) inside_block_scope: usize,
+    /// A part of a module-level loop that no block scope covers is being
+    /// lowered: the condition of a `while`, a `do` loop.
+    pub(crate) in_module_loop: bool,
     /// The names each namespace's blocks export, by qualified namespace name
     /// (`Outer.Inner`). A block reaches another block's exports as
     /// properties of the shared namespace object.
@@ -879,6 +882,9 @@ pub struct LoweringContext {
     /// default imports of actual classes (`import { MongoClient }`) are NOT in
     /// this set and keep the static-method path.
     pub(crate) namespace_import_locals: HashSet<String>,
+    /// Locals of `import * as ns` from a native module: their members are ESM
+    /// export cells, which a write to the module's default object leaves as is.
+    pub(crate) native_namespace_imports: HashSet<String>,
     /// Local names a source-module import binds as types only (`import type
     /// { X }`, `import { type X }`). They bind no value, so
     /// `lookup_imported_func` does not answer for them; code that asks what a

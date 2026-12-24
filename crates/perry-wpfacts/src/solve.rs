@@ -104,6 +104,7 @@ pub(crate) fn sym_chain_on() -> bool {
 }
 
 mod fixpoint;
+mod guard_once;
 mod implicit;
 pub(crate) use implicit::implsrc_on;
 mod lines;
@@ -359,6 +360,7 @@ impl Model {
                         }
                     }
                     self.nodes[n as usize].set_dropped(true);
+                    self.left_out = true;
                     Some(v)
                 }
                 false => None,
@@ -416,6 +418,7 @@ impl Model {
         if !later.is_empty() {
             if top_new || node.pts.contains_tok(TOP) {
                 node.set_dropped(true);
+                self.left_out = true;
                 if self.ledger.is_some() || self.k3_held.is_some() {
                     ledger_gone = std::mem::take(&mut later);
                 }
@@ -1333,9 +1336,20 @@ impl Model {
         if self.nodes[n as usize].pts.is_empty() && prim == 0 {
             return;
         }
+        // Rule GUARD-ONCE: the verdict of a guard's test on this set, kept
+        // by an earlier replay (`guard_learn`): the guard is replayed on
+        // what admitted the test alone, and not at all when nothing did.
+        let seen = match c {
+            Cons::Guard { test, .. } => self.guard_seen(n, test, prim),
+            _ => None,
+        };
         let mut toks = self.bufs.pop().unwrap_or_default();
         toks.clear();
-        self.nodes[n as usize].pts.sorted_into(&mut toks);
+        match seen {
+            None => self.nodes[n as usize].pts.sorted_into(&mut toks),
+            Some(Some(guard::Admit::Tok(t))) => toks.push(t),
+            Some(Some(guard::Admit::Prim) | None) => {}
+        }
         // The replay is solve work: the bound covers it.
         self.charge_work(toks.len() as u64 + 1);
         if self.past_work_bound() {
@@ -1346,6 +1360,10 @@ impl Model {
             let e = p.kind.entry(c.kind_name()).or_default();
             e.2 += 1;
             e.3 += toks.len() as u64 + 1;
+        }
+        if seen == Some(None) {
+            self.bufs.push(toks);
+            return;
         }
         let saved = (self.cur_src, self.cur_why);
         self.cur_src = n;
@@ -1359,9 +1377,20 @@ impl Model {
             0
         };
         let rule0 = self.stop_top.as_mut().map(|s| s.enter_rule(n, c, ci));
+        self.guard_fired = false;
+        self.guard_by = None;
         self.with_s(|m| m.apply(n, &c, &toks, prim));
         if let (Some(r0), Some(s)) = (rule0, self.stop_top.as_mut()) {
             s.leave_rule(r0);
+        }
+        if let Cons::Guard { test, .. } = c {
+            if seen.is_none() {
+                self.guard_learn(n, test, &toks, prim);
+            }
+            if self.guard_fired && self.guard_once_sabotage == guard::GuardOnceSabotage::AttachFired
+            {
+                self.nodes[n as usize].cons.guard_close(test, ci);
+            }
         }
         (self.prov_mode, self.prov_rule) = pv;
         if on {
@@ -1452,7 +1481,7 @@ impl Model {
                     // it, `builtins::loads`), unless a store replaced it.
                     let ftok = self.funcs[func as usize].token;
                     let a = self.atom("prototype");
-                    let fp = self.field(ftok, a);
+                    let fp = self.field_r(ftok, a);
                     let p = self.tok(TokKind::Proto(tm));
                     self.add_tok(fp, p);
                     self.edge(fp, n);

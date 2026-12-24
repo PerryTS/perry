@@ -290,63 +290,71 @@ fn call_stream_callback(callback: f64, err: f64) {
     }
 }
 
-/// A readable that is a bare handle (an http `IncomingMessage`) rather than a
-/// node:stream object: it has no node:stream buffer state, so it is read and
-/// destroyed through its own `read()`/`destroy()` methods.
-fn is_bare_handle_value(value: f64) -> bool {
-    let bits = value.to_bits();
-    bits & crate::value::TAG_MASK == crate::value::HANDLE_TAG
-        && !crate::value::addr_class::is_stream_id_band(
-            (bits & crate::value::POINTER_MASK) as usize,
-        )
-}
-
-extern "C" fn node_to_web_readable_pull(
-    closure: *const ClosureHeader,
+/// An `'error'` listener for the life of the web stream, node's `eos()`: the
+/// error reaches the web stream's reader, so it is not an unhandled event.
+extern "C" fn web_adapter_ignore_error(
+    _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
-    controller: f64,
+    _reason: f64,
 ) -> f64 {
-    if closure.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let node_stream = js_closure_get_capture_f64(closure, 0);
-    let handle = is_bare_handle_value(node_stream);
-    let chunk = if handle {
-        call_method_no_args(node_stream, crate::runtime_state_key!(b"read"))
-    } else {
-        read_stream_with_size_arg(node_stream, f64::from_bits(TAG_UNDEFINED))
-    };
-    match chunk.to_bits() {
-        TAG_NULL | TAG_UNDEFINED => {
-            if handle || stream_hidden_ended(node_stream) || !readable_chunks_nonempty(node_stream)
-            {
-                if let Some(close) = web_readable_close() {
-                    unsafe {
-                        close(controller);
-                    }
-                }
-            }
-        }
-        _ => {
-            if let Some(enqueue) = web_readable_enqueue() {
-                unsafe {
-                    enqueue(controller, chunk);
-                }
-            }
-        }
-    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
-fn settle_foreign_readable_pull(controller: f64, result: f64) {
+/// Whether the source closed before its end: node's `eos()` then reports
+/// ERR_STREAM_PREMATURE_CLOSE, never a normal end.
+fn closed_before_end(stream: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let destroyed = property_value(
+        stream.get_nanbox_f64(),
+        crate::runtime_state_key!(b"destroyed"),
+    );
+    destroyed.to_bits() == TAG_TRUE
+        && property_value(
+            stream.get_nanbox_f64(),
+            crate::runtime_state_key!(b"readableEnded"),
+        )
+        .to_bits()
+            == TAG_FALSE
+}
+
+/// Error the web stream. A premature close is an AbortError there.
+fn error_web_readable(controller: f64, reason: f64) {
+    let Some(error) = web_readable_error() else {
+        return;
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let controller = scope.root_nanbox_f64(controller);
+    let reason = scope.root_nanbox_f64(reason);
+    let premature = JSValue::from_bits(reason.get_nanbox_u64()).is_pointer() && {
+        let expected = scope.root_nanbox_f64(string_value(b"ERR_STREAM_PREMATURE_CLOSE"));
+        let code = property_value(reason.get_nanbox_f64(), crate::runtime_state_key!(b"code"));
+        crate::string::js_string_equals_value(code, expected.get_nanbox_f64()) != 0
+    };
+    if premature {
+        reason.set_nanbox_f64(crate::event_target::abort::js_abort_error_value());
+    }
+    unsafe {
+        error(controller.get_nanbox_f64(), reason.get_nanbox_f64());
+    }
+}
+
+fn settle_readable_pull(controller: f64, stream: f64, result: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let controller = scope.root_nanbox_f64(controller);
+    let stream = scope.root_nanbox_f64(stream);
     let result = scope.root_nanbox_f64(result);
     let done = scope.root_nanbox_f64(property_value(
         result.get_nanbox_f64(),
         crate::runtime_state_key!(b"done"),
     ));
     if crate::value::js_is_truthy(done.get_nanbox_f64()) != 0 {
+        if stream.get_nanbox_u64() != TAG_UNDEFINED && closed_before_end(stream.get_nanbox_f64()) {
+            // Born before the controller is read: its allocation can move it.
+            let reason = scope.root_nanbox_f64(pipeline_premature_close_error());
+            error_web_readable(controller.get_nanbox_f64(), reason.get_nanbox_f64());
+            return;
+        }
         if let Some(close) = web_readable_close() {
             unsafe {
                 close(controller.get_nanbox_f64());
@@ -371,7 +379,11 @@ extern "C" fn foreign_readable_pull_fulfilled(
     result: f64,
 ) -> f64 {
     if !closure.is_null() {
-        settle_foreign_readable_pull(js_closure_get_capture_f64(closure, 0), result);
+        settle_readable_pull(
+            js_closure_get_capture_f64(closure, 0),
+            js_closure_get_capture_f64(closure, 1),
+            result,
+        );
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -382,23 +394,17 @@ extern "C" fn foreign_readable_pull_rejected(
     reason: f64,
 ) -> f64 {
     if !closure.is_null() {
-        if let Some(error) = web_readable_error() {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let controller = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-            let reason = scope.root_nanbox_f64(reason);
-            unsafe {
-                error(controller.get_nanbox_f64(), reason.get_nanbox_f64());
-            }
-        }
+        error_web_readable(js_closure_get_capture_f64(closure, 0), reason);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Pull one event-backed chunk through the source's async iterator. Unlike the
-/// private-buffer path above, this works for `fs.ReadStream`, child stdio, and
-/// other foreign Readables whose bytes live outside node:stream's hidden chunk
-/// array. Returning the chained promise keeps the Web-stream pull in flight
-/// until the foreign source yields, ends, or rejects (#9616).
+/// Pull one chunk through the source's async iterator. An empty buffer is not
+/// the end: a socket, a request body or a transform has its next chunk later.
+/// Returning the chained promise keeps the Web-stream pull in flight until the
+/// source yields, ends, or rejects (#9616), and the iterator keeps the source
+/// paused while no pull waits. An `undefined` stream capture is a plain async
+/// iterable, whose rejection is the web stream's error unchanged.
 extern "C" fn foreign_readable_to_web_pull(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -410,25 +416,31 @@ extern "C" fn foreign_readable_to_web_pull(
     let scope = crate::gc::RuntimeHandleScope::new();
     let controller = scope.root_nanbox_f64(controller);
     let iterator = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
     let next = scope.root_nanbox_f64(call_method_no_args(
         iterator.get_nanbox_f64(),
         crate::runtime_state_key!(b"next"),
     ));
     if crate::promise::js_value_is_promise(next.get_nanbox_f64()) == 0 {
-        settle_foreign_readable_pull(controller.get_nanbox_f64(), next.get_nanbox_f64());
+        settle_readable_pull(
+            controller.get_nanbox_f64(),
+            stream.get_nanbox_f64(),
+            next.get_nanbox_f64(),
+        );
         return f64::from_bits(TAG_UNDEFINED);
     }
 
     let fulfilled = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(foreign_readable_pull_fulfilled, 1; with_declared(1)),
-        1,
+        2,
     ));
     let rejected = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(foreign_readable_pull_rejected, 1; with_declared(1)),
         1,
     ));
     fulfilled.with_mut_ptr(|fulfilled| {
-        js_closure_set_capture_f64(fulfilled, 0, controller.get_nanbox_f64())
+        js_closure_set_capture_f64(fulfilled, 0, controller.get_nanbox_f64());
+        js_closure_set_capture_f64(fulfilled, 1, stream.get_nanbox_f64());
     });
     rejected.with_mut_ptr(|rejected| {
         js_closure_set_capture_f64(rejected, 0, controller.get_nanbox_f64())
@@ -438,12 +450,73 @@ extern "C" fn foreign_readable_to_web_pull(
             as *mut crate::promise::Promise);
     let chained = promise.with_mut_ptr(|promise| {
         fulfilled.with_const_ptr(|fulfilled| {
+            if stream.get_nanbox_u64() == TAG_UNDEFINED {
+                return crate::promise::js_promise_then(promise, fulfilled, std::ptr::null());
+            }
             rejected.with_const_ptr(|rejected| {
                 crate::promise::js_promise_then(promise, fulfilled, rejected)
             })
         })
     });
     box_pointer(chained as *const u8)
+}
+
+extern "C" fn async_iterable_to_web_cancel(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _reason: f64,
+) -> f64 {
+    if closure.is_null() {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    call_method_no_args(
+        js_closure_get_capture_f64(closure, 0),
+        crate::runtime_state_key!(b"return"),
+    )
+}
+
+/// The web stream undici's `extractBody` makes of an async iterable: each read
+/// takes the next item, so data that arrives later is part of the stream.
+/// `None`, before any JS has run, when no Web Streams implementation is linked.
+pub fn async_iterable_to_web(iterable: f64) -> Option<f64> {
+    let readable_new = web_readable_new()?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterable = scope.root_nanbox_f64(iterable);
+    let symbol = crate::symbol::well_known_symbol("asyncIterator");
+    let symbol = f64::from_bits(JSValue::pointer(symbol as *const u8).bits());
+    let method =
+        unsafe { crate::symbol::js_object_get_symbol_property(iterable.get_nanbox_f64(), symbol) };
+    let iterator = scope.root_nanbox_f64(unsafe {
+        crate::closure::js_native_call_value(
+            method,
+            crate::closure::JsThis::from_f64(iterable.get_nanbox_f64()),
+            std::ptr::null(),
+            0,
+        )
+    });
+    let pull = scope.root_raw_mut_ptr(js_closure_alloc(
+        crate::fn_info!(foreign_readable_to_web_pull, 1; with_declared(1)),
+        2,
+    ));
+    let cancel = scope.root_raw_mut_ptr(js_closure_alloc(
+        crate::fn_info!(async_iterable_to_web_cancel, 1; with_declared(1)),
+        1,
+    ));
+    pull.with_mut_ptr(|pull| {
+        js_closure_set_capture_f64(pull, 0, iterator.get_nanbox_f64());
+        js_closure_set_capture_f64(pull, 1, f64::from_bits(TAG_UNDEFINED));
+    });
+    cancel.with_mut_ptr(|cancel| js_closure_set_capture_f64(cancel, 0, iterator.get_nanbox_f64()));
+    Some(pull.with_mut_ptr(|pull| {
+        cancel.with_mut_ptr(|cancel| unsafe {
+            readable_new(
+                f64::from_bits(TAG_UNDEFINED),
+                closure_value(pull),
+                closure_value(cancel),
+                0.0,
+            )
+        })
+    }))
 }
 
 extern "C" fn foreign_readable_to_web_cancel(
@@ -466,66 +539,78 @@ extern "C" fn foreign_readable_to_web_cancel(
     returned.get_nanbox_f64()
 }
 
+/// `cancel(reason)` destroys the source with the reason. The iterator keeps its
+/// listeners until the source has closed.
 extern "C" fn node_to_web_readable_cancel(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     reason: f64,
 ) -> f64 {
     if !closure.is_null() {
-        let stream = js_closure_get_capture_f64(closure, 0);
-        if is_bare_handle_value(stream) {
-            destroy_foreign_readable(stream, reason);
-        } else {
-            destroy_stream(stream, reason);
-        }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+        let reason = scope.root_nanbox_f64(reason);
+        async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
+        destroy_foreign_readable(stream.get_nanbox_f64(), reason.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// The cancel function of either adapter: a foreign source's iterator is
+/// closed first, since it may own the resource behind the stream.
+fn cancel_info(node_stream: f64) -> *const crate::closure::JsFunctionInfo {
+    if async_iterator::is_foreign_readable(node_stream) {
+        crate::fn_info!(foreign_readable_to_web_cancel, 1; with_declared(1))
+    } else {
+        crate::fn_info!(node_to_web_readable_cancel, 1; with_declared(1))
+    }
+}
+
+/// `node_stream`'s async iterator for a web stream over it.
+fn adapter_iterator(node_stream: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let node_stream = scope.root_nanbox_f64(node_stream);
+    let iterator = scope.root_nanbox_f64(async_iterator::build_readable_async_iterator(
+        node_stream.get_nanbox_f64(),
+        true,
+    ));
+    if !async_iterator::is_foreign_readable(node_stream.get_nanbox_f64()) {
+        let ignore = scope.root_raw_mut_ptr(js_closure_alloc(
+            crate::fn_info!(web_adapter_ignore_error, 1; with_declared(1)),
+            0,
+        ));
+        let event = scope.root_nanbox_f64(string_value(b"error"));
+        let args = [event.get_nanbox_f64(), ignore.with_mut_ptr(closure_value)];
+        unsafe {
+            crate::runtime_state_key!(b"on").call_value(
+                node_stream.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+            );
+        }
+    }
+    iterator.get_nanbox_f64()
 }
 
 fn node_readable_to_web(node_stream: f64) -> Option<f64> {
     let readable_new = web_readable_new()?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let node_stream = scope.root_nanbox_f64(node_stream);
-    if async_iterator::is_foreign_readable(node_stream.get_nanbox_f64()) {
-        let iterator = scope.root_nanbox_f64(async_iterator::build_readable_async_iterator(
-            node_stream.get_nanbox_f64(),
-            true,
-        ));
-        let pull = scope.root_raw_mut_ptr(js_closure_alloc(
-            crate::fn_info!(foreign_readable_to_web_pull, 1; with_declared(1)),
-            1,
-        ));
-        pull.with_mut_ptr(|pull| js_closure_set_capture_f64(pull, 0, iterator.get_nanbox_f64()));
-        let cancel = scope.root_raw_mut_ptr(js_closure_alloc(
-            crate::fn_info!(foreign_readable_to_web_cancel, 1; with_declared(1)),
-            2,
-        ));
-        cancel.with_mut_ptr(|cancel| {
-            js_closure_set_capture_f64(cancel, 0, iterator.get_nanbox_f64());
-            js_closure_set_capture_f64(cancel, 1, node_stream.get_nanbox_f64());
-        });
-        return Some(pull.with_mut_ptr(|pull| {
-            cancel.with_mut_ptr(|cancel| unsafe {
-                readable_new(
-                    f64::from_bits(TAG_UNDEFINED),
-                    closure_value(pull),
-                    closure_value(cancel),
-                    1.0,
-                )
-            })
-        }));
-    }
+    let iterator = scope.root_nanbox_f64(adapter_iterator(node_stream.get_nanbox_f64()));
     let pull = scope.root_raw_mut_ptr(js_closure_alloc(
-        crate::fn_info!(node_to_web_readable_pull, 1; with_declared(1)),
-        1,
+        crate::fn_info!(foreign_readable_to_web_pull, 1; with_declared(1)),
+        2,
     ));
-    pull.with_mut_ptr(|pull| js_closure_set_capture_f64(pull, 0, node_stream.get_nanbox_f64()));
     let cancel = scope.root_raw_mut_ptr(js_closure_alloc(
-        crate::fn_info!(node_to_web_readable_cancel, 1; with_declared(1)),
-        1,
+        cancel_info(node_stream.get_nanbox_f64()),
+        2,
     ));
-    cancel
-        .with_mut_ptr(|cancel| js_closure_set_capture_f64(cancel, 0, node_stream.get_nanbox_f64()));
+    for closure in [&pull, &cancel] {
+        closure.with_mut_ptr(|closure| {
+            js_closure_set_capture_f64(closure, 0, iterator.get_nanbox_f64());
+            js_closure_set_capture_f64(closure, 1, node_stream.get_nanbox_f64());
+        });
+    }
     Some(pull.with_mut_ptr(|pull| {
         cancel.with_mut_ptr(|cancel| unsafe {
             readable_new(
@@ -538,62 +623,6 @@ fn node_readable_to_web(node_stream: f64) -> Option<f64> {
     }))
 }
 
-extern "C" fn fallback_web_reader_read(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    if closure.is_null() {
-        return resolved_promise(build_web_read_result(f64::from_bits(TAG_UNDEFINED), true));
-    }
-    let node_stream = js_closure_get_capture_f64(closure, 0);
-    let chunk = read_stream_with_size_arg(node_stream, f64::from_bits(TAG_UNDEFINED));
-    let result = match chunk.to_bits() {
-        TAG_NULL | TAG_UNDEFINED => {
-            let done = stream_hidden_ended(node_stream) || !readable_chunks_nonempty(node_stream);
-            build_web_read_result(f64::from_bits(TAG_UNDEFINED), done)
-        }
-        _ => build_web_read_result(chunk, false),
-    };
-    resolved_promise(result)
-}
-
-extern "C" fn fallback_web_reader_cancel(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    reason: f64,
-) -> f64 {
-    if !closure.is_null() {
-        destroy_stream(js_closure_get_capture_f64(closure, 0), reason);
-    }
-    resolved_promise(f64::from_bits(TAG_UNDEFINED))
-}
-
-extern "C" fn fallback_web_readable_get_reader(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    if closure.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let node_stream = js_closure_get_capture_f64(closure, 0);
-    build_enumerable_object(&[
-        (
-            b"read",
-            closure_with_stream(
-                crate::fn_info!(fallback_web_reader_read, 0; with_declared(0)),
-                node_stream,
-            ),
-        ),
-        (
-            b"cancel",
-            closure_with_stream(
-                crate::fn_info!(fallback_web_reader_cancel, 1; with_declared(1)),
-                node_stream,
-            ),
-        ),
-    ])
-}
-
 extern "C" fn fallback_foreign_reader_read(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -603,18 +632,44 @@ extern "C" fn fallback_foreign_reader_read(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-    call_method_no_args(
+    let next = scope.root_nanbox_f64(call_method_no_args(
         iterator.get_nanbox_f64(),
         crate::runtime_state_key!(b"next"),
-    )
+    ));
+    if crate::promise::js_value_is_promise(next.get_nanbox_f64()) == 0 {
+        return resolved_promise(web_read_result_of(next.get_nanbox_f64()));
+    }
+    let reaction = scope.root_raw_mut_ptr(js_closure_alloc(
+        crate::fn_info!(fallback_read_result, 1; with_declared(1)),
+        0,
+    ));
+    let next = scope
+        .root_raw_mut_ptr(crate::value::js_nanbox_get_pointer(next.get_nanbox_f64())
+            as *mut crate::promise::Promise);
+    let read = next.with_mut_ptr(|next| {
+        reaction.with_const_ptr(|reaction| {
+            crate::promise::js_promise_then(next, reaction, std::ptr::null())
+        })
+    });
+    box_pointer(read as *const u8)
 }
 
-extern "C" fn fallback_foreign_reader_cancel(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    reason: f64,
+extern "C" fn fallback_read_result(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    result: f64,
 ) -> f64 {
-    foreign_readable_to_web_cancel(closure, this, reason)
+    web_read_result_of(result)
+}
+
+/// An iterator's `{ value, done }` as a reader's `{ done, value }`.
+fn web_read_result_of(result: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_nanbox_f64(result);
+    let done = property_value(result.get_nanbox_f64(), crate::runtime_state_key!(b"done"));
+    let done = crate::value::js_is_truthy(done) != 0;
+    let value = property_value(result.get_nanbox_f64(), crate::runtime_state_key!(b"value"));
+    build_web_read_result(value, done)
 }
 
 extern "C" fn fallback_foreign_get_reader(
@@ -632,10 +687,7 @@ extern "C" fn fallback_foreign_get_reader(
         1,
     ));
     read.with_mut_ptr(|read| js_closure_set_capture_f64(read, 0, iterator.get_nanbox_f64()));
-    let cancel = scope.root_raw_mut_ptr(js_closure_alloc(
-        crate::fn_info!(fallback_foreign_reader_cancel, 1; with_declared(1)),
-        2,
-    ));
+    let cancel = scope.root_raw_mut_ptr(js_closure_alloc(cancel_info(stream.get_nanbox_f64()), 2));
     cancel.with_mut_ptr(|cancel| {
         js_closure_set_capture_f64(cancel, 0, iterator.get_nanbox_f64());
         js_closure_set_capture_f64(cancel, 1, stream.get_nanbox_f64());
@@ -650,13 +702,10 @@ extern "C" fn fallback_foreign_get_reader(
     })
 }
 
-fn fallback_foreign_readable_to_web(node_stream: f64) -> f64 {
+fn fallback_node_readable_to_web(node_stream: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let node_stream = scope.root_nanbox_f64(node_stream);
-    let iterator = scope.root_nanbox_f64(async_iterator::build_readable_async_iterator(
-        node_stream.get_nanbox_f64(),
-        true,
-    ));
+    let iterator = scope.root_nanbox_f64(adapter_iterator(node_stream.get_nanbox_f64()));
     let get_reader = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(fallback_foreign_get_reader, 0; with_declared(0)),
         2,
@@ -666,7 +715,7 @@ fn fallback_foreign_readable_to_web(node_stream: f64) -> f64 {
         js_closure_set_capture_f64(get_reader, 1, node_stream.get_nanbox_f64());
     });
     let cancel = scope.root_raw_mut_ptr(js_closure_alloc(
-        crate::fn_info!(fallback_foreign_reader_cancel, 1; with_declared(1)),
+        cancel_info(node_stream.get_nanbox_f64()),
         2,
     ));
     cancel.with_mut_ptr(|cancel| {
@@ -681,28 +730,6 @@ fn fallback_foreign_readable_to_web(node_stream: f64) -> f64 {
             ])
         })
     })
-}
-
-fn fallback_node_readable_to_web(node_stream: f64) -> f64 {
-    if async_iterator::is_foreign_readable(node_stream) {
-        return fallback_foreign_readable_to_web(node_stream);
-    }
-    build_enumerable_object(&[
-        (
-            b"getReader",
-            closure_with_stream(
-                crate::fn_info!(fallback_web_readable_get_reader, 0; with_declared(0)),
-                node_stream,
-            ),
-        ),
-        (
-            b"cancel",
-            closure_with_stream(
-                crate::fn_info!(fallback_web_reader_cancel, 1; with_declared(1)),
-                node_stream,
-            ),
-        ),
-    ])
 }
 
 extern "C" fn node_to_web_writable_write(

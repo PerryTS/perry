@@ -146,6 +146,7 @@ mod class_decl_self_binding;
 mod fresh_class_extends_renamed;
 mod instanceof_rhs;
 mod literal_shape;
+mod object_method_identity;
 mod typed_array_from_map_fn;
 
 #[test]
@@ -1295,6 +1296,7 @@ mod function_constructor_shadow;
 mod function_decl_store_binding;
 mod issue_11157_class_decl_self_statics;
 mod issue_11298_class_expr_evaluation_identity;
+mod late_capture_cells;
 
 mod self_global;
 

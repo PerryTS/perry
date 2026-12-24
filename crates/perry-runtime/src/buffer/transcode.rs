@@ -21,6 +21,10 @@ enum TranscodeEnc {
 }
 
 fn classify_encoding(value: f64) -> TranscodeEnc {
+    // Only a String names an encoding; no other value is read as one.
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        return TranscodeEnc::Other;
+    }
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return TranscodeEnc::Other;
@@ -138,11 +142,14 @@ fn latin1_to_utf16le(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+crate::realm_decl! { "node:buffer.transcode", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(fresh(Buffer.prototype)) } }
 /// `buffer.transcode(source, fromEnc, toEnc)` — re-encode Buffer bytes.
 ///
 /// `source_f64` is a NaN-boxed Buffer pointer; `from_enc_f64`/`to_enc_f64`
 /// are NaN-boxed encoding-name strings.  Returns a freshly-allocated
 /// Buffer holding the re-encoded bytes.  Unsupported encoding pairs throw.
+/// The error for a wrong `source` names it (`describe_received`); an encoding
+/// that is no String is an unsupported one: no program code runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_transcode(
     source_f64: f64,

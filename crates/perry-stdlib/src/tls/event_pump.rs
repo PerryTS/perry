@@ -70,8 +70,11 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
             PendingTlsEvent::SocketEnd(id) => {
                 emit(id, &"end".into(), &[]);
             }
-            PendingTlsEvent::SocketClose(socket_id) => {
-                emit(socket_id, &"close".into(), &[]);
+            event @ (PendingTlsEvent::SocketClose(socket_id)
+            | PendingTlsEvent::SocketGone(socket_id)) => {
+                if matches!(event, PendingTlsEvent::SocketClose(_)) {
+                    emit(socket_id, &"close".into(), &[]);
+                }
                 if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
                     liveness::step(liveness::socket_keeps_alive(&socket), false);
                 }

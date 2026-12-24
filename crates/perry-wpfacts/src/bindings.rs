@@ -910,6 +910,10 @@ pub struct ModuleBindings {
     /// integer Number at every copy and may lie past the int32 range, with
     /// the hull of its interval; sorted (`element_keys::collect_wide`).
     pub wide_keys: Vec<(u32, (i64, i64))>,
+    /// Check mode only (`value_kinds`): what each located read or call may
+    /// evaluate to (`perry_hir::ValueKinds`), by position and site key
+    /// (`perry_hir::Expr::value_site`), where that is not everything. Sorted.
+    pub value_kinds: Vec<(u32, String, u16)>,
     /// Quiet sites (`quiet_sites`): the named reads (byte offset, key) and
     /// the element sites (`element_offset`: reads, stores, updates) that run
     /// no program code at any copy, and the named reads and element reads

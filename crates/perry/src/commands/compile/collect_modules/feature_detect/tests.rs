@@ -418,6 +418,31 @@ fn diagnostics_follow_process_report_not_a_binding_named_report() {
     }
 }
 
+/// Every spelling through which an `uncaughtException` listener or capture
+/// callback can be registered on `process`, and none for other programs.
+#[test]
+fn a_program_that_may_take_an_uncaught_error_is_detected() {
+    for source in [
+        "process.on(\"uncaughtException\", () => {});",
+        "process.once(\"uncaughtExceptionMonitor\", () => {});",
+        "process.setUncaughtExceptionCaptureCallback(() => {});",
+        "const p: any = process; p.on(\"uncaughtException\", () => {});",
+        "const name = \"uncaught\" + process.argv[2]; process.on(name as any, () => {});",
+        "for (const name of process.argv) { process.addListener(name as any, () => {}); }",
+        "function f(name: any) { return () => process.prependListener(name, () => {}); } f(1)();",
+        "import proc from \"node:process\"; proc.once(proc.argv[2] as any, () => {});",
+    ] {
+        assert!(detect_for_source(source).may_take_uncaught, "{source}");
+    }
+    for source in [
+        "console.log(1);",
+        "process.on(\"exit\", () => console.log(process.argv[2]));",
+        "import { EventEmitter } from \"node:events\"; const e = new EventEmitter(); e.on(process.argv[2], () => {});",
+    ] {
+        assert!(!detect_for_source(source).may_take_uncaught, "{source}");
+    }
+}
+
 #[test]
 fn web_transform_constructors_enable_dispatch_before_codegen() {
     for constructor in [

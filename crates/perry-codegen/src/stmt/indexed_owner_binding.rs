@@ -37,7 +37,7 @@ pub(super) fn boxed_binding(ctx: &mut FnCtx<'_>, id: u32) -> String {
 /// `PERRY_REGION_INT_REP=0` turns R-REGION-INT-REP off: every scalar enters
 /// the region as the double of its binding. So does every one of a check build
 /// (`verify_facts`), whose stores at the exit witness the double.
-fn int_rep() -> bool {
+pub(super) fn int_rep() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| switch_on("PERRY_REGION_INT_REP") && !crate::verify_facts::enabled())
 }

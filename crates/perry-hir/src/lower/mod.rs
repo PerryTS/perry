@@ -66,6 +66,8 @@ pub fn native_frontend_host_constructor_name(name: &str) -> bool {
     }
 }
 
+pub(crate) use expr_new::written_global::constructs_written_global;
+
 /// `new <callee>` constructs with the host realm's constructor
 /// ([`native_host::host_constructs`]); never without a native host.
 pub(crate) fn native_host_constructs(ctx: &LoweringContext, callee: &swc_ecma_ast::Expr) -> bool {
@@ -148,6 +150,9 @@ pub(crate) mod fn_ctor_env;
 mod global_eval_hoist;
 mod run_once;
 pub use run_once::class_names as run_once_class_names;
+mod capture_census;
+mod definition_closures;
+mod late_capture_cells;
 mod loop_head_cells;
 pub(crate) mod shared_mutable_capture;
 pub(crate) mod type_widening;

@@ -5,25 +5,56 @@
 //! prototype write on the way (`ElisionFacts::class_method_calls`). Where
 //! nothing but those instances (and `null` / `undefined`) reaches the
 //! receiver, the class id selects the body: one load, a switch, a direct
-//! call per distinct body. It needs no receiver binding and no entry of a
+//! call per distinct body. A receiver class that lacks the method (R-ABSENT-ARM,
+//! `ClassMethodCall::absent`) selects a cold arm that throws. It needs no receiver binding and no entry of a
 //! class in this module's table; a body another module defines is declared
 //! with its own ABI.
 
 use super::*;
 use crate::expr::wpfacts_access;
+use crate::types::PTR;
 
 /// The most distinct bodies a site switches over (each is one call with its
 /// own argument list; past it the site is larger than the method lookup).
-const SWITCH_BODIES: usize = 8;
+const SWITCH_BODIES: usize = 16;
+
+/// R-ABSENT-ARM: the arm of a receiver class that lacks the method. The member
+/// read gave `undefined` and the arguments have run, so the call throws
+/// `<callee> is not a function` (ECMA-262 13.3.6.2 EvaluateCall steps 4-5); the
+/// block ends in `unreachable`.
+pub(super) fn emit_not_a_function(ctx: &mut FnCtx<'_>, property: &str, call_byte_offset: u32) {
+    crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
+    // The call site's callee text names the whole callee, as the runtime's
+    // own lookup does; without one the method's name stands alone.
+    let text = ctx
+        .strings
+        .pending_callee_text()
+        .map_or_else(|| property.to_string(), |text| text.to_string());
+    let idx = ctx.strings.intern(&text);
+    let entry = ctx.strings.entry(idx);
+    let (bytes, len) = (format!("@{}", entry.bytes_global), entry.byte_len);
+    let blk = ctx.block();
+    blk.call_void(
+        "js_throw_type_error_not_a_function",
+        &[
+            (PTR, "null"),
+            (I64, "0"),
+            (PTR, &bytes),
+            (I64, &len.to_string()),
+        ],
+    );
+    blk.unreachable();
+}
 
 pub(super) fn try_lower(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     property: &str,
     args: &[Expr],
+    call_byte_offset: u32,
     member: &Expr,
 ) -> Result<Option<String>> {
-    let Some((nullish, targets)) =
+    let Some((nullish, targets, absent)) =
         wpfacts_access::class_method_switch(ctx, object, member, property)
     else {
         return Ok(None);
@@ -96,7 +127,7 @@ pub(super) fn try_lower(
     };
 
     let witness = crate::verify_facts::witnesses();
-    if bodies.len() == 1 && !witness {
+    if bodies.len() == 1 && absent.is_empty() && !witness {
         let value = call(ctx, bodies[0]);
         roots.release(ctx);
         return Ok(Some(value));
@@ -130,13 +161,31 @@ pub(super) fn try_lower(
             ));
         }
     }
+    let absent_idx = (!absent.is_empty()).then(|| ctx.new_cold_block("classswitch.absent"));
+    if let Some(absent_idx) = absent_idx {
+        for class in &absent {
+            switch.push_str(&format!(
+                " i32 {class}, label %{}",
+                ctx.block_label(absent_idx)
+            ));
+        }
+    }
     switch.push_str(" ]");
     ctx.block().emit_raw(switch);
     ctx.block().mark_terminated();
 
+    if let Some(absent_idx) = absent_idx {
+        ctx.current_block = absent_idx;
+        emit_not_a_function(ctx, property, call_byte_offset);
+    }
+
     if let Some(miss_idx) = miss_idx {
         ctx.current_block = miss_idx;
-        let ids: Vec<u32> = targets.iter().map(|(class, ..)| *class).collect();
+        let ids: Vec<u32> = targets
+            .iter()
+            .map(|(class, ..)| *class)
+            .chain(absent.iter().copied())
+            .collect();
         let site = crate::verify_facts::site_arg(
             ctx,
             &format!("method .{property} receiver class_ids={ids:?}"),

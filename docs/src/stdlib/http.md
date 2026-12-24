@@ -231,12 +231,18 @@ in the server's first context.
 allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
 starts such a server, which refuses every modern client.
 
+A client that leaves before the TLS handshake is finished is reported with
+`'tlsClientError'` (`ECONNRESET`), and one that does not finish it in
+`handshakeTimeout` milliseconds (120 seconds by default) is dropped with
+`ERR_TLS_HANDSHAKE_TIMEOUT`. The same holds for `tls.createServer`, where Node
+only reports the slow client and leaves its socket open.
+
 Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
 a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
 that Node refuses. These options are ignored, so a server that uses them to
-restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
-`secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
-`handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
+restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`
+and `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`).
+`honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
 `ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
 `key` with a `passphrase` throws.
 
@@ -370,10 +376,28 @@ Perry's Fastify implementation is API-compatible with the npm package. Routes, r
 {{#include ../../examples/stdlib/http/snippets.ts:fetch-api}}
 ```
 
+`response.url` omits the fragment from the final URL, including after a
+redirect. The original `request.url` and the `Location` header retain theirs.
+
+For `blob:` and `data:` URLs, `fetch()` copies the bytes when called. Aborting
+before the promise settles rejects it with `signal.reason`.
+
 Fetch objects expose their inherited `constructor` and symbol properties.
 Own properties, including an own `constructor` set to `undefined`, take
 precedence over the prototype. Replacing a global constructor does not
 change the constructor inherited by existing instances.
+
+The body of a `Response`, a `Request` or a `fetch()` call sets its
+`Content-Type`, unless the init names one: a `FormData` gives
+`multipart/form-data` with its boundary, a `Blob` or `File` its `type`, a
+`URLSearchParams` `application/x-www-form-urlencoded;charset=UTF-8`, and a
+string `text/plain;charset=UTF-8`. Bytes and streams give none.
+
+The body of a `Request` or a `Response` may be a `ReadableStream`, an async
+iterable or a Node stream, including the `req` of a `node:http` server. It is
+read when the body is consumed, up to its end, and an error of the stream, such
+as a client that aborts, rejects that read. `fetch()` reads such a body to its
+end before it sends the request.
 
 Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
 chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`

@@ -201,6 +201,7 @@ mod fn_intrinsic_proto;
 mod fn_ohop;
 mod fn_proto_members;
 mod fnproto_absent;
+mod fnproto_noenum;
 mod folded_call_own;
 mod for_assign_counter;
 mod for_await_values;
@@ -309,6 +310,7 @@ mod member_heritage;
 mod memo_apply;
 mod memo_context;
 mod message_port_model;
+mod method_identity;
 mod method_sites;
 mod model_call_args;
 mod name_folds;
@@ -469,6 +471,7 @@ mod rx_match_all;
 mod set_proto_result;
 mod setproto_noseed;
 mod shaped_key_accessors;
+mod shared_native_call;
 mod shared_run_site;
 mod sitew_literal_iife;
 mod slice_call_array_like;
@@ -1397,35 +1400,45 @@ fn ordered_batches_keep_prefixes_and_detach_later_appends() {
 #[test]
 fn small_observed_sets_preserve_superset_members_without_recopying_values() {
     use crate::model::{TokKind, TOP};
-    let mut m = copy_solver_model();
-    let src = m.node_l("small shared source");
-    let a = m.tok(TokKind::ModNs(1));
-    let b = m.tok(TokKind::ModNs(2));
-    m.add(src, &[a, b], 0);
-    let mut destinations = Vec::new();
-    let mut extras = Vec::new();
-    for i in 0..1000 {
-        let dst = m.node_l("small superset");
-        let extra = m.tok(TokKind::ModNs(1000 + i));
-        m.add_tok(dst, extra);
-        m.edge(src, dst);
-        destinations.push(dst);
-        extras.push(extra);
-    }
-    // The bound measures the solve's deliveries, not setup.
-    m.work.set(0);
-    m.max_work = 1500;
-    m.solve();
-    assert!(!m.aborted, "small supersets used {} work", m.work.get());
-    for (i, dst) in destinations.into_iter().enumerate() {
-        for t in [a, b, extras[i]] {
-            assert!(m.nodes[dst as usize].pts.contains_tok(t));
+    // The same shape at three sizes: the work is a fixed amount per
+    // destination, so it grows with the size and no faster.
+    for size in [1000u32, 2000, 4000] {
+        let mut m = copy_solver_model();
+        let src = m.node_l("small shared source");
+        let a = m.tok(TokKind::ModNs(1));
+        let b = m.tok(TokKind::ModNs(2));
+        m.add(src, &[a, b], 0);
+        let mut destinations = Vec::new();
+        let mut extras = Vec::new();
+        for i in 0..size {
+            let dst = m.node_l("small superset");
+            let extra = m.tok(TokKind::ModNs(1000 + i));
+            m.add_tok(dst, extra);
+            m.edge(src, dst);
+            destinations.push(dst);
+            extras.push(extra);
         }
+        // The bound measures the solve's deliveries, not setup. The source
+        // pops once and delivers along each edge: one coverage check, and
+        // one probe of the subset memo (rule SUBSET-MEMO: a probe is work;
+        // without the memo the edge costs the check alone). No member is
+        // copied a second time.
+        let per_edge = 2;
+        m.work.set(0);
+        m.max_work = per_edge * size as u64;
+        m.solve();
+        assert!(!m.aborted, "small supersets used {} work", m.work.get());
+        assert_eq!(m.work.get(), per_edge * size as u64);
+        for (i, dst) in destinations.into_iter().enumerate() {
+            for t in [a, b, extras[i]] {
+                assert!(m.nodes[dst as usize].pts.contains_tok(t));
+            }
+        }
+        assert!(!m.nodes[src as usize].pts.contains_tok(TOP));
+        assert!(extras
+            .into_iter()
+            .all(|t| !m.nodes[src as usize].pts.contains_tok(t)));
     }
-    assert!(!m.nodes[src as usize].pts.contains_tok(TOP));
-    assert!(extras
-        .into_iter()
-        .all(|t| !m.nodes[src as usize].pts.contains_tok(t)));
 }
 
 #[test]
@@ -1851,6 +1864,7 @@ mod gl3;
 mod gl4;
 mod global_handed_writes_no_global;
 mod global_unresolved;
+mod guard_once;
 mod guard_presence;
 mod helper_protocols;
 mod host_helpers;
@@ -1986,6 +2000,7 @@ mod number_bigint_ns;
 mod proxy_full;
 mod proxy_recv;
 mod proxy_self_target;
+mod px_arm;
 mod realm_object_proto_member;
 mod url_parse_effects;
 mod web_stream_subclass;
@@ -2005,6 +2020,7 @@ mod an4;
 mod an6;
 mod an8;
 mod animoom5;
+mod any_key_builtin_method;
 mod arguments_iterator;
 mod arr_absent;
 mod atomics_wait_decl;
@@ -2017,6 +2033,7 @@ mod bool_value;
 mod buffer_births;
 mod buffer_callee;
 mod builtin_ctor_number_key;
+mod builtin_results;
 mod callregion;
 mod case_typeof;
 mod cjs_cache_exact;
@@ -2174,6 +2191,7 @@ mod raybox2;
 mod rb8;
 mod realm_ctor_value_new;
 mod realmval;
+mod received_text;
 mod refold1;
 mod regexp_statics;
 mod require_resolve_decl;
@@ -2210,6 +2228,7 @@ mod spread_projections;
 mod spread_proto_define;
 mod static_field_self_new;
 mod static_species_accessor;
+mod subset_memo;
 mod substr1;
 mod super_ctor;
 mod switch_total;
@@ -2230,6 +2249,7 @@ mod unstated;
 mod url_setter_decls;
 mod using_dispose;
 mod util_call_sites;
+mod value_kinds;
 mod w10_idx;
 mod w3h;
 mod w3j;

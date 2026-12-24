@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use perry_ffi::{
-    alloc_buffer, alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
 
 use crate::response_headers::is_single_value_header;
@@ -615,53 +615,6 @@ pub extern "C" fn js_node_http_im_readable(handle: i64) -> i32 {
         .unwrap_or(0)
 }
 
-/// `req.rawBody` — the fully-collected request body as a `Buffer`.
-///
-/// Perry's HTTP server buffers the entire request body before invoking the
-/// handler (`req.collect().await`), so the bytes are available synchronously
-/// here. `@hono/node-server` checks `"rawBody" in incoming && incoming.rawBody
-/// instanceof Buffer` and, when present, builds the `Request` body from it via a
-/// synchronous single-chunk `ReadableStream` — avoiding the data-less
-/// `Readable.toWeb(incoming)` stub path (the #1540 Node↔WHATWG stream gap).
-/// Exposing it makes `await c.req.text()` / `.json()` / `.formData()` on a POST
-/// resolve to the real body instead of an empty/garbage value. Returns an empty
-/// Buffer when there is no body (harmless: node-server only consults it for
-/// non-GET/HEAD methods).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_raw_body(handle: i64) -> f64 {
-    let bytes = message(handle)
-        .map(|im| im.body_bytes.clone())
-        .unwrap_or_default();
-    let buf = alloc_buffer(&bytes);
-    if buf.is_null() {
-        f64::from_bits(crate::server::types::TAG_UNDEFINED)
-    } else {
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-    }
-}
-
-/// The body reader perry-ext-http registers with the runtime
-/// (`js_register_http_incoming_body_reader`) for fetch's `new Request(url,
-/// { body: req })`: a server request's buffered body as a Buffer, or
-/// `undefined` for any other value. The body stays buffered for the request's
-/// own readers.
-pub(crate) unsafe extern "C" fn incoming_body_reader(value: f64) -> f64 {
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    if !JsValue::from_bits(value.to_bits()).is_pointer() {
-        return undefined;
-    }
-    let handle = (value.to_bits() & crate::server::types::PTR_MASK) as i64;
-    let Some(im) = message(handle) else {
-        return undefined;
-    };
-    let buf = alloc_buffer(&im.body_bytes);
-    if buf.is_null() {
-        undefined
-    } else {
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-    }
-}
-
 /// `req.signal` — lazily-created AbortSignal for the request lifetime.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_signal(handle: i64) -> f64 {
@@ -750,31 +703,36 @@ pub extern "C" fn js_node_http_im_resume_self(handle: i64) -> i64 {
     handle
 }
 
-/// Destroy a request handle, or the transport behind an accepted socket.
+/// `message.destroy([error])`: destroy a request handle, or the transport
+/// behind an accepted socket. Returns the message.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_destroy(handle: i64) {
-    if crate::server::request_payload::call(handle, b"destroy", &[]).is_some() {
-        return;
+pub extern "C" fn js_node_http_im_destroy(handle: i64, error: f64) -> f64 {
+    if let Some(message) = crate::server::request_payload::call(handle, b"destroy", &[error]) {
+        return message;
     }
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
+        let error = perry_ffi::JsValue::from_bits(error.to_bits());
+        let error = (!error.is_undefined() && !error.is_null()).then(|| error.to_abi());
         // SAFETY: `handle` is a live client IncomingMessage (checked above).
-        unsafe { crate::client_incoming_read::destroy(handle, None) };
-        return;
+        return unsafe { crate::client_incoming_read::destroy(handle, error) };
     }
     if message(handle).is_some_and(|im| im.http2_compat) {
-        return destroy_compat(handle, None);
+        destroy_compat(handle, None);
+        return handle_to_pointer_f64(handle);
     }
+    let message = handle_to_pointer_f64(handle);
     let socket = if let Some(im) = message_mut(handle) {
         im.destroyed = true;
         im.socket_value
     } else {
-        return;
+        return message;
     };
     let socket = perry_ext_net::native_transport::RootedSocket::new(socket);
     if perry_ext_net::native_transport::socket_link(socket.value()).is_ok() {
         perry_ext_net::native_transport::destroy(socket.value());
     }
     close_incoming_message(handle);
+    message
 }
 
 /// `req.pipe(dest, options)` — write the body to `dest` and end it (unless
@@ -2041,12 +1999,11 @@ mod add_header_line_tests {
         // is the stream's (its `close` comes on the next tick, as in node)
         // and a second call changes nothing.
         standalone_fixture();
-        let handle = js_node_http_incoming_message_standalone_new(f64::from_bits(
-            crate::server::types::TAG_UNDEFINED,
-        ));
-        js_node_http_im_destroy(handle);
+        let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        let handle = js_node_http_incoming_message_standalone_new(undefined);
+        js_node_http_im_destroy(handle, undefined);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
-        js_node_http_im_destroy(handle);
+        js_node_http_im_destroy(handle, undefined);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
     }
 }

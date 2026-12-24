@@ -720,28 +720,25 @@ pub(crate) fn is_typed_array_owner(owner: usize) -> bool {
 /// that is not integer-indexed; every Number key on one is answered here.
 #[inline(never)]
 pub(crate) fn typed_array_set_number_key(owner: usize, key: f64, value: f64) -> bool {
-    // The one ownership proof of this store (R-ONE-PROBE): the helpers below
-    // take the admitted owner.
-    let Some(admitted) = typed_array_owner(owner) else {
-        return false;
-    };
-    // A boxed int32 key decodes to its Number; a ClassRef that shares
-    // INTERNAL_WORD_TAG, a string, a symbol or an object is not a Number key.
-    let Some(index) = crate::array::value_bits_to_number(key.to_bits()) else {
-        return false;
-    };
-    if value.to_bits() & crate::value::TAG_MASK == crate::value::POINTER_TAG {
-        return typed_array_set_number_key_rooted(admitted, owner, index, value);
-    }
-    unsafe { typed_array_set_numeric_index_admitted(admitted, index, value) }
+    typed_array_store_number_key(owner, key, value).is_some()
 }
 
-/// An object value: ToNumber / ToBigInt runs user code (valueOf,
-/// Symbol.toPrimitive) that can allocate, so the receiver and the value stay
-/// rooted across it (a typed-array cell is rooted and admitted again by
-/// `typed_array_set_element`). Out of line: the primitive-value store pays
-/// nothing. Rooting itself neither runs code nor collects, so the admission
-/// is still valid when it is handed on.
+pub(crate) fn typed_array_store_number_key(owner: usize, key: f64, value: f64) -> Option<f64> {
+    // The one ownership proof of this store (R-ONE-PROBE): the helpers below
+    // take the admitted owner.
+    let admitted = typed_array_owner(owner)?;
+    // A boxed int32 key decodes to its Number; a ClassRef that shares
+    // INTERNAL_WORD_TAG, a string, a symbol or an object is not a Number key.
+    let index = crate::array::value_bits_to_number(key.to_bits())?;
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+        return typed_array_set_number_key_rooted(admitted, owner, index, value);
+    }
+    unsafe { typed_array_set_numeric_index_admitted(admitted, index, value) }.then_some(value)
+}
+
+/// ToNumber can call user code and ToBigInt can allocate even for a
+/// heap string. Keep both operands live and reload the assignment result
+/// after conversion. A Number needs neither root.
 #[cold]
 #[inline(never)]
 fn typed_array_set_number_key_rooted(
@@ -749,11 +746,12 @@ fn typed_array_set_number_key_rooted(
     owner: usize,
     index: f64,
     value: f64,
-) -> bool {
+) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let _owner = scope.root_nanbox_f64(f64::from_bits(crate::value::POINTER_TAG | owner as u64));
     let value = scope.root_nanbox_f64(value);
     unsafe { typed_array_set_numeric_index_admitted(admitted, index, value.get_nanbox_f64()) }
+        .then(|| value.get_nanbox_f64())
 }
 
 pub(crate) unsafe fn typed_array_set_numeric_index(owner: usize, index: f64, value: f64) -> bool {
@@ -799,7 +797,8 @@ unsafe fn typed_array_set_numeric_index_admitted(
         // conversion left it, then stores; an out-of-bounds index still
         // converts for side effects.
         TypedArrayOwner::TypedArray(cell) => {
-            crate::typedarray_hook_slots::typed_array_set_element(cell, i64::from(index), value)
+            crate::typedarray_hook_slots::typed_array_set_element(cell, i64::from(index), value);
+            crate::gc::collection_point("typed_array.element_converted");
         }
         TypedArrayOwner::Uint8ArrayBuffer(owner) => {
             if index

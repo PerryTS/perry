@@ -8,9 +8,9 @@ use super::{
     js_readable_stream_cancel_inner, js_readable_stream_get_reader, js_stream_unwrap_handle,
     js_string_from_bytes, js_value_is_promise, maybe_pull, provider_js_ffi_root_get_nanbox,
     provider_js_ffi_root_push_nanbox, provider_js_ffi_root_scope_enter,
-    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rs_rec, state, stream_id,
-    stream_value, transform, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo, ObjectHeader,
-    Promise, ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
+    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rejected_type_error, rs_rec,
+    state, stream_id, stream_value, transform, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo,
+    ObjectHeader, Promise, ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
 };
 
 pub(super) extern "C" fn readable_from_chunk_fulfilled(
@@ -135,26 +135,14 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
             return promise.get_raw_mut_ptr();
         }
     };
-    let mut closed_rejection: Option<(usize, u64)> = None;
     let mut closed_resolution: Option<usize> = None;
     let outcome: Option<(u64, bool, bool)> = {
         match rs_rec(RsRef(stream_id)).as_deref_mut() {
             Some(s) => {
                 s.disturbed = true;
                 if let Some(c) = s.pop_chunk() {
-                    if s.chunks_empty() {
-                        if let Some(error) = s.take_pending_error_after_chunks() {
-                            s.state = ReadableState::Errored;
-                            s.set_error_value(error);
-                            s.clear_algorithms();
-                            if let Some(reader_id) = s.reader_handle() {
-                                closed_rejection = Some((reader_id, error));
-                            }
-                        } else if s.state == ReadableState::Closed {
-                            if let Some(reader_id) = s.reader_handle() {
-                                closed_resolution = Some(reader_id);
-                            }
-                        }
+                    if s.chunks_empty() && s.state == ReadableState::Closed {
+                        closed_resolution = s.reader_handle();
                     }
                     Some((c, false, false))
                 } else if s.state == ReadableState::Closed {
@@ -170,26 +158,20 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
         }
     };
     let value_root = scope.root_nanbox_u64(outcome.map(|v| v.0).unwrap_or(TAG_UNDEFINED));
+    let held = state::Held::new(&scope, stream_id);
+    let closing_reader = closed_resolution.map(|id| state::Held::new(&scope, id));
     // Consumer progress: if this readable is a transform's output and its
     // queue just drained (pop emptied it, or the read parked on an empty
     // queue), release write promises parked on backpressure.
     transform::transform_release_writes(stream_id);
-    if let Some((reader_id, reason)) = closed_rejection {
-        let p = reader_rec(ReaderRef(reader_id))
-            .as_deref()
-            .map(|r| r.closed_promise);
-        if let Some(p) = p {
-            js_promise_reject(p, f64::from_bits(reason));
-        }
-    }
-    if let Some(reader_id) = closed_resolution {
-        let p = reader_rec(ReaderRef(reader_id))
+    if let Some(reader) = closing_reader {
+        let p = reader_rec(ReaderRef(reader.id()))
             .as_deref()
             .map(|r| r.closed_promise);
         if let Some(p) = p {
             js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));
         }
-        close_pending(stream_id);
+        close_pending(held.id());
     }
     match outcome {
         Some((_, _, true)) => {
@@ -207,7 +189,7 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
         }
         None => {}
     }
-    maybe_pull(stream_id);
+    maybe_pull(held.id());
     promise.get_raw_mut_ptr()
 }
 
@@ -371,17 +353,19 @@ pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
-    let stream_id = match reader_rec(ReaderRef(reader_id)).as_deref() {
-        Some(r) if r.locked => r.stream_handle,
-        Some(_) => {
-            let p = js_promise_new();
-            reject_type_error(p, "Reader is no longer locked to a stream");
-            return p;
-        }
+    // The reader's record ends with this statement: both answers below
+    // allocate, and no record is held across an allocation.
+    let locked_stream = reader_rec(ReaderRef(reader_id))
+        .as_deref()
+        .map(|r| r.locked.then_some(r.stream_handle));
+    let stream_id = match locked_stream {
+        Some(Some(stream_id)) => stream_id,
+        Some(None) => return rejected_type_error("Reader is no longer locked to a stream"),
         None => {
-            let p = js_promise_new();
-            js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));
-            return p;
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let p = scope.root_raw_mut_ptr(js_promise_new());
+            js_promise_resolve(p.get_raw_mut_ptr(), f64::from_bits(TAG_UNDEFINED));
+            return p.get_raw_mut_ptr();
         }
     };
     js_readable_stream_cancel_inner(stream_value(stream_id), reason, true)

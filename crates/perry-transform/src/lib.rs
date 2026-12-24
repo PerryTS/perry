@@ -34,6 +34,7 @@ mod regex_projection;
 mod scoped_copies;
 mod source_spans;
 pub mod state_desugar;
+pub mod static_write_keys;
 mod suspending_iife;
 mod suspension_order;
 pub mod unroll;

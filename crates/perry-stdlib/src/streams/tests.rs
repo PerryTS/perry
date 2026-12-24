@@ -295,10 +295,15 @@ fn transform_root_scanner_writes_relocated_pointers_back() {
     let mut writable =
         WritableStreamData::new(0, 0, 0, 0, 1.0, std::ptr::null_mut(), std::ptr::null_mut());
     writable.transform_pending_close = Some(0x3100 as *mut Promise);
+    writable.transform_pending_abort = Some(0x5100 as *mut Promise);
     writable.trace(&mut RelocatingVisitor);
     assert_eq!(
         writable.transform_pending_close,
         Some(0x4100 as *mut Promise)
+    );
+    assert_eq!(
+        writable.transform_pending_abort,
+        Some(0x6100 as *mut Promise)
     );
 }
 

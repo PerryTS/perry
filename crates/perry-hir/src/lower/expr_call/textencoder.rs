@@ -2,7 +2,6 @@
 //!
 //! Extracted from `expr_call/mod.rs` as a mechanical move.
 
-use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
@@ -35,8 +34,13 @@ pub(super) fn encoder_call(
 }
 
 fn new_callee_name<'a>(ctx: &LoweringContext, new_expr: &'a ast::NewExpr) -> Option<&'a str> {
+    if crate::lower::constructs_written_global(ctx, new_expr) {
+        return None;
+    }
     match new_expr.callee.as_ref() {
-        ast::Expr::Ident(class_ident) => Some(class_ident.sym.as_ref()),
+        ast::Expr::Ident(class_ident) => {
+            Some(class_ident.sym.as_ref()).filter(|name| !ctx.shadows_unqualified_global(name))
+        }
         ast::Expr::Member(member)
             if matches!(member.obj.as_ref(), ast::Expr::Ident(obj) if obj.sym.as_ref() == "globalThis")
                 && ctx.lookup_local("globalThis").is_none() =>
@@ -95,18 +99,12 @@ pub(super) fn try_textencoder_decoder(
                 // Also check for local variable typed as TextEncoder/TextDecoder
                 if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
                     let obj_name = obj_ident.sym.to_string();
-                    let is_text_encoder = ctx
-                        .lookup_local_type(&obj_name)
-                        .map(|ty| matches!(ty, Type::Named(name) if name == "TextEncoder"))
-                        .unwrap_or(false);
+                    let is_text_encoder = ctx.local_is_builtin_instance(&obj_name, "TextEncoder");
                     if is_text_encoder && matches!(method_name, "encode" | "encodeInto") {
                         let receiver = lower_expr(ctx, &member.obj)?;
                         return Ok(Ok(encoder_call(receiver, method_name, args, call)));
                     }
-                    let is_text_decoder = ctx
-                        .lookup_local_type(&obj_name)
-                        .map(|ty| matches!(ty, Type::Named(name) if name == "TextDecoder"))
-                        .unwrap_or(false);
+                    let is_text_decoder = ctx.local_is_builtin_instance(&obj_name, "TextDecoder");
                     if is_text_decoder && method_name == "decode" && args.len() <= 1 {
                         let decoder = lower_expr(ctx, &member.obj)?;
                         let input = if !args.is_empty() {

@@ -299,3 +299,71 @@ fn a_bit_lane_the_slot_does_not_prove_takes_the_slots_integer() {
         assert!(count(&r, "label %toint32.fast") >= 1, "{r}");
     }
 }
+
+const CRC: &str = r#"
+export function crc(page: Uint8Array, table: Uint32Array, n: number): number {
+  let crc = -1;
+  for (let i = 0; i < n; i++) {
+    let c = START;
+    for (let j = 0; j < 4096; j++) c = (c >>> 8) ^ table[(c ^ page[j]) & 255];
+    crc = c;
+  }
+  return crc >>> 0;
+}
+"#;
+
+#[test]
+fn a_local_the_body_declares_is_carried_as_the_integer_it_is() {
+    let nested = |start: &str| {
+        let ir = ir(
+            &CRC.replace("START", start),
+            &[("crc", (-1 << 31, (1 << 31) - 1))],
+        );
+        regions(&ir, |part| {
+            part.starts_with("nested") && !part.starts_with("nested.exit")
+        })
+    };
+    // Entered with an integer of its lane, `c` never is a double.
+    for start in ["-1", "crc", "crc ^ i"] {
+        for r in nested(start) {
+            assert!(r.contains("xor i32"), "{start}:\n{r}");
+            for gone in ["double", "toint32"] {
+                assert_eq!(count(&r, gone), 0, "`{gone}` with {start}:\n{r}");
+            }
+        }
+    }
+    // Its first value may be no int32.
+    for start in ["4294967295", "n", "crc >>> 0", "crc * 0.5"] {
+        for r in nested(start) {
+            assert!(count(&r, "load double") >= 1, "{start}:\n{r}");
+        }
+    }
+}
+
+/// A local some iteration may leave unwritten leaves with the value it entered
+/// with, so an int32 slot takes only an int32, also where every write is one.
+#[test]
+fn a_local_a_turn_may_leave_unwritten_is_tested_at_the_entry() {
+    let source = MIX.replace(
+        "h = (h ^ bytes[j]) & 1048575;",
+        "if (bytes[j] > 9) h = h ^ bytes[j];",
+    );
+    // The entry goes on only where the integer, as a double, has the bits of
+    // the value it was made from.
+    let text = ir(&source, &[("last", (0, 4096))]);
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let bits = |name: &str| {
+        lines
+            .iter()
+            .any(|l| l.starts_with(&format!("{name} = bitcast double ")) && l.ends_with(" to i64"))
+    };
+    let tested = lines.windows(2).any(|w| {
+        w[0].split_once(" = icmp eq i64 ")
+            .is_some_and(|(same, sides)| {
+                sides.split(", ").all(bits)
+                    && w[1].starts_with(&format!("br i1 {same}, "))
+                    && w[1].contains("label %indexed.owner.slow")
+            })
+    });
+    assert!(tested, "{text}");
+}

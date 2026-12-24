@@ -800,7 +800,7 @@ fn global_this_fetch_option_string_ptr(init: f64, name: &[u8]) -> *const crate::
     ) {
         return std::ptr::null();
     }
-    crate::value::js_get_string_pointer_unified(value) as *const crate::StringHeader
+    crate::value::js_jsvalue_to_string(value)
 }
 
 fn global_this_headers_handle_from_value(value: f64) -> f64 {
@@ -919,10 +919,12 @@ pub(crate) extern "C" fn global_this_response_thunk(
     // coercion. Mirrors the Request thunk's body handling above.
     //
     // It runs last: it leaves part of the body in per-thread state that a
-    // Response or Request built by one of init's getters would consume.
+    // Response or Request built by one of init's getters would consume. The
+    // body's `toString` still runs before those getters, as in node.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let body = scope.root_nanbox_f64(body);
     let init = scope.root_nanbox_f64(init);
+    let body = super::super::global_fetch::call_global_body_convert(body);
+    let body = scope.root_nanbox_f64(body);
     let status = global_this_fetch_option(init.get_nanbox_f64(), b"status");
     let status = if status.to_bits() == crate::value::TAG_UNDEFINED {
         0.0
@@ -1925,19 +1927,26 @@ pub(crate) extern "C" fn global_this_response_json_thunk(
     value: f64,
     init: f64,
 ) -> f64 {
-    let init_status = global_this_fetch_option(init, b"status");
-    let init_status = if init_status.to_bits() == crate::value::TAG_UNDEFINED {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let init = scope.root_nanbox_f64(init);
+    let status = global_this_fetch_option(init.get_nanbox_f64(), b"status");
+    let status = if status.to_bits() == crate::value::TAG_UNDEFINED {
         0.0
     } else {
-        init_status
+        status
     };
-    let init_status_text_ptr = global_this_fetch_option_string_ptr(init, b"statusText");
-    let headers_handle = global_this_init_headers_handle(init);
+    let status = scope.root_nanbox_f64(status);
+    let status_text = scope.root_string_ptr(global_this_fetch_option_string_ptr(
+        init.get_nanbox_f64(),
+        b"statusText",
+    ));
+    let headers = global_this_init_headers_handle(init.get_nanbox_f64());
     super::super::global_fetch::call_global_response_static_json(
-        value,
-        init_status,
-        init_status_text_ptr,
-        headers_handle,
+        value.get_nanbox_f64(),
+        status.get_nanbox_f64(),
+        status_text.get_raw_const_ptr(),
+        headers,
     )
 }
 

@@ -341,6 +341,10 @@ pub struct BunFileBody {
     pub mime: &'static str,
 }
 
+pub fn is_bun_file(value: f64) -> bool {
+    branded_payload(value, BUN_FILE_PATH_KEY).is_some()
+}
+
 /// `None` for any value that is not a `Bun.file(...)`.
 pub fn bun_file_body(value: f64) -> Option<BunFileBody> {
     const ENOENT: i32 = 2;

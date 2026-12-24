@@ -468,7 +468,7 @@ fn finish_listen(owner: f64, path: Option<String>) {
     let server = link(owner.get());
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
-    let parts = unsafe {
+    unsafe {
         let Ok(core) = p::server_core(server) else {
             return;
         };
@@ -487,24 +487,10 @@ fn finish_listen(owner: f64, path: Option<String>) {
         fields.local = local;
         fields.path = path;
         fields.listening = true;
-        let Some(parts) = tl::link_handle_parts(&mut *core, server) else {
-            return;
-        };
-        parts
-    };
+    }
     let state = scope.root_nanbox(state(owner.get()));
-    let group = scope.root_nanbox(closed::record(parts));
+    let group = scope.root_nanbox(closed::empty_record());
     p::record_set(group.get(), "server", owner.get());
-    p::record_set(
-        group.get(),
-        "closing",
-        f64::from_bits(JsValue::FALSE.bits()),
-    );
-    p::record_set(
-        group.get(),
-        "listenerClosed",
-        f64::from_bits(JsValue::FALSE.bits()),
-    );
     // SAFETY: This allocation runs on the owning agent; its array result is rooted or installed
     // into a rooted record before further allocation.
     let children = unsafe { perry_ffi::js_array_alloc(0) };
@@ -599,20 +585,20 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
     let _ = path;
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
-    let owed = unsafe {
+    let result = unsafe {
         let Ok(core) = p::server_core(server) else {
             return owner.get();
         };
         tl::link_close(&mut *core, server)
     };
-    let owed = match owed {
-        Ok(owed) => owed,
-        Err(failure) => {
-            let error = socket::error(&failure.code, &failure.message());
-            events::queue_server(owner.get(), "error", Some(error));
-            return owner.get();
-        }
-    };
+    if let Err(failure) = result {
+        let error = socket::error(&failure.code, &failure.message());
+        events::queue_server(owner.get(), "error", Some(error));
+        return owner.get();
+    }
+    // Turnloop releases the bound port as it stages Closed. Issue the close
+    // without dispatching callbacks so a next-tick reconnect sees a free port.
+    tl::issue_submitted();
     #[cfg(unix)]
     {
         // Release after the driver accepted close, outside every payload borrow.
@@ -641,18 +627,12 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
         f64::from_bits(JsValue::from_bool(options.1).bits()),
     );
     if JsValue::from_bits(group.get().to_bits()).is_pointer() {
-        p::record_set(group.get(), "closing", f64::from_bits(JsValue::TRUE.bits()));
-        if owed {
-            closed::append(state.get(), group.get());
-        } else {
-            p::record_set(
-                group.get(),
-                "listenerClosed",
-                f64::from_bits(JsValue::TRUE.bits()),
-            );
-            finish_group(group.get(), true);
-        }
-    } else if !owed {
+        // The listener has stopped accepting. The driver's later Closed only
+        // releases its native reference and must not delay or repeat the JS event.
+        p::record_set(state.get(), "activeGroup", p::undefined());
+        closed::append(state.get(), group.get());
+        finish_pending(owner.get());
+    } else {
         events::queue_server(owner.get(), "close", None);
     }
     owner.get()
@@ -799,39 +779,7 @@ fn array_ptr(value: f64) -> *mut ArrayHeader {
     JsValue::from_bits(value.to_bits()).as_pointer()
 }
 
-fn finish_group(group: f64, synthetic: bool) {
-    let scope = TransientRootScope::enter();
-    let group = scope.root_nanbox(group);
-    let children = scope.root_nanbox(p::record_get(group.get(), "children"));
-    // SAFETY: This binding-created array is reached through a rooted record; reads/shift are
-    // callback-free, with in-bounds queue entries and no retained element pointer.
-    if unsafe { perry_ffi::js_array_length(array_ptr(children.get())) } != 0 {
-        return;
-    }
-    if !JsValue::from_bits(p::record_get(group.get(), "closing").to_bits()).to_bool()
-        || !JsValue::from_bits(p::record_get(group.get(), "listenerClosed").to_bits()).to_bool()
-    {
-        return;
-    }
-    // Consume the pending close before running user listeners. This is the
-    // ordinary close callback's lifecycle, not a transport-generation latch.
-    p::record_set(
-        group.get(),
-        "closing",
-        f64::from_bits(JsValue::FALSE.bits()),
-    );
-    let owner = scope.root_nanbox(p::record_get(group.get(), "server"));
-    let resource = scope.root_nanbox(p::record_get(group.get(), provider::SERVER));
-    if synthetic {
-        events::queue_server_in(resource.get(), owner.get(), "close", None, true);
-    } else {
-        let event = events::string("close");
-        events::server_emit_in(resource.get(), owner.get(), &[event]);
-        provider::retire(resource.get());
-    }
-}
-
-fn finish_pending(owner: f64, synthetic: bool) {
+fn finish_pending(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     if JsValue::from_bits(p::own_get(owner.get(), "_connections").to_bits()).to_number() != 0.0 {
@@ -842,49 +790,18 @@ fn finish_pending(owner: f64, synthetic: bool) {
     if !JsValue::from_bits(array.get().to_bits()).is_pointer() {
         return;
     }
-    // SAFETY: This binding-created array is reached through a rooted record; reads/shift are
-    // callback-free, with in-bounds queue entries and no retained element pointer.
+    // Detach all drained listener groups before scheduling their callbacks.
+    p::record_set(state.get(), "closeCallbacks", p::undefined());
+    // SAFETY: The rooted, binding-created array is read in bounds. Reload
+    // its address after each potentially allocating queue operation.
     let count = unsafe { perry_ffi::js_array_length(array_ptr(array.get())) };
-    let groups: Vec<_> = (0..count)
-        .map(|index| {
-            // SAFETY: This binding-created array is reached through a rooted record; reads/shift
-            // are callback-free, with in-bounds queue entries and no retained element pointer.
-            scope.root_nanbox(f64::from_bits(unsafe {
-                perry_ffi::js_array_get(array_ptr(array.get()), index).bits()
-            }))
-        })
-        .collect();
-    for group in groups {
-        if !JsValue::from_bits(p::record_get(group.get(), "listenerClosed").to_bits()).to_bool() {
-            continue;
-        }
-        let group = scope.root_nanbox(closed::take(state.get(), closed::parts(group.get())));
-        if JsValue::from_bits(group.get().to_bits()).is_pointer() {
-            finish_group(group.get(), synthetic);
-        }
+    for index in 0..count {
+        let group = scope.root_nanbox(f64::from_bits(unsafe {
+            perry_ffi::js_array_get(array_ptr(array.get()), index).bits()
+        }));
+        let resource = scope.root_nanbox(p::record_get(group.get(), provider::SERVER));
+        events::queue_server_in(resource.get(), owner.get(), "close", None, true);
     }
-}
-
-pub(crate) fn listener_closed(owner: f64, event: &tl::NetCompletion) {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let state = scope.root_nanbox(state(owner.get()));
-    // SAFETY: The runtime keeps the completion and its spans valid until this sink returns; these
-    // reads do not retain the borrowed metadata.
-    let Some(parts) = (unsafe { event.closed_handle_parts() }) else {
-        return;
-    };
-    let group = scope.root_nanbox(closed::take(state.get(), parts));
-    if !JsValue::from_bits(group.get().to_bits()).is_pointer() {
-        return;
-    }
-    p::record_set(
-        group.get(),
-        "listenerClosed",
-        f64::from_bits(JsValue::TRUE.bits()),
-    );
-    closed::append(state.get(), group.get());
-    finish_pending(owner.get(), false);
 }
 
 pub(crate) fn child_closed(child: f64, group: f64) {
@@ -933,7 +850,7 @@ pub(crate) fn child_closed(child: f64, group: f64) {
     let server = scope.root_nanbox(p::record_get(group.get(), "server"));
     let count = JsValue::from_bits(p::own_get(server.get(), "_connections").to_bits()).to_number();
     p::own_set(server.get(), "_connections", (count - 1.0).max(0.0));
-    finish_pending(server.get(), true);
+    finish_pending(server.get());
 }
 
 pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
@@ -1039,7 +956,10 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
         )
     };
     p::record_set(group.get(), "children", p::boxed_addr(updated as i64));
-    p::own_set(owner.get(), "_connections", count + 1.0);
+    // An init hook that ran since the limit check can have destroyed a sibling
+    // and lowered the count, so add this socket to the current value.
+    let current = JsValue::from_bits(p::own_get(owner.get(), "_connections").to_bits()).to_number();
+    p::own_set(owner.get(), "_connections", current + 1.0);
     if let Some(acceptor) = tls_config {
         if let Err(message) = acceptor.install(child.get()) {
             let error = socket::error("ERR_TLS_HANDSHAKE_FAILED", &message);

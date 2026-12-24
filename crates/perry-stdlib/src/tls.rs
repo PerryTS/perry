@@ -130,6 +130,8 @@ enum PendingTlsEvent {
     SocketData(i64, Vec<u8>),
     SocketEnd(i64),
     SocketClose(i64),
+    /// The socket was closed before a listener could hear it.
+    SocketGone(i64),
     SocketError(i64, String),
 }
 
@@ -568,15 +570,13 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
 
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
-    for field in ["handshakeTimeout", "sessionTimeout"] {
-        let value = object_field(options.get(), field);
-        let js = JSValue::from_bits(value.to_bits());
-        if !js.is_undefined() && !js.is_number() {
-            throw_type_error(
-                &format!("The \"options.{field}\" property must be of type number"),
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
+    let session_timeout =
+        JSValue::from_bits(object_field(options.get(), "sessionTimeout").to_bits());
+    if !session_timeout.is_undefined() && !session_timeout.is_number() {
+        throw_type_error(
+            "The \"options.sessionTimeout\" property must be of type number",
+            "ERR_INVALID_ARG_TYPE",
+        );
     }
     let sni_callback = object_field(options.get(), "SNICallback");
     if !js_is_undefined_or_null(sni_callback) && !is_closure_value(sni_callback) {
@@ -664,6 +664,23 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
     socket_id
 }
 
+/// Reports a client that a callback or its protocols kept from connecting.
+unsafe fn refuse_before_connect(
+    server_handle: i64,
+    servername: String,
+    message: &str,
+    code: Option<&str>,
+) {
+    let socket_id = failed_server_socket(server_handle, Some(servername));
+    push_tls_event(PendingTlsEvent::ServerTlsClientError(
+        server_handle,
+        socket_id,
+        message.to_string(),
+        code.map(str::to_string),
+    ));
+    push_tls_event(PendingTlsEvent::SocketClose(socket_id));
+}
+
 extern "C" fn tls_sni_completion(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -746,13 +763,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
             js_nanbox_pointer(completion as i64),
         );
         if let Some(message) = choice.failure() {
-            let socket_id = failed_server_socket(server_handle, Some(servername));
-            push_tls_event(PendingTlsEvent::ServerTlsClientError(
-                server_handle,
-                socket_id,
-                message,
-                None,
-            ));
+            refuse_before_connect(server_handle, servername, &message, None);
             return 3;
         }
     }
@@ -800,13 +811,12 @@ pub unsafe extern "C" fn js_tls_client_preflight(
             .as_ref()
             .is_none_or(|selected| !client_protocols.contains(selected))
         {
-            let socket_id = failed_server_socket(server_handle, Some(servername));
-            push_tls_event(PendingTlsEvent::ServerTlsClientError(
+            refuse_before_connect(
                 server_handle,
-                socket_id,
-                "ALPN callback returned a protocol that was not offered".to_string(),
-                Some("ERR_TLS_ALPN_CALLBACK_INVALID_RESULT".to_string()),
-            ));
+                servername,
+                "ALPN callback returned a protocol that was not offered",
+                Some("ERR_TLS_ALPN_CALLBACK_INVALID_RESULT"),
+            );
             return 1;
         }
     } else if !server_protocols.is_empty()
@@ -815,13 +825,12 @@ pub unsafe extern "C" fn js_tls_client_preflight(
             .iter()
             .any(|protocol| client_protocols.contains(protocol))
     {
-        let socket_id = failed_server_socket(server_handle, Some(servername));
-        push_tls_event(PendingTlsEvent::ServerTlsClientError(
+        refuse_before_connect(
             server_handle,
-            socket_id,
-            "no application protocol".to_string(),
-            Some("ERR_SSL_NO_APPLICATION_PROTOCOL".to_string()),
-        ));
+            servername,
+            "no application protocol",
+            Some("ERR_SSL_NO_APPLICATION_PROTOCOL"),
+        );
         return 2;
     }
     *chosen = Arc::into_raw(choice);

@@ -62,6 +62,8 @@ mod rejection_loop_tests;
 #[cfg(test)]
 mod resolving_function_kind_tests;
 pub mod scanners;
+#[cfg(test)]
+mod settle_hook_gc_tests;
 mod settled_step;
 #[cfg(all(test, perry_gc_instruments))]
 mod snap_pending_job_tests;

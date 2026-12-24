@@ -54,11 +54,51 @@ db.pragma("journal_mode = WAL");
 const version = db.pragma("user_version", { simple: true });
 ```
 
-These methods are not implemented, and a call throws `TypeError`:
-`transaction`, `explain`, `backup`, `serialize`, `function`, `aggregate`,
-`table`, `loadExtension`, `defaultSafeIntegers` and `unsafeMode` on a database;
-`iterate`, `bind`, `pluck` and `expand` on a statement. For a transaction, use
-`db.exec("BEGIN")` and `db.exec("COMMIT")`.
+Values keep their type, as in `better-sqlite3`:
+
+| JavaScript | SQLite |
+| --- | --- |
+| number, also a whole one | `REAL`; SQLite stores `NaN` as `NULL` |
+| `BigInt` | `INTEGER`; one that does not fit in 64 signed bits throws `RangeError` |
+| string | `TEXT` |
+| `Buffer`, typed array | `BLOB` |
+| `null`, `undefined` | `NULL` |
+
+The column's declared type then applies, so 5 is stored as an integer in an
+`INTEGER` column. A `BLOB` is read as a `Buffer`, and an `INTEGER` as a number,
+or as a `BigInt` after `stmt.safeIntegers()`.
+
+Any other value, a boolean included, throws `TypeError` and the statement does
+not run.
+
+A named parameter starts with `@`, `:` or `$`, and takes its value from a plain
+object whose keys leave the prefix out. An array gives one value to each `?`:
+
+```js
+db.prepare("INSERT INTO users VALUES (@name, @age)").run({ name: "Ada", age: 36 });
+db.prepare("SELECT * FROM users WHERE name = ? AND age > ?").all(["Ada", 30]);
+```
+
+`db.transaction(fn)` returns a function that runs `fn` between `BEGIN` and
+`COMMIT`, and rolls back when it throws. Its `deferred`, `immediate` and
+`exclusive` versions choose the kind of transaction. Inside another
+transaction it uses a savepoint. `fn` cannot be async:
+
+```js
+const addAll = db.transaction((users) => {
+  for (const user of users) insert.run(user);
+});
+addAll.immediate(users);
+```
+
+`stmt.iterate()` reads one row at a time. Until the loop ends, a call that can
+write to the database throws. `stmt.pluck()` returns only the first column,
+`stmt.expand()` an object per table and `stmt.raw()` an array; each takes
+`false` to turn it off. `stmt.bind()` sets the values of every later call.
+
+These methods of a database are not implemented, and a call throws `TypeError`:
+`explain`, `backup`, `serialize`, `function`, `aggregate`, `table`,
+`loadExtension`, `defaultSafeIntegers` and `unsafeMode`.
 
 ### Experimental better-sqlite3 classes
 

@@ -205,7 +205,8 @@ pub(super) fn run(
     // without the pairs (MATHC4), and no pair is left for codegen.
     if program_facts.is_none() && ctx.patched_builtins.namespace_pairs {
         for module in ctx.native_modules.values_mut() {
-            perry_hir::namespace_pairs::take_intrinsic_arms(module);
+            let bound = perry_hir::namespace_pairs::take_intrinsic_arms(module);
+            perry_hir::builtin_write_flag::add_direct_members(bound);
         }
         ctx.patched_builtins.namespace_pairs = false;
     }

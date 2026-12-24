@@ -7,17 +7,18 @@
 //! the equivalent `RequestInit.redirect` bridge, which keeps the 4-arg
 //! `js_fetch_with_options` ABI unchanged. At the start of
 //! `js_fetch_with_options` (main thread) the signal's object address becomes
-//! the request's cancellation key in the turnloop client engine.
+//! the cancellation key in turnloop or on a queued scheme fetch result.
 //!
 //! The signal's abort reaches us through the runtime: `fire_abort_listeners`
 //! (run by `controller.abort()` and the `AbortSignal.timeout` deadline) calls
-//! `js_fetch_notify_signal_aborted`, which cancels every engine request bound
+//! `js_fetch_notify_signal_aborted`, which cancels every pending fetch bound
 //! to that key. There is deliberately no per-fetch JS `abort` listener, so
 //! reused signals never accumulate stale listener closures.
 //!
 //! Refs the AbortSignal runtime in `perry_runtime::url::abort`.
 
 use crate::common::async_bridge::{queue_deferred_resolution, queue_promise_resolution};
+use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
 use std::cell::RefCell;
 
 unsafe extern "C" {
@@ -42,6 +43,9 @@ unsafe extern "C" {
 pub extern "C" fn js_fetch_notify_signal_aborted(signal_ptr: i64) {
     let signal = signal_ptr as *mut perry_runtime::ObjectHeader;
     let bits = perry_runtime::event_target_hook_slots::js_abort_signal_reason(signal).to_bits();
+    super::body_upload::abort(signal, bits);
+    // The queue roots the reason itself. Only engine requests need a handle.
+    crate::common::async_bridge::abort_pending_resolutions(signal_ptr as usize, bits);
     let handle = begin_abort(bits);
     let n = crate::turnloop_client::abort_signal(signal_ptr as usize, handle);
     end_abort(handle, n);
@@ -139,70 +143,32 @@ pub(crate) fn aborted_bits(handle: usize) -> u64 {
     take_abort_reason(handle).unwrap_or_else(abort_error_bits)
 }
 
-/// A live (not yet aborted) signal bound to one request.
-pub(crate) struct FetchAbortWatch {
-    signal_ptr: usize,
+/// Keep the signal current across promise allocation and body conversion.
+/// Both can run JS before the cancellation key reaches its destination.
+pub(super) fn take_pending_signal_watch(scope: &RuntimeHandleScope) -> Option<RuntimeHandle<'_>> {
+    let value = unsafe { js_fetch_take_pending_signal() };
+    let signal = perry_runtime::event_target_hook_slots::js_abort_signal_resolve_ptr(value);
+    (!signal.is_null()).then(|| scope.root_raw_mut_ptr(signal))
 }
 
-impl FetchAbortWatch {
-    /// The signal's object address, used by the turnloop engine as its own
-    /// cancellation key. Never dereferenced there.
-    pub(crate) fn signal_ptr(&self) -> usize {
-        self.signal_ptr
-    }
-}
-
-/// Outcome of consuming the pending fetch signal on the main thread.
-pub(crate) enum SignalState {
-    /// No signal, or the value was not an AbortSignal — dispatch normally.
-    None,
-    /// The signal was already aborted before the request started — the caller
-    /// should reject immediately, with the signal's reason, without
-    /// dispatching.
-    AlreadyAborted(u64),
-    /// A live signal the request is bound to.
-    Watch(FetchAbortWatch),
-}
-
-/// Consume the runtime's pending fetch signal. An already-aborted signal
-/// short-circuits to a reject. MUST run on the main thread (it reads the signal
-/// object).
-pub(crate) fn take_pending_signal_watch() -> SignalState {
-    let signal_value = unsafe { js_fetch_take_pending_signal() };
-    let signal = perry_runtime::event_target_hook_slots::js_abort_signal_resolve_ptr(signal_value);
-    if signal.is_null() {
-        return SignalState::None;
-    }
-    if perry_runtime::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0 {
-        let reason = perry_runtime::event_target_hook_slots::js_abort_signal_reason(signal);
-        return SignalState::AlreadyAborted(reason.to_bits());
-    }
-    SignalState::Watch(FetchAbortWatch {
-        signal_ptr: signal as usize,
+/// An already-aborted fetch rejects without dispatching.
+pub(super) fn reject_if_aborted(signal: &RuntimeHandle<'_>, promise_ptr: usize) -> bool {
+    signal.with_mut_ptr(|ptr| {
+        if perry_runtime::event_target_hook_slots::js_abort_signal_is_aborted(ptr) == 0 {
+            return false;
+        }
+        let bits = perry_runtime::event_target_hook_slots::js_abort_signal_reason(ptr).to_bits();
+        if bits == super::TAG_UNDEFINED {
+            queue_deferred_resolution(promise_ptr, false, abort_error_bits);
+        } else {
+            queue_promise_resolution(promise_ptr, false, bits);
+        }
+        true
     })
 }
 
-/// Resolve a freshly-taken `SignalState` against the request's promise: reject
-/// up front when the signal was already aborted (returns `None`, telling the
-/// caller to return the promise immediately), otherwise yield the optional
-/// watch the request is bound to.
-pub(crate) fn watch_or_reject(
-    state: SignalState,
-    promise_ptr: usize,
-) -> Option<Option<FetchAbortWatch>> {
-    match state {
-        // Queued as it is: the resolution queue roots the reason.
-        SignalState::AlreadyAborted(bits) if bits != super::TAG_UNDEFINED => {
-            queue_promise_resolution(promise_ptr, false, bits);
-            None
-        }
-        SignalState::AlreadyAborted(_) => {
-            queue_deferred_resolution(promise_ptr, false, abort_error_bits);
-            None
-        }
-        SignalState::Watch(watch) => Some(Some(watch)),
-        SignalState::None => Some(None),
-    }
+pub(super) fn signal_key(signal: &RuntimeHandle<'_>) -> usize {
+    signal.with_mut_ptr::<perry_runtime::ObjectHeader, _>(|ptr| ptr as usize)
 }
 
 /// NaN-boxed bits of a fresh `AbortError` for rejecting an aborted fetch. Built

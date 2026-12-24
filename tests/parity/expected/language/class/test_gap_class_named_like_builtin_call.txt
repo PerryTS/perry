@@ -1,0 +1,54 @@
+true false true true 2 true false 1
+77 2,5 2,5
+2 undefined true 6 true 3 true false 2
+150 3,5 3,4|5,6
+true true own0 1001 onlyOwn4
+3
+own:2 true 1001 own0 onlyOwn4
+2 1
+TypeError TypeError TypeError TypeError
+own true true true 1002 own0 false 1001
+own 2 TypeError onlyOwn3 TypeError
+real true true true 2 true false 1
+real 2 2 TypeError 2
+own again true true true 1002 own0 false 1001
+own again 2 TypeError onlyOwn3 TypeError
+real map true 2 true 5 2 true false 1
+real map 2=5 2,5 TypeError
+own map true own:2 true own:5 1002 own0 true 1002
+own map 1=2,2=5 TypeError onlyOwn3
+real map again true 2 true 5 2 true false 1
+real map again 2=5 2,5 TypeError
+true 2 true
+true 1002 own1
+true 1002
+true 2 true
+2
+true 1002 own0
+true 2 true
+false 1002 own-1
+false,true,2 false,true,1002
+5 1970-01-01T00:00:00.005Z 6
+own7 owniso ownhours3
+own7 ownhours4
+own7 5 own7 TypeError
+own true true true 1002 own0 false 1001
+own 102 TypeError onlyOwn3 TypeError
+returned true true true 2 true false 1
+returned 2 2 TypeError 2
+shared true true true 2 true false 1
+shared 8 8 TypeError 8
+returned map true 2 true 5 2 true false 1
+returned map 2=5 2,5 TypeError 2
+own map true own:2 true own:5 1002 own0 true 1002
+own map 1=2,2=5 TypeError onlyOwn3 TypeError
+true 3 true 2,3
+2
+3
+2 2 true true 3,4
+false,true,1002,own:2,1001 false,true,2,own:2,1001
+true false 2 3
+true false 4
+1 1 true false true true
+true true true true
+4

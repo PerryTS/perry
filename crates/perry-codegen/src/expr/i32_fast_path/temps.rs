@@ -61,12 +61,42 @@ pub(super) fn selection_bits(
         Expr::MathMin(args) | Expr::MathMax(args) if !args.is_empty() => {
             let mut out = 0;
             for a in args {
-                out = out.max(bits(a, env)?);
+                let b = bits(a, env)?;
+                if b >= I32_CHAIN_LEAF_BITS && !value_is_int32(a, env, bits) {
+                    return None;
+                }
+                out = out.max(b);
             }
             Some(out)
         }
         Expr::MathAbs(x) => bits(x, env).filter(|&b| b < I32_CHAIN_LEAF_BITS),
         _ => None,
+    }
+}
+
+/// Is the value of the chain node `a` an int32, not only congruent to one?
+/// `Math.min` and `Math.max` compare their operands: the low 32 bits of
+/// `x + 1` order differently once it reaches 2^31.
+fn value_is_int32(
+    a: &Expr,
+    env: I32ChainEnv<'_>,
+    bits: fn(&Expr, I32ChainEnv<'_>) -> Option<u32>,
+) -> bool {
+    match a {
+        Expr::LocalGet(id) => env.i32_slots.contains_key(id) && !env.unsigned_locals.contains(id),
+        Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } => [then_expr, else_expr].into_iter().all(|e| {
+            value_is_int32(e, env, bits) || bits(e, env).is_some_and(|b| b < I32_CHAIN_LEAF_BITS)
+        }),
+        // Admitted, so its own operands were asked.
+        Expr::MathMin(_) | Expr::MathMax(_) => true,
+        _ => {
+            super::clamp_calls::is_int32_operator(a)
+                || env.fact_consts.is_some_and(|ctx| ctx.exact_int32(a))
+        }
     }
 }
 

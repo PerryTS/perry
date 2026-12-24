@@ -1,0 +1,1 @@
+`var __dirname` and `var __filename` in a CommonJS file keep the module's path until the file writes them, also inside a block or after a use. `var __dirname = typeof __dirname !== "undefined" ? __dirname : x` gave `x`.

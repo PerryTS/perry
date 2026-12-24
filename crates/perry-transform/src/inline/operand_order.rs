@@ -1,5 +1,6 @@
 //! Operand evaluation-order summary that gates moving inline setup in front of earlier operands.
 
+use perry_hir::types::LocalId;
 use perry_hir::{Expr, Stmt};
 
 /// How an operand that runs before a later sibling can interact with that
@@ -49,6 +50,9 @@ pub(super) fn operand_order(operand: &Expr) -> OperandOrder {
 pub(super) struct EarlierOperands {
     reads: bool,
     effects: bool,
+    /// Operands whose evaluation is one or the other above, but which nothing
+    /// that runs in their place can change (`WriteCensus::is_fixed`).
+    fixed: bool,
 }
 
 impl EarlierOperands {
@@ -72,16 +76,25 @@ impl EarlierOperands {
         }
     }
 
+    pub(super) fn note_fixed(&mut self) {
+        self.fixed = true;
+    }
+
     pub(super) fn note_effect(&mut self) {
         self.effects = true;
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        !self.reads && !self.effects
+        !self.reads && !self.effects && !self.fixed
     }
 
-    pub(super) fn admits(&self, setup: &[Stmt]) -> bool {
-        setup.is_empty() || (!self.effects && (!self.reads || setup.iter().all(setup_only_reads)))
+    /// `fresh`: the inliner made the locals from here on.
+    pub(super) fn admits(&self, setup: &[Stmt], fresh: LocalId) -> bool {
+        setup.is_empty()
+            || (!self.effects
+                && ((!self.reads && !self.fixed)
+                    || setup.iter().all(setup_only_reads)
+                    || (!self.reads && super::loop_helper::unobserved(setup, fresh))))
     }
 }
 

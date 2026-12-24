@@ -194,10 +194,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             rooting::with_operands_rooted(ctx, &[url, value], |ctx, vals| {
                 let (url_v, val_v) = (vals[0].clone(), vals[1].clone());
                 let url_handle = unbox_to_i64(ctx.block(), &url_v);
-                ctx.block()
-                    .call_void(runtime_fn, &[(I64, &url_handle), (DOUBLE, &val_v)]);
-                // Assignment expression evaluates to the value on the RHS.
-                Ok(val_v)
+                let (_, kept) = super::helpers::store_keeping_value(
+                    ctx,
+                    &val_v,
+                    !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+                    |ctx| {
+                        ctx.block()
+                            .call_void(runtime_fn, &[(I64, &url_handle), (DOUBLE, &val_v)])
+                    },
+                );
+                Ok(kept)
             })
         }
 

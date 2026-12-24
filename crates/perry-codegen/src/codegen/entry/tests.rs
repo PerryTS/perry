@@ -1104,6 +1104,52 @@ fn no_tla_program_emits_no_async_evaluation_path() {
     assert!(!ir.contains("__perry_async_module_"));
 }
 
+/// The IR of an entry with one dependency, `dep`.
+fn entry_ir(output_type: &str, set: impl FnOnce(&mut CompileOptions)) -> String {
+    let mut opts = entry_opts(output_type);
+    opts.non_entry_module_prefixes = vec!["dep".to_string()];
+    set(&mut opts);
+    let module = empty_module();
+    String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap()
+}
+
+#[test]
+fn a_program_that_may_take_an_uncaught_error_evaluates_under_a_trap() {
+    let function = |ir: &str, name: &str| {
+        let start = ir.find(&format!("@{name}(")).expect(name);
+        let start = ir[..start].rfind("define ").expect(name);
+        ir[start..start + ir[start..].find("\n}").unwrap()].to_string()
+    };
+    let ir = entry_ir("executable", |opts| {
+        opts.app_metadata.may_take_uncaught = true;
+    });
+    let main = function(&ir, "main");
+    assert!(main.contains("call void @js_run_entry("), "{main}");
+    assert!(!main.contains("call void @dep__init()"), "{main}");
+    let evaluate = ir.find("__entry_evaluate()").expect("defined");
+    let evaluate = &ir[evaluate..evaluate + ir[evaluate..].find("\n}").unwrap()];
+    assert!(evaluate.contains("call void @dep__init()"), "{evaluate}");
+    // The async records of a top-level-await program hold its errors.
+    for (takes, run) in [
+        (false, "call void @js_async_module_entry("),
+        (true, "call void @js_async_module_entry_reporting("),
+    ] {
+        let ir = entry_ir("executable", |opts| {
+            opts.app_metadata.may_take_uncaught = takes;
+            opts.program_has_tla = true;
+        });
+        assert!(function(&ir, "main").contains(run), "{run}");
+        assert!(!ir.contains("__entry_evaluate"), "{run}");
+    }
+    for output in ["executable", "dylib"] {
+        let ir = entry_ir(output, |opts| {
+            opts.app_metadata.may_take_uncaught = output == "dylib";
+        });
+        assert!(!ir.contains("call void @js_run_entry("), "{output}");
+        assert!(!ir.contains("__entry_evaluate"), "{output}");
+    }
+}
+
 #[test]
 fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     let mut opts = entry_opts("executable");

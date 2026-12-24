@@ -534,6 +534,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // #6769: parent linking, emitted in the preamble ahead of the body.
     module.declare_function("js_link_path_module_parent", VOID, &[DOUBLE]);
     module.declare_function("js_run_module_init_catching", VOID, &[I64]);
+    module.declare_function("js_run_entry", VOID, &[I64, I32]);
     module.declare_function("js_run_module_init_guarded", VOID, &[I64, I64]);
     module.declare_function("js_create_deferred_namespace", DOUBLE, &[I64]);
     module.declare_function("js_deferred_namespace_not_ready", DOUBLE, &[]);
@@ -697,6 +698,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // A same-receiver dynamic-key store (`expr/proxy_reflect.rs`).
     module.declare_function(
         "js_put_value_set_dynamic",
+        DOUBLE,
+        &[PTR, DOUBLE, DOUBLE, DOUBLE, I32],
+    );
+    module.declare_function(
+        "js_put_value_set_dynamic_named",
         DOUBLE,
         &[PTR, DOUBLE, DOUBLE, DOUBLE, I32],
     );

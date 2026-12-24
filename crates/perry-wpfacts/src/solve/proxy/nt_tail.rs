@@ -160,7 +160,10 @@ impl Model {
         if !self.proxy_made(p, ProxyOp::OwnProp(key, NO_NODE)) {
             self.proxy_own_prop(p, key, NO_NODE);
         }
-        self.proxy_define(p, key, src, region);
+        // Rule R-PX-ARM: that definition is made by the target's [[Set]],
+        // which only the forward arm of this [[Set]] runs.
+        let stored = self.proxy_forward_value(p, "set", src);
+        self.proxy_define(p, key, stored, region);
     }
 
     pub(crate) fn proxy_apply(&mut self, n: NodeId, c: &Cons, p: u32) {
@@ -284,7 +287,7 @@ impl Model {
             // Rule PXDEFP: the definition's key class, the target's.
             Cons::DefineKey { key, data, reason } => {
                 if !self.proxy_made(p, ProxyOp::DefineKey(key, data)) {
-                    let t = self.proxies[p as usize].target;
+                    let t = self.proxy_forward(p, "defineProperty", None);
                     self.cons(t, Cons::DefineKey { key, data, reason });
                 }
             }
@@ -308,7 +311,7 @@ impl Model {
                 let v = self.proxies[p as usize].ops[&ProxyOp::DefineTrap(Key::any())];
                 self.add_prim(v, prim::UNDEF);
                 if !self.proxy_made(p, ProxyOp::HardFwd(Hard::E5DefineProperty)) {
-                    let t = self.proxies[p as usize].target;
+                    let t = self.proxy_forward(p, "defineProperty", None);
                     self.cons(
                         t,
                         Cons::Hard {
@@ -339,7 +342,8 @@ impl Model {
                             reason: r,
                         },
                     );
-                    self.cons(t, Cons::ProtoFrom { src });
+                    let fwd = self.proxy_forward(p, "setPrototypeOf", None);
+                    self.cons(fwd, Cons::ProtoFrom { src });
                 }
             }
             Cons::Hard {
@@ -347,7 +351,7 @@ impl Model {
                 reason,
             } => {
                 if !self.proxy_made(p, ProxyOp::HardFwd(Hard::E6SetPrototypeOf)) {
-                    let t = self.proxies[p as usize].target;
+                    let t = self.proxy_forward(p, "setPrototypeOf", None);
                     self.cons(
                         t,
                         Cons::Hard {
@@ -366,7 +370,7 @@ impl Model {
                 reason,
             } => {
                 if !self.proxy_made(p, ProxyOp::HardFwd(Hard::E7Delete)) {
-                    let t = self.proxies[p as usize].target;
+                    let t = self.proxy_forward(p, "deleteProperty", None);
                     self.cons(
                         t,
                         Cons::Hard {
@@ -407,7 +411,8 @@ impl Model {
                     let k = self.proxy_key_arg(Key::any(), idx);
                     self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, k], ret);
                     self.proxy_inv(p, Some((Key::any(), idx)), true);
-                    self.cons(t, Cons::DeleteIdx { idx, reason });
+                    let fwd = self.proxy_forward(p, "deleteProperty", None);
+                    self.cons(fwd, Cons::DeleteIdx { idx, reason });
                 }
             }
             // Rule PXINV: the internal methods an invariant check or a test
@@ -488,8 +493,9 @@ impl Model {
                 let ret = self.node_l("proxy-has-ret");
                 self.proxy_trap(p, "has", Some(key), vec![t, k], ret);
                 self.proxy_inv(p, Some((key, idx)), true);
+                let fwd = self.proxy_forward(p, "has", None);
                 self.cons(
-                    t,
+                    fwd,
                     Cons::HasProp {
                         key,
                         idx,
@@ -516,7 +522,8 @@ impl Model {
                     self.proxy_inv(p, Some((Key::Named(key), NO_NODE)), true);
                 }
                 if !self.proxy_made(p, ProxyOp::DelFwd(key, reason)) {
-                    self.cons(t, Cons::DeleteKey { key, reason });
+                    let fwd = self.proxy_forward(p, "deleteProperty", None);
+                    self.cons(fwd, Cons::DeleteKey { key, reason });
                 }
             }
             // Rule PXCHAIN: the Proxy as a link of a prototype chain. Every
@@ -975,7 +982,7 @@ impl Model {
                     let a = self.atom(name);
                     self.cons(desc, Cons::Load { key: Key::Named(a), dst, region: self.read_region() });
                 }
-                let target = self.proxies[p as usize].target;
+                let target = self.proxy_forward(p, "getOwnPropertyDescriptor", None);
                 self.cons(target, *c);
             }
             // The merged descriptor reads the Proxy (`OwnDescriptor` above).
@@ -1232,9 +1239,23 @@ impl Model {
             // getOwnPropertyDescriptor / getPrototypeOf traps and the walk on,
             // `proxy_own_keys`); the keys it yields are the ownKeys trap's
             // Strings: the store under any String key (`enum_key_any`).
-            Cons::EnumKeyStore { o, src, site, copy, .. } => {
+            Cons::EnumKeyStore { o, src, site, copy, from } => {
                 let r = self.reason("for-in: the enumerated object is a Proxy");
                 self.proxy_own_keys(p, r);
+                // R-FNPROTO-NOENUM (b): in `for (k in X) X[k] = v` the
+                // Proxy enumerated is the Proxy stored into
+                // (`enum_pair_store`).
+                let o = match from.is_none()
+                    && copy.is_none()
+                    && self.enum_self_sites.contains(&site)
+                    && !self.enum_pair_of.contains_key(&o)
+                {
+                    true => {
+                        let t = self.tok(TokKind::Proxy(p));
+                        self.enum_pair_recv(t)
+                    }
+                    false => o,
+                };
                 match copy {
                     // FORIN-SAMEKEY: what `S[k]` reads off this Proxy (its
                     // get trap), not the read's every value.

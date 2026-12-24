@@ -523,71 +523,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             result.push(Stmt::Throw(expr));
         }
         ast::Stmt::Switch(switch_stmt) => {
-            let mut discriminant = lower_expr(ctx, &switch_stmt.discriminant)?;
-            let interfaces =
-                enter_interface_scope(ctx, switch_stmt.cases.iter().flat_map(|case| &case.cons))?;
-            let mut cases = Vec::new();
-            let switch_scope_mark = ctx.push_block_scope();
-            // Case statement-lists share the switch's block scope without
-            // being a `BlockStmt`, so they don't pass through
-            // `lower_block_stmt` — re-bind their pre-registered
-            // forward-captured lets here (all cases up front: one scope), and
-            // (#9466) disambiguate the `class` declarations they hold for the
-            // same reason. Every case shares ONE lexical scope.
-            let mut saved_class_renames = Vec::new();
-            let mut saved_forward_classes = Vec::new();
-            let mut tdz_boxes = Vec::new();
-            crate::lower_decl::register_switch_case_tdz_lets(ctx, &switch_stmt.cases);
-            for case in &switch_stmt.cases {
-                tdz_boxes.extend(crate::lower_decl::rebind_nested_forward_scope_lets(
-                    ctx, &case.cons,
-                ));
-                saved_class_renames
-                    .extend(crate::lower_decl::enter_class_rename_scope(ctx, &case.cons));
-                saved_forward_classes.extend(crate::lower_decl::enter_forward_class_scope(
-                    ctx, &case.cons,
-                ));
-            }
-
-            let zone = dead_zone::enter(ctx, dead_zone::case_items(&switch_stmt.cases));
-            for case in &switch_stmt.cases {
-                let test = case.test.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
-
-                let mut body = Vec::new();
-                for stmt in &case.cons {
-                    body.extend(lower_body_stmt(ctx, stmt)?);
-                }
-
-                cases.push(SwitchCase { test, body });
-            }
-
-            dead_zone::leave_switch(ctx, zone, &mut cases);
-            crate::lower_decl::exit_forward_class_scope(ctx, saved_forward_classes);
-            crate::lower_decl::exit_class_rename_scope(ctx, saved_class_renames);
-            exit_interface_scope(ctx, interfaces);
-            ctx.pop_block_scope(switch_scope_mark);
-
-            if !tdz_boxes.is_empty() {
-                // Evaluate the discriminant before entering the case block.
-                // All cases share one environment, including fallthrough.
-                let id = ctx.fresh_local();
-                result.push(Stmt::Let {
-                    lexical: false,
-                    byte_offset: stmt.span().lo.0,
-                    id,
-                    name: "__switch_discriminant".into(),
-                    ty: Type::Any,
-                    mutable: false,
-                    init: Some(discriminant),
-                });
-                result.push(Stmt::PreallocateTdzBoxes(tdz_boxes));
-                discriminant = Expr::LocalGet(id);
-            }
-            result.push(Stmt::Switch {
-                byte_offset: switch_stmt.span.lo.0,
-                discriminant,
-                cases,
-            });
+            super::switch_stmt::lower_switch_stmt(ctx, switch_stmt, &mut result)?;
         }
         ast::Stmt::ForOf(for_of_stmt) => return for_of::lower_for_of_stmt(ctx, stmt, for_of_stmt),
         ast::Stmt::ForIn(for_in_stmt) => return for_in::lower_for_in_stmt(ctx, stmt, for_in_stmt),

@@ -647,6 +647,44 @@ pub extern "C" fn perry_verify_facts_entry(site: i64, site_len: i64) {
     Witness::raw(site, site_len).fail("inactive body", "body entered".into())
 }
 
+/// The kind bit (`perry_hir::ValueKinds`) of a value, for the witness of what
+/// a read or call evaluates to. It allocates nothing and runs no code.
+fn value_kind_bit(value: f64) -> u32 {
+    let bits = value.to_bits();
+    match kind_of(bits) {
+        K_BOOL if bits & 0xFF == 4 => 1 << 2,
+        K_BOOL => 1 << 7,
+        K_OBJ => {
+            let is = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
+            if crate::builtins::arithmetic::js_value_typeof_tag(value)
+                == crate::builtins::arithmetic::ValueTypeofTag::Function as u32
+            {
+                1 << 8
+            } else if is(crate::array::js_array_is_array(value)) {
+                1 << 9
+            } else if is(crate::object::js_util_types_is_typed_array(value)) {
+                1 << 10
+            } else {
+                1 << 11
+            }
+        }
+        primitive => primitive,
+    }
+}
+
+/// A read or call evaluated to a value outside the kinds the facts give it.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_verify_facts_value(value: f64, kinds: i64, site: i64, site_len: i64) {
+    CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let bit = value_kind_bit(value);
+    if i64::from(bit) & kinds == 0 {
+        Witness::raw(site, site_len).receiver(value.to_bits()).fail(
+            "value kinds",
+            format!("kind {bit:#x}, {}", describe(value.to_bits())),
+        )
+    }
+}
+
 /// Diagnostic startup only. Witnesses themselves neither inspect the environment
 /// nor register process callbacks on the passing path.
 #[unsafe(no_mangle)]

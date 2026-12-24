@@ -108,11 +108,10 @@ unsafe extern "C" {
     fn js_node_http_im_signal(handle: i64) -> f64;
     fn js_node_http_im_remote_address(handle: i64) -> *mut StringHeader;
     fn js_node_http_im_remote_port(handle: i64) -> f64;
-    fn js_node_http_im_raw_body(handle: i64) -> f64;
     // #6432: perry-runtime helper — an async iterator that yields `value` once.
     fn js_node_http_im_pause(handle: i64);
     fn js_node_http_im_resume(handle: i64);
-    fn js_node_http_im_destroy(handle: i64);
+    fn js_node_http_im_destroy(handle: i64, error: f64) -> f64;
     fn js_node_http_im_on(handle: i64, event_name_ptr: *const StringHeader, callback: i64) -> f64;
     fn js_node_http_im_once(handle: i64, event_name_ptr: *const StringHeader, callback: i64)
         -> f64;
@@ -793,7 +792,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 self_ref
             }
             "destroy" => {
-                js_node_http_im_destroy(handle);
+                js_node_http_im_destroy(handle, args.first().copied().unwrap_or(undef));
                 self_ref
             }
             "unref" => self_ref,
@@ -1146,7 +1145,6 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property(
             "bytesWritten" => super::request::message(handle)
                 .map(|message| message.connection_bytes_written as f64)
                 .unwrap_or(0.0),
-            "rawBody" => js_node_http_im_raw_body(handle),
             "constructor" => handle_constructor(handle, "IncomingMessage"),
             _ => undef,
         }

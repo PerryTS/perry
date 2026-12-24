@@ -94,7 +94,7 @@ pub(super) fn prepare_module(
     let mut routes = import_routes::collect(env, hir_module)?;
     cjs_class_refs::add(env, hir_module, &mut routes.imported_classes);
 
-    class_closure::close(env, &mut routes.imported_classes);
+    class_closure::close(env, hir_module, &mut routes.imported_classes);
 
     if env.args.native_class_id_start.is_some()
         && routes

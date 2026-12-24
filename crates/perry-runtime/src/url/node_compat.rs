@@ -624,84 +624,102 @@ fn set_named(obj: *mut ObjectHeader, key: &str, value: f64) {
     crate::object::js_object_set_field_by_name(obj, key_ptr, value);
 }
 
-fn legacy_format_from_object(obj: *mut ObjectHeader) -> String {
-    let protocol = object_prop_string(obj, "protocol");
-    let hostname = object_prop_string(obj, "hostname");
-    let host = object_prop_string(obj, "host");
-    let port = object_prop_string(obj, "port");
-    let pathname = object_prop_string(obj, "pathname");
-    let search = object_prop_string(obj, "search");
-    let hash = object_prop_string(obj, "hash");
-    let auth = object_prop_string(obj, "auth");
-    // Legacy `format()` only emits `//` when `slashes` is truthy OR when the
-    // protocol is one of the slash-bearing built-ins (http/https/ws/wss/ftp).
-    let slashes_val = object_prop_f64(obj, "slashes");
-    let slashes_explicit = slashes_val.to_bits() == 0x7FFC_0000_0000_0004u64;
-    let proto_wants_slashes = matches!(
-        protocol.trim_end_matches(':'),
-        "http" | "https" | "ws" | "wss" | "ftp" | "file"
-    );
-    // Legacy `url.format()`: hierarchical schemes always get `//` regardless
-    // of the `slashes` flag (Node ignores `slashes:false` for http/https/etc.).
-    let use_slashes = slashes_explicit || proto_wants_slashes;
-    let mut out = String::new();
-    if !protocol.is_empty() {
-        out.push_str(&protocol);
-        if !protocol.ends_with(':') {
-            out.push(':');
-        }
-    }
-    let authority = if !host.is_empty() {
-        host
-    } else if !hostname.is_empty() && !port.is_empty() {
-        format!("{hostname}:{port}")
-    } else {
-        hostname
+/// Node's `Url.prototype.format` on a plain object: its `href` is not read.
+fn legacy_format_from_object(value: f64) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let root = scope.root_nanbox_f64(value);
+    let raw = |key: &str| {
+        object_from_f64(root.get_nanbox_f64())
+            .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |o| {
+                object_prop_f64(o, key)
+            })
     };
-    if !authority.is_empty() {
-        if use_slashes {
-            out.push_str("//");
+    // Node concatenates the values, so a number (`port: 8`) counts too.
+    let some = |key: &str| {
+        let value = raw(key);
+        if crate::value::js_is_truthy(value) == 0 {
+            return None;
         }
-        if !auth.is_empty() {
-            out.push_str(&auth);
-            out.push('@');
-        }
-        out.push_str(&authority);
+        let text = crate::value::js_jsvalue_to_string(value);
+        Some(get_string_content(crate::value::js_nanbox_string(
+            text as i64,
+        )))
+    };
+    let mut search = some("search");
+    if search.is_none() {
+        search = Some(legacy_stringify_query(raw("query"))).filter(|query| !query.is_empty());
     }
-    out.push_str(&pathname);
-    if !search.is_empty() {
-        out.push_str(&search);
-    } else {
-        let query = object_prop_f64(obj, "query");
-        if let Some(qobj) = object_from_f64(query) {
-            let keys = crate::object::js_object_keys(qobj as *const ObjectHeader);
-            let len = unsafe { (*keys).length };
-            let mut parts = Vec::new();
-            for i in 0..len {
-                let key_f = crate::array::js_array_get_f64(keys, i);
-                let key = get_string_content(key_f);
-                let val_key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-                let val = crate::object::js_object_get_field_by_name_f64(qobj, val_key);
-                parts.push(format!(
-                    "{}={}",
-                    legacy_querystring_escape(&key),
-                    legacy_querystring_escape(&get_string_content(val))
-                ));
-            }
-            if !parts.is_empty() {
-                out.push('?');
-                out.push_str(&parts.join("&"));
-            }
-        } else {
-            let q = get_string_content(query);
-            if !q.is_empty() {
-                out.push('?');
-                out.push_str(&q);
-            }
+    legacy_url_format_impl(&LegacyUrl {
+        protocol: some("protocol"),
+        slashes: Some(crate::value::js_is_truthy(raw("slashes")) != 0),
+        auth: some("auth"),
+        host: some("host"),
+        port: some("port"),
+        hostname: some("hostname"),
+        hash: some("hash"),
+        search,
+        query: None,
+        pathname: some("pathname"),
+    })
+}
+
+/// querystring's `stringifyPrimitive`: an object, null or NaN gives "".
+fn legacy_query_primitive(value: f64) -> String {
+    let primitive = crate::value::JSValue::from_bits(value.to_bits());
+    let kept = primitive.is_any_string()
+        || primitive.is_bool()
+        || primitive.is_bigint()
+        || (primitive.is_number() && primitive.to_number().is_finite());
+    if !kept {
+        return String::new();
+    }
+    let text = crate::value::js_jsvalue_to_string(value);
+    get_string_content(crate::value::js_nanbox_string(text as i64))
+}
+
+/// `querystring.stringify` of an object `query`; any other value gives "".
+fn legacy_stringify_query(query: f64) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let query = scope.root_nanbox_f64(query);
+    let object = || object_from_f64(query.get_nanbox_f64());
+    let Some(first) = object() else {
+        return String::new();
+    };
+    let keys = scope.root_raw_mut_ptr(crate::object::js_object_keys(first as *const ObjectHeader));
+    let mut parts = Vec::new();
+    let len = keys.with_mut_ptr(|keys: *mut ArrayHeader| crate::array::js_array_length(keys));
+    for i in 0..len {
+        let key = get_string_content(
+            keys.with_mut_ptr(|keys: *mut ArrayHeader| crate::array::js_array_get_f64(keys, i)),
+        );
+        let Some(object) = object() else { break };
+        let value = scope.root_nanbox_f64(object_prop_f64(object, &key));
+        let name = legacy_querystring_escape(&key);
+        let mut push = |value: f64| {
+            parts.push(format!(
+                "{name}={}",
+                legacy_querystring_escape(&legacy_query_primitive(value))
+            ));
+        };
+        if crate::value::js_is_truthy(crate::array::js_array_is_array(value.get_nanbox_f64())) == 0
+        {
+            push(value.get_nanbox_f64());
+            continue;
+        }
+        let item = |index: u32| {
+            object_from_f64(value.get_nanbox_f64())
+                .map(|array| array as *mut ArrayHeader)
+                // The header of an array that has grown is stale: only the
+                // accessor follows it to the present one.
+                .filter(|&array| index < crate::array::js_array_length(array))
+                .map(|array| crate::array::js_array_get_f64(array, index))
+        };
+        for index in 0.. {
+            let Some(element) = item(index) else { break };
+            push(element);
         }
     }
-    out.push_str(&hash);
-    out
+    parts.join("&")
 }
 
 #[unsafe(no_mangle)]
@@ -720,12 +738,11 @@ pub extern "C" fn js_url_format(value: f64, options: f64) -> f64 {
         }
         throw_url_format_invalid_arg();
     };
-    let href = object_prop_string(obj, "href");
-    let mut out = if !href.is_empty() {
-        href
-    } else {
-        legacy_format_from_object(obj)
-    };
+    // Only a WHATWG `URL` formats from its `href`, and only it reads `options`.
+    if !is_url_object_shape(obj) {
+        return create_string_f64(&legacy_format_from_object(value));
+    }
+    let mut out = object_prop_string(obj, "href");
     if let Some(opts) = object_from_f64(options) {
         let false_bits = 0x7FFC_0000_0000_0003u64;
         if object_prop_f64(opts, "search").to_bits() == false_bits {

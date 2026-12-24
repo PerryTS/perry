@@ -115,6 +115,8 @@ unsafe extern "C" {
     fn provider_js_promise_reason(promise: *mut Promise) -> f64;
     #[link_name = "js_promise_reject"]
     fn provider_js_promise_reject(promise: *mut Promise, reason: f64);
+    #[link_name = "js_promise_rejected"]
+    fn provider_js_promise_rejected(reason: f64) -> *mut Promise;
     #[link_name = "js_promise_resolve"]
     fn provider_js_promise_resolve(promise: *mut Promise, value: f64);
     #[link_name = "js_promise_resolve_with_promise"]
@@ -256,10 +258,22 @@ fn js_promise_reason(promise: *mut Promise) -> f64 {
 }
 
 fn js_promise_reject(promise: *mut Promise, reason: f64) {
+    #[cfg(test)]
+    let (promise, reason) = pipe_gc::collect_at_rejection(promise, reason);
     provider_call!(provider_js_promise_reject(promise, reason))
 }
 
+/// A new promise rejected with `reason`; the reason stays rooted across the
+/// promise's allocation.
+fn js_promise_rejected(reason: f64) -> *mut Promise {
+    #[cfg(test)]
+    let (_, reason) = pipe_gc::collect_at_rejection(std::ptr::null_mut(), reason);
+    provider_call!(provider_js_promise_rejected(reason))
+}
+
 fn js_promise_resolve(promise: *mut Promise, value: f64) {
+    #[cfg(test)]
+    let (promise, value) = pipe_gc::collect_at_resolution(promise, value);
     provider_call!(provider_js_promise_resolve(promise, value))
 }
 
@@ -371,10 +385,10 @@ mod native;
 mod objects;
 mod pipe;
 #[cfg(test)]
-mod pipe_gc;
+pub(crate) mod pipe_gc;
 mod pull;
+pub(super) use pull::maybe_pull;
 use pull::{close_pending, error_pending, invoke_start};
-pub(super) use pull::{maybe_pull, maybe_pull_force};
 mod readable;
 #[cfg(test)]
 use controller::readable_controller_enqueue_error;
@@ -409,9 +423,11 @@ pub use reader::{
     js_reader_release_lock,
 };
 mod pipe_through;
+#[cfg(test)]
+pub(crate) use native::collected_len;
 pub(crate) use native::{
-    alloc_native_readable, bind_native_dropped, collect_body, native_alive, native_capacity,
-    native_enqueue, native_stream, release_native, take_native_promise,
+    alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
+    native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
 };
 pub use pipe_through::{
     js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,
@@ -430,7 +446,7 @@ mod writable;
 
 pub use tee::js_readable_stream_tee;
 pub(crate) use tee::tee_readable_stream;
-use tee::{tee_branches_of, tee_error_branches, tee_source_of};
+use tee::{tee_branches_of, tee_source_of};
 
 pub use self::byob::{
     js_readable_stream_controller_byob_request, js_readable_stream_get_byob_reader,
@@ -638,17 +654,6 @@ pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
     .flatten()
 }
 
-/// The error a readable stream ended with, if any. A stream built from an
-/// iterable that threw keeps it in `pending_error_after_chunks` until a reader
-/// has popped the queued chunks, so check both.
-pub(crate) fn readable_stream_error(stream: RsRef) -> Option<f64> {
-    with_rs(stream, |s| match s.state {
-        ReadableState::Errored => Some(f64::from_bits(s.error_value())),
-        _ => s.pending_error_after_chunks().map(f64::from_bits),
-    })
-    .flatten()
-}
-
 // #1545: ONE id allocator shared across all five Web Streams registries.
 // Stream handles are `POINTER_TAG` registry handles in their own sub-band of
 // the handle band (`stream_value` / `stream_id`), disjoint from the
@@ -757,12 +762,6 @@ unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
     }
 }
 
-unsafe fn make_error_with_message(msg: &str) -> u64 {
-    let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = perry_runtime::error::js_error_new_with_message(s);
-    JSValue::pointer(err as *const u8).bits()
-}
-
 unsafe fn make_type_error_with_message(msg: &str) -> u64 {
     stream_type_error(msg).value().to_bits()
 }
@@ -786,9 +785,33 @@ unsafe fn throw_range_error_with_code(message: &str, code: &'static str) -> ! {
     perry_runtime::exception::throw_core(err)
 }
 
+/// Reject `promise` with a new TypeError. The error's allocation can collect:
+/// `promise` is rooted across it here, and a caller that uses its promise
+/// after this call reads it back from its own root.
 unsafe fn reject_type_error(promise: *mut Promise, message: &str) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise);
+    #[cfg(test)]
+    pipe_gc::collect_at(pipe_gc::Point::RejectedPromise);
     let err = make_type_error_with_message(message);
-    js_promise_reject(promise, f64::from_bits(err));
+    js_promise_reject(promise.get_raw_mut_ptr(), f64::from_bits(err));
+}
+
+/// A refusal's answer: a promise rejected with a new TypeError. The error is
+/// made first and the promise after it, so no promise is held across the
+/// error's allocation (the promise's own allocation roots the error). Called
+/// with no stream registry lock held: the root scan takes those locks.
+unsafe fn rejected_type_error(message: &str) -> *mut Promise {
+    #[cfg(test)]
+    pipe_gc::collect_at(pipe_gc::Point::RejectedPromise);
+    js_promise_rejected(f64::from_bits(make_type_error_with_message(message)))
+}
+
+/// [`rejected_type_error`] with a Node error `code`.
+unsafe fn rejected_type_error_with_code(message: &str, code: &'static str) -> *mut Promise {
+    #[cfg(test)]
+    pipe_gc::collect_at(pipe_gc::Point::RejectedPromise);
+    js_promise_rejected(f64::from_bits(make_type_error_with_code(message, code)))
 }
 
 unsafe fn throw_invalid_arg_type(message: &str) -> ! {
@@ -849,17 +872,14 @@ fn alloc_readable_owned(
 }
 
 fn readable_high_water_mark(hwm: f64, is_byte_stream: bool) -> f64 {
-    // Byte streams default to highWaterMark 0 (per spec — no eager pull at
-    // construction; the first pull fires when a read request arrives, #4915).
-    // Default streams keep the legacy clamp-to-1 behavior.
+    // With highWaterMark 0, a byte stream's default, only a waiting read
+    // calls `pull()`.
     if hwm.is_nan() {
         if is_byte_stream {
             0.0
         } else {
             1.0
         }
-    } else if !is_byte_stream && hwm <= 0.0 {
-        1.0
     } else {
         hwm.max(0.0)
     }

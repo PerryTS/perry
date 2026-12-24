@@ -3,59 +3,47 @@
 //!
 //! Every READ of `console.error` already returns the replacement; the call must honour it too.
 
-/// `(module, method)` pairs whose user override is executing on this
-/// thread. A JS throw crossing the override skips the pop below; the
-/// catching landing pad pops the entry by its frame mark
-/// (`crate::exception::marks`).
-///
-/// A field of the per-thread record of frame-marked stacks
-/// ([`crate::exception::marks::CatchStacks`]).
-static RUNNING: crate::exception::marks::CatchStackKey<(String, String)> =
-    crate::exception::marks::CatchStackKey::new(|stacks| &stacks.namespace_override);
-
-pub(crate) fn namespace_override_unwind_to(sp: usize) {
-    RUNNING.with(|r| {
-        r.borrow_mut().unwind_to(sp);
-    });
-}
-
-#[cfg(any(test, target_os = "wasi"))]
-pub(crate) fn namespace_override_restore_depth(depth: usize) {
-    RUNNING.with(|r| {
-        r.borrow_mut().restore_depth(depth);
-    });
-}
-
-pub(crate) fn namespace_override_check_marks(sp: usize) {
-    RUNNING.with(|r| {
-        crate::exception::marks::check_marks(r.borrow().marks(), sp, "namespace_override")
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn namespace_override_depth() -> usize {
-    RUNNING.with(|r| r.borrow().len())
-}
-
-#[cfg(test)]
-pub(crate) fn test_push_catch_namespace_override(marker: u32, mark: usize) {
-    RUNNING.with(|r| {
-        r.borrow_mut()
-            .push(mark, ("catch-savepoint".to_string(), marker.to_string()))
-    });
+/// Call the native function a method VALUE of a native namespace names
+/// (`const orig = fs[m]`). The value was read before any later replacement, so
+/// it never looks the name up again: that would find the replacement, which
+/// often calls this very value. `None` for any other receiver, and for a name
+/// the ordinary object dispatch answers.
+pub(crate) unsafe fn try_dispatch_namespace_method_value(
+    receiver: f64,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let value = crate::value::JSValue::from_bits(receiver.to_bits());
+    if method_name_ptr.is_null() || !value.is_pointer() {
+        return None;
+    }
+    let namespace = value.as_pointer::<crate::object::ObjectHeader>();
+    if !crate::value::addr_class::is_above_handle_band(namespace as usize)
+        || !crate::object::is_valid_obj_ptr(namespace as *const u8)
+        || (*namespace).class_id != crate::object::NATIVE_MODULE_CLASS_ID
+    {
+        return None;
+    }
+    let name = std::str::from_utf8(std::slice::from_raw_parts(
+        method_name_ptr as *const u8,
+        method_name_len,
+    ))
+    .ok()?;
+    if name.starts_with("__perry_")
+        || crate::object::native_module::is_namespace_inherited_method(name)
+    {
+        return None;
+    }
+    Some(crate::object::dispatch_native_module_method(
+        namespace, name, args_ptr, args_len,
+    ))
 }
 
 /// Invoke a user replacement of `module.method_name` with the namespace as
 /// `this`. `None` when the method was not replaced (or holds a non-callable),
 /// so the caller dispatches to the native implementation.
-///
-/// The original builtin value — a bound-native closure that re-enters the
-/// dispatcher for the same `(module, method)` — is a common replacement: the
-/// restore half of a capture (`const orig = console.log; …; console.log =
-/// orig`), or a wrapper that forwards to it (`console.log = orig.bind(console)`).
-/// While an override for a pair is running, a nested dispatch of the same pair
-/// therefore goes native instead of finding the override again and recursing
-/// until the depth guard returns a stub (which printed nothing).
 pub(super) unsafe fn call_native_namespace_override(
     root_scope: &crate::gc::RuntimeHandleScope,
     namespace: f64,
@@ -63,14 +51,6 @@ pub(super) unsafe fn call_native_namespace_override(
     method_name: &str,
     args: &[f64],
 ) -> Option<f64> {
-    let running = RUNNING.with(|r| {
-        r.borrow()
-            .iter()
-            .any(|(m, n)| *m == module && n == method_name)
-    });
-    if running {
-        return None;
-    }
     let namespace_handle = root_scope.root_nanbox_f64(namespace);
     let args_handles = root_scope.root_nanbox_f64_slice(args);
     // Allocates (the probe key string): everything live is rooted above.
@@ -89,17 +69,6 @@ pub(super) unsafe fn call_native_namespace_override(
     );
     let bound_handle = root_scope.root_nanbox_f64(f64::from_bits(bound));
 
-    struct Running;
-    impl Drop for Running {
-        fn drop(&mut self) {
-            RUNNING.with(|r| {
-                r.borrow_mut().pop();
-            });
-        }
-    }
-    let mark = crate::exception::frame_mark();
-    RUNNING.with(|r| r.borrow_mut().push(mark, (module, method_name.to_string())));
-    let _running = Running;
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args_handles);
     Some(crate::closure::native_call_value_this(
         bound_handle.get_nanbox_f64(),

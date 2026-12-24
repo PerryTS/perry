@@ -148,12 +148,92 @@ extern "C" fn blob_slice_method(
     blob_value_from_bytes_and_type(&bytes[lo as usize..hi as usize], &content_type)
 }
 
+/// The largest chunk of a file blob's stream, as in Node.
+const STREAM_CHUNK: u64 = 65536;
+
+/// The web stream of a blob: `pull` captures the blob method's own capture and
+/// the position of the next chunk.
+fn blob_web_stream(
+    pull: *const crate::closure::JsFunctionInfo,
+    capture: impl FnOnce(*mut ClosureHeader),
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure = js_closure_alloc(pull, 2);
+    capture(closure);
+    crate::closure::closure_set_capture_word(closure, 1, 0);
+    let closure = scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(closure.cast()).bits()));
+    let cancel = file_blob_stream_self_method_value(
+        crate::fn_info!(file_blob_stream_undefined_method, 0; with_declared(0)),
+    );
+    crate::fs::web_byte_stream(closure.get_nanbox_f64(), cancel)
+}
+
+/// Move a pull closure's position past its next chunk of a file blob of `length`
+/// bytes: the chunk's range, `None` at the end.
+fn next_chunk(closure: *const ClosureHeader, length: u64) -> Option<(u64, u64)> {
+    let start = js_closure_get_capture_ptr(closure, 1) as u64;
+    let end = length.min(start + STREAM_CHUNK);
+    crate::closure::closure_set_capture_word(closure.cast_mut(), 1, end as i64);
+    (start < end).then_some((start, end))
+}
+
+extern "C" fn blob_stream_pull(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    // Node streams a blob held in memory as one chunk.
+    let read = js_closure_get_capture_ptr(closure, 1) != 0;
+    crate::closure::closure_set_capture_word(closure.cast_mut(), 1, 1);
+    let bytes = if read {
+        Vec::new()
+    } else {
+        captured_blob_bytes(closure)
+    };
+    if bytes.is_empty() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    bytes_to_uint8_array_value(&bytes)
+}
+
+extern "C" fn file_blob_stream_pull(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let state = file_blob_state(captured_file_blob_id(closure));
+    let Some((start, end)) = next_chunk(closure, state.as_ref().map_or(0, |state| state.length))
+    else {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    };
+    let state = state.expect("a blob with bytes");
+    match read_file_blob_range(&state, start, end) {
+        Ok(bytes) => bytes_to_uint8_array_value(&bytes),
+        Err(reason) => crate::exception::throw_open(reason),
+    }
+}
+
 extern "C" fn blob_stream_method(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let bytes = captured_blob_bytes(closure);
-    crate::node_stream::js_node_stream_readable_from(bytes_to_uint8_array_value(&bytes))
+    if !crate::fs::web_streams_linked() {
+        let bytes = captured_blob_bytes(closure);
+        return crate::node_stream::js_node_stream_readable_from(bytes_to_uint8_array_value(
+            &bytes,
+        ));
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let backing = crate::closure::closure_capture_ref(closure, 0);
+    let backing = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(backing));
+    blob_web_stream(
+        crate::fn_info!(blob_stream_pull, 0; with_declared(0)),
+        |pull| {
+            crate::closure::closure_set_capture_ref(
+                pull,
+                0,
+                backing_ptr(backing.get_nanbox_f64()) as i64,
+            )
+        },
+    )
 }
 
 extern "C" fn file_blob_text_method(
@@ -229,7 +309,14 @@ extern "C" fn file_blob_stream_method(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    file_blob_stream_value(captured_file_blob_id(closure))
+    let id = captured_file_blob_id(closure);
+    if !crate::fs::web_streams_linked() {
+        return file_blob_stream_value(id);
+    }
+    blob_web_stream(
+        crate::fn_info!(file_blob_stream_pull, 0; with_declared(0)),
+        |pull| crate::closure::closure_set_capture_word(pull, 0, id as i64),
+    )
 }
 
 extern "C" fn file_blob_stream_get_reader_method(
@@ -394,6 +481,11 @@ fn file_blob_stream_method_value(info: *const crate::closure::JsFunctionInfo, id
 fn file_blob_stream_self_method_value(info: *const crate::closure::JsFunctionInfo) -> f64 {
     let closure = js_closure_alloc(info, 0);
     f64::from_bits(JSValue::pointer(closure as *const u8).bits())
+}
+
+/// A blob of this module, which has no `Blob.prototype` behind it.
+pub(crate) fn is_blob_object(obj: *const ObjectHeader) -> bool {
+    crate::object::js_object_get_class_id(obj) == CLASS_ID_BLOB
 }
 
 pub(crate) fn blob_value_from_bytes(bytes: &[u8]) -> f64 {
@@ -593,11 +685,16 @@ fn validate_file_blob_state(state: &FileBlobState) -> Result<(), f64> {
 
 fn read_file_blob_bytes(id: usize) -> Result<Vec<u8>, f64> {
     let state = file_blob_state(id).ok_or_else(not_readable_error_value)?;
-    validate_file_blob_state(&state)?;
-    let len = usize::try_from(state.length).map_err(|_| not_readable_error_value())?;
+    read_file_blob_range(&state, 0, state.length)
+}
+
+/// The bytes from `start` to `end` of the blob, whose file must be unchanged.
+fn read_file_blob_range(state: &FileBlobState, start: u64, end: u64) -> Result<Vec<u8>, f64> {
+    validate_file_blob_state(state)?;
+    let len = usize::try_from(end - start).map_err(|_| not_readable_error_value())?;
     let mut file =
         crate::agent_state::fs::open_file(&state.path).map_err(|_| not_readable_error_value())?;
-    file.seek(SeekFrom::Start(state.offset))
+    file.seek(SeekFrom::Start(state.offset + start))
         .map_err(|_| not_readable_error_value())?;
     let mut bytes = vec![0u8; len];
     file.read_exact(&mut bytes)

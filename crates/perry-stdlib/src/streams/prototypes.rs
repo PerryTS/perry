@@ -165,13 +165,10 @@ unsafe fn promise_op(this: JsThis, kind: u8, interface: &str, op: impl FnOnce(f6
     if kind_of(this) == kind {
         return op(this);
     }
-    let promise = js_promise_new();
-    let err = make_type_error_with_code(
+    box_promise(rejected_type_error_with_code(
         &format!("Value of \"this\" must be of type {interface}"),
         "ERR_INVALID_THIS",
-    );
-    js_promise_reject(promise, f64::from_bits(err));
-    box_promise(promise)
+    ))
 }
 
 unsafe fn call(this: f64, method: &str, args: &[f64]) -> f64 {
@@ -193,7 +190,7 @@ const RSDR: &str = "ReadableStreamDefaultReader";
 extern "C" fn rs_locked(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { js_readable_stream_locked(receiver(this, KIND_READABLE, RS)) }
 }
-extern "C" fn rs_cancel(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
+pub(super) extern "C" fn rs_cancel(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
     unsafe { promise_op(this, KIND_READABLE, RS, |s| call(s, "cancel", &[reason])) }
 }
 extern "C" fn rs_get_reader(_: *const ClosureHeader, this: JsThis, options: f64) -> f64 {

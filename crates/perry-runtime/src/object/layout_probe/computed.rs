@@ -550,7 +550,7 @@ pub(super) unsafe fn key_leaf(dir: *const u8, key_bits: u64) -> Option<(u64, u64
 
 /// The keyed store's first test (DESIGN_R §3): the key's recorded atom
 /// ([`key_leaf`]). `None` is no hit: the keyed store leaves for its
-/// complete resolution ([`probe_store_keyed_complete`]) before the leaf
+/// complete resolution ([`keyed_complete`]) before the leaf
 /// body, so no key is resolved twice. No call.
 ///
 /// # Safety
@@ -1203,22 +1203,15 @@ pub(crate) unsafe fn probe_store_keyed(obj_bits: u64, key_bits: u64, value: f64)
     probe_store_atom(dir, obj_bits, key, hash, value)
 }
 
-/// [`probe_store_keyed`] for a key [`key_leaf`] resolved no atom for: the
-/// complete resolution only (the leaf is not run twice).
+/// The keyed store's complete resolution, for a key [`keyed_leaf`] resolved no
+/// atom for (the leaf is not run twice): the key's atom and hash, which
+/// [`probe_store_atom`] continues from.
 ///
 /// # Safety
-/// Any value bits.
+/// As for [`keyed_leaf`].
 #[inline(always)]
-pub(crate) unsafe fn probe_store_keyed_complete(
-    obj_bits: u64,
-    key_bits: u64,
-    value: f64,
-) -> KeyedStore {
-    let dir = super::super::ordinary_dir_addr();
-    let Some((key, hash)) = computed_key_complete(dir, key_bits) else {
-        return KeyedStore::Unresolved;
-    };
-    probe_store_atom(dir, obj_bits, key, hash, value)
+pub(crate) unsafe fn keyed_complete(dir: *const u8, key_bits: u64) -> Option<(u64, u64)> {
+    computed_key_complete(dir, key_bits)
 }
 
 /// [`probe_store_keyed`] for a resolved key (`key`, its atom, and `hash`).

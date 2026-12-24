@@ -1808,7 +1808,8 @@ fn this_store_keys(body: &[Stmt]) -> Vec<String> {
 }
 
 /// A class instance's keys in birth order: the chain's fields, ancestors
-/// first, then the constructor's own stores.
+/// first, then the constructor's own stores. The entry of a private field or
+/// a computed key is the empty name, which gets no colour.
 fn class_keys(c: &Class, by_id: &HashMap<u32, &Class>) -> Vec<String> {
     let mut chain: Vec<&Class> = vec![c];
     let mut cur = c;
@@ -1822,10 +1823,9 @@ fn class_keys(c: &Class, by_id: &HashMap<u32, &Class>) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     for k in chain.iter().rev() {
         for f in &k.fields {
-            if f.is_private || f.key_expr.is_some() {
-                continue;
-            }
-            keys.push(f.name.clone());
+            // An entry without a name to colour still takes its position.
+            let named = !f.is_private && f.key_expr.is_none();
+            keys.push(named.then(|| f.name.clone()).unwrap_or_default());
         }
         if let Some(ctor) = k.constructor.as_ref() {
             for s in this_store_keys(&ctor.body) {

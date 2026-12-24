@@ -86,6 +86,7 @@ mod param_cell_root_order_tests;
 mod shared_class_method_bodies;
 pub use constructor_contracts::{ConstructorContracts, ResolvedConstructorContracts};
 mod ctor_arity;
+pub(crate) use ctor_arity::imported_parent_ctor;
 pub use ctor_arity::{
     context_free_ctor_abi, context_free_ctor_param_count, CtorAbi, UNRESOLVED_PARENT_FWD_ARITY,
 };
@@ -162,6 +163,7 @@ pub(crate) mod new_target;
 mod number_exactness_tests;
 mod opts;
 mod program_facts_view;
+pub(crate) mod thread_guard;
 pub use program_facts_view::{
     AccessorKind, ClassMethodCall, DirectAbi, ElisionFacts, FactsArrRep, FactsBody, FactsClass,
     FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
@@ -225,6 +227,7 @@ pub(crate) use typed_entry::{
 #[cfg(test)]
 mod unknown_func_tests;
 
+pub use closed_targets::copied_frames_named;
 pub(crate) use closure::emit_typed_capture_guard;
 pub(crate) use function::arena_threaded_function_body_name;
 pub(crate) use helpers::{
@@ -237,7 +240,7 @@ pub use opts::{
     namespace_member_class_key, namespace_member_func_key, namespace_member_var_key, AppMetadata,
     CompileOptions, ExportReceiver, ExportedObjectLiteralCapability, FpContractMode, ImportedClass,
     ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
-    ObjectLiteralMethodCandidate,
+    ObjectLiteralMethodCandidate, UnlistedField,
 };
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
@@ -1038,11 +1041,11 @@ fn lower_module(
                 .insert((candidate.source_prefix.clone(), candidate.source_global_id));
         }
     }
+    let mut imported_object_slots = Vec::new();
     for (source_prefix, source_global_id) in &imported_object_producers {
-        llmod.add_external_module_state_global(
-            &format!("perry_global_{source_prefix}__{source_global_id}"),
-            DOUBLE,
-        );
+        let slot = format!("perry_global_{source_prefix}__{source_global_id}");
+        llmod.add_external_module_state_global(&slot, DOUBLE);
+        imported_object_slots.push(slot);
     }
 
     // #8772: declare the opaque ShapeId slots published by concrete classes
@@ -1087,6 +1090,11 @@ fn lower_module(
         llmod.declare_function("js_async_module_import", DOUBLE, &[I64]);
         llmod.declare_function("js_async_module_require", crate::types::VOID, &[I64]);
         llmod.declare_function("js_async_module_entry", crate::types::VOID, &[I64]);
+        llmod.declare_function(
+            "js_async_module_entry_reporting",
+            crate::types::VOID,
+            &[I64],
+        );
         for prefix in opts.dynamic_import_path_to_prefix.values() {
             if !prefix.starts_with("__node_submod__") && !prefix.starts_with("__native_mod__") {
                 llmod.declare_function(&format!("{prefix}__async_record"), I64, &[]);
@@ -1427,6 +1435,15 @@ fn lower_module(
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
     };
 
+    if thread_guard::enabled(thread_agents, opts.program_has_worker, &triple) {
+        let executable =
+            crate::expr::agent_ptr::program_tls_is_local_exec(&triple, &opts.output_type);
+        thread_guard::install(&mut llmod, executable);
+        for slot in &imported_object_slots {
+            let what = "a file-level variable of an imported module";
+            llmod.guard_slot(slot, what, thread_guard::ReadGuard::Heap);
+        }
+    }
     let module_globals_emit::ModuleGlobals {
         module_globals,
         module_global_types,
