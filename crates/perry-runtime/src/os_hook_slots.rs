@@ -31,6 +31,7 @@ pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
         .is_some_and(|run| run(event, args, false) == Some(true))
 }
 /// Emit an event of the process itself: a listener's throw is uncaught.
+#[inline(never)] // Named in scripts/gc_call_effects/seeds.txt.
 pub(crate) fn host_emit_process_event(event: &str, args: &[f64]) {
     if let Some(run) = EMIT_PROCESS_EVENT.get() {
         run(event, args, true);
