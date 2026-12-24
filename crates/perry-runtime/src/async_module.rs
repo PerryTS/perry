@@ -512,16 +512,22 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
             ptr::null(),
             rejected,
         );
+    } else {
+        // `js_async_module_entry` throws the error itself.
+        promise::js_promise_mark_internally_handled(promise_ptr((*m).capability));
     }
     // Entry evaluation owns the host's startup await. Dependency traversal
     // has finished before the first checkpoint can resume a suspended body.
     // Each turn is the one the synchronous `await` loop runs (fs_await.rs):
-    // microtasks, the stdlib pump, then the timers, poll and check phases. A
+    // microtasks, the stdlib pump, then the timers, poll and check phases. No
+    // program frame is suspended on the stack here, so the microtasks end in
+    // the generated loop's checkpoint, which reports unhandled rejections. A
     // callback-style native completion (`fs.readdir(path, cb)`) is delivered
     // only by the poll phase, so a turn without it never settles the body.
     // The record's status changes only inside the callbacks this loop runs.
     while !settled(m) {
-        crate::event_pump::perry_poll();
+        promise::microtasks::js_promise_run_microtasks_event_loop();
+        crate::event_pump::run_stdlib_pump();
         crate::timer::js_await_loop_tick_timers();
         if settled(m) {
             break;

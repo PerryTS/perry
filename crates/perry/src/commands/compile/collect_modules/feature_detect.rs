@@ -452,6 +452,8 @@ fn detect_optional_feature_usage_with_capabilities(
             "MessageChannel",
             "MessagePort",
             "BroadcastChannel",
+            // A pod is copied through the codec where it becomes a JS value.
+            "PerryPod",
         ]
         .iter()
         .any(|name| hir_debug.contains(name));
@@ -1025,6 +1027,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || module_registers_computed_process_event(hir_module)
         {
             ctx.may_take_uncaught = true;
+            ctx.uses_os = true;
         }
         // `Intl.Locale`, `Intl.getCanonicalLocales(...)`, and
         // `Intl.*.supportedLocalesOf(...)` gate `perry-runtime/intl-locale`

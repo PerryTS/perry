@@ -30,12 +30,20 @@ pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
         .get()
         .map_or_else(|| false, |run| run(event, args))
 }
-static EMIT_PROCESS_UNCAUGHT_EXCEPTION: Hook<fn(f64) -> ()> = Hook::empty();
-pub(crate) fn emit_process_uncaught_exception(error: f64) -> () {
-    EMIT_PROCESS_UNCAUGHT_EXCEPTION.get().map_or_else(
-        || crate::exception::exit_on_uncaught(error),
-        |run| run(error),
-    )
+static TAKE_UNCAUGHT_EXCEPTION: Hook<fn(f64, bool) -> bool> = Hook::empty();
+/// See `os_process_emitter::take_uncaught_exception`.
+pub(crate) fn take_uncaught_exception(error: f64, rejection: bool) -> bool {
+    TAKE_UNCAUGHT_EXCEPTION
+        .get()
+        .is_some_and(|run| run(error, rejection))
+}
+/// Report an uncaught `error`, and end the process when nothing takes it.
+pub(crate) fn emit_process_uncaught_exception(error: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(error);
+    if !take_uncaught_exception(error.get_nanbox_f64(), false) {
+        crate::exception::exit_on_uncaught(error.get_nanbox_f64());
+    }
 }
 static ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS: Hook<fn(i64) -> ()> = Hook::empty();
 pub(crate) fn enable_process_stdin_keypress_events(callback: i64) -> () {
@@ -320,8 +328,7 @@ pub(crate) fn install() {
         ADD_INTERNAL_PROCESS_LISTENER
             .set(crate::os::os_process_emitter::add_internal_process_listener);
         EMIT_PROCESS_EVENT.set(crate::os::os_process_emitter::emit_process_event);
-        EMIT_PROCESS_UNCAUGHT_EXCEPTION
-            .set(crate::os::os_process_emitter::emit_process_uncaught_exception);
+        TAKE_UNCAUGHT_EXCEPTION.set(crate::os::os_process_emitter::take_uncaught_exception);
         JS_PROCESS_ADD_LISTENER.set(crate::os::os_process_emitter::js_process_add_listener);
         JS_PROCESS_EMIT.set(crate::os::os_process_emitter::js_process_emit);
         JS_PROCESS_EMIT_EXIT.set(crate::os::os_process_emitter::js_process_emit_exit);

@@ -14,6 +14,10 @@ struct ProcessEmitter {
     events: HashMap<String, Vec<ProcessListener>>,
     event_order: Vec<String>,
     max_listeners: f64,
+    /// `process.setUncaughtExceptionCaptureCallback`; null when none is set.
+    capture: *const crate::closure::ClosureHeader,
+    /// `process.addUncaughtExceptionCaptureCallback`, oldest first.
+    auxiliary_captures: Vec<*const crate::closure::ClosureHeader>,
 }
 
 impl ProcessEmitter {
@@ -22,6 +26,8 @@ impl ProcessEmitter {
             events: HashMap::new(),
             event_order: Vec::new(),
             max_listeners: 10.0,
+            capture: std::ptr::null(),
+            auxiliary_captures: Vec::new(),
         }
     }
 
@@ -62,6 +68,10 @@ pub(crate) fn process_emitter_root_scanner(visitor: &mut crate::gc::RuntimeRootV
                 visitor.visit_raw_const_ptr_slot(&mut listener.callback);
                 visitor.visit_raw_const_ptr_slot(&mut listener.raw_wrapper);
             }
+        }
+        visitor.visit_raw_const_ptr_slot(&mut emitter.capture);
+        for callback in &mut emitter.auxiliary_captures {
+            visitor.visit_raw_const_ptr_slot(callback);
         }
     });
 }
@@ -114,7 +124,7 @@ fn validate_listener(listener_bits: i64) -> *const crate::closure::ClosureHeader
 /// the lookup-style methods (`removeListener`/`off`/`listenerCount`) where
 /// Node simply finds no match for a non-callable rather than raising. A
 /// non-closure value yields a null pointer that matches no stored listener.
-fn listener_lookup_ptr(listener_bits: i64) -> *const crate::closure::ClosureHeader {
+pub(crate) fn listener_lookup_ptr(listener_bits: i64) -> *const crate::closure::ClosureHeader {
     let value = f64::from_bits(listener_bits as u64);
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     if jv.is_pointer() {
@@ -730,22 +740,63 @@ pub(crate) fn test_process_event_listener_root_snapshot() -> usize {
     })
 }
 
-/// Report `error` to 'uncaughtException' listeners; with none, end the
-/// process. A listener that throws ends it too (Node's `_fatalException`):
-/// its error never reaches the listeners, so a listener that always throws
-/// cannot loop.
-pub fn emit_process_uncaught_exception(error: f64) {
-    let mut handled = false;
-    if crate::exception::trap(|| handled = emit_process_event("uncaughtException", &[error]))
-        .is_none()
-    {
-        let thrown = crate::exception::js_get_exception();
-        crate::exception::js_clear_exception();
-        crate::exception::exit_on_uncaught_listener_throw(thrown);
+pub(crate) fn has_uncaught_capture() -> bool {
+    PROCESS_EMITTER.with(|emitter| !emitter.borrow().capture.is_null())
+}
+
+/// Set the capture callback, or clear it with null.
+pub(crate) fn set_uncaught_capture(callback: *const crate::closure::ClosureHeader) {
+    PROCESS_EMITTER.with(|emitter| emitter.borrow_mut().capture = callback);
+}
+
+pub(crate) fn add_uncaught_capture(callback: *const crate::closure::ClosureHeader) {
+    PROCESS_EMITTER.with(|emitter| emitter.borrow_mut().auxiliary_captures.push(callback));
+}
+
+/// Offer an uncaught `error` to the program: Node's `process._fatalException`.
+/// `true`: a capture callback or an 'uncaughtException' listener took it.
+/// `rejection`: it is the reason of an unhandled rejection. A callback that
+/// throws ends the process: its error never reaches the listeners, so a
+/// listener that always throws cannot loop.
+pub(crate) fn take_uncaught_exception(error: f64, rejection: bool) -> bool {
+    match crate::exception::catch_js_throw(|| offer_uncaught_exception(error, rejection)) {
+        Ok(taken) => taken,
+        Err(thrown) => crate::exception::exit_on_uncaught_listener_throw(thrown),
     }
-    if !handled {
-        crate::exception::exit_on_uncaught(error);
+}
+
+fn offer_uncaught_exception(error: f64, rejection: bool) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(error);
+    let origin = match rejection {
+        true => "unhandledRejection",
+        false => "uncaughtException",
+    };
+    let origin = crate::string::js_string_from_bytes(origin.as_ptr(), origin.len() as u32);
+    let origin = scope.root_nanbox_f64(crate::value::js_nanbox_string(origin as i64));
+    let args = || [error.get_nanbox_f64(), origin.get_nanbox_f64()];
+    emit_process_event("uncaughtExceptionMonitor", &args());
+
+    let capture = |callback: *const crate::closure::ClosureHeader| {
+        let error = error.get_nanbox_f64();
+        let this = crate::closure::plain_call_receiver();
+        unsafe { crate::closure::js_closure_call_array(callback as i64, this, &error, 1) }
+    };
+    let (primary, count) = PROCESS_EMITTER.with(|emitter| {
+        let emitter = emitter.borrow();
+        (emitter.capture, emitter.auxiliary_captures.len())
+    });
+    if !primary.is_null() {
+        capture(primary);
+        return true;
     }
+    for i in (0..count).rev() {
+        let callback = PROCESS_EMITTER.with(|emitter| emitter.borrow().auxiliary_captures[i]);
+        if capture(callback).to_bits() == crate::value::TAG_TRUE {
+            return true;
+        }
+    }
+    emit_process_event("uncaughtException", &args())
 }
 
 use crate::process::tick_args::collect_emit_args;

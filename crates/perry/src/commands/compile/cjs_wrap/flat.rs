@@ -35,6 +35,16 @@ pub(super) fn reads_top_level_receiver(source: &str, path: &Path) -> bool {
 /// E1 on the module's source: a `return` outside every function body, at
 /// any block depth. A source that does not parse stays a factory.
 pub(super) fn has_top_level_return(source: &str, path: &Path) -> bool {
+    top_level_return(source, path).unwrap_or(true)
+}
+
+/// The same for the choice of the module format: a source that does not parse
+/// has no such `return`.
+pub(super) fn returns_at_top_level(source: &str, path: &Path) -> bool {
+    top_level_return(source, path).unwrap_or(false)
+}
+
+fn top_level_return(source: &str, path: &Path) -> Option<bool> {
     #[derive(Default)]
     struct TopReturn(bool);
     impl Visit for TopReturn {
@@ -47,7 +57,7 @@ pub(super) fn has_top_level_return(source: &str, path: &Path) -> bool {
         fn visit_getter_prop(&mut self, _: &ast::GetterProp) {}
         fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
     }
-    parse(source, path, "flatret").is_none_or(|m| {
+    parse(source, path, "flatret").map(|m| {
         let mut v = TopReturn::default();
         m.visit_with(&mut v);
         v.0
