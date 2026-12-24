@@ -2792,6 +2792,53 @@ fn representation_first_boolean_reassignment_drops_local_i1_proof() {
     );
 }
 
+/// `Boolean(x & 1)`: the operand has a native int32 form and no i1 form. It is
+/// lowered once and its truthiness taken from that value. A lowering that
+/// answers "no native form" after emitting it makes the caller lower it a
+/// second time, which runs the operand's side effects twice.
+#[test]
+fn boolean_coercion_evaluates_its_native_operand_once() {
+    let body = vec![
+        Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 1,
+            name: "bit".to_string(),
+            ty: Type::Boolean,
+            mutable: false,
+            init: Some(Expr::BooleanCoerce(Box::new(Expr::Binary {
+                byte_offset: 0,
+                op: BinaryOp::BitAnd,
+                left: Box::new(int(3)),
+                right: Box::new(int(1)),
+            }))),
+        },
+        Stmt::Return(Some(Expr::LocalGet(1)), 0),
+    ];
+    let artifact = compile_artifact_json_for_module(module_with_classes_and_params(
+        "boolean_coercion_evaluates_once.ts",
+        Vec::new(),
+        Vec::new(),
+        Type::Boolean,
+        body,
+    ));
+    let records = artifact["records"].as_array().unwrap();
+    let count = |consumer: &str| {
+        records
+            .iter()
+            .filter(|record| record["consumer"] == consumer)
+            .count()
+    };
+    assert_eq!(
+        (
+            count("ordinary_expr_value.bitwise_i32"),
+            count("ordinary_expr_value.boolean_coerce_i1")
+        ),
+        (1, 1),
+        "expected the int32 operand to be lowered once and coerced natively:\n{artifact:#}"
+    );
+}
+
 #[test]
 fn artifact_records_uint8array_buffer_alloc_length_as_native_buffer_len() {
     let body = vec![

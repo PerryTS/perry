@@ -1683,8 +1683,14 @@ pub(crate) fn lower_let(
                     );
                     shadow
                 } else {
+                    // The initializer is emitted: lowering it here would
+                    // evaluate it again.
                     ctx.i1_local_slots.remove(&id);
-                    let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
+                    let v = crate::native_value::materialize_js_value(
+                        ctx,
+                        lowered,
+                        crate::native_value::MaterializationReason::RuntimeApi,
+                    );
                     let v = crate::codegen::facts_number_locals::accept_let_value(
                         ctx, id, init_expr, v,
                     );
