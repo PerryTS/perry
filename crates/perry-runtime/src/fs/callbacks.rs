@@ -9,12 +9,13 @@ use super::*;
 // option reads, and the callback at every position the body takes it from
 // (`extract_closure_ptr` picks it; one declaration covers every dispatch arm
 // of the name). The callback runs from a later event-loop task
-// (`defer_fs_callback`, FSREQCALLBACK: `this` undefined, a throw is the
+// (`defer_fs_callback`, FSREQCALLBACK: `this` undefined, but `readFile`'s is
+// node's `ReadFileContext`, an object declared `unknown`; a throw is the
 // host's) with `(err)` / `(err, undefined)` or `(null[, value])`; `err` is
 // the runtime-made fs Error (`runtime_error`: errno, code, syscall, path,
 // dest are own primitives).
 
-crate::realm_decl! { "node:fs.readFile", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
+crate::realm_decl! { "node:fs.readFile", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); coerce(arg(2), ShallowInspect); calls(arg(1), this = unknown, args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = unknown, args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = unknown, args = [runtime_error], throws = host); calls(arg(2), this = unknown, args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -147,6 +148,12 @@ fn defer_fs_callback_chain(callback: *const ClosureHeader, args: &[f64], count: 
     crate::timer::schedule_native_callback_chain(callback as i64, args, "FSREQCALLBACK", count);
 }
 
+/// The callback of `writeFile` / `appendFile`, which node calls on its
+/// `WriteFileJob`: `this` is an object.
+pub(crate) fn call_write_file_cb(callback: *const ClosureHeader, result: f64) {
+    crate::timer::schedule_native_job_callback(callback as i64, &[result], "FSREQCALLBACK");
+}
+
 pub(crate) fn call_cb0(callback: *const ClosureHeader) {
     defer_fs_callback(callback, &[f64::from_bits(0x7FFC_0000_0000_0002)]);
 }
@@ -183,11 +190,9 @@ pub extern "C" fn js_fs_write_file_callback(
     };
     let cb = callback_from_options_arg(arg2, arg3);
     crate::fs::validate::refuse_key_data(content_value);
-    unsafe {
-        if let Some(err_val) = fs_callback_write_parent_error(path_value, "open") {
-            call_cb_err1(cb, err_val);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
+    if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
+        call_write_file_cb(cb, err_val);
+        return f64::from_bits(TAG_UNDEFINED);
     }
     // #9442: park the write instead of performing it here. Node hands
     // `writeFile` to the thread pool and returns; a `process.exit()` in the
@@ -213,11 +218,9 @@ pub extern "C" fn js_fs_append_file_callback(
     };
     let cb = callback_from_options_arg(arg2, arg3);
     crate::fs::validate::refuse_key_data(content_value);
-    unsafe {
-        if let Some(err_val) = fs_callback_write_parent_error(path_value, "open") {
-            call_cb_err1(cb, err_val);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
+    if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
+        call_write_file_cb(cb, err_val);
+        return f64::from_bits(TAG_UNDEFINED);
     }
     // #9442: park the write instead of performing it here. Node hands
     // `appendFile` to the thread pool and returns; a `process.exit()` in the

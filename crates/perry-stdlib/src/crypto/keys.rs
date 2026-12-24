@@ -104,7 +104,24 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     buf
 }
 
+/// Calls `callback(err, value)` later on a request object, as node calls the
+/// callbacks of its crypto jobs.
 pub(super) unsafe fn schedule_node_style_callback2(
+    callback_bits: f64,
+    err: f64,
+    value: f64,
+    provider_type: &'static str,
+) {
+    let raw = callback_bits.to_bits() & 0x0000_FFFF_FFFF_FFFF;
+    if !perry_runtime::closure::is_closure_ptr(raw as usize) {
+        return;
+    }
+    perry_runtime::timer::schedule_native_job_callback(raw as i64, &[err, value], provider_type);
+}
+
+/// [`schedule_node_style_callback2`] for `generatePrime` and `randomInt`, whose
+/// callbacks node calls from JS: `this` is undefined.
+pub(super) unsafe fn schedule_plain_callback2(
     callback_bits: f64,
     err: f64,
     value: f64,
@@ -128,7 +145,7 @@ pub(super) unsafe fn schedule_node_style_callback3(
     if !perry_runtime::closure::is_closure_ptr(raw as usize) {
         return;
     }
-    perry_runtime::timer::schedule_native_callback(raw as i64, &[err, a, b], provider_type);
+    perry_runtime::timer::schedule_native_job_callback(raw as i64, &[err, a, b], provider_type);
 }
 
 #[unsafe(no_mangle)]

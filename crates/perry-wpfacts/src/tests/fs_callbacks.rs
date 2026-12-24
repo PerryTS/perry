@@ -113,3 +113,26 @@ fn the_callback_body_still_runs() {
     );
     assert!(!field(tmpl(&pf, "P"), "x").readonly, "{}", pf.dump_text());
 }
+
+/// `readFile`'s callback runs on node's `ReadFileContext` (#17706): its `this`
+/// is unknown, so no test of it folds. `stat`'s is undefined.
+#[test]
+fn read_file_callback_receiver_is_an_object_the_program_does_not_know() {
+    let receiver = |call: &str| {
+        let pf = facts(&format!(
+            "import * as fs from \"fs\";\n\
+             class R {{ v: any; constructor(v: any) {{ this.v = v; }} }}\n\
+             const r = new R(0);\n\
+             fs.{call}function (this: any) {{ r.v = this; }});\n\
+             console.log(r.v);\n"
+        ));
+        let v = field(tmpl(&pf, "R"), "v").kind.clone();
+        (v.top, v.desc())
+    };
+    for call in ["readFile(\"/x\", ", "readFile(\"/x\", \"utf8\", "] {
+        let (top, desc) = receiver(call);
+        assert!(top, "{call}: {desc}");
+    }
+    let (top, desc) = receiver("stat(\"/x\", ");
+    assert!(!top, "stat: {desc}");
+}

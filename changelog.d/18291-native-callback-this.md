@@ -1,0 +1,1 @@
+A native completion callback runs with `this` undefined where Node calls it from JS: every callback of `fs` except `readFile`, `writeFile` and `appendFile`, and those of `crypto.generatePrime`, `crypto.randomInt` and `dns.lookup` of an address. They got an object before (#17706).

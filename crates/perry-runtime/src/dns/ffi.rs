@@ -35,11 +35,19 @@ pub extern "C" fn js_dns_lookup(args: i64) -> f64 {
         Ok(values) => values,
         Err(error) => vec![error.value()],
     };
-    queue_callback(
-        callback_handle.get_nanbox_f64(),
-        &callback_args,
-        "GETADDRINFOREQWRAP",
-    );
+    let callback = callback_handle.get_nanbox_f64();
+    if hostname.parse::<IpAddr>().is_ok() {
+        // Node answers an address without a request object.
+        if let Some(callback) = closure_ptr_from_value(callback) {
+            crate::timer::schedule_native_callback(
+                callback as i64,
+                &callback_args,
+                "GETADDRINFOREQWRAP",
+            );
+        }
+    } else {
+        queue_callback(callback, &callback_args, "GETADDRINFOREQWRAP");
+    }
     undefined_value()
 }
 

@@ -551,7 +551,7 @@ pub unsafe extern "C" fn js_crypto_random_int_call(min: f64, max: f64, callback:
     validate_function(callback, "callback");
     let n = random_int(min, max);
     let undefined = f64::from_bits(JSValue::undefined().bits());
-    schedule_node_style_callback2(callback, undefined, n, "RANDOMBYTESREQUEST");
+    schedule_plain_callback2(callback, undefined, n, "RANDOMBYTESREQUEST");
     undefined
 }
 

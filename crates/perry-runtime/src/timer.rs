@@ -393,6 +393,17 @@ enum CallbackTimerKind {
     Immediate,
 }
 
+/// What the callback of a scheduled entry runs with as `this`.
+#[derive(Clone, Copy)]
+enum Receiver {
+    /// The `Timeout` / `Immediate` object a JS timer builder returns.
+    Handle(CallbackTimerKind),
+    /// An object: node passes its request object (`RandomBytesJob`,
+    /// `ReadFileContext`, `QueryReqWrap`).
+    Job,
+    Undefined,
+}
+
 // Shared id counter across callback timers AND intervals so a handle id is
 // globally unique. Node treats Timeout/Interval as the same internal Timer
 // type, so `clearTimeout(intervalHandle)` and `clearInterval(timeoutHandle)`
@@ -500,20 +511,22 @@ fn next_timer_id() -> i64 {
 /// trap and with the timer handle installed as `this`. `scope` already roots
 /// nothing of this entry's: both the closure and the arguments are rooted here,
 /// and re-read immediately before the call, because installing the receiver is
-/// itself a collecting boundary. An undefined `js_handle` falls back to the id.
+/// itself a collecting boundary. Without a `js_handle` the callback gets the
+/// boxed id for a request object ([`Receiver::Job`]), else undefined.
 fn call_timer_callback_entry(
     scope: &crate::gc::RuntimeHandleScope,
     id: i64,
     callback: i64,
     args: &[f64],
     js_handle: &crate::gc::RuntimeHandle<'_>,
+    job_receiver: bool,
 ) {
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
     let arg_handles = scope.root_nanbox_f64_slice(args);
     let receiver = {
         let handle = js_handle.get_nanbox_f64();
-        if crate::value::JSValue::from_bits(handle.to_bits()).is_undefined() {
+        if job_receiver {
             timer_handle_value(id)
         } else {
             handle
@@ -804,7 +817,7 @@ fn schedule_callback_timer(
         type_name,
         class,
         trigger_async_id,
-        None,
+        Receiver::Undefined,
     )
     .0
 }
@@ -823,7 +836,8 @@ fn schedule_js_timer(
     kind: CallbackTimerKind,
 ) -> i64 {
     let delay_ms = normalize_timer_delay(delay_ms);
-    schedule_callback_timer_inner(callback, delay_ms, args, type_name, class, None, Some(kind)).1
+    let receiver = Receiver::Handle(kind);
+    schedule_callback_timer_inner(callback, delay_ms, args, type_name, class, None, receiver).1
 }
 
 /// `delay_ms` is already normalized: whole milliseconds, as node's `Timeout`
@@ -836,8 +850,12 @@ fn schedule_callback_timer_inner(
     type_name: &str,
     class: Class,
     trigger_async_id: Option<u64>,
-    js_handle: Option<CallbackTimerKind>,
+    receiver: Receiver,
 ) -> (i64, i64) {
+    let js_handle = match receiver {
+        Receiver::Handle(kind) => Some(kind),
+        Receiver::Job | Receiver::Undefined => None,
+    };
     crate::promise::bump(if class == Class::Interval {
         &PROFILE_INTERVAL_TIMER_REGISTRATIONS
     } else {
@@ -909,7 +927,7 @@ fn schedule_callback_timer_inner(
         .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |h| {
             h.get_nanbox_f64()
         });
-    let entry = Entry::callback(
+    let mut entry = Entry::callback(
         id,
         class,
         deadline,
@@ -922,6 +940,7 @@ fn schedule_callback_timer_inner(
         ids.trigger_async_id,
         Some(scheduled),
     );
+    entry.job_receiver = matches!(receiver, Receiver::Job);
     store::with_current(|timers| {
         match class {
             c if c.is_timer() => timers.insert_timer(entry),
@@ -988,7 +1007,8 @@ unsafe fn args_from_raw(args_ptr: *const f64, n_args: i32) -> Vec<f64> {
 /// provider. Native stdlib operations use the ordinary check queue for deferred
 /// delivery, but must expose their actual provider name (for example
 /// `PBKDF2REQUEST`) and execute with that provider's async id/resource rather
-/// than masquerading as an `Immediate`.
+/// than masquerading as an `Immediate`. The callback runs with `this`
+/// undefined; [`schedule_native_job_callback`] is for the others.
 pub fn schedule_native_callback(callback: i64, args: &[f64], provider_type: &'static str) -> i64 {
     schedule_callback_timer(
         callback,
@@ -998,6 +1018,34 @@ pub fn schedule_native_callback(callback: i64, args: &[f64], provider_type: &'st
         Class::Pending,
         None,
     )
+}
+
+/// [`schedule_native_callback`] for an API whose callback node calls on its
+/// request object: `this` is an object.
+pub fn schedule_native_job_callback(
+    callback: i64,
+    args: &[f64],
+    provider_type: &'static str,
+) -> i64 {
+    schedule_native_job(callback, args, provider_type, None)
+}
+
+fn schedule_native_job(
+    callback: i64,
+    args: &[f64],
+    provider_type: &'static str,
+    trigger_async_id: Option<u64>,
+) -> i64 {
+    schedule_callback_timer_inner(
+        callback,
+        normalize_timer_delay(0.0),
+        args.to_vec(),
+        provider_type,
+        Class::Pending,
+        trigger_async_id,
+        Receiver::Job,
+    )
+    .0
 }
 
 /// Internal runtime scheduling never goes through a JS-visible builder. The
@@ -1031,7 +1079,7 @@ pub fn schedule_native_turn(callback: i64, provider_type: &'static str) -> i64 {
         provider_type,
         Class::Timeout,
         None,
-        None,
+        Receiver::Undefined,
     )
     .0
 }
@@ -1077,7 +1125,8 @@ pub extern "C" fn js_perry_schedule_native_timeout(callback: i64, delay_ms: f64)
 /// native preparation stages ahead of it. Node's `fs.readFile` is implemented
 /// as four chained FSREQCALLBACK operations (open, stat, read, close); Perry
 /// performs those syscalls eagerly, but the observable hook graph must retain
-/// the same four-resource ancestry.
+/// the same four-resource ancestry. Node calls the callback on its
+/// `ReadFileContext`, so `this` is an object.
 pub fn schedule_native_callback_chain(
     callback: i64,
     args: &[f64],
@@ -1098,14 +1147,7 @@ pub fn schedule_native_callback_chain(
         crate::async_hook_slots::destroy(ids.async_id);
         trigger = ids.async_id;
     }
-    schedule_callback_timer(
-        callback,
-        0.0,
-        args.to_vec(),
-        provider_type,
-        Class::Pending,
-        Some(trigger),
-    )
+    schedule_native_job(callback, args, provider_type, Some(trigger))
 }
 
 /// Runtime-owned intervals use the cancellation ID, not a JS handle pointer.

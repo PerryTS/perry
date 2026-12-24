@@ -1034,10 +1034,11 @@ fn lookup_all_result(addresses: &[ResolvedAddress]) -> f64 {
     array_value_from_values(&values)
 }
 
+/// Node calls the callback on the request object, so `this` is an object.
 fn queue_callback(callback_value: f64, args: &[f64], provider_type: &'static str) {
     let callback = closure_ptr_from_value(callback_value)
         .unwrap_or_else(|| throw_error_value(invalid_callback_error(callback_value)));
-    crate::timer::schedule_native_callback(callback as i64, args, provider_type);
+    crate::timer::schedule_native_job_callback(callback as i64, args, provider_type);
 }
 
 fn lookup_value(hostname: &str, options: LookupOptions) -> Result<f64, crate::error::CoreError> {

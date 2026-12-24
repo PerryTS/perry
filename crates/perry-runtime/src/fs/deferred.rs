@@ -575,7 +575,13 @@ pub(crate) fn complete_deferred_write(
         }
     } else {
         let callback = callback_from_sink(sink.get_nanbox_f64());
-        if !callback.is_null() {
+        if !callback.is_null() && is_write_mode(mode) {
+            let error = error.map(|error| error.get_nanbox_f64());
+            super::callbacks::call_write_file_cb(
+                callback,
+                error.unwrap_or(f64::from_bits(crate::value::TAG_NULL)),
+            );
+        } else if !callback.is_null() {
             match error {
                 None => super::callbacks::call_cb0(callback),
                 Some(error) => unsafe {
