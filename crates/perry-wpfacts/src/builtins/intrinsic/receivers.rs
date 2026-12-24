@@ -64,6 +64,8 @@ pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
         TokKind::Obj(tm, _) => !matches!(&m.tmpls[*tm as usize].kind,
             TmplKind::BObj { what, .. } if members::bobj_family(what) == Family::Function),
         TokKind::Proto(_) | TokKind::ObjectProto => true,
+        // R-GEN-NOT-CALLABLE: a generator object is an ordinary object.
+        TokKind::Func(..) => m.generator_object(r),
         // A realm namespace object the realm describes with [[Prototype]]
         // `Object.prototype` (`globalThis`, `Math`, `JSON`, `Reflect`,
         // `process`, a node module namespace): an ordinary object, no

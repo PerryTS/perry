@@ -1665,9 +1665,9 @@ pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
         return false;
     }
     match m.toks[t as usize] {
-        TokKind::Func(..) | TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => {
-            true
-        }
+        // R-GEN-NOT-CALLABLE: a generator object is no function.
+        TokKind::Func(..) => !m.generator_object(t),
+        TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
         TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
         _ => false,
     }

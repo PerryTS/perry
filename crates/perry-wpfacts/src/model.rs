@@ -2811,6 +2811,10 @@ pub struct Model {
     /// callee set takes a generator object for the body of its step
     /// closure (`derive::callee::callee_set`).
     pub gencallee_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=gencall`: a generator object
+    /// is called as the function its step closure is
+    /// (`Model::generator_object`).
+    pub gencall_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=effectread`: a declared
     /// effect's read of one key on a node gets the read node of another.
     pub effectread_sabotage: bool,
@@ -3751,6 +3755,12 @@ pub struct Model {
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
     pub tostring_join_calls: crate::pts::FxHashSet<CallId>,
+    /// The runtime's own runs of a step closure: the first run of an async
+    /// activation and each resume after an `await` or an async generator's
+    /// queue (`Gen::async_callback`). No program call: the callee is the
+    /// suspended body itself (ECMA-262 27.7.5.3 Await steps 3-5, 27.6.3.x),
+    /// which R-GEN-NOT-CALLABLE lets run (`Model::generator_object`).
+    pub step_calls: crate::pts::FxHashSet<CallId>,
     /// What `Array.prototype.<name>` does to a receiver `t` that is no
     /// array beyond its indices (`non_array_this`): it reads only `t`
     /// (`length`, ToPrimitive of it, the length store, an index delete,

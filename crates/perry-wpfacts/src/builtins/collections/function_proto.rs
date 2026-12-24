@@ -626,7 +626,7 @@ pub(in crate::builtins) fn function_method(
         // An async generator's step: the function runs with this = itself.
         Some("next" | "return" | "throw") | None if matches!(m.toks[t as usize], TokKind::Func(f, _) if m.funcs[f as usize].gen_async) =>
         {
-            m.call_tok(call, t, Some(t));
+            m.resume_generator(call, t);
             // `return(v)` runs PromiseResolve(%Promise%, v) before the step
             // (27.6.3.9 AsyncGeneratorAwaitReturn, 27.2.4.7): it reads
             // `constructor` off a promise argument.
@@ -703,7 +703,7 @@ pub(in crate::builtins) fn function_method(
                     fwd_of: None,
                 },
             );
-            m.call_tok(call2, t, Some(t));
+            m.resume_generator(call2, t);
             let r = site_tmpl(m, call, "IterResult");
             // The raw value holds the yielded values and the completion
             // value alike: a consumer's yield read (`#yield`) is all of it.
