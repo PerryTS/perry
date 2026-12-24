@@ -104,30 +104,21 @@ fn chain_field_slot(
     Err("the key is not in the class init chain")
 }
 
-/// Is `property`, or a key before it in the chain's order, one that only a
-/// store of the constructor adds?
-fn stored_key_up_to(ctx: &FnCtx<'_>, class_name: &str, property: &str) -> bool {
-    let mut current = ctx.classes.get(class_name).copied();
-    let mut found = false;
-    for _ in 0..64 {
-        let Some(class) = current else { break };
-        let own = class.fields.iter().position(|f| f.name == property);
-        let end = match own {
-            Some(at) if !found => at + 1,
-            _ => class.fields.len(),
-        };
-        found |= own.is_some();
-        if found
-            && class.fields[..end]
-                .iter()
-                .any(|f| f.origin.is_reservation())
-        {
-            return true;
-        }
-        current =
-            (class.extends_name.as_deref()).and_then(|parent| ctx.classes.get(parent).copied());
-    }
-    false
+/// Is `property`, or a key before it in `chain` (root to leaf), one that only a
+/// store of the constructor adds? An unknown chain may hold one.
+fn stored_key_up_to(
+    chain: Option<&[(String, Vec<perry_hir::ClassField>)]>,
+    property: &str,
+) -> bool {
+    let keys = chain
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|(_, fields)| fields);
+    let keys: Vec<_> = keys.collect();
+    let Some(last) = keys.iter().rposition(|f| f.name == property) else {
+        return true;
+    };
+    keys[..=last].iter().any(|f| f.origin.is_reservation())
 }
 
 pub(crate) fn class_field_global_index(
@@ -206,7 +197,10 @@ pub(crate) fn class_field_slot(
             // the constructor skips leaves no hole, the next one takes its slot.
             let moves = match ctx.wpfacts.field(cid, property) {
                 Some(f) if !ctx.wpfacts_off => f.adds_past_hole || f.cedes_slot,
-                _ => stored_key_up_to(ctx, class_name, property),
+                _ => {
+                    let chain = ctx.class_init_chains.get(class_name);
+                    stored_key_up_to(chain.map(Vec::as_slice), property)
+                }
             };
             if moves {
                 return Err("no family layout, and the constructor may skip a key");
