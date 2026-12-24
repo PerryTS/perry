@@ -207,19 +207,23 @@ macro_rules! gate {
     };
 }
 
-macro_rules! bm1 {
-    ($entry:ident / $wrap:ident / $real:ident) => {
-        gate!("C-unwind" fn $entry / $wrap / $real (site: u64, recv: f64, key: u64, method_id: i64, a0: f64, text: *const std::ffi::c_char) -> f64, call {
+macro_rules! bm {
+    ($entry:ident / $wrap:ident / $real:ident ($($a:ident),+)) => {
+        gate!("C-unwind" fn $entry / $wrap / $real (site: u64, recv: f64, key: u64, method_id: i64, $($a: f64),+, text: *const std::ffi::c_char) -> f64, call {
             if on() {
-                let [r, x] = rooted([recv, a0], |[r, _]| check_key(stringify!($entry), r, key));
-                return call(site, r, key, method_id, x, text);
+                let [r, $($a),+] = rooted([recv, $($a),+], |[r, ..]| check_key(stringify!($entry), r, key));
+                return call(site, r, key, method_id, $($a),+, text);
             }
         });
     };
 }
 
-bm1!(js_bm_push1 / __wrap_js_bm_push1 / __real_js_bm_push1);
-bm1!(js_bm_filter1 / __wrap_js_bm_filter1 / __real_js_bm_filter1);
+bm!(js_bm_push1 / __wrap_js_bm_push1 / __real_js_bm_push1(a0));
+bm!(js_bm_push2 / __wrap_js_bm_push2 / __real_js_bm_push2(a0, a1));
+bm!(js_bm_push3 / __wrap_js_bm_push3 / __real_js_bm_push3(a0, a1, a2));
+bm!(js_bm_push4 / __wrap_js_bm_push4 / __real_js_bm_push4(a0, a1, a2, a3));
+bm!(js_bm_push5 / __wrap_js_bm_push5 / __real_js_bm_push5(a0, a1, a2, a3, a4));
+bm!(js_bm_filter1 / __wrap_js_bm_filter1 / __real_js_bm_filter1(a0));
 
 gate!("C-unwind" fn js_bm_lookup / __wrap_js_bm_lookup / __real_js_bm_lookup (dir: *const u8, recv: f64, key: u64, hash: u64, method_id: i64, families: u64) -> f64, call {
     if on() {
