@@ -75,10 +75,10 @@ fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifa
         llmod.declare_function(&name, ret, &params);
     }
     for ic_name in artifacts.ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(&ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(&ic_name));
     }
     for raw in artifacts.typed_parse_rodata {
-        llmod.add_raw_global(raw);
+        llmod.add_site_global(raw);
     }
 }
 

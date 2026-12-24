@@ -39,6 +39,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
     }
+    fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost> {
+        Self::other_host(self)
+    }
     fn handshake_facts(
         &self,
         servername: &str,
@@ -905,8 +908,14 @@ fn fail(owner: f64, message: &str, closing: bool) {
     let error = if closing {
         p::undefined()
     } else {
-        let (code, text) = crate::turnloop_tls::node_failure(message);
-        socket::error(code, &text)
+        // SAFETY: the payload is read before anything allocates.
+        let other_host = unsafe { p::socket_ptr(socket::link(owner.get())) }
+            .ok()
+            .and_then(|payload| unsafe { (*payload).ext.tls.as_ref() }?.session.other_host());
+        other_host.and_then(|it| it.error()).unwrap_or_else(|| {
+            let (code, text) = crate::turnloop_tls::node_failure(message);
+            socket::error(code, &text)
+        })
     };
     socket::destroy(owner.get(), error);
 }

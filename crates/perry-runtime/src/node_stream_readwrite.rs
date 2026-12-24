@@ -1110,8 +1110,16 @@ pub(super) fn readable_chunks_nonempty(stream: f64) -> bool {
     is_single_chunk_value(chunks)
 }
 
+/// The error of a stream that has emitted 'error'.
 pub(super) fn readable_hidden_error(value: f64) -> Option<f64> {
     get_hidden_value(value, hidden_error_key())
+}
+
+/// node's `errored`: set by `destroy(err)` itself, before 'error' is emitted.
+/// Code that would stop listening for the event asks
+/// [`readable_hidden_error`] instead, or nobody would hear it.
+pub(super) fn errored_value(stream: f64) -> Option<f64> {
+    readable_hidden_error(stream).or_else(|| get_hidden_value(stream, Slot::DestroyError))
 }
 
 pub(super) fn stream_hidden_ended(value: f64) -> bool {
@@ -1194,6 +1202,15 @@ pub(super) fn mark_transform_stream(stream: f64) {
 }
 
 pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> bool {
+    // A stream is ended twice when `end()` is repeated and when a pipeline both
+    // flushes an ended source and hears its `'end'`; the flush runs once.
+    if !has_truthy_hidden(stream, hidden_transform_finishing_key())
+        && (has_truthy_hidden(stream, hidden_finish_scheduled_key())
+            || has_truthy_hidden(stream, hidden_finish_emitted_key())
+            || has_truthy_hidden(stream, hidden_writable_final_invoked_key()))
+    {
+        return false;
+    }
     if transform_hidden_flush(stream).is_none() {
         if let Some(hooks) = super::native_hooks::hooks_of(stream) {
             if has_truthy_hidden(stream, hidden_transform_finishing_key()) {
@@ -1236,18 +1253,15 @@ pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> boo
             stream.get_nanbox_f64(),
             is_callable_value(callback.get_nanbox_f64()).then_some(callback.get_nanbox_f64()),
         );
+    } else {
+        // Kept on the stream, where `destroy()` finds it (`error_buffer`).
+        set_pending_writable_finish_callback(
+            stream.get_nanbox_f64(),
+            Some(callback.get_nanbox_f64()),
+        );
     }
-    let cb = js_closure_alloc(crate::fn_info!(transform_flush_callback, 2), 2);
+    let cb = js_closure_alloc(crate::fn_info!(transform_flush_callback, 2), 1);
     js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
-    js_closure_set_capture_f64(
-        cb,
-        1,
-        if deferred {
-            f64::from_bits(TAG_UNDEFINED)
-        } else {
-            callback.get_nanbox_f64()
-        },
-    );
     let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
     unsafe {
         let _ = crate::closure::native_call_value_this(
@@ -1803,6 +1817,9 @@ pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadable
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterable = scope.root_nanbox_f64(iterable);
     let value = &iterable;
+    if let Some(source_iterator) = async_iterator::live_readable_iterator(value.get_nanbox_f64()) {
+        return normalized_live_iterator(source_iterator);
+    }
     if let Some(chunks) = readable_hidden_chunks(value.get_nanbox_f64()) {
         return normalized_readable_chunks(chunks);
     }
@@ -2128,4 +2145,5 @@ mod finish;
 pub(super) use finish::{
     schedule_pending_writable_finish_if_ready, schedule_writable_finish,
     schedule_writable_finish_then_transform_end, set_pending_writable_finish_callback,
+    take_pending_writable_finish_callback,
 };

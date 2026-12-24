@@ -58,6 +58,10 @@ fn module() -> perry_hir::Module {
              static tag() {{ return 'shared'; }} }}\n"
         ));
     }
+    // A site global of its own in every callback: a declared accessor global.
+    for i in 0..72 {
+        source.push_str(&format!("const now{i} = () => [performance, {i}];\n"));
+    }
     source.push_str("console.log(fn0(cb0), new C0(1).method({ name: 'ok' }));");
     let parsed = perry_parser::parse_typescript(&source, "callable-workers.ts").unwrap();
     perry_hir::lower_module(&parsed, "callable-workers", "callable-workers.ts").unwrap()
@@ -91,6 +95,24 @@ fn callable_workers_preserve_serial_ir() {
         "site relocation must be live"
     );
     assert!(text.contains(".str."), "literal relocation must be live");
+    // Whatever a site global's family is, each worker numbers it from zero:
+    // the merge must leave one definition per name.
+    let mut defined = std::collections::HashSet::new();
+    for name in text
+        .lines()
+        .filter_map(|line| line.strip_prefix('@')?.split_once(" = "))
+        .map(|(name, _)| name)
+    {
+        assert!(defined.insert(name), "@{name} is defined twice");
+    }
+    assert!(
+        defined
+            .iter()
+            .filter(|n| n.starts_with("perry_gacc_site_"))
+            .count()
+            >= 72,
+        "the accessor-global sites must be live"
+    );
     assert!(!text.contains("__perry_callable_site_"));
 }
 

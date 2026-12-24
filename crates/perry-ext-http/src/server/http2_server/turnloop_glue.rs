@@ -209,7 +209,11 @@ pub(crate) fn queue_turnloop_session_error(
 /// The client session's TLS handshake failed. Node's `'error'` is an `Error`
 /// whose `.code` is the cause, e.g. `DEPTH_ZERO_SELF_SIGNED_CERT`; `failure` is
 /// the session's `"CODE: text"` failure.
-pub(crate) fn queue_turnloop_session_tls_error(session_handle: i64, failure: &str) {
+pub(crate) fn queue_turnloop_session_tls_error(
+    session_handle: i64,
+    failure: &str,
+    other_host: Option<perry_ext_net::turnloop_tls::OtherHost>,
+) {
     if session_handle == 0 {
         return;
     }
@@ -219,6 +223,7 @@ pub(crate) fn queue_turnloop_session_tls_error(session_handle: i64, failure: &st
         session_handle,
         message,
         code: Some(code.to_string()),
+        other_host,
     });
 }
 
@@ -236,6 +241,7 @@ pub(crate) fn queue_turnloop_protocol_error(session_handle: i64, code: &str) {
         session_handle,
         message: message.to_string(),
         code: Some("ERR_HTTP2_ERROR".to_string()),
+        other_host: None,
     });
 }
 

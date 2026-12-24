@@ -13,6 +13,7 @@ use perry_x509::{
 pub(super) use perry_x509::{Certificate, RawCertificate};
 use rustls::pki_types::{TrustAnchor, UnixTime};
 use std::cmp::Ordering;
+use turnloop_tls::rustls;
 use x509_cert::der::{
     asn1::{AnyRef, ObjectIdentifier},
     oid::AssociatedOid,
@@ -211,7 +212,7 @@ pub(super) fn trusted_issuers(sent: &[Vec<u8>], trusted: &Trusted) -> Vec<u8> {
 }
 
 /// What came after the leaf and can be an issuer, as DER one after another.
-pub(super) fn sent_issuers(sent: &[Vec<u8>]) -> Vec<u8> {
+pub fn sent_issuers(sent: &[Vec<u8>]) -> Vec<u8> {
     let readable = |der: &&Vec<u8>| Certificate::from_der(der).is_some_and(|it| it.is_readable());
     let issuers: Vec<_> = sent.iter().skip(1).filter(readable).cloned().collect();
     issuers.concat()
@@ -336,14 +337,14 @@ fn same_bytes(certificate: &Certificate, issuer: &Certificate) -> bool {
 
 /// Whether the key of `issuer` signed `certificate`, both DER. `None` when it
 /// cannot be told.
-pub(super) fn der_signed_by(certificate: &[u8], issuer: &[u8]) -> Option<bool> {
+pub fn der_signed_by(certificate: &[u8], issuer: &[u8]) -> Option<bool> {
     let issuer = Certificate::from_der(issuer)?;
     signed_by(&Certificate::from_der(certificate)?, public_key(&issuer))
 }
 
 /// The issuer of `certificate` among the DER `roots` for which [`signed_by`]
 /// answers `wanted`.
-pub(super) fn issuing_root<'a>(
+pub fn issuing_root<'a>(
     certificate: &[u8],
     roots: &'a [rustls::pki_types::CertificateDer<'static>],
     wanted: Option<bool>,

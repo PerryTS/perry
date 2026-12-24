@@ -5,9 +5,10 @@
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName, UnixTime};
 use rustls::server::{danger::ClientCertVerifier, ParsedCertificate, WebPkiClientVerifier};
 use rustls::{CertificateError, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
+use turnloop_tls::rustls;
 use x509_cert::der::Decode;
 use x509_cert::ext::pkix::name::DirectoryString;
 
@@ -32,9 +33,8 @@ pub struct NodeVerifier {
 }
 
 impl NodeVerifier {
-    /// Judges the clients of a server with this `ca`, or with none.
-    pub(crate) fn of_clients(ca: Option<&[Vec<u8>]>) -> Self {
-        let (built_in, ca) = super::trust(ca);
+    /// Judges the clients of a server that trusts what [`Self::new`] does.
+    pub fn of_clients(built_in: Arc<RootCertStore>, ca: &[Vec<u8>]) -> Self {
         let mut verifier = Self::new(built_in, ca, true);
         let webpki = WebPkiClientVerifier::builder_with_provider(
             verifier.roots.clone(),
@@ -55,7 +55,7 @@ impl NodeVerifier {
         let mut certificates = Vec::new();
         for pem in ca {
             // Node reads an entry up to its first broken certificate.
-            for der in rustls_pemfile::certs(&mut pem.as_slice()).map_while(Result::ok) {
+            for der in CertificateDer::pem_slice_iter(pem).map_while(Result::ok) {
                 let Some(certificate) = Certificate::from_der(&der) else {
                     break;
                 };
@@ -79,13 +79,13 @@ impl NodeVerifier {
 
     /// The certificates of `ca` that issued the chain a peer `sent`, as DER
     /// one after another.
-    pub(crate) fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
+    pub fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
         chain::trusted_issuers(sent, &self.trusted)
     }
 
     /// Whether the roots given apart from `ca` are trusted, of which only the
     /// name and key are kept.
-    pub(super) fn trusts_built_in(&self) -> bool {
+    pub fn trusts_built_in(&self) -> bool {
         self.trusts_built_in
     }
 
@@ -154,8 +154,11 @@ impl NodeVerifier {
         {
             Ok(()) if host.is_none() => Ok(()),
             // A version 1 certificate has no names webpki can read.
-            Err(error) if !refused_unseen(&error) => Err(error),
-            _ => Err(Error::InvalidCertificate(CertificateError::NotValidForName)),
+            Err(error) if !refused_unseen(&error) => Err(mismatch(error, leaf)),
+            _ => Err(mismatch(
+                Error::InvalidCertificate(CertificateError::NotValidForName),
+                leaf,
+            )),
         }
     }
 }
@@ -260,6 +263,37 @@ impl std::fmt::Display for Rejection {
 
 impl std::error::Error for Rejection {}
 
+/// A trusted certificate for another host, kept for the `cert` of Node's error.
+#[derive(Debug)]
+pub struct NameMismatch {
+    pub error: Error,
+    pub leaf: Vec<u8>,
+}
+
+impl std::fmt::Display for NameMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for NameMismatch {}
+
+fn mismatch(error: Error, leaf: &[u8]) -> Error {
+    Error::InvalidCertificate(CertificateError::Other(rustls::OtherError(Arc::new(
+        NameMismatch {
+            error,
+            leaf: leaf.to_vec(),
+        },
+    ))))
+}
+
+pub fn name_mismatch(error: &Error) -> Option<&NameMismatch> {
+    match error {
+        Error::InvalidCertificate(CertificateError::Other(other)) => other.0.downcast_ref(),
+        _ => None,
+    }
+}
+
 fn rejection(cause: Cause) -> Error {
     Error::InvalidCertificate(CertificateError::Other(rustls::OtherError(Arc::new(
         Rejection(cause),
@@ -267,7 +301,7 @@ fn rejection(cause: Cause) -> Error {
 }
 
 /// Node's code and text for an error of this verifier's own.
-pub(crate) fn node_cause(error: &Error) -> Option<Cause> {
+pub(super) fn node_cause(error: &Error) -> Option<Cause> {
     match error {
         Error::InvalidCertificate(CertificateError::Other(other)) => {
             other.0.downcast_ref::<Rejection>().map(|own| own.0)

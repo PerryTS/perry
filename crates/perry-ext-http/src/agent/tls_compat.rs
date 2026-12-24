@@ -105,6 +105,11 @@ pub(crate) fn merge_tls_defaults(handle: Handle, request: &mut crate::tls_client
     }
 }
 
+/// Whether the agent's own `ca` replaces that of its requests.
+pub(crate) fn has_ca(handle: Handle) -> bool {
+    get_handle::<AgentHandle>(handle).is_some_and(|agent| agent.tls_defaults.context.ca.is_some())
+}
+
 pub(crate) fn invalidate_tls_sessions_for_server_port(port: u16) {
     iter_handles_of_mut::<AgentHandle, _>(|agent| {
         agent.tls_sessions.retain(|_, entry| entry.port != port);

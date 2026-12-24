@@ -4479,12 +4479,14 @@ js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
 js_tls_create_server	i64	i64,i64
 js_tls_default_ca_is_configured	i32s	
+js_tls_defaults_are_changed	i32s	
 js_tls_effective_version_mask	i32s	f64
 js_tls_get_ca_certificates	f64	f64
 js_tls_get_certificate_compression_algorithms	f64	
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
