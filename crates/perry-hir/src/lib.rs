@@ -33,6 +33,7 @@ pub(crate) mod lower_decl;
 pub(crate) mod lower_patterns;
 pub(crate) mod lower_types;
 pub mod monomorph;
+mod native_mode;
 pub mod native_profile;
 mod number;
 pub use number::js_number_to_string;
