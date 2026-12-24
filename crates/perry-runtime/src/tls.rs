@@ -7,6 +7,8 @@ mod algorithms;
 pub mod certificate;
 mod context_options;
 mod roots;
+pub(crate) mod server_prototype;
+pub use server_prototype::{js_tls_server_get_data, js_tls_server_set_data};
 
 use crate::array::ArrayHeader;
 use crate::object::ObjectHeader;

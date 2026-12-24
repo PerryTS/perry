@@ -10,7 +10,7 @@ use ring::digest::{digest, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::server::ProducesTickets;
 
-use super::{from_hex, throw_received, ServerTls};
+use super::{throw_received, ServerTls};
 use perry_ffi::{ErrorKind, JsValue};
 
 const NAME_LEN: usize = 16;
@@ -170,41 +170,6 @@ impl ServerTls {
             );
         };
         self.tickets().set_keys(keys);
-    }
-
-    /// `server._getServerData()`, what a cluster sends to its workers.
-    pub fn server_data_value(&self) -> f64 {
-        let keys = self.ticket_keys();
-        let keys: String = keys.iter().map(|byte| format!("{byte:02x}")).collect();
-        let scope = perry_ffi::TransientRootScope::enter();
-        let data = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-        let keys = perry_ffi::alloc_string(&keys).as_raw();
-        let keys = f64::from_bits(JsValue::from_string_ptr(keys).bits());
-        // SAFETY: `data` is rooted, and `keys` is not used after this.
-        unsafe { perry_ffi::runtime_set(data.get(), b"ticketKeys", keys) };
-        data.get()
-    }
-
-    /// `server._setServerData(data)`.
-    ///
-    /// # Safety
-    /// `data` is a live JS value.
-    pub unsafe fn set_server_data_value(&self, data: f64) {
-        // SAFETY: the value is read before the next allocation.
-        let keys = unsafe { perry_ffi::runtime_get(data, b"ticketKeys") };
-        let value = JsValue::from_bits(keys.to_bits());
-        let bytes = if value.is_any_string() {
-            let text = unsafe { crate::jsvalue_to_owned_string(keys) };
-            text.map(|text| from_hex(text.as_bytes()))
-        } else {
-            bytes_of(value)
-        };
-        self.set_ticket_bytes(&bytes.unwrap_or_else(|| {
-            throw_received(
-                "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object.",
-                keys,
-            )
-        }));
     }
 }
 

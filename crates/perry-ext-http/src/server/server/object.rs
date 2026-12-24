@@ -307,7 +307,9 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
             returns(this)
         })] reference export crate::server::server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN))
     };
-    method("close", close_info, 0);
+    if !secure {
+        method("close", close_info, 0);
+    }
     method(
         "closeAllConnections",
         perry_ffi::fn_info!(#[realm("node:http.Server.prototype.closeAllConnections")] reference export crate::server::server::object::close_all, 0; with_flags(perry_ffi::FN_BUILTIN)),
@@ -324,6 +326,7 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
         2,
     );
     if secure {
+        method("close", close_info, 0);
         unsafe { js_https_server_install_async_dispose(proto.get()) };
     } else {
         unsafe { js_server_install_async_dispose(proto.get(), true) };

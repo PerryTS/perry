@@ -141,10 +141,13 @@ pub(crate) unsafe fn trusted_ca(option: Option<f64>) -> Option<Vec<Vec<u8>>> {
 pub unsafe fn parse_alpn(value: f64) -> Vec<Vec<u8>> {
     unsafe {
         if is_array(value) {
-            let array = crate::unbox_pointer(value) as *const ArrayHeader;
-            return (0..js_array_length(array))
+            // Reading a short name allocates.
+            let scope = perry_ffi::TransientRootScope::enter();
+            let array = scope.root_nanbox(value);
+            let array = || crate::unbox_pointer(array.get()) as *const ArrayHeader;
+            return (0..js_array_length(array()))
                 .filter_map(|index| {
-                    let item = f64::from_bits(js_array_get(array, index).bits());
+                    let item = f64::from_bits(js_array_get(array(), index).bits());
                     crate::jsvalue_to_socket_bytes(item)
                 })
                 .collect();
