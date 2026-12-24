@@ -35,6 +35,7 @@ pub extern "C" fn js_node_stream_is_disturbed(stream: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_errored(stream: f64) -> f64 {
+    // node asks `errorEmitted` first: false until the 'error' event ran.
     if readable_hidden_error(stream).is_some() {
         f64::from_bits(TAG_TRUE)
     } else {
@@ -55,7 +56,7 @@ pub extern "C" fn js_node_stream_is_readable(stream: f64) -> f64 {
     // node: readable until `'end'` was emitted (`endEmitted`, not the EOF
     // push), the stream was destroyed or it errored.
     let ended = has_truthy_hidden(stream, hidden_end_emitted_key());
-    let errored = readable_hidden_error(stream).is_some();
+    let errored = errored_value(stream).is_some();
     if ended || errored || stream_destroyed(stream) {
         f64::from_bits(TAG_FALSE)
     } else {
@@ -73,7 +74,7 @@ pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
         return f64::from_bits(TAG_NULL);
     }
     let ended = writable_side_ended(stream);
-    let errored = readable_hidden_error(stream).is_some();
+    let errored = errored_value(stream).is_some();
     if ended || errored {
         f64::from_bits(TAG_FALSE)
     } else {

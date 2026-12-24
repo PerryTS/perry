@@ -406,11 +406,9 @@ pub(crate) fn new_view(
             offset,
             b"Invalid typed array length",
         );
-        let cell = crate::arena::arena_alloc_gc_old(
-            crate::codegen_abi::BYTES_STORE,
-            8,
-            (brand & !0x20) | 0x20,
-        ) as *mut BufferHeader;
+        let cell =
+            super::header::alloc_cell(crate::codegen_abi::BYTES_STORE, (brand & !0x20) | 0x20)
+                as *mut BufferHeader;
         (*cell).length = length;
         (*cell).capacity = offset;
         (*cell).link = owning;

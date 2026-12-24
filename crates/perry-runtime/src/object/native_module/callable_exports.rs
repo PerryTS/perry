@@ -459,8 +459,7 @@ extern "C" fn buffer_constructor_thunk(
     let buf = if value_js.is_undefined() || value_js.is_null() {
         crate::buffer::js_buffer_alloc(0, 0)
     } else if value_js.is_number() {
-        let size = value as i32;
-        crate::buffer::js_buffer_alloc_unsafe(size)
+        crate::buffer::js_buffer_alloc(crate::buffer::js_buffer_validate_size(value), 0)
     } else {
         let second = crate::value::JSValue::from_bits(encoding_or_offset.to_bits());
         let third = crate::value::JSValue::from_bits(length.to_bits());
@@ -1225,8 +1224,8 @@ fn util_inspect_highlight_regexp_value() -> f64 {
     function
 }
 
-/// shortcut: returns the source unstyled, as every Perry inspect is uncolored;
-/// colorize the groups if `colors: true` output lands.
+/// shortcut: returns the source unstyled, so `colors: true` leaves a RegExp
+/// uncoloured; colour its groups if a program relies on that output.
 extern "C" fn util_inspect_highlight_regexp(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,

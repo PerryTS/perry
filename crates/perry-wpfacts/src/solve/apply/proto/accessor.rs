@@ -271,6 +271,10 @@ impl Model {
                             self.escape(f, r);
                         }
                     }
+                    if builtins::realm_reads_every_key(self, t) {
+                        let r = self.reason("accessor on an object the runtime reads");
+                        self.escape(f, r);
+                    }
                     self.accessor_installed(t, key, f, setter, !objproto);
                 }
             }

@@ -1,0 +1,1 @@
+- An `http2` client session whose connection fails emits `error` before `close`, also while the program waits in a top-level `await`. A top-level `await` now runs the event loop's phases in the same order as the rest of the program. The end of a child's output is no longer held back a turn when its last data arrived in an earlier one, which could put `exit` ahead of it.

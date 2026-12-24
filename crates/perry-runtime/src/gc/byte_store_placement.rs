@@ -9,7 +9,7 @@ pub(crate) enum ByteStorePlacement {
     PoolView { size: u32 },
 }
 /// Recheck this cutoff on the unified B4 layout in REPORT.md.
-pub(crate) const INLINE_MAX: usize = 4096;
+pub(crate) const INLINE_MAX: usize = crate::codegen_abi::BYTES_INLINE_MAX;
 #[cfg(test)]
 thread_local! { static TEST_INLINE_MAX: Cell<Option<usize>> = const { Cell::new(None) }; }
 #[cfg(test)]

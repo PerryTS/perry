@@ -1711,6 +1711,20 @@ unsafe fn decode_dir_show_hidden_option(options_value: f64) -> Option<bool> {
 /// the common scalar shapes (bool, int, number, null/undefined). Returns
 /// `None` when the option is absent so callers can supply a default.
 pub(crate) unsafe fn decode_dir_bool_option(options_value: f64, option_name: &str) -> Option<bool> {
+    let raw = decode_dir_option(options_value, option_name)?;
+    let v = JSValue::from_bits(raw.to_bits());
+    if v.is_bool() {
+        return Some(v.as_bool());
+    }
+    if v.is_number() {
+        let n = v.as_number();
+        return Some(!n.is_nan() && n != 0.0);
+    }
+    Some(!v.is_null() && !v.is_undefined())
+}
+
+/// The value of an own option, as the program wrote it.
+pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) -> Option<f64> {
     let jsval = JSValue::from_bits(options_value.to_bits());
     if !jsval.is_pointer() {
         return None;
@@ -1746,19 +1760,9 @@ pub(crate) unsafe fn decode_dir_bool_option(options_value: f64, option_name: &st
         if key_bytes != target {
             continue;
         }
-        let raw = f64::from_bits(crate::object::js_object_get_key_field(obj_ptr, i as u32).bits());
-        let v = JSValue::from_bits(raw.to_bits());
-        if v.is_bool() {
-            return Some(v.as_bool());
-        }
-        if v.is_number() {
-            let n = v.as_number();
-            return Some(!n.is_nan() && n != 0.0);
-        }
-        if v.is_null() || v.is_undefined() {
-            return Some(false);
-        }
-        return Some(true);
+        return Some(f64::from_bits(
+            crate::object::js_object_get_key_field(obj_ptr, i as u32).bits(),
+        ));
     }
     None
 }
@@ -1779,11 +1783,14 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     // instead of invoking it. The option is overridable via the second arg.
     // Refs #1201.
     let custom_inspect = decode_dir_bool_option(options_value, "customInspect").unwrap_or(false);
-    let getters = decode_dir_bool_option(options_value, "getters").unwrap_or(false);
+    let getters =
+        decode_dir_option(options_value, "getters").map_or(Getters::None, Getters::from_option);
     let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
+    let colors = decode_dir_bool_option(options_value, "colors").unwrap_or(false);
     let settings = InspectSettings {
         depth: max_depth,
+        colors,
         show_hidden,
         custom_inspect,
         getters,

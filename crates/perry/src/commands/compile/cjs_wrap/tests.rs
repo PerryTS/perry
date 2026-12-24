@@ -247,13 +247,21 @@ const load = createRequire(import.meta.url);
 load("node:http"); load( 'crypto', );
 createRequire(import.meta.url)("node:net").createServer();
 loaders[0]("zlib");
+createRequire("file:///main.js")("node:dns");
 // load("vm")
 const text = 'load("tls")';
 load(name); load("a", "b"); load("node:http");
 "#;
     assert_eq!(
         extract_create_require_specifiers(src),
-        ["node:http", "crypto", "node:net", "zlib"]
+        [
+            "node:http",
+            "crypto",
+            "node:net",
+            "zlib",
+            "file:///main.js",
+            "node:dns"
+        ]
     );
     assert!(extract_create_require_specifiers("load(\"http\")").is_empty());
 }
