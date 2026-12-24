@@ -134,6 +134,41 @@ impl<'s> RootedIterArray<'s> {
         }
     }
 
+    /// The first present element in `from..end` of the array as it is now, and
+    /// its index. No program code runs between two holes of a run, so what they
+    /// inherit is asked once per run.
+    ///
+    /// # Safety
+    /// The receiver is the genuine Array passed to [`Self::new`].
+    pub(crate) unsafe fn next_present(&self, from: u32, end: u32) -> Option<(u32, f64)> {
+        let mut index = from;
+        while index < end {
+            let arr = self.arr();
+            if let Some(slot) = Self::dense_slot(arr, index) {
+                return Some((index, slot));
+            }
+            let stored = end.min((*arr).length).min((*arr).capacity);
+            if index < stored
+                && !array_has_element_descriptors_resolved(arr)
+                && !array_index_fast_path_invalid_for(array_object_flags_resolved(arr))
+            {
+                for at in index..stored {
+                    let slot = *array_elements_ptr(arr).add(at as usize);
+                    if slot.to_bits() != crate::value::TAG_HOLE {
+                        return Some((at, slot));
+                    }
+                }
+                index = stored;
+                continue;
+            }
+            if let Some(value) = self.present_beyond_prefix(arr, index) {
+                return Some((index, value));
+            }
+            index += 1;
+        }
+        None
+    }
+
     /// `Get(index)` of the array as it is now, for a walk that keeps the length
     /// it started with.
     ///

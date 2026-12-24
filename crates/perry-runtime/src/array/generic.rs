@@ -800,10 +800,10 @@ pub(super) unsafe fn flatten_element(
 
 /// `Array.prototype.flat` (ECMA-262 §23.1.3.13) with the species resolution:
 /// `ArraySpeciesCreate(O, 0)`, then FlattenIntoArray to `depth` levels.
-pub(super) fn flat_with_species(receiver: f64, depth: u32) -> f64 {
+/// `len` is the receiver's length, read before `depth` was converted.
+pub(super) fn flat_with_species(receiver: f64, len: i64, depth: u32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv_h = scope.root_nanbox_f64(to_object(receiver));
-    let len = al_length(recv_h.get_nanbox_f64());
     let mut sink =
         unsafe { crate::array::species::SpeciesSink::new(&scope, recv_h.get_nanbox_f64(), 0) };
     for k in 0..len {
