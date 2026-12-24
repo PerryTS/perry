@@ -1468,6 +1468,15 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             return dispatch(this_box);
         }
     }
+    // `class X extends v8.Serializer` (and the other codec classes): the
+    // export throws when it is called, and its state goes onto the receiver.
+    if let Some((module, method)) = bound_native_parent.as_ref() {
+        if module == "v8"
+            && crate::object::nm_v8_subclass_init(method, this_box, args_ptr, args_len)
+        {
+            return undef;
+        }
+    }
     // `class C extends Gzip` (any native module constructor whose state the
     // instance carries): the state is attached to the receiver, the receiver
     // is not replaced. The ordinary dispatch below constructed a FRESH native

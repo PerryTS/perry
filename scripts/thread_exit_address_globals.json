@@ -2485,6 +2485,14 @@
   {
    "file": "crates/perry-runtime/src/object/native_module_registry.rs",
    "names": [
+    "NM_V8_SUBCLASS_INIT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The serde_subclass_init NmV8SubclassInitFn fn pointer, its only store in js_nm_install_v8; a code address."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/native_module_registry.rs",
+   "names": [
     "NM_CONST_REGISTRY"
    ],
    "verdict": "no_heap_address",
