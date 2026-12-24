@@ -105,6 +105,7 @@ pub(super) fn register_listener(
     prepend: bool,
 ) {
     ensure_tls_gc_scanner_registered();
+    flow::listener_added(handle, &name);
     let mut all = listeners().lock().unwrap();
     let events = all.entry(handle).or_default();
     let listener = Listener { callback, once };
@@ -120,6 +121,12 @@ pub(super) fn register_listener(
             listeners: vec![listener],
         });
     }
+}
+
+pub(super) fn listens(handle: i64, name: &EventName) -> bool {
+    let all = listeners().lock().unwrap();
+    all.get(&handle)
+        .is_some_and(|events| events.iter().any(|e| &e.name == name))
 }
 
 pub(super) fn clear_listeners(handle: i64) {
@@ -180,6 +187,7 @@ pub unsafe extern "C" fn js_tls_server_remove_listener(
             !event.listeners.is_empty()
         });
     }
+    flow::listener_removed(handle, Some(&name));
     handle
 }
 
@@ -190,11 +198,13 @@ pub unsafe extern "C" fn js_tls_server_remove_listener(
 pub unsafe extern "C" fn js_tls_server_remove_all_listeners(handle: i64, event_bits: i64) -> i64 {
     if event_bits as u64 == TAG_UNDEFINED_BITS {
         clear_listeners(handle);
+        flow::listener_removed(handle, None);
     } else {
         let name = event_name(f64_from_raw_bits(event_bits));
         if let Some(events) = listeners().lock().unwrap().get_mut(&handle) {
             events.retain(|e| e.name != name);
         }
+        flow::listener_removed(handle, Some(&name));
     }
     handle
 }
@@ -256,7 +266,7 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
     // Snapshot before invoking JS. A reentrant emit must not see the same
     // once registration, and removing it must not remove a persistent copy.
-    let callbacks = {
+    let (callbacks, had_once) = {
         let mut all = listeners().lock().unwrap();
         let Some(events) = all.get_mut(&handle) else {
             return false;
@@ -269,12 +279,16 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
             .iter()
             .map(|l| scope.root_nanbox_f64(js_nanbox_pointer(l.callback)))
             .collect();
+        let had_once = list.iter().any(|l| l.once);
         list.retain(|l| !l.once);
         if list.is_empty() {
             events.remove(i);
         }
-        callbacks
+        (callbacks, had_once)
     };
+    if had_once {
+        flow::listener_removed(handle, Some(name));
+    }
     let args = scope.root_nanbox_f64_slice(args);
     let this = JsThis::from_f64(nanbox_handle(handle));
     for cb in callbacks {
@@ -282,6 +296,22 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
         call_value(cb.get_nanbox_f64(), this, &values);
     }
     true
+}
+
+/// Run a listener from the event loop: what it throws is an uncaught exception,
+/// and the events after it still arrive.
+pub(super) fn caught(run: impl FnOnce() -> f64) {
+    if let Err(error) = perry_runtime::exception::catch_js_throw(run) {
+        perry_ext_net::native_transport::uncaught(error);
+    }
+}
+
+/// `emit` from the event loop.
+pub(super) unsafe fn notify(handle: i64, name: &EventName, args: &[f64]) {
+    caught(|| {
+        emit(handle, name, args);
+        undefined()
+    });
 }
 
 pub(super) unsafe fn dispatch_event(handle: i64, method: &str, args: &[f64]) -> f64 {
