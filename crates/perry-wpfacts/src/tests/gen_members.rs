@@ -78,10 +78,6 @@ const HOLES: &[(&str, &str)] = &[
         "function* body(): any { hit(); yield 1; } const g: any = body(); console.log(g[Symbol.iterator]().next().value);",
     ),
     (
-        "the self-iterator read as a value and called",
-        "function* body(): any { hit(); yield 1; } function drive(g: any) { const f = g[Symbol.iterator]; const it = f.call(g); return it.next().value; } console.log(drive(body()));",
-    ),
-    (
         "next read as a value and called",
         "function* body(): any { hit(); yield 1; } const g: any = body(); const n = g.next; console.log(n.call(g).value);",
     ),
@@ -93,6 +89,11 @@ const HOLES: &[(&str, &str)] = &[
 
 /// What already reached the generator: the protocol itself.
 const COVERED: &[(&str, &str)] = &[
+    // The realm declares `[Symbol.iterator]` on the generator's chain.
+    (
+        "the self-iterator read as a value and called",
+        "function* body(): any { hit(); yield 1; } function drive(g: any) { const f = g[Symbol.iterator]; const it = f.call(g); return it.next().value; } console.log(drive(body()));",
+    ),
     ("for-of", "function* body(): any { hit(); yield 1; } for (const x of body()) console.log(x);"),
     ("next", "function* body(): any { hit(); yield 1; } console.log(body().next().value);"),
     ("spread", "function* body(): any { hit(); yield 1; } console.log([...body()].length);"),
@@ -173,12 +174,9 @@ console.log(s, [...inner()].length);
 /// `yield*` is no plain step: its lowering gets the delegate's iterator
 /// through the inherited `[Symbol.iterator]` (GetIterator, ECMA-262 7.4.3)
 /// and pulls with the delegate's captured `next` only when `typeof next
-/// === "function"` (`perry-transform` `generator/linearize.rs`). With the
-/// rules that arm runs and the IterResults of its pulls reach `outer`'s
-/// values; without them the inherited member reads no value, `typeof` of
-/// it is no type name, and the arm never runs (the yielded values still
-/// arrive by the other route). Before R-TYPEOF-STR `typeof` was any
-/// String, which kept that arm open in the control too and hid it.
+/// === "function"` (`perry-transform` `generator/linearize.rs`). That arm
+/// runs and the IterResults of its pulls reach `outer`'s values. The realm's
+/// declared chain gives the inherited member, with the rules and without.
 #[test]
 fn yield_star_reaches_the_delegate_through_its_inherited_members() {
     let src = r#"
@@ -208,10 +206,9 @@ console.log(s);
         off.iter().all(|r| on.contains(r)),
         "the control adds nothing: {off:?} vs {on:?}"
     );
-    let extra: Vec<_> = on.iter().filter(|r| !off.contains(r)).collect();
     assert!(
-        !extra.is_empty() && extra.iter().all(|r| r.starts_with("obj:IterResult@")),
-        "with the rules the delegate's pulls add their IterResults: {extra:?}"
+        on.iter().any(|r| r.starts_with("obj:IterResult@")),
+        "the delegate's pulls add their IterResults: {on:?}"
     );
 }
 

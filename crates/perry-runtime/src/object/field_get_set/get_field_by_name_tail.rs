@@ -952,6 +952,10 @@ pub(crate) fn get_field_by_name_object_tail(
                 // An own accessor replaces the stored constructor data slot.
                 // Let the ordinary getter path below run before synthesis.
                 && get_accessor_descriptor(obj as usize, "constructor").is_none()
+                // A class object is no instance of its template: it inherits
+                // `constructor` from the class it extends, or from
+                // `%Function.prototype%`.
+                && !super::super::is_class_object_ptr(obj as *const u8)
             {
                 if let Some(v) = super::class_object_props::instance_constructor_value(obj, key) {
                     return v;
