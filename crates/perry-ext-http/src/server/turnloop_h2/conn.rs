@@ -206,8 +206,8 @@ pub(crate) struct ClientTls {
     pub(crate) servername: String,
     /// Node's `rejectUnauthorized`. `false` accepts any certificate.
     pub(crate) verify: bool,
-    /// Node's `ca`, as PEM blobs. `None` keeps the platform roots.
-    pub(crate) ca: Option<Vec<Vec<u8>>>,
+    /// What the secure context of the options decides.
+    pub(crate) context: perry_ext_net::ClientContext,
 }
 
 pub(crate) struct H2Conn {
@@ -684,7 +684,7 @@ fn on_connect(id: i64) {
                 &tls.servername,
                 tls.verify,
                 client_alpn(),
-                tls.ca,
+                tls.context,
             );
             let output = with_owned(id, |conn| {
                 let mut session = session?;

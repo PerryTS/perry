@@ -180,6 +180,11 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code.
 - TLS options of an `https.Agent` win over the same options of the request.
+- A `secureContext` replaces the options that `tls.createSecureContext` takes, such
+  as `ca`, `cert`, `key` and the versions: the same options beside it do nothing.
+- `minVersion`, `maxVersion`, `secureProtocol`, `tls.DEFAULT_MIN_VERSION` and
+  `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
+  1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
 
 `socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
 receives have an `issuerCertificate`: the issuer among the certificates the

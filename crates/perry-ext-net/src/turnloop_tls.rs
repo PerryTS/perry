@@ -661,14 +661,13 @@ pub fn node_code(error: &rustls::Error) -> &'static str {
 /// Construct a pure client codec for an independently owned phase-C transport.
 /// The caller stores this session in its existing connection record and owns
 /// all driver submissions; this function has no transport or JS side effects.
-/// Without a `ca` the platform's roots are trusted; an empty one trusts nothing.
 pub fn open_client_session(
     servername: &str,
     verify: bool,
     alpn: Vec<Vec<u8>>,
-    ca: Option<Vec<Vec<u8>>>,
+    context: crate::ClientContext,
 ) -> Result<TlsSession, String> {
-    let config = crate::tls::TlsClientConfigData::for_alpn(alpn, ca);
+    let config = crate::tls::TlsClientConfigData::for_alpn(alpn, context);
     let config = crate::tls::build_client_config(verify, Some(&config))?;
     TlsSession::client(config, server_name(servername)?)
 }

@@ -830,7 +830,12 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
 /// string-URL requests / plain http (parse yields the default).
 unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
     unsafe {
-        let mut tls = tls_client::parse_tls_options(opts_f64);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(opts_f64);
+        // First: `parse_tls_options` returns a raw address.
+        let version_mask = perry_ext_net::ClientContext::default_versions();
+        let mut tls = tls_client::parse_tls_options(options.get());
+        tls.context.version_mask = version_mask;
         let agent_handle =
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
                 .unwrap_or(0);

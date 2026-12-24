@@ -157,22 +157,37 @@ pub unsafe extern "C" fn js_node_http2_connect(
             perry_ffi::ErrorKind::TypeError,
         );
         }
-        let authority = jsvalue_to_owned_string(authority_f64)
-            .unwrap_or_else(|| "http://localhost:80".to_string());
         let callback = if listener != 0 {
             listener
         } else {
             closure_arg(Some(options_f64))
         };
+        // Reading the authority or an option can collect and move the others.
+        let roots = perry_ffi::TransientRootScope::enter();
+        let callback = roots.root_addr(callback);
+        let given = JsValue::from_bits(options_f64.to_bits()).is_pointer()
+            && closure_arg(Some(options_f64)) == 0;
+        let options = roots.root_nanbox(match given {
+            true => options_f64,
+            false => f64::from_bits(JsValue::UNDEFINED.bits()),
+        });
+        let authority = jsvalue_to_owned_string(authority_f64)
+            .unwrap_or_else(|| "http://localhost:80".to_string());
         let secure = authority.starts_with("https:");
         let (host, port, host_port) = parse_authority(&authority);
+        // A bad option throws, so the session does not exist yet.
+        let tls = secure.then(|| crate::server::turnloop_h2::ClientTls {
+            servername: client_servername(options.get()).unwrap_or_else(|| host.clone()),
+            verify: client_reject_unauthorized(options.get()),
+            context: perry_ext_net::ClientContext::read(options.get()),
+        });
         let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
         let mut listeners = HashMap::new();
-        if callback != 0 {
+        if callback.get() != 0 {
             listeners
                 .entry("connect".to_string())
                 .or_insert_with(Vec::new)
-                .push(callback);
+                .push(callback.get());
         }
         let session_handle = register_handle(Http2SessionHandle {
             activity_count: crate::server::server::activity::new_session_count(true),
@@ -210,14 +225,6 @@ pub unsafe extern "C" fn js_node_http2_connect(
         // real multiplexed streams. `connect_client` installs the TLS client session
         // for `https://`, with `h2` in ALPN.
         if crate::server::turnloop_h2::enabled() {
-            // Each option read can collect and move the options object.
-            let roots = perry_ffi::TransientRootScope::enter();
-            let options = roots.root_nanbox(options_f64);
-            let tls = secure.then(|| crate::server::turnloop_h2::ClientTls {
-                servername: client_servername(options.get()).unwrap_or_else(|| host.clone()),
-                verify: client_reject_unauthorized(options.get()),
-                ca: client_ca_material(options.get()),
-            });
             if let Some(conn_id) =
                 crate::server::turnloop_h2::connect_client(session_handle, &host, port, tls)
             {
@@ -283,59 +290,6 @@ unsafe fn client_servername(options: f64) -> Option<String> {
     jsvalue_to_owned_string(f64::from_bits(value.bits())).filter(|name| !name.is_empty())
 }
 
-/// `options.ca` — a PEM string, a Buffer, or an array of either.
-///
-/// Node's `ca` REPLACES the platform roots rather than adding to them. A falsy
-/// one is absent and keeps them; `[]` trusts nothing.
-unsafe fn client_ca_material(options: f64) -> Option<Vec<Vec<u8>>> {
-    unsafe {
-        unsafe extern "C" {
-            fn js_is_truthy(value: f64) -> i32;
-        }
-        let value = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "ca");
-        if js_is_truthy(f64::from_bits(value.bits())) == 0 {
-            return None;
-        }
-        let mut out = Vec::new();
-        let array = value.as_pointer::<perry_ffi::ArrayHeader>();
-        if !array.is_null() && is_js_array(value) {
-            let len = perry_ffi::js_array_length(array);
-            for index in 0..len {
-                out.push(pem_bytes(perry_ffi::js_array_get(array, index)));
-            }
-            return Some(out);
-        }
-        out.push(pem_bytes(value));
-        Some(out)
-    }
-}
-
-unsafe fn is_js_array(value: JsValue) -> bool {
-    unsafe {
-        unsafe extern "C" {
-            fn js_array_is_array(value: f64) -> f64;
-        }
-        JsValue::from_bits(js_array_is_array(f64::from_bits(value.bits())).to_bits()).to_bool()
-    }
-}
-
-/// One PEM blob, from a string or a Buffer; any other value is an empty blob, so
-/// a bad `ca` trusts nothing rather than falling back to the platform roots.
-///
-/// The Buffer read goes through the **canonical runtime registry**: this crate
-/// is a separately linked archive and cannot see a Buffer the program runtime
-/// allocated, which is exactly what `fs.readFileSync` returns.
-unsafe fn pem_bytes(value: JsValue) -> Vec<u8> {
-    // `jsvalue_to_owned_string` answers an object with its JSON, not its bytes.
-    if value.is_any_string() {
-        return jsvalue_to_owned_string(f64::from_bits(value.bits()))
-            .unwrap_or_default()
-            .into_bytes();
-    }
-    perry_ffi::bytes::no_gc(|scope| perry_ffi::bytes::borrow(value, scope).map(<[u8]>::to_vec))
-        .unwrap_or_default()
-}
-
 /// `(host, port, host:port)` for an `http2.connect` authority.
 ///
 /// The default port follows the SCHEME: 443 for `https:`, 80 for `http:`.
@@ -374,31 +328,6 @@ pub(crate) fn parse_authority(authority: &str) -> (String, u16, String) {
 pub(crate) mod tests {
     use super::*;
 
-    /// `http2.connect(url, { ca: fs.readFileSync(path) })` hands over a Buffer,
-    /// and its bytes are the PEM, not the Buffer's JSON.
-    #[test]
-    fn a_buffer_ca_yields_its_bytes() {
-        let pem = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
-        let value = JsValue::from_object_ptr(perry_ffi::alloc_buffer(pem));
-        assert!(
-            !value.is_any_string(),
-            "fixture must be a Buffer, not a string"
-        );
-        assert_eq!(unsafe { pem_bytes(value) }, pem.to_vec());
-    }
-
-    /// An empty Buffer or a non-PEM value stays an empty blob: an explicit
-    /// `ca` never falls back to the platform roots.
-    #[test]
-    fn an_empty_or_invalid_ca_trusts_nothing() {
-        let empty = JsValue::from_object_ptr(perry_ffi::alloc_buffer(&[]));
-        assert_eq!(unsafe { pem_bytes(empty) }, Vec::<u8>::new());
-        assert_eq!(
-            unsafe { pem_bytes(JsValue::from_bits(1.0f64.to_bits())) },
-            Vec::<u8>::new()
-        );
-    }
-
     /// The options object of `http2.connect(url, { ca })`.
     fn ca_of(ca: JsValue) -> Option<Vec<Vec<u8>>> {
         let scope = perry_ffi::TransientRootScope::enter();
@@ -406,8 +335,16 @@ pub(crate) mod tests {
         let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         unsafe {
             perry_ffi::runtime_set(options.get(), b"ca", ca.get());
-            client_ca_material(options.get())
+            perry_ext_net::ClientContext::read(options.get()).ca
         }
+    }
+
+    /// A Buffer, what `fs.readFileSync` returns, gives its bytes and not its JSON.
+    #[test]
+    fn a_buffer_ca_yields_its_bytes() {
+        let pem = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        let value = JsValue::from_object_ptr(perry_ffi::alloc_buffer(pem));
+        assert_eq!(ca_of(value), Some(vec![pem.to_vec()]));
     }
 
     #[test]
@@ -422,6 +359,8 @@ pub(crate) mod tests {
         }
         let empty = JsValue::from_object_ptr(unsafe { perry_ffi::js_array_alloc(0) });
         assert_eq!(ca_of(empty), Some(Vec::new()));
+        let empty = JsValue::from_object_ptr(perry_ffi::alloc_buffer(&[]));
+        assert_eq!(ca_of(empty), Some(vec![Vec::new()]));
     }
 
     /// The events queued for one handle, without draining the global queue —

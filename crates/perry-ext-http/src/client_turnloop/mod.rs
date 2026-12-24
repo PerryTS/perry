@@ -298,7 +298,8 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         // `createConnection`, which may be stricter than the request's.
         let own = asked.map(|options| unsafe {
             tunnel = env_proxy::target(options.get());
-            let own = crate::tls_client::parse_tls_options(options.get());
+            let mut own = crate::tls_client::parse_tls_options(options.get());
+            own.apply_context(options.get());
             perry_ffi::with_handle_mut::<ClientRequestHandle, _, _>(
                 request.request_handle,
                 |req| req.tls = own.clone(),
@@ -384,9 +385,19 @@ pub(crate) fn dispatch(request: Request<'_>) -> Route {
     let outbound = match prepare(request) {
         Ok(outbound) => outbound,
         Err(error_message) => {
-            push_event(PendingHttpEvent::Error {
-                request_handle,
-                error_message,
+            let coded = error_message
+                .split_once(": ")
+                .filter(|(code, _)| code.starts_with("ERR_"));
+            push_event(match coded {
+                Some((code, message)) => PendingHttpEvent::CodedError {
+                    request_handle,
+                    code: code.into(),
+                    message: message.into(),
+                },
+                None => PendingHttpEvent::Error {
+                    request_handle,
+                    error_message,
+                },
             });
             return Route::Refused;
         }
