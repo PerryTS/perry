@@ -117,11 +117,14 @@ struct TempFilePolicy {
     /// is a parameter rather than an env probe buried in plan construction; it
     /// deliberately does **not** affect cleanup (see `TEMP_NONCE_COUNTER`).
     debug_symbols: bool,
+    /// `-O3` for this input, whatever the size-oriented default is.
+    for_speed: bool,
 }
 
 impl TempFilePolicy {
     fn from_env() -> Self {
         Self {
+            for_speed: false,
             keep: env::var_os("PERRY_LLVM_KEEP_IR").is_some(),
             debug_symbols: env::var_os("PERRY_DEBUG_SYMBOLS").is_some(),
         }
@@ -401,6 +404,16 @@ fn size_function_attrs_for_opt_flag(flag: &str) -> &'static str {
 /// Share the driver's exact option resolution with both IR renderers.
 pub(crate) fn application_size_function_attrs() -> &'static str {
     size_function_attrs_for_opt_flag(application_opt_flag_from_env())
+}
+
+impl ClangCompilePlan {
+    fn optimize_for_speed(&mut self) {
+        for args in [&mut self.clang_args, &mut self.analysis_clang_args] {
+            for arg in args.iter_mut().filter(|arg| arg.starts_with("-O")) {
+                *arg = "-O3".to_string();
+            }
+        }
+    }
 }
 
 fn build_clang_compile_plan(
@@ -832,6 +845,29 @@ fn compile_ll_to_object_with_native_roots(
     )
 }
 
+/// The target a compile without an explicit one is for.
+pub fn host_triple() -> String {
+    crate::codegen::default_target_triple()
+}
+
+/// The object of a native file: optimized for speed, with no garbage-collector
+/// step. `PERRY_LL_OPT_LEVEL` still wins.
+pub fn compile_native_mode_object(ll_text: String, target_triple: Option<&str>) -> Result<Vec<u8>> {
+    let tmp_dir = env::temp_dir();
+    reap_stale_llvm_scratch_once(&tmp_dir);
+    compile_input_to_object_in_with_retention(
+        &tmp_dir,
+        std::borrow::Cow::Owned(ll_text),
+        target_triple,
+        TempFilePolicy {
+            for_speed: env::var_os("PERRY_LL_OPT_LEVEL").is_none(),
+            ..TempFilePolicy::from_env()
+        },
+        false,
+        &PROCESS_FAILURE_RETENTION,
+    )
+}
+
 /// `compile_ll_to_object` with the temp root and the file-lifetime policy as
 /// arguments instead of process state.
 ///
@@ -1005,7 +1041,7 @@ fn compile_ll_inprocess_in(
     );
     // Use the same optimization, CPU-tuning, and inline-hint plan as the clang
     // path so the backends cannot drift independently.
-    let plan = build_clang_compile_plan(
+    let mut plan = build_clang_compile_plan(
         PathBuf::from("(in-process)"),
         paths.ll_path.clone(),
         paths.obj_path.clone(),
@@ -1013,6 +1049,9 @@ fn compile_ll_inprocess_in(
         policy.debug_symbols,
         native_roots,
     );
+    if policy.for_speed {
+        plan.optimize_for_speed();
+    }
     // #7131 parity: the module identifier is the content-addressed basename,
     // the only name that can reach the object bytes.
     let module_name = paths
@@ -1250,7 +1289,7 @@ fn compile_input_to_object_in_with_retention(
     drop(ll_text);
     let failed_scratch = FailedScratch::new(&scratch_dir, &ll_path, policy.keep, failure_retention);
 
-    let plan = build_clang_compile_plan(
+    let mut plan = build_clang_compile_plan(
         clang.clone(),
         ll_path.clone(),
         obj_path.clone(),
@@ -1258,6 +1297,9 @@ fn compile_input_to_object_in_with_retention(
         policy.debug_symbols,
         native_roots,
     );
+    if policy.for_speed {
+        plan.optimize_for_speed();
+    }
 
     // Pre-flight probe: capture clang's default Target: line once per process,
     // so we can warn early if it disagrees with the IR's triple in a way that

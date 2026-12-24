@@ -116,6 +116,7 @@ pub mod module;
 pub mod nanbox;
 #[cfg(feature = "llvm-inprocess")]
 pub mod native_emit;
+pub mod native_mode;
 /// Coverage for the native-roots (RS4GC statepoint) lowering that ships —
 /// #7502. Test-only; see the module docs for what it asserts and why the
 /// shadow-pinned suites are not a substitute.
