@@ -1089,7 +1089,8 @@ pub extern "C" fn js_microtasks_pending() -> i32 {
     if crate::thread_hook_slots::js_thread_has_pending() != 0 {
         return 1;
     }
-    if crate::builtins::queued_microtasks_pending() {
+    // A held checkpoint still owes its rejection reports.
+    if crate::builtins::queued_microtasks_pending() || microtasks::checkpoint_held() {
         return 1;
     }
     // Undelivered FinalizationRegistry cleanup jobs from an automatic GC

@@ -154,22 +154,22 @@ pub(crate) fn run_process_exit_sequence(publish: Option<i32>) -> i32 {
 }
 
 /// The exit sequence of an uncaught error, which leaves with `code` unless an
-/// `exit` listener sets another. An error an `exit` listener throws here is
-/// dropped, as Node does. When the uncaught error came from an `exit` listener,
-/// the exit under way keeps the status it has.
+/// `exit` listener sets another; clearing `process.exitCode` sets none. An error
+/// an `exit` listener throws here is dropped, as Node does. When the uncaught
+/// error came from an `exit` listener, the exit under way keeps the status it
+/// has.
 pub(crate) fn run_fatal_exit_sequence(code: i32) -> i32 {
-    if crate::os_hook_slots::process_exit_event_emitted() {
-        let set = JSValue::from_bits(js_process_exit_code_get().to_bits());
-        return if set.is_undefined() || set.is_null() {
-            code
-        } else {
-            js_process_pending_exit_code()
-        };
-    }
-    if crate::exception::trap(|| run_process_exit_sequence(Some(code))).is_none() {
+    if !crate::os_hook_slots::process_exit_event_emitted()
+        && crate::exception::trap(|| run_process_exit_sequence(Some(code))).is_none()
+    {
         crate::exception::js_clear_exception();
     }
-    js_process_pending_exit_code()
+    let set = JSValue::from_bits(js_process_exit_code_get().to_bits());
+    if set.is_undefined() || set.is_null() {
+        code
+    } else {
+        js_process_pending_exit_code()
+    }
 }
 
 /// The natural-drain form of `run_process_exit_sequence`, called from the
