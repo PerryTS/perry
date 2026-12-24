@@ -739,6 +739,12 @@ pub extern "C" fn perry_poll() -> i32 {
     }
 }
 
+/// The stdlib half of [`perry_poll`].
+pub(crate) fn run_stdlib_pump() {
+    // SAFETY: see `perry_poll`.
+    unsafe { js_run_stdlib_pump() };
+}
+
 /// Returns 1 if the host should keep the event loop alive — anything
 /// pending across all of Perry's internal queues. Use as the gate for
 /// `ControlFlow::Wait` vs `ControlFlow::Poll` in winit, or the equivalent

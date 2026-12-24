@@ -1094,7 +1094,7 @@ fn lower_module(
         llmod.declare_function(
             "js_async_module_entry_reporting",
             crate::types::VOID,
-            &[I64],
+            &[I64, I32],
         );
         for prefix in opts.dynamic_import_path_to_prefix.values() {
             if !prefix.starts_with("__node_submod__") && !prefix.starts_with("__native_mod__") {

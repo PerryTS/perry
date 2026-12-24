@@ -1541,31 +1541,31 @@ pub(super) fn compile_module_entry(
                 ctx.block()
                     .call_void("js_snap_entry_module", &[(I32, worker)]);
             }
+            let esm = entry_evaluates_as_esm(hir, cross_module);
+            let esm_arg = if esm { "1" } else { "0" };
             if trapped_entry {
                 let evaluate = format!(
                     "ptrtoint (ptr @{} to i64)",
                     entry_evaluate_name(module_prefix)
                 );
-                let esm = if entry_evaluates_as_esm(hir, cross_module) {
-                    "1"
-                } else {
-                    "0"
-                };
                 ctx.block()
-                    .call_void("js_run_entry", &[(I64, &evaluate), (I32, esm)]);
+                    .call_void("js_run_entry", &[(I64, &evaluate), (I32, esm_arg)]);
             } else if cross_module.program_has_tla {
-                if entry_evaluates_as_esm(hir, cross_module) {
+                if esm {
                     ctx.block().call_void("js_mark_entry_module_esm", &[]);
                 }
                 let record =
                     ctx.block()
                         .call(I64, &format!("{}__async_record", module_prefix), &[]);
-                let run = if cross_module.app_metadata.may_take_uncaught {
-                    "js_async_module_entry_reporting"
+                if cross_module.app_metadata.may_take_uncaught {
+                    ctx.block().call_void(
+                        "js_async_module_entry_reporting",
+                        &[(I64, &record), (I32, esm_arg)],
+                    );
                 } else {
-                    "js_async_module_entry"
-                };
-                ctx.block().call_void(run, &[(I64, &record)]);
+                    ctx.block()
+                        .call_void("js_async_module_entry", &[(I64, &record)]);
+                }
             } else {
                 ctx.block()
                     .call_void(&format!("{}__init", module_prefix), &[]);
