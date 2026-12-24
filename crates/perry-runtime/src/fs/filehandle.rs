@@ -1283,7 +1283,15 @@ pub(crate) extern "C" fn filehandle_write_file_impl(
     };
     // Node does NOT rewind/truncate on FileHandle#writeFile. The live file
     // position advances naturally, while append-mode descriptors still append.
-    match unsafe { write_file_to_fd_result(fd, data, options, false) } {
+    write_file_to_handle(fd, data, options, false)
+}
+
+/// What an option getter or the iterable throws rejects the promise too.
+fn write_file_to_handle(fd: i32, data: f64, options: f64, append: bool) -> f64 {
+    let written = crate::exception::catch_js_throw(|| unsafe {
+        write_file_to_fd_result(fd, data, options, append)
+    });
+    match written.and_then(|written| written) {
         Ok(()) => promise_undefined_fs(),
         Err(err) => promise_rejected_fs(err),
     }
@@ -1299,10 +1307,7 @@ pub(crate) extern "C" fn filehandle_append_file_impl(
         Ok(fd) => fd,
         Err(rejection) => return rejection,
     };
-    match unsafe { write_file_to_fd_result(fd, data, options, true) } {
-        Ok(()) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err),
-    }
+    write_file_to_handle(fd, data, options, true)
 }
 
 pub(crate) extern "C" fn filehandle_read_impl(

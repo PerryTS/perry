@@ -239,6 +239,11 @@ fn settle_write_file_value(value: f64) -> Result<f64, f64> {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
+    // It can reject while the loop runs below, with no reaction attached: the
+    // write consumes the rejection as its own failure.
+    crate::promise::js_promise_mark_internally_handled(
+        crate::value::js_nanbox_get_pointer(value) as *mut crate::promise::Promise
+    );
     for _ in 0..10_000 {
         let current = value_handle.get_nanbox_f64();
         if crate::promise::js_value_is_promise(current) == 0 {
@@ -251,11 +256,7 @@ fn settle_write_file_value(value: f64) -> Result<f64, f64> {
         unsafe {
             match (*promise).state {
                 crate::promise::PromiseState::Fulfilled => return Ok((*promise).value),
-                crate::promise::PromiseState::Rejected => {
-                    // The write consumes this rejection as its own failure.
-                    crate::promise::mark_rejection_handled(promise);
-                    return Err((*promise).reason);
-                }
+                crate::promise::PromiseState::Rejected => return Err((*promise).reason),
                 crate::promise::PromiseState::Pending => {}
             }
         }
