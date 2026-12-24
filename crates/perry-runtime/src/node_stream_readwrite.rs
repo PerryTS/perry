@@ -1012,8 +1012,16 @@ pub(super) fn readable_chunks_nonempty(stream: f64) -> bool {
     is_single_chunk_value(chunks)
 }
 
+/// The error of a stream that has emitted 'error'.
 pub(super) fn readable_hidden_error(value: f64) -> Option<f64> {
     get_hidden_value(value, hidden_error_key())
+}
+
+/// node's `errored`: set by `destroy(err)` itself, before 'error' is emitted.
+/// Code that would stop listening for the event asks
+/// [`readable_hidden_error`] instead, or nobody would hear it.
+pub(super) fn errored_value(stream: f64) -> Option<f64> {
+    readable_hidden_error(stream).or_else(|| get_hidden_value(stream, Slot::DestroyError))
 }
 
 pub(super) fn stream_hidden_ended(value: f64) -> bool {
@@ -2026,4 +2034,5 @@ mod finish;
 pub(super) use finish::{
     schedule_pending_writable_finish_if_ready, schedule_writable_finish,
     schedule_writable_finish_then_transform_end, set_pending_writable_finish_callback,
+    take_pending_writable_finish_callback,
 };

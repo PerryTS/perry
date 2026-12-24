@@ -374,7 +374,7 @@ fn common_field(stream: f64, field: &str) -> f64 {
         "destroyed" => bool_bits(stream_destroyed(stream)),
         "closed" => bool_bits(has_truthy_hidden(stream, Slot::Closed)),
         "closeEmitted" => bool_bits(has_truthy_hidden(stream, STREAM_CLOSE_EMITTED_KEY)),
-        "errored" => readable_hidden_error(stream).unwrap_or(f64::from_bits(TAG_NULL)),
+        "errored" => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
         "errorEmitted" => bool_bits(readable_hidden_error(stream).is_some()),
         "emitClose" => bool_bits(stream_emit_close_enabled(stream)),
         "autoDestroy" => bool_bits(stream_auto_destroy_enabled(stream)),

@@ -118,7 +118,7 @@ pub(in crate::node_stream) fn set_pending_writable_finish_callback(
     set_hidden_value(stream, hidden_writable_pending_finish_callback_key(), value);
 }
 
-fn take_pending_writable_finish_callback(stream: f64) -> Option<f64> {
+pub(in crate::node_stream) fn take_pending_writable_finish_callback(stream: f64) -> Option<f64> {
     let value = get_hidden_value(stream, hidden_writable_pending_finish_callback_key());
     set_hidden_value(
         stream,

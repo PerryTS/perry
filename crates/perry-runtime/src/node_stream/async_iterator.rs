@@ -307,6 +307,17 @@ fn iterator_set_stream_ended(iterator: f64) {
     );
 }
 
+/// `destroy()` came before 'end'. node's iterator takes no chunk from such a
+/// stream, not even a buffered one: it waits for 'error' or 'close'.
+fn iterator_source_was_cut(iterator: f64) -> bool {
+    !iterator_stream_ended(iterator)
+        && get_hidden_value(
+            iterator,
+            crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+        )
+        .is_some_and(stream_destroyed)
+}
+
 fn iterator_stored_error(iterator: f64) -> Option<f64> {
     get_hidden_value(
         iterator,
@@ -421,7 +432,7 @@ extern "C" fn ns_readable_iter_on_data(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let iterator = iterator_from_listener(closure);
-    if iterator_is_done(iterator) {
+    if iterator_is_done(iterator) || iterator_source_was_cut(iterator) {
         return f64::from_bits(TAG_UNDEFINED);
     }
     if let Some(pending) = iterator_shift_pending(iterator) {
@@ -648,8 +659,9 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
     }
 
     // Already-terminal-before-attach: no future event will reach our listeners,
-    // so seed the terminal state directly.
-    if !readable_chunks_nonempty(stream) {
+    // so seed the terminal state directly. A destroyed stream hands out no more
+    // chunks, and a listener that threw may have kept 'close' from being emitted.
+    if stream_destroyed(stream) || !readable_chunks_nonempty(stream) {
         if let Some(err) = readable_hidden_error(stream) {
             iterator_set_error(iterator, err);
             return;
@@ -657,6 +669,20 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
     }
     // A `net.Socket` (child pipes included) keeps its EOF in its own payload
     // state, which only its public `readableEnded` getter exposes.
+    if stream_destroyed(stream)
+        && !has_truthy_hidden(stream, hidden_end_emitted_key())
+        && !has_truthy_hidden(stream, super::state_view::STREAM_CLOSE_EMITTED_KEY)
+    {
+        // 'error' and 'close' are still to come, and the listeners are there.
+        // Only a stream with `emitClose: false` and no error will emit neither.
+        if !stream_emit_close_enabled(stream) && errored_value(stream).is_none() {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let iterator = scope.root_nanbox_f64(iterator);
+            let reason = pipeline_premature_close_error();
+            iterator_set_error(iterator.get_nanbox_f64(), reason);
+        }
+        return;
+    }
     if has_truthy_hidden(stream, hidden_end_emitted_key())
         || stream_destroyed(stream)
         || crate::value::js_is_truthy(
@@ -831,9 +857,12 @@ extern "C" fn ns_readable_iterator_next(
     iterator_ensure_attached(iterator.get_nanbox_f64(), stream.get_nanbox_f64());
 
     // A chunk is already buffered → resolve immediately.
-    if let Some(chunk) = iterator_dequeue(iterator.get_nanbox_f64()) {
-        note_yield(iterator.get_nanbox_f64());
-        return readable_iterator_chunk_result(chunk);
+    let cut = iterator_source_was_cut(iterator.get_nanbox_f64());
+    if !cut {
+        if let Some(chunk) = iterator_dequeue(iterator.get_nanbox_f64()) {
+            note_yield(iterator.get_nanbox_f64());
+            return readable_iterator_chunk_result(chunk);
+        }
     }
 
     if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
@@ -864,7 +893,9 @@ extern "C" fn ns_readable_iterator_next(
     let promise = crate::promise::js_promise_new();
     let promise = scope.root_raw_mut_ptr(promise);
     promise.with_mut_ptr(|p| iterator_push_pending(iterator.get_nanbox_f64(), p));
-    resume_iterator_source(stream.get_nanbox_f64());
+    if !cut {
+        resume_iterator_source(stream.get_nanbox_f64());
+    }
     promise.with_const_ptr(box_pointer)
 }
 

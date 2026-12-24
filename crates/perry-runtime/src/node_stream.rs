@@ -484,7 +484,24 @@ extern "C" fn ns_writable_finish_microtask(
         hidden_finish_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if !has_truthy_hidden(stream, hidden_finish_emitted_key()) {
+    let destroyed = stream_destroyed(stream);
+    // node's `needFinish`: an error or `destroy()` since `end()` cancels
+    // `finish`, unless a `_final` (a Transform always has one) completed.
+    let errored =
+        destroyed || (!stream_auto_destroy_enabled(stream) && errored_value(stream).is_some());
+    let cancelled = errored
+        && !is_transform_stream(stream)
+        && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
+    if cancelled {
+        if is_callable_value(callback) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let stream = scope.root_nanbox_f64(stream);
+            let callback = scope.root_nanbox_f64(callback);
+            let err = errored_value(stream.get_nanbox_f64())
+                .unwrap_or_else(|| write_state::writable_destroyed_error("end"));
+            call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), &[err]);
+        }
+    } else if !has_truthy_hidden(stream, hidden_finish_emitted_key()) {
         set_hidden_value(
             stream,
             hidden_finish_emitted_key(),
@@ -496,6 +513,10 @@ extern "C" fn ns_writable_finish_microtask(
         }
         let finish = literal_string_value(b"finish");
         emit_stream_event_via_method(rooted.get_nanbox_f64(), finish);
+        // `destroy()` has queued its own `close`.
+        if destroyed {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
         let stream = rooted.get_nanbox_f64();
         let readable_done = get_hidden_value(stream, hidden_readable_flag_key()).is_none()
             || has_truthy_hidden(stream, hidden_end_emitted_key());
@@ -1248,7 +1269,7 @@ extern "C" fn ns_write3(
     cb: f64,
 ) -> f64 {
     let stream = this_value(closure, this);
-    write_writable_chunk(stream, chunk, enc, cb)
+    write_program_chunk(stream, chunk, enc, cb)
 }
 
 extern "C" fn ns_end3(
@@ -1558,7 +1579,8 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
     let (chunk, encoding, callback) = normalize_end_args(chunk, encoding, cb);
     let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
     if has_end_chunk(chunk) {
-        let _ = write_writable_chunk(stream, chunk, encoding, f64::from_bits(TAG_UNDEFINED));
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let _ = write_program_chunk(rooted.get_nanbox_f64(), chunk, encoding, undefined);
     }
     flush_writable_buffered(rooted.get_nanbox_f64());
     let stream = rooted.get_nanbox_f64();
@@ -1780,8 +1802,7 @@ pub extern "C" fn js_node_stream_method_closed(stream_handle: i64) -> f64 {
 /// `stream.errored` property getter on typed stream instances.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_errored(stream_handle: i64) -> f64 {
-    readable_hidden_error(stream_value_from_handle(stream_handle))
-        .unwrap_or(f64::from_bits(TAG_NULL))
+    errored_value(stream_value_from_handle(stream_handle)).unwrap_or(f64::from_bits(TAG_NULL))
 }
 
 /// `stream.readableDidRead` property getter on typed readable-side instances.
@@ -1808,7 +1829,7 @@ pub extern "C" fn js_node_stream_method_writable(stream_handle: i64) -> f64 {
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let unavailable = writable_side_ended(stream) || readable_hidden_error(stream).is_some();
+    let unavailable = writable_side_ended(stream) || errored_value(stream).is_some();
     f64::from_bits(if unavailable { TAG_FALSE } else { TAG_TRUE })
 }
 
@@ -1917,7 +1938,7 @@ pub extern "C" fn js_node_stream_method_write(
     if let Some(result) = crate::fs_hook_slots::utf8_stream_write_value(stream, chunk) {
         return result;
     }
-    write_writable_chunk(stream, chunk, enc, cb)
+    write_program_chunk(stream, chunk, enc, cb)
 }
 
 #[unsafe(no_mangle)]

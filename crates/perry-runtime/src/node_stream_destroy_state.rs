@@ -104,6 +104,17 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     // queued: the native memory returns at once, not at the next sweep, and
     // a still-queued step finds the stream destroyed (STREAM-PAYLOAD §2).
     super::native_hooks::release_on_destroy(stream);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = [stream, err].map(|value| scope.root_nanbox_f64(value));
+    // node's `destroy(err)`: `errored` reads the first error at once.
+    if err.to_bits() != TAG_UNDEFINED
+        && err.to_bits() != TAG_NULL
+        && super::errored_value(stream).is_none()
+    {
+        set_hidden_value(stream, Slot::DestroyError, err);
+    }
+    super::write_state::queue_error_buffer(rooted[0].get_nanbox_f64());
+    let [stream, err] = rooted.map(|value| value.get_nanbox_f64());
     if let Some(destroy) = get_hidden_value(stream, super::STREAM_DESTROY_KEY) {
         if super::is_callable_value(destroy) {
             let cb = js_closure_alloc(
