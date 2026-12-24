@@ -109,8 +109,8 @@ pub(crate) use namespace_builders::{
     native_namespace_or_create,
 };
 pub(crate) use namespace_prototype::{
-    native_module_namespace_default_prototype, native_module_namespace_initial_prototype,
-    native_module_namespace_prototype_bits,
+    is_module_namespace, native_module_namespace_default_prototype,
+    native_module_namespace_initial_prototype, native_module_namespace_prototype_bits,
 };
 use vtable_impls::vt_get_own_field;
 use vtable_impls::vt_own_keys_array;

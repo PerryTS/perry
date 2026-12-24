@@ -963,14 +963,13 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                         return proto;
                     }
                 }
-                // A native-module namespace object (`require("path")` etc.) is an
+                // A module's namespace object (`require("path")` etc.) is an
                 // ordinary object whose [[Prototype]] is %Object.prototype% (or
                 // null, for the constant tables): NOT itself, so turbopack's
                 // `interopEsm` proto-chain walk ends. A link the program set was
-                // returned above. The `constructor` guess below asked every
-                // export table of the module for a name none of them has, on
-                // each by-name call through a namespace.
-                if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
+                // returned above. The `constructor` guess below asks every
+                // export table of the module for a name none of them has.
+                if super::super::native_module::is_module_namespace(obj) {
                     return super::super::native_module::native_module_namespace_initial_prototype(
                         obj,
                     );
@@ -1037,6 +1036,13 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                             crate::value::js_nanbox_pointer(synth_proto as i64).to_bits(),
                         );
                     }
+                }
+                // Its instances (`new assert.Assert()`) share the class id; one
+                // whose `constructor` named no prototype still ends its chain.
+                if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
+                    return super::super::native_module::native_module_namespace_initial_prototype(
+                        obj,
+                    );
                 }
                 if let Some(proto) = super::host_prototype::native_host_prototype((*obj).class_id) {
                     return proto;
