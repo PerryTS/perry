@@ -210,10 +210,11 @@ pub(crate) use channel::{
 pub(crate) use collection_receiver::{select_collection_receiver, unbox_collection_receiver};
 pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
-    emit_all_pointer_array_declaration, expr_has_numeric_pointer_free_array_layout,
-    expr_produces_fresh_heap_allocation, expr_produces_non_pointer_bits_by_construction,
-    is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
-    unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
+    emit_all_pointer_array_declaration, emit_string_addref_if_heap_string,
+    expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
+    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name,
+    lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
+    unbox_str_handle, unbox_to_i64,
 };
 pub(crate) use i32_fast_path::clamp_calls;
 pub(crate) use i32_fast_path::exact as exact_sum;
@@ -611,9 +612,11 @@ pub(crate) struct FnCtx<'a> {
     /// This one is **taken** (`mem::take`) at the top of
     /// [`dispatch::lower_expr`], so it reaches exactly one expression — the one
     /// the statement is made of — and every operand lowered beneath it reads
-    /// `false`. Handlers that need it receive it as a parameter rather than
-    /// reading the field, because they consult it *after* lowering their
-    /// operands, by which point the field has been taken again.
+    /// `false`, but for an operand whose value would only be that discarded
+    /// value: `&&`, `||`, `??`, `?:` and `,` set it again for that operand, and
+    /// `void` sets it always. Handlers that need it receive it as a parameter
+    /// rather than reading the field, because they consult it *after* lowering
+    /// their operands, by which point the field has been taken again.
     pub discard_this_expr: bool,
     /// SNAP census frame: the two innermost expressions `lower_expr` is
     /// lowering, saved and restored by each lowering. A `process.env` /
@@ -959,6 +962,8 @@ pub(crate) struct FnCtx<'a> {
     /// receiver-free string method): it skips the sole-owner mark
     /// (`literals_vars::demote_extracted_string_binding`).
     pub non_escaping_read_of: Option<u32>,
+    /// The same for a read of an imported binding its module appends to.
+    pub non_escaping_import: Option<String>,
     /// Closure rest param index: closure `FuncId` → index of the rest
     /// parameter. Built once in `compile_module` from the collected
     /// closures. Used by the closure call site in `lower_call` to
@@ -3672,7 +3677,7 @@ pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{
     bind_local, bind_lowered_value_to_local, demote_extracted_string_binding,
     note_born_local_write, operand_keeps_string, receiver_free_string_method,
-    string_read_marks_held, with_non_escaping_read,
+    string_read_marks_held, with_character_read, with_non_escaping_import, with_non_escaping_read,
 };
 pub(crate) mod logical_collections;
 mod math_simple;
@@ -5378,12 +5383,9 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             })? {
                 return Ok(Some(LoweredValue::i1(bit)));
             }
-            match literals_vars::compare_operand_read(ctx, left, right) {
-                Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                    lower_compare_value(ctx, *op, left, right)
-                }),
-                None => lower_compare_value(ctx, *op, left, right),
-            }
+            literals_vars::with_compare_operand_read(ctx, left, right, |ctx| {
+                lower_compare_value(ctx, *op, left, right)
+            })
         }
         Expr::Unary {
             op: UnaryOp::Not,
