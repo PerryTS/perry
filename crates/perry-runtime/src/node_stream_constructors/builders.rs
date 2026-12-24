@@ -1076,6 +1076,18 @@ extern "C" fn from_read(_: *const ClosureHeader, this: crate::closure::JsThis, _
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// Give a `Duplex.from` that only writes the destroy hook of one that reads.
+pub(super) fn set_from_destroy(stream: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let destroy = js_closure_alloc(crate::fn_info!(from_destroy, 2), 0);
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        STREAM_DESTROY_KEY,
+        box_pointer(destroy as *const u8),
+    );
+}
+
 /// Whether [`read_from`] gave `stream` its source.
 pub(crate) fn reads_a_source(stream: f64) -> bool {
     get_hidden_value(stream, hidden_read_key())
@@ -1096,6 +1108,7 @@ extern "C" fn from_destroy(
     let stream = scope.root_nanbox_f64(this.as_f64());
     let err = scope.root_nanbox_f64(err);
     let callback = scope.root_nanbox_f64(callback);
+    super::pipeline::destroy_duplex_sink(stream.get_nanbox_f64(), err.get_nanbox_f64());
     // The iterator of a destroyed source rejects by itself; `return()` would
     // settle the read that waits for it as the end.
     if !super::pipeline::destroy_duplex_source(stream.get_nanbox_f64(), err.get_nanbox_f64()) {
