@@ -2,11 +2,11 @@ use super::*;
 
 use crate::crypto::unsupported_key::{unsupported_key_type, ASYM_UNSUPPORTED};
 use crate::crypto::util::{
-    ed25519_private_surrogate, ed25519_public_surrogate, parse_ed25519_private_surrogate,
-    parse_ed25519_public_surrogate, parse_p256_signing_key_pem, parse_p256_verifying_key_pem,
-    parse_rsa_private_key_pem, parse_rsa_public_key_pem, parse_x25519_private_surrogate,
-    parse_x25519_public_surrogate, x25519_private_surrogate, x25519_public_surrogate,
-    KeyKind as KeyObjectKind, Zeroizing,
+    ed25519_private_surrogate, ed25519_public_surrogate, key_object, new_key_object,
+    parse_ed25519_private_surrogate, parse_ed25519_public_surrogate, parse_p256_signing_key_pem,
+    parse_p256_verifying_key_pem, parse_rsa_private_key_pem, parse_rsa_public_key_pem,
+    parse_x25519_private_surrogate, parse_x25519_public_surrogate, x25519_private_surrogate,
+    x25519_public_surrogate, KeyKind as KeyObjectKind, KeyObject, Zeroizing,
 };
 
 unsafe fn throw_type_error(message: &str) -> ! {
@@ -140,15 +140,15 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> f64 {
-    let (runtime_kind, asym_type) = perry_runtime::string::asymmetric_key_meta(key_bits)
-        .unwrap_or_else(|| throw_type_error("KeyObject.toCryptoKey receiver is not a KeyObject"));
-    let kind = match runtime_kind {
-        1 => KeyKind::Public,
-        2 => KeyKind::Private,
-        _ => throw_type_error("KeyObject.toCryptoKey receiver is not an asymmetric KeyObject"),
+    let KeyObject {
+        text: key_string,
+        kind,
+        asym_type,
+    } = key_object_receiver(key_bits, "KeyObject.toCryptoKey");
+    let kind = match kind {
+        KeyObjectKind::Public => KeyKind::Public,
+        KeyObjectKind::Private => KeyKind::Private,
     };
-    let key_string = string_from_jsvalue(key_bits.to_bits())
-        .unwrap_or_else(|| throw_type_error("KeyObject.toCryptoKey receiver is not a KeyObject"));
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let algorithm = scope.root_nanbox_f64(algorithm_bits);
     let key_usages = scope.root_nanbox_f64(usages_bits);
@@ -178,27 +178,21 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
 /// `asymmetricKeyObject.export({ format: "jwk" })`. A private key throws when
 /// `options` has a `passphrase`, because a JWK cannot be encrypted.
 pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64, options: f64) -> f64 {
-    let (text, kind, asym_type) = key_object_text(key_bits);
+    let KeyObject {
+        text,
+        kind,
+        asym_type,
+    } = key_object_receiver(key_bits, "KeyObject.export");
     if matches!(kind, KeyObjectKind::Private) {
         crate::crypto::util::refuse_jwk_export_encryption(options.to_bits());
     }
     key_object_jwk(&text, kind, asym_type)
 }
 
-/// The text, kind and type id of an asymmetric KeyObject.
-unsafe fn key_object_text(key: f64) -> (Zeroizing<String>, KeyObjectKind, u8) {
-    let (Some((kind, asym_type)), Some(text)) = (
-        perry_runtime::string::asymmetric_key_meta(key),
-        string_from_jsvalue(key.to_bits()),
-    ) else {
-        throw_type_error("KeyObject.export receiver is not a KeyObject");
-    };
-    let kind = if kind == 2 {
-        KeyObjectKind::Private
-    } else {
-        KeyObjectKind::Public
-    };
-    (Zeroizing::new(text), kind, asym_type)
+/// The asymmetric KeyObject a method of the name `method` is called on.
+unsafe fn key_object_receiver(key: f64, method: &str) -> KeyObject {
+    key_object(key)
+        .unwrap_or_else(|| throw_type_error(&format!("{method} receiver is not a KeyObject")))
 }
 
 /// The JWK of the key a KeyObject holds as `text`.
@@ -259,8 +253,7 @@ unsafe fn okp_jwk_object(
 
 /// The `asymmetricKeyType` of a private key that Perry cannot use.
 pub(super) unsafe fn js_webcrypto_key_object_unsupported_type(key: f64) -> f64 {
-    let (text, ..) = key_object_text(key);
-    match unsupported_key_type(&text) {
+    match key_object(key).and_then(|key| unsupported_key_type(&key.text)) {
         Some(name) => {
             let name = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
             f64::from_bits(JSValue::string_ptr(name).bits())
@@ -274,7 +267,11 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let key = scope.root_nanbox_f64(key);
     perry_runtime::validators::validate_object(options, "options");
-    let (text, kind, asym_type) = key_object_text(key.get_nanbox_f64());
+    let KeyObject {
+        text,
+        kind,
+        asym_type,
+    } = key_object_receiver(key.get_nanbox_f64(), "KeyObject.export");
     let key_type = match asym_type {
         1 => "rsa",
         ASYM_UNSUPPORTED => unsupported_key_type(&text).unwrap_or_default(),
@@ -285,7 +282,9 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
     drop(text);
     let encoding =
         crate::crypto::key_encoding::parse_key_encoding(options, "options", kind, key_type);
-    encoding.encode(&key_object_text(key.get_nanbox_f64()).0, kind, asym_type)
+    // Reading the options can move the key.
+    let text = key_object_receiver(key.get_nanbox_f64(), "KeyObject.export").text;
+    encoding.encode(&text, kind, asym_type)
 }
 
 /// Read a registered CryptoKey's raw material straight out of its BufferHeader.
@@ -406,12 +405,12 @@ pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f
             "ERR_CRYPTO_UNSUPPORTED_OPERATION",
         )
     });
-    let ptr = perry_runtime::js_string_from_bytes(surrogate.as_ptr(), surrogate.len() as u32);
-    if ptr.is_null() {
-        throw_dom_exception("OperationError", "The operation failed");
-    }
-    crate::crypto::install_at_birth();
-    perry_runtime::string::mark_as_asymmetric_key(ptr, kind_id, asym_type);
+    let kind = if kind_id == 2 {
+        KeyObjectKind::Private
+    } else {
+        KeyObjectKind::Public
+    };
+    let ptr = new_key_object(&surrogate, kind, asym_type);
     f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 

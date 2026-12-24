@@ -264,6 +264,7 @@ mod typed_for_of_admission_tests;
 #[cfg(test)]
 mod wtf8_key_tests;
 
+mod class_names_outside;
 pub(crate) mod dynamic_eval;
 mod early_class_use;
 

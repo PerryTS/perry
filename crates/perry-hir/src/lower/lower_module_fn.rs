@@ -804,6 +804,10 @@ pub fn lower_module_full_with_browser_context(
     let early = super::early_class_use::spans(ast_module);
     ctx.run_once_class_spans
         .retain(|span| !early.contains(span));
+    let (declared, names) = super::class_names_outside::find(ast_module);
+    ctx.class_decls_named_outside = declared;
+    ctx.class_decl_names_any_depth
+        .retain(|name| !names.contains(name));
     ctx.construct_only_fn_spans = super::pre_scan::construct_only_fn_spans(ast_module);
 
     // Enum IIFEs over a fresh object are born from one image.

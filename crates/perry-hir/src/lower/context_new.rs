@@ -221,6 +221,7 @@ impl LoweringContext {
             forward_class_decl_depth: std::collections::HashMap::new(),
             class_renames: std::collections::HashMap::new(),
             next_class_rename_id: 0,
+            class_decls_named_outside: std::collections::HashSet::new(),
             module_class_decl_names: std::collections::HashSet::new(),
             class_decl_names_any_depth: std::collections::HashSet::new(),
             program_class_names: std::collections::HashSet::new(),
