@@ -48,7 +48,8 @@ pub(crate) fn worker_global_call(m: &mut Model, n: &str, call: CallId) {
 /// solve models by its token: `async_hooks.createHook` and
 /// `async_hooks.executionAsyncResource` (`ns_method_inner`)
 /// and `module.registerHooks` (`native_call`: the import fallback's
-/// specifier becomes any string). A direct HIR call of it (`import {
+/// specifier becomes any string) and `module.syncBuiltinESMExports`
+/// (`esm_exports.rs`). A direct HIR call of it (`import {
 /// registerHooks } from "node:module"`) is a call of that token, as a call
 /// through the namespace or the default export is.
 pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'static str> {
@@ -57,6 +58,7 @@ pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'stat
         ("async_hooks", "createHook") => "node:async_hooks.createHook",
         ("async_hooks", "executionAsyncResource") => "node:async_hooks.executionAsyncResource",
         ("module", "registerHooks") => "node:module.registerHooks",
+        ("module", "syncBuiltinESMExports") => SYNC_BUILTIN_ESM_EXPORTS,
         _ => return None,
     };
     crate::native_effects::realm()

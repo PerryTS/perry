@@ -2108,7 +2108,8 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             return;
         }
     }
-    if let TokKind::Builtin(BuiltinNs::Module(module)) = m.toks[t as usize] {
+    if let TokKind::Builtin(ns @ BuiltinNs::Module(module)) = m.toks[t as usize] {
+        super::esm_exports::synced_read(m, t, ns, key, dst);
         let module = module.strip_prefix("node:").unwrap_or(module);
         for &(from, property, ctor_module, ctor_member, slot) in
             perry_realm_table::NAMESPACE_FORWARDS

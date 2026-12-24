@@ -272,6 +272,11 @@ pub enum NativeAbiType {
     /// Pointer-sized unsigned integer slot. Perry's native runtime targets are
     /// currently 64-bit, so this lowers as an LLVM `i64`.
     USize,
+    /// A `bigint` in an unsigned 64-bit slot. Native files use it; a manifest
+    /// has no spelling for it.
+    BigU64,
+    /// A `bigint` in a signed 64-bit slot, as [`NativeAbiType::BigU64`].
+    BigI64,
     /// Pointer-sized signed integer slot. Perry's native runtime targets are
     /// currently 64-bit, so this lowers as an LLVM `i64`.
     ISize,
@@ -460,6 +465,8 @@ impl NativeAbiType {
             Self::U32 => "u32",
             Self::U64 => "u64",
             Self::USize => "usize",
+            Self::BigU64 => "bigint_u64",
+            Self::BigI64 => "bigint_i64",
             Self::ISize => "isize",
             Self::F32 => "f32",
             Self::F64 => "f64",
@@ -605,6 +612,7 @@ impl NativeAbiType {
         match self {
             Self::String | Self::I64String => "string",
             Self::Bool => "boolean",
+            Self::BigU64 | Self::BigI64 => "bigint",
             Self::Void => "void",
             Self::Promise(_) => "Promise<any>",
             Self::Handle(_) | Self::Ptr | Self::JsValue | Self::Json => "any",

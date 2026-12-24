@@ -5,7 +5,9 @@ const HEADER: &str =
 
 fn check_file(source: &str, path: &str) -> Result<bool, String> {
     let module = perry_parser::parse_typescript(source, path).expect("the source parses");
-    check_module(&module, path).map_err(|e| e.to_string())
+    check_module(&module, path)
+        .map(|native| native.is_some())
+        .map_err(|e| e.to_string())
 }
 
 fn accepts(body: &str) {
@@ -92,7 +94,7 @@ fn accepts_what_compiles_to_machine_code() {
            len: u32 = 0
            #mark: boolean = false
            constructor() { this.off = 4 }
-           get end() { return this.off + this.len }
+           get end(): u32 { return this.off + this.len }
            set start(v: u32) { this.off = v }
            moveTo(off: u32): void { this.off = off; this.#mark = true }
            static size(): u32 { return 16 }

@@ -1298,6 +1298,7 @@ mod function_decl_store_binding;
 mod issue_11157_class_decl_self_statics;
 mod issue_11298_class_expr_evaluation_identity;
 mod late_capture_cells;
+mod super_call_value;
 
 mod self_global;
 
@@ -1639,3 +1640,5 @@ export function make(k: number) {
 }
 
 mod imported_class_new_spread;
+mod spread_new_callees;
+mod super_homes;

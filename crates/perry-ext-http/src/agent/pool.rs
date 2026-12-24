@@ -274,7 +274,7 @@ pub(super) fn take(agent: &Rooted, list: List, key: &str, first: bool) -> Option
 }
 
 /// Take `value` out of `lists[key]`.
-pub(super) fn remove(agent: &Rooted, list: List, key: &str, value: f64) {
+pub(super) fn remove_listed(agent: &Rooted, list: List, key: &str, value: f64) {
     if let Some(unread) = unread(agent, list) {
         take_unread(unread, key, |values| position(values, value));
         return;
@@ -310,7 +310,7 @@ fn position(values: &[f64], value: f64) -> Option<usize> {
         .position(|other| other.to_bits() == value.to_bits())
 }
 
-fn has(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
+fn has_listed(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
     if let Some(unread) = unread(agent, list) {
         return values(unread, key).is_some_and(|values| position(values, value).is_some());
     }
@@ -490,7 +490,7 @@ unsafe extern "C" fn on_timeout(closure: *const RawClosureHeader, _: JsThis) -> 
     let [agent, socket] = [0, 1].map(|index| scope.root_nanbox(capture(closure, index)));
     let idle = keys(&agent, List::Free)
         .iter()
-        .any(|key| has(&agent, List::Free, key, socket.get()));
+        .any(|key| has_listed(&agent, List::Free, key, socket.get()));
     if idle {
         unsafe { call_method(socket.get(), "destroy", &[]) };
     }
@@ -602,7 +602,7 @@ pub(crate) fn replace(previous: f64, next: f64) {
     uninstall_listeners(&previous, &left);
     let key = JsValue::from_bits(net::own_get(options.get(), "_agentKey").to_bits());
     let key = key.to_owned_string().unwrap_or_default();
-    remove(&agent, List::Sockets, &key, previous.get());
+    remove_listed(&agent, List::Sockets, &key, previous.get());
     push(&agent, List::Sockets, &key, next.get());
     install_listeners(&agent, &next, &options);
     let request = scope.root_nanbox(message(previous.get()));

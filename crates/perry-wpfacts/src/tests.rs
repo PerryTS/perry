@@ -12,6 +12,7 @@ mod act_closed;
 mod activation_paths;
 mod als1;
 mod annexb_accessors;
+mod annexb_define_rule;
 mod annexb_known_accessor;
 mod annexb_method_value;
 mod annexb_own_accessor;
@@ -346,6 +347,7 @@ mod node_v8_serde_prototype;
 mod not_error;
 mod not_instance;
 mod null_proto_box_key;
+mod null_this;
 mod num_key;
 mod numeric_key_names;
 mod numkey;
@@ -453,6 +455,7 @@ mod regexp_chain_methods;
 mod regexp_exec;
 mod registry_prefix_runs;
 mod replaceable_member;
+mod replacer_tail;
 mod req_names;
 mod require_literal_runs;
 mod respget1;
@@ -510,6 +513,7 @@ mod summary;
 mod super_async_home;
 mod super_heritage;
 mod super_home_proto;
+mod super_homes;
 mod super_key;
 mod super_native_callee;
 mod super_spread;
@@ -693,10 +697,17 @@ fn member_read_keeps_the_typeerror_arm() {
     assert_eq!(objects_of(&all), vec!["t.ts:A".to_string()], "{all:?}");
 }
 
+/// The template of the class written as `name`. The class of a block or function
+/// can be registered under `name$<number>`.
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
+    let written = format!(":{name}");
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     pf.templates
         .iter()
-        .find(|t| t.display.ends_with(&format!(":{name}")))
+        .find(|t| match t.display.rsplit_once('$') {
+            Some((class, number)) if is_number(number) => class.ends_with(&written),
+            _ => t.display.ends_with(&written),
+        })
         .unwrap_or_else(|| panic!("template {name} in\n{}", pf.dump_text()))
 }
 
@@ -1995,6 +2006,7 @@ mod host_performance_intl;
 mod host_stream_effects;
 mod http_layout_birth;
 mod http_server_object;
+mod module_esm_sync;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
@@ -2205,6 +2217,7 @@ mod rulem1;
 mod run_births;
 mod runtime_held;
 mod scope_a;
+mod search_params_own_iterator;
 mod siteb1;
 mod siteb4;
 mod siteb5;

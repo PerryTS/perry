@@ -146,7 +146,8 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     return Ok(result);
                 }
             }
-            let expr = lower_expr(ctx, &expr_stmt.expr)?;
+            let mut expr = lower_expr(ctx, &expr_stmt.expr)?;
+            crate::lower::drop_super_value(&mut expr);
             if matches!(
                 &expr,
                 Expr::SyntaxErrorNew(msg, _)

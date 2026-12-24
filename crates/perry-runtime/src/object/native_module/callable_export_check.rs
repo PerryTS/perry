@@ -266,6 +266,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("process", "nextTick")
             | ("process", "chdir")
             | ("process", "kill")
+            | ("process", "loadEnvFile")
             | ("process", "exit")
             | ("process", "umask")
             | ("process", "setSourceMapsEnabled")

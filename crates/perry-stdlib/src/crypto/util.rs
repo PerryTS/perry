@@ -56,35 +56,51 @@ pub(super) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<Vec<
 }
 
 /// Copy a byte value through the scoped API, or read a crypto string argument
-/// as it is stored: a caller that knows its encoding decodes it.
+/// as it is stored: a caller that knows its encoding decodes it. Any other
+/// value throws, as an empty copy would be used like the bytes of an argument.
 pub(super) unsafe fn bytes_from_ptr(ptr: i64) -> Vec<u8> {
-    argument_from_ptr(ptr, <[u8]>::to_vec)
+    argument_from_ptr(ptr, "data", <[u8]>::to_vec)
+}
+
+/// [`bytes_from_ptr`] of an argument that names something: empty when it is
+/// absent, which its caller refuses like any unknown name.
+pub(super) unsafe fn name_bytes_from_ptr(ptr: i64) -> Vec<u8> {
+    if is_absent(ptr) {
+        return Vec::new();
+    }
+    argument_from_ptr(ptr, "name", <[u8]>::to_vec)
+}
+
+/// Whether the argument `ptr` is `null`, `undefined` or no reference at all.
+pub(super) fn is_absent(ptr: i64) -> bool {
+    (ptr as usize) < 0x1000
 }
 
 /// [`bytes_from_ptr`] for an argument without an encoding: a string is UTF-8,
 /// where a lone surrogate is U+FFFD.
 pub(super) unsafe fn utf8_bytes_from_ptr(ptr: i64) -> Vec<u8> {
-    argument_from_ptr(ptr, |text| {
+    argument_from_ptr(ptr, "data", |text| {
         decode_string_bytes_with_tag(text, EncodingTag::Utf8)
     })
 }
 
-unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+unsafe fn argument_from_ptr(
+    ptr: i64,
+    name: &str,
+    read_text: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     let addr = ptr as usize;
-    if addr < 0x1000 {
-        return Vec::new();
+    if is_absent(ptr) {
+        throw_not_bytes(f64::from_bits(JSValue::undefined().bits()), name);
     }
+    let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
     if perry_runtime::buffer::is_registered_buffer(addr)
         || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
     {
         let data = perry_runtime::buffer::bytes::no_gc(|scope| {
-            perry_runtime::buffer::bytes::bytes(
-                f64::from_bits(JSValue::pointer(addr as *const u8).bits()),
-                scope,
-            )
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default()
-        });
+            perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::to_vec)
+        })
+        .unwrap_or_else(|_| throw_not_bytes(value, name));
         #[cfg(test)]
         let data = if b2c_sabotage("crypto_borrow") && !data.is_empty() {
             let mut data = data;
@@ -95,8 +111,9 @@ unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) 
         };
         return data;
     }
-    // Fall back to StringHeader layout — the common case for literal
-    // strings passed to crypto functions.
+    if !perry_runtime::string::is_string_argument(addr) {
+        throw_not_bytes(value, name);
+    }
     let hdr = ptr as *const StringHeader;
     let len = (*hdr).byte_len as usize;
     let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
@@ -106,7 +123,9 @@ unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) 
 /// [`utf8_bytes_from_ptr`] for an argument that carries key material: the native
 /// copy is cleared when it drops.
 pub(super) unsafe fn secret_bytes_from_ptr(ptr: i64) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(utf8_bytes_from_ptr(ptr))
+    Zeroizing::new(argument_from_ptr(ptr, "key", |text| {
+        decode_string_bytes_with_tag(text, EncodingTag::Utf8)
+    }))
 }
 
 /// Allocate a new Buffer, copy `bytes` into it, return the registered pointer.
@@ -703,10 +722,12 @@ pub(super) unsafe fn encoded_argument_bytes(
     value: f64,
     tag: Option<EncodingTag>,
 ) -> Zeroizing<Vec<u8>> {
-    let bytes = Zeroizing::new(bytes_from_ptr(perry_runtime::value::js_ffi_arg_ptr(value)));
+    let Some(text) = js_string_bytes(value.to_bits()).map(Zeroizing::new) else {
+        return Zeroizing::new(argument_bytes(value));
+    };
     match tag {
-        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&bytes, tag)),
-        None => bytes,
+        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&text, tag)),
+        None => text,
     }
 }
 
@@ -762,16 +783,39 @@ pub(super) fn nanbox_str(ptr: *mut StringHeader) -> f64 {
     f64::from_bits(0x7FFF_0000_0000_0000u64 | (ptr as u64 & 0x0000_FFFF_FFFF_FFFF))
 }
 
-pub(super) unsafe fn mark_keyobject_string(ptr: *mut StringHeader, kind: KeyKind, asym_type: u8) {
-    if ptr.is_null() {
-        return;
-    }
-    let kind_id = match kind {
+/// An asymmetric KeyObject of the key `text`, the PEM or surrogate of a key of
+/// type `asym_type`. The only place that makes one.
+pub(crate) fn new_key_object(text: &str, kind: KeyKind, asym_type: u8) -> *mut StringHeader {
+    let kind = match kind {
         KeyKind::Public => 1,
         KeyKind::Private => 2,
     };
     crate::crypto::install_at_birth();
-    perry_runtime::string::mark_as_asymmetric_key(ptr, kind_id, asym_type);
+    perry_runtime::string::new_asymmetric_key(text, kind, asym_type)
+}
+
+/// What an asymmetric KeyObject holds.
+pub(crate) struct KeyObject {
+    pub(crate) text: Zeroizing<String>,
+    pub(crate) kind: KeyKind,
+    pub(crate) asym_type: u8,
+}
+
+/// The key of an asymmetric KeyObject, `None` for every other value. The only
+/// place that reads one: the string and byte readers of this file are not for
+/// a KeyObject.
+pub(crate) fn key_object(value: f64) -> Option<KeyObject> {
+    let (kind, asym_type) = perry_runtime::string::asymmetric_key_meta(value)?;
+    let text = perry_runtime::string::with_asymmetric_key(value, <[u8]>::to_vec)?;
+    Some(KeyObject {
+        text: secret_utf8(text)?,
+        kind: if kind == 2 {
+            KeyKind::Private
+        } else {
+            KeyKind::Public
+        },
+        asym_type,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -805,15 +849,18 @@ pub(super) unsafe fn name_bytes(value: f64) -> Option<Vec<u8>> {
 /// The bytes of a string argument `name` that arrives as a pointer. A KeyObject
 /// or a buffer is refused.
 pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
-    if ptr as usize >= 0x1000 {
-        let value = if perry_runtime::buffer::is_registered_buffer(ptr as usize) {
+    let addr = ptr as usize;
+    if !is_absent(ptr) {
+        let value = if perry_runtime::buffer::is_registered_buffer(addr)
+            || !perry_runtime::string::is_string_argument(addr)
+        {
             JSValue::pointer(ptr as *const u8)
         } else {
             JSValue::string_ptr(ptr as *mut StringHeader)
         };
         perry_runtime::validators::validate_string(f64::from_bits(value.bits()), name);
     }
-    bytes_from_ptr(ptr)
+    name_bytes_from_ptr(ptr)
 }
 
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
@@ -924,9 +971,10 @@ pub(super) unsafe fn check_bytes_argument(value: f64, name: &str) {
     }
 }
 
-/// [`bytes_from_value_bits`] of a checked argument.
+/// [`bytes_from_value_bits`] of a checked argument; one that was not checked
+/// throws here.
 pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
-    bytes_from_value_bits(value.to_bits()).unwrap_or_default()
+    bytes_from_value_bits(value.to_bits()).unwrap_or_else(|| throw_not_bytes(value, "data"))
 }
 
 pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
@@ -1452,7 +1500,10 @@ pub(super) unsafe fn key_input_pem_after(
     check: impl FnOnce(),
 ) -> Zeroizing<String> {
     check_key_object(value, private);
-    let pem = if is_byte_source(value) {
+    let pem = if perry_runtime::string::asymmetric_key_meta(value).is_some() {
+        check();
+        Ok(key_object(value).map(|key| key.text))
+    } else if is_byte_source(value) {
         check();
         open_pem(argument_bytes(value), None)
     } else {
@@ -1484,12 +1535,20 @@ unsafe fn key_options_pem(
     let key = read(b"key");
     let encoding = read(b"encoding");
     let format = read(b"format");
+    let given = key.get_nanbox_f64();
+    if perry_runtime::string::asymmetric_key_meta(given).is_some() {
+        // Its encoding options are not read, as in node.
+        check_key_object(given, private);
+        check();
+        return Ok(key_object(key.get_nanbox_f64()).map(|key| key.text));
+    }
     let format = string_from_jsvalue(format.get_nanbox_f64().to_bits());
     let is_jwk = format
         .as_ref()
         .is_some_and(|f| f.eq_ignore_ascii_case("jwk"));
     let is_der = format.is_some_and(|format| format == "der");
     if is_jwk {
+        check_key_object(key.get_nanbox_f64(), private);
         let name = format!("{}.key", arg.name);
         perry_runtime::validators::validate_object(key.get_nanbox_f64(), &name);
         check();

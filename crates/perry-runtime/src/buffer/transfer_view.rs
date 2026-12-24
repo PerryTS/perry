@@ -83,7 +83,7 @@ fn refuses_detach(owner: usize) -> bool {
 
 /// Detach the live, detachable buffer `source` names and return a fresh
 /// ArrayBuffer that holds its bytes, of the same byteLength and maxByteLength.
-fn transfer_bytes(source: &crate::gc::RuntimeHandle<'_>) -> *mut BufferHeader {
+pub(super) fn transfer_bytes(source: &crate::gc::RuntimeHandle<'_>) -> *mut BufferHeader {
     // Neither cell moves (old arena); `source` only keeps the bytes alive
     // while the copy's destination allocates.
     let owner =

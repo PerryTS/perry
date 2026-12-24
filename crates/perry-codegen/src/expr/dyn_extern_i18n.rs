@@ -1046,7 +1046,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // wrapped as closures. Without this, `let v = HONE_VERSION`
                 // creates a closure wrapper instead of the actual string.
                 if ctx.imported_vars.contains(name) {
-                    let fname = crate::symbol_names::function(&source_prefix, &origin_suffix);
+                    let unmarked = ctx.non_escaping_import.as_ref() == Some(name)
+                        && ctx
+                            .imported_vars
+                            .contains(&crate::imported_append_key(name));
+                    let fname = if unmarked {
+                        crate::symbol_names::unmarked_getter(&source_prefix, &origin_suffix)
+                    } else {
+                        crate::symbol_names::function(&source_prefix, &origin_suffix)
+                    };
                     ctx.pending_declares.push((fname.clone(), DOUBLE, vec![]));
                     return Ok(ctx.block().call(DOUBLE, &fname, &[]));
                 }

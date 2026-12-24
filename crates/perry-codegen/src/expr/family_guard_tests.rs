@@ -88,6 +88,7 @@ fn tm1_facts(m: &Module) -> crate::codegen::ProgramFactsView {
         declared: false,
         reserved: false,
         adds_past_hole: false,
+        cedes_slot: false,
         fns: Vec::new(),
         classes: Vec::new(),
         nullable: false,
@@ -566,11 +567,21 @@ var { Plan } = require_db();
 console.log(probe(new Vector(3)), probe(new Plan()));
 "#;
 
+/// The id of the class written as `name`; its registered name can be another one.
+fn class_written(m: &Module, name: &str) -> u32 {
+    let written = |id| m.class_display_names.get(&id).map(String::as_str);
+    m.classes
+        .iter()
+        .find(|c| written(c.id).unwrap_or(&c.name) == name)
+        .expect("class")
+        .id
+}
+
 /// Facts for `WRAPPED`: `probe`'s `v` is a Vector or a Plan, `lastIdx` a
 /// definite birth field of both; Plan's facts parent chain is `plan_chain`.
 fn wrapped_facts(m: &Module, plan_chain: Option<Vec<u32>>) -> crate::codegen::ProgramFactsView {
     use crate::codegen::{ElisionFacts, FactsClass, FactsField, FactsRecv};
-    let id = |n: &str| m.classes.iter().find(|c| c.name == n).expect("class").id;
+    let id = |n: &str| class_written(m, n);
     let v = m
         .functions
         .iter()
@@ -588,6 +599,7 @@ fn wrapped_facts(m: &Module, plan_chain: Option<Vec<u32>>) -> crate::codegen::Pr
         declared: false,
         reserved: false,
         adds_past_hole: false,
+        cedes_slot: false,
         fns: Vec::new(),
         classes: Vec::new(),
         nullable: false,
@@ -629,9 +641,9 @@ fn wrapped_facts(m: &Module, plan_chain: Option<Vec<u32>>) -> crate::codegen::Pr
 #[test]
 fn an_inherited_key_of_a_wrapper_subclass_is_one_slot_when_the_facts_parent_agrees() {
     let m = module(WRAPPED);
-    let vector = m.classes.iter().find(|c| c.name == "Vector").unwrap().id;
+    let vector = class_written(&m, "Vector");
     let layouts = crate::layout_families::compute([("main.ts", &m)], true, &Default::default());
-    let plan = m.classes.iter().find(|c| c.name == "Plan").unwrap().id;
+    let plan = class_written(&m, "Plan");
     assert_eq!(
         layouts.families.get(&plan).map(|f| f.parent_class_id),
         Some(vector)

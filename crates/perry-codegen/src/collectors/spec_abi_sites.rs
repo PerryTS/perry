@@ -345,6 +345,30 @@ pub(crate) fn string_accumulator_locals(hir: &Module) -> StringAppendLocals {
     }
 }
 
+/// The public names of the exported bindings a self-append writes. Codegen gives
+/// each a second getter (`symbol_names::unmarked_getter`), and the driver tells
+/// an importer that it has one (`crate::imported_append_key`).
+pub fn exported_append_targets(hir: &Module) -> HashSet<String> {
+    let targets = scan_whole_module(hir).self_appends;
+    let names: HashSet<&str> = hir
+        .init
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::Let { id, name, .. } if targets.contains(id) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    hir.exports
+        .iter()
+        .filter_map(|export| match export {
+            perry_hir::Export::Named { local, exported } if names.contains(local.as_str()) => {
+                Some(exported.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Module-wide string append targets: the bindings a self-append
 /// (`x += s`, `x = x + a + b`) writes, and among them the untyped
 /// accumulators that select the in-place append lowering.

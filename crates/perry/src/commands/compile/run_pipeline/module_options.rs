@@ -45,6 +45,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
         &'a BTreeMap<(String, String), perry_codegen::ExportedObjectLiteralCapability>,
     pub(super) exported_return_shapes: &'a BTreeMap<(String, String), &'a perry_hir::Class>,
     pub(super) exported_var_names: &'a BTreeSet<(String, String)>,
+    pub(super) exported_append_names: &'a BTreeSet<(String, String)>,
     pub(super) ffi_functions: &'a Vec<(
         String,
         Vec<perry_api_manifest::NativeAbiType>,

@@ -161,14 +161,21 @@ pub(crate) unsafe fn pool(agent: f64, scheme: &str) -> Handle {
     unsafe {
         if scheme == "https"
             && JsValue::from_bits(agent.get().to_bits()).is_pointer()
-            && (native(agent.get()) != 0
-                || global_agent("https").to_bits() == agent.get().to_bits())
+            && has_options(agent.get())
         {
             let limit = agent::connect::get(agent.get(), b"maxCachedSessions");
             agent::set_max_cached_sessions(handle, limit);
         }
     }
     handle
+}
+
+/// Whether an https request takes the options of this agent: Perry's own
+/// `globalAgent` is an object without a native agent.
+pub(crate) unsafe fn has_options(agent: f64) -> bool {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    native(agent.get()) != 0 || unsafe { global_agent("https") }.to_bits() == agent.get().to_bits()
 }
 
 /// `agent.protocol` as Node prints it, `None` when it is falsy.

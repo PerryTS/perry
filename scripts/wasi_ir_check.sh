@@ -93,11 +93,11 @@ for name in "${SAMPLES[@]}"; do
     fi
     n=$((n + 1))
   done
-done <<<"$sources"
+done
 
 # A mismatch exits 1: capture it so the report still prints, then fail.
 status=0
-report="$(python3 "$ROOT/scripts/runtime_abi_check.py" --ir "$OUT"/*/*.ll)" || status=$?
+report="$(python3 "$ROOT/scripts/runtime_abi_check.py" --ir "$OUT"/*/*/*/*.ll)" || status=$?
 echo "$report"
 if ((status != 0)); then
   exit "$status"

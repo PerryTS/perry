@@ -30,11 +30,18 @@ pub(crate) fn rearm_process_exit_event() {
         rearm();
     }
 }
-static EMIT_PROCESS_EVENT: Hook<fn(&str, &[f64]) -> bool> = Hook::empty();
+static EMIT_PROCESS_EVENT: Hook<fn(&str, &[f64], bool) -> Option<bool>> = Hook::empty();
 pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
     EMIT_PROCESS_EVENT
         .get()
-        .map_or_else(|| false, |run| run(event, args))
+        .is_some_and(|run| run(event, args, false) == Some(true))
+}
+/// Emit an event of the process itself: a listener's throw is uncaught.
+#[inline(never)] // Named in scripts/gc_call_effects/seeds.txt.
+pub(crate) fn host_emit_process_event(event: &str, args: &[f64]) {
+    if let Some(run) = EMIT_PROCESS_EVENT.get() {
+        run(event, args, true);
+    }
 }
 /// Where an uncaught error comes from, which decides the origin the program sees.
 #[derive(Clone, Copy)]
@@ -349,7 +356,7 @@ pub(crate) fn install() {
         crate::os::os_process_emitter::install_process_signal_sync();
         ADD_INTERNAL_PROCESS_LISTENER
             .set(crate::os::os_process_emitter::add_internal_process_listener);
-        EMIT_PROCESS_EVENT.set(crate::os::os_process_emitter::emit_process_event);
+        EMIT_PROCESS_EVENT.set(crate::os::os_process_emitter::emit_process_event_from);
         TAKE_UNCAUGHT_EXCEPTION.set(crate::os::os_process_emitter::take_uncaught_exception);
         JS_PROCESS_ADD_LISTENER.set(crate::os::os_process_emitter::js_process_add_listener);
         JS_PROCESS_EMIT.set(crate::os::os_process_emitter::js_process_emit);
@@ -423,7 +430,7 @@ pub extern "C" fn js_process_emit_before_exit_pending() {
         drained();
     }
     let code = crate::process::js_process_pending_exit_code();
-    let _ = crate::os_hook_slots::emit_process_event("beforeExit", &[code as f64]);
+    host_emit_process_event("beforeExit", &[code as f64]);
 }
 
 /// Runs each time the event loop drains, before `beforeExit` (`--mcp-server`).

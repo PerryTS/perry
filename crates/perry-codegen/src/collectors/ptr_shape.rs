@@ -1651,6 +1651,18 @@ impl<'a> UseWalk<'a> {
                     self.with_ctx(report::ESC_CALL_ARGUMENT, |w| w.walk_expr(a));
                 }
             }
+            // `o.m(...xs)` hands `o` to the member as `this`, as `o.m(x)`
+            // does (ECMA-262 13.3.6.2): the callee is no plain field read.
+            Expr::CallSpread { callee, .. } => {
+                if let Expr::PropertyGet { object, .. } = callee.as_ref() {
+                    if let Expr::LocalGet(id) = object.as_ref() {
+                        if let Some(root) = self.tracked_root(*id) {
+                            self.disq_root(root, report::ESC_UNRESOLVED_METHOD);
+                        }
+                    }
+                }
+                perry_hir::walker::walk_expr_children(e, &mut |c| self.walk_expr(c));
+            }
             // A tracked member passed to a constructor escapes as an argument.
             Expr::New { args, .. } => {
                 for a in args {

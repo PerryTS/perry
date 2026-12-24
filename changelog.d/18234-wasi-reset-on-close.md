@@ -1,0 +1,1 @@
+Programs compile again for the web and for WASI. There, `socket.resetAndDestroy()` closes the connection normally, because these platforms cannot send a reset. `!` evaluates its operand once: `!(a | f())` called `f` two or more times, on every platform, and could give a wrong result.

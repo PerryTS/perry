@@ -106,7 +106,7 @@ impl<'a> Gen<'a> {
                         home,
                         key,
                         receiver,
-                    } if g.class_home_of(fx, home).is_some() => {
+                    } if g.is_class_home(fx, home) => {
                         g.object_super_call(fx, home, key, receiver, a, s)
                     }
                     _ => {

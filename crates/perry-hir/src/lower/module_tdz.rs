@@ -959,6 +959,23 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
     }
 }
 
+/// Removes every check of a module-level binding from the functions of a
+/// native file: native globals are static data, which has its first value
+/// before any code runs.
+pub(crate) fn remove_checks(module: &mut Module) {
+    let decl: HashMap<LocalId, (usize, String)> = module
+        .init
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::Let { id, name, .. } => Some((*id, (0, name.clone()))),
+            _ => None,
+        })
+        .collect();
+    for function in &mut module.functions {
+        rw_function(function, &Rw::strips(&decl, usize::MAX));
+    }
+}
+
 /// R-TDZ-DONE: the checks of a module outside every import cycle of the
 /// whole program.
 ///

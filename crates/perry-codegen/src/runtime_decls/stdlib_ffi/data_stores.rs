@@ -102,7 +102,11 @@ pub(crate) fn declare_data_stores(module: &mut LlModule) {
     // crypto.scryptSync(password, salt, keylen, options?) -> Buffer. The 4th
     // arg is the full NaN-boxed options value so validation can distinguish
     // objects, primitives, and undefined.
-    module.declare_function("js_crypto_scrypt_bytes", I64, &[I64, I64, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_crypto_scrypt_bytes",
+        I64,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
     module.declare_function(
         "js_crypto_scrypt_custom",
         I64,

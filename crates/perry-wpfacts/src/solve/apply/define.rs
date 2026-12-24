@@ -165,22 +165,18 @@ impl Model {
                         TokKind::Obj(tm, _) => {
                             let tpl = &self.tmpls[tm as usize];
                             let birth = tpl.birth_keys.contains(&key);
+                            // Rule D4: an ACCESSOR descriptor under such a
+                            // key of a class instance creates that key alone
+                            // too (10.1.6.3 step 2.c), a numeric one
+                            // (ToPropertyKey, 7.1.19) included. The key is
+                            // in `accessor_keys` (`Cons::Accessor`): a layout
+                            // that holds it is left (`layout_exit`).
                             let new_key = !birth
-                                && if data {
-                                    matches!(
-                                        tpl.kind,
-                                        TmplKind::Lit { .. } | TmplKind::Class { .. }
-                                    ) && !tpl.proto_members.contains(&key)
-                                } else {
-                                    matches!(
-                                        tpl.kind,
-                                        TmplKind::Lit { .. }
-                                            | TmplKind::Class {
-                                                literal_shape: true,
-                                                ..
-                                            }
-                                    )
-                                };
+                                && matches!(
+                                    tpl.kind,
+                                    TmplKind::Lit { .. } | TmplKind::Class { .. }
+                                )
+                                && !tpl.proto_members.contains(&key);
                             if new_key {
                                 // D2 and D3 can bypass E5. R-EXPORTS-KEY
                                 // excludes a define anywhere on the template.
@@ -198,8 +194,10 @@ impl Model {
                                 if !ks.contains(&key) {
                                     ks.push(key);
                                 }
+                                // An own key shadows the member an ancestor
+                                // class may give the instance.
+                                self.virt_revoke(t, Some(key));
                                 if data {
-                                    self.virt_revoke(t, Some(key));
                                     let ks = self.defined_keys.entry(tm).or_default();
                                     if !ks.contains(&key) {
                                         ks.push(key);

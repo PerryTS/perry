@@ -1220,6 +1220,15 @@ pub unsafe extern "C" fn js_perry_net_link_queued_bytes(core: *mut c_void, link:
     unsafe { transport::queued_bytes(core.cast(), link_arg(link)) }
 }
 
+/// 1 when a read of this connection would not block.
+///
+/// # Safety
+/// As [`js_perry_net_link_tcp_listen`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_has_pending_read(core: *mut c_void, link: usize) -> i32 {
+    i32::from(unsafe { transport::has_pending_read(core.cast(), link_arg(link)) })
+}
+
 /// Make the close of this TCP connection discard unsent bytes and send RST.
 ///
 /// # Safety

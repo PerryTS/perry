@@ -2,6 +2,7 @@
 //! The rustls configs are cached per option identity in `client_turnloop::tls`.
 
 use super::*;
+use crate::request_agent;
 use std::hash::{Hash, Hasher};
 
 /// `maxCachedSessions` as a limit; a value that is no number sets none.
@@ -94,6 +95,20 @@ pub(crate) fn set_tls_session_authorized(handle: Handle, key: &str, authorized: 
         get_handle_mut::<AgentHandle>(handle).and_then(|agent| agent.tls_sessions.get_mut(key))
     {
         session.authorized = authorized;
+    }
+}
+
+/// Read again from `agent`, whose pool is `handle`, what the program may have
+/// set on its `options` since it was made.
+pub(crate) unsafe fn refresh_tls_defaults(agent: f64, handle: Handle) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    unsafe {
+        let reject = request_agent::has_options(agent.get())
+            .then(|| crate::tls_client::reject_unauthorized(connect::get(agent.get(), b"options")));
+        if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+            agent.tls_defaults.reject_unauthorized = reject.flatten();
+        }
     }
 }
 

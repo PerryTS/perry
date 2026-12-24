@@ -829,10 +829,11 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
 /// Parse the client-side TLS options (#4906) off a request options value
 /// and store them on the freshly-built request handle. A no-op for
 /// string-URL requests / plain http (parse yields the default).
-unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
+unsafe fn attach_tls_options(handle: Handle, opts_f64: f64, agent: f64) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(opts_f64);
+        let agent = scope.root_nanbox(agent);
         let agent_handle =
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
                 .unwrap_or(0);
@@ -844,6 +845,9 @@ unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
             Some(true) => perry_ext_net::ClientContext::of_request(options.get(), agent_ca),
             _ => perry_ext_net::ClientContext::default(),
         };
+        if https == Some(true) && agent_handle != 0 {
+            agent::refresh_tls_defaults(agent.get(), agent_handle);
+        }
         // Last: it holds the raw address of `checkServerIdentity`.
         let mut tls = tls_client::parse_tls_options(options.get());
         tls.context = context;
@@ -992,7 +996,7 @@ unsafe fn open_request(
         request_agent::note(handle, agent.get(), settled.single);
         // Plain HTTP has no use for them, and reading them all is slow.
         if target.scheme == "https" {
-            attach_tls_options(handle, options.get()); // #4906
+            attach_tls_options(handle, options.get(), agent.get()); // #4906
         }
         note_connect_options(handle, options.get());
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {

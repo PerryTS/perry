@@ -905,12 +905,13 @@ unsafe fn add_request(agent: &Rooted, req: &Rooted, own: &Rooted, stock: bool) {
             == Some("fifo");
         while let Some(socket) = pool::take(agent, List::Free, &key, fifo) {
             let socket = scope.root_nanbox(socket);
-            if request != 0
-                && !client_turnloop::usable(
-                    request,
-                    socket.get(),
-                    options.as_ref().unwrap_or(own).get(),
-                )
+            if net::has_pending_read(socket.get())
+                || request != 0
+                    && !client_turnloop::usable(
+                        request,
+                        socket.get(),
+                        options.as_ref().unwrap_or(own).get(),
+                    )
             {
                 call_method(socket.get(), "destroy", &[]);
                 continue;
@@ -1067,9 +1068,9 @@ unsafe fn remove_socket(agent: &Rooted, socket: &Rooted, options: &Rooted, key: 
     let scope = TransientRootScope::enter();
     unsafe {
         let writable = truthy(runtime_get(socket.get(), b"writable"));
-        pool::remove(agent, List::Sockets, &key, socket.get());
+        pool::remove_listed(agent, List::Sockets, &key, socket.get());
         if !writable {
-            pool::remove(agent, List::Free, &key, socket.get());
+            pool::remove_listed(agent, List::Free, &key, socket.get());
         }
         let mut next = pool::first(agent, List::Requests, key).map(|req| (req, options.get()));
         if next.is_none() {
@@ -1278,8 +1279,9 @@ pub(super) unsafe fn socket_free(
             let request = request_of(next);
             let queued =
                 get_handle::<ClientRequestHandle>(request).map_or(0, |req| req.queued_options_bits);
-            if request != 0
-                && !client_turnloop::usable(request, socket.get(), f64::from_bits(queued))
+            if net::has_pending_read(socket.get())
+                || request != 0
+                    && !client_turnloop::usable(request, socket.get(), f64::from_bits(queued))
             {
                 // Its close opens another one for the request.
                 return destroy();

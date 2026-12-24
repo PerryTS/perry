@@ -70,6 +70,7 @@ mod module_tdz;
 mod native_addon_deps;
 mod native_addon_sidecar;
 mod native_class_ids;
+mod native_files;
 mod object_cache;
 mod object_staging;
 mod optimized_libs;
