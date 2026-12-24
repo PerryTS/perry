@@ -3,17 +3,6 @@ use super::*;
 use crate::array::throw_reduce_of_empty;
 use crate::closure::ClosureHeader;
 
-#[inline(always)]
-unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
-    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
-}
-
-#[inline(always)]
-unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
-    let element = *elements_ptr.add(index);
-    (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
-}
-
 /// `arr.reduceRight(callback, initial?)` — reduce from right to left
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_reduce_right(
@@ -56,15 +45,13 @@ pub extern "C" fn js_array_reduce_right(
     }
     unsafe {
         let length = (*arr).length as usize;
-        // Root the receiver: the callback (and an exotic user getter) can
-        // trigger a moving GC, invalidating a hoisted elements pointer
-        // (2026-07-02 audit — mirrors iter_methods' RootedIterArray).
+        // The callback or a getter can collect, which moves the array, and can
+        // change it: each element is read from the array as it is now.
         let scope = crate::gc::RuntimeHandleScope::new();
-        let rooted = scope.root_nanbox_f64(f64::from_bits(
-            crate::value::JSValue::pointer(arr as *const u8).bits(),
-        ));
-        let live_arr =
-            || (rooted.get_nanbox_u64() & crate::value::POINTER_MASK) as *const ArrayHeader;
+        let array = RootedIterArray::new(&scope, arr);
+        // The callback is rooted too: an inline function is
+        // reachable only through this call.
+        let cb_handle = scope.root_raw_const_ptr(callback);
 
         if length == 0 {
             if has_initial != 0 {
@@ -75,22 +62,12 @@ pub extern "C" fn js_array_reduce_right(
             throw_reduce_of_empty();
         }
 
-        let exotic = crate::array::array_iteration_is_exotic(arr);
-        let present = |i: usize| -> Option<f64> {
-            if exotic {
-                crate::array::array_spec_has_index(live_arr(), i as u32)
-                    .then(|| crate::array::array_spec_get(live_arr(), i as u32))
-            } else {
-                present_array_element(array_elements_ptr(live_arr()), i)
-            }
-        };
-
         let (accumulator, start_idx) = if has_initial != 0 {
             (initial, length)
         } else {
             let mut seed = None;
             for i in (0..length).rev() {
-                if let Some(element) = present(i) {
+                if let Some(element) = array.present(i as u32) {
                     seed = Some((element, i));
                     break;
                 }
@@ -110,17 +87,17 @@ pub extern "C" fn js_array_reduce_right(
         let acc_rooted = scope.root_nanbox_f64(accumulator);
         if start_idx > 0 {
             for i in (0..start_idx).rev() {
-                let Some(element) = present(i) else {
+                let Some(element) = array.present(i as u32) else {
                     continue;
                 };
                 // Spec callback `(accumulator, currentValue, currentIndex, array)`.
                 let next = cb_site.call(
-                    callback,
+                    cb_handle.get_raw_const_ptr::<ClosureHeader>(),
                     crate::closure::plain_call_receiver(),
                     acc_rooted.get_nanbox_f64(),
                     element,
                     i as f64,
-                    rooted.get_nanbox_f64(),
+                    array.receiver(),
                 );
                 acc_rooted.set_nanbox_f64(next);
             }

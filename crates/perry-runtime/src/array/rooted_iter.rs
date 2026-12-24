@@ -1,5 +1,4 @@
 //! The receiver of a loop that runs program code between element reads.
-use super::search::array_element_get_value;
 use super::*;
 
 /// NaN-box an array header pointer as the JS `array` receiver value passed as
@@ -19,12 +18,6 @@ unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
 #[inline(always)]
 fn undefined_value() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
-}
-
-#[inline(always)]
-pub(super) unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
-    let element = *elements_ptr.add(index);
-    (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
 }
 
 /// Root the receiver for a user-callback loop and re-derive the (possibly
@@ -92,24 +85,6 @@ impl<'s> RootedIterArray<'s> {
         live
     }
 
-    #[inline(always)]
-    pub(crate) unsafe fn present(&self, index: usize) -> Option<f64> {
-        let arr = self.arr();
-        if index >= (*arr).length as usize {
-            return None;
-        }
-        present_array_element(array_elements_ptr(arr), index)
-    }
-
-    #[inline(always)]
-    pub(crate) unsafe fn get_or_undefined(&self, index: usize) -> f64 {
-        let arr = self.arr();
-        if index >= (*arr).length as usize {
-            return undefined_value();
-        }
-        array_element_get_value(array_elements_ptr(arr), index)
-    }
-
     /// The element at `index` of the resolved head `arr` when it lies in the
     /// dense prefix: a plain stored element, whatever else the array holds.
     #[inline(always)]
@@ -127,6 +102,71 @@ impl<'s> RootedIterArray<'s> {
             && index < (*arr).capacity
             && !array_has_element_descriptors_resolved(arr);
         stored.then(|| *array_elements_ptr(arr).add(index as usize))
+    }
+
+    /// `HasProperty(index)`, then `Get(index)`, of the array as it is now; `None`
+    /// for an absent index.
+    ///
+    /// # Safety
+    /// The receiver is the genuine Array passed to [`Self::new`].
+    #[inline(always)]
+    pub(crate) unsafe fn present(&self, index: u32) -> Option<f64> {
+        let arr = self.arr();
+        if let Some(slot) = Self::dense_slot(arr, index) {
+            return Some(slot);
+        }
+        self.present_beyond_prefix(arr, index)
+    }
+
+    #[inline(never)]
+    unsafe fn present_beyond_prefix(&self, arr: *const ArrayHeader, index: u32) -> Option<f64> {
+        match Self::stored_slot(arr, index) {
+            Some(slot) if slot.to_bits() != crate::value::TAG_HOLE => Some(slot),
+            // Neither a hole nor an index past the end is an own element.
+            slot if (slot.is_some() || index >= (*arr).length)
+                && !array_index_fast_path_invalid_for(array_object_flags_resolved(arr)) =>
+            {
+                None
+            }
+            // HasProperty can run program code: the array is resolved again.
+            _ => crate::array::array_spec_has_index(self.arr(), index)
+                .then(|| crate::array::array_spec_get(self.arr(), index)),
+        }
+    }
+
+    /// The first present element in `from..end` of the array as it is now, and
+    /// its index. No program code runs between two holes of a run, so what they
+    /// inherit is asked once per run.
+    ///
+    /// # Safety
+    /// The receiver is the genuine Array passed to [`Self::new`].
+    pub(crate) unsafe fn next_present(&self, from: u32, end: u32) -> Option<(u32, f64)> {
+        let mut index = from;
+        while index < end {
+            let arr = self.arr();
+            if let Some(slot) = Self::dense_slot(arr, index) {
+                return Some((index, slot));
+            }
+            let stored = end.min((*arr).length).min((*arr).capacity);
+            if index < stored
+                && !array_has_element_descriptors_resolved(arr)
+                && !array_index_fast_path_invalid_for(array_object_flags_resolved(arr))
+            {
+                for at in index..stored {
+                    let slot = *array_elements_ptr(arr).add(at as usize);
+                    if slot.to_bits() != crate::value::TAG_HOLE {
+                        return Some((at, slot));
+                    }
+                }
+                index = stored;
+                continue;
+            }
+            if let Some(value) = self.present_beyond_prefix(arr, index) {
+                return Some((index, value));
+            }
+            index += 1;
+        }
+        None
     }
 
     /// `Get(index)` of the array as it is now, for a walk that keeps the length
@@ -178,11 +218,8 @@ mod rooted_iter_array_tests {
 
             assert_eq!((*live_arr).length, 2);
             assert_eq!(rooted.arr(), clean_arr_ptr(live_arr));
-            assert_eq!(rooted.get_or_undefined(1), 3.0);
-            assert_eq!(
-                rooted.get_or_undefined(2).to_bits(),
-                crate::value::TAG_UNDEFINED
-            );
+            assert_eq!(rooted.get(1), 3.0);
+            assert_eq!(rooted.get(2).to_bits(), crate::value::TAG_UNDEFINED);
             assert_eq!(rooted.present(2), None);
         }
     }

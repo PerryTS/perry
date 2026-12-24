@@ -44,6 +44,7 @@ pub extern "C" fn js_console_log(value: JSValue) {
 /// - Objects are stored as NaN-boxed pointers (tag 0x7FFD)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_log_dynamic(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
     let p = console_group_prefix();
 
@@ -53,8 +54,6 @@ pub extern "C" fn js_console_log_dynamic(value: f64) {
         println!("{}null", p);
     } else if jsval.is_bool() {
         println!("{}{}", p, jsval.as_bool());
-    } else if let Some(text) = inspected_key(value) {
-        println!("{}{}", p, text);
     } else if jsval.is_any_string() {
         // Heap STRING_TAG or inline SHORT_STRING_TAG (SSO).
         match jsvalue_string_content(value) {
@@ -260,6 +259,7 @@ pub extern "C" fn js_console_error_i32(value: i32) {
 /// Print a dynamic value to stderr (console.error for union types)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_error_dynamic(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
 
     if jsval.is_undefined() {
@@ -268,8 +268,6 @@ pub extern "C" fn js_console_error_dynamic(value: f64) {
         eprintln!("null");
     } else if jsval.is_bool() {
         eprintln!("{}", jsval.as_bool());
-    } else if let Some(text) = inspected_key(value) {
-        eprintln!("{}", text);
     } else if jsval.is_any_string() {
         match jsvalue_string_content(value) {
             Some(s) => eprintln!("{}", s),
@@ -321,6 +319,7 @@ pub extern "C" fn js_console_warn_i32(value: i32) {
 /// Print a dynamic value to stderr (console.warn for union types)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_warn_dynamic(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
 
     if jsval.is_undefined() {
@@ -329,8 +328,6 @@ pub extern "C" fn js_console_warn_dynamic(value: f64) {
         eprintln!("null");
     } else if jsval.is_bool() {
         eprintln!("{}", jsval.as_bool());
-    } else if let Some(text) = inspected_key(value) {
-        eprintln!("{}", text);
     } else if jsval.is_any_string() {
         match jsvalue_string_content(value) {
             Some(s) => eprintln!("{}", s),
@@ -1556,11 +1553,10 @@ pub extern "C" fn js_console_assert_spread(cond: f64, args_arr_handle: i64) {
 // release builds every frame symbolicated to `__mh_execute_header` anyway.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_trace(value: f64) {
+    let value = key_as_text(value);
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {
         eprintln!("Trace");
-    } else if let Some(text) = inspected_key(value) {
-        eprintln!("Trace: {}", text);
     } else if jsval.is_string() {
         let ptr = jsval.as_string_ptr();
         if ptr.is_null() {

@@ -103,6 +103,19 @@ unsafe fn class_receiver_arm(
         // them up as a class property here reifies a bound method whose
         // dispatch re-enters this same arm indefinitely (`C.call(...)`
         // exhausted the native stack instead of throwing TypeError).
+        // A class function object reads the method off its chain first: a
+        // class it extends may hold a static of that name (13.3.6.1).
+        if matches!(method_name, "bind" | "call" | "apply")
+            && JSValue::from_bits(object.to_bits()).is_pointer()
+        {
+            let args = refreshed_args();
+            return super::function_shape::class_object_function_method_call(
+                object_handle.get_nanbox_f64(),
+                method_name,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
         return match method_name {
             "bind" => Some(crate::closure::js_function_bind(object, args_ptr, args_len)),
             "call" | "apply" => super::proto_dispatch::throw_fn_proto_not_callable(method_name),

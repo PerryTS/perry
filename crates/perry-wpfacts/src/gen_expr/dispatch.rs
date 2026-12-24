@@ -113,7 +113,12 @@ impl<'a> Gen<'a> {
         // either (`a[i][j]` is two element reads at one position).
         if self.verify_values {
             if let Some((offset, key)) = e.value_site() {
-                let value = (!conv_read).then_some(n);
+                // The `next` a for-of keeps (`Cons::IterNext`) is in its node
+                // only where a program function is it: a builtin iterator is
+                // stepped by `Gen::iterate`.
+                let next_method = matches!(e, Expr::NativeMethodCall { module, method, .. }
+                    if module == "__perry_runtime" && method == "iteratorNextMethod");
+                let value = (!conv_read && !next_method).then_some(n);
                 self.value_sites.push((fx.module, offset, key, value));
             }
         }

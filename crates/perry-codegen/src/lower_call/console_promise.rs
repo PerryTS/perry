@@ -1165,12 +1165,6 @@ pub fn try_lower_native_method_str_dispatch(
                 | "__lookupSetter__"
                 | "__defineGetter__"
                 | "__defineSetter__"
-                // #4795: the `using`-declaration disposability validator is not
-                // a class method — it must reach the runtime `js_native_call_method`
-                // handler (which checks symbol keys + the class vtable) rather
-                // than the static class-dispatch tower, which would treat the
-                // missing method as a non-callable property read and throw.
-                | "__perry_using_check__"
         );
         // A `class X extends Map | Set` instance's collection methods
         // (`has`/`get`/`set`/`delete`/`clear`/`forEach`/`keys`/`values`/
@@ -1779,12 +1773,15 @@ fn lower_closure_call_rooted<'a>(
     // is lowered. Rooting a finished list afterwards is worse than doing
     // nothing: by then an earlier operand may already have been swept and the
     // push publishes a dangling pointer into a slot the collector scans.
+    let static_private = crate::expr::private_field_site::static_field_callee(ctx, callee);
     let prelowered_recv: Option<(String, String)> =
         if let Expr::PropertyGet {
             object, property, ..
         } = callee
         {
-            if receiver_must_eval_once(object.as_ref()) {
+            if let Some(site) = &static_private {
+                Some((lower_expr(ctx, site.receiver)?, property.clone()))
+            } else if receiver_must_eval_once(object.as_ref()) {
                 Some((lower_expr(ctx, object)?, property.clone()))
             } else {
                 None
@@ -1832,7 +1829,9 @@ fn lower_closure_call_rooted<'a>(
     let recv_slot = method_recv.as_ref().map(|_| 0usize);
     let callee_slot = if recv_slot.is_some() { 1 } else { 0 };
 
-    let recv_box = if let Some((ref obj_v, ref property)) = prelowered_recv {
+    let recv_box = if let (Some(site), Some((obj_v, _))) = (&static_private, &prelowered_recv) {
+        crate::expr::private_field_site::lower_static_get_operands(ctx, site, obj_v)?
+    } else if let Some((ref obj_v, ref property)) = prelowered_recv {
         // Read `property` off the once-lowered receiver value via the
         // generic by-name getter (walks the prototype chain, so
         // `gen.next` etc. resolve). Mirrors the dynamic by-name read in

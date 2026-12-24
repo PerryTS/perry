@@ -115,7 +115,9 @@ pub(in crate::builtins) fn bobj_method(
             let it = iter_over(m, call, members::collection_iterator(kind), vals);
             ret_tok(m, call, it);
         }
-        (_, None) => ret_tok(m, call, t),
+        // No caller passes a key without its name; a member nothing names
+        // is unknown code, never the receiver.
+        (_, None) => unknown_method(m, call, &format!("argument of an unnamed method of {kind}")),
         ("Collection", Some("set" | "add")) => {
             // The key is compared by SameValueZero (identity for objects).
             if let Some(&k) = c.arg(0) {

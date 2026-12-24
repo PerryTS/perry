@@ -245,6 +245,7 @@ mod tests {
             identity: Identity {
                 cert: vec![pem.into()],
                 key: vec![key.into()],
+                ..Identity::default()
             },
             version_mask: 0b01,
             allow_partial_trust_chain: Some(true),

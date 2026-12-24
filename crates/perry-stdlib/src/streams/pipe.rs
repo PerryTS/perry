@@ -1125,7 +1125,7 @@ unsafe fn cleanup_pipe_signal(held: &HeldPipe<'_>) {
     );
 }
 
-unsafe fn pipe_option_truthy(options: f64, name: &[u8]) -> bool {
+pub(super) unsafe fn pipe_option_truthy(options: f64, name: &[u8]) -> bool {
     let value = pipe_option_value(options, name);
     perry_runtime::value::js_is_truthy(value) != 0
 }

@@ -100,6 +100,7 @@ mod request_agent;
 mod request_headers;
 mod request_target;
 use request_headers::headers_from_options;
+use server::response::header_values;
 
 mod client_payloads;
 mod pending_dispatch;
@@ -960,13 +961,17 @@ unsafe fn open_request(
         let mut headers = headers_from_options(&opts, url_auth);
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
+        if !header_values::header_value_bytes_valid(target.host.as_bytes()) {
+            header_values::throw_invalid_char("header content", "Host");
+        }
         let from_url = url.is_some();
         let settled = request_agent::settle(options.get(), &target, module, scheme, &mut headers);
         let agent = scope.root_nanbox(settled.agent);
-        // As in Node, a CONNECT's Host names the authority it asks for.
-        if let Some(authority) = target.written.as_ref().filter(|_| method == "CONNECT") {
+        // As in Node, a CONNECT's Host is its `path`, whatever that names.
+        let authority = opts.get("path").and_then(|path| path.as_str());
+        if let Some(authority) = authority.filter(|path| method == "CONNECT" && !path.is_empty()) {
             if !headers.keys().any(|name| name.eq_ignore_ascii_case("host")) {
-                headers.insert("Host".to_string(), authority.clone());
+                headers.insert("Host".to_string(), authority.to_string());
             }
         }
         let url = settled.url;
@@ -990,6 +995,9 @@ unsafe fn open_request(
             attach_tls_options(handle, options.get()); // #4906
         }
         note_connect_options(handle, options.get());
+        if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
+            req.surface.written_target = target.written;
+        }
         agent::connect::begin(
             handle,
             parsed.as_ref(),
@@ -999,7 +1007,6 @@ unsafe fn open_request(
         );
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
             req.surface.parsed_url = parsed;
-            req.surface.written_target = target.written;
         }
         if get {
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
@@ -1587,23 +1594,19 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
     }
 }
 
-/// `req.setHeader(name, value)`.
+/// `req.setHeader(name, value)`; the value is the program's, as raw bits.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_header(
     handle: Handle,
     name_ptr: *const StringHeader,
-    value_ptr: *const StringHeader,
+    value_bits: i64,
 ) -> Handle {
     unsafe {
         let name = match read_str(name_ptr) {
             Some(n) => n,
             None => return handle,
         };
-        let value = match read_str(value_ptr) {
-            Some(v) => v,
-            None => return handle,
-        };
-        client_request_surface::set_header(handle, &name, value);
+        client_request_surface::set_header(handle, &name, f64::from_bits(value_bits as u64));
         handle
     }
 }

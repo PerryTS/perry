@@ -72,11 +72,12 @@ pub(crate) use turnloop_glue::{
     announce_session, bind_turnloop_client_port, bind_turnloop_session, complete_turnloop_ping,
     complete_turnloop_settings, detach_turnloop_session, mark_turnloop_client_connected,
     mark_turnloop_session_closed, mark_turnloop_session_ended, mark_turnloop_settings_acked,
-    mark_turnloop_stream_closed, queue_turnloop_goaway, queue_turnloop_protocol_error,
-    queue_turnloop_remote_settings, queue_turnloop_session_error, queue_turnloop_session_tls_error,
-    queue_turnloop_stream_error, queue_turnloop_stream_reset, register_turnloop_server_session,
-    register_turnloop_stream_handle, release_turnloop_session_socket, server_has_stream_listener,
-    socket_of_session, turnloop_conn_of_session, turnloop_target_of_stream,
+    mark_turnloop_stream_closed, queue_turnloop_goaway, queue_turnloop_identity,
+    queue_turnloop_protocol_error, queue_turnloop_remote_settings, queue_turnloop_session_error,
+    queue_turnloop_session_tls_error, queue_turnloop_stream_error, queue_turnloop_stream_reset,
+    register_turnloop_server_session, register_turnloop_stream_handle,
+    release_turnloop_session_socket, server_has_stream_listener, socket_of_session,
+    turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
 pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingEvent>>> =
@@ -114,6 +115,9 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
                     if *callback != 0 {
                         visitor.visit_i64_slot(callback);
                     }
+                }
+                Http2PendingEvent::ClientRefused { reason, .. } => {
+                    visitor.visit_nanbox_f64_slot(reason);
                 }
                 _ => {}
             }
@@ -183,6 +187,8 @@ pub struct Http2SessionHandle {
     /// `local_settings` takes the values only when the peer acknowledges them.
     pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState, i64)>,
     pub timeout_callback: i64,
+    /// `options.checkServerIdentity`, until the handshake asked it.
+    pub identity_callback: i64,
     /// The turnloop connection carrying this session, or zero when the
     /// session has no transport at all. Every control surface routes on this:
     /// non-zero means the frame reaches a wire.
@@ -313,6 +319,17 @@ pub(crate) enum Http2PendingEvent {
         code: Option<String>,
         /// The server is another host: `'error'` gets Node's error for it.
         other_host: Option<perry_ext_net::turnloop_tls::OtherHost>,
+    },
+    /// The TLS handshake is done: the program's `checkServerIdentity` decides
+    /// whether the connection is used.
+    ClientIdentity {
+        session_handle: i64,
+        peer: perry_ext_net::turnloop_tls::PeerToJudge,
+    },
+    /// `checkServerIdentity` refused the server with this value.
+    ClientRefused {
+        session_handle: i64,
+        reason: f64,
     },
     /// A socket failure on a session, as `net` reports it: an `Error` reading
     /// `connect ECONNREFUSED 127.0.0.1:1`, with `.code`, `.errno`, `.syscall`

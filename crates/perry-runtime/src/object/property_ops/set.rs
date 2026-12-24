@@ -515,9 +515,10 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
                                 return None;
                             }
                             if entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0 {
-                                let name = std::str::from_utf8(bytes).ok()?;
-                                let acc =
-                                    crate::object::get_accessor_descriptor(indexed_owner, name)?;
+                                let acc = crate::object::get_accessor_descriptor_bytes(
+                                    indexed_owner,
+                                    bytes,
+                                )?;
                                 return Some(OwnSetDescriptor::Accessor {
                                     setter_bits: acc.set,
                                 });
@@ -582,8 +583,12 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     // below.)
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_handle = scope.root_nanbox_u64(target.to_bits());
-    let key_name = key_to_rust_string(key)?;
+    let key_handle = scope.root_nanbox_f64(key);
+    let key_name = key_to_rust_string(key);
     let target = f64::from_bits(target_handle.get_nanbox_u64());
+    let Some(key_name) = key_name else {
+        return surrogate_name_set_descriptor(target, key_handle.get_nanbox_f64());
+    };
     // Class constructors have an immutable own prototype even though their
     // ClassRef representation has no heap address or descriptor side table.
     if key_name == "prototype" && crate::object::class_ref_id(target).is_some() {
@@ -718,6 +723,32 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
         return Some(OwnSetDescriptor::Data { writable: true });
     }
     None
+}
+
+/// [`own_set_descriptor`] for a name with a lone surrogate: no `str`, so no
+/// index and no built-in name, only a stored property.
+fn surrogate_name_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescriptor> {
+    let owner = extract_pointer(target.to_bits()) as usize;
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // SAFETY: a string key, read before anything allocates.
+    let name = unsafe {
+        crate::string::js_string_key_bytes(crate::JSValue::from_bits(key.to_bits()), &mut scratch)
+    }?;
+    if owner == 0 {
+        return None;
+    }
+    if let Some(acc) = crate::object::get_accessor_descriptor_bytes(owner, name) {
+        return Some(OwnSetDescriptor::Accessor {
+            setter_bits: acc.set,
+        });
+    }
+    let writable = crate::object::get_property_attrs_bytes(owner, name).map(|a| a.writable());
+    if writable.is_none() && !crate::object::obj_value_has_own_key(target, key) {
+        return None;
+    }
+    Some(OwnSetDescriptor::Data {
+        writable: writable.unwrap_or(true),
+    })
 }
 
 pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {

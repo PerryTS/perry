@@ -1,0 +1,2 @@
+- Fixed wrong values with whole-program facts on: chunks of `for await` over a stream returned by a function, `response.body` or `blob.stream()` were claimed to be `undefined`.
+- Fixed: `keys()`, `values()` and `entries()` of `Headers` and `FormData` return iterators.

@@ -45,7 +45,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                 .iter()
                 .chain(pings)
                 .chain(settings)
-                .chain([&session.timeout_callback])
+                .chain([&session.timeout_callback, &session.identity_callback])
                 .for_each(|cb| closure(*cb));
         });
         let _ = perry_ffi::with_handle::<Http2StreamHandle, _, _>(id, |stream| {
@@ -97,6 +97,7 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
             visitor.visit_i64_slot(callback);
         }
         visitor.visit_i64_slot(&mut session.timeout_callback);
+        visitor.visit_i64_slot(&mut session.identity_callback);
     });
     perry_ffi::iter_handle_entries_of_mut::<Http2StreamHandle, _>(|id, stream| {
         if skips(id) {

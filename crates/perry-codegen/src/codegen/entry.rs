@@ -13,7 +13,7 @@ use crate::types::{DOUBLE, I1, I32, I64, I8, PTR, VOID};
 
 use super::helpers::{
     emit_namespace_populator, enable_module_init_shadow_frame, init_static_fields_early,
-    init_static_fields_late, is_macos_triple, write_barriers_enabled,
+    is_macos_triple, write_barriers_enabled,
 };
 use super::opts::CrossModuleCtx;
 
@@ -1661,7 +1661,6 @@ pub(super) fn compile_module_entry(
                 "a checked loop copy was left open"
             );
             crate::expr::agent_ptr::finish_activation(&mut ctx);
-            init_static_fields_late(&mut ctx, hir)?;
 
             // Issue #100: populate `@__perry_ns_<module_prefix>` from the
             // namespace_entries list AFTER user init has run (so every

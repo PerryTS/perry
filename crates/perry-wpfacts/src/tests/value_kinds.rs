@@ -19,9 +19,9 @@ fn kinds_under(src: &str, key: &str, sabotage: Option<&str>) -> u16 {
     at.iter().copied().reduce(|a, b| a | b).unwrap_or(K::ALL)
 }
 
-/// Every claim of `src`, the site's key and its kinds. `cleaned`: after the
+/// The facts of `src` with the check mode's claims. `cleaned`: after the
 /// post-inline cleanups, which rewrite a hash chain.
-fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)> {
+fn checked(src: &str, sabotage: Option<&str>, cleaned: bool) -> ProgramFacts {
     let cfg = FactsConfig {
         verify_facts: true,
         sabotage: sabotage.map(str::to_owned),
@@ -35,7 +35,17 @@ fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)
     }
     // As the compiler hands it over: a generator is its step closure.
     perry_transform::transform_generators(&mut hir);
-    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    compute(&[("t.ts".to_string(), &hir)], &cfg)
+}
+
+/// Whether a read of `key` in `src` has an unknown receiver.
+fn whole_top(src: &str, key: &str) -> bool {
+    site(&checked(src, None, false), key).top
+}
+
+/// Every claim of `src`, the site's key and its kinds.
+fn claims(src: &str, sabotage: Option<&str>, cleaned: bool) -> Vec<(String, u16)> {
+    let pf = checked(src, sabotage, cleaned);
     pf.bindings
         .iter()
         .flat_map(|b| &b.value_kinds)
@@ -176,4 +186,175 @@ fn a_method_named_like_a_chain_call_has_a_claim() {
             .any(|(key, _)| key == "__perryHashChainInit()"),
         "{claims:?}"
     );
+}
+
+/// A dead-zone operation (`js_tdz_check_binding`) is no read or call of the
+/// program, its operands (the binding and its name) no value of one.
+#[test]
+fn a_dead_zone_check_is_no_call_site() {
+    let src = "const f = () => mk(3);\nconst g: any = f;\nconst mk = (n: number) => [n];\n\
+               console.log(g());\n";
+    assert_eq!(kinds(src, "()"), K::ARRAY);
+    let src = "function r(i: number): any { return a[i]; }\nconst h: any = r;\n\
+               const a: any[] = [1, 2];\nconsole.log(h(0));\n";
+    let k = kinds(src, "()");
+    assert_eq!(k & (K::OBJECTS | K::STRING), 0, "{k:#x}");
+}
+
+/// The `next` a for-of over a builtin iterator keeps is a function
+/// (7.4.2 GetIteratorDirect), which no claim denies.
+#[test]
+fn a_builtin_iterators_kept_next_is_not_claimed_absent() {
+    let src = "async function f(p: any[]) {\n  for (const [i, q] of p.entries()) console.log(i, await q);\n}\n\
+               f([Promise.resolve(1)]);\n";
+    let k = kinds(src, "iteratorNextMethod()");
+    assert_ne!(k & K::FUNCTION, 0, "{k:#x}");
+}
+
+/// The async iterator of a stream (Streams Standard 4.2.5, 4.3): `next`
+/// resolves with a record holding a chunk of that stream, `return` with one
+/// holding its argument.
+#[test]
+fn a_stream_iterator_gives_the_streams_chunks() {
+    const MK: &str = "function mk(): any { return new ReadableStream({ start(c) { c.enqueue([1]); c.close(); } }); }\n";
+    for (step, open) in [
+        ("[Symbol.asyncIterator]()", "next()"),
+        (".values()", "next()"),
+        (".values({ preventCancel: true })", "return([2])"),
+    ] {
+        let src = format!("{MK}async function f() {{\n  const r = await mk(){step}.{open};\n  console.log(r.value, r.done);\n}}\nf();\n");
+        let value = kinds(&src, "value");
+        assert_eq!(
+            value & (K::ARRAY | K::UNDEFINED),
+            K::ARRAY | K::UNDEFINED,
+            "{step} {value:#x}"
+        );
+        assert_eq!(value & K::STRING, 0, "{step} {value:#x}");
+        assert_eq!(kinds(&src, "done") & K::OBJECTS, 0, "{step}");
+    }
+    let src = format!("{MK}async function f() {{\n  for await (const v of mk()) console.log(v.length);\n}}\nf();\n");
+    assert!(!whole_top(&src, "length"));
+}
+
+/// `keys`, `values` and `entries` of Headers and FormData give iterators
+/// over Strings, chunks of the form, and pairs of them.
+#[test]
+fn headers_and_form_iterators_hold_strings() {
+    for o in ["new Headers({ a: \"1\" })", "new URLSearchParams(\"a=1\")"] {
+        let src = format!("function mk(): any {{ return {o}; }}\nconst o = mk();\nconst v = o.keys().next().value;\nconst p = o.entries().next().value;\nconsole.log(v, p[0], p[1]);\n");
+        assert_eq!(kinds(&src, "[]") & K::OBJECTS, 0, "{o}");
+        assert_ne!(kinds(&src, "[]") & K::STRING, 0, "{o}");
+    }
+}
+
+/// A stream the runtime makes holds what it puts there: a Blob's and a
+/// buffered body Uint8Arrays (File API 3.3.4, Fetch 5.2). The body of a
+/// Response over a stream is that stream.
+#[test]
+fn the_runtimes_streams_hold_their_chunks() {
+    for stream in [
+        "new Blob([\"ab\"]).stream()",
+        "new Response(\"ab\").body",
+        "new Response(\"ab\").clone().body",
+    ] {
+        let src = format!("function mk(): any {{ return {stream}; }}\nasync function f() {{\n  const r = await mk().values().next();\n  console.log(r.value);\n}}\nf();\n");
+        assert_ne!(kinds(&src, "value") & K::OBJECTS, 0, "{stream}");
+    }
+    let src = "async function f() {\n  const s: any = new ReadableStream({ start(c) { c.enqueue([1]); c.close(); } });\n\
+               s.mark = \"m\";\n  const b: any = new Response(s).body;\n  console.log(b.mark);\n\
+               const r = await b.values().next();\n  console.log(r.value);\n}\nf();\n";
+    assert_ne!(kinds(src, "mark") & K::STRING, 0);
+    assert_ne!(kinds(src, "value") & K::ARRAY, 0);
+    // The read `r.body` of a Response the HIR knows, which it folds.
+    let src = "async function f() {\n  const r = new Response(\"ab\");\n  const s: any = r.body;\n\
+               const x = await s.getReader().read();\n  console.log(x.value);\n}\nf();\n";
+    assert_ne!(kinds(src, "value") & K::OBJECTS, 0);
+    let src = "const s: any = new ReadableStream({ start(c) { c.close(); } });\ns.mark = \"m\";\n\
+               const r = new Response(s);\nconst b: any = r.body;\nconsole.log(b.mark);\n";
+    assert_ne!(kinds(src, "mark") & K::STRING, 0);
+}
+
+/// The disposability check at a `using` declaration returns undefined. No
+/// object has a method of its name, and a call without a callee would claim
+/// that it never returns.
+#[test]
+fn the_check_of_a_using_declaration_returns_undefined() {
+    let src = "class R { [Symbol.dispose]() {} }\nconst make = () => new R();\n(() => { using x = make(); })();\n";
+    assert_eq!(kinds(src, "__perry_using_check__()"), K::UNDEFINED);
+}
+
+/// A class constructor inherits `call`, `apply`, `bind` and `toString` from
+/// `%Function.prototype%` (ECMA-262 15.7.14, 20.2.3); an own static of that
+/// name is found before it.
+#[test]
+fn a_class_value_holds_the_methods_of_function_prototype() {
+    for class in [
+        "class K {}",
+        "class K { static s() { return 1; } }",
+        "class P { static s() { return 1; } }\nclass K extends P {}",
+        "const K: any = class { m() { return 1; } };",
+        "function mk(k: number) { return class { static n = k; }; }\nconst K: any = mk(1);",
+    ] {
+        for key in ["call", "apply", "bind", "toString"] {
+            let src = format!("{class}\nconst v: any = (K as any).{key};\nconsole.log(v);\n");
+            assert_eq!(kinds(&src, key), K::FUNCTION, "{src}");
+        }
+        let src = format!("{class}\nconst v: any = (K as any).nope;\nconsole.log(v);\n");
+        assert_eq!(kinds(&src, "nope"), K::UNDEFINED, "{src}");
+    }
+    // Past a builtin parent the claim holds the function, and `undefined` too.
+    for class in ["class K extends Map {}", "class K extends Error {}"] {
+        for key in ["call", "apply", "bind", "toString"] {
+            let src = format!("{class}\nconst v: any = (K as any).{key};\nconsole.log(v);\n");
+            let k = kinds(&src, key);
+            assert_eq!(k & !K::UNDEFINED, K::FUNCTION, "{k:#x} {src}");
+        }
+    }
+    let own = "class K { static call = 5; }\nconst v: any = (K as any).call;\nconsole.log(v);\n";
+    assert_ne!(kinds(own, "call") & K::NUMBER, 0);
+}
+
+/// A read of an inherited key on a function takes the value the realm declares
+/// on the chain the function's kind is born on (ECMA-262 20.2.3, 27.7.3,
+/// 27.3.3, 27.4.3), `undefined` where no link declares it.
+#[test]
+fn a_function_reads_what_its_chain_declares() {
+    let read = |f: &str, key: &str| {
+        let src = format!("{f}\nconst v: any = (f as any)[{key}];\nconsole.log(v);\n");
+        (kinds(&src, "[]"), src)
+    };
+    for f in [
+        "function f() {}",
+        "const f = () => 1;",
+        "class f {}",
+        "class p {}\nclass f extends p {}",
+    ] {
+        for (key, want) in [
+            ("Symbol.hasInstance", K::FUNCTION),
+            ("Symbol.toStringTag", K::UNDEFINED),
+            ("Symbol.iterator", K::UNDEFINED),
+        ] {
+            let (k, src) = read(f, key);
+            assert_eq!(k, want, "{src}");
+        }
+    }
+    for f in [
+        "async function f() {}",
+        "function* f() {}",
+        "async function* f() {}",
+    ] {
+        // The link to the kind's prototype may be read as absent as well.
+        for (key, want) in [
+            ("Symbol.hasInstance", K::FUNCTION),
+            ("Symbol.toStringTag", K::STRING),
+        ] {
+            let (k, src) = read(f, key);
+            assert!(
+                k & want == want && k & !(want | K::UNDEFINED) == 0,
+                "{k:#x} {src}"
+            );
+        }
+        let (k, src) = read(f, "Symbol.iterator");
+        assert_eq!(k, K::UNDEFINED, "{src}");
+    }
 }

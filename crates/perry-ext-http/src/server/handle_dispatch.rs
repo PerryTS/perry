@@ -39,6 +39,8 @@ struct ErrorHeader {
 }
 
 unsafe extern "C" {
+    safe fn js_tls_server_get_data(server: f64) -> f64;
+    safe fn js_tls_server_set_data(server: f64, data: f64) -> f64;
     fn js_node_http_server_close(server_handle: i64, callback: i64);
     fn js_node_http_server_close_all_connections(handle: i64);
     fn js_node_http_server_close_idle_connections(handle: i64);
@@ -338,8 +340,11 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 crate::server::server::connections(handle, callback);
                 self_ref.get()
             }
-            "setSecureContext" | "addContext" | "getTicketKeys" | "setTicketKeys"
-            | "_getServerData" | "_setServerData" => {
+            "_getServerData" => js_tls_server_get_data(self_ref),
+            "_setServerData" => {
+                js_tls_server_set_data(self_ref, args.first().copied().unwrap_or(undef))
+            }
+            "setSecureContext" | "addContext" | "getTicketKeys" | "setTicketKeys" => {
                 let tls = get_handle::<Http2SecureServer>(handle)
                     .and_then(|server| server.tls_config.clone());
                 let arg = |index| args.get(index).copied().unwrap_or(undef);
@@ -354,9 +359,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     "addContext" => tls.add_context_value(arg(0), arg(1)),
                     "setSecureContext" => tls.set_context_value(arg(0)),
                     "getTicketKeys" => return tls.ticket_keys_value(),
-                    "setTicketKeys" => tls.set_ticket_keys_value(arg(0)),
-                    "_getServerData" => return tls.server_data_value(),
-                    _ => tls.set_server_data_value(arg(0)),
+                    _ => tls.set_ticket_keys_value(arg(0)),
                 }
                 undef
             }

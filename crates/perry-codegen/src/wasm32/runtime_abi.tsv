@@ -420,7 +420,7 @@ js_async_local_storage_run	f64	i64,f64,f64,i64
 js_async_local_storage_static_bind_direct	f64	f64,i64
 js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
-js_async_module_configure	void	i64,i64,i64,i64,i64,i64
+js_async_module_configure	void	i64,i64,i64,i64,i64
 js_async_module_entry	void	i64
 js_async_module_entry_reporting	void	i64,i32s
 js_async_module_import	f64	i64
@@ -2016,7 +2016,7 @@ js_http_server_message_class	f64	f64,bool
 js_http_server_optimize_key	f64	
 js_http_server_response_key	f64	
 js_http_server_unique_key	f64	
-js_http_set_header	i64	i64,ptr,ptr
+js_http_set_header	i64	i64,ptr,i64
 js_http_set_timeout	i64	i64,f64
 js_http_set_timeout_full	i64	i64,f64,i64
 js_http_setter_noop	f64	f64
@@ -4464,6 +4464,7 @@ js_timer_tick	i32s
 js_timer_tick_if_refed	i32s	
 js_timer_unref	void	i64
 js_timer_validate_callback	i64	f64,i32s
+js_tls_ask_identity	f64	f64,ptr,usize,ptr,usize,ptr,usize,ptr,usize,i32s,ptr
 js_tls_check_server_identity	f64	f64,f64
 js_tls_client_attach_socket_prototype	void	i64
 js_tls_client_certificate	f64	i64,i32s,f64
@@ -4479,6 +4480,7 @@ js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
 js_tls_create_server	i64	i64,i64
 js_tls_default_ca_is_configured	i32s	
+js_tls_default_ca_version	i64	
 js_tls_defaults_are_changed	i32s	
 js_tls_effective_version_mask	i32s	f64
 js_tls_get_ca_certificates	f64	f64
@@ -4497,6 +4499,7 @@ js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
 js_tls_server_close	i64	i64,i64
 js_tls_server_event_names	ptr	i64
+js_tls_server_get_data	f64	f64
 js_tls_server_get_ticket_keys	f64	i64
 js_tls_server_listen	i64	i64,f64,i64,i64
 js_tls_server_listener_count	f64	i64,i64
@@ -4504,6 +4507,7 @@ js_tls_server_on	i64	i64,i64,i64
 js_tls_server_once	i64	i64,i64,i64
 js_tls_server_remove_all_listeners	i64	i64,i64
 js_tls_server_remove_listener	i64	i64,i64,i64
+js_tls_server_set_data	f64	f64,f64
 js_tls_server_set_secure_context	void	i64,i64
 js_tls_server_set_ticket_keys	void	i64,i64
 js_tls_set_default_ca_certificates	f64	f64
@@ -4525,6 +4529,7 @@ js_tls_socket_set_max_send_fragment	f64	i64,f64
 js_tls_tlssocket_constructor	i64	i64,i64
 js_tls_validate_connect_options	void	f64
 js_tls_validate_positional_connect_options	void	f64
+js_tls_with_default_ca	void	ptr,ptr
 js_to_integer_or_infinity	f64	f64
 js_to_numeric	f64	f64
 js_to_primitive	f64	f64,i32s

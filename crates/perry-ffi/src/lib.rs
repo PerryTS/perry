@@ -79,7 +79,9 @@ pub mod agent_post;
 pub mod pool;
 
 mod tls_environment;
-pub use tls_environment::{node_tls_client_environment, NodeTlsClientEnvironment};
+pub use tls_environment::{
+    node_tls_client_environment, replaced_default_ca, NodeTlsClientEnvironment,
+};
 
 mod types;
 pub use types::{

@@ -130,7 +130,7 @@ pub(super) unsafe fn alloc_buffer_from_slice(
     .cast_mut()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RsaDigestKind {
     Sha1,
     Sha224,
@@ -687,7 +687,9 @@ pub(super) unsafe fn string_argument_encoding(
 /// when it is no string, as the encoding applies to a string only. An unknown
 /// one throws, so this runs before the caller copies a secret.
 pub(super) unsafe fn string_encoding(value: f64, encoding: f64) -> Option<EncodingTag> {
-    if !JSValue::from_bits(value.to_bits()).is_any_string() {
+    if !JSValue::from_bits(value.to_bits()).is_any_string()
+        || perry_runtime::string::asymmetric_key_meta(value).is_some()
+    {
         return None;
     }
     match string_argument_encoding(encoding) {
@@ -1480,6 +1482,7 @@ unsafe fn key_options_pem(
         scope.root_nanbox_f64(f64::from_bits(option.bits()))
     };
     let key = read(b"key");
+    let encoding = read(b"encoding");
     let format = read(b"format");
     let format = string_from_jsvalue(format.get_nanbox_f64().to_bits());
     let is_jwk = format
@@ -1487,29 +1490,34 @@ unsafe fn key_options_pem(
         .is_some_and(|f| f.eq_ignore_ascii_case("jwk"));
     let is_der = format.is_some_and(|format| format == "der");
     if is_jwk {
-        let key = key.get_nanbox_f64();
-        perry_runtime::validators::validate_object(key, &format!("{}.key", arg.name));
+        let name = format!("{}.key", arg.name);
+        perry_runtime::validators::validate_object(key.get_nanbox_f64(), &name);
         check();
-        return Ok(jwk_pem(key, private));
+        return Ok(jwk_pem(key.get_nanbox_f64(), private));
     }
     let key_type = read(b"type");
-    let passphrase = read(b"passphrase").get_nanbox_f64();
-    let key = key.get_nanbox_f64();
-    check_key_object(key, private);
-    if !is_byte_source(key) {
-        arg.refuse(".key", key);
+    let passphrase = read(b"passphrase");
+    check_key_object(key.get_nanbox_f64(), private);
+    if !is_byte_source(key.get_nanbox_f64()) {
+        arg.refuse(".key", key.get_nanbox_f64());
     }
-    if !JSValue::from_bits(passphrase.to_bits()).is_undefined() && !is_byte_source(passphrase) {
-        throw_invalid(&format!("{}.passphrase", arg.name), passphrase);
+    let key_encoding = string_encoding(key.get_nanbox_f64(), encoding.get_nanbox_f64());
+    let option = passphrase.get_nanbox_f64();
+    let has_passphrase = !JSValue::from_bits(option.to_bits()).is_undefined();
+    if has_passphrase && !is_byte_source(option) {
+        throw_invalid(&format!("{}.passphrase", arg.name), option);
     }
+    let passphrase_encoding = string_encoding(option, encoding.get_nanbox_f64());
     let der_labels = is_der.then(|| der_labels(key_type.get_nanbox_f64(), private, arg));
+    // `check` can run getters, which can move both.
     check();
-    let bytes = argument_bytes(key);
-    let passphrase = bytes_from_value_bits(passphrase.to_bits()).map(Zeroizing::new);
+    let mut bytes = encoded_argument_bytes(key.get_nanbox_f64(), key_encoding);
+    let passphrase = has_passphrase
+        .then(|| encoded_argument_bytes(passphrase.get_nanbox_f64(), passphrase_encoding));
     if let Some(labels) = der_labels {
-        return Ok(der_input_pem(Zeroizing::new(bytes), labels, passphrase));
+        return Ok(der_input_pem(bytes, labels, passphrase));
     }
-    open_pem(bytes, passphrase)
+    open_pem(std::mem::take(&mut *bytes), passphrase)
 }
 
 /// The PEM or surrogate of a private key argument. It can run getters and
@@ -1677,38 +1685,6 @@ pub(super) fn verify_rsa_pss_data(
         RsaDigestKind::Sha384 => verify::<RsaSha384>(public_key, data, signature, salt_len),
         RsaDigestKind::Sha512 => verify::<RsaSha512>(public_key, data, signature, salt_len),
     }
-}
-
-pub(super) fn rsa_public_unpad_pkcs1_type1(
-    public_key: &RsaPublicKey,
-    encrypted: &[u8],
-) -> Option<Vec<u8>> {
-    let sig = RsaBigUint::from_bytes_be(encrypted);
-    let n = rsa_n(public_key);
-    if sig >= n || encrypted.len() != public_key.size() {
-        return None;
-    }
-    let m = sig.modpow(&rsa_e(public_key), &n);
-    let mut em = m.to_bytes_be();
-    if em.len() > public_key.size() {
-        return None;
-    }
-    if em.len() < public_key.size() {
-        let mut padded = vec![0u8; public_key.size() - em.len()];
-        padded.extend_from_slice(&em);
-        em = padded;
-    }
-    if em.len() < 11 || em[0] != 0 || em[1] != 1 {
-        return None;
-    }
-    let mut idx = 2;
-    while idx < em.len() && em[idx] == 0xff {
-        idx += 1;
-    }
-    if idx < 10 || idx >= em.len() || em[idx] != 0 {
-        return None;
-    }
-    Some(em[idx + 1..].to_vec())
 }
 
 pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {

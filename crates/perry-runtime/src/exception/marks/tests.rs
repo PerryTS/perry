@@ -289,6 +289,15 @@ pub(super) mod stringify {
     }
 }
 
+pub(super) mod join_receivers {
+    pub(in super::super) fn depth() -> usize {
+        crate::array::join_receivers::join_receivers_depth()
+    }
+    pub(in super::super) fn push(_: u32, mark: usize) {
+        crate::array::join_receivers::test_push_catch_join_receiver(mark);
+    }
+}
+
 /// `frame_mark` is read in the frame it is inlined into: an `#[inline(always)]`
 /// helper answers its caller's stack pointer, not a deeper one. A mark taken
 /// in a helper frame that already returned would sit below the owner's later
@@ -367,6 +376,7 @@ fn each_skipped_unwind_turns_its_witness_red() {
         "private_member_access_hints",
         "to_primitive",
         "stringify",
+        "join_receivers",
     ]
     .iter()
     .map(|s| {
@@ -541,7 +551,7 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 12] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 13] = [
         (
             "async_context",
             async_context::depth,
@@ -600,6 +610,12 @@ fn catch_stack_record_reads_each_stack_depth() {
         ("stringify", stringify::depth, stringify::push, |d| {
             d.stringify
         }),
+        (
+            "join_receivers",
+            join_receivers::depth,
+            join_receivers::push,
+            |d| d.join_receivers,
+        ),
     ];
     let _lock = crate::gc::global_side_table_test_lock();
     let base = super::catch_stack_depths();

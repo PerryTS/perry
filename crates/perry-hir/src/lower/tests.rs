@@ -1141,6 +1141,7 @@ fn test_perry_ui_widget_factory_handle_classification() {
     assert!(!super::perry_ui_factory_returns_handle("widgetAddChild"));
 }
 
+mod class_evaluated_once;
 mod class_expr_naming_and_shadowing;
 mod require_intrinsic_shadowing;
 

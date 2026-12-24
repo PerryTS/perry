@@ -17,6 +17,8 @@ pub struct Identity {
     pub key: Vec<Vec<u8>>,
     /// Chains, of which the last of each type counts.
     pub cert: Vec<Vec<u8>>,
+    /// The other certificates of each `pfx`, which Node trusts beside `ca`.
+    pub issuers: Vec<Vec<u8>>,
 }
 
 /// OpenSSL's current certificate, the only one that Node takes of a context
@@ -46,6 +48,7 @@ impl Identity {
         let mut identity = Self {
             key: Vec::new(),
             cert: list(b"cert"),
+            issuers: Vec::new(),
         };
         let passphrases = list(b"keyPassphrases");
         for (index, key) in list(b"key").into_iter().enumerate() {
@@ -80,8 +83,9 @@ impl Identity {
             0,
             own.ok_or_else(|| plain("Unable to load PFX certificate"))?,
         );
-        let chain = certificates.iter().flat_map(|it| pem(CERTIFICATE, it));
-        self.cert.push(chain.collect());
+        let chain: Vec<_> = certificates.iter().map(|it| pem(CERTIFICATE, it)).collect();
+        self.cert.push(chain.concat());
+        self.issuers.extend(chain.into_iter().skip(1));
         self.key.push(key);
         Ok(())
     }
@@ -347,6 +351,7 @@ mod tests {
         let identity = Identity {
             key: vec![decrypted(locked.clone(), b"secret").unwrap()],
             cert: vec![fixture!("localhost-cert.pem").to_vec()],
+            ..Identity::default()
         };
         assert_eq!(name(&identity).as_deref(), Some("localhost"));
         for wrong in [&b"other"[..], b""] {

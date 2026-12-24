@@ -320,7 +320,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
     set_method(
         0,
         capturing_reader(
-            perry_runtime::fn_info!(readable_stream_iterator_next, 0; with_declared(0)),
+            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorNext%", provider = closure, effects = { returns(promise(fresh(Object.prototype, fields = {value: islot(islot(islot(callee, self), stream), queue) | prim(undefined), done: prim(bool)}), reject = islot(islot(islot(callee, self), stream), storedError) | fresh(TypeError.prototype))) } })] export crate::streams::reader::readable_stream_iterator_next, 0; with_name("next"), with_declared(0)),
         ),
     );
     set_method(
@@ -328,7 +328,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
         capturing_reader(if prevent_cancel {
             perry_runtime::fn_info!(readable_stream_iterator_release, 1; with_declared(0))
         } else {
-            perry_runtime::fn_info!(readable_stream_iterator_return, 1; with_declared(0))
+            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorReturn%", provider = closure, effects = { stores(arg(0) -> islot(islot(islot(callee, self), stream), cancelReason)); returns(promise(fresh(Object.prototype, fields = {value: arg(0) | prim(undefined), done: prim(bool)}), reject = islot(islot(islot(callee, self), stream), storedError) | islot(islot(islot(callee, self), stream), cancelError) | fresh(TypeError.prototype))) } })] export crate::streams::reader::readable_stream_iterator_return, 1; with_name("return"), with_declared(1))
         }),
     );
     js_object_set_keys(
@@ -340,7 +340,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
     if !async_iterator.is_null() {
         let symbol_slot = root(JSValue::pointer(async_iterator as *const u8).bits());
         let self_closure = closure_capture_value(
-            perry_runtime::fn_info!(readable_stream_iterator_self, 0; with_declared(0)),
+            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorSelf%", provider = closure, effects = { returns(islot(callee, self)) } })] export crate::streams::reader::readable_stream_iterator_self, 0; with_name("[Symbol.asyncIterator]"), with_declared(0)),
             f64::from_bits(read(obj_slot)),
         );
         let closure_value = f64::from_bits(JSValue::pointer(self_closure as *const u8).bits());
@@ -386,6 +386,7 @@ pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
         "Invalid state: Releasing reader",
         "ERR_INVALID_STATE",
     ));
+    byob::park_auto_allocated_if_it_fits(stream.id());
     reject_read_requests(&stream, &error);
     byob::release_pending_byob(stream.id(), &error);
     state::detach_reader(ReaderRef(reader.id()));

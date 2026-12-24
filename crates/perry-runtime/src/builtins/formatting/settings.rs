@@ -32,6 +32,18 @@ impl Getters {
         }
     }
 
+    /// The option value that names this mode.
+    pub(super) fn to_option(self) -> f64 {
+        let name = match self {
+            Self::None => return super::hook_arguments::boolean(false),
+            Self::All => return super::hook_arguments::boolean(true),
+            Self::WithoutSetter => "get",
+            Self::WithSetter => "set",
+        };
+        let name = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::value::js_nanbox_string(name as i64)
+    }
+
     pub(super) fn runs(self, has_setter: bool) -> bool {
         match self {
             Self::None => false,

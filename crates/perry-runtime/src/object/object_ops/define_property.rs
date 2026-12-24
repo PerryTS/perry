@@ -1078,19 +1078,19 @@ pub(crate) unsafe fn apply_property_descriptor(
                 result
             }};
         }
-        // Extract the key as a Rust string for the descriptor side-table lookup.
-        // A `String` is on the Rust heap, so it is immune to evacuation and can
-        // safely be read after any of the calls below.
-        let key_rust: Option<String> = {
+        // The key's bytes for the attribute lookups; `None` for the `str` form
+        // when the name has a lone surrogate. Both are on the Rust heap, so
+        // they can safely be read after any of the calls below.
+        let key_bytes: Vec<u8> = {
             let name_ptr = (key_str as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let name_len = (*key_str).byte_len as usize;
-            let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
-            std::str::from_utf8(name_bytes).ok().map(|s| s.to_string())
+            std::slice::from_raw_parts(name_ptr, name_len).to_vec()
         };
+        let key_name = std::str::from_utf8(&key_bytes).ok();
         if !receiver_plain_object
             && crate::typedarray_hook_slots::lookup_typed_array_kind(obj as usize).is_some()
         {
-            if let Some(ref key_name) = key_rust {
+            if let Some(key_name) = key_name {
                 return crate::typedarray_props::typed_array_define_own_property(
                     obj_value,
                     obj as *mut crate::typedarray_hook_slots::TypedArrayHeader,
@@ -1105,11 +1105,7 @@ pub(crate) unsafe fn apply_property_descriptor(
             None
         } else {
             across!(super::super::define_array_property(
-                obj,
-                obj_value,
-                key_str,
-                key_rust.as_deref(),
-                descriptor,
+                obj, obj_value, key_str, key_name, descriptor,
             ))
         };
         if let Some(ok) = array_outcome {
@@ -1131,12 +1127,10 @@ pub(crate) unsafe fn apply_property_descriptor(
         }
         // #2843: validate frozen / sealed / non-extensible invariants BEFORE
         // any mutation, so a rejected definition leaves the object untouched.
-        if let Some(ref k) = key_rust {
-            if !across!(enforce_define_property_invariants(
-                obj, key_str, k, descriptor,
-            )) {
-                return false;
-            }
+        if !across!(enforce_define_property_invariants(
+            obj, key_str, &key_bytes, descriptor,
+        )) {
+            return false;
         }
         // A compatible definition of an immutable virtual index is a no-op.
         // The invariant check above has already rejected every actual change.
@@ -1151,7 +1145,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         // NOT reset to the new-property `false` default. Capture the current
         // attributes before any mutation below. `None` ⇒ the key is new, so the
         // historical all-`false` (writable defaults to `has_accessor`) applies.
-        let existing_attrs: Option<PropertyAttrs> = if let Some(ref k) = key_rust {
+        let existing_attrs: Option<PropertyAttrs> = {
             // #6743: wide objects answer own-key presence via the O(1) sidecar
             // (repeated defines were O(N²) through this check); narrow or
             // non-indexable receivers keep the general path.
@@ -1162,14 +1156,12 @@ pub(crate) unsafe fn apply_property_descriptor(
             };
             if present {
                 Some(
-                    super::super::get_property_attrs(obj as usize, k)
+                    super::super::get_property_attrs_bytes(obj as usize, &key_bytes)
                         .unwrap_or_else(|| PropertyAttrs::new(true, true, true)),
                 )
             } else {
                 None
             }
-        } else {
-            None
         };
 
         // Detect accessor descriptor (has `get` and/or `set`) vs. data
@@ -1192,9 +1184,8 @@ pub(crate) unsafe fn apply_property_descriptor(
         // Its two words are closure POINTERS that are written back into the
         // (GC-scanned) accessor table below, past `ensure_key_in_keys_array` and
         // two closure clones, so they are rooted rather than copied.
-        let existing_accessor: Option<AccessorDescriptor> = key_rust
-            .as_ref()
-            .and_then(|k| super::super::get_accessor_descriptor(obj as usize, k));
+        let existing_accessor: Option<AccessorDescriptor> =
+            super::super::get_accessor_descriptor_bytes(obj as usize, &key_bytes);
         let had_existing_accessor = existing_accessor.is_some();
         let prior_get_slot = scope.root_nanbox_u64(existing_accessor.map(|a| a.get).unwrap_or(0));
         let prior_set_slot = scope.root_nanbox_u64(existing_accessor.map(|a| a.set).unwrap_or(0));
@@ -1204,64 +1195,62 @@ pub(crate) unsafe fn apply_property_descriptor(
             // in the object's keys_array so lookups (hasOwn, getOwnPropertyDescriptor,
             // keys) can see it.
             across!(ensure_key_in_keys_array(obj, key_str));
-            if let Some(k) = key_rust.clone() {
-                // Issue #450: spec says the getter/setter runs with `this === obj`
-                // (the property access target). The user's descriptor literal
-                // `{ get() {...}, set() {...} }` was lowered with `captures_this: true`
-                // and had its reserved `this` slot patched to point to the *descriptor*
-                // object at construction time — that's what every other object-literal
-                // method does. Clone the closure once at defineProperty time and
-                // rebind `this` to `obj`, so every subsequent get/set call sees the
-                // correct receiver. Closures without CAPTURES_THIS_FLAG (e.g. arrow-form
-                // `get: () => this._backing` written as a field rather than a method
-                // shorthand) pass through unchanged.
-                //
-                // Spec retention (ValidateAndApplyPropertyDescriptor): redefining
-                // an existing accessor with a descriptor that omits `get` (or
-                // `set`) keeps the current accessor's `get` (or `set`). When the
-                // current property is a data property being converted to an
-                // accessor, omitted fields default to `undefined` (0).
-                let get_out_slot = scope.root_nanbox_u64(0);
-                if desc_has_get {
-                    let get_field = get_field_slot.get_nanbox_u64();
-                    if crate::value::JSValue::from_bits(get_field).is_undefined() {
-                        get_out_slot.set_nanbox_u64(0);
-                    } else {
-                        // `recv_box` is derived from the CURRENT receiver, one
-                        // statement before the clone that can move it.
-                        let recv_box = crate::value::js_nanbox_pointer(obj as i64);
-                        let cloned = across!(crate::closure::clone_closure_rebind_this(
-                            get_field, recv_box
-                        ));
-                        get_out_slot.set_nanbox_u64(cloned);
-                    }
+            // Issue #450: spec says the getter/setter runs with `this === obj`
+            // (the property access target). The user's descriptor literal
+            // `{ get() {...}, set() {...} }` was lowered with `captures_this: true`
+            // and had its reserved `this` slot patched to point to the *descriptor*
+            // object at construction time — that's what every other object-literal
+            // method does. Clone the closure once at defineProperty time and
+            // rebind `this` to `obj`, so every subsequent get/set call sees the
+            // correct receiver. Closures without CAPTURES_THIS_FLAG (e.g. arrow-form
+            // `get: () => this._backing` written as a field rather than a method
+            // shorthand) pass through unchanged.
+            //
+            // Spec retention (ValidateAndApplyPropertyDescriptor): redefining
+            // an existing accessor with a descriptor that omits `get` (or
+            // `set`) keeps the current accessor's `get` (or `set`). When the
+            // current property is a data property being converted to an
+            // accessor, omitted fields default to `undefined` (0).
+            let get_out_slot = scope.root_nanbox_u64(0);
+            if desc_has_get {
+                let get_field = get_field_slot.get_nanbox_u64();
+                if crate::value::JSValue::from_bits(get_field).is_undefined() {
+                    get_out_slot.set_nanbox_u64(0);
                 } else {
-                    get_out_slot.set_nanbox_u64(prior_get_slot.get_nanbox_u64());
+                    // `recv_box` is derived from the CURRENT receiver, one
+                    // statement before the clone that can move it.
+                    let recv_box = crate::value::js_nanbox_pointer(obj as i64);
+                    let cloned = across!(crate::closure::clone_closure_rebind_this(
+                        get_field, recv_box
+                    ));
+                    get_out_slot.set_nanbox_u64(cloned);
                 }
-                let set_out_slot = scope.root_nanbox_u64(0);
-                if desc_has_set {
-                    let set_field = set_field_slot.get_nanbox_u64();
-                    if crate::value::JSValue::from_bits(set_field).is_undefined() {
-                        set_out_slot.set_nanbox_u64(0);
-                    } else {
-                        let recv_box = crate::value::js_nanbox_pointer(obj as i64);
-                        let cloned = across!(crate::closure::clone_closure_rebind_this(
-                            set_field, recv_box
-                        ));
-                        set_out_slot.set_nanbox_u64(cloned);
-                    }
-                } else {
-                    set_out_slot.set_nanbox_u64(prior_set_slot.get_nanbox_u64());
-                }
-                set_accessor_descriptor(
-                    obj as usize,
-                    k,
-                    AccessorDescriptor {
-                        get: get_out_slot.get_nanbox_u64(),
-                        set: set_out_slot.get_nanbox_u64(),
-                    },
-                );
+            } else {
+                get_out_slot.set_nanbox_u64(prior_get_slot.get_nanbox_u64());
             }
+            let set_out_slot = scope.root_nanbox_u64(0);
+            if desc_has_set {
+                let set_field = set_field_slot.get_nanbox_u64();
+                if crate::value::JSValue::from_bits(set_field).is_undefined() {
+                    set_out_slot.set_nanbox_u64(0);
+                } else {
+                    let recv_box = crate::value::js_nanbox_pointer(obj as i64);
+                    let cloned = across!(crate::closure::clone_closure_rebind_this(
+                        set_field, recv_box
+                    ));
+                    set_out_slot.set_nanbox_u64(cloned);
+                }
+            } else {
+                set_out_slot.set_nanbox_u64(prior_set_slot.get_nanbox_u64());
+            }
+            super::super::set_accessor_descriptor_bytes(
+                obj as usize,
+                &key_bytes,
+                AccessorDescriptor {
+                    get: get_out_slot.get_nanbox_u64(),
+                    set: set_out_slot.get_nanbox_u64(),
+                },
+            );
         } else {
             // Either a data descriptor (`value`/`writable` present) or a generic
             // descriptor (only `enumerable`/`configurable`). Detect by own-field
@@ -1277,10 +1266,8 @@ pub(crate) unsafe fn apply_property_descriptor(
                 // setter, and clear any stale per-key descriptor so a prior
                 // `writable: false` doesn't reject the forced store below. The
                 // final attributes are (re)applied a few lines down.
-                if let Some(ref k) = key_rust {
-                    clear_accessor_descriptor(obj as usize, k);
-                    clear_property_attrs(obj as usize, k);
-                }
+                super::super::clear_accessor_descriptor_bytes(obj as usize, &key_bytes);
+                super::super::clear_property_attrs_bytes(obj as usize, &key_bytes);
                 // Ensure the key exists; store the (possibly `undefined`) value
                 // via `[[DefineOwnProperty]]`, bypassing the `[[Set]]` writability
                 // / frozen guard (invariants already enforced above). When
@@ -1341,13 +1328,11 @@ pub(crate) unsafe fn apply_property_descriptor(
         let configurable = configurable_flag
             .unwrap_or_else(|| existing_attrs.map(|a| a.configurable()).unwrap_or(false));
 
-        if let Some(k) = key_rust {
-            set_property_attrs(
-                obj as usize,
-                k,
-                PropertyAttrs::new(writable, enumerable, configurable),
-            );
-        }
+        super::super::set_property_attrs_bytes(
+            obj as usize,
+            &key_bytes,
+            PropertyAttrs::new(writable, enumerable, configurable),
+        );
         super::super::arguments_object_after_define(obj, key_str, descriptor);
         true
     }

@@ -12,7 +12,7 @@ fn undefined_value() -> f64 {
 }
 
 #[inline(always)]
-unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
+pub(super) unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
     let element = *elements_ptr.add(index);
     (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
 }

@@ -499,7 +499,11 @@ pub struct LoweringContext {
     /// Test262 assignment name inference: when lowering `lhs = rhs`, a bare
     /// identifier lhs can provide the `NamedEvaluation` name for an anonymous
     /// function/class rhs. This slot is set only while lowering that rhs.
+    /// The function or class it names takes it, so nothing inside is named.
     pub(crate) assignment_inferred_name: Option<String>,
+    /// The NamedEvaluation name of the value an expression-bodied arrow
+    /// returns: set by a lowering that wraps a named position in an arrow.
+    pub(crate) arrow_result_name: Option<String>,
     /// Binding names whose class registration was created BY the binding's
     /// own class-expression init (`const E2 = class extends Event {}` — the
     /// anonymous expression claimed the inferred binding name as its

@@ -62,9 +62,7 @@ pub use computed_key::{
     js_native_call_method_value, js_native_call_method_value_apply,
     js_native_call_method_value_apply_text, js_native_call_method_value_text,
 };
-use disposal::{
-    js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
-};
+use disposal::try_disposable_stack_method_dispatch;
 pub(crate) use handle_methods::try_dispatch_handle_method_value;
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
@@ -1133,6 +1131,29 @@ unsafe fn native_call_method_tower_keyed(
             args_len,
         );
     }
+    // The disposal names a `using` declaration calls: before every arm that
+    // looks a method up by its string name, since no receiver but an ordinary
+    // object has one under these (`disposal`).
+    let mut object = object;
+    if method_name_len >= disposal::SHORTEST_NAME {
+        if let Some(name) = disposal::using_call_name(key.bytes) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let object_handle = scope.root_nanbox_f64(object);
+            if let Some(result) =
+                disposal::try_using_call(object_handle.get_nanbox_f64(), name, args_ptr, args_len)
+            {
+                return result;
+            }
+            // The lookup can run a getter: the receiver is re-read, and the
+            // name is the static one, since a computed key's bytes can move.
+            object = object_handle.get_nanbox_f64();
+            key = class_holder::MethodKey {
+                callee_text: key.callee_text,
+                ..class_holder::MethodKey::bytes(name)
+            };
+            method_name_ptr = name.as_ptr().cast();
+        }
+    }
     // The name is validated once; the arms below ask for its text again.
     key.text = key.text();
     // The three arms below answer for a heap cell only.
@@ -1584,30 +1605,6 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // #4795: `using` / `await using` desugars disposal to
-    // `obj.__perry_dispose__()` / `obj.__perry_async_dispose__()`. Class
-    // instances resolve these through the renamed vtable method (handled by
-    // the generic dispatch below) and native handles (timers, sqlite) special-
-    // case the names. But objects that store `[Symbol.dispose]` /
-    // `[Symbol.asyncDispose]` under the well-known-symbol key — object literals
-    // and dynamically-assigned disposers — won't match the string method name
-    // and would fall through to "is not a function". Resolve the symbol-keyed
-    // disposer here, with the spec async→sync fallback, before that happens.
-    if matches!(method_name, "__perry_dispose__" | "__perry_async_dispose__") {
-        if let Some(result) = try_symbol_dispose_dispatch(object(), method_name, args_ptr, args_len)
-        {
-            return result;
-        }
-    }
-    // #4795: `using x = e` emits `x.__perry_using_check__(isAsync)` at the
-    // declaration point so a non-disposable resource throws `TypeError` there
-    // (spec `CreateDisposableResource` / `GetDisposeMethod`), before the block
-    // body runs — not later at disposal time.
-    if method_name == "__perry_using_check__" {
-        let want_async =
-            args_len > 0 && !args_ptr.is_null() && { crate::value::js_is_truthy(*args_ptr) != 0 };
-        return js_using_check_disposable(object(), want_async);
-    }
     // #340/#341: TextDecoder / TextEncoder have no arm here. Their instances are ordinary
     // objects linked to a per-family prototype, so a fused dynamic call on a type-erased
     // receiver resolves `decode` / `encode` / `encodeInto` through the generic prototype walk

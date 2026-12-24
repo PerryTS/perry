@@ -53,6 +53,37 @@ pub fn node_tls_client_environment() -> NodeTlsClientEnvironment {
     }
 }
 
+/// The PEM text of the roots that `tls.setDefaultCACertificates` put in place
+/// of the built-in and environment ones, and its version. An empty text
+/// trusts nothing; `None` leaves the roots alone.
+///
+/// `known` is the version the caller already has a configuration for; its text
+/// comes back empty.
+pub fn replaced_default_ca(known: Option<u64>) -> Option<(u64, Vec<u8>)> {
+    unsafe extern "C" {
+        fn js_tls_default_ca_version() -> u64;
+        fn js_tls_with_default_ca(
+            context: *mut core::ffi::c_void,
+            take: unsafe extern "C" fn(*mut core::ffi::c_void, *const u8, usize),
+        );
+    }
+    unsafe extern "C" fn take(text: *mut core::ffi::c_void, start: *const u8, len: usize) {
+        // SAFETY: `text` is the vector below, and the slice lives through the call.
+        unsafe { (*text.cast::<Vec<u8>>()).extend(std::slice::from_raw_parts(start, len)) }
+    }
+    // SAFETY: the function reads one atomic.
+    let version = unsafe { js_tls_default_ca_version() };
+    if version == 0 {
+        return None;
+    }
+    let mut pem = Vec::new();
+    if known != Some(version) {
+        // SAFETY: `take` keeps the contract of the function.
+        unsafe { js_tls_with_default_ca((&raw mut pem).cast(), take) };
+    }
+    Some((version, pem))
+}
+
 fn reject_unauthorized_from_env_value(value: Option<&OsStr>) -> bool {
     value == Some(OsStr::new("0"))
 }

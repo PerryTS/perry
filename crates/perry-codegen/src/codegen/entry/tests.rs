@@ -1164,7 +1164,7 @@ fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     let second = body.find("call i64 @second__async_record()").unwrap();
     assert!(first < second);
     assert!(ir.contains("call void @js_async_module_entry"));
-    assert!(ir.contains("internal global [16 x i64] zeroinitializer"));
+    assert!(ir.contains("internal global [15 x i64] zeroinitializer"));
 }
 
 /// `--native-worker-image`: a browser Script compiled with the Worker program

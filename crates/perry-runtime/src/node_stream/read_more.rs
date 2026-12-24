@@ -139,6 +139,10 @@ extern "C" fn read_zero_tick(c: *const ClosureHeader, _: crate::closure::JsThis)
     let stream = js_closure_get_capture_f64(c, 0);
     follow_replaced_state(stream);
     let (length, limit) = (buffered(stream), high_water_mark(stream));
+    if length <= 0.0 && stream_hidden_ended(stream) {
+        schedule_readable_end_next_tick(stream);
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     // node's `read(0)` starts no `_read` on a full buffer: one left in flight
     // would keep the consumer's next `read()` from restarting the source.
     let full = length > 0.0 && length >= limit;
