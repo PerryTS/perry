@@ -1270,8 +1270,19 @@ pub(super) fn run_collected_pipeline(
                 Err(err) => return fail(err),
             }
             // One that ended its output early still takes data, and can fail.
-            if pipeline_stage_unfinished(rooted_array_at(stages, idx)) {
-                drain_compose_stream_stage(rooted_array_at(stages, idx));
+            let taking = || {
+                let stage = rooted_array_at(stages, idx);
+                let left = writable_length(stage);
+                (stream_hidden_ended(stage) && errored_value(stage).is_none() && left > 0.0)
+                    .then_some(left)
+            };
+            // shortcut: runs jobs, no timer or I/O: a `_transform` that waits for
+            // one fails unseen. A function stage on a live pipeline would see it.
+            while let Some(left) = taking() {
+                crate::promise::microtasks::js_promise_run_microtasks_await_loop();
+                if taking() == Some(left) {
+                    break;
+                }
             }
             if let Some(err) = errored_value(rooted_array_at(stages, idx)) {
                 if !failed_late() {
