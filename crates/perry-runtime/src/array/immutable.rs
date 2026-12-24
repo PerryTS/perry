@@ -504,7 +504,14 @@ pub extern "C" fn js_array_copy_within(
         // over its small backing store, so a memmove over `[s, e)` would read
         // and write past the allocation; the per-index loop reads the slots
         // beyond the store as holes and grows the store for a write.
-        if (*arr).length as i64 != len_i64 || (*arr).length > (*arr).capacity {
+        //
+        // An element with an accessor or attributes, an inherited index, and a
+        // frozen, sealed or non-extensible array need the same loop: a memmove
+        // reads the slot under a getter and overwrites a read-only element.
+        if (*arr).length as i64 != len_i64
+            || crate::array::array_iteration_is_exotic_resolved(arr)
+            || crate::array::restricted_array_value(arr).is_some()
+        {
             copy_within_spec_dense(&arr_h, len_i64, t, s, e);
             return arr_h.with_mut_ptr::<ArrayHeader, _>(|live| live);
         }
@@ -541,8 +548,9 @@ pub extern "C" fn js_array_copy_within(
 }
 
 /// ECMA-262 §23.1.3.4 steps 11-12 over a real-array receiver whose state
-/// changed during index coercion: per-index HasProperty (own + inherited) /
-/// Get / Set / Delete against the live array, bounds driven by the originally
+/// changed during index coercion, or whose elements a raw move cannot stand
+/// for: per-index HasProperty (own + inherited) / Get / Set / Delete, the last
+/// two throwing, against the live array, bounds driven by the originally
 /// captured `len`. A `Get` can run a getter that collects and a `Set` can
 /// grow the store, so `arr` (the receiver's root) is read back for every
 /// step and holds the live array afterwards.
@@ -574,10 +582,12 @@ unsafe fn copy_within_spec_dense(
                 crate::array::array_spec_get(cur, from as u32)
             });
             arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
-                arr.set_raw_mut_ptr(js_array_set_f64_extend(cur, to as u32, v))
+                arr.set_raw_mut_ptr(crate::array::array_spec_set(cur, to as u32, v, true))
             });
         } else if to >= 0 && to <= u32::MAX as i64 {
-            arr.with_mut_ptr::<ArrayHeader, _>(|cur| crate::array::js_array_delete(cur, to as u32));
+            arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
+                super::generic_object::al_delete(super::generic::nanbox_arr(cur), to)
+            });
         }
         from += dir;
         to += dir;
