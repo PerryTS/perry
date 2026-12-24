@@ -31,12 +31,21 @@ fn fid(m: &Module, name: &str) -> u32 {
         .id
 }
 
-fn class_id(m: &Module, name: &str) -> u32 {
-    m.classes.iter().find(|c| c.name == name).expect("class").id
+/// The class written as `name`; its registered name can be another one.
+fn class<'a>(m: &'a Module, name: &str) -> &'a perry_hir::Class {
+    let written = |c: &'a perry_hir::Class| m.class_display_names.get(&c.id).unwrap_or(&c.name);
+    m.classes
+        .iter()
+        .find(|c| written(c) == name)
+        .expect("class")
 }
 
-fn method_id(m: &Module, class: &str, name: &str) -> u32 {
-    let c = m.classes.iter().find(|c| c.name == class).expect("class");
+fn class_id(m: &Module, name: &str) -> u32 {
+    class(m, name).id
+}
+
+fn method_id(m: &Module, of: &str, name: &str) -> u32 {
+    let c = class(m, of);
     c.methods
         .iter()
         .chain(&c.static_methods)

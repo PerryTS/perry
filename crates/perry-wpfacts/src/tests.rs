@@ -693,10 +693,17 @@ fn member_read_keeps_the_typeerror_arm() {
     assert_eq!(objects_of(&all), vec!["t.ts:A".to_string()], "{all:?}");
 }
 
+/// The template of the class written as `name`. The class of a block or function
+/// can be registered under `name$<number>`.
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
+    let written = format!(":{name}");
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     pf.templates
         .iter()
-        .find(|t| t.display.ends_with(&format!(":{name}")))
+        .find(|t| match t.display.rsplit_once('$') {
+            Some((class, number)) if is_number(number) => class.ends_with(&written),
+            _ => t.display.ends_with(&written),
+        })
         .unwrap_or_else(|| panic!("template {name} in\n{}", pf.dump_text()))
 }
 
