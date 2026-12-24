@@ -1,0 +1,1 @@
+`return()` and `throw()` on an async generator suspended in `yield*` go through the inner iterator and the enclosing `catch` and `finally`, and a `break` or `continue` in a `finally` wins over them. A call with a `yield` in its arguments keeps its receiver. `return()` on an async generator that rejects no longer also reports an unhandled rejection.
