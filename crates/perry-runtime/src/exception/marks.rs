@@ -426,6 +426,8 @@ catch_stacks! {
     check: crate::object::private_lexical_brand_check_marks;
     derived_super_binding: record: derived_super_binding, unwind: crate::object::derived_super_binding_unwind_to,
     check: crate::object::derived_super_binding_check_marks;
+    active_class_evaluation: record: active_class_evaluation, unwind: crate::object::active_class_evaluations_unwind_to,
+    check: crate::object::active_class_evaluations_check_marks;
     private_member_access_hints: record: private_member_access_hints, unwind: crate::object::private_member_access_hints_unwind_to,
     check: crate::object::private_member_access_hints_check_marks;
     // A user toString/valueOf/@@toPrimitive that throws must not leave its
@@ -455,6 +457,7 @@ pub(crate) struct CatchStacks {
     pub(crate) private_lexical_brand: RefCell<CatchStack<u64>>,
     pub(crate) derived_super_binding:
         RefCell<CatchStack<crate::object::this_binding::DerivedSuperBinding>>,
+    pub(crate) active_class_evaluation: RefCell<CatchStack<u64>>,
     pub(crate) private_member_access_hints:
         RefCell<CatchStack<crate::object::field_get_set::ic_miss::PrivateMemberAccessHint>>,
     pub(crate) to_primitive: RefCell<CatchStack<()>>,
@@ -472,6 +475,7 @@ impl CatchStacks {
             static_private_owner: RefCell::new(CatchStack::new()),
             private_lexical_brand: RefCell::new(CatchStack::new()),
             derived_super_binding: RefCell::new(CatchStack::new()),
+            active_class_evaluation: RefCell::new(CatchStack::new()),
             private_member_access_hints: RefCell::new(CatchStack::new()),
             to_primitive: RefCell::new(CatchStack::new()),
             stringify: RefCell::new(CatchStack::new()),
@@ -511,6 +515,7 @@ pub(crate) struct CatchStackDepths {
     pub(crate) static_private_owner: usize,
     pub(crate) private_lexical_brand: usize,
     pub(crate) derived_super_binding: usize,
+    pub(crate) active_class_evaluation: usize,
     pub(crate) private_member_access_hints: usize,
     pub(crate) to_primitive: usize,
     pub(crate) stringify: usize,
@@ -528,6 +533,7 @@ pub(crate) fn catch_stack_depths() -> CatchStackDepths {
         static_private_owner: s.static_private_owner.borrow().len(),
         private_lexical_brand: s.private_lexical_brand.borrow().len(),
         derived_super_binding: s.derived_super_binding.borrow().len(),
+        active_class_evaluation: s.active_class_evaluation.borrow().len(),
         private_member_access_hints: s.private_member_access_hints.borrow().len(),
         to_primitive: s.to_primitive.borrow().len(),
         stringify: s.stringify.borrow().len(),

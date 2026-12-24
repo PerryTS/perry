@@ -94,12 +94,27 @@ struct Runnable {
     unnamed: HashMap<String, HashSet<String>>,
     /// What the named ones, and the functions they name, refer to.
     refs: HashSet<String>,
+    /// What the exports object holds: code that names it can run them.
+    exported: Vec<String>,
+}
+
+/// Is `member` a property of `exports` or `module.exports`, or the latter?
+fn is_commonjs_exports(member: &ast::MemberExpr) -> bool {
+    let is_module_exports = |member: &ast::MemberExpr| {
+        member.obj.is_ident_ref_to("module") && member.prop.is_ident_with("exports")
+    };
+    member.obj.is_ident_ref_to("exports")
+        || is_module_exports(member)
+        || member.obj.as_member().is_some_and(is_module_exports)
 }
 
 impl Runnable {
     fn name(&mut self, function: &str) {
         let mut pending = vec![function.to_string()];
         while let Some(function) = pending.pop() {
+            if matches!(function.as_str(), "exports" | "module") {
+                pending.append(&mut self.exported);
+            }
             if let Some(refs) = self.unnamed.remove(&function) {
                 pending.extend(refs.iter().cloned());
                 self.refs.extend(refs);
@@ -118,17 +133,21 @@ impl Visit for Runnable {
         self.name(ident.sym.as_ref());
     }
 
-    // `exports.make = make` runs nothing. Compiled CommonJS starts with such
+    // `exports.make = make` runs nothing: compiled CommonJS starts with such
     // stores, and each would cost the classes of the module their static form.
+    // Any other object can have a setter that runs the function.
     fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
-        assign.left.visit_with(self);
-        let stored = matches!(
-            &assign.left,
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(_))
-        );
-        if !(stored && assign.right.is_ident()) {
-            assign.right.visit_with(self);
+        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assign.left {
+            if is_commonjs_exports(member) {
+                member.prop.visit_with(self);
+                match assign.right.as_ident() {
+                    Some(function) => self.exported.push(function.sym.to_string()),
+                    None => assign.right.visit_with(self),
+                }
+                return;
+            }
         }
+        assign.visit_children_with(self);
     }
 
     // A class member runs after its class is defined, and names a later class
@@ -151,6 +170,7 @@ pub(super) fn early_reached_classes(stmts: &[ast::Stmt]) -> HashSet<u32> {
     let mut runnable = Runnable {
         unnamed: HashMap::new(),
         refs: HashSet::new(),
+        exported: Vec::new(),
     };
     for stmt in stmts {
         if let ast::Stmt::Decl(ast::Decl::Fn(decl)) = stmt {
@@ -175,4 +195,44 @@ pub(super) fn early_reached_classes(stmts: &[ast::Stmt]) -> HashSet<u32> {
         stmt.visit_with(&mut runnable);
     }
     reached
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_reached(before_the_class: &str) -> bool {
+        let source = format!("{before_the_class}; class P {{}} function make() {{ return P; }}");
+        let module = perry_parser::parse_typescript(&source, "reach.ts").unwrap();
+        let stmts: Vec<ast::Stmt> = module
+            .body
+            .into_iter()
+            .filter_map(|item| item.stmt())
+            .collect();
+        !early_reached_classes(&stmts).is_empty()
+    }
+
+    /// Only a store on the CommonJS exports object cannot run the function.
+    #[test]
+    fn a_store_on_an_object_with_a_setter_reaches_the_class() {
+        for store in [
+            "obj.prop = make",
+            "obj[key] = make",
+            "a.b.c = make",
+            "C.run = make",
+            "exports.make = make; exports.make()",
+            "module.exports = make; use(module)",
+        ] {
+            assert!(is_reached(store), "{store}");
+        }
+        for store in [
+            "exports.make = make",
+            "module.exports = make",
+            "module.exports.make = make",
+            "exports.a = exports.b = make",
+            "obj.prop = other",
+        ] {
+            assert!(!is_reached(store), "{store}");
+        }
+    }
 }

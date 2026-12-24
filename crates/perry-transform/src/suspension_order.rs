@@ -75,6 +75,9 @@ fn call_args(args: &mut [CallArg], visit: &mut Visit) {
     }
 }
 
+/// The heritage and the computed names of a class.
+mod class_definition;
+
 /// The parts of a callee, a receiver and an assignment target.
 mod references;
 pub(crate) use references::scan_module;
@@ -189,6 +192,7 @@ pub(crate) fn spill_before_suspension(
         full: hoist,
     }
     .settle(expr);
+    class_definition::settle(expr, next_id, hoisted, suspends, hoist);
     let (mut count, mut last) = (0, 0);
     for_each_operand(expr, &mut |operand, _| {
         if suspends(operand) {

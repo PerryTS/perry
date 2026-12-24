@@ -29,33 +29,25 @@
 
 use super::*;
 
-crate::perry_thread_local! {
-    /// NaN-boxed class OBJECTS whose constructors are being replayed on this
-    /// thread, innermost last. Pushed by
-    /// `class_constructors::replay_class_object_constructor` around the
-    /// constructor call and popped by [`ActiveClassEvaluation`]'s `Drop`, so an
-    /// unwinding constructor cannot leave a stale frame behind.
-    ///
-    /// These are live heap pointers held across a user constructor body, so the
-    /// class side-table root scanner visits and forwards them
-    /// (`gc_roots::scan_class_side_table_roots_mut`).
-    pub(crate) static ACTIVE_CLASS_EVALUATIONS: RwLock<Vec<u64>> = RwLock::new(Vec::new());
-}
+/// NaN-boxed class OBJECTS whose constructors are being replayed on this
+/// thread, innermost last. Pushed around the constructor call and popped by
+/// [`ActiveClassEvaluation`]'s `Drop`; a JS throw runs no `Drop`, so the
+/// landing pad pops the frames it abandoned
+/// ([`crate::exception::marks::CatchStacks`]).
+///
+/// These are live heap pointers held across a user constructor body, so the
+/// class side-table root scanner visits and forwards them
+/// (`gc_roots::scan_class_side_table_roots_mut`).
+static ACTIVE_CLASS_EVALUATIONS: crate::exception::marks::CatchStackKey<u64> =
+    crate::exception::marks::CatchStackKey::new(|stacks| &stacks.active_class_evaluation);
 
 /// Pops the frame [`push_active_class_evaluation`] pushed.
-pub(crate) struct ActiveClassEvaluation {
-    pushed: bool,
-}
+pub(crate) struct ActiveClassEvaluation(());
 
 impl Drop for ActiveClassEvaluation {
     fn drop(&mut self) {
-        if !self.pushed {
-            return;
-        }
         ACTIVE_CLASS_EVALUATIONS.with(|stack| {
-            if let Ok(mut guard) = stack.write() {
-                guard.pop();
-            }
+            stack.borrow_mut().pop();
         });
     }
 }
@@ -66,20 +58,52 @@ impl Drop for ActiveClassEvaluation {
 /// a template's first evaluation, replayed by class id) pushes an empty frame:
 /// it has no evaluation to distinguish, and an outer evaluation of the same
 /// template must not answer for its constructor.
+///
+/// Inlined, so that the frame mark is the one of the constructing function.
+#[inline(always)]
 pub(crate) fn push_active_class_evaluation(class_value: f64) -> ActiveClassEvaluation {
+    push_active_class_evaluation_at(crate::exception::marks::frame_mark(), class_value);
+    ActiveClassEvaluation(())
+}
+
+/// Does the innermost frame name an evaluation (and not an empty frame)?
+#[inline]
+pub(crate) fn class_evaluation_is_active() -> bool {
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| {
+        let top = stack.borrow().last().copied();
+        top.is_some_and(|bits| bits != crate::value::TAG_UNDEFINED)
+    })
+}
+
+pub(crate) fn push_active_class_evaluation_at(mark: usize, class_value: f64) {
     let bits = if is_class_object_value(class_value) {
         class_value.to_bits()
     } else {
         crate::value::TAG_UNDEFINED
     };
-    let pushed = ACTIVE_CLASS_EVALUATIONS
-        .with(|stack| {
-            stack.write().ok().map(|mut guard| {
-                guard.push(bits);
-            })
-        })
-        .is_some();
-    ActiveClassEvaluation { pushed }
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow_mut().push(mark, bits));
+}
+
+pub(crate) fn active_class_evaluations_unwind_to(sp: usize) {
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| {
+        stack.borrow_mut().unwind_to(sp);
+    });
+}
+
+#[cfg(any(test, target_os = "wasi"))]
+pub(crate) fn active_class_evaluations_restore_depth(depth: usize) {
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow_mut().restore_depth(depth));
+}
+
+pub(crate) fn active_class_evaluations_check_marks(sp: usize) {
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| {
+        crate::exception::marks::check_marks(stack.borrow().marks(), sp, "active_class_evaluation")
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn active_class_evaluations_depth() -> usize {
+    ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow().len())
 }
 
 /// This evaluation's pinned heritage, when `class_id` is the template of the
@@ -94,8 +118,7 @@ pub(crate) fn active_class_evaluation_parent(class_id: u32) -> Option<f64> {
     if class_id == 0 {
         return None;
     }
-    let bits = ACTIVE_CLASS_EVALUATIONS
-        .with(|stack| stack.read().ok().and_then(|guard| guard.last().copied()))?;
+    let bits = ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow().last().copied())?;
     let class_value = f64::from_bits(bits);
     if !is_class_object_value(class_value) {
         return None;
@@ -109,8 +132,7 @@ pub(crate) fn active_class_evaluation_parent(class_id: u32) -> Option<f64> {
 
 /// The lexical constructor currently being replayed, rather than its heritage.
 pub(crate) fn active_class_evaluation_value(class_id: u32) -> Option<f64> {
-    let bits = ACTIVE_CLASS_EVALUATIONS
-        .with(|stack| stack.read().ok().and_then(|guard| guard.last().copied()))?;
+    let bits = ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow().last().copied())?;
     let value = f64::from_bits(bits);
     let obj = crate::value::JSValue::from_bits(bits).as_pointer::<ObjectHeader>();
     (is_class_object_value(value) && !obj.is_null() && js_object_get_class_id(obj) == class_id)
@@ -120,10 +142,8 @@ pub(crate) fn active_class_evaluation_value(class_id: u32) -> Option<f64> {
 /// Visit + forward the class objects held by the active replay frames.
 pub(crate) fn scan_active_class_evaluations_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     ACTIVE_CLASS_EVALUATIONS.with(|stack| {
-        if let Ok(mut guard) = stack.write() {
-            for value_bits in guard.iter_mut() {
-                visitor.visit_nanbox_u64_slot(value_bits);
-            }
+        for value_bits in stack.borrow_mut().iter_mut() {
+            visitor.visit_nanbox_u64_slot(value_bits);
         }
     });
 }
