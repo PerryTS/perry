@@ -69,6 +69,8 @@ mod host_born_tests;
 mod indexing_support;
 mod is_array;
 mod iter_methods;
+mod rooted_iter;
+pub(crate) use rooted_iter::RootedIterArray;
 mod iter_object;
 mod iterator;
 #[cfg(feature = "native-host-objects")]
