@@ -76,3 +76,26 @@ function collect(n: number) {
 collect(2);
 collect(1);
 console.log(made.map((B) => new B().g()).join());
+
+function levels(n: number): unknown[] {
+  const k = "l" + n;
+  class A {
+    v = k;
+    g() {
+      return k;
+    }
+  }
+  const inner: unknown[] = n > 0 ? levels(n - 1) : [];
+  class B extends A {}
+  class C extends B {
+    g() {
+      return "C" + super.g();
+    }
+  }
+  const c = new C();
+  const linked =
+    Object.getPrototypeOf(B.prototype) === A.prototype &&
+    Object.getPrototypeOf(C.prototype) === B.prototype;
+  return [c.g(), c.v, c instanceof A, linked, B.prototype.g === A.prototype.g, ...inner];
+}
+console.log(levels(3).join());

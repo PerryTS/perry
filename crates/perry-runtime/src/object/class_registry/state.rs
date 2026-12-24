@@ -1858,6 +1858,15 @@ fn decl_prototype_parent_bits(class_id: u32) -> Option<u64> {
     }
 }
 
+/// Link `class_id`'s existing prototype object to the parent the template
+/// records now.
+pub(super) fn relink_decl_prototype(class_id: u32) {
+    if let Some(parent) = decl_prototype_parent_bits(class_id) {
+        let proto = class_decl_prototype_object(class_id);
+        super::super::prototype_chain::object_set_static_prototype(proto as usize, parent);
+    }
+}
+
 /// The [[Prototype]] of `class_id`'s prototype object that its declaration
 /// fixes statically: the declared parent class's prototype, a reserved native
 /// parent's, or `Object.prototype`. It reads declaration facts only, never
