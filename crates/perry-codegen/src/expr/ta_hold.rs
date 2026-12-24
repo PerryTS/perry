@@ -1626,8 +1626,8 @@ pub(super) fn collecting_call(counter: &crate::block::RegCounter, t: &str) -> Op
         LineCall::Direct(callee) => {
             // A call marked as a leaf gets no safepoint (the module's own
             // helpers: the view refresh, the index normalization).
-            let leaf = t.contains("\"gc-leaf-function\"")
-                || crate::block::never_collects(counter, callee);
+            let leaf =
+                t.contains("\"gc-leaf-function\"") || crate::block::never_collects(counter, callee);
             (!leaf).then(|| callee.to_owned())
         }
     }
