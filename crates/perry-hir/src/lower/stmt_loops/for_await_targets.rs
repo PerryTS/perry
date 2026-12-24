@@ -165,20 +165,18 @@ pub(super) fn is_fs_promises_glob_for_await_target(
     }
 }
 
-/// `for await (const line of rl)` where `rl = readline.createInterface(...)`.
-/// The interface is registered as a `("readline", "Interface")` native
-/// instance, so its method calls (`.on`, `.close`, and now `.iterator`)
-/// dispatch to the readline runtime. Mirrors the node:stream Readable arm.
+/// `for await (const line of rl)` where `rl = readline.createInterface(...)`,
+/// or the call itself. The interface is a `("readline", "Interface")` native
+/// instance, so its method calls (`.on`, `.close`, and `.iterator`) dispatch
+/// to the readline runtime. Mirrors the node:stream Readable arm.
 pub(crate) fn is_readline_interface_for_await_target(
     ctx: &LoweringContext,
     expr: &ast::Expr,
 ) -> bool {
-    matches!(
-        strip_for_of_expr_wrappers(expr),
-        ast::Expr::Ident(ident)
-            if matches!(
-                ctx.lookup_native_instance(ident.sym.as_ref()),
-                Some(("readline", "Interface"))
-            )
-    )
+    let target = strip_for_of_expr_wrappers(expr);
+    let class = match target {
+        ast::Expr::Ident(ident) => ctx.lookup_native_instance(ident.sym.as_ref()),
+        _ => super::super::native_factory::native_class_of_expr(ctx, target),
+    };
+    matches!(class, Some(("readline", "Interface")))
 }

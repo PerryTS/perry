@@ -1,0 +1,1 @@
+`for await (const line of createInterface(..))` works without a variable for the interface; it threw "value is not iterable". A `readline` interface over a stream also delivers the text after the last newline when the input ends.
