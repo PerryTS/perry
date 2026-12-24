@@ -397,6 +397,7 @@ pub(crate) use native::{
     alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
     native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
 };
+pub(crate) use pipe_through::proxy_readable;
 pub use pipe_through::{
     js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,
     js_readable_stream_pipe_through_validate,
