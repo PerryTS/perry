@@ -1,0 +1,1 @@
+`fill`, `reverse`, `copyWithin` and other bulk element writes keep their elements across garbage collections in arrays that also hold one far index (`a[5_000_000] = 1`) or have more than 16,000,000 elements.

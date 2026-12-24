@@ -567,6 +567,25 @@ unsafe fn throw_unsupported_transfer(type_name: &str) -> ! {
     crate::exception::throw_core(unsupported_transfer_error(type_name));
 }
 
+/// The value of a worker body and whether the body threw it.
+fn settled(result: Result<f64, f64>) -> (f64, bool) {
+    match result {
+        Ok(value) => (value, false),
+        Err(value) => (value, true),
+    }
+}
+
+/// Throw, on the calling thread, what a parallelMap/parallelFilter worker
+/// threw first in input order.
+///
+/// # Safety
+/// Calling thread only; no Rust value with a destructor may be live.
+unsafe fn rethrow_worker_error(error: &SerializedValue) -> ! {
+    guard_transferable(std::slice::from_ref(error));
+    let value = f64::from_bits(deserialize_nanbox_on_current_thread(error));
+    crate::exception::throw_open(value)
+}
+
 /// Main-thread guard: if any value in `values` is non-transferable, throw a
 /// named `TypeError`. Call this at a `spawn`/`parallelMap`/`parallelFilter`
 /// serialization boundary, on the calling thread, before spawning any worker.
@@ -807,6 +826,8 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
     // This guarantees no dangling references.
     let mut all_results: Vec<Vec<SerializedValue>> =
         (0..chunks.len()).map(|_| Vec::new()).collect();
+    // Joined in chunk order, so the first one is the first in input order.
+    let mut first_thrown: Option<SerializedValue> = None;
 
     // #8546: workers never run module init; they dispatch through the
     // spawning image's class tables.
@@ -847,6 +868,7 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
                 crate::object::inherited_evaluation::adopt_inherited_evaluations(inherited_classes);
                 unsafe { prepare_worker_literals(literal_prepare) };
                 let mut results = Vec::with_capacity(chunk.len());
+                let mut thrown = None;
 
                 // Reconstruct closure on this thread's arena, rooted for the
                 // whole loop: per-element deserialization below can allocate
@@ -879,8 +901,16 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
                         .as_ref()
                         .map(|h| h.get_raw_mut_ptr::<ClosureHeader>() as *const ClosureHeader)
                         .unwrap_or(ptr::null());
-                    let result = call_fn(local_closure, crate::closure::plain_call_receiver(), arg);
-                    results.push(serialize_nanbox_for_thread(result.to_bits()));
+                    let result = crate::exception::catch_js_throw(|| {
+                        call_fn(local_closure, crate::closure::plain_call_receiver(), arg)
+                    });
+                    let (value, failed) = settled(result);
+                    let value = serialize_nanbox_for_thread(value.to_bits());
+                    if failed {
+                        thrown = Some(value);
+                        break;
+                    }
+                    results.push(value);
                 }
 
                 // #6185: results are already serialized into agent-independent
@@ -888,18 +918,26 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
                 // anything this worker left in a global queue.
                 drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
-                (idx, results)
+                (idx, results, thrown)
             });
             handles.push(handle);
         }
 
         // Collect results in order
         for handle in handles {
-            if let Ok((idx, results)) = handle.join() {
+            if let Ok((idx, results, thrown)) = handle.join() {
                 all_results[idx] = results;
+                if first_thrown.is_none() {
+                    first_thrown = thrown;
+                }
             }
         }
     });
+
+    if let Some(error) = &first_thrown {
+        drop(all_results);
+        rethrow_worker_error(error);
+    }
 
     // ── 7. Deserialize results into main thread's arena ──────────────
     // #6185: a mapper that returns a non-transferable value (e.g. a Map) is a
@@ -1096,6 +1134,8 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
     // Each thread returns (index, kept_elements) — kept elements in original order
     let mut all_results: Vec<Vec<SerializedValue>> =
         (0..chunks.len()).map(|_| Vec::new()).collect();
+    // Joined in chunk order, so the first one is the first in input order.
+    let mut first_thrown: Option<SerializedValue> = None;
 
     let class_image = crate::object::class_image::current_image_handle();
     // Same image, so the same module initializers: a runtime `require` of a
@@ -1131,6 +1171,7 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
                 crate::object::inherited_evaluation::adopt_inherited_evaluations(inherited_classes);
                 unsafe { prepare_worker_literals(literal_prepare) };
                 let mut kept = Vec::new();
+                let mut thrown = None;
 
                 let gc_scope = crate::gc::RuntimeHandleScope::new();
                 let closure_handle = if let Some(ref caps) = captures_ref {
@@ -1160,8 +1201,15 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
                         .as_ref()
                         .map(|h| h.get_raw_mut_ptr::<ClosureHeader>() as *const ClosureHeader)
                         .unwrap_or(ptr::null());
-                    let result = call_fn(local_closure, crate::closure::plain_call_receiver(), arg);
-                    let keep = is_truthy_bits(result.to_bits());
+                    let result = crate::exception::catch_js_throw(|| {
+                        call_fn(local_closure, crate::closure::plain_call_receiver(), arg)
+                    });
+                    let (value, failed) = settled(result);
+                    if failed {
+                        thrown = Some(serialize_nanbox_for_thread(value.to_bits()));
+                        break;
+                    }
+                    let keep = is_truthy_bits(value.to_bits());
                     if keep {
                         kept.push(serialize_nanbox_for_thread(arg.to_bits()));
                     }
@@ -1171,17 +1219,25 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
                 // entries before its arena goes away.
                 drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
-                (idx, kept)
+                (idx, kept, thrown)
             });
             handles.push(handle);
         }
 
         for handle in handles {
-            if let Ok((idx, kept)) = handle.join() {
+            if let Ok((idx, kept, thrown)) = handle.join() {
                 all_results[idx] = kept;
+                if first_thrown.is_none() {
+                    first_thrown = thrown;
+                }
             }
         }
     });
+
+    if let Some(error) = &first_thrown {
+        drop(all_results);
+        rethrow_worker_error(error);
+    }
 
     // Deserialize kept elements into main thread's arena (preserving order)
     let total: usize = all_results.iter().map(|r| r.len()).sum();
@@ -1410,11 +1466,15 @@ unsafe fn spawn_impl(closure_val: f64, literal_prepare: i64) -> *mut crate::prom
             let call_fn: ClosureCall0Fn = unsafe { crate::closure::body_call::js_body_fn!(code;) };
             let local_closure =
                 closure_handle.get_raw_mut_ptr::<ClosureHeader>() as *const ClosureHeader;
-            call_fn(local_closure, crate::closure::plain_call_receiver())
+            crate::exception::catch_js_throw(|| {
+                call_fn(local_closure, crate::closure::plain_call_receiver())
+            })
         };
-        // Serialize result for transfer back to the spawning agent.
-        let serialized_result = unsafe { serialize_nanbox_for_thread(result.to_bits()) };
-        queue_thread_result(owner_agent, promise_usize, serialized_result);
+        // Serialize the result, or the value the body threw, for transfer back
+        // to the spawning agent: a throw rejects the promise there.
+        let (value, threw) = settled(result);
+        let serialized_result = unsafe { serialize_nanbox_for_thread(value.to_bits()) };
+        queue_thread_result_with_mode(owner_agent, promise_usize, serialized_result, threw);
 
         // #6185: this worker's arena is about to be unmapped. Drop the shadow
         // scope first (the result is already serialized into owner-independent
@@ -1429,11 +1489,13 @@ unsafe fn spawn_impl(closure_val: f64, literal_prepare: i64) -> *mut crate::prom
     promise
 }
 
+mod global_guard;
+pub use global_guard::{js_thread_global_read_refused, js_thread_global_write_refused};
 mod global_transfer;
 pub use global_transfer::{js_thread_global_materialize, js_thread_global_publish};
 mod pending_results;
 pub(crate) use pending_results::purge_agent_thread_results;
-use pending_results::queue_thread_result;
+use pending_results::queue_thread_result_with_mode;
 pub use pending_results::{
     js_thread_has_pending, js_thread_process_pending, queue_promise_string_rejection,
     queue_promise_string_result, thread_job_begin,

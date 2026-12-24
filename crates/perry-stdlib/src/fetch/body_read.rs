@@ -1,4 +1,5 @@
-//! Response whole-body methods share the same asynchronous stream consumer.
+//! Request and Response whole-body methods share the same asynchronous stream
+//! consumer.
 use super::*;
 
 pub(super) enum Kind {
@@ -8,6 +9,46 @@ pub(super) enum Kind {
     Bytes,
     Blob,
     FormData,
+}
+
+type Finish = fn(Vec<u8>, String) -> Result<f64, f64>;
+
+impl Kind {
+    fn finish(&self) -> Finish {
+        match self {
+            Kind::Text => text,
+            Kind::Json => json,
+            Kind::ArrayBuffer => array_buffer,
+            Kind::Bytes => bytes,
+            Kind::Blob => blob,
+            Kind::FormData => form_data,
+        }
+    }
+}
+
+fn settle(promise: *mut perry_runtime::Promise, result: Result<f64, f64>) {
+    match result {
+        Ok(value) => perry_runtime::js_promise_resolve(promise, value),
+        Err(error) => perry_runtime::js_promise_reject(promise, error),
+    }
+}
+
+pub(super) unsafe fn read_request(handle: f64, kind: Kind) -> *mut perry_runtime::Promise {
+    let _roots = lifecycle::pin_handles(&[handle]);
+    let promise = perry_runtime::js_promise_new_cross_thread();
+    let metadata = if matches!(kind, Kind::Blob | Kind::FormData) {
+        body_metadata::request_content_type(handle)
+    } else {
+        String::new()
+    };
+    match consume_request_body(handle_id(handle)) {
+        Ok(RequestBody::Bytes(body)) => settle(promise, kind.finish()(body, metadata)),
+        Ok(RequestBody::Stream(stream)) => {
+            crate::streams::collect_body(stream, promise, metadata, kind.finish())
+        }
+        Err(message) => reject_fetch_type_error(promise, message),
+    }
+    promise
 }
 
 pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promise {
@@ -40,14 +81,7 @@ pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promis
     } else {
         String::new()
     };
-    let finish = match kind {
-        Kind::Text => text,
-        Kind::Json => json,
-        Kind::ArrayBuffer => array_buffer,
-        Kind::Bytes => bytes,
-        Kind::Blob => blob,
-        Kind::FormData => form_data,
-    };
+    let finish = kind.finish();
     if present {
         if let Some(stream) = stream {
             FETCH_RESPONSES
@@ -69,10 +103,7 @@ pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promis
         }
     }
     let body = consume_response_body(handle).unwrap_or_default();
-    match finish(body, metadata) {
-        Ok(value) => perry_runtime::js_promise_resolve(promise, value),
-        Err(error) => perry_runtime::js_promise_reject(promise, error),
-    }
+    settle(promise, finish(body, metadata));
     promise
 }
 

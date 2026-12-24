@@ -953,6 +953,17 @@ pub(crate) fn emit_default_select(blk: &mut LlBlock, arg: &str, literal: f64) ->
     blk.select(I1, &undefined, DOUBLE, &double_literal(literal), arg)
 }
 
+/// Per parameter, the interval of an [`super::int_arg`] slot.
+fn int_arg_ranges(plan: &SpecFnPlan) -> Vec<Option<(i64, i64)>> {
+    plan.reps
+        .iter()
+        .map(|rep| match rep {
+            SpecParamRep::IntOrUndefined { lo, hi } => Some((*lo, *hi)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A typed call site (§2): `typed_calls` names this call's offset, its
 /// callee `fid` is typed, and this body may use the facts. Each argument
 /// takes its signature representation (an omitted literal default is the
@@ -981,6 +992,7 @@ pub(crate) fn try_emit_typed_call(
     }
     crate::verify_facts::consumed(Fact::Signature, || serde_json::json!({ "call": offset }));
     crate::facts_consumed::used();
+    let int_args = int_arg_ranges(plan);
     let mut raw: Vec<(LlvmType, String)> = Vec::with_capacity(sig.params.len());
     for (i, rep) in sig.params.iter().enumerate() {
         let value = match (defaults[i], args.get(i)) {
@@ -996,6 +1008,12 @@ pub(crate) fn try_emit_typed_call(
             &format!("signature argument {i} @{offset}"),
             sig.zero_ok(i),
         );
+        if let Some(range) = int_args[i] {
+            let what = format!("integer argument {i} @{offset}");
+            super::int_arg::witness(ctx, range, &value, &what);
+            raw.push((I64, super::int_arg::encode(ctx.block(), &value)));
+            continue;
+        }
         raw.push(match rep.encoding() {
             FactsEnc::I32 => (I32, ctx.block().fptosi(DOUBLE, &value, I32)),
             FactsEnc::F64 | FactsEnc::Boxed => (DOUBLE, value),
@@ -1231,12 +1249,17 @@ fn emit_entry(
             }
         }
     }
+    let int_args = int_arg_ranges(plan);
     let sites: Vec<Option<crate::verify_facts::SiteArg>> = sig
         .params
         .iter()
         .enumerate()
         .map(|(i, rep)| {
-            (check && !dead && !record_lane[i] && rep.encoding() != FactsEnc::Boxed).then(|| {
+            (check
+                && !dead
+                && !record_lane[i]
+                && (rep.encoding() != FactsEnc::Boxed || int_args[i].is_some()))
+            .then(|| {
                 // A claim names the emission allocated next: record it right
                 // before its site.
                 crate::verify_facts::covered(
@@ -1365,12 +1388,15 @@ fn emit_entry(
             Some(literal) => emit_default_select(blk, &arg, literal),
             None => arg,
         };
-        if rep.encoding() == FactsEnc::Boxed {
+        if rep.encoding() == FactsEnc::Boxed && int_args[i].is_none() {
             raw.push((DOUBLE, value));
             continue;
         }
         if let Some(site) = &sites[i] {
-            let ok = emit_rep_test(blk, rep, sig.ranges[i], &value, sig.zero_ok(i)).unwrap();
+            let ok = match int_args[i] {
+                Some((lo, hi)) => super::int_arg::emit_test(blk, lo, hi, &value),
+                None => emit_rep_test(blk, rep, sig.ranges[i], &value, sig.zero_ok(i)).unwrap(),
+            };
             blk.call_void("perry_verify_facts_tick", &[]);
             let miss = wf.blocks().len();
             let miss_l = wf.create_block("signature.entry_miss").label.clone();
@@ -1388,6 +1414,10 @@ fn emit_entry(
             cur = next;
         }
         let blk = wf.block_mut(cur).unwrap();
+        if int_args[i].is_some() {
+            raw.push((I64, super::int_arg::encode(blk, &value)));
+            continue;
+        }
         raw.push(match rep {
             FactsRep::I32 => (I32, blk.fptosi(DOUBLE, &value, I32)),
             _ => (DOUBLE, value),

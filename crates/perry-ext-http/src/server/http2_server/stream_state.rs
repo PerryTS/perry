@@ -1,4 +1,4 @@
-//! The life of a server `Http2Stream`: one state, and the only transitions
+//! The life of an `Http2Stream`: one state, and the only transitions
 //! allowed on it. `server_stream` emits the events; every method there asks
 //! this table first.
 //!
@@ -68,6 +68,8 @@ pub(crate) struct StreamState {
     pub(crate) writing: bool,
     /// `'error'` was emitted; a stream has one.
     errored: bool,
+    /// Of `session.request()`: the response comes after the request was sent.
+    pub(crate) client: bool,
 }
 
 /// What a `close()` that counts has to do.
@@ -97,6 +99,14 @@ impl StreamState {
             transport: Transport::Live,
             writing: false,
             errored: false,
+            client: false,
+        }
+    }
+
+    pub(crate) fn client() -> Self {
+        Self {
+            client: true,
+            ..Self::new()
         }
     }
 
@@ -163,10 +173,11 @@ impl StreamState {
     }
 
     /// The tail of the writable side runs now. Data the transport took also
-    /// ended the stream, which is then closed for its callbacks.
+    /// ended a server stream, which is then closed for its callbacks.
     pub(crate) fn finish(&mut self) -> bool {
         match self.writable {
             Writable::Ending => {}
+            Writable::Flushing if self.client => {}
             Writable::Flushing => self.life = self.life.max(Life::Closed),
             _ => return false,
         }
@@ -222,6 +233,14 @@ mod tests {
         let destroy = state.destroy().unwrap();
         assert!(!destroy.sets_code && !destroy.fails && !destroy.aborts);
         assert!(!state.finish());
+    }
+
+    #[test]
+    fn a_sent_request_still_waits_for_its_response() {
+        let mut state = StreamState::client();
+        state.end(true);
+        assert!(state.finish());
+        assert_eq!(state.life(), Life::Open);
     }
 
     #[test]

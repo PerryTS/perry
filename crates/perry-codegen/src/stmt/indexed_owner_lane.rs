@@ -32,6 +32,39 @@ impl Lane {
             max: *max as i64,
         })
     }
+    /// R-REGION-INT-REP: the lane of a local the body declares, where its
+    /// initializer and every write give a value of one integer lane. `slots`:
+    /// the lanes settled before it.
+    pub(super) fn of_let(
+        p: &super::Plan,
+        id: u32,
+        slots: &std::collections::BTreeMap<u32, (String, Self)>,
+    ) -> Self {
+        let writes = p.int_writes.get(&id).copied().unwrap_or(Lane::F64);
+        if !super::int_rep() || !matches!(writes, Lane::I32 | Lane::U32) {
+            return Lane::F64;
+        }
+        let fits = match p.inits.get(&id) {
+            Some(Expr::Integer(n)) if writes == Lane::U32 => u32::try_from(*n).is_ok(),
+            Some(Expr::Integer(n)) => i32::try_from(*n).is_ok(),
+            Some(Expr::LocalGet(from)) => match slots.get(from) {
+                Some((_, Lane::I64 { min, max })) if writes == Lane::U32 => {
+                    u32::try_from(*min).is_ok() && u32::try_from(*max).is_ok()
+                }
+                Some((_, Lane::I64 { min, max })) => {
+                    i32::try_from(*min).is_ok() && i32::try_from(*max).is_ok()
+                }
+                lane => lane.is_some_and(|(_, lane)| *lane == writes),
+            },
+            Some(init) => Self::of_write(init) == writes,
+            None => false,
+        };
+        if fits {
+            writes
+        } else {
+            Lane::F64
+        }
+    }
     /// The lane of the value one write stores.
     pub(super) fn of_write(value: &Expr) -> Self {
         match value {

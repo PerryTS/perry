@@ -10,7 +10,7 @@
 
 use super::transport_error::{FetchFailure, Rejection};
 use super::*;
-use crate::common::async_bridge::queue_deferred_resolution;
+use crate::common::async_bridge::queue_promise_resolution_with_abort;
 
 struct Local {
     status: u16,
@@ -29,6 +29,7 @@ pub(super) fn settle(
     url: &str,
     method: &str,
     headers: &[(String, String)],
+    signal: Option<&perry_runtime::gc::RuntimeHandle<'_>>,
     promise_ptr: usize,
 ) -> bool {
     let Ok(mut parsed) = url::Url::parse(url) else {
@@ -65,10 +66,20 @@ pub(super) fn settle(
                     file_error: None,
                 },
             );
-            queue_promise_resolution(promise_ptr, true, handle_to_f64(id).to_bits());
+            queue_promise_resolution_with_abort(
+                promise_ptr,
+                true,
+                handle_to_f64(id).to_bits(),
+                signal.map(abort_bridge::signal_key),
+            );
         }
         Err(rejection) => {
-            queue_deferred_resolution(promise_ptr, false, move || rejection.into_js_bits())
+            // Build the error on this agent so an abort can replace it in
+            // the same queue as a success. This may move the signal, so its
+            // key is read afterwards.
+            let bits = rejection.into_js_bits();
+            let key = signal.map(abort_bridge::signal_key);
+            queue_promise_resolution_with_abort(promise_ptr, false, bits, key);
         }
     }
     true

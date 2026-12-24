@@ -26,6 +26,30 @@ pub fn is_global_intrinsic_value_name(name: &str) -> bool {
     is_builtin_global_value_name(name)
 }
 
+/// May a module mean a built-in class by the bare `name`: a global, or a node
+/// class that lowering names by its export whatever its local binding is
+/// (`lower_decl::class_decl::canonical_native_parent_name`)? Codegen looks both
+/// up by that name, so a class the module never named must not be found under
+/// it (#17836).
+pub fn may_name_builtin_class(name: &str) -> bool {
+    is_global_intrinsic_value_name(name)
+        || matches!(
+            name,
+            "Readable"
+                | "Writable"
+                | "Duplex"
+                | "Transform"
+                | "PassThrough"
+                | "EventEmitter"
+                | "EventEmitterAsyncResource"
+                | "AsyncLocalStorage"
+                | "AsyncResource"
+                | "ReadableStream"
+                | "WritableStream"
+                | "TransformStream"
+        )
+}
+
 mod uses_this;
 pub(crate) use uses_this::{closure_uses_new_target, closure_uses_this, uses_this_stmt};
 

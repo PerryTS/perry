@@ -44,6 +44,15 @@ const SMALL_FUNCTION_MAX_IR_BYTES: usize = 8 * 1024;
 /// native-frontend host, no in-process LLVM) a body that can record frames is
 /// never inlined. `PERRY_INLINE_FRAMES=0` turns it off (measurement arm).
 pub(crate) fn inline_frames_supported(target: &str) -> bool {
+    inline_frames_target(target)
+        && super::helpers::rs4gc_enabled()
+        && super::helpers::native_stack_roots_enabled()
+        && !super::helpers::ilp32_target()
+}
+
+/// [`inline_frames_supported`] from the target alone. The recorded root
+/// decisions are per module and per thread, and not made before codegen.
+fn inline_frames_target(target: &str) -> bool {
     let arch64 = target.starts_with("x86_64")
         || ((target.starts_with("aarch64") || target.starts_with("arm64"))
             && !target.starts_with("arm64_32")
@@ -59,10 +68,18 @@ pub(crate) fn inline_frames_supported(target: &str) -> bool {
         && os
         && !target.contains("wasm")
         && !target.contains("windows")
-        && super::helpers::rs4gc_enabled()
-        && super::helpers::native_stack_roots_enabled()
-        && !super::helpers::ilp32_target()
+        && super::helpers::native_roots_for_target(target)
+        && !crate::target_layout::target_is_ilp32(target)
         && std::env::var("PERRY_INLINE_FRAMES").as_deref() != Ok("0")
+}
+
+/// Whether a program for `--target target` (`None`: the host) can name the
+/// frame of statements the HIR inliner copied (`perry_hir::CopiedFrame`).
+pub fn copied_frames_named(target: Option<&str>) -> bool {
+    let triple = target
+        .and_then(super::helpers::resolve_target_triple)
+        .unwrap_or_else(super::helpers::default_target_triple);
+    inline_frames_target(&triple)
 }
 
 /// Admit the closed targets whose lowered body fits the budget.
@@ -242,6 +259,23 @@ mod tests {
         assert!(inlined(&m, "noted_fits"));
         assert!(!inlined(&m, "noted_big"), "over budget stays out of line");
         assert!(!inlined(&m, "unnoted"), "no proof, no admission");
+    }
+
+    /// The HIR inliner asks before any module is compiled, on a thread that
+    /// has recorded no root decision.
+    #[test]
+    fn copied_frames_are_named_before_a_module_is_compiled() {
+        let native = cfg!(feature = "llvm-inprocess") && !cfg!(feature = "native-frontend-host");
+        std::thread::spawn(move || {
+            for t in ["macos", "linux", "linux-aarch64", "ios"] {
+                assert_eq!(copied_frames_named(Some(t)), native, "{t}");
+            }
+            for t in ["android", "harmonyos", "windows-x86_64"] {
+                assert!(!copied_frames_named(Some(t)), "{t}");
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

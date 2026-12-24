@@ -280,6 +280,69 @@ pub(super) fn module_reads_process_by_value(module: &perry_hir::Module) -> bool 
     module_any_expr(module, &mut reads)
 }
 
+/// Whether the module registers a listener on `process` for an event it does
+/// not name with a literal, so it may be any event. `process?.on(..)` holds
+/// `process` in a scoped temporary.
+pub(super) fn module_registers_computed_process_event(module: &perry_hir::Module) -> bool {
+    use perry_hir::Expr;
+
+    fn listener_method(method: &str) -> bool {
+        matches!(
+            method,
+            "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
+        )
+    }
+    fn computed(event: Option<&Expr>) -> bool {
+        event.is_some_and(|event| !matches!(event, Expr::String(_)))
+    }
+    fn process_or(object: &Expr, temps: &[perry_hir::types::LocalId]) -> bool {
+        process_ref(object)
+            || matches!(object, Expr::GlobalGet(0))
+            || matches!(object, Expr::LocalGet(id) if temps.contains(id))
+    }
+    fn registers(expr: &Expr, temps: &mut Vec<perry_hir::types::LocalId>) -> bool {
+        let found = match expr {
+            Expr::ScopedTemp { id, value, .. } => {
+                if process_or(value, temps) {
+                    temps.push(*id);
+                }
+                false
+            }
+            Expr::ProcessOn { event, .. } | Expr::ProcessOnce { event, .. } => {
+                computed(Some(event))
+            }
+            Expr::NativeMethodCall {
+                module,
+                method,
+                args,
+                ..
+            } => {
+                matches!(
+                    module.as_str(),
+                    "process" | "process.default" | "process.namespace"
+                ) && listener_method(method)
+                    && computed(args.first())
+            }
+            Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+                matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
+                    if listener_method(property) && process_or(object, temps))
+                    && computed(args.first())
+            }
+            Expr::Closure { body, .. } => stmts_any_expr(body, &mut |e| registers(e, temps)),
+            _ => false,
+        };
+        found || {
+            let mut found = false;
+            perry_hir::walker::walk_expr_children(expr, &mut |child| {
+                found |= registers(child, temps);
+            });
+            found
+        }
+    }
+    let mut temps = Vec::new();
+    module_any_expr(module, &mut |expr| registers(expr, &mut temps))
+}
+
 /// The `performance.now()` sites of the module
 /// (`perry_hir::folded_call::global_performance_now`), counted once per
 /// source position. Each spells `"performance"` once in the HIR debug text,

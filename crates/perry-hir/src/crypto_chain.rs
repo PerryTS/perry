@@ -19,6 +19,12 @@ pub const CHAIN_UPDATE: &str = "__perryHashChainUpdate";
 /// `crypto.__perryHashChainDigest(state, outputEncoding?)` -> digest.
 pub const CHAIN_DIGEST: &str = "__perryHashChainDigest";
 
+/// Does the chain call `name` return the digest state? That is a number of the
+/// runtime, no value of the program: only the digest is one.
+pub fn returns_chain_state(name: &str) -> bool {
+    matches!(name, CHAIN_INIT_HASH | CHAIN_INIT_HMAC | CHAIN_UPDATE)
+}
+
 /// True for any of the internal chain method names above.
 pub fn is_chain_method(name: &str) -> bool {
     matches!(

@@ -148,9 +148,18 @@ pub struct ScopeMap {
     members: HashMap<u32, Vec<u32>>,
     /// R-INT-CELL: the int cells' source names (check-mode messages).
     int_cell_names: HashMap<u32, String>,
+    /// The constructor parameters that live in cells.
+    boxed_constructor_params: HashSet<u32>,
 }
 
 impl ScopeMap {
+    /// Does constructor parameter `id` live in a cell? Any body can inline a
+    /// constructor, and a closure body's own set (`FnCtx::boxed_vars`) names
+    /// only the ids its source refers to.
+    pub(crate) fn is_boxed_constructor_param(&self, id: u32) -> bool {
+        self.boxed_constructor_params.contains(&id)
+    }
+
     pub fn slot(&self, id: u32) -> Option<ScopeSlot> {
         self.slots.get(&id).copied()
     }
@@ -227,6 +236,13 @@ impl ScopeMap {
         if module_boxed_vars.is_empty() {
             return map;
         }
+        map.boxed_constructor_params = hir
+            .classes
+            .iter()
+            .filter_map(|class| class.constructor.as_ref())
+            .flat_map(|ctor| ctor.params.iter().map(|p| p.id))
+            .filter(|id| module_boxed_vars.contains(id))
+            .collect();
         let counts = analysis::prealloc_counts(hir);
         for_each_body(hir, &mut |params: &[Param], stmts: &[Stmt]| {
             let mut interest = HashSet::new();

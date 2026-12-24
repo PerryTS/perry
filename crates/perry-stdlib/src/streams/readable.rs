@@ -3,12 +3,13 @@
 use super::{
     acquire_reader, alloc_readable, alloc_readable_with_strategy, alloc_readable_with_type,
     alloc_uint8array_from_bytes, byob, close_pending, closure_from_bits, ensure_gc_registered,
-    invoke_start, js_promise_new, js_promise_reject, js_promise_resolve, js_stream_unwrap_handle,
-    js_writable_stream_abort_inner, make_type_error_with_code, native, pull::settle_read_requests,
-    rs_rec, settle_stream_action_promise, strategy::size_then_high_water_mark,
-    stream_action_promise, stream_id, stream_object_field, stream_value, tee, throw_type_error,
-    throw_type_error_with_code, transform_writable_for_readable, try_call_stream_action, with_rs,
-    AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
+    invoke_start, js_promise_new, js_promise_reject, js_promise_rejected, js_promise_resolve,
+    js_stream_unwrap_handle, native, objects, pull::settle_read_requests,
+    rejected_type_error_with_code, rs_rec, settle_stream_action_promise,
+    strategy::size_then_high_water_mark, stream_action_promise, stream_id, stream_object_field,
+    stream_value, tee, throw_type_error, throw_type_error_with_code, transform,
+    try_call_stream_action, with_rs, AcquireError, JSValue, Promise, ReadableState, RsRef,
+    TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
 };
 use super::{state, ClosureHeader};
 
@@ -155,6 +156,8 @@ pub(super) unsafe fn from_source_object(
             },
         ],
     );
+    // The receiver of the callbacks; nothing allocated since the birth.
+    objects::set_slot(stream.value(), objects::rs::SOURCE, source.get_nanbox_f64());
     stream_value(invoke_start(stream.0))
 }
 
@@ -214,7 +217,7 @@ pub unsafe extern "C" fn js_readable_stream_get_reader_with_options(
     stream_handle: f64,
     options: f64,
 ) -> f64 {
-    if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
+    if super::trace_calls() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         if N.fetch_add(1, Ordering::Relaxed) < 40 {
@@ -315,16 +318,17 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
     reason: f64,
     allow_locked: bool,
 ) -> *mut Promise {
-    // The allocations, the writable abort and the source's cancel() can move
-    // what this frame holds: it is rooted and read back.
+    // The promise's allocation and the JS after it (the writable abort, the
+    // source's cancel()) can move the stream, the reason and the source's
+    // cancel(): all are rooted before the promise is made and read back.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id(stream_handle));
     let reason_root = scope.root_nanbox_f64(reason);
-    let promise_root = scope.root_raw_mut_ptr(js_promise_new());
     let id = held.id();
     let mut locked_reject = false;
     let mut already_closed = false;
     let mut stored_error = None;
+    let mut receiver = f64::from_bits(TAG_UNDEFINED);
     let cb = {
         match rs_rec(RsRef(id)).as_deref_mut() {
             Some(s) => {
@@ -349,6 +353,7 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
                     s.disturbed = true;
                     s.state = ReadableState::Closed;
                     s.clear_chunks();
+                    receiver = s.source();
                     s.cancel_cb()
                 }
             }
@@ -356,17 +361,19 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
         }
     };
     if locked_reject {
-        let error = make_type_error_with_code(
+        return rejected_type_error_with_code(
             "Invalid state: ReadableStream is locked",
             "ERR_INVALID_STATE",
         );
-        js_promise_reject(promise_root.get_raw_mut_ptr(), f64::from_bits(error));
-        return promise_root.get_raw_mut_ptr();
     }
     if let Some(error) = stored_error {
-        js_promise_reject(promise_root.get_raw_mut_ptr(), f64::from_bits(error));
-        return promise_root.get_raw_mut_ptr();
+        return js_promise_rejected(f64::from_bits(error));
     }
+    let cb_root = scope.root_raw_mut_ptr(cb as *mut ClosureHeader);
+    let receiver = scope.root_nanbox_f64(receiver);
+    #[cfg(test)]
+    super::pipe_gc::collect_at(super::pipe_gc::Point::PromiseBirth);
+    let promise_root = scope.root_raw_mut_ptr(js_promise_new());
     if already_closed {
         js_promise_resolve(
             promise_root.get_raw_mut_ptr(),
@@ -374,48 +381,40 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
         );
         return promise_root.get_raw_mut_ptr();
     }
-    let cb_root = scope.root_raw_mut_ptr(cb as *mut ClosureHeader);
     byob::resolve_reader_closed(held.id());
     settle_read_requests(held.id());
     byob::close_pending_byob(held.id(), false);
-    let cb = cb_root.get_raw_mut_ptr::<ClosureHeader>() as i64;
-    let (id, reason) = (held.id(), reason_root.get_nanbox_f64());
-    native::cancel_native(id);
-    let tee_cancellation = tee::tee_cancel_branch(id, promise_root.get_raw_mut_ptr());
-    let mut abort_action = None;
-    if let Some(writable_id) = transform_writable_for_readable(id) {
-        abort_action = Some(scope.root_raw_mut_ptr(js_writable_stream_abort_inner(
-            stream_value(writable_id),
-            reason,
-            true,
-        )));
-    }
-    let mut cancel_action = None;
+    native::cancel_native(held.id());
+    let tee_cancellation = tee::tee_cancel_branch(
+        held.id(),
+        promise_root.get_raw_mut_ptr(),
+        reason_root.get_nanbox_f64(),
+    );
+    let mut cancel_action = state::transform_of_readable(RsRef(held.id()))
+        .map(|t| scope.root_raw_mut_ptr(transform::source_cancel(t, reason_root.get_nanbox_f64())));
     if cb != 0 {
-        match try_call_stream_action(cb, reason_root.get_nanbox_f64()) {
-            Ok(result) => cancel_action = stream_action_promise(result),
+        let cb = cb_root.get_raw_mut_ptr::<ClosureHeader>() as i64;
+        match try_call_stream_action(cb, receiver.get_nanbox_f64(), reason_root.get_nanbox_f64()) {
+            Ok(result) => {
+                cancel_action = stream_action_promise(result).map(|a| scope.root_raw_mut_ptr(a));
+            }
             Err(error) => {
-                let promise = promise_root.get_raw_mut_ptr();
+                let error = scope.root_nanbox_u64(error);
                 close_pending(held.id());
-                js_promise_reject(promise, f64::from_bits(error));
-                return promise;
+                js_promise_reject(promise_root.get_raw_mut_ptr(), error.get_nanbox_f64());
+                return promise_root.get_raw_mut_ptr();
             }
         }
     }
-    let promise = promise_root.get_raw_mut_ptr();
-    let mut actions = [std::ptr::null_mut(); 2];
-    let mut action_count = 0;
-    for action in abort_action
-        .map(|a| a.get_raw_mut_ptr::<Promise>())
-        .into_iter()
-        .chain(cancel_action)
-    {
-        actions[action_count] = action;
-        action_count += 1;
-    }
+    // close_pending allocates a result for each pending read and settles it:
+    // the promise and the action are read back after it, and the promise
+    // once more after its own settle.
     close_pending(held.id());
     if !tee_cancellation {
-        settle_stream_action_promise(promise, &actions[..action_count]);
+        settle_stream_action_promise(
+            promise_root.get_raw_mut_ptr(),
+            cancel_action.map(|action| action.get_raw_mut_ptr::<Promise>()),
+        );
     }
-    promise
+    promise_root.get_raw_mut_ptr()
 }

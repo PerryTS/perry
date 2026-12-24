@@ -1,0 +1,1 @@
+`tls.connect`, `tls.createSecureContext` and HTTPS honor `allowPartialTrustChain`: a certificate in `ca` that another one issued, such as an intermediate or the server's own, ends the chain. A PEM text in `ca` is read up to its first broken certificate, as in Node.

@@ -645,6 +645,7 @@ jobs:
     # Same as `build`: build scripts see the token, so it carries no write scope.
     permissions:
       contents: read
+      actions: read # setup-llvm23 downloads the Intel macOS LLVM artifact
     runs-on: macos-15-intel
     timeout-minutes: 360
     continue-on-error: true
@@ -743,6 +744,7 @@ jobs:
     # GITHUB_TOKEN, the persisted checkout credentials), so it carries no write scope.
     permissions:
       contents: read
+      actions: read # setup-llvm23 downloads the Intel macOS LLVM artifact
     strategy:
       # Don't let one platform's build failure cancel the others (mirrors
       # build-cross). A broken cross-host target should not strand the
@@ -3509,11 +3511,15 @@ jobs:
           registry-url: "https://registry.npmjs.org"
 
       - name: Pin npm to the 11 major (same as npm-publish)
-        run: npm install -g npm@11
+        run: |
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
+          npm install -g npm@11 --min-release-age="$soak_days"
 
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
+          pattern: '!llvm23-kegs-*'
           path: release-artifacts/
 
       - name: Materialize npm packages
@@ -3700,11 +3706,15 @@ jobs:
         # misleading 404 ("'pkg@ver' is not in this registry") on PUT. See
         # npm/cli#9088. Pinned to the 11 major: npm 12 changed `npm pack
         # --json` output and has not been through a publish here.
-        run: npm install -g npm@11
+        run: |
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
+          npm install -g npm@11 --min-release-age="$soak_days"
 
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
+          pattern: '!llvm23-kegs-*'
           path: release-artifacts/
 
       - name: Materialize npm packages

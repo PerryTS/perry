@@ -1,0 +1,1 @@
+A loop of `await setTimeout(1)` from `node:timers/promises` no longer keeps the event loop turning until the last millisecond is over, and a chain of `fs`, `zlib` or `crypto` callbacks, or a file read stream, no longer sleeps 1 ms per event loop turn after its first 1,024 turns.

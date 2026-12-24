@@ -341,14 +341,33 @@ fn cp_exec_buffered_stdout(
     cp_try_box_output(stdout_bytes, &mode)
 }
 
+/// The `args`, `options` and `callback` of an `execFile` call, each of which may
+/// be left out, as Node's `normalizeExecFileArgs` reads them: a function ends
+/// the list, and an object that is no array is the options.
+fn exec_file_arguments(args: f64, opts: f64, cb: f64) -> (f64, f64, f64) {
+    let is_function = |value| !crate::fs::extract_closure_ptr(value).is_null();
+    let undefined = cp_undefined();
+    let (args, opts, cb) = if is_function(args) {
+        (undefined, undefined, args)
+    } else if cp_array_ptr(args).is_none() && cp_object_ptr(args).is_some() {
+        (undefined, args, opts)
+    } else {
+        (args, opts, cb)
+    };
+    if is_function(opts) {
+        (args, undefined, opts)
+    } else {
+        (args, opts, cb)
+    }
+}
+
 // `execFile(file, args, options, callback)`: rule R-SPAWN (reactor.rs); the callback sits in arg 1, 2 or 3.
 crate::realm_decl! { "node:child_process.execFile", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.execFile(file[, args][, options][, callback])` — like `exec`
 /// but runs `file` directly (no shell). The callback fires with
 /// `(err, stdout, stderr)`; with no callback the stdout (Buffer/string per
-/// `encoding`) is returned. The callback may sit in the options slot
-/// (`execFile(file, args, cb)`), so it is located the same way `exec`
-/// disambiguates. On failure the error carries `code`/`signal`/`killed`/`cmd`.
+/// `encoding`) is returned. On failure the error carries
+/// `code`/`signal`/`killed`/`cmd`.
 /// #1780/#1935/#1937.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_file(
@@ -358,27 +377,24 @@ pub extern "C" fn js_child_process_exec_file(
     cb_val: f64,
 ) -> f64 {
     cp_require_process_support();
-    use crate::fs::extract_closure_ptr;
+    let (args_val, opts_val, cb_val) = exec_file_arguments(args_val, opts_val, cb_val);
     // Every argument and option read is a Get that can run a getter and
     // collect: the operands and the callback are rooted here and read back
-    // from their roots at each use, as `exec_file_sync` does. The callback
-    // may sit in the options slot (`execFile(file, args, cb)`).
+    // from their roots at each use, as `exec_file_sync` does.
     let scope = crate::gc::RuntimeHandleScope::new();
     let args = scope.root_nanbox_f64(args_val);
     let opts = scope.root_nanbox_f64(opts_val);
-    let cb = scope.root_nanbox_f64(if !extract_closure_ptr(cb_val).is_null() {
-        cb_val
-    } else if !extract_closure_ptr(opts_val).is_null() {
-        opts_val
-    } else {
-        cp_undefined()
-    });
-    let has_cb = !JSValue::from_bits(cb.get_nanbox_u64()).is_undefined();
+    let cb = scope.root_nanbox_f64(cb_val);
+    let callback = JSValue::from_bits(cb.get_nanbox_u64());
+    let has_cb = !callback.is_undefined() && !callback.is_null();
 
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
     args.set_nanbox_f64(validate::cp_validate_args(args.get_nanbox_f64()));
     validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
+    if has_cb {
+        crate::fs::validate::validate_function("callback", cb.get_nanbox_f64());
+    }
     let arg_strs = cp_args_from_value(args.get_nanbox_f64());
     // execFile defaults to utf8 (callback stdout/stderr are strings).
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
@@ -400,8 +416,6 @@ pub extern "C" fn js_child_process_exec_file(
         return f64::from_bits(TAG_UNDEFINED_BITS);
     }
 
-    // `cwd`/`env` come from the options slot; when the options slot holds the
-    // callback (`execFile(file, args, cb)`) it's a closure, so the helper no-ops.
     let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
     command.args(&arg_strs);
     cp_apply_options(&mut command, opts.get_nanbox_f64());
@@ -451,6 +465,7 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
     cp_require_process_support();
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
+    let (args_val, opts_val, _) = exec_file_arguments(args_val, opts_val, cp_undefined());
     // Arguments first, then the option Gets; see `spawn_sync`.
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
@@ -566,21 +581,24 @@ extern "C" fn cp_promisified_exec_file(
     _this: crate::closure::JsThis,
     file_val: f64,
     args_val: f64,
+    opts_val: f64,
 ) -> f64 {
     validate::cp_validate_command(file_val, "file");
-    validate::cp_validate_args(args_val);
+    let (args_val, opts_val, _) = exec_file_arguments(args_val, opts_val, cp_undefined());
+    // The argument reads can run a getter and collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
     let file = cp_value_to_string(file_val).unwrap_or_default();
-    let arg_strs = cp_args_from_value(args_val);
-    // The 2-arg promisify(execFile) wrapper has no options slot; resolve a bare
-    // program against the parent PATH to keep std on `posix_spawn`.
-    let mut command = cp_command_for_program(&file, cp_undefined());
+    let arg_strs = cp_args_from_value(validate::cp_validate_args(args_val));
+    validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
+    let mut command = cp_command_for_program(&file, opts.get_nanbox_f64());
     command.args(&arg_strs);
-    // The 2-arg promisify(execFile) wrapper has no options slot.
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
     cp_promisified_run(
         command,
         cp_file_cmd_display(&file, &arg_strs),
         Some(file),
-        f64::from_bits(TAG_UNDEFINED_BITS),
+        opts.get_nanbox_f64(),
     )
 }
 
@@ -592,7 +610,7 @@ extern "C" fn cp_promisified_exec_file(
 /// export and delegates here. #1857.
 pub(crate) fn make_promisified_child_process(method: &str) -> f64 {
     let func = if method == "execFile" {
-        crate::fn_info!(cp_promisified_exec_file, 2; with_declared(2))
+        crate::fn_info!(cp_promisified_exec_file, 3; with_declared(3), with_length(2))
     } else {
         crate::fn_info!(cp_promisified_exec, 2; with_declared(2))
     };

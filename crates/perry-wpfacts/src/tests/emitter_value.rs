@@ -115,3 +115,79 @@ fn host_events_reach_the_listeners() {
         );
     }
 }
+
+/// Rule KEPT-STATE: an operation the model does not describe on a host
+/// object may run the functions the object keeps: a member declared without
+/// its effects, called on it or as a value, and any member called by code
+/// the object was handed to (`process.permission` is a declared unknown).
+/// The listener is registered before or after.
+#[test]
+fn an_undescribed_member_may_run_what_the_object_keeps() {
+    for run in [
+        "p._rawDebug(1);",
+        "p._rawDebug.call(p, 1);",
+        "const f = p._rawDebug; f(1);",
+        "p.permission.hand(process);",
+        "p.permission.box = { q: process };",
+    ] {
+        for first in [true, false] {
+            let on = r#"p.on("custom", (x: any) => { h.v = x; });"#;
+            let (a, b) = if first { (on, run) } else { (run, on) };
+            let pf = facts(&format!(
+                "class H {{ v: any = 0; }} const h = new H();\n\
+                 const p: any = process;\n{a}\n{b}\nconsole.log(h.v);"
+            ));
+            let v = field(tmpl(&pf, "H"), "v");
+            assert!(
+                v.kind.top,
+                "{run} {first}: {:?}\n{}",
+                v.kind,
+                pf.dump_text()
+            );
+        }
+    }
+}
+
+/// Without such an operation the listener gets only what is emitted.
+#[test]
+fn a_described_member_runs_no_kept_function() {
+    let pf = facts(
+        r#"class V { z: number = 3; } class H { v: any = 0; } const h = new H();
+        const p: any = process; p.on("custom", (x: any) => { h.v = x; });
+        p.emit("custom", new V()); console.log(p.cwd(), p.uptime(), p.pid, h.v);"#,
+    );
+    let v = field(tmpl(&pf, "H"), "v");
+    assert!(!v.kind.top, "{:?}\n{}", v.kind, pf.dump_text());
+}
+
+/// The inspector session of `node:inspector/promises`: its `post` declares
+/// no effects, so what the session keeps leaves with it.
+#[test]
+fn an_undeclared_method_of_a_realm_object_may_run_its_listeners() {
+    let pf = facts(
+        r#"import inspector from "node:inspector/promises";
+        class H { v: any = 0; } const h = new H();
+        const s: any = new inspector.Session(); s.connect();
+        s.on("Runtime.executionContextCreated", (m: any) => { h.v = m; });
+        s.post("Runtime.enable"); console.log(h.v);"#,
+    );
+    let v = field(tmpl(&pf, "H"), "v");
+    assert!(v.kind.top, "{:?}\n{}", v.kind, pf.dump_text());
+}
+
+/// Negative control: without rule KEPT-STATE the listener's parameter is
+/// claimed to hold nothing.
+#[test]
+fn sabotage_heldstate_loses_what_the_undescribed_member_passes() {
+    let pf = facts_with(
+        r#"class H { v: any = 0; } const h = new H();
+        const p: any = process; p.on("custom", (x: any) => { h.v = x; });
+        p._rawDebug(1); console.log(h.v);"#,
+        FactsConfig {
+            sabotage: Some("heldstate".to_string()),
+            ..FactsConfig::default()
+        },
+    );
+    let v = field(tmpl(&pf, "H"), "v");
+    assert!(!v.kind.top, "{:?}\n{}", v.kind, pf.dump_text());
+}

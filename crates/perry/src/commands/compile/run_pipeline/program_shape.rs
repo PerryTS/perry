@@ -86,6 +86,13 @@ pub(super) fn analyze(
         });
         found
     });
+    if program_has_thread_agents {
+        let wasm = args
+            .target
+            .as_deref()
+            .is_some_and(|t| t.starts_with("wasm") || t.starts_with("wasi"));
+        super::super::thread_reach::check(ctx, wasm)?;
+    }
     let thread_literal_module_prefixes: Vec<String> = if program_has_thread_agents {
         let mut prefixes: Vec<_> = ctx
             .native_modules

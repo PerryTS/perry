@@ -218,7 +218,17 @@ pub(crate) fn call(
 /// caller already packs the parent's rest/arguments ABI. Capturing parents
 /// keep the existing binding path; their snapshots are not plain arguments.
 /// Small parents retain the inline context used by the ordinary lowering.
-pub(crate) fn default_call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Result<String> {
+///
+/// Only the shared parent entry takes `args` as they are. Every other way
+/// packs what it is given, so it gets `list`, which spreads a packed argument
+/// (`super_constructor::forwarded_list`; `None` when there is none).
+pub(crate) fn default_call(
+    ctx: &mut FnCtx<'_>,
+    class: &Class,
+    args: &[Expr],
+    list: Option<Vec<perry_hir::CallArg>>,
+) -> Result<String> {
+    let list = list.map(Expr::SuperCallSpread);
     let parent = class
         .extends_name
         .as_deref()
@@ -239,7 +249,10 @@ pub(crate) fn default_call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) ->
             .then(|| crate::symbol_names::constructor(&ctx.strings.module_prefix(), &parent.name))
     });
     let Some((plan, target)) = plan(ctx, class).zip(target) else {
-        return super::super_constructor::call(ctx, class, args, 0);
+        return match &list {
+            Some(list) => super::lower_expr(ctx, list),
+            None => super::super_constructor::call(ctx, class, args, 0),
+        };
     };
     branch(
         ctx,
@@ -271,7 +284,10 @@ pub(crate) fn default_call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) ->
             )?;
             Ok(ctx.block().load(DOUBLE, &slot))
         },
-        |ctx| super::super_constructor::call_live(ctx, class, args, 0),
+        |ctx| match &list {
+            Some(list) => super::lower_expr(ctx, list),
+            None => super::super_constructor::call_live(ctx, class, args, 0),
+        },
     )
 }
 
@@ -386,7 +402,7 @@ mod tests {
         &ir[start..start + ir[start..].find("\n}").unwrap()]
     }
 
-    fn check_shared(ir: &str) {
+    fn check_shared(ir: &str, live_call: &str) {
         let parent = body(ir, "Base");
         assert!(
             parent.contains("parentBody"),
@@ -401,16 +417,17 @@ mod tests {
                 "live edge must still be checked: {child}"
             );
             assert!(child.contains("@spx_shared__Base_constructor("), "{child}");
-            assert!(
-                child.contains("@js_class_value_super_construct_site("),
-                "{child}"
-            );
+            assert!(child.contains(live_call), "{child}");
             assert!(
                 !child.contains("parentBody"),
                 "parent body was replicated: {child}"
             );
+            // The live parent packs its own list, so that arm spreads.
+            let direct = child.find("\nsuper.checked.direct").unwrap();
+            let live = child.find("\nsuper.checked.live").unwrap();
+            assert!(direct < live, "{child}");
             assert!(
-                !child.contains("@js_array_alloc("),
+                !child[direct..live].contains("@js_array_alloc("),
                 "forwarded arrays were repacked: {child}"
             );
         }
@@ -418,12 +435,18 @@ mod tests {
 
     #[test]
     fn default_derived_entries_share_the_checked_parent_body() {
-        check_shared(&ir("value: any", 16));
+        check_shared(
+            &ir("value: any", 16),
+            "@js_class_value_super_construct_site(",
+        );
     }
 
     #[test]
     fn default_derived_entries_forward_the_parents_packed_rest_abi() {
-        check_shared(&ir("value: any, ...rest: any[]", 16));
+        check_shared(
+            &ir("value: any, ...rest: any[]", 16),
+            "@js_class_super_construct_apply(",
+        );
     }
     #[test]
     fn small_parents_keep_the_checked_inline_context() {

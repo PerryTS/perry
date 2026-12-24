@@ -399,7 +399,8 @@ impl Model {
             // read the slot (`Promise.prototype.then` hands on
             // [[PromiseResult]], 27.2.5.4 PerformPromiseThen): what it holds
             // leaves with `t` (`escape_inner`), a slot made later too.
-            if let Some(&r) = self.escaped.get(&t) {
+            // (a host object's: `held_state_sink`).
+            if let Some(&r) = self.escaped.get(&t).or_else(|| self.held_state.get(&t)) {
                 self.cons(n, Cons::TopSink { reason: r });
             }
             return n;

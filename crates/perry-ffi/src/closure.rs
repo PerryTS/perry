@@ -237,6 +237,63 @@ pub unsafe fn call_value(func: f64, this: JsThis, args: &[f64]) -> f64 {
     unsafe { js_native_call_value(func, this, args.as_ptr(), args.len()) }
 }
 
+unsafe extern "C" {
+    /// perry-runtime's runtime trap (`exception::js_trap_call`): pushes a
+    /// handler entry, runs `body(ctx)` under the landing-pad shim, pops the
+    /// entry. 0 = returned, 1 = a JS throw landed (value in the exception
+    /// slot, not yet cleared). Nounwind on purpose: nothing unwinds out of it,
+    /// and a `"C-unwind"` declaration would plant terminate pads in callers.
+    fn js_trap_call(
+        body: unsafe extern "C-unwind" fn(*mut core::ffi::c_void),
+        ctx: *mut core::ffi::c_void,
+    ) -> std::ffi::c_int;
+    fn js_get_exception() -> f64;
+    fn js_clear_exception();
+}
+
+/// Run `f` and catch a JS exception that leaves it: `Err` is the thrown value,
+/// not rooted. The throw runs no destructors of the frames it skips, so `f`
+/// owns nothing that needs one while it runs JS.
+pub fn catch_throw<R>(f: impl FnOnce() -> R) -> Result<R, f64> {
+    trap(f).ok_or_else(|| unsafe {
+        let exception = js_get_exception();
+        js_clear_exception();
+        exception
+    })
+}
+
+/// Run `f` under the runtime's trap; `None` when a JS throw landed.
+fn trap<R, F: FnOnce() -> R>(f: F) -> Option<R> {
+    struct Ctx<F, R> {
+        f: Option<F>,
+        ret: Option<R>,
+    }
+    unsafe extern "C-unwind" fn invoke<F: FnOnce() -> R, R>(raw: *mut core::ffi::c_void) {
+        let ctx = unsafe { &mut *(raw as *mut Ctx<F, R>) };
+        let f = ctx.f.take().expect("trap shim invoked body twice");
+        ctx.ret = Some(f());
+    }
+    let mut ctx = Ctx {
+        f: Some(f),
+        ret: None,
+    };
+    let rc = unsafe {
+        js_trap_call(
+            invoke::<F, R>,
+            &mut ctx as *mut Ctx<_, R> as *mut core::ffi::c_void,
+        )
+    };
+    if rc == 0 {
+        Some(
+            ctx.ret
+                .take()
+                .expect("trap shim returned without a body result"),
+        )
+    } else {
+        None
+    }
+}
+
 /// Opaque handle to a JS closure (a `*const ClosureHeader`).
 ///
 /// Wrapper authors receive a `*const ClosureHeader` from their

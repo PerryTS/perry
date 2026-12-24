@@ -124,10 +124,10 @@ pub use jsvalue::{
 mod closure;
 mod transient_roots;
 pub use closure::{
-    alloc_closure, call_value, closure_capture_f64, set_closure_capture_f64, JsBody, JsBody0,
-    JsBody1, JsBody10, JsBody11, JsBody12, JsBody13, JsBody14, JsBody15, JsBody16, JsBody2,
-    JsBody3, JsBody4, JsBody5, JsBody6, JsBody7, JsBody8, JsBody9, JsClosure, JsFunctionInfo,
-    JsThis, RawClosureHeader, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT,
+    alloc_closure, call_value, catch_throw, closure_capture_f64, set_closure_capture_f64, JsBody,
+    JsBody0, JsBody1, JsBody10, JsBody11, JsBody12, JsBody13, JsBody14, JsBody15, JsBody16,
+    JsBody2, JsBody3, JsBody4, JsBody5, JsBody6, JsBody7, JsBody8, JsBody9, JsClosure,
+    JsFunctionInfo, JsThis, RawClosureHeader, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT,
 };
 pub use transient_roots::{TransientRootScope, TransientRootedAddr, TransientRootedNanbox};
 
@@ -135,6 +135,8 @@ mod bigint;
 pub use bigint::{alloc_bigint_from_str, bigint_value, read_bigint_limbs};
 
 mod buffer;
+#[doc(hidden)]
+pub mod bun_body;
 pub mod bytes;
 pub mod native_payload;
 pub use buffer::{alloc_buffer, read_buffer_bytes};

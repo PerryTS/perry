@@ -185,6 +185,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                 // Push scalar ctor target so PropertySet on `this` routes to allocas
                 ctx.scalar_ctor_target.push(id);
                 ctx.class_stack.push(class_name.clone());
+                let outer_static_member = std::mem::replace(&mut ctx.in_static_member, false);
                 // A dummy this_stack entry — the ctor body references Expr::This
                 // but scalar-replaced PropertySet intercepts it before loading
                 let dummy_this = ctx.func.alloca_entry(DOUBLE);
@@ -257,12 +258,13 @@ pub(super) fn try_lower_scalar_replaced_new(
                     let saved_proven_local_types = ctx.proven_local_types.clone();
                     let group = args_group.take().expect("arguments are stored once");
                     let lowered_args = group.reread_all(ctx)?;
-                    for (index, (param, arg_val)) in
-                        ctor.params.iter().zip(lowered_args.iter()).enumerate()
-                    {
-                        let slot = ctx.func.alloca_entry(DOUBLE);
-                        ctx.block().store(DOUBLE, arg_val, &slot);
-                        ctx.locals.insert(param.id, slot);
+                    for (index, param) in ctor.params.iter().enumerate() {
+                        let value = lowered_args.get(index).cloned().unwrap_or_else(|| {
+                            crate::nanbox::double_literal(f64::from_bits(
+                                crate::nanbox::TAG_UNDEFINED,
+                            ))
+                        });
+                        crate::lower_call::store_inline_constructor_param(ctx, param, &value);
                         ctx.local_types.insert(param.id, param.ty.clone());
                         ctx.proven_local_types.remove(&param.id);
                         if let Some(Some(proof)) = arg_proofs.get(index) {
@@ -276,6 +278,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                     // #9081: the body is spliced into the enclosing frame,
                     // whose slot map never saw the ctor's locals.
                     crate::expr::root_inlined_ctor_pointer_locals(ctx, &ctor.params, &ctor.body);
+                    crate::lower_call::box_inline_constructor_params(ctx, &ctor.params);
                     crate::stmt::lower_stmts(ctx, &ctor.body)?;
                     crate::expr::restore_locals(ctx, saved_locals);
                     ctx.local_types = saved_local_types;
@@ -292,16 +295,12 @@ pub(super) fn try_lower_scalar_replaced_new(
                         let group = args_group.take().expect("arguments are stored once");
                         let lowered_args = group.reread_all(ctx)?;
                         for (i, param) in parent_ctor.params.iter().enumerate() {
-                            let slot = ctx.func.alloca_entry(DOUBLE);
-                            if i < lowered_args.len() {
-                                ctx.block().store(DOUBLE, &lowered_args[i], &slot);
-                            } else {
-                                let undef = crate::nanbox::double_literal(f64::from_bits(
+                            let value = lowered_args.get(i).cloned().unwrap_or_else(|| {
+                                crate::nanbox::double_literal(f64::from_bits(
                                     crate::nanbox::TAG_UNDEFINED,
-                                ));
-                                ctx.block().store(DOUBLE, &undef, &slot);
-                            }
-                            ctx.locals.insert(param.id, slot);
+                                ))
+                            });
+                            crate::lower_call::store_inline_constructor_param(ctx, param, &value);
                             ctx.local_types.insert(param.id, param.ty.clone());
                             ctx.proven_local_types.remove(&param.id);
                             if let Some(Some(proof)) = arg_proofs.get(i) {
@@ -320,6 +319,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                             &parent_ctor.params,
                             &parent_ctor.body,
                         );
+                        crate::lower_call::box_inline_constructor_params(ctx, &parent_ctor.params);
                         crate::stmt::lower_stmts(ctx, &parent_ctor.body)?;
                         ctx.class_stack.pop();
                         ctx.class_stack.push(class_name.clone());
@@ -352,6 +352,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                 ctx.new_target_stack.pop();
                 ctx.this_stack.pop();
                 ctx.class_stack.pop();
+                ctx.in_static_member = outer_static_member;
                 ctx.scalar_ctor_target.pop();
 
                 return Ok(true);

@@ -1,0 +1,1 @@
+A class whose constructor calls `super(...)` on a class of another module now passes the arguments as that constructor takes them: a `...rest` parameter and `arguments` got the raw first argument instead of an array, which gave wrong values or a crash. An object the parent's constructor returns now becomes `this`.

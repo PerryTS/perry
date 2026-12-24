@@ -514,13 +514,11 @@ fn clean_arr_ptr_resolve(arr: *const ArrayHeader) -> *const ArrayHeader {
         // untracked buffer is a process-global SharedArrayBuffer block.
         return std::ptr::null();
     }
-    // Length/capacity sanity: dense arrays have length <= capacity and
-    // length below 100M (800 MB of element payload — well above legitimate
-    // large result sets, far below the 775M / 926M patterns we observed
-    // when a reused arena slot landed ASCII text at offsets 0/4). Sparse
-    // arrays created by far-index writes are the one legal exception:
-    // logical length can be huge while dense capacity stays small and the
-    // far slots live in the array's named properties (`named_props.rs`).
+    // Length/capacity sanity. A dense array has length <= capacity; a sparse
+    // one keeps its far elements in its named properties (`named_props.rs`)
+    // and can have any length. Either way the capacity has to fit the
+    // allocation, which text or another cell in its place does not. A header
+    // that no allocation size vouches for is held to 100M elements.
     unsafe {
         let hdr = &*cleaned;
         if hdr.length > hdr.capacity || hdr.length > 100_000_000 {
@@ -536,15 +534,14 @@ fn clean_arr_ptr_resolve(arr: *const ArrayHeader) -> *const ArrayHeader {
             // Remaining capacity must fit the tracked allocation. A consumed
             // queue prefix accounts for any whole-slot difference from the
             // allocation's physical capacity.
-            let sparse_array_shape = tracked_obj_type == Some(crate::gc_array_type_pat!())
-                && hdr.length > hdr.capacity
+            let fits_allocation = tracked_obj_type == Some(crate::gc_array_type_pat!())
                 && tracked_header.is_some_and(|gc_header| {
                     checked_array_allocation_size(hdr.capacity as usize).is_some_and(|minimum| {
                         let size = (*gc_header.as_ptr()).size as usize;
                         size >= minimum && (size - minimum) % 8 == 0
                     })
                 });
-            if sparse_array_shape {
+            if fits_allocation {
                 return cleaned;
             }
             if crate::buffer::buffer_family_type_owned(addr).is_some()

@@ -681,6 +681,39 @@ fn gc_leaf_attribute_constructs_on_invoke() {
     );
 }
 
+/// An invoke of a copied statement names the function it was copied from
+/// (`inst::copied_frame_attr`), between `cold` and the leaf attribute.
+#[test]
+fn copied_frame_attribute_constructs_on_invoke() {
+    let ctx = Context::create();
+    let skeleton = "declare void @reads()\n\
+                    declare i32 @perry_eh_personality(i32, i32, i64, ptr, ptr)\n";
+    let module = crate::inprocess::parse_ir_text(&ctx, skeleton, "copied_invoke_skel")
+        .expect("skeleton parses");
+    let frame = crate::inst::copied_frame_attr("perry_fn_m__sum");
+    let function = format!(
+        "define void @trycaller() personality ptr @perry_eh_personality {{\n\
+         entry:\n\
+         \x20 invoke void @reads() cold{frame} \"gc-leaf-function\" to label %ok unwind label %pad\n\
+         ok:\n\
+         \x20 ret void\n\
+         pad:\n\
+         \x20 %lp = landingpad {{ ptr, i32 }} catch ptr null\n\
+         \x20 ret void\n\
+         }}\n"
+    );
+    predeclare_function_from_text(&ctx, &module, &function).expect("predeclare");
+    add_function_from_text(&ctx, &module, &function).unwrap_or_else(|e| panic!("{e:#}"));
+    let printed = module.print_to_string().to_string();
+    for attr in [
+        " cold ",
+        "\"perry-copied-frame\"=\"perry_fn_m__sum\"",
+        "\"gc-leaf-function\"",
+    ] {
+        assert!(printed.contains(attr), "no {attr} in\n{printed}");
+    }
+}
+
 /// Split units construct calls from lines rather than LLVM's text parser.
 /// Array admission must retain purity and the leaf contract on that path.
 #[test]

@@ -143,30 +143,46 @@ pub(crate) fn parse_protection_mode(raw: Option<&str>) -> FromSpaceProtection {
     }
 }
 
-#[cfg(test)]
-thread_local! {
+#[cfg(any(test, feature = "gc-test-hooks"))]
+crate::perry_thread_local! {
     /// Test-only override. Thread-local, so one test enabling the instrument
     /// cannot change the collector's behaviour for any other test.
     static MODE_OVERRIDE: Cell<Option<FromSpaceProtection>> = const { Cell::new(None) };
 }
 
-#[cfg(not(perry_gc_instruments))]
+#[cfg(not(any(perry_gc_instruments, feature = "gc-test-hooks")))]
 #[inline(always)]
 pub(crate) fn fromspace_protection_mode() -> FromSpaceProtection {
     FromSpaceProtection::Off
 }
 
-#[cfg(perry_gc_instruments)]
+#[cfg(any(perry_gc_instruments, feature = "gc-test-hooks"))]
 pub(crate) fn fromspace_protection_mode() -> FromSpaceProtection {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "gc-test-hooks"))]
     if let Some(mode) = MODE_OVERRIDE.with(Cell::get) {
         return mode;
     }
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<FromSpaceProtection> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || {
-        parse_protection_mode(std::env::var("PERRY_GC_PROTECT_FROMSPACE").ok().as_deref())
-    })
+    #[cfg(perry_gc_instruments)]
+    {
+        use std::sync::OnceLock;
+        static CACHED: OnceLock<FromSpaceProtection> = OnceLock::new();
+        *crate::once_init::get_or_init(&CACHED, || {
+            parse_protection_mode(std::env::var("PERRY_GC_PROTECT_FROMSPACE").ok().as_deref())
+        })
+    }
+    #[cfg(not(perry_gc_instruments))]
+    FromSpaceProtection::Off
+}
+
+/// Test hook (feature `gc-test-hooks`, test builds only): one minor collection
+/// whose retired from-space is poisoned and held out of reuse, so a pointer a
+/// frame kept across it reads the poison word instead of a plausible object.
+/// The collections after it run as the process environment says.
+#[cfg(feature = "gc-test-hooks")]
+pub fn gc_collect_minor_poisoning_from_space() {
+    let previous = MODE_OVERRIDE.with(|mode| mode.replace(Some(FromSpaceProtection::PoisonOnly)));
+    crate::gc::gc_collect_minor();
+    MODE_OVERRIDE.with(|mode| mode.set(previous));
 }
 
 /// RAII test override for the protection mode.

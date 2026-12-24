@@ -493,6 +493,8 @@ pub(crate) fn lower_module_decl(
                             // default export path instead of the generic JS
                             // module fallback.
                             ctx.register_imported_func(local.clone(), local.clone());
+                            // The module's object, never a class.
+                            ctx.namespace_import_locals.insert(local.clone());
                             if source == "fs/promises" {
                                 ctx.register_builtin_module_alias(local.clone(), source.clone());
                             }
@@ -549,6 +551,7 @@ pub(crate) fn lower_module_decl(
                                 source.clone()
                             };
                             ctx.register_native_module(local.clone(), native_source, None);
+                            ctx.native_namespace_imports.insert(local.clone());
                             // Also register as builtin module alias so method-level
                             // recognition works (child_process, fs, os, etc.)
                             ctx.register_builtin_module_alias(local.clone(), source.clone());

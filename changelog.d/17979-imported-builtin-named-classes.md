@@ -1,0 +1,1 @@
+A program class named like a builtin (`Date`, `URL`, `URLSearchParams`, `TextDecoder`, ...) keeps its own methods and properties when it is imported, re-exported, renamed or extended. `d.getTime()` on an imported `Date` ran the builtin and gave a wrong value.

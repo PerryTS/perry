@@ -2,7 +2,9 @@
 //! DataView, Worker, ...).
 
 use super::arrays::array_method;
-use super::calls::{cb_call, cb_call_in, maybe_absent, method_call, to_prim};
+use super::calls::{
+    cb_call, cb_call_in, cb_call_read, cb_run_in, maybe_absent, method_call, to_prim,
+};
 use super::iteration::{entry_pairs, iter_over, iterate, iterator_method, WK_ITERATOR};
 use super::species::{
     capability_executor, promise_species, regexp_species, regexp_species_constructor, then_finally,
@@ -203,14 +205,8 @@ pub(in crate::builtins) fn bobj_method(
                     "Map" => m.map_vals(t),
                     _ => elems,
                 };
-                let _ = cb_call(
-                    m,
-                    call,
-                    cb,
-                    this,
-                    vec![first, elems, recv],
-                    ArgList::Complete,
-                );
+                let args = vec![first, elems, recv];
+                cb_call_read(m, call, cb, this, args, ArgList::Complete, false);
             }
             ret_prim(m, call, prim::UNDEF);
         }
@@ -421,7 +417,8 @@ pub(in crate::builtins) fn bobj_method(
                     .copied()
                     .map(ThisArg::Node)
                     .unwrap_or(ThisArg::Undef);
-                let _ = cb_call(m, call, cb, this, vec![text, text, recv], ArgList::Complete);
+                let args = vec![text, text, recv];
+                cb_call_read(m, call, cb, this, args, ArgList::Complete, false);
             }
             ret_prim(m, call, prim::UNDEF);
         }
@@ -911,7 +908,7 @@ fn worker_method(m: &mut Model, t: Tok, n: &str, call: CallId) -> bool {
             m.add_prim(this, prim::UNDEF);
             if let Some(&cb) = c.arg(1) {
                 let host = m.host_report;
-                let _ = cb_call_in(
+                cb_run_in(
                     m,
                     call,
                     cb,

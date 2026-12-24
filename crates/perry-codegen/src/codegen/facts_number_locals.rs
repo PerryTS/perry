@@ -358,14 +358,17 @@ pub(crate) fn cells_enabled() -> bool {
 /// exact ToNumeric of its two kinds (`undefined` gives NaN) and is not a Number
 /// at a read (`cell_is_number`). Module globals keep their own storage and path.
 ///
-/// A defaulted parameter that `body` itself assigns is left out: its node
-/// holds the value after the default, and the body that applies the default
-/// first tests the raw argument. That body need not declare the parameter: an
-/// async function's step closure captures it. Any other closure over it only
-/// sees the defaulted value and keeps the proof.
+/// A defaulted parameter is left out of the body that applies its default: its
+/// node holds the value after the default, and that body first tests the raw
+/// argument. `own` holds the cells made in this body, a constructor inlined at
+/// its `new` or `super()` included, so each defaulted parameter in it gets its
+/// default here. A captured one gets it here only if `body` assigns it (an
+/// async function's step closure); any other closure over it only sees the
+/// defaulted value and keeps the proof.
 pub(crate) fn facts_number_cells(
     facts: &super::ElisionFacts,
-    cells: impl IntoIterator<Item = u32>,
+    own: impl IntoIterator<Item = u32>,
+    captured: impl IntoIterator<Item = u32>,
     body: &[Stmt],
     defaulted_params: &HashSet<u32>,
     module_globals: &HashMap<u32, String>,
@@ -375,8 +378,10 @@ pub(crate) fn facts_number_cells(
         return HashSet::new();
     }
     // An int cell (R-INT-CELL) holds its i32 word, not a raw double.
-    let mut cells: HashSet<u32> = cells
+    let mut cells: HashSet<u32> = own
         .into_iter()
+        .filter(|id| !defaulted_params.contains(id))
+        .chain(captured)
         .filter(|id| {
             facts.undef_number_inputs.contains(id)
                 && !module_globals.contains_key(id)

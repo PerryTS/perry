@@ -14,6 +14,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 perry-ffi.workspace = true
+perry-tls-session.workspace = true
 # No tokio and no tokio-rustls: every socket, listener and TLS session lives
 # on the agent's turnloop loop (`turnloop_io`, `turnloop_tls_io`). A thread
 # that does not own that loop posts its submissions to the thread that does

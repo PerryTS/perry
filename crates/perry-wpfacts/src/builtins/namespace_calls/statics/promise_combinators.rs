@@ -2,6 +2,54 @@
 
 use crate::builtins::*;
 
+/// What `C.resolve(item)` gives for a combinator called on a constructor `C`
+/// that is not `%Promise%` (27.2.4.1.1 GetPromiseResolve, 27.2.4.1.2 step
+/// 8.h): the program's own `resolve` runs with `this` = `C`. The item itself
+/// stays in the result, for a `this` that may be `%Promise%` as well.
+fn constructor_resolve(m: &mut Model, call: CallId, p: Tok, item: NodeId, disc: u32) -> NodeId {
+    let Some(this) = super::combinator_this(m, call) else {
+        return item;
+    };
+    // One node per result promise, so that a re-run joins the same call.
+    let ctor = {
+        let a = effects::internal_atom(m, "PromiseConstructor");
+        m.field(p, a)
+    };
+    m.edge(this, ctor);
+    let next = m.node_l("promise-next");
+    m.edge(item, next);
+    let resolve = m.atom("resolve");
+    let site = m.calls[call as usize].site;
+    let _call = m.chain_call(
+        call,
+        disc,
+        ctor,
+        CallSite {
+            arg_list: crate::model::ArgList::Complete,
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Node(ctor),
+            args: vec![item],
+            spread: vec![],
+            ret: next,
+            site,
+            region: m.thrown,
+            fwd_of: None,
+        },
+        move |m, target, call| {
+            m.cons(
+                target,
+                Cons::MCall {
+                    key: Key::Named(resolve),
+                    call,
+                },
+            )
+        },
+    );
+    next
+}
+
 /// A call of the Promise combinator `name`.
 pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
     let p = site_tmpl(m, call, "Promise");
@@ -43,6 +91,7 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
                 let a = effects::internal_atom(m, &format!("PromiseAllSettled{i}"));
                 m.field(p, a)
             };
+            let e = constructor_resolve(m, call, p, e, i as u32);
             adopt_r(m, call, e, s, item_rej);
             m.edge(s, settled);
             let slot = m.index_slot(arr, i as u32);
@@ -54,6 +103,7 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         // throws rejects the result promise, for every combinator.
         let r = promise_reason(m, p);
         let items = collections::iterate_in(m, call, vals, r);
+        let items = constructor_resolve(m, call, p, items, 0);
         adopt_r(m, call, items, settled, item_rej);
         m.edge(settled, fa);
     }

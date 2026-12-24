@@ -36,23 +36,12 @@ fn promise_resolve_reject(m: &mut Model, name: &str, call: CallId) {
     ret_tok(m, call, p);
 }
 
-/// ECMA-262 27.2.1.5 NewPromiseCapability(C): a Promise static called with a
-/// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
-/// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
-/// the modeled capability executor so `resolve`/`reject` callbacks receive the
-/// `settled` value and the `rejected` reason without leaking `TOP`. Returns
-/// the node holding the capability's promise, the object `new C` made, which
-/// `resolve`, `reject` and the combinators return (27.2.4.7.1 PromiseResolve,
-/// 27.2.4.1 step 9); `None` when `this` is `%Promise%`.
-fn promise_capability_this(
-    m: &mut Model,
-    call: CallId,
-    settled: NodeId,
-    rejected: NodeId,
-) -> Option<NodeId> {
+/// The `this` of a Promise static call, as a node; `None` when it is
+/// `%Promise%` or absent.
+fn combinator_this(m: &mut Model, call: CallId) -> Option<NodeId> {
     let promise_tok = m.tok(TokKind::Builtin(BuiltinNs::Promise));
     let c = m.calls[call as usize].clone();
-    let this = match (m.cur_this, c.this) {
+    Some(match (m.cur_this, c.this) {
         (Some(t), _) if t == promise_tok => return None,
         (Some(t), _) => {
             let n = m.node_l("promise-cap-this");
@@ -67,7 +56,25 @@ fn promise_capability_this(
         }
         (None, ThisArg::Node(n)) => n,
         (None, ThisArg::Undef) => return None,
-    };
+    })
+}
+
+/// ECMA-262 27.2.1.5 NewPromiseCapability(C): a Promise static called with a
+/// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
+/// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
+/// the modeled capability executor so `resolve`/`reject` callbacks receive the
+/// `settled` value and the `rejected` reason without leaking `TOP`. Returns
+/// the node holding the capability's promise, the object `new C` made, which
+/// `resolve`, `reject` and the combinators return (27.2.4.7.1 PromiseResolve,
+/// 27.2.4.1 step 9); `None` when `this` is `%Promise%`.
+fn promise_capability_this(
+    m: &mut Model,
+    call: CallId,
+    settled: NodeId,
+    rejected: NodeId,
+) -> Option<NodeId> {
+    let this = combinator_this(m, call)?;
+    let c = m.calls[call as usize].clone();
     let executor = collections::capability_executor(m, call, settled, rejected);
     let ex = m.node_l("promise-cap-executor");
     m.add_tok(ex, executor);
@@ -131,12 +138,12 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     };
     let args = process_host_args(m, call, event.as_deref());
     let h = m.host_report;
-    // Unknown events join deliveries. uncaughtException may omit origin.
+    // Unknown events join deliveries.
     let list = match event.as_deref() {
-        None | Some("uncaughtException") => ArgList::Projected,
+        None => ArgList::Projected,
         Some(_) => ArgList::Complete,
     };
-    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, list, h);
+    collections::cb_run_in(m, call, cb, ThisArg::Undef, args, list, h);
 }
 
 /// The event names perry-runtime and perry-stdlib emit on the process
@@ -147,6 +154,7 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
 /// sources and checks them against this list.
 pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
     "uncaughtException",
+    "uncaughtExceptionMonitor",
     "unhandledRejection",
     "rejectionHandled",
     "exit",
@@ -165,9 +173,8 @@ fn is_signal_event(event: &str) -> bool {
 
 /// What the host hands a process listener of `event` (`None`: any event)
 /// when it emits it, by position:
-/// - `uncaughtException`: (the reported value, the origin): os_process_emitter.rs
-///   `emit_process_uncaught_exception` [err], promise/rejection.rs
-///   `report_unhandled` [reason, "unhandledRejection"];
+/// - `uncaughtException`, `uncaughtExceptionMonitor`: (the reported value, the
+///   origin) (os_process_emitter.rs `offer_uncaught_exception`);
 /// - `unhandledRejection`: (reason, promise) (`report_unhandled`);
 /// - `rejectionHandled`: (promise) (`emit_rejection_handled`);
 /// - `exit`, `beforeExit`: (the exit code, a number);
@@ -199,15 +206,20 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
     }
     let (h, hp, pe) = (m.host_report, m.host_promises, m.process_event);
     let mut len = 0;
-    if is("uncaughtException") {
+    let uncaught = is("uncaughtException") || is("uncaughtExceptionMonitor");
+    if uncaught || is("unhandledRejection") {
         m.edge(h, a0);
-        m.add_prim(a1, prim::STR | prim::UNDEF);
+        // Any code can fail in the runtime (a stack overflow, a read of
+        // `undefined`), and no throw site feeds those errors to `h`.
+        let error = m.runtime_error();
+        m.add_tok(a0, error);
         len = 2;
     }
+    if uncaught {
+        m.add_prim(a1, prim::STR);
+    }
     if is("unhandledRejection") {
-        m.edge(h, a0);
         m.edge(hp, a1);
-        len = 2;
     }
     if is("rejectionHandled") {
         m.edge(hp, a0);
@@ -1139,13 +1151,15 @@ pub(in crate::builtins) fn ns_method_inner(
             } else {
                 Recv::Own
             };
-            unknown_method_at(
-                m,
-                call,
-                &format!("argument of builtin {ns:?}.{n}"),
-                None,
-                recv,
-            )
+            let why = format!("argument of builtin {ns:?}.{n}");
+            if recv == Recv::Own {
+                // Its function value is bound to the namespace: without a
+                // receiver too it may run what that object keeps.
+                let t = m.tok(TokKind::Builtin(ns));
+                let r = m.reason(&why);
+                m.held_state_sink(t, r);
+            }
+            unknown_method_at(m, call, &why, None, recv)
         }
     }
 }

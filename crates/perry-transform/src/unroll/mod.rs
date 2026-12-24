@@ -264,7 +264,18 @@ fn unroll_in_stmts_rec(
     source_span_remaps: &mut Vec<(LocalId, LocalId)>,
 ) {
     let mut i = 0;
+    // Between the borders of a loop helper's copy, which keeps its loops.
+    let mut copied = false;
     while i < stmts.len() {
+        match perry_hir::CopiedFrame::of(&stmts[i]) {
+            Some(perry_hir::CopiedFrame::Start(_)) => copied = true,
+            Some(_) => copied = false,
+            None => {}
+        }
+        if copied {
+            i += 1;
+            continue;
+        }
         // Recurse into nested control flow first so an inner unrollable
         // loop becomes N copies in its parent's body BEFORE the parent's
         // unroll pass clones the parent's body N more times. This ordering

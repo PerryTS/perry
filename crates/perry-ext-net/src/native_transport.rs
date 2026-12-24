@@ -101,6 +101,30 @@ impl RootedSocket {
             Some((socket, result))
         }
     }
+    /// Sample the transport generation and inspect the logical socket's
+    /// state in the same window, before any callback can replace either.
+    /// # Safety
+    /// `f` must not allocate JS, invoke JS, close/reopen the socket, enter the
+    /// driver, or retain any projected state beyond the callback.
+    pub unsafe fn new_with_state<R>(
+        value: f64,
+        f: impl FnOnce(f64) -> Option<R>,
+    ) -> Option<(Self, R)> {
+        unsafe {
+            let scope = TransientRootScope::enter();
+            let root = scope.root_nanbox(value);
+            let (own, transport) = Self::project_windows(root.get())?;
+            let incarnation =
+                tl::link_snapshot_handle(&mut (*transport.payload).core, transport.link);
+            let socket = Self {
+                root,
+                incarnation,
+                _scope: scope,
+            };
+            let result = f(own.state)?;
+            Some((socket, result))
+        }
+    }
     unsafe fn project_current(
         &self,
     ) -> Option<(
@@ -774,6 +798,21 @@ pub fn receiver(link: OwnerLink) -> Option<f64> {
         let open = p::socket_link(wrapper).is_ok_and(|own| p::socket_ptr(own).is_ok());
         Some(if open { wrapper } else { owner })
     }
+}
+
+/// A TLS server hears no end, error or deadline of a client that is still
+/// handshaking from its protocol route: the socket decides those. False when
+/// the event is the route's own.
+///
+/// # Safety
+/// `event` must be the live completion supplied by the runtime to this sink.
+pub unsafe fn dispatch_handshake(event: &tl::NetCompletion) -> bool {
+    let ours = matches!(event.kind, tl::NET_EOF | tl::NET_ERROR | tl::NET_TIMER)
+        && event.link().is_some_and(crate::payload_tls::handshaking);
+    if ours {
+        io::sink(event);
+    }
+    ours
 }
 
 /// Common transport completions still belong to the Socket when its parser

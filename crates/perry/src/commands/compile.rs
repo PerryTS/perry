@@ -84,6 +84,7 @@ mod size_report;
 mod solid_config;
 mod source_need;
 pub(crate) mod target_packages;
+mod thread_reach;
 mod tiny_program;
 mod typed_feedback_profile;
 mod update_config;

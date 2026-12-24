@@ -1,0 +1,1 @@
+- Fixed wrong values, lost reactions and crashes when an `async_hooks` `promiseResolve` hook or a `v8.promiseHooks` settled hook allocated while a promise settled.

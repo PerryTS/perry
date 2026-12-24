@@ -127,6 +127,9 @@ impl Guards {
         let at = match self.tests.iter().position(|t| t.test == test) {
             Some(at) => at,
             None => {
+                // Most nodes guard one test, and there are millions of
+                // nodes: grow by one (a `Vec` starts at four entries).
+                self.tests.reserve_exact(1);
                 self.tests.push(TestGuards {
                     test,
                     open: Vec::new(),

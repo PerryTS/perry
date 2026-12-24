@@ -176,9 +176,13 @@ fn is_client_request_method(name: &str) -> bool {
             | "once"
             | "addListener"
             | "prependListener"
+            | "prependOnceListener"
             | "removeListener"
             | "off"
             | "removeAllListeners"
+            | "listeners"
+            | "rawListeners"
+            | "emit"
     )
 }
 

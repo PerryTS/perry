@@ -1,0 +1,1 @@
+`Buffer.from()` takes the JSON form of a Buffer (`{ type: "Buffer", data: [...] }`), so `Buffer.from(JSON.parse(JSON.stringify(buffer)))` gives the bytes back. A typed array of any kind behind an `any` value is copied by element instead of refused, and a `DataView` or an object with an `ArrayBuffer` in `buffer` gives an empty Buffer, as in Node.

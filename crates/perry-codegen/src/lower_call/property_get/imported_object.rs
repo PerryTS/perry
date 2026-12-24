@@ -135,7 +135,7 @@ pub(super) fn try_lower_imported_object_method_call(
         "@perry_global_{}__{}",
         capability.source_prefix, capability.source_global_id
     );
-    let expected_receiver = ctx.block().load(DOUBLE, &source_global);
+    let expected_receiver = ctx.block().load_slot_identity(DOUBLE, &source_global);
     let recv_bits = ctx.block().bitcast_double_to_i64(&recv);
     let expected_bits = ctx.block().bitcast_double_to_i64(&expected_receiver);
     let receiver_matches = ctx.block().icmp_eq(I64, &recv_bits, &expected_bits);
@@ -283,7 +283,7 @@ pub(super) fn try_lower_dynamic_object_method_call(
             "@perry_global_{}__{}",
             candidate.source_prefix, candidate.source_global_id
         );
-        let expected_receiver = ctx.block().load(DOUBLE, &source_global);
+        let expected_receiver = ctx.block().load_slot_identity(DOUBLE, &source_global);
         let expected_bits = ctx.block().bitcast_double_to_i64(&expected_receiver);
         let receiver_matches = ctx.block().icmp_eq(I64, &recv_bits, &expected_bits);
         ctx.block()

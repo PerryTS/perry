@@ -1,0 +1,1 @@
+Fixed `require("./x")` with `x.json` beside `x.cjs` or `x.mjs`: it loaded the `.cjs` or `.mjs` file, and Node loads the JSON file. A JSON file under `src/` no longer replaces a published module of the same name in an ES module package.

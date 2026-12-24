@@ -76,6 +76,7 @@ mod json_parse_scalar;
 mod json_stringify_output;
 mod key_add_edge_satb;
 mod keys_attrs;
+mod large_array_layout_notes;
 mod large_extent_not_bump_target;
 mod layout_inline_mask;
 mod layout_pointer_free_hazard;

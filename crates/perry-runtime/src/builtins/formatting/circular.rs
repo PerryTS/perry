@@ -1,6 +1,7 @@
 //! Back-edges of `util.inspect` (#1204): Node prints `<ref *N>` at the head of
 //! a cycle and `[Circular *N]` where it closes.
 
+use super::colors::special;
 use super::frame_stack::{Frame, FrameStack};
 use std::cell::RefCell;
 
@@ -62,7 +63,7 @@ fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
 /// already open; after `Ok` the caller ends with [`finish`].
 pub(super) fn enter(addr: usize) -> Result<(), String> {
     let bits = crate::value::js_nanbox_pointer(addr as i64).to_bits();
-    with_run(|run| {
+    let entered = with_run(|run| {
         if !run.open.contains(&bits) {
             run.open.push(bits);
             return Ok(());
@@ -72,19 +73,21 @@ pub(super) fn enter(addr: usize) -> Result<(), String> {
             run.refs.push(bits);
             run.refs.len() - 1
         });
-        Err(format!("[Circular *{}]", index + 1))
-    })
+        Err(index + 1)
+    });
+    entered.map_err(|reference| special(format!("[Circular *{reference}]")))
 }
 
 /// Leave the innermost open container, whose text is `body`.
 pub(super) fn finish(body: String) -> String {
-    with_run(|run| {
+    let reference = with_run(|run| {
         let bits = run.open.pop();
-        match run.refs.iter().position(|&seen| Some(seen) == bits) {
-            Some(index) => format!("<ref *{}> {}", index + 1, body),
-            None => body,
-        }
-    })
+        run.refs.iter().position(|&seen| Some(seen) == bits)
+    });
+    match reference {
+        Some(index) => format!("{} {body}", special(format!("<ref *{}>", index + 1))),
+        None => body,
+    }
 }
 
 pub(crate) fn scan_inspect_runs_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {

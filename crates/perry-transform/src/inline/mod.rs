@@ -19,6 +19,9 @@ mod exact_receivers;
 mod extern_imports;
 mod factory_specialize;
 mod imul;
+mod loop_helper;
+pub(crate) use loop_helper::Copies as LoopHelperCopies;
+pub use loop_helper::{program_growth, set_frames_named, set_program_growth, ProgramGrowth};
 mod numeric_loop;
 mod operand_order;
 mod substitute;
@@ -529,6 +532,8 @@ fn inline_functions_inner(
     // dependency, so fusing is safe and saves one full module scan.
     let mut imul_polyfill_ids: HashSet<FuncId> = HashSet::new();
     let mut func_candidates: HashMap<FuncId, Function> = HashMap::new();
+    let helper_copies = loop_helper::candidates(module);
+    let loop_helpers = helper_copies.helpers();
     for f in module.functions.iter() {
         if detect_math_imul_polyfill(f) {
             imul_polyfill_ids.insert(f.id);
@@ -549,7 +554,10 @@ fn inline_functions_inner(
         if is_clamp3(f) || is_clamp_u8(f) {
             continue;
         }
-        if is_inlinable(f) || scalar_aggregate_loop_param(f).is_some() {
+        if is_inlinable(f)
+            || scalar_aggregate_loop_param(f).is_some()
+            || loop_helpers.contains(&f.id)
+        {
             func_candidates.insert(f.id, f.clone());
         }
     }
@@ -697,7 +705,7 @@ fn inline_functions_inner(
     // (`WriteCensus::substitutes_arg`). Inlining keeps it true for the ids it
     // covers: a copied body writes only locals already counted, and every
     // id minted below is past its limit.
-    let census = &WriteCensus::of(module);
+    let census = &WriteCensus::of(module).with_helpers(module, loop_helpers, helper_copies);
 
     // Phase 4: Inline calls in init statements.
     // Method calls are always safe (they access `this.field` via pointer indirection).
@@ -709,6 +717,8 @@ fn inline_functions_inner(
     {
         let pure_func_candidates: HashMap<FuncId, Function> = func_candidates
             .iter()
+            // A loop over module-level locals gains nothing.
+            .filter(|(id, _)| !census.is_helper(**id))
             .filter(|(_, f)| {
                 is_pure_function(f)
                     || (scalar_aggregate_loop_param(f).is_some()
@@ -756,9 +766,14 @@ fn inline_functions_inner(
                 local_types.insert(param.id, class_name.clone());
             }
         }
+        let candidates = if func.is_async || func.is_generator {
+            loop_helper::without_helpers(&func_candidates, census)
+        } else {
+            std::borrow::Cow::Borrowed(&func_candidates)
+        };
         inline_calls_in_stmts(
             &mut func.body,
-            &func_candidates,
+            &candidates,
             &method_candidates,
             &class_names,
             &mut local_types,
@@ -807,9 +822,14 @@ fn inline_functions_inner(
                     local_types.insert(param.id, class_name.clone());
                 }
             }
+            let candidates = if method.is_async || method.is_generator {
+                loop_helper::without_helpers(&func_candidates, census)
+            } else {
+                std::borrow::Cow::Borrowed(&func_candidates)
+            };
             inline_calls_in_stmts(
                 &mut method.body,
-                &func_candidates,
+                &candidates,
                 method_candidates_for_body,
                 &class_names,
                 &mut local_types,
@@ -826,6 +846,8 @@ fn inline_functions_inner(
 
     // Every inlining phase is done: import only what an inlined body uses.
     pending_extern_imports.apply(module);
+    loop_helper::report(module);
+    loop_helper::drop_bodies(module, census);
 }
 
 #[cfg(test)]
@@ -954,6 +976,25 @@ mod tests {
 
         assert!(!is_inlinable(&func));
         assert!(!is_inlinable_method(&func));
+    }
+
+    #[test]
+    fn a_method_that_finds_its_class_evaluation_through_its_receiver_stays_a_call() {
+        let read = |guarded| {
+            function(
+                1,
+                vec![Stmt::Return(
+                    Some(Expr::ClassEnvGet {
+                        class_name: "C".to_string(),
+                        index: 0,
+                        guarded,
+                    }),
+                    0,
+                )],
+            )
+        };
+        assert!(is_inlinable_method(&read(false)));
+        assert!(!is_inlinable_method(&read(true)));
     }
 
     #[test]

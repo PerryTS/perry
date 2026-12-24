@@ -2,7 +2,7 @@
 //! `super`.
 
 use super::*;
-use crate::types::{LocalId, Type};
+use crate::types::{FuncId, LocalId, Type};
 
 /// Statement in function body
 #[derive(Debug, Clone)]
@@ -150,5 +150,58 @@ impl Stmt {
             } => c.byte_offset(),
             _ => None,
         }
+    }
+}
+
+/// The name of the `let` in front of the statements the inliner copied from
+/// a function that keeps a frame in `err.stack`, before the function's id.
+/// The binding is never read; codegen emits nothing for it and names the
+/// function at every call the copied statements make.
+const COPIED_FRAME: &str = "%copied.frame ";
+
+/// The name of the `let` behind such statements.
+const COPIED_FRAME_END: &str = "%copied.frame.end";
+const EMPTIED_BODY: &str = "%copied.emptied";
+
+/// A border of statements copied from a function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopiedFrame {
+    Start(FuncId),
+    End,
+    /// The whole body of a function whose every call became such a copy.
+    /// Nothing enters it; were it entered all the same, it stops the program.
+    Emptied,
+}
+
+impl CopiedFrame {
+    /// The border as a statement; `id` is a new local.
+    pub fn stmt(self, id: LocalId) -> Stmt {
+        Stmt::Let {
+            id,
+            name: match self {
+                Self::Start(func) => format!("{COPIED_FRAME}{func}"),
+                Self::End => COPIED_FRAME_END.to_owned(),
+                Self::Emptied => EMPTIED_BODY.to_owned(),
+            },
+            ty: Type::Number,
+            mutable: false,
+            init: Some(Expr::Integer(0)),
+            byte_offset: 0,
+            lexical: false,
+        }
+    }
+
+    pub fn of(stmt: &Stmt) -> Option<Self> {
+        let Stmt::Let { name, .. } = stmt else {
+            return None;
+        };
+        if name == COPIED_FRAME_END {
+            return Some(Self::End);
+        }
+        if name == EMPTIED_BODY {
+            return Some(Self::Emptied);
+        }
+        let func = name.strip_prefix(COPIED_FRAME)?;
+        Some(Self::Start(func.parse().ok()?))
     }
 }

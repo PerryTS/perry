@@ -386,6 +386,9 @@ pub struct SumState {
     /// site. A closure run stands at its maker's site (`Inst::lay`), so the
     /// chain NESTED-SITE-RUN walks holds these functions too.
     pub site_fns: FxHashSet<(u32, FnIdx)>,
+    /// The nested-site runs of each function, and of all (NESTED-SITE-RUN).
+    pub nested_runs: FxHashMap<FnIdx, u32>,
+    pub nested_total: usize,
     /// Calls that belong to a summary: the shared body never runs them.
     pub templates: FxHashSet<CallId>,
     pub stats: String,

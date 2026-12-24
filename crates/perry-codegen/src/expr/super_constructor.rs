@@ -1,5 +1,8 @@
 //! Constructor super lowering when the live heritage can change.
 #[cfg(test)]
+#[path = "super_constructor_forwarded_list_tests.rs"]
+mod forwarded_list_tests;
+#[cfg(test)]
 #[path = "super_constructor_no_heritage_tests.rs"]
 pub(crate) mod no_heritage_tests;
 #[cfg(test)]
@@ -269,6 +272,71 @@ pub(crate) fn call_live(
             .cloned()
             .map(|slot| ctx.block().load(DOUBLE, &slot))
             .unwrap_or(result))
+    })
+}
+
+/// The arguments a default constructor passes on when the constructor it
+/// reaches takes a packed list (`...rest`, `arguments`). `params` adopt that
+/// constructor's by position and hold the list already packed, so it is spread
+/// again. `None` where every parameter is passed on as it is.
+pub(crate) fn forwarded_list(
+    ctx: &FnCtx<'_>,
+    class: &Class,
+    params: &[perry_hir::Param],
+) -> Option<Vec<perry_hir::CallArg>> {
+    use perry_hir::CallArg;
+    if let Some((_, ctor)) =
+        crate::codegen::imported_parent_ctor(class, ctx.classes, ctx.imported_class_ctors)
+    {
+        let fixed = ctor.fixed_params()?;
+        if ctor.param_count != params.len() {
+            return None;
+        }
+        if ctor.has_synthetic_arguments {
+            let all = params.last()?;
+            return Some(vec![CallArg::Spread(Expr::LocalGet(all.id))]);
+        }
+        let mut args: Vec<_> = params[..fixed]
+            .iter()
+            .map(|p| CallArg::Expr(Expr::LocalGet(p.id)))
+            .collect();
+        args.push(CallArg::Spread(Expr::LocalGet(params[fixed].id)));
+        return Some(args);
+    }
+    let mut owner = class;
+    for _ in 0..64 {
+        if owner.extends_expr.is_some() || owner.native_extends.is_some() {
+            return None;
+        }
+        owner = ctx.classes.get(owner.extends_name.as_deref()?).copied()?;
+        if owner.is_imported_stub() {
+            return None;
+        }
+        if owner.constructor.is_some() {
+            break;
+        }
+    }
+    let target = &owner.constructor.as_ref()?.params;
+    let captures = |p: &perry_hir::Param| perry_hir::cap_fields::is_cap_field_name(&p.name);
+    if target.len() != params.len() || target.iter().any(captures) {
+        return None;
+    }
+    let pairs = || target.iter().zip(params);
+    // `arguments` holds every argument, the named ones included.
+    if let Some((_, all)) = pairs().find(|(p, _)| p.arguments_object.is_some()) {
+        return Some(vec![CallArg::Spread(Expr::LocalGet(all.id))]);
+    }
+    target.iter().any(|p| p.is_rest).then(|| {
+        pairs()
+            .map(|(p, slot)| {
+                let value = Expr::LocalGet(slot.id);
+                if p.is_rest {
+                    CallArg::Spread(value)
+                } else {
+                    CallArg::Expr(value)
+                }
+            })
+            .collect()
     })
 }
 

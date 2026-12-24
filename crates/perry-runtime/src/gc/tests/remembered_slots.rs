@@ -314,6 +314,57 @@ fn sabotaged_range_replay_loses_the_bulk_copied_children() {
     assert_eq!((kept, recorded), (0, 0));
 }
 
+/// (b) The layout rebuild that ends a bulk element write, on an old sparse
+/// array (`length > capacity`): it derives no layout, and still records each
+/// young element of the dense prefix.
+fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, usize) {
+    isolated_minor_fixture(move || unsafe {
+        // A sabotage loses the edge on purpose: its loss is the subject.
+        let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
+        const N: usize = 8;
+        let (arr, elements) = alloc_old_test_array(N as u32);
+        let arr = arr as *mut crate::array::ArrayHeader;
+        (*arr).length = 5_000_000;
+        let mut expected = Vec::new();
+        for i in 0..N {
+            let child = young_leaf();
+            expected.push((string_bits(child), string_bytes(child)));
+            *elements.add(i) = string_bits(child);
+        }
+        {
+            let _sabotage = producer.map(sabotage::Guard::arm);
+            if exact {
+                crate::array::rebuild_array_layout_exact(arr);
+            } else {
+                crate::array::rebuild_array_layout(arr);
+            }
+        }
+        let recorded = (0..N)
+            .filter(|&i| crate::arena::remembered_slot_is_set(elements.add(i) as usize))
+            .count();
+        let _ = gc_collect_minor();
+        let kept = expected
+            .iter()
+            .enumerate()
+            .filter(|(i, (old, bytes))| rewritten_to_copy(elements.add(*i), *old, bytes))
+            .count();
+        (kept, recorded)
+    })
+    .expect("sparse rebuild fixture must not panic")
+}
+
+#[test]
+fn a_bulk_write_into_an_old_sparse_array_records_each_young_element() {
+    assert_eq!(rebuild_of_an_old_sparse_array(false, None), (8, 8));
+    assert_eq!(rebuild_of_an_old_sparse_array(true, None), (8, 8));
+}
+
+#[test]
+fn sabotaged_range_replay_loses_the_sparse_arrays_children() {
+    let lost = rebuild_of_an_old_sparse_array(false, Some(sabotage::REPLAY));
+    assert_eq!(lost, (0, 0));
+}
+
 /// (b) Array growth copies the old store verbatim into a new old store; the
 /// recorded slots move with the bytes (`remembered_range_copy`). The source
 /// then stops naming the child, as the grown-from store does.

@@ -92,10 +92,10 @@ pub unsafe extern "C" fn js_response_new(
     status_text_ptr: *const StringHeader,
     headers_handle: f64,
 ) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[status, headers_handle]);
-    // Taking the stream can run an async-iterable body's JS: root the one
-    // string argument still read afterwards.
+    // Taking the stream can run an async-iterable body's JS: root the
+    // arguments still read afterwards.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let headers_init = scope.root_nanbox_f64(headers_handle);
     let status_text = (!status_text_ptr.is_null()).then(|| scope.root_string_ptr(status_text_ptr));
     let (pending_bytes, file_error) = match take_pending_fetch_body() {
         Some(Err(error)) => (Some(Vec::new()), Some(error)),
@@ -105,7 +105,8 @@ pub unsafe extern "C" fn js_response_new(
     // metadata into the next Response construction on this thread, and before
     // the stream, whose iterator's JS may construct one.
     let body_content_type = take_pending_fetch_body_content_type();
-    let body_stream = take_pending_fetch_body_stream();
+    let body_stream =
+        take_pending_fetch_body_stream().map(|stream| scope.root_nanbox_f64(stream.value()));
     // Lossless raw-byte read so binary bodies survive byte-for-byte (#5435).
     // A binary body arrives as bytes with a null pointer.
     let body_opt = dispatch::body_bytes_from_header(body_ptr).or(pending_bytes);
@@ -113,17 +114,10 @@ pub unsafe extern "C" fn js_response_new(
     let body = body_opt.unwrap_or_default();
     let status_text_ptr = status_text.map_or(std::ptr::null(), |h| h.get_raw_const_ptr());
     let (status_u16, status_text) = response_init(status, status_text_ptr, body_present);
-    // `init.headers` is any HeadersInit (a Headers object, a record, an
-    // iterable of pairs, a Proxy) or absent (`undefined`, or the 0.0
-    // sentinel codegen passes when the init names no headers): copy it the
-    // way `new Headers(init)` would, which throws for `null` as node does.
-    let mut headers = match headers_handle.to_bits() {
-        0 | TAG_UNDEFINED => HeadersStore::default(),
-        _ => headers::headers_store_from_init(headers_handle),
-    };
+    let mut headers = headers::headers_store_of_init(headers_init.get_nanbox_f64());
     if let Some(content_type) = body_content_type {
         if headers.get("content-type").is_none() {
-            headers.set("content-type", content_type);
+            headers.set("content-type", &content_type);
         }
     }
     // A Response owns a private copy of the list: an init Headers object is
@@ -136,10 +130,8 @@ pub unsafe extern "C" fn js_response_new(
     }
     if body_stream.is_some() {
         if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id) {
-            if let Some(stream_id) = body_stream {
-                resp.body_stream = Some(stream_id.bits());
-                resp.cached_body_stream = Some(stream_id.bits());
-            }
+            resp.body_stream = body_stream.map(|stream| stream.get_nanbox_u64());
+            resp.cached_body_stream = resp.body_stream;
         }
     }
     handle_to_f64(id)

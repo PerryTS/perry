@@ -206,6 +206,16 @@ pub(super) fn read_stream_exact_size(stream: f64, size: f64) -> f64 {
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
     let available = get_hidden_value(s.get_nanbox_f64(), hidden_buffered_key()).unwrap_or(0.0);
+    if size == 0.0
+        && available == 0.0
+        && stream_hidden_ended(s.get_nanbox_f64())
+        && super::http_incoming::is_incoming_message(s.get_nanbox_f64())
+    {
+        // A zero-byte probe at EOF is not consumption. The request's end
+        // must run before the response's subsequently queued close tick.
+        schedule_readable_end_next_tick(s.get_nanbox_f64());
+        return f64::from_bits(TAG_NULL);
+    }
     let taking = if size <= available {
         size.max(0.0)
     } else {

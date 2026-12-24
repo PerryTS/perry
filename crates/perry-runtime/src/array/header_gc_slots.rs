@@ -313,6 +313,22 @@ pub(crate) unsafe fn store_array_slot(arr: *mut ArrayHeader, index: usize, value
     crate::gc::runtime_store_jsvalue_slot(arr as usize, slot, index, stored_bits);
 }
 
+/// The barriers a bulk element write owes for the first `count` slots of
+/// `arr`, whatever its layout or length: `count` is at most the capacity, so a
+/// sparse array (`length > capacity`) passes its dense prefix.
+#[inline]
+unsafe fn replay_bulk_write_barriers(arr: *mut ArrayHeader, count: usize) {
+    if crate::gc::image_cells::bulk_store_parent_owes_barriers(arr as usize) {
+        // The range barrier keeps incremental shading and records old→young
+        // edges page by page, hoisting the invariant parent checks.
+        crate::gc::replay_old_parent_slot_range_barriers(
+            arr as usize,
+            array_elements_ptr(arr),
+            count,
+        );
+    }
+}
+
 #[inline]
 pub(crate) unsafe fn rebuild_array_layout(arr: *mut ArrayHeader) {
     if arr.is_null() {
@@ -333,6 +349,8 @@ pub(crate) unsafe fn rebuild_array_layout(arr: *mut ArrayHeader) {
     if length > capacity || length > 16_000_000 {
         clear_array_numeric_layout(arr);
         crate::gc::layout_mark_unknown(arr as *mut u8);
+        // No layout is derived here, but the bulk write still owes its barriers.
+        replay_bulk_write_barriers(arr, length.min(capacity));
         return;
     }
     note_layout_classified_slots(length);
@@ -388,15 +406,7 @@ pub(crate) unsafe fn rebuild_array_layout(arr: *mut ArrayHeader) {
         }
         return;
     }
-    if crate::gc::image_cells::bulk_store_parent_owes_barriers(arr as usize) {
-        // The range barrier keeps incremental shading and records old→young
-        // edges page by page, hoisting the invariant parent checks.
-        crate::gc::replay_old_parent_slot_range_barriers(
-            arr as usize,
-            array_elements_ptr(arr),
-            length,
-        );
-    }
+    replay_bulk_write_barriers(arr, length);
 }
 
 /// Settle GC metadata after a dense in-place element move without rebuilding
@@ -494,6 +504,8 @@ pub(crate) unsafe fn rebuild_array_layout_exact(arr: *mut ArrayHeader) {
     if length > capacity || length > 16_000_000 {
         clear_array_numeric_layout(arr);
         crate::gc::layout_mark_unknown(arr as *mut u8);
+        // No layout is derived here, but the bulk write still owes its barriers.
+        replay_bulk_write_barriers(arr, length.min(capacity));
         return;
     }
     crate::gc::layout_rebuild_from_slots(arr as *mut u8, array_elements_ptr(arr), length);
@@ -522,7 +534,7 @@ pub(crate) unsafe fn replay_array_growth_write_barriers(arr: *mut ArrayHeader) {
     // length here walked beyond intermediate growth allocations and corrupted
     // earlier values once the array became dense (#9371).
     let dense_prefix = ((*arr).length as usize).min((*arr).capacity as usize);
-    if dense_prefix == 0 || dense_prefix > 16_000_000 {
+    if dense_prefix == 0 {
         return;
     }
 

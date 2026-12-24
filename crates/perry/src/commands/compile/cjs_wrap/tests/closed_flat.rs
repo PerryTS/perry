@@ -1,5 +1,6 @@
 //! R-CJS-FLAT: in a CommonJS-closed program an eligible module is emitted
 //! flat (no factory); an ineligible one keeps the factory text unchanged.
+use super::super::detect::is_commonjs_file;
 use super::super::wrap::wrap_commonjs_with_addon_paths;
 use std::path::{Path, PathBuf};
 
@@ -110,10 +111,6 @@ fn an_ineligible_module_keeps_the_factory_text() {
         (
             "E3 snapshot alias",
             "var __cjsexp_a = 1;\nexports.a = __cjsexp_a;\n",
-        ),
-        (
-            "E3 import local",
-            "const { sep } = require('node:path');\nvar _req_0 = 2;\nexports.a = _req_0 + sep;\n",
         ),
         (
             "E3 wrapper name",
@@ -231,4 +228,52 @@ fn a_rebound_extends_parent_is_snapshotted_flat() {
     );
     assert!(wrapped.contains("const __cjsexp_P = _cjs.P;"), "{wrapped}");
     lowers(&wrapped, &path);
+}
+
+/// The import takes a name the source does not hold, so the body's own `_req_0`
+/// neither hides it nor stops the flat form.
+#[test]
+fn an_import_takes_a_name_the_body_does_not_use() {
+    let source =
+        "const { sep } = require('node:path');\nvar _req_0 = 2, _lazyreq_4;\nexports.a = _req_0 + sep;\n";
+    let path = PathBuf::from("/tmp/c3/names.cjs");
+    let closed = wrap(source, &path, true);
+    assert!(
+        closed.contains("import _req_5 from 'node:path';"),
+        "{closed}"
+    );
+    assert!(!closed.contains("__perry_cjs_factory"), "{closed}");
+}
+
+/// A `var` keeps the parameter of Node's module wrapper, so a body that can
+/// read `var __dirname` before it writes it runs in a function that has it.
+#[test]
+fn a_redeclared_path_binding_keeps_the_wrapper_parameter() {
+    let path = PathBuf::from("/tmp/c3/paths.cjs");
+    let open = "((module, exports, require, __dirname, __filename) => {";
+    for body in [
+        "var __dirname = typeof __dirname !== 'undefined' ? __dirname : 'x';",
+        "use(__filename); var __filename = 1;",
+        "if (use) { var __dirname; }",
+        "for (var __filename of []) ;",
+        "var { a: __dirname = 1 } = {};",
+        "f(); var __dirname = 1; function f() { return __dirname; }",
+        "var __filename;",
+    ] {
+        assert!(is_commonjs_file(body, &path), "{body}");
+        for closed in [true, false] {
+            let wrapped = wrap(body, &path, closed);
+            assert!(wrapped.contains(open), "{body}\n{wrapped}");
+        }
+    }
+    for body in [
+        "var __dirname = 'x'; use(__dirname);",
+        "use(__dirname);",
+        "function f() { var __dirname; }",
+        "{ let __dirname = 1; }",
+        "var a = { __dirname: 1 }, b = a.__dirname;",
+    ] {
+        assert!(!is_commonjs_file(body, &path), "{body}");
+        assert!(!wrap(body, &path, true).contains(open), "{body}");
+    }
 }
