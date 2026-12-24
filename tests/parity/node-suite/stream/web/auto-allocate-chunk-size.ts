@@ -193,5 +193,10 @@ async function main() {
     console.log(e.name, e.code, e.message);
   }
   console.log(source(undefined, () => {}) instanceof ReadableStream);
+  console.log(source(2 ** 32, () => {}) instanceof ReadableStream);
+  for (const size of [2 ** 53, 2 ** 64, 1e300]) {
+    const read = source(size, (c) => c.byobRequest).getReader().read();
+    console.log(size, await read.then(() => "read", (e: any) => e.name));
+  }
 }
 main();

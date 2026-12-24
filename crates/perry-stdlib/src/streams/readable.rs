@@ -167,15 +167,14 @@ pub(super) unsafe fn from_source_object(
     stream_value(invoke_start(stream.0))
 }
 
-/// Web IDL's `[EnforceRange] unsigned long long`, 0 for undefined. The stream
-/// refuses a size of 0.
+/// The whole part of a size, 0 for undefined. Any finite size from 1 on is
+/// accepted, as in Node; a read that allocates one too large is refused.
 unsafe fn auto_allocate_chunk_size(value: f64) -> f64 {
     if value.to_bits() == TAG_UNDEFINED {
         return 0.0;
     }
-    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     let size = perry_runtime::builtins::js_number_coerce(value).trunc();
-    if !(1.0..=MAX_SAFE_INTEGER).contains(&size) {
+    if !(1.0..f64::INFINITY).contains(&size) {
         let message =
             format!("The property 'source.autoAllocateChunkSize' is invalid. Received {size}");
         throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
