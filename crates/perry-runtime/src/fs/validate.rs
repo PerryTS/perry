@@ -26,7 +26,7 @@ pub(crate) fn is_path_like(value: f64) -> bool {
         return true;
     }
     if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return !crate::buffer::is_key_cell(crate::value::addr_class::object_ref_addr(value));
+        return true;
     }
     if jv.is_pointer() {
         let obj = jv.as_pointer::<crate::object::ObjectHeader>();
@@ -114,7 +114,7 @@ fn validate_path_like_value(_arg_name: &str, value: f64) -> bool {
         return true;
     }
     if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return !crate::buffer::is_key_cell(crate::value::addr_class::object_ref_addr(value));
+        return true;
     }
     if !jv.is_pointer() {
         return false;

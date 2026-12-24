@@ -844,13 +844,11 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
                         // NaN-boxed BufferHeader. Without this refinement
                         // they're typed `Any`, so the HMAC fast-path's
                         // `key_is_buffer` check can't identify a
-                        // `SecretKey` / `pbkdf2Sync` result as a Buffer —
+                        // `pbkdf2Sync` / `randomBytes` result as a Buffer —
                         // the call falls through to handle-dispatch
                         // (~3 mutex locks) instead of the inline-FFI
                         // literal-key fast path.
-                        "createSecretKey"
-                        | "generateKeySync"
-                        | "scryptSync"
+                        "scryptSync"
                         | "pbkdf2Sync"
                         | "argon2Sync"
                         | "decapsulate"

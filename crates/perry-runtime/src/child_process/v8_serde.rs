@@ -423,7 +423,7 @@ impl Serializer {
                 if self.write_reference_or_register(raw) {
                     return true;
                 }
-                if crate::key_object::asymmetric_key_meta(value).is_some() {
+                if crate::validators::is_key(value) {
                     self.key.get_or_insert(value);
                 }
                 self.write_object(raw as *const ObjectHeader);
@@ -751,7 +751,7 @@ pub(crate) fn v8_serialize(value: f64) -> Vec<u8> {
     ser.out
 }
 
-/// [`v8_serialize`] for `node:v8`, which refuses a `KeyObject`.
+/// [`v8_serialize`] for `node:v8`, which refuses a `KeyObject` or `CryptoKey`.
 pub(crate) fn v8_serialize_or_throw(value: f64) -> Vec<u8> {
     let scope = crate::gc::RuntimeHandleScope::new();
     // The end of the guard can collect, so the key is rooted before it.

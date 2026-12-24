@@ -584,7 +584,7 @@ pub unsafe extern "C" fn js_crypto_create_hmac_options(alg: f64, key: f64, optio
     let encoding = string_encoding(key, encoding);
     let state = new_hmac_state_or_throw(
         perry_runtime::value::js_ffi_arg_ptr(alg.get_nanbox_f64()),
-        encoded_argument_bytes(key, encoding),
+        key_argument_bytes(key, encoding),
     );
     hmac_object(state, options.get_nanbox_f64())
 }

@@ -363,9 +363,9 @@ pub enum SerializedValue {
     /// only when a FileHandle can actually exist.
     DetachedFileHandle,
 
-    /// An asymmetric `KeyObject`. The reader makes a key of its own from the
+    /// A `KeyObject` or `CryptoKey`. The reader makes a key of its own from the
     /// copy; own properties do not cross, as in Node.
-    AsymmetricKey(crate::key_object::AsymmetricKey),
+    Key(crate::key_object::KeyCopy),
 
     /// An array slot that holds no value (`[1, , 3]`). Only appears as an
     /// element of `Array`.

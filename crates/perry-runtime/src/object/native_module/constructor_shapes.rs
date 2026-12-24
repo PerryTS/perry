@@ -85,7 +85,7 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         ("crypto", "#PublicKeyObject" | "#PrivateKeyObject") => {
             || private_parent_value("crypto", "#AsymmetricKeyObject")
         }
-        ("crypto", "#AsymmetricKeyObject") => {
+        ("crypto", "#AsymmetricKeyObject" | "#SecretKeyObject") => {
             || private_parent_value("crypto", "KeyObject")
         }
         ("crypto", "Hash") => || {

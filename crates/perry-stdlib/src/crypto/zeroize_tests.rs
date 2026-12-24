@@ -40,3 +40,22 @@ fn post_quantum_private_der_and_shared_keys_are_cleared_on_drop() {
     let _: fn(PqAlgorithm, &[u8]) -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> = pq_encapsulate;
     let _: fn(PqAlgorithm, &[u8], &[u8]) -> Option<Zeroizing<Vec<u8>>> = pq_decapsulate;
 }
+
+/// A throw skips destructors, so [`with_key`] drops the key itself.
+#[test]
+fn a_copied_key_drops_when_the_work_throws() {
+    struct Key<'a>(&'a std::cell::Cell<u32>);
+    impl Drop for Key<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+    let drops = std::cell::Cell::new(0);
+    assert_eq!(with_key(Key(&drops), |key| key.0.get()), 0);
+    assert_eq!(drops.get(), 1);
+    let thrown = perry_runtime::exception::catch_js_throw(|| {
+        with_key(Key(&drops), |_| throw_key_refusal(UNSUPPORTED_KEY))
+    });
+    assert!(thrown.is_err());
+    assert_eq!(drops.get(), 2);
+}

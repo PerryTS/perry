@@ -100,7 +100,7 @@ fn member_text(value: &Handle<'_>, name: &str) -> Option<String> {
 fn assert_key(value: u64, algo: KeyAlgo, kind: KeyKind) -> Vec<u8> {
     let material = lookup_crypto_key(strip_ptr(value)).expect("a CryptoKey");
     assert!(material.algo == algo && material.kind == kind, "{algo:?}");
-    unsafe { bytes_from_jsvalue(value) }
+    crypto_key_bytes(value).to_vec()
 }
 
 #[test]

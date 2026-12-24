@@ -126,7 +126,6 @@ pub extern "C" fn js_class_method_bind(
                     // prototype chain holds, never a closure bound to a name.
                     if crate::value::addr_class::is_above_handle_band(addr)
                         && crate::buffer::is_byte_indexed_buffer(addr)
-                        && !crate::buffer::is_key_cell(addr)
                     {
                         if let Some(own) = crate::buffer::buffer_read_own_prop(addr, name) {
                             return own;

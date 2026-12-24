@@ -292,24 +292,15 @@ pub fn is_buffer_like(value: f64) -> bool {
     })
 }
 
-/// The `type` of a KeyObject or CryptoKey; `None` for any other value. Both
-/// share the storage of strings and buffers, and are neither to a program.
+/// The `type` of a KeyObject or CryptoKey; `None` for any other value.
 fn key_type(value: f64) -> Option<&'static str> {
-    if let Some((kind, _)) = crate::key_object::asymmetric_key_meta(value) {
-        return Some(if kind == 1 { "public" } else { "private" });
-    }
-    if !jv(value).is_pointer() {
-        return None;
-    }
-    let addr = jv(value).as_pointer::<u8>() as usize;
-    if crate::buffer::is_secret_key(addr) {
-        return Some("secret");
-    }
-    crate::buffer::crypto_key_meta(addr).map(|meta| match meta.2 {
+    let kind = |meta: crate::crypto_key::CryptoKeyMeta| match meta.kind {
         2 => "private",
         3 => "public",
         _ => "secret",
-    })
+    };
+    crate::key_object::key_type(value)
+        .or_else(|| crate::crypto_key::crypto_key_meta(value).map(kind))
 }
 
 /// Whether `value` is a KeyObject or CryptoKey.
@@ -320,12 +311,10 @@ pub fn is_key(value: f64) -> bool {
 /// `String(value)` of a KeyObject or CryptoKey, for a body that takes the
 /// string of any object. `None` for any other value.
 pub fn key_string(value: f64) -> Option<&'static str> {
-    let addr = jv(value).is_pointer().then(|| jv(value).as_pointer::<u8>());
-    let crypto = addr.and_then(|addr| crate::buffer::crypto_key_meta(addr as usize));
-    is_key(value).then_some(match crypto {
-        Some(_) => "[object CryptoKey]",
-        None => "[object KeyObject]",
-    })
+    if crate::crypto_key::crypto_key_meta(value).is_some() {
+        return Some("[object CryptoKey]");
+    }
+    is_key(value).then_some("[object KeyObject]")
 }
 
 /// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A
@@ -413,11 +402,13 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     name_ptr: *const u8,
     name_len: u32,
 ) {
-    if let Some(kind @ ("public" | "private")) = key_type(value) {
-        throw_type_error_with_code(
+    match key_type(value) {
+        Some("secret") => return,
+        Some(kind) => throw_type_error_with_code(
             &format!("Invalid key object type {kind}, expected secret."),
             "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
-        );
+        ),
+        None => {}
     }
     let v = jv(value);
     if v.is_any_string() || is_buffer_like(value) {

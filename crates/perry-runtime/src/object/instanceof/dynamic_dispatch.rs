@@ -388,8 +388,7 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
                 is_native_module_namespace_value(value, "crypto.subtle")
             }
             Some(BuiltinInstanceIdentity::CryptoKey) => {
-                let addr = value_addr(value);
-                addr != 0 && crate::buffer::crypto_key_meta(addr).is_some()
+                crate::crypto_key::crypto_key_meta(value).is_some()
             }
             None => false,
         };

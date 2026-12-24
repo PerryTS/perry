@@ -40,8 +40,8 @@ pub(super) use sha1::Sha1;
 pub(super) use sha2::{Digest as Sha256Digest, Sha224, Sha256, Sha384, Sha512, Sha512_256};
 // SHAKE128/256 moved out of `sha3`'s root into the separate `shake` crate
 // as of sha3 0.12 (RustCrypto/hashes#869).
-pub(super) use shake::{ExtendableOutput, Shake128, Shake256, XofReader};
 use perry_runtime::key_object::AsymmetricKey;
+pub(super) use shake::{ExtendableOutput, Shake128, Shake256, XofReader};
 pub(crate) use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -124,9 +124,43 @@ unsafe fn argument_from_ptr(
 /// [`utf8_bytes_from_ptr`] for an argument that carries key material: the native
 /// copy is cleared when it drops.
 pub(super) unsafe fn secret_bytes_from_ptr(ptr: i64) -> Zeroizing<Vec<u8>> {
+    if !is_absent(ptr) {
+        let value = JSValue::pointer(ptr as *const u8).bits();
+        if let Some(key) = secret_key_material(f64::from_bits(value)) {
+            return key;
+        }
+    }
     Zeroizing::new(argument_from_ptr(ptr, "key", |text| {
         decode_string_bytes_with_tag(text, EncodingTag::Utf8)
     }))
+}
+
+/// The bytes of a secret `KeyObject` or `CryptoKey`; `None` for any other value.
+fn secret_key_material(value: f64) -> Option<Zeroizing<Vec<u8>>> {
+    const SECRET: u8 = 1;
+    perry_runtime::key_object::secret_key_bytes(value).or_else(|| {
+        perry_runtime::crypto_key::crypto_key_meta(value)
+            .filter(|meta| meta.kind == SECRET)
+            .and_then(|_| perry_runtime::crypto_key::crypto_key(value))
+            .map(|key| key.bytes)
+    })
+}
+
+/// Runs `work` on a copied key, and drops the key also when `work` throws: a
+/// throw skips destructors.
+pub(crate) fn with_key<K, R>(key: K, work: impl FnOnce(&K) -> R) -> R {
+    use perry_runtime::exception::{catch_thrown, rethrow_caught};
+    let result = catch_thrown(|| work(&key));
+    drop(key);
+    result.unwrap_or_else(|thrown| rethrow_caught(thrown))
+}
+
+/// [`encoded_argument_bytes`] of an argument that may be a secret key.
+pub(super) unsafe fn key_argument_bytes(
+    value: f64,
+    tag: Option<EncodingTag>,
+) -> Zeroizing<Vec<u8>> {
+    secret_key_material(value).unwrap_or_else(|| encoded_argument_bytes(value, tag))
 }
 
 /// Allocate a new Buffer, copy `bytes` into it, return the registered pointer.
@@ -938,7 +972,12 @@ pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<S
 pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
     match js_string_bytes(bits).map(Zeroizing::new) {
         Some(text) => Some(decode_string_bytes_with_tag(&text, EncodingTag::Utf8)),
-        None => super::mac::buffer_source_bytes(f64::from_bits(bits)),
+        None => {
+            let value = f64::from_bits(bits);
+            perry_runtime::key_object::secret_key_bytes(value)
+                .map(|key| key.to_vec())
+                .or_else(|| super::mac::buffer_source_bytes(value))
+        }
     }
 }
 
@@ -946,6 +985,7 @@ pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
 pub(super) unsafe fn is_byte_source(value: f64) -> bool {
     let js = JSValue::from_bits(value.to_bits());
     js.is_any_string()
+        || perry_runtime::key_object::is_secret_key(value)
         || js.is_pointer()
             && perry_runtime::buffer::bytes::no_gc(|scope| {
                 perry_runtime::buffer::bytes::bytes(value, scope).is_ok()
@@ -1460,9 +1500,7 @@ fn open_pem(
 /// Refuses a KeyObject of a kind the argument does not take: a secret one, or a
 /// public one where a private key is needed.
 unsafe fn check_key_object(value: f64, private: bool) {
-    let js = JSValue::from_bits(value.to_bits());
-    let secret =
-        js.is_pointer() && perry_runtime::buffer::is_secret_key(js.as_pointer::<u8>() as usize);
+    let secret = perry_runtime::key_object::is_secret_key(value);
     let public = matches!(
         perry_runtime::key_object::asymmetric_key_meta(value),
         Some((1, _))

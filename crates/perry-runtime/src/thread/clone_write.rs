@@ -846,7 +846,7 @@ impl Writer<'_> {
         }
         if let Some(key) = key_thread_codec().and_then(|codec| (codec.read)(value)) {
             return match self.begin(Some(addr)) {
-                Ok(()) => SerializedValue::AsymmetricKey(key),
+                Ok(()) => SerializedValue::Key(key),
                 Err(seen) => seen,
             };
         }

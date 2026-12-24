@@ -507,8 +507,6 @@ enum X509PkeyKind {
 }
 
 unsafe fn x509_pkey_kind(value: f64) -> Option<X509PkeyKind> {
-    let bits = value.to_bits();
-    let js = JSValue::from_bits(bits);
     if let Some((kind, asym_type)) = perry_runtime::key_object::asymmetric_key_meta(value) {
         return Some(if kind == 2 {
             X509PkeyKind::Private(asym_type)
@@ -516,13 +514,7 @@ unsafe fn x509_pkey_kind(value: f64) -> Option<X509PkeyKind> {
             X509PkeyKind::Public
         });
     }
-    if js.is_pointer() {
-        let addr = bits & 0x0000_FFFF_FFFF_FFFF;
-        if addr >= 0x1000 && perry_runtime::buffer::is_secret_key(addr as usize) {
-            return Some(X509PkeyKind::Secret);
-        }
-    }
-    None
+    perry_runtime::key_object::is_secret_key(value).then_some(X509PkeyKind::Secret)
 }
 
 fn throw_x509_pkey_type_error(value: f64) -> ! {

@@ -700,8 +700,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE],
     );
-    // `crypto.createSecretKey(key, encoding?)` — returns Uint8Array-marked
-    // BufferHeader of the key bytes (jose accepts Uint8Array for HS*).
+    // `crypto.createSecretKey(key, encoding?)` — returns a secret KeyObject.
     module.declare_function("js_crypto_create_secret_key", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_generate_key_sync", I64, &[I64, DOUBLE]);
     module.declare_function(

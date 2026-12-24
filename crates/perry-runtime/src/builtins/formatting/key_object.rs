@@ -14,17 +14,13 @@ pub fn install_key_printer() {
 }
 
 fn is_crypto_key(value: f64) -> bool {
-    let jsval = JSValue::from_bits(value.to_bits());
-    jsval.is_pointer()
-        && crate::buffer::crypto_key_meta(jsval.reference_payload() as usize).is_some()
+    crate::crypto_key::crypto_key_meta(value).is_some()
 }
 
 /// Whether `value` is a KeyObject or a CryptoKey.
 #[inline(never)]
 pub(crate) fn is_key(value: f64) -> bool {
-    let jsval = JSValue::from_bits(value.to_bits());
-    crate::key_object::asymmetric_key_meta(value).is_some()
-        || (jsval.is_pointer() && crate::buffer::is_key_cell(jsval.reference_payload() as usize))
+    crate::key_object::is_key_object(value) || is_crypto_key(value)
 }
 
 /// The text of a key as a string of the program; any other value is returned.
@@ -69,9 +65,9 @@ fn crypto_key_fields(key: f64, emit: &mut dyn FnMut(&str, f64)) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let key = scope.root_nanbox_f64(key);
     for name in ["type", "extractable", "algorithm", "usages"] {
-        let addr = crate::value::js_nanbox_get_pointer(key.get_nanbox_f64()) as usize;
-        // SAFETY: `key` is rooted and `is_crypto_key` holds for it.
-        let value = unsafe { crate::object::crypto_key_property_value(addr, name.as_bytes()) };
+        let key = key.get_nanbox_f64();
+        // SAFETY: `key` is rooted until its last use.
+        let value = unsafe { crate::crypto_key::crypto_key_property_value(key, name.as_bytes()) };
         if let Some(value) = value {
             emit(name, f64::from_bits(value.bits()));
         }
@@ -85,10 +81,10 @@ fn format_key_object(value: f64) -> Option<String> {
         return None;
     }
     let asymmetric: &[&str] = &["asymmetricKeyType", "asymmetricKeyDetails", "type"];
-    let (class, getters) = match crate::key_object::asymmetric_key_meta(value) {
-        Some((1, _)) => ("PublicKeyObject", asymmetric),
-        Some(_) => ("PrivateKeyObject", asymmetric),
-        None => ("SecretKeyObject", &["symmetricKeySize", "type"][..]),
+    let class = crate::key_object::class_name(value)?;
+    let getters = match crate::key_object::asymmetric_key_meta(value) {
+        Some(_) => asymmetric,
+        None => &["symmetricKeySize", "type"][..],
     };
     if !super::inspect_settings().show_hidden {
         return Some(format!("{class} [KeyObject] {{}}"));
@@ -101,13 +97,13 @@ fn format_key_object(value: f64) -> Option<String> {
     ))
 }
 
-/// Whether a program gave the asymmetric KeyObject `value` properties, which the
-/// ordinary object layout prints after its class.
+/// Whether a program gave the KeyObject `value` properties, which the ordinary
+/// object layout prints after its class.
 fn has_own_properties(value: f64) -> bool {
     use crate::object::{key_attrs, key_view, object_keys};
-    let object = crate::key_object::asymmetric_key_meta(value)
-        .and_then(|_| crate::native_payload::any_object(value));
-    let Some(object) = object else { return false };
+    let Some(object) = crate::native_payload::any_object(value) else {
+        return false;
+    };
     // SAFETY: a live object, and nothing below allocates.
     unsafe {
         let keys = object_keys(object);
