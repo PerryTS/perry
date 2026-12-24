@@ -81,6 +81,7 @@ use perry_hir::lower::receiver_local_call;
 use perry_hir::types::{LocalId, Type};
 use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{BinaryOp, Expr, Stmt, UpdateOp, WithSetFallback};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// Give each entry into a catch clause its own parameter binding.
@@ -195,11 +196,13 @@ pub(crate) fn collect_per_iteration_ids(
 /// has a declaration outside; one that redeclares a parameter has it in `outer`.
 /// A `let` or `const` can have several too: a
 /// `finally` body is copied to each `return`, `break` and `continue` that leaves
-/// its `try`, with the same ids.
+/// its `try`, with the same ids. A jump in an inner loop puts a copy there, inside
+/// two loops that declare the binding: the outer one counts the uses of both.
 fn loop_scoped_ids(body: &[Stmt], outer: &HashSet<LocalId>) -> HashSet<LocalId> {
     type Counts = HashMap<LocalId, usize>;
-    fn scan(stmts: &[Stmt], decls: &mut Counts, refs: &mut Counts) {
+    fn scan(stmts: &[Stmt], counted: &HashSet<LocalId>, decls: &mut Counts, refs: &mut Counts) {
         for s in stmts {
+            let mut nested = Cow::Borrowed(counted);
             if let Some(l) = as_loop(s) {
                 let mut inside = Counts::new();
                 count_local_refs_stmt(l, &mut inside);
@@ -208,17 +211,18 @@ fn loop_scoped_ids(body: &[Stmt], outer: &HashSet<LocalId>) -> HashSet<LocalId> 
                 for id in &declared {
                     *decls.entry(*id).or_insert(0) += 1;
                 }
-                declared.sort_unstable();
-                declared.dedup();
                 for id in declared {
-                    *refs.entry(id).or_insert(0) += inside.get(&id).copied().unwrap_or(0);
+                    if !nested.contains(&id) {
+                        nested.to_mut().insert(id);
+                        *refs.entry(id).or_insert(0) += inside.get(&id).copied().unwrap_or(0);
+                    }
                 }
             }
-            each_child_stmt_list(s, &mut |list| scan(list, decls, refs));
+            each_child_stmt_list(s, &mut |list| scan(list, &nested, decls, refs));
         }
     }
     let (mut decls, mut refs) = (Counts::new(), Counts::new());
-    scan(body, &mut decls, &mut refs);
+    scan(body, &HashSet::new(), &mut decls, &mut refs);
     if decls.is_empty() {
         return HashSet::new();
     }
