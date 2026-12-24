@@ -74,18 +74,15 @@ pub(super) fn identity(options: &TlsOptions) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let environment = perry_ffi::node_tls_client_environment();
     if options.needs_custom_client() {
-        // `rejectUnauthorized: true` is the default spelled out; it builds the
-        // same verifier as leaving it unset, so it must not split the store.
+        // An option that asks for the default builds the same verifier as
+        // leaving it unset, so it must not split the store.
         let mut canonical = options.clone();
-        if canonical.reject_unauthorized == Some(true) {
-            canonical.reject_unauthorized = None;
-        }
+        canonical.reject_unauthorized = Some(!options.accept_invalid_certs());
         // The verifier only knows whether there is a callback, whose address
         // changes when the collector moves it.
         canonical.check_server_identity_callback =
             i64::from(canonical.check_server_identity_callback != 0);
         canonical.hash(&mut hasher);
-        environment.accepts_invalid_certificates().hash(&mut hasher);
         environment.ca_pems().hash(&mut hasher);
     } else {
         // Every request with no TLS customization shares one config, the way
