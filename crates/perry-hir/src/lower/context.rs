@@ -291,7 +291,9 @@ impl LoweringContext {
         // is known to codegen by its binding name, so a scoped class kept
         // under that plain name took the import's constructor, fields and
         // methods (and the import took the scoped class's layout).
+        // A use of the name outside of the class's scope found the class too.
         if self.lookup_class(name).is_none()
+            && !self.class_decls_named_outside.contains(&declaration)
             && !self.names_import(name)
             && !super::expr_new_builtins::is_reified_global_builtin_constructor(name)
         {

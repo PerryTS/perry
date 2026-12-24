@@ -288,3 +288,54 @@ fn a_redeclared_path_binding_keeps_the_wrapper_parameter() {
         assert!(!wrap(body, &path, true).contains(open), "{body}");
     }
 }
+
+/// A class moved out of the module's body names one that stays in it by its
+/// name. Every form of the wrapper has to keep that class visible.
+#[test]
+fn a_moved_class_finds_the_ones_that_stay_in_every_form() {
+    const FACTORY: &str = "function __perry_cjs_factory()";
+    const ARROW: &str = "((module, exports, require) => {";
+    const PATHS: &str = "((module, exports, require, __dirname, __filename) => {";
+    // The end of a comment before `class` keeps the class where it is.
+    let classes = "class Cache { constructor() { this.head = new Node(1); } }\n\
+                   /** A node.\n */ class Node { constructor(v) { this.v = v; } }\n";
+    let path = PathBuf::from("/tmp/c3/cache.cjs");
+    for (rest, closed, forms) in [
+        ("exports.Cache = Cache;", true, [false, false, false]),
+        ("exports.Cache = Cache;", false, [true, false, false]),
+        (
+            "exports.Cache = Cache;\nif (stop) return;",
+            false,
+            [true, true, false],
+        ),
+        (
+            "exports.Cache = Cache;\nif (stop) return;",
+            true,
+            [true, true, false],
+        ),
+        (
+            "exports.Cache = Cache;\nvar __filename;",
+            true,
+            [true, false, true],
+        ),
+        ("module.exports = Cache;", false, [true, false, false]),
+        (
+            "let n = 0;\nclass Main { m() { return n; } }\nmodule.exports = Main;",
+            false,
+            [false; 3],
+        ),
+    ] {
+        let wrapped = wrap(&format!("{classes}{rest}\n"), &path, closed);
+        let found = [FACTORY, ARROW, PATHS].map(|form| wrapped.contains(form));
+        assert_eq!(found, forms, "{wrapped}");
+        let ast = perry_parser::parse_typescript(&wrapped, "m.cjs").unwrap();
+        let hir = perry_hir::lower_module(&ast, "m", &path.to_string_lossy()).unwrap();
+        let cache = hir.classes.iter().find(|class| class.name == "Cache");
+        let cache = format!("{:?}", cache.expect("the class is lowered"));
+        assert!(
+            cache.contains(r#"class_name: "Node""#),
+            "{wrapped}\n{cache}"
+        );
+        assert!(!cache.contains("unresolved"), "{wrapped}\n{cache}");
+    }
+}
