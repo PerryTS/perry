@@ -87,19 +87,24 @@ pub(in crate::child_process) fn cp_watch_pipe_closes(handle: u64, sockets: &CpPi
     }
 }
 
-/// exec/execFile: give the stdout/stderr sockets the call's encoding, and
-/// collect what they read for the callback (`maxBuffer` kills the child).
+/// exec/execFile: give the child's stdout and stderr sockets the call's
+/// encoding, also when the program did not start.
 #[cfg(unix)]
-pub(in crate::child_process) fn cp_watch_exec_output(
-    handle: u64,
-    sockets: &CpPipeSockets<'_>,
-    encoding: Option<&str>,
-) {
+pub(in crate::child_process) fn cp_set_output_encoding(cp: f64, encoding: &str) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
+    for stream in [&b"stdout"[..], b"stderr"] {
+        let encoding = scope.root_nanbox_f64(cp_box_string(encoding));
+        let socket = cp_get_field(cp.get_nanbox_f64(), stream);
+        cp_call_socket(socket, "setEncoding", &[encoding.get_nanbox_f64()]);
+    }
+}
+
+/// exec/execFile: collect what the stdout/stderr sockets read for the callback
+/// (`maxBuffer` kills the child).
+#[cfg(unix)]
+pub(in crate::child_process) fn cp_watch_exec_output(handle: u64, sockets: &CpPipeSockets<'_>) {
     for &fd in &sockets.readable {
-        if let Some(encoding) = encoding {
-            let encoding = cp_box_string(encoding);
-            cp_call_socket(sockets.slot(fd), "setEncoding", &[encoding]);
-        }
         let listener =
             js_closure_alloc(crate::fn_info!(cp_exec_socket_data, 1; with_declared(1)), 2);
         crate::closure::closure_set_capture_word(listener, 0, handle as i64);

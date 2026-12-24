@@ -39,6 +39,16 @@ await show("default", (cb) => exec(bytes, cb));
 for (const encoding of ["utf8", "UTF-8", "latin1", "binary", "hex", "base64", "ascii", "utf16le", "buffer", null, "no such encoding"] as any[]) {
   await show(`encoding ${encoding}`, (cb) => execFile(sh, ["-c", `${bytes}; ${bytes} >&2`], { encoding }, cb));
 }
+for (const encoding of ["utf8", "hex", "buffer"]) {
+  for (const callback of [undefined, () => {}]) {
+    const child: any = execFile("/no/such/program", ["x"], { encoding } as any, callback as any);
+    console.log("no program", encoding, child.stdout.readableEncoding, child.stderr.readableEncoding);
+    await new Promise<void>((resolve) => child.on("error", (e: any) => {
+      console.log("  ", e.code, e.syscall, e.path, e.cmd);
+      child.on("close", () => resolve());
+    }));
+  }
+}
 await show("character in two chunks", (cb) => execFile(sh, ["-c", "printf 'a\\342\\202'; sleep 0.2; printf '\\254b'"], cb));
 await show("half a character", (cb) => execFile(sh, ["-c", "printf 'a\\342\\202'"], cb));
 await show("own setEncoding", (cb) => execFile(sh, ["-c", bytes], { encoding: "buffer" }, cb), (child) => child.stdout.setEncoding("hex"));

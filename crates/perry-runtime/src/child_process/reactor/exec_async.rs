@@ -227,7 +227,10 @@ fn cp_exec_launch(
             if let Some(lc) = cp_live_lock().as_mut().and_then(|map| map.get_mut(&handle)) {
                 lc.exec = Some(exec);
             }
-            cp_watch_exec_output(handle, &sockets, encoding);
+            if let Some(encoding) = encoding {
+                cp_set_output_encoding(cp.get_nanbox_f64(), encoding);
+            }
+            cp_watch_exec_output(handle, &sockets);
             cp_watch_pipe_closes(handle, &sockets);
             cp_install_exec_abort_signal(
                 handle,
@@ -237,6 +240,9 @@ fn cp_exec_launch(
         }
         Err((error, pipes)) => {
             cp_attach_failed_pipe_sockets(cp.get_nanbox_f64(), &kinds, pipes, false);
+            if let Some(encoding) = encoding {
+                cp_set_output_encoding(cp.get_nanbox_f64(), encoding);
+            }
             exec.cb_bits = cb.get_nanbox_u64();
             cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
         }
@@ -271,17 +277,25 @@ fn cp_exec_launch(
             cp_set_field(stream.get_nanbox_f64(), b"__cpEncoding", encoding);
         }
     }
-    exec.cb_bits = cb.get_nanbox_u64();
-    let [cp, stdout_obj, stderr_obj] =
-        [cp, stdout_obj, stderr_obj].map(|value| value.get_nanbox_f64());
-    cp_set_field(cp, b"stdout", stdout_obj);
-    cp_set_field(cp, b"stderr", stderr_obj);
-    cp_set_field(cp, b"stdin", TAG_NULL_F64);
     let mut stdio = crate::array::js_array_alloc(3);
-    stdio = crate::array::js_array_push_f64(stdio, TAG_NULL_F64);
-    stdio = crate::array::js_array_push_f64(stdio, stdout_obj);
-    stdio = crate::array::js_array_push_f64(stdio, stderr_obj);
-    cp_set_field(cp, b"stdio", cp_box_ptr(stdio as *const u8));
+    // Three slots fit, so the pushes do not grow the array.
+    for value in [
+        TAG_NULL_F64,
+        stdout_obj.get_nanbox_f64(),
+        stderr_obj.get_nanbox_f64(),
+    ] {
+        stdio = crate::array::js_array_push_f64(stdio, value);
+    }
+    let stdio = scope.root_nanbox_f64(cp_box_ptr(stdio as *const u8));
+    let stdin = scope.root_nanbox_f64(TAG_NULL_F64);
+    for (key, value) in [
+        (&b"stdout"[..], &stdout_obj),
+        (b"stderr", &stderr_obj),
+        (b"stdin", &stdin),
+        (b"stdio", &stdio),
+    ] {
+        cp_set_field(cp.get_nanbox_f64(), key, value.get_nanbox_f64());
+    }
 
     #[cfg(not(windows))]
     let launch =
@@ -307,16 +321,22 @@ fn cp_exec_launch(
             let stdout_open = stdout_pipe.is_some();
             let stderr_open = stderr_pipe.is_some();
             let handle = CP_NEXT_LIVE_ID.fetch_add(1, Ordering::SeqCst);
-            cp_set_field(cp, b"pid", pid as f64);
-            cp_set_field(cp, b"__cpHandle", handle as f64);
-            cp_set_field(stdout_obj, b"__cpHandle", handle as f64);
-            cp_set_field(stderr_obj, b"__cpHandle", handle as f64);
+            cp_set_field(cp.get_nanbox_f64(), b"pid", pid as f64);
+            for object in [&cp, &stdout_obj, &stderr_obj] {
+                cp_set_field(object.get_nanbox_f64(), b"__cpHandle", handle as f64);
+            }
             let closes_needed = 1 + stdout_open as u32 + stderr_open as u32;
-            cp_set_field(cp, b"_closesNeeded", closes_needed as f64);
-            cp_set_field(cp, b"_closesGot", 0.0);
+            cp_set_field(cp.get_nanbox_f64(), b"_closesNeeded", closes_needed as f64);
+            cp_set_field(cp.get_nanbox_f64(), b"_closesGot", 0.0);
 
-            let (process_ids, pipe_ids) = cp_init_async_resources(cp, None, stdout_obj, stderr_obj);
+            let (process_ids, pipe_ids) = cp_init_async_resources(
+                cp.get_nanbox_f64(),
+                None,
+                stdout_obj.get_nanbox_f64(),
+                stderr_obj.get_nanbox_f64(),
+            );
 
+            exec.cb_bits = cb.get_nanbox_u64();
             {
                 register_thread_exit_release();
                 let mut guard = cp_live_lock();
@@ -325,13 +345,13 @@ fn cp_exec_launch(
                     handle,
                     LiveChild {
                         owner: crate::agent::current_agent(),
-                        cp_bits: cp.to_bits(),
+                        cp_bits: cp.get_nanbox_u64(),
                         process_ids,
                         pipe_ids,
                         pipe_bits: [
                             TAG_NULL_F64.to_bits(),
-                            stdout_obj.to_bits(),
-                            stderr_obj.to_bits(),
+                            stdout_obj.get_nanbox_u64(),
+                            stderr_obj.get_nanbox_u64(),
                         ],
                         pid: pid as i32,
                         stdin: None,
@@ -384,9 +404,12 @@ fn cp_exec_launch(
                 abort_signal.map(|signal| signal.get_nanbox_f64()),
             );
             crate::event_pump::js_notify_main_thread();
-            cp_lookup_cp_bits(handle).map_or(cp, f64::from_bits)
+            cp.get_nanbox_f64()
         }
-        Err(error) => cp_exec_spawn_failed(cp, exec, &error),
+        Err(error) => {
+            exec.cb_bits = cb.get_nanbox_u64();
+            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
+        }
     }
 }
 
@@ -416,9 +439,16 @@ fn cp_exec_spawn_failed(cp: f64, exec: Box<CpExecPending>, error: &std::io::Erro
         spawn_error: Some((super::super::cp_io_error_code(error), error.to_string())),
         run_error: None,
     };
-    let err = scope.root_nanbox_f64(super::super::cp_exec_callback_error(
-        &run, "", &exec.cmd, &exec.file,
-    ));
+    let has_cb = !crate::fs::extract_closure_ptr(cb.get_nanbox_f64()).is_null();
+    // Node adds the command to the error only for a callback.
+    let err = scope.root_nanbox_f64(if has_cb {
+        super::super::cp_exec_callback_error(&run, "", &exec.cmd, &exec.file)
+    } else {
+        let code = super::super::cp_io_error_code(error);
+        let syscall = format!("spawn {}", exec.file);
+        let message = format!("{syscall} {code}");
+        super::super::cp_make_launch_error(&message, code, &syscall, &exec.file, None)
+    });
     // Empty output always boxes.
     let [out, errout] = [exec.stdout, exec.stderr].map(|output| {
         let value = output.into_value();
@@ -475,8 +505,10 @@ fn with_pending_exec<R>(handle: u64, f: impl FnOnce(&mut CpExecPending) -> R) ->
 #[cfg(not(unix))]
 fn cp_exec_decode(handle: u64, stream: f64, stderr: bool, bytes: &[u8], end: bool) -> Option<f64> {
     use crate::utf8_stream_decoder::Grouping;
-    let encoding = cp_value_to_string(cp_get_field(stream, b"__cpEncoding"));
-    let grouping = match encoding.as_deref() {
+    // `setEncoding` keeps the name as the program wrote it (`"UTF-8"`).
+    let encoding = cp_value_to_string(cp_get_field(stream, b"__cpEncoding"))
+        .and_then(|name| cp_exec_encoding(&CpOutput::Text(name)));
+    let grouping = match encoding {
         Some("utf8") => Some(Grouping::Utf8),
         Some("utf16le") => Some(Grouping::Utf16Le),
         Some("base64" | "base64url") => Some(Grouping::Base64),
@@ -493,7 +525,7 @@ fn cp_exec_decode(handle: u64, stream: f64, stderr: bool, bytes: &[u8], end: boo
     let Some(encoding) = encoding else {
         return Some(cp_make_buffer(&ready));
     };
-    let name = cp_box_string(&encoding);
+    let name = cp_box_string(encoding);
     let tag = crate::buffer::js_encoding_tag_from_value(name);
     let text = crate::buffer::decode_bytes_to_string(&ready, tag)
         .unwrap_or_else(|_| crate::string::throw_string_too_long());
