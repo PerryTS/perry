@@ -502,11 +502,12 @@ const READABLE_STATE_SLOTS: [Slot; 14] = [
     Slot::Disturbed,
 ];
 /// Those a stream with a writable side shares with it.
-const SHARED_STATE_SLOTS: [Slot; 6] = [
+const SHARED_STATE_SLOTS: [Slot; 7] = [
     Slot::Destroyed,
     Slot::Closed,
     Slot::CloseEmitted,
     Slot::ReadableError,
+    Slot::DestroyError,
     Slot::AutoDestroy,
     Slot::EmitClose,
 ];
