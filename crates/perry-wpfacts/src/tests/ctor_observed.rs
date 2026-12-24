@@ -53,6 +53,8 @@ fn a_constructor_store_before_any_observation_is_definite() {
 /// is written only by construction: definitions run in order.
 #[test]
 fn a_defined_key_before_keys_only_construction_writes_keeps_its_slot() {
+    // `init` never reads `x`: no code sees the instance without it, so the
+    // key is present in every instance a read meets.
     let src = r#"
         class A { constructor() { this.init(); } init(): void {} }
         class B extends A { x: any = 5; y: any = 6;
@@ -62,7 +64,7 @@ fn a_defined_key_before_keys_only_construction_writes_keeps_its_slot() {
     for pf in [facts(src)] {
         let t = tmpl(&pf, "B");
         let x = field(t, "x");
-        assert!(x.reserved && x.slot == Some(0), "{}", pf.dump_text());
+        assert!(x.definite && x.slot == Some(0), "{}", pf.dump_text());
         assert_eq!(field(t, "y").slot, Some(1), "{}", pf.dump_text());
     }
 }
