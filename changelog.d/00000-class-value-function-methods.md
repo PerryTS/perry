@@ -1,0 +1,1 @@
+The whole-program facts now know that a class value inherits call, apply, bind and toString from Function.prototype. Reading one of the first three off a class (K.bind without calling it) was taken for undefined, so a truth test of the value took the wrong branch.

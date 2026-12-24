@@ -1,0 +1,1 @@
+Every class value made by evaluating a class expression or declaration again (a class made in a function) now inherits from Function.prototype when it is read: call, apply and bind were undefined, constructor and Symbol.hasInstance were wrong, and an instance method of the class could be read off the class itself.
