@@ -174,13 +174,13 @@ extern "C" fn promise_timer_aborted(
     let listener = scope.root_nanbox_f64(boxed_ptr(closure));
     crate::timer::clearTimeout(id);
     crate::timer::clearImmediate(id);
-    let error = super::stream_promises::abort_error_value();
-    crate::promise::js_promise_reject(boxed_value_to_ptr(promise.get_nanbox_f64()), error);
-    // The listener leaves the signal once the wait has settled, not during the abort.
+    // The listener leaves the signal after the abort and before the reactions of the wait.
     let settled = js_closure_alloc(crate::fn_info!(promise_timer_abort_settled, 0), 2);
     js_closure_set_capture_f64(settled, 0, signal.get_nanbox_f64());
     js_closure_set_capture_f64(settled, 1, listener.get_nanbox_f64());
     crate::builtins::js_queue_microtask(settled as i64);
+    let error = super::stream_promises::abort_error_value();
+    crate::promise::js_promise_reject(boxed_value_to_ptr(promise.get_nanbox_f64()), error);
     f64::from_bits(TAG_UNDEFINED)
 }
 
