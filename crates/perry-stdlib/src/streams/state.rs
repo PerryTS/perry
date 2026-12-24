@@ -258,6 +258,9 @@ pub(super) struct ReadableStreamData {
     /// Internal source used by runtime APIs that hand back byte chunks instead
     /// of receiving a Web Streams controller.
     pub(super) pull_returns_byte_chunk: bool,
+    /// The source's `autoAllocateChunkSize`, 0 for none: the byte length of
+    /// the buffer `byobRequest` offers for a default read.
+    pub(super) auto_allocate: f64,
     pub(super) pulling: bool,
     /// `pull()` runs and the stream asked for more since.
     pub(super) pull_again: bool,
@@ -376,6 +379,7 @@ impl ReadableStreamData {
             high_water_mark,
             is_byte_stream,
             pull_returns_byte_chunk: false,
+            auto_allocate: 0.0,
             pulling: false,
             pull_again: false,
             started: false,
@@ -612,8 +616,9 @@ impl ReadableStreamData {
     pub(super) fn byob_pending_is_empty(&self) -> bool {
         objects::queue_len(self.obj(), rs_slot::BYOB_PENDING) == 0
     }
-    /// A released reader left the first one: its request is still answerable
-    /// and no read waits for it (the promise is null). Only the head can be so.
+    /// A released reader left the first one, or its buffer is an automatically
+    /// allocated one: its request is answerable and no `read(view)` waits for it
+    /// (the promise is null). Only the head can be so.
     pub(super) fn byob_head_is_released(&self) -> bool {
         !self.byob_pending_is_empty()
             && promise_of(objects::queue_get(self.obj(), rs_slot::BYOB_PENDING, 0)).is_null()

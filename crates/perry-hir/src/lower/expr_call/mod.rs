@@ -21,6 +21,7 @@ use crate::ir::*;
 use crate::lower_types::extract_ts_type_with_ctx;
 use crate::types::Type;
 
+use super::lower_expr::{lower_chain_reference_call, parenthesized_chain_member};
 use super::{lower_expr, LoweringContext};
 
 /// A remaining qualified name does not establish an Array receiver.
@@ -218,7 +219,7 @@ use static_and_instance::try_static_method_and_instance;
 use textencoder::try_textencoder_decoder;
 use url_date_instance::try_url_date_weakref_instance;
 
-fn unwrap_call_callee_ts_wrappers(e: &ast::Expr) -> &ast::Expr {
+pub(crate) fn unwrap_call_callee_ts_wrappers(e: &ast::Expr) -> &ast::Expr {
     let mut cur = e;
     loop {
         match cur {
@@ -232,6 +233,108 @@ fn unwrap_call_callee_ts_wrappers(e: &ast::Expr) -> &ast::Expr {
             _ => return cur,
         }
     }
+}
+
+/// How a call of a SuperProperty (`super.m`, `super[k]`) finds its member.
+pub(crate) enum SuperCallHome {
+    /// A member named in the source of a class: codegen resolves it from the
+    /// parent of the class that holds the call.
+    Class(String),
+    /// The home object by value, and the key evaluated at the call.
+    Object(Expr),
+}
+
+/// The member lookup of a super call here, or `None` where no home object is
+/// known to the lowering (the callee is then lowered as a plain read).
+pub(crate) fn super_call_home(
+    ctx: &LoweringContext,
+    prop: &ast::SuperProp,
+) -> Option<SuperCallHome> {
+    if let Some(home_id) = ctx.object_super_home_stack.last().copied() {
+        return Some(SuperCallHome::Object(Expr::LocalGet(home_id)));
+    }
+    let literal = match prop {
+        ast::SuperProp::Ident(ident) => Some(ident.sym.to_string()),
+        ast::SuperProp::Computed(computed) => match computed.expr.as_ref() {
+            ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str().map(|s| s.to_string()),
+            ast::Expr::Lit(ast::Lit::Num(n))
+                if n.value.is_finite()
+                    && n.value.fract() == 0.0
+                    && n.value >= i64::MIN as f64
+                    && n.value <= i64::MAX as f64 =>
+            {
+                Some(if n.value == 0.0 {
+                    "0".to_string()
+                } else {
+                    (n.value as i64).to_string()
+                })
+            }
+            _ => None,
+        },
+    };
+    match literal {
+        Some(method) => Some(SuperCallHome::Class(method)),
+        None => super::expr_misc::class_super_home(ctx).map(SuperCallHome::Object),
+    }
+}
+
+/// A call whose callee is a SuperProperty, whatever its argument list looks
+/// like: `super.m(x)`, `super.m(...xs)`, `super[k](...xs)`, and the tagged
+/// template super.m`..`. The member is looked up from the parent of the home
+/// object and called with `this` = the current `this` (ECMA-262 13.3.7.1
+/// SuperProperty, 6.2.5.2 GetThisValue, 13.3.6.2 EvaluateCall). Every such
+/// call is lowered here, so none loses its receiver or its spread.
+pub(crate) fn lower_super_member_call(
+    ctx: &mut LoweringContext,
+    super_prop: &ast::SuperPropExpr,
+    home: SuperCallHome,
+    args: Vec<CallArg>,
+    byte_offset: u32,
+) -> Result<Expr> {
+    let spread = args.iter().any(|a| matches!(a, CallArg::Spread(_)));
+    let positional = |args: Vec<CallArg>| -> Vec<Expr> {
+        args.into_iter()
+            .map(|(CallArg::Expr(e) | CallArg::Spread(e))| e)
+            .collect()
+    };
+    let home = match home {
+        SuperCallHome::Class(method) if spread => {
+            return Ok(Expr::SuperMethodCallSpread { method, args })
+        }
+        SuperCallHome::Class(method) => {
+            return Ok(Expr::SuperMethodCall {
+                method,
+                args: positional(args),
+            })
+        }
+        SuperCallHome::Object(home) => Box::new(home),
+    };
+    let key = Box::new(match &super_prop.prop {
+        ast::SuperProp::Ident(ident) => Expr::String(ident.sym.to_string()),
+        ast::SuperProp::Computed(computed) => lower_expr(ctx, &computed.expr)?,
+    });
+    let receiver = Box::new(Expr::This);
+    if spread {
+        return Ok(Expr::CallSpread {
+            byte_offset: 0,
+            byte_end: 0,
+            callee: Box::new(Expr::ObjectSuperPropertyGet {
+                home,
+                key,
+                receiver,
+            }),
+            args,
+            type_args: Vec::new(),
+            callee_text: None,
+        });
+    }
+    Ok(Expr::ObjectSuperMethodCall {
+        byte_offset,
+        home,
+        key,
+        receiver,
+        args: positional(args),
+    })
 }
 
 /// #6677 — the method name of a namespace-builtin call callee, for EITHER the
@@ -548,117 +651,30 @@ fn lower_call_inner(
             // array; the flat lowering would pass the spread operand as
             // ONE positional arg (zod's ZodNumber stored the whole
             // `arguments` object into `this._def`).
-            if let Some(spread_args) = spread_args {
-                return Ok(Expr::SuperCallSpread(spread_args));
-            }
-            Ok(Expr::SuperCall(args, call.span.lo.0))
+            let construct = match spread_args {
+                Some(spread_args) => Expr::SuperCallSpread(spread_args),
+                None => Expr::SuperCall(args, call.span.lo.0),
+            };
+            // Its value is the `this` it has bound (`drop_super_value` where
+            // nothing uses it).
+            Ok(Expr::Sequence(vec![construct, Expr::This]))
         }
         ast::Callee::Expr(expr) => {
-            // Check for super.method() call
-            if let ast::Expr::SuperProp(super_prop) = native_module::unwrap_ts_wrappers(expr) {
-                if let (Some(home_id), Some(spread_args)) = (
-                    ctx.object_super_home_stack.last().copied(),
-                    spread_args.as_ref(),
-                ) {
-                    let key = match &super_prop.prop {
-                        ast::SuperProp::Ident(i) => Expr::String(i.sym.to_string()),
-                        ast::SuperProp::Computed(c) => lower_expr(ctx, &c.expr)?,
-                    };
-                    return Ok(Expr::CallSpread {
-                        byte_offset: 0,
-                        byte_end: 0,
-                        callee: Box::new(Expr::ObjectSuperPropertyGet {
-                            home: Box::new(Expr::LocalGet(home_id)),
-                            key: Box::new(key),
-                            receiver: Box::new(Expr::This),
-                        }),
-                        args: spread_args.clone(),
-                        type_args: Vec::new(),
-                        callee_text: None,
-                    });
+            if let Some(chain) = parenthesized_chain_member(expr) {
+                let args = spread_args
+                    .clone()
+                    .unwrap_or_else(|| args.iter().cloned().map(CallArg::Expr).collect());
+                if let Some(call) = lower_chain_reference_call(ctx, chain, args)? {
+                    return Ok(call);
                 }
-
-                match &super_prop.prop {
-                    ast::SuperProp::Ident(ident) => {
-                        if let Some(home_id) = ctx.object_super_home_stack.last().copied() {
-                            return Ok(Expr::ObjectSuperMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                home: Box::new(Expr::LocalGet(home_id)),
-                                key: Box::new(Expr::String(ident.sym.to_string())),
-                                receiver: Box::new(Expr::This),
-                                args,
-                            });
-                        }
-                        if let Some(spread_args) = spread_args.clone() {
-                            return Ok(Expr::SuperMethodCallSpread {
-                                method: ident.sym.to_string(),
-                                args: spread_args,
-                            });
-                        }
-                        return Ok(Expr::SuperMethodCall {
-                            method: ident.sym.to_string(),
-                            args,
-                        });
-                    }
-                    ast::SuperProp::Computed(computed) => {
-                        if let Some(home_id) = ctx.object_super_home_stack.last().copied() {
-                            return Ok(Expr::ObjectSuperMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                home: Box::new(Expr::LocalGet(home_id)),
-                                key: Box::new(lower_expr(ctx, computed.expr.as_ref())?),
-                                receiver: Box::new(Expr::This),
-                                args,
-                            });
-                        }
-                        // `super['getThis']()` in a CLASS method with a string-
-                        // literal key is a super METHOD CALL — route it through
-                        // SuperMethodCall (the ident-form path) so it binds the
-                        // current `this` as receiver. Without this it fell through
-                        // to a generic property-get-then-call that lost the
-                        // receiver binding (test262 super/prop-expr-cls-ref-this).
-                        let literal_method = match computed.expr.as_ref() {
-                            ast::Expr::Lit(ast::Lit::Str(s)) => {
-                                s.value.as_str().map(|s| s.to_string())
-                            }
-                            ast::Expr::Lit(ast::Lit::Num(n))
-                                if n.value.is_finite()
-                                    && n.value.fract() == 0.0
-                                    && n.value >= i64::MIN as f64
-                                    && n.value <= i64::MAX as f64 =>
-                            {
-                                Some(if n.value == 0.0 {
-                                    "0".to_string()
-                                } else {
-                                    (n.value as i64).to_string()
-                                })
-                            }
-                            _ => None,
-                        };
-                        if let Some(method) = literal_method {
-                            if let Some(spread_args) = spread_args.clone() {
-                                return Ok(Expr::SuperMethodCallSpread {
-                                    method,
-                                    args: spread_args,
-                                });
-                            }
-                            return Ok(Expr::SuperMethodCall { method, args });
-                        }
-                        // A dynamic computed key still denotes a SuperProperty
-                        // reference. Its lookup starts at the current class's
-                        // home object's prototype, while the call receiver is
-                        // the current `this`. Rewriting it to `this[key]`
-                        // re-selects an override on the derived class (and for
-                        // `super[Symbol.iterator]()` recurses forever).
-                        if let Some(home) = super::expr_misc::class_super_home(ctx) {
-                            return Ok(Expr::ObjectSuperMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                home: Box::new(home),
-                                key: Box::new(lower_expr(ctx, computed.expr.as_ref())?),
-                                receiver: Box::new(Expr::This),
-                                args,
-                            });
-                        }
-                    }
+            }
+            // Check for super.method() call
+            if let ast::Expr::SuperProp(super_prop) = unwrap_call_callee_ts_wrappers(expr) {
+                if let Some(home) = super_call_home(ctx, &super_prop.prop) {
+                    let args = spread_args
+                        .unwrap_or_else(|| args.into_iter().map(CallArg::Expr).collect());
+                    let at = crate::lower::call_token(call);
+                    return lower_super_member_call(ctx, super_prop, home, args, at);
                 }
             }
 

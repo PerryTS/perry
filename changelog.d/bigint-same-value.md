@@ -1,0 +1,1 @@
+`Object.is` and `switch` compare BigInts by value. Two equal BigInts from different calculations were different to `Object.is`, never matched a `case`, and made `Object.defineProperty` and `Reflect.defineProperty` reject an unchanged value on a frozen object. Both now use the comparison behind `===`.

@@ -7,7 +7,6 @@ use sync_run::{
     cp_run_to_completion,
 };
 
-use crate::buffer::StringTooLong;
 use crate::closure::{
     js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr, ClosureHeader,
 };
@@ -237,27 +236,22 @@ pub extern "C" fn js_child_process_spawn(
 crate::realm_decl! { "node:child_process.exec", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.exec(command[, options], callback)`.
 ///
-/// In Node this runs on the libuv threadpool and fires the callback on a
-/// later tick. Perry has no subprocess streaming / event-loop integration for
-/// child_process yet (full `spawn` with piped stdout/stderr + EventEmitter is
-/// still unimplemented — see #1780), but the dominant
-/// `exec(cmd, (err, stdout, stderr) => …)` shape only needs the *buffered*
-/// result. Run the command synchronously through the shell (like `execSync`)
-/// and invoke the callback immediately with `(err, stdout, stderr)` — the same
-/// immediate-callback model the async fs wrappers use. `exec` defaults to utf8
-/// encoding, so stdout/stderr are passed as strings.
+/// Runs the command through the shell and calls back with `(err, stdout,
+/// stderr)` once the child has closed. `exec` defaults to utf8 encoding, so the
+/// child's stdout and stderr, and the callback's, are strings.
 ///
 /// `arg1`/`arg2` carry `(options, callback)`. The callback can sit in either
 /// slot — `exec(cmd, cb)` puts it in `arg1`, `exec(cmd, options, cb)` in
-/// `arg2` — so it's located the same way the fs callbacks disambiguate. With
-/// no callback we preserve the legacy behavior of returning the stdout string.
+/// `arg2` — so it's located the same way the fs callbacks disambiguate. It may
+/// be left out: the call returns the ChildProcess either way.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64, arg2: f64) -> f64 {
     cp_require_process_support();
     use crate::fs::extract_closure_ptr;
     // Copied out first, as in `exec_sync`: the option Gets below can run a
-    // getter.
+    // getter and collect, so the arguments are read back from their roots.
     let cmd_str = unsafe { cp_read_command(cmd_ptr) };
+    let scope = crate::gc::RuntimeHandleScope::new();
     // The callback is whichever argument is a closure; prefer the later slot.
     // Keep the NaN-boxed value too — the async path (#4912) GC-roots it while
     // the call is deferred to the reactor.
@@ -269,76 +263,53 @@ pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64,
             (extract_closure_ptr(arg1), arg1)
         }
     };
+    let has_cb = !cb.is_null();
+    let cb = scope.root_nanbox_f64(cb_val);
+    let opts = scope.root_nanbox_f64(arg1);
 
     // `exec` defaults to utf8 (callback stdout/stderr are strings); the options
     // sit in the `arg1` slot, so the encoding is read from there. When `arg1`
     // is the callback the lookup no-ops and the default applies.
-    let mode = cp_read_output_mode(arg1, true);
-    let abort_signal = cp_read_abort_signal(arg1);
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
+    let abort_signal =
+        cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
 
     let Some(cmd_str) = cmd_str else {
-        let empty = cp_box_output(b"", &mode);
-        if cb.is_null() {
-            return empty;
+        let stdout = scope.root_nanbox_f64(cp_box_output(b"", &mode));
+        if !has_cb {
+            return stdout.get_nanbox_f64();
         }
+        let stderr = cp_box_output(b"", &mode);
         // Node fires `exec`'s callback on a later tick, never synchronously.
-        reactor::cp_defer_exec_callback(cb_val, TAG_NULL_F64, empty, cp_box_output(b"", &mode));
+        reactor::cp_defer_exec_callback(
+            cb.get_nanbox_f64(),
+            TAG_NULL_F64,
+            stdout.get_nanbox_f64(),
+            stderr,
+        );
         return f64::from_bits(TAG_UNDEFINED_BITS);
     };
     validate::cp_validate_no_null_bytes("command", &cmd_str);
-
-    if abort_signal.is_some_and(cp_abort_signal_is_aborted) {
-        let stdout_box = cp_box_output(b"", &mode);
-        if cb.is_null() {
-            return stdout_box;
-        }
-        let stderr_box = cp_box_output(b"", &mode);
-        reactor::cp_defer_exec_callback(
-            cb_val,
-            cp_abort_error(Some(&cmd_str)),
-            stdout_box,
-            stderr_box,
-        );
-        return f64::from_bits(TAG_UNDEFINED_BITS);
-    }
 
     // `exec` always runs through the shell. The options object sits in the
     // `arg1` slot (`exec(cmd, options, cb)`); when `arg1` is the callback
     // (`exec(cmd, cb)`) it's a closure, so `cp_apply_options` no-ops. `cwd`/
     // `env` from the options are applied here.
-    let mut command = options::cp_shell_command(&cmd_str, arg1);
-    cp_apply_options(&mut command, arg1);
-    let run_options = cp_read_async_run_options(arg1);
+    let mut command = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
+    let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
 
-    if cb.is_null() {
-        // Legacy no-callback shape — run synchronously and return stdout
-        // (Buffer or string per `encoding`). Node returns a ChildProcess here;
-        // Perry keeps the historical buffered-stdout return for this form.
-        return cp_exec_buffered_stdout(command, run_options, mode).unwrap_or_else(
-            |StringTooLong| {
-                drop(cmd_str);
-                crate::string::throw_invalid_string_length()
-            },
-        );
-    }
-
-    // With a callback, run asynchronously: off the main thread, with the
-    // callback fired on a later event-loop tick (#4912).
-    reactor::cp_exec_async(command, cmd_str, None, cb_val, run_options, mode)
-}
-
-/// The legacy no-callback `exec` / `execFile` form: run to completion and box
-/// stdout. Consumes the run's inputs so an over-long text releases the
-/// captured output before the caller throws `exec`'s `RangeError: Invalid
-/// string length` (node's join of the decoded chunks).
-fn cp_exec_buffered_stdout(
-    command: Command,
-    run_options: sync_run::CpRunOptions,
-    mode: CpOutput,
-) -> Result<f64, crate::buffer::StringTooLong> {
-    let run = cp_run_to_completion(command, &run_options);
-    let (stdout_bytes, _) = cp_exec_callback_output_bytes(&run, &run_options);
-    cp_try_box_output(stdout_bytes, &mode)
+    // Run asynchronously: off the main thread, with the callback, if there is
+    // one, fired on a later event-loop tick (#4912).
+    reactor::cp_exec_async(
+        command,
+        cmd_str,
+        None,
+        cb.get_nanbox_f64(),
+        run_options,
+        mode,
+        abort_signal.map(|signal| signal.get_nanbox_f64()),
+    )
 }
 
 /// The `args`, `options` and `callback` of an `execFile` call, each of which may
@@ -365,9 +336,9 @@ fn exec_file_arguments(args: f64, opts: f64, cb: f64) -> (f64, f64, f64) {
 crate::realm_decl! { "node:child_process.execFile", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.execFile(file[, args][, options][, callback])` — like `exec`
 /// but runs `file` directly (no shell). The callback fires with
-/// `(err, stdout, stderr)`; with no callback the stdout (Buffer/string per
-/// `encoding`) is returned. On failure the error carries
-/// `code`/`signal`/`killed`/`cmd`.
+/// `(err, stdout, stderr)`. On failure the error carries
+/// `code`/`signal`/`killed`/`cmd`. Returns the ChildProcess, with or without a
+/// callback.
 /// #1780/#1935/#1937.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_file(
@@ -398,41 +369,16 @@ pub extern "C" fn js_child_process_exec_file(
     let arg_strs = cp_args_from_value(args.get_nanbox_f64());
     // execFile defaults to utf8 (callback stdout/stderr are strings).
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
-    let abort_signal = cp_read_abort_signal(opts.get_nanbox_f64());
-
-    if abort_signal.is_some_and(cp_abort_signal_is_aborted) {
-        let stdout_box = scope.root_nanbox_f64(cp_box_output(b"", &mode));
-        if !has_cb {
-            return stdout_box.get_nanbox_f64();
-        }
-        let stderr_box = scope.root_nanbox_f64(cp_box_output(b"", &mode));
-        let err = cp_abort_error(Some(&cp_file_cmd_display(&file_str, &arg_strs)));
-        reactor::cp_defer_exec_callback(
-            cb.get_nanbox_f64(),
-            err,
-            stdout_box.get_nanbox_f64(),
-            stderr_box.get_nanbox_f64(),
-        );
-        return f64::from_bits(TAG_UNDEFINED_BITS);
-    }
+    let abort_signal =
+        cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
 
     let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
     command.args(&arg_strs);
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
 
-    if !has_cb {
-        // Legacy no-callback shape — run synchronously, return stdout.
-        return cp_exec_buffered_stdout(command, run_options, mode).unwrap_or_else(
-            |StringTooLong| {
-                drop((file_str, arg_strs));
-                crate::string::throw_invalid_string_length()
-            },
-        );
-    }
-
-    // With a callback, run asynchronously: off the main thread, callback on a
-    // later event-loop tick (#4912). `cp_exec_async` roots the callback
+    // Run asynchronously: off the main thread, the callback, if there is one,
+    // on a later event-loop tick (#4912). `cp_exec_async` roots the callback
     // until the live-child record holds it.
     reactor::cp_exec_async(
         command,
@@ -441,6 +387,7 @@ pub extern "C" fn js_child_process_exec_file(
         cb.get_nanbox_f64(),
         run_options,
         mode,
+        abort_signal.map(|signal| signal.get_nanbox_f64()),
     )
 }
 
@@ -535,9 +482,14 @@ fn cp_promisified_run(
     public_spawnfile: Option<String>,
     opts: f64,
 ) -> f64 {
-    let run_options = cp_read_async_run_options(opts);
+    // The option Gets can run a getter, and the promise allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts);
+    let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
     // promisify(exec)/promisify(execFile) yield string stdout/stderr (utf8).
-    let mode = cp_read_output_mode(opts, true);
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
+    let abort_signal =
+        cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
     let promise = crate::promise::js_promise_new();
 
     let cb = js_closure_alloc(
@@ -553,6 +505,7 @@ fn cp_promisified_run(
         cb_val,
         run_options,
         mode,
+        abort_signal.map(|signal| signal.get_nanbox_f64()),
     );
     crate::object::exotic_expando::value_store(
         crate::object::exotic_expando::ExoticKind::Promise,

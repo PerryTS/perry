@@ -20,6 +20,24 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    rejecting(|| {
+        import_key(
+            format_bits,
+            key_bits,
+            algo_bits,
+            extractable_bits,
+            usages_bits,
+        )
+    })
+}
+
+unsafe fn import_key(
+    format_bits: f64,
+    key_bits: f64,
+    algo_bits: f64,
+    extractable_bits: f64,
+    usages_bits: f64,
+) -> *mut Promise {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let key_bits = arguments.root_nanbox_f64(key_bits);
     let algo_bits = arguments.root_nanbox_f64(algo_bits);
@@ -276,6 +294,20 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
         }
     }
 
+    if format_lower != "jwk" && !is_buffer_source(key_bits.get_nanbox_f64()) {
+        let value = JSValue::from_bits(key_bits.get_nanbox_u64());
+        // Web IDL turns the argument into a dictionary first, which a
+        // primitive value does not allow.
+        let message = if value.is_pointer() || value.is_null() || value.is_undefined() {
+            "The \"keyData\" argument must be an instance of BufferSource. Received \
+             [Object: null prototype] {}"
+        } else {
+            "Failed to execute 'importKey' on 'SubtleCrypto': 2nd argument cannot be converted to \
+             a dictionary"
+        };
+        return super::encapsulation::reject_type_error_with_code(message, "ERR_INVALID_ARG_TYPE");
+    }
+
     let key_bytes = if format_lower == "jwk" {
         match jwk_import_key_bytes(key_bits.get_nanbox_u64(), key_algo, kind) {
             Some(bytes) => bytes,
@@ -435,6 +467,10 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
 /// or PKCS#8 private DER.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
+    rejecting(|| export_key(format_bits, key_bits))
+}
+
+unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
         None => {

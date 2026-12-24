@@ -60,3 +60,48 @@ fn environment_backed_capture_preserves_its_object_receiver_fact() {
     assert_eq!(read.verdict, Verdict::T0Mono, "{}", pf.dump_text());
     assert!(read.receivers.iter().any(|r| r.ends_with(":Payload")));
 }
+
+/// `new (class { .. })()` registers no captures: the constructor's hidden
+/// arguments are all its environment gets.
+#[test]
+fn a_class_constructed_where_it_is_written_holds_its_captures() {
+    let pf = facts(
+        r#"
+        class Payload { value = 3; }
+        function make() {
+            const p = new Payload();
+            return new (class { held = p; read() { return p.value; } })().read();
+        }
+        console.log(make());
+    "#,
+    );
+    let read = site(&pf, "value");
+    assert_eq!(read.verdict, Verdict::T0Mono, "{}", pf.dump_text());
+    assert!(read.receivers.iter().any(|r| r.ends_with(":Payload")));
+    let class = pf
+        .templates
+        .iter()
+        .find(|t| t.display.contains("anon_class"))
+        .expect("the class expression");
+    assert_ne!(field(class, "held").kind.mask(), 0, "{}", pf.dump_text());
+}
+
+/// A default derived constructor is `constructor(...args)`: its hidden
+/// parameters follow the rest parameter.
+#[test]
+fn a_derived_class_constructed_where_it_is_written_holds_its_captures() {
+    let pf = facts(
+        r#"
+        class Payload { value = 3; }
+        class Base {}
+        const make = () => {
+            const p = new Payload();
+            return new (class extends Base { read() { return p.value; } })().read();
+        };
+        console.log(make());
+    "#,
+    );
+    let read = site(&pf, "value");
+    assert_eq!(read.verdict, Verdict::T0Mono, "{}", pf.dump_text());
+    assert!(read.receivers.iter().any(|r| r.ends_with(":Payload")));
+}

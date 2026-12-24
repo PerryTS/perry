@@ -271,7 +271,7 @@ impl Model {
                             self.escape(f, r);
                         }
                     }
-                    if builtins::realm_reads_every_key(self, t) {
+                    if builtins::realm_reads_entry(self, t, Key::Named(key)) {
                         let r = self.reason("accessor on an object the runtime reads");
                         self.escape(f, r);
                     }

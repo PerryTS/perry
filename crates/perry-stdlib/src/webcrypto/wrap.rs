@@ -107,7 +107,7 @@ pub(super) fn aes_kw_unwrap(wrapping_key: &[u8], wrapped_key: &[u8]) -> Option<V
 pub(super) unsafe fn resolve_aes_gcm_iv_aad(algo_bits: u64) -> Option<(Vec<u8>, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
-    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let iv = required_field_bytes(algo_bits.get_nanbox_u64(), b"iv", "AeadParams");
     let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
     Some((iv, aad))
 }
@@ -115,7 +115,7 @@ pub(super) unsafe fn resolve_aes_gcm_iv_aad(algo_bits: u64) -> Option<(Vec<u8>, 
 pub(super) unsafe fn resolve_aes_ocb_params(algo_bits: u64) -> Option<(Vec<u8>, Vec<u8>, u32)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
-    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let iv = required_field_bytes(algo_bits.get_nanbox_u64(), b"iv", "AeadParams");
     let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
     let tag_len = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength").unwrap_or(128);
     aes_ocb_tag_len_bytes(tag_len)?;
@@ -141,6 +141,15 @@ pub(super) unsafe fn wrap_algo_name(algo_bits: u64) -> Option<String> {
 /// undefined so the caller's `await` rejects with a TypeError.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_wrap_key(
+    format_bits: f64,
+    key_bits: f64,
+    wrapping_key_bits: f64,
+    wrap_algo_bits: f64,
+) -> *mut Promise {
+    rejecting(|| wrap_key(format_bits, key_bits, wrapping_key_bits, wrap_algo_bits))
+}
+
+unsafe fn wrap_key(
     format_bits: f64,
     key_bits: f64,
     wrapping_key_bits: f64,
@@ -291,15 +300,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let iv = match object_field_bytes(wrap_algo_bits.get_nanbox_u64(), b"iv") {
-            Some(v) => v,
-            None => {
-                return reject_with_dom_exception(
-                    "TypeError",
-                    "Failed to normalize wrap algorithm parameters",
-                )
-            }
-        };
+        let iv = required_field_bytes(wrap_algo_bits.get_nanbox_u64(), b"iv", "AesCbcParams");
         match aes_cbc_encrypt(&wrapping_key_bytes, &iv, &key_bytes) {
             Some(c) => c,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -318,15 +319,8 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let counter = match object_field_bytes(wrap_algo_bits.get_nanbox_u64(), b"counter") {
-            Some(v) => v,
-            None => {
-                return reject_with_dom_exception(
-                    "TypeError",
-                    "Failed to normalize wrap algorithm parameters",
-                )
-            }
-        };
+        let counter =
+            required_field_bytes(wrap_algo_bits.get_nanbox_u64(), b"counter", "AesCtrParams");
         let length = match object_field_number(wrap_algo_bits.get_nanbox_u64(), b"length") {
             Some(v) => v,
             None => {
@@ -386,12 +380,39 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    rejecting(|| {
+        unwrap_key(
+            format_bits,
+            wrapped_key_bits,
+            unwrapping_key_bits,
+            unwrap_algo_bits,
+            unwrapped_algo_bits,
+            extractable_bits,
+            usages_bits,
+        )
+    })
+}
+
+unsafe fn unwrap_key(
+    format_bits: f64,
+    wrapped_key_bits: f64,
+    unwrapping_key_bits: f64,
+    unwrap_algo_bits: f64,
+    unwrapped_algo_bits: f64,
+    extractable_bits: f64,
+    usages_bits: f64,
+) -> *mut Promise {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let wrapped_key_bits = arguments.root_nanbox_f64(wrapped_key_bits);
     let unwrapping_key_bits = arguments.root_nanbox_f64(unwrapping_key_bits);
     let unwrap_algo_bits = arguments.root_nanbox_f64(unwrap_algo_bits);
     let unwrapped_algo_bits = arguments.root_nanbox_f64(unwrapped_algo_bits);
     let usages_bits = arguments.root_nanbox_f64(usages_bits);
+    if let Some(rejection) =
+        reject_unless_bytes("unwrapKey", "2nd", wrapped_key_bits.get_nanbox_f64())
+    {
+        return rejection;
+    }
     let extractable = bool_from_jsvalue(extractable_bits.to_bits());
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
@@ -514,15 +535,7 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let iv = match object_field_bytes(unwrap_algo_bits.get_nanbox_u64(), b"iv") {
-            Some(v) => v,
-            None => {
-                return reject_with_dom_exception(
-                    "TypeError",
-                    "Failed to normalize unwrap algorithm parameters",
-                )
-            }
-        };
+        let iv = required_field_bytes(unwrap_algo_bits.get_nanbox_u64(), b"iv", "AesCbcParams");
         match aes_cbc_decrypt(&unwrapping_key_bytes, &iv, &wrapped_bytes) {
             Some(p) => p,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -541,15 +554,11 @@ pub unsafe extern "C" fn js_webcrypto_unwrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let counter = match object_field_bytes(unwrap_algo_bits.get_nanbox_u64(), b"counter") {
-            Some(v) => v,
-            None => {
-                return reject_with_dom_exception(
-                    "TypeError",
-                    "Failed to normalize unwrap algorithm parameters",
-                )
-            }
-        };
+        let counter = required_field_bytes(
+            unwrap_algo_bits.get_nanbox_u64(),
+            b"counter",
+            "AesCtrParams",
+        );
         let length = match object_field_number(unwrap_algo_bits.get_nanbox_u64(), b"length") {
             Some(v) => v,
             None => {

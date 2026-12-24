@@ -849,6 +849,7 @@ pub(super) fn compile_method(
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
+        non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -1814,8 +1815,8 @@ pub(super) fn compile_method(
     // shared `<class>_constructor` symbol instead of inlining. Without this,
     // `class A extends Array { constructor() {} }; new A()` constructs
     // silently instead of throwing. The predicate combination matches the
-    // inline path verbatim (closure-`super()` without a direct `this` use
-    // suppresses; a value-bearing `return` takes the return-override path).
+    // inline path verbatim (closure-`super()` suppresses; a value-bearing
+    // `return` takes the return-override path).
     // Refs class/subclass/builtin-objects/*/super-must-be-called.
     let ctor_no_super_throw = is_constructor_method
         && (class.extends.is_some()
@@ -1824,8 +1825,7 @@ pub(super) fn compile_method(
             || class.extends_expr.is_some())
         && class.constructor.as_ref().is_some_and(|ctor| {
             !crate::lower_call::ctor_body_calls_super(&ctor.body)
-                && !(crate::lower_call::ctor_body_closure_calls_super(&ctor.body)
-                    && !crate::lower_call::ctor_body_uses_this(&ctor.body))
+                && !crate::lower_call::ctor_body_closure_calls_super(&ctor.body)
                 && !crate::lower_call::ctor_body_has_value_return(&ctor.body)
         });
     // Standalone constructor symbols use the same internal completion slot as
@@ -1916,6 +1916,11 @@ pub(super) fn compile_method(
             ctx.block().br(&target.after_label);
         }
         ctx.current_block = *after_idx;
+        if target.is_derived {
+            let raw = ctx.block().load(DOUBLE, &target.result_slot);
+            let binding = ctx.super_called_stack.last().cloned();
+            crate::lower_call::check_derived_completion(&mut ctx, class, binding, &raw);
+        }
         crate::verify_facts::life_measure::ctor_return(&mut ctx, &target.result_slot)?;
     }
 

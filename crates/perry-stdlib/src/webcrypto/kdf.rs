@@ -9,6 +9,10 @@ pub unsafe extern "C" fn js_webcrypto_derive_bits(
     base_key_bits: f64,
     length_bits: f64,
 ) -> *mut Promise {
+    rejecting(|| derive_bits(algo_bits, base_key_bits, length_bits))
+}
+
+unsafe fn derive_bits(algo_bits: f64, base_key_bits: f64, length_bits: f64) -> *mut Promise {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_f64(algo_bits);
     let base_key_bits = arguments.root_nanbox_f64(base_key_bits);
@@ -80,6 +84,24 @@ pub unsafe extern "C" fn js_webcrypto_derive_bits(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_derive_key(
+    algo_bits: f64,
+    base_key_bits: f64,
+    derived_algo_bits: f64,
+    extractable_bits: f64,
+    usages_bits: f64,
+) -> *mut Promise {
+    rejecting(|| {
+        derive_key(
+            algo_bits,
+            base_key_bits,
+            derived_algo_bits,
+            extractable_bits,
+            usages_bits,
+        )
+    })
+}
+
+unsafe fn derive_key(
     algo_bits: f64,
     base_key_bits: f64,
     derived_algo_bits: f64,

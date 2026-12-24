@@ -393,6 +393,28 @@ pub unsafe fn mark_as_asymmetric_key(s: *mut StringHeader, kind: u8, asym_type: 
         ((kind as u32) << KEY_OBJECT_KIND_SHIFT) | ((asym_type as u32) << KEY_OBJECT_TYPE_SHIFT);
 }
 
+/// An asymmetric `KeyObject` of the key `text`; see [`mark_as_asymmetric_key`].
+pub fn new_asymmetric_key(text: &str, kind: u8, asym_type: u8) -> *mut StringHeader {
+    let key = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    unsafe { mark_as_asymmetric_key(key, kind, asym_type) };
+    key
+}
+
+/// Calls `read` with the key text of an asymmetric `KeyObject`, or answers `None`
+/// for every other value. `read` must not allocate a value.
+pub fn with_asymmetric_key<R>(value: f64, read: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    asymmetric_key_meta(value)?;
+    let key = crate::value::JSValue::from_bits(value.to_bits()).as_string_ptr();
+    Some(read(unsafe { string_as_bytes(key) }))
+}
+
+/// Whether two asymmetric `KeyObject`s hold one key; `None` when `right` is none.
+pub fn same_asymmetric_key(left: f64, right: f64) -> Option<bool> {
+    with_asymmetric_key(right, |right| {
+        with_asymmetric_key(left, |left| left == right) == Some(true)
+    })
+}
+
 /// The `(kind, asym_type)` of an asymmetric `KeyObject` value, as
 /// [`mark_as_asymmetric_key`] wrote them; `None` for every other value.
 #[inline]
@@ -464,6 +486,19 @@ pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_empty_string() -> *const StringHeader {
     &PERRY_EMPTY_STRING as *const StringHeader
+}
+
+/// Whether the address `addr` of a native argument, as `js_ffi_arg_ptr` returns
+/// it, is that of a string.
+///
+/// # Safety
+/// `addr` comes from a reference or a string, not from a number, and is not
+/// that of a buffer: a small one has no header.
+pub unsafe fn is_string_argument(addr: usize) -> bool {
+    addr == js_get_empty_string() as usize
+        || !crate::value::addr_class::is_handle_band(addr)
+            && unsafe { (*crate::gc::header_from_trusted_user_ptr(addr as *const u8)).obj_type }
+                == crate::gc::GC_TYPE_STRING
 }
 
 /// Check if a pointer is valid (not null and not a small invalid value from bad NaN-unboxing).

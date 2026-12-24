@@ -1,3 +1,4 @@
+use super::rsa_cipher::{self, rsa_arguments, RsaOptions};
 use super::*;
 
 /// Create HMAC-SHA256
@@ -44,8 +45,9 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
     use hmac::{Hmac, KeyInit, Mac};
     type HmacSha256 = Hmac<Sha256>;
 
-    let key = secret_bytes_from_ptr(key_ptr);
+    // The key last: a throw skips destructors.
     let data = utf8_bytes_from_ptr(data_ptr);
+    let key = secret_bytes_from_ptr(key_ptr);
     let mut mac = match HmacSha256::new_from_slice(&key) {
         Ok(m) => m,
         Err(_) => return alloc_buffer_from_slice(&[]),
@@ -195,8 +197,11 @@ impl NamedDigest {
     }
 }
 
-/// The checked bytes of [`ml_dsa_context`].
+/// The checked bytes of [`ml_dsa_context`]; none when it was not given.
 unsafe fn context_bytes(context: f64) -> Result<Vec<u8>, OneShotError> {
+    if JSValue::from_bits(context.to_bits()).is_undefined() {
+        return Ok(Vec::new());
+    }
     let context = argument_bytes(context);
     if context.len() > 255 {
         return Err(OneShotError::ContextTooLong);
@@ -248,7 +253,10 @@ unsafe fn sign_one_shot(
 unsafe fn ml_dsa_context(key: &perry_runtime::gc::RuntimeHandle) -> f64 {
     let context = object_field_value(key.get_nanbox_f64().to_bits(), b"context");
     let value = f64::from_bits(context.bits());
-    if !context.is_undefined() && (context.is_any_string() || !is_byte_source(value)) {
+    if !context.is_undefined()
+        && (!perry_runtime::validators::is_buffer_like(value)
+            || perry_runtime::validators::is_key(value))
+    {
         perry_runtime::validators::throw_invalid_arg_type(
             "options.context",
             "an instance of Buffer, TypedArray, or DataView",
@@ -356,29 +364,14 @@ pub unsafe extern "C-unwind" fn js_crypto_verify_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-/// The key text of an RSA transform and the bytes of its `buffer`. As in Node,
-/// both types are checked before the key is parsed.
-unsafe fn rsa_arguments(
-    key: f64,
-    buffer: f64,
-    arg: KeyArg,
-    private: bool,
-) -> (Zeroizing<String>, Zeroizing<Vec<u8>>) {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let buffer = scope.root_nanbox_f64(buffer);
-    let pem = key_input_pem_after(key, arg, private, || {
-        check_bytes_argument(buffer.get_nanbox_f64(), "buffer");
-    });
-    (pem, Zeroizing::new(argument_bytes(buffer.get_nanbox_f64())))
-}
-
 unsafe fn rsa_public_arguments(
     key: f64,
     buffer: f64,
-) -> Result<(RsaPublicKey, Zeroizing<Vec<u8>>), KeyRefusal> {
-    let (pem, buffer) = rsa_arguments(key, buffer, KeyArg::PUBLIC, false);
+    padding: i32,
+) -> Result<(RsaPublicKey, Zeroizing<Vec<u8>>, RsaOptions), KeyRefusal> {
+    let (pem, buffer, options) = rsa_arguments(key, buffer, KeyArg::PUBLIC, false, padding);
     match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
-        Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer)),
+        Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
         None => Err(UNSUPPORTED_KEY),
     }
@@ -387,11 +380,12 @@ unsafe fn rsa_public_arguments(
 unsafe fn rsa_private_arguments(
     key: f64,
     buffer: f64,
-) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>), KeyRefusal> {
+    padding: i32,
+) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>, RsaOptions), KeyRefusal> {
     let arg = KeyArg::PRIVATE.named("privateKey");
-    let (pem, buffer) = rsa_arguments(key, buffer, arg, true);
+    let (pem, buffer, options) = rsa_arguments(key, buffer, arg, true, padding);
     match PrivateKeyMaterial::parse(&private_pem_or_surrogate(pem)) {
-        Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer)),
+        Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
         None => Err(UNSUPPORTED_KEY),
     }
@@ -407,65 +401,54 @@ unsafe fn transform_result(
     }
 }
 
-/// `crypto.publicEncrypt(key, buffer)`, with node's default padding:
-/// RSA_PKCS1_OAEP_PADDING with SHA-1.
+/// `crypto.publicEncrypt(key, buffer)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_public_encrypt(
     key: f64,
     buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    transform_result(rsa_public_arguments(key, buffer).and_then(|(key, buffer)| {
-        key.encrypt(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &buffer)
-            .map_err(|_| TOO_LARGE_FOR_KEY)
-    }))
+    transform_result(
+        rsa_public_arguments(key, buffer, rsa_cipher::OAEP)
+            .and_then(|(key, buffer, options)| rsa_cipher::public_encrypt(&key, &buffer, &options)),
+    )
 }
 
-/// `crypto.privateDecrypt(key, buffer)`, with `publicEncrypt`'s padding.
+/// `crypto.privateDecrypt(key, buffer)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_private_decrypt(
     key: f64,
     buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     transform_result(
-        rsa_private_arguments(key, buffer).and_then(|(key, buffer)| {
-            key.decrypt_blinded(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &buffer)
-                .map_err(|_| {
-                    (
-                        "error:02000079:rsa routines::oaep decoding error",
-                        "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
-                    )
-                })
+        rsa_private_arguments(key, buffer, rsa_cipher::OAEP).and_then(|(key, buffer, options)| {
+            rsa_cipher::private_decrypt(&key, &buffer, &options)
         }),
     )
 }
 
-/// `crypto.privateEncrypt(key, buffer)`: node's default RSA_PKCS1_PADDING is the
-/// type-1 block of an unprefixed RSA signature.
+/// `crypto.privateEncrypt(key, buffer)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_private_encrypt(
     key: f64,
     buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     transform_result(
-        rsa_private_arguments(key, buffer).and_then(|(key, buffer)| {
-            key.sign(Pkcs1v15Sign::new_unprefixed(), &buffer)
-                .map_err(|_| TOO_LARGE_FOR_KEY)
+        rsa_private_arguments(key, buffer, rsa_cipher::PKCS1).and_then(|(key, buffer, options)| {
+            rsa_cipher::private_encrypt(&key, &buffer, &options)
         }),
     )
 }
 
-/// `crypto.publicDecrypt(key, buffer)`, the inverse of `privateEncrypt`.
+/// `crypto.publicDecrypt(key, buffer)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_public_decrypt(
     key: f64,
     buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    transform_result(rsa_public_arguments(key, buffer).and_then(|(key, buffer)| {
-        rsa_public_unpad_pkcs1_type1(&key, &buffer).ok_or((
-            "error:0200006A:rsa routines::block type is not 01",
-            "ERR_OSSL_RSA_BLOCK_TYPE_IS_NOT_01",
-        ))
-    }))
+    transform_result(
+        rsa_public_arguments(key, buffer, rsa_cipher::PKCS1)
+            .and_then(|(key, buffer, options)| rsa_cipher::public_decrypt(&key, &buffer, &options)),
+    )
 }
 
 /// crypto.createPublicKey(key) minimal PEM-KeyObject surrogate.
@@ -528,11 +511,10 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
         drop(pem);
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-    if let Some(asym_type) = asym_type {
-        mark_keyobject_string(ptr, KeyKind::Private, asym_type);
+    match asym_type {
+        Some(asym_type) => new_key_object(&pem, KeyKind::Private, asym_type),
+        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
     }
-    ptr
 }
 
 #[unsafe(no_mangle)]
@@ -551,11 +533,10 @@ pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
     if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-    if let Some(asym_type) = asym_type {
-        mark_keyobject_string(ptr, KeyKind::Public, asym_type);
+    match asym_type {
+        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
+        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
     }
-    ptr
 }
 
 /// `crypto.generateKeyPairSync("rsa", options)`.
@@ -594,17 +575,18 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_x25519(
 /// one only known at run time.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_named(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    generate_named_key_pair(alg_ptr, options_bits).unwrap_or_else(|error| error.throw())
+    generate_named_key_pair(key_type, options_bits).unwrap_or_else(|error| error.throw())
 }
 
 pub(super) unsafe fn generate_named_key_pair(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
 ) -> Result<*mut ObjectHeader, RsaKeygenError> {
-    let name = String::from_utf8(name_argument(alg_ptr, "type")).unwrap_or_default();
+    perry_runtime::validators::validate_string(key_type, "type");
+    let name = String::from_utf8(argument_bytes(key_type)).unwrap_or_default();
     generate_key_pair(&name, options_bits)
 }
 
@@ -686,11 +668,7 @@ unsafe fn generate_key_pair(
     ] {
         let key = match encoding {
             Some(encoding) => encoding.encode(text, kind, asym_type),
-            None => {
-                let key = js_string_from_bytes(text.as_ptr(), text.len() as u32);
-                mark_keyobject_string(key, kind, asym_type);
-                nanbox_str(key)
-            }
+            None => nanbox_str(new_key_object(text, kind, asym_type)),
         };
         set_object_value_field(pair.get_raw_mut_ptr(), name, key);
     }

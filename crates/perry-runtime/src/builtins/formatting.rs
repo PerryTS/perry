@@ -1831,6 +1831,7 @@ fn format_accessor_property(
         && inspect_settings().getters.runs(has_setter)
         && acc.get & crate::value::POINTER_MASK != 0
     {
+        let open = circular::open_count();
         let shown = crate::exception::catch_js_throw(|| {
             let own_settings = InspectSettingsGuard::for_program_code();
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
@@ -1851,6 +1852,7 @@ fn format_accessor_property(
         });
         // What the getter, or the print of its value, throws is part of the text.
         return shown.unwrap_or_else(|thrown| {
+            circular::abandon_above(open);
             let thrown = format_jsvalue_for_json(thrown, depth + 1);
             format!(
                 "{} <Inspection threw ({thrown})>{}",

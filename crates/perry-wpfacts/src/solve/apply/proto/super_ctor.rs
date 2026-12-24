@@ -199,6 +199,13 @@ impl Model {
                                     builtins::super_collection_adder(m, ns, call, origin);
                                 });
                             }
+                            if origin != TOP && builtins::is_search_params_ctor(self, parent) {
+                                self.with_native(call, |m, call| {
+                                    let this = m.node_l("super-search-params-this");
+                                    m.add_tok(this, origin);
+                                    builtins::search_params_own_iterator(m, call, this);
+                                });
+                            }
                             self.add_tok(c.ret, TOP);
                         }
                         TokKind::Top => {

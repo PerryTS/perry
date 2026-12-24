@@ -95,7 +95,7 @@ pub extern "C" fn js_http_client_request_host(handle: Handle) -> *mut StringHead
     let host = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         url::Url::parse(&req.url)
             .ok()
-            .and_then(|u| u.host_str().map(|s| s.to_string()))
+            .and_then(|u| crate::request_target::bare_host(&u).map(String::from))
             .unwrap_or_default()
     })
     .unwrap_or_default();

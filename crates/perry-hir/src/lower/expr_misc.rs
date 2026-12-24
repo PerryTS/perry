@@ -151,21 +151,29 @@ pub(super) fn lower_super_prop(
     }
 }
 
-/// The [[HomeObject]] of the class member being lowered: the class itself in
-/// a static member, its `prototype` otherwise. `super[key]` looks `key` up on
-/// that home's prototype. `None` outside a class body.
+/// The [[HomeObject]] of the class member being lowered, of the evaluation of
+/// the class that runs: `this` in a static element (ECMA-262 15.7.10), the
+/// `prototype` of the class otherwise. `super[key]` looks `key` up on that
+/// home's prototype. `None` outside a class body.
 pub(super) fn class_super_home(ctx: &LoweringContext) -> Option<Expr> {
     let class_name = ctx.current_class.clone()?;
     Some(if ctx.current_class_member_is_static {
-        Expr::ClassRef(class_name)
+        Expr::This
     } else {
-        Expr::PropertyGet {
-            byte_end: 0,
-            object: Box::new(Expr::ClassRef(class_name)),
-            property: "prototype".to_string(),
-            byte_offset: 0,
+        Expr::ClassMethodHome {
+            class_name,
+            is_static: false,
         }
     })
+}
+
+/// The home object of a `super` property here: the binding of the enclosing
+/// member, or else [`class_super_home`].
+pub(super) fn super_home(ctx: &LoweringContext) -> Option<Expr> {
+    match ctx.object_super_home_stack.last() {
+        Some(id) => Some(Expr::LocalGet(*id)),
+        None => class_super_home(ctx),
+    }
 }
 
 pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) -> Result<Expr> {
@@ -268,6 +276,7 @@ pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) 
                 prefix: update.prefix,
             })
         }
+        ast::Expr::SuperProp(target) => super::expr_assign::lower_super_update(ctx, update, target),
         // Member expression: this.count++ or obj.prop++ or obj[key]++
         ast::Expr::Member(member) => {
             let object = lower_expr(ctx, &member.obj)?;
@@ -401,6 +410,20 @@ pub(super) fn lower_tpl(ctx: &mut LoweringContext, tpl: &ast::Tpl) -> Result<Exp
     Ok(result.unwrap_or_else(|| Expr::String(String::new())))
 }
 
+/// `super(..)` is lowered to the call and a read of `this`, its value. Drop
+/// the read where nothing uses the value.
+pub(crate) fn drop_super_value(expr: &mut Expr) {
+    let Expr::Sequence(steps) = expr else {
+        return;
+    };
+    if matches!(
+        steps.as_slice(),
+        [Expr::SuperCall(_, _) | Expr::SuperCallSpread(_), Expr::This]
+    ) {
+        *expr = steps.swap_remove(0);
+    }
+}
+
 pub(super) fn lower_seq(ctx: &mut LoweringContext, seq: &ast::SeqExpr) -> Result<Expr> {
     // Comma operator: evaluate all expressions left-to-right, return
     // the last value. e.g., `(a++, b++, c)` evaluates a++, then b++,
@@ -419,6 +442,10 @@ pub(super) fn lower_seq(ctx: &mut LoweringContext, seq: &ast::SeqExpr) -> Result
     if exprs.len() == 1 {
         Ok(exprs.pop().unwrap())
     } else {
+        // `super(a), this.x = a`: only the last value is read.
+        if let Some((_, unused)) = exprs.split_last_mut() {
+            unused.iter_mut().for_each(drop_super_value);
+        }
         Ok(Expr::Sequence(exprs))
     }
 }

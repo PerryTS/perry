@@ -52,6 +52,85 @@ pub(crate) fn cjs_default_export_value(module_name: &str) -> Option<f64> {
     }
 }
 
+/// The default import of `base` (`import os from "node:os"`), whose object is
+/// the namespace `base.default`: the object itself once it exists.
+///
+/// # Safety
+/// `name_ptr` holds the `name_len` UTF-8 bytes of a
+/// `perry_dispatch::CJS_DEFAULT_NAMESPACE_MODULES` namespace name.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_native_module_default_namespace(
+    name_ptr: *const u8,
+    name_len: usize,
+) -> f64 {
+    let name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr, name_len));
+    if let Some(bits) = NATIVE_MODULE_NAMESPACES.with(|v| v.borrow().get(name).copied()) {
+        return f64::from_bits(bits);
+    }
+    let base = cjs_default_base_module(name).unwrap_or(name);
+    export_value_of(normalize_native_module_alias(base), "default", true)
+}
+
+/// The [[Get]] of `object.property` for a call `object.property(..)`, where
+/// `object` was read from a binding of `module`'s namespace or default object
+/// and `export` is the member's own getter.
+///
+/// An unwritten member of that object is the value of the module's export
+/// cell, which `export` fills on its first read. A member the program stored,
+/// deleted or defined, and a receiver that is another object (the program
+/// replaced `globalThis.console`), take the ordinary read, which can run a
+/// getter and continues at the prototype.
+///
+/// # Safety
+/// The two names are UTF-8 bytes that live as long as the program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_native_namespace_member(
+    object: f64,
+    module_ptr: *const u8,
+    module_len: usize,
+    property_ptr: *const u8,
+    property_len: usize,
+    export: extern "C" fn(i32) -> f64,
+) -> f64 {
+    let text = |ptr, len| std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len));
+    let (module, property) = (
+        text(module_ptr, module_len),
+        text(property_ptr, property_len),
+    );
+    if namespace_holds_export(object, module, property) {
+        return match native_esm_export_cell(module, property) {
+            Some(value) => value,
+            None => export(0),
+        };
+    }
+    crate::object::method_call::spec_get_value(object, property.as_bytes())
+}
+
+/// Is `object` the namespace or the default object of `module`, with its
+/// member `property` as the module made it?
+#[inline]
+unsafe fn namespace_holds_export(object: f64, module: &str, property: &str) -> bool {
+    let bits = object.to_bits();
+    let Some(header) = crate::value::addr_class::pointer_value_header(bits) else {
+        return false;
+    };
+    let obj = (bits & crate::value::POINTER_MASK) as *const ObjectHeader;
+    if !crate::gc_type_is_object!(header.obj_type) || (*obj).class_id != NATIVE_MODULE_CLASS_ID {
+        return false;
+    }
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // Its first field holds the UTF-8 name it was created under. Nothing
+    // below collects, so the borrow of a heap string stays valid.
+    let field = crate::object::js_object_get_field(obj, 0);
+    let Some(name) = crate::string::js_string_key_bytes(field, &mut sso) else {
+        return false;
+    };
+    matches!(
+        name.strip_prefix(module.as_bytes()),
+        Some(b"" | b".default")
+    ) && !native_namespace_member_written(std::str::from_utf8_unchecked(name), Some(bits), property)
+}
+
 pub(crate) fn native_module_get_builtin_module_value(module_name: &str) -> f64 {
     // Devirt: this is the runtime-dynamic builtin resolver (`require(spec)`,
     // `process.getBuiltinModule(spec)`) — `module_name` is only known at runtime,

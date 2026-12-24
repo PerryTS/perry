@@ -1489,12 +1489,8 @@ pub(super) unsafe fn own_enumerable_value_by_name(
     if let Some(name_bytes) =
         crate::string::js_string_key_bytes(JSValue::from_bits(key_bits), &mut sso_buf)
     {
-        if let Ok(name) = std::str::from_utf8(name_bytes) {
-            if let Some(attrs) = get_property_attrs(src as usize, name) {
-                if !attrs.enumerable() {
-                    return None;
-                }
-            }
+        if get_property_attrs_bytes(src as usize, name_bytes).is_some_and(|a| !a.enumerable()) {
+            return None;
         }
     }
     let key_ptr =
@@ -1581,12 +1577,8 @@ unsafe fn copy_string_key<const RECHECK: bool>(
     }
     let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     if let Some(name_bytes) = crate::string::js_string_key_bytes(key_val, &mut sso_buf) {
-        if let Ok(name) = std::str::from_utf8(name_bytes) {
-            if let Some(attrs) = get_property_attrs(src_raw, name) {
-                if !attrs.enumerable() {
-                    return false;
-                }
-            }
+        if get_property_attrs_bytes(src_raw, name_bytes).is_some_and(|a| !a.enumerable()) {
+            return false;
         }
     }
     // Per-iteration scope so the key/value roots are cut each time

@@ -1283,7 +1283,15 @@ pub(crate) extern "C" fn filehandle_write_file_impl(
     };
     // Node does NOT rewind/truncate on FileHandle#writeFile. The live file
     // position advances naturally, while append-mode descriptors still append.
-    match unsafe { write_file_to_fd_result(fd, data, options, false) } {
+    write_file_to_handle(fd, data, options, false)
+}
+
+/// What an option getter or the iterable throws rejects the promise too.
+fn write_file_to_handle(fd: i32, data: f64, options: f64, append: bool) -> f64 {
+    let written = crate::exception::catch_js_throw(|| unsafe {
+        write_file_to_fd_result(fd, data, options, append)
+    });
+    match written.and_then(|written| written) {
         Ok(()) => promise_undefined_fs(),
         Err(err) => promise_rejected_fs(err),
     }
@@ -1299,10 +1307,7 @@ pub(crate) extern "C" fn filehandle_append_file_impl(
         Ok(fd) => fd,
         Err(rejection) => return rejection,
     };
-    match unsafe { write_file_to_fd_result(fd, data, options, true) } {
-        Ok(()) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err),
-    }
+    write_file_to_handle(fd, data, options, true)
 }
 
 pub(crate) extern "C" fn filehandle_read_impl(
@@ -1375,20 +1380,32 @@ pub(crate) extern "C" fn filehandle_write_impl(
     length: f64,
     position: f64,
 ) -> f64 {
-    let fd = filehandle_fd(closure);
-    let bytes_written = if crate::fs::is_view(data) {
-        let buffer_len = buffer_len_from_value(data) as f64;
-        let actual_offset = if offset.is_finite() { offset } else { 0.0 };
-        let actual_length = if length.is_finite() {
-            length
-        } else {
-            (buffer_len - actual_offset).max(0.0)
-        };
-        crate::fs::write_buffer_sync_inner(fd, data, actual_offset, actual_length, position)
-    } else {
-        crate::fs::validate_write_data(data);
-        crate::fs::write_string_sync_inner(fd, data, offset)
+    // The check of the handle allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [data, offset, length, position] =
+        [data, offset, length, position].map(|value| scope.root_nanbox_f64(value));
+    let fd = match live_filehandle_fd_or_ebadf(closure, "write") {
+        Ok(fd) => fd,
+        Err(rejection) => return rejection,
     };
+    let mut bytes_written = 0.0;
+    // Node looks at the other arguments of a view only when it has bytes.
+    let value = data.get_nanbox_f64();
+    if !crate::fs::is_view(value) || buffer_len_from_value(value) != 0 {
+        let write = || {
+            bytes_written = crate::fs::js_fs_write_buffer_sync(
+                fd as f64,
+                value,
+                offset.get_nanbox_f64(),
+                length.get_nanbox_f64(),
+                position.get_nanbox_f64(),
+            )
+        };
+        if let Some(rejection) = argument_rejection(write) {
+            return rejection;
+        }
+    }
+    let data = data.get_nanbox_f64();
     unsafe {
         promise_value_fs(build_file_io_result(
             "bytesWritten",
@@ -1399,10 +1416,10 @@ pub(crate) extern "C" fn filehandle_write_impl(
     }
 }
 
-/// `FileHandle#readv` / `#writev` reject with the `buffers` validation error
+/// A method of a `FileHandle` rejects with the error of an argument `check`
 /// instead of throwing it.
-fn buffers_rejection(buffers: f64) -> Option<f64> {
-    if crate::exception::trap(|| validate_buffer_array(buffers)).is_some() {
+fn argument_rejection(check: impl FnOnce()) -> Option<f64> {
+    if crate::exception::trap(check).is_some() {
         return None;
     }
     let err = crate::exception::js_get_exception();
@@ -1416,7 +1433,7 @@ pub(crate) extern "C" fn filehandle_readv_impl(
     buffers: f64,
     position: f64,
 ) -> f64 {
-    if let Some(rejection) = buffers_rejection(buffers) {
+    if let Some(rejection) = argument_rejection(|| validate_buffer_array(buffers)) {
         return rejection;
     }
     let fd = filehandle_fd(closure);
@@ -1437,7 +1454,7 @@ pub(crate) extern "C" fn filehandle_writev_impl(
     buffers: f64,
     position: f64,
 ) -> f64 {
-    if let Some(rejection) = buffers_rejection(buffers) {
+    if let Some(rejection) = argument_rejection(|| validate_buffer_array(buffers)) {
         return rejection;
     }
     let fd = filehandle_fd(closure);

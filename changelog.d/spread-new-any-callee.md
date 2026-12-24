@@ -1,0 +1,1 @@
+`new <callee>(...xs)` spreads its arguments for every callee. `new this(...xs)`, `new (F as any)(...xs)` with a top-level function `F`, a conditional callee, and `Reflect.construct(C, [...xs])` passed the whole array as one argument.

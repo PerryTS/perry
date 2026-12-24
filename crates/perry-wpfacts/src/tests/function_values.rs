@@ -57,7 +57,9 @@ fn a_builtin_function_value_in_the_set_is_not_proven() {
 
 #[test]
 fn a_receiver_without_the_method_is_not_proven() {
-    // `B` has no `m`: its read is `undefined`, the call would throw.
+    // `B` has no `m`: its read is `undefined` and the call throws a TypeError
+    // (ECMA-262 7.3.14), so no one body is named: each kind of receiver is
+    // decided on its own, at run time.
     let src = r#"
         class A { k = 1; m() { return this.k; } }
         class B { k = 2; }
@@ -66,12 +68,7 @@ fn a_receiver_without_the_method_is_not_proven() {
     "#;
     let pf = facts(src);
     let s = site(&pf, "m");
-    assert_eq!(
-        s.verdict,
-        Verdict::No("method not found on the chain".into()),
-        "{}",
-        pf.dump_text()
-    );
+    assert_eq!(s.verdict, Verdict::PerKind, "{}", pf.dump_text());
 }
 
 #[test]

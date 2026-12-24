@@ -181,7 +181,7 @@ pub(super) unsafe fn new_hash_state_or_throw(
     alg_ptr: i64,
     options_bits: f64,
 ) -> (HashState, Option<usize>) {
-    let alg_bytes = bytes_from_ptr(alg_ptr);
+    let alg_bytes = name_bytes_from_ptr(alg_ptr);
     let alg = std::str::from_utf8(&alg_bytes)
         .unwrap_or("")
         .to_ascii_lowercase();
@@ -235,9 +235,9 @@ pub(super) unsafe fn with_hash_update_bytes<R>(
         .expect("a string has bytes")
     } else {
         perry_runtime::buffer::bytes::no_gc(|scope| {
-            let bytes = perry_runtime::buffer::bytes::bytes(data, scope).unwrap_or(&[]);
-            consume(bytes)
+            perry_runtime::buffer::bytes::bytes(data, scope).map(consume)
         })
+        .unwrap_or_else(|_| super::util::throw_not_bytes(data, "data"))
     }
 }
 
@@ -308,7 +308,7 @@ pub(super) unsafe fn new_hmac_state_or_throw(alg_ptr: i64, key: Zeroizing<Vec<u8
 
 unsafe fn new_hmac_state(alg_ptr: i64, key: &[u8]) -> Option<HmacState> {
     use hmac::KeyInit;
-    let alg_bytes = bytes_from_ptr(alg_ptr);
+    let alg_bytes = name_bytes_from_ptr(alg_ptr);
     let alg = std::str::from_utf8(&alg_bytes)
         .unwrap_or("")
         .to_ascii_lowercase();
@@ -752,7 +752,7 @@ unsafe fn mac_feed(this: f64, data: f64, enc: f64) {
                 .unwrap_or(super::util::EncodingTag::Utf8);
             super::util::decode_string_bytes_with_tag(&text, tag)
         }
-        None => super::mac::buffer_source_bytes(data).unwrap_or_default(),
+        None => super::util::argument_bytes(data),
     };
     feed(this, DigestKind::Mac, &bytes);
     if payload_state(this, DigestKind::Mac).is_err() {
@@ -1168,7 +1168,7 @@ mod string_argument_tests {
             assert_eq!(utf8_bytes_from_ptr(buffer), text);
             // `null` and `undefined` unbox to these.
             for absent in [0, 1, 2] {
-                assert!(utf8_bytes_from_ptr(absent).is_empty());
+                assert!(name_bytes_from_ptr(absent).is_empty());
             }
         }
     }

@@ -852,6 +852,19 @@ pub fn read_start(id: i64) -> NetResult<()> {
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// Stop reading until [`read_start`]. What the stopped read already produced is
+/// still delivered.
+pub fn read_stop(id: i64) {
+    with_driver(|driver| {
+        NET.with(|net| {
+            let mut net = net.borrow_mut();
+            if let Some(op) = net.entries.get_mut(&id).and_then(|e| e.read_op.take()) {
+                driver.stop(op);
+            }
+        })
+    });
+}
+
 /// Read one pooled buffer. The caller explicitly rearms after consuming it,
 /// so downstream backpressure leaves the socket unread without closing it.
 pub fn read_once(id: i64) -> NetResult<()> {
@@ -1027,7 +1040,7 @@ pub(crate) fn dispatch(completion: Completion) {
     let Completion {
         result,
         terminal,
-        op: _op,
+        op,
         handle,
         ..
     } = completion;
@@ -1091,7 +1104,7 @@ pub(crate) fn dispatch(completion: Completion) {
             net.borrow()
                 .entries
                 .get(&id)
-                .is_some_and(|entry| !entry.closing && entry.pipe_drain == _op)
+                .is_some_and(|entry| !entry.closing && entry.pipe_drain == op)
         });
         if !live {
             return;
@@ -1178,7 +1191,7 @@ pub(crate) fn dispatch(completion: Completion) {
         }
         OpResult::Read { n, lease } => {
             if terminal {
-                clear_op(id, op_class);
+                clear_op(id, op_class, op);
             }
             #[cfg(windows)]
             with_driver(|driver| {
@@ -1284,7 +1297,7 @@ pub(crate) fn dispatch(completion: Completion) {
             };
             let queued = queued_bytes(id);
             if terminal {
-                clear_op(id, op_class);
+                clear_op(id, op_class, op);
             }
             let mapped = map_error(err, syscall_for(op_class));
             if op_class == OP_CONNECT && connect_failed(id, mapped) {
@@ -1294,7 +1307,7 @@ pub(crate) fn dispatch(completion: Completion) {
             write_queue::report_error(subsystem, id, &users, queued, mapped, terminal);
         }
         OpResult::Cancelled | OpResult::Stopped => {
-            clear_op(id, op_class);
+            clear_op(id, op_class, op);
             // A cancelled write's bytes never left; drop its accounting so a
             // socket that is closing does not report a permanently non-empty
             // write buffer to `writableLength`.
@@ -1431,13 +1444,14 @@ fn connect_failed(id: i64, err: NodeError) -> bool {
     true
 }
 
-fn clear_op(id: i64, op_class: u64) {
+/// A restarted read's operation survives the stopped one's last completion.
+fn clear_op(id: i64, op_class: u64, op: Option<OpId>) {
     NET.with(|net| {
         let mut net = net.borrow_mut();
         if let Some(entry) = net.entries.get_mut(&id) {
             match op_class {
                 OP_ACCEPT => entry.accept_op = None,
-                OP_READ => entry.read_op = None,
+                OP_READ if entry.read_op == op => entry.read_op = None,
                 _ => {}
             }
         }

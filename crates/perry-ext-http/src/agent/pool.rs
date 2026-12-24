@@ -74,7 +74,7 @@ pub(super) fn queue_unread(agent: &Rooted, key: &str, request: f64) -> bool {
     let open = values(sockets, key).map_or(0, |sockets| sockets.len()) as f64;
     if values(free, key).is_some_and(|free| !free.is_empty())
         || open == 0.0
-        || open < agent.max_sockets && agent.total_sockets < agent.max_total_sockets
+        || open < limit(agent.max_sockets) && agent.total_sockets < limit(agent.max_total_sockets)
     {
         return false;
     }
@@ -83,6 +83,25 @@ pub(super) fn queue_unread(agent: &Rooted, key: &str, request: f64) -> bool {
         None => requests.push((key.to_string(), vec![request])),
     }
     true
+}
+
+/// A limit as `<` compares it. An object counts as `NaN`: converting it would
+/// run code of the program.
+fn limit(value: f64) -> f64 {
+    let js = JsValue::from_bits(value.to_bits());
+    if js.is_null() {
+        0.0
+    } else if js.is_bool() {
+        f64::from(u8::from(js.to_bool()))
+    } else if js.is_any_string() {
+        let text = js.to_owned_string().unwrap_or_default();
+        match text.trim() {
+            "" => 0.0,
+            text => text.parse().unwrap_or(f64::NAN),
+        }
+    } else {
+        number(value)
+    }
 }
 
 fn values<'a>(unread: &'a mut [(String, Vec<f64>)], key: &str) -> Option<&'a mut Vec<f64>> {
@@ -255,7 +274,7 @@ pub(super) fn take(agent: &Rooted, list: List, key: &str, first: bool) -> Option
 }
 
 /// Take `value` out of `lists[key]`.
-pub(super) fn remove(agent: &Rooted, list: List, key: &str, value: f64) {
+pub(super) fn remove_listed(agent: &Rooted, list: List, key: &str, value: f64) {
     if let Some(unread) = unread(agent, list) {
         take_unread(unread, key, |values| position(values, value));
         return;
@@ -291,7 +310,7 @@ fn position(values: &[f64], value: f64) -> Option<usize> {
         .position(|other| other.to_bits() == value.to_bits())
 }
 
-fn has(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
+fn has_listed(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
     if let Some(unread) = unread(agent, list) {
         return values(unread, key).is_some_and(|values| position(values, value).is_some());
     }
@@ -337,6 +356,11 @@ pub(super) fn destroy_all(agent: &Rooted, list: List) {
 /// `agent[name]` as a number, `NaN` for any other value.
 pub(super) fn setting(agent: &Rooted, name: &'static [u8]) -> f64 {
     number(unsafe { connect::get(agent.get(), name) })
+}
+
+/// `agent[name]` as a limit of the pool.
+pub(super) fn limit_of(agent: &Rooted, name: &'static [u8]) -> f64 {
+    limit(unsafe { connect::get(agent.get(), name) })
 }
 
 pub(super) fn count(agent: &Rooted, change: f64) {
@@ -466,7 +490,7 @@ unsafe extern "C" fn on_timeout(closure: *const RawClosureHeader, _: JsThis) -> 
     let [agent, socket] = [0, 1].map(|index| scope.root_nanbox(capture(closure, index)));
     let idle = keys(&agent, List::Free)
         .iter()
-        .any(|key| has(&agent, List::Free, key, socket.get()));
+        .any(|key| has_listed(&agent, List::Free, key, socket.get()));
     if idle {
         unsafe { call_method(socket.get(), "destroy", &[]) };
     }
@@ -578,7 +602,7 @@ pub(crate) fn replace(previous: f64, next: f64) {
     uninstall_listeners(&previous, &left);
     let key = JsValue::from_bits(net::own_get(options.get(), "_agentKey").to_bits());
     let key = key.to_owned_string().unwrap_or_default();
-    remove(&agent, List::Sockets, &key, previous.get());
+    remove_listed(&agent, List::Sockets, &key, previous.get());
     push(&agent, List::Sockets, &key, next.get());
     install_listeners(&agent, &next, &options);
     let request = scope.root_nanbox(message(previous.get()));

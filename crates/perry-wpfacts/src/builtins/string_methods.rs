@@ -6,7 +6,7 @@
 //! (`intrinsic_miss`) still runs what was stored, beside the rule.
 
 use super::call_effects::site_births::{declared_array, site_part};
-use super::collections::cb_call;
+use super::collections::{cb_call, cb_call_spread_in};
 use super::*;
 
 const WK: &str = collections::WK_PREFIX;
@@ -275,17 +275,26 @@ fn replacer_arg(m: &mut Model, by: CallId, groups: Option<NodeId>) -> NodeId {
 fn replace_value(m: &mut Model, by: CallId, rv: NodeId, groups: Option<NodeId>, list: ArgList) {
     to_prim(m, rv, "replaceValue ToString");
 
-    // String search passes (matched, position, string). For RegExp the
-    // five joined positions are not an upper bound on captures + groups.
-    let args = match list {
+    // String search passes (matched, position, string). A RegExp search
+    // passes (matched, ...captures, position, S, namedCaptures?) (22.2.6.11
+    // steps 14.i-14.k): the pattern decides how many, so five joined
+    // positions are followed by a list of any length of the same values.
+    let (args, spread) = match list {
         ArgList::Complete => {
             let text = str_node(m);
             let pos = m.prim_src(prim::NUM, "replace-position");
-            vec![text, pos, text]
+            (vec![text, pos, text], vec![])
         }
-        _ => vec![replacer_arg(m, by, groups); 5],
+        _ => {
+            let a = replacer_arg(m, by, groups);
+            let more = collections::iter_over(m, by, "ReplacerArgs", a);
+            let tail = m.node_l("replacer-args");
+            m.add_tok(tail, more);
+            (vec![a; 5], vec![tail])
+        }
     };
-    let r = cb_call(m, by, rv, ThisArg::Undef, args, list);
+    let region = m.calls[by as usize].region;
+    let r = cb_call_spread_in(m, by, rv, ThisArg::Undef, args, list, spread, region, None);
     to_prim(m, r, "replace callback result ToString");
 }
 
@@ -898,7 +907,7 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             }
             if name == "@@__perry_wk_replace" {
                 if let Some(&rv) = c.arg(1) {
-                    replace_value(m, call, rv, groups, ArgList::Unstated);
+                    replace_value(m, call, rv, groups, ArgList::Projected);
                     // Rule M9 (`Model::class_replace_strs`): every value the
                     // result depends on runs it again.
                     let k = Cons::ClassReplace {

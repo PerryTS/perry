@@ -220,12 +220,7 @@ pub(crate) unsafe fn stringify_array_with_array_replacer(
         buf.push_str("null");
         return;
     }
-    if STRINGIFY_STACK.with(|s| s.borrow().contains(&(ptr as usize))) {
-        let msg = "Converting circular structure to JSON";
-        let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
-    }
-    STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
+    super::super::open_array(ptr as usize);
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let array = crate::array::RootedIterArray::new(&scope, ptr as *const crate::ArrayHeader);

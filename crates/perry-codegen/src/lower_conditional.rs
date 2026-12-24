@@ -400,6 +400,11 @@ pub(crate) fn lower_test(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             Ok(lower_expr_with_truthy(ctx, expr)?.1)
         });
     }
+    if let Expr::ExternFuncRef { name, .. } = expr {
+        return crate::expr::with_non_escaping_import(ctx, name, |ctx| {
+            Ok(lower_expr_with_truthy(ctx, expr)?.1)
+        });
+    }
     Ok(lower_expr_with_truthy(ctx, expr)?.1)
 }
 
@@ -444,12 +449,14 @@ pub(crate) fn lower_expr_with_truthy(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result
 /// Lower `cond ? then_expr : else_expr` to a 4-block CFG with a phi at
 /// the merge: condition → conditional cond_br → then → merge ← else.
 /// Both then and else are always lowered (no short-circuit), but only one
-/// runs at runtime depending on the condition.
+/// runs at runtime depending on the condition. `value_discarded`: nothing reads
+/// the conditional's value, so nothing reads the value of the arm that ran.
 pub(crate) fn lower_conditional(
     ctx: &mut FnCtx<'_>,
     condition: &Expr,
     then_expr: &Expr,
     else_expr: &Expr,
+    value_discarded: bool,
 ) -> Result<String> {
     if let Some(args) = array_record::finish_args(condition, then_expr, else_expr) {
         return lower_expr(
@@ -484,6 +491,7 @@ pub(crate) fn lower_conditional(
     if let Some((id, Some(proof), _)) = branch_proofs.as_ref() {
         ctx.proven_local_types.insert(*id, proof.clone());
     }
+    ctx.discard_this_expr = value_discarded;
     let then_val = lower_expr(ctx, then_expr)?;
     let then_int = exact_arm(ctx, &then_val);
     let then_after_label = ctx.block().label.clone();
@@ -503,6 +511,7 @@ pub(crate) fn lower_conditional(
     if let Some((id, _, Some(proof))) = branch_proofs.as_ref() {
         ctx.proven_local_types.insert(*id, proof.clone());
     }
+    ctx.discard_this_expr = value_discarded;
     let else_val = lower_expr(ctx, else_expr)?;
     let else_int = exact_arm(ctx, &else_val);
     let else_after_label = ctx.block().label.clone();
@@ -575,11 +584,15 @@ fn exact_arm(ctx: &mut FnCtx<'_>, value: &str) -> Option<String> {
 ///
 /// `??` (Coalesce) needs runtime null/undefined NaN-tag checks via
 /// `js_is_truthy` or a dedicated `js_is_nullish` helper — deferred.
+///
+/// `value_discarded`: nothing reads the operator's value (`c && (s += x);`).
+/// The left operand is still read by the test; the right one's value is not.
 pub(crate) fn lower_logical(
     ctx: &mut FnCtx<'_>,
     op: LogicalOp,
     left: &Expr,
     right: &Expr,
+    value_discarded: bool,
 ) -> Result<String> {
     // ?? — nullish coalesce. Inline test: bitcast left to i64, compare
     // against TAG_NULL_I64 and TAG_UNDEFINED_I64. If either matches, the
@@ -609,6 +622,7 @@ pub(crate) fn lower_logical(
         ctx.block().cond_br(&is_nullish, &then_label, &merge_label);
 
         ctx.current_block = then_idx;
+        ctx.discard_this_expr = value_discarded;
         let r = lower_expr(ctx, right)?;
         let r_block_label = ctx.block().label.clone();
         if !ctx.block().is_terminated() {
@@ -652,6 +666,7 @@ pub(crate) fn lower_logical(
         let (value, truthy) = lower_expr_with_truthy(ctx, right)?;
         (value, Some(truthy))
     } else {
+        ctx.discard_this_expr = value_discarded;
         (lower_expr(ctx, right)?, None)
     };
     let r_block_label = ctx.block().label.clone();

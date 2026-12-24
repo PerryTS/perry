@@ -485,7 +485,6 @@ fn lower_namespace_block(
                             crate::lower_decl::build_interleaved_static_init_stmts_after_computed_names(
                                 &class_decl.class.body,
                                 &class_name,
-                                &class.fields,
                                 &class.static_fields,
                                 &class.static_methods,
                             ),

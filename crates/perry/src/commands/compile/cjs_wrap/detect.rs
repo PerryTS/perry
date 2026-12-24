@@ -125,14 +125,16 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
             || !declared_module_format_is_esm(path)
                 .unwrap_or_else(|| has_top_level_await(source, path));
     }
-    (reads_free_wrapper_binding(&stripped)
-        || super::flat::redeclares_path_binding(source, path)
-        || (stripped.contains("return")
-            && super::flat::top_level_return(source, path) == Some(true)))
-        && !has_top_level_esm(&stripped)
+    // The last question parses the source. It looks for `return` in `source`:
+    // `stripped` can lose code behind a regular expression with a quote.
+    !has_top_level_esm(&stripped)
         && !has_import_meta(&stripped)
         && declared_module_format_is_esm(path) != Some(true)
         && !(stripped.contains("await") && has_top_level_await(source, path))
+        && (reads_free_wrapper_binding(&stripped)
+            || super::flat::redeclares_path_binding(source, path)
+            || (source.contains("return")
+                && super::flat::top_level_return(source, path) == Some(true)))
 }
 
 /// Does `source` `await` outside every function (ES module syntax)?

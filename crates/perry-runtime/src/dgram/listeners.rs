@@ -207,26 +207,53 @@ pub(crate) fn remove_listener(socket: f64, event: f64, listener: f64) -> bool {
 
 pub(crate) fn emit_event_value(socket: f64, event: f64, args: &[f64]) -> bool {
     match event_atom(event) {
-        Some(atom) => emit_atom(socket, atom, args),
+        Some(atom) => emit_atom(socket, atom, args, false) == Some(true),
         None => false,
     }
 }
 
 pub(crate) fn emit_event(socket: f64, event: &str, args: &[f64]) -> bool {
-    match name_atom(event) {
-        Some(atom) => emit_atom(socket, atom, args),
-        None => false,
+    emit_host_event(socket, event, args) != Some(false)
+}
+
+/// Emit `event`, then call `callback`, which Node registers as the event's last
+/// listener: a throw before it skips it, and `call` traps its own.
+pub(crate) fn emit_event_then(
+    socket: f64,
+    event: &str,
+    callback: Option<f64>,
+    call: impl FnOnce(f64, f64),
+) {
+    let scope = RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(socket);
+    let callback = callback.map(|callback| scope.root_nanbox_f64(callback));
+    if emit_host_event(socket.get_nanbox_f64(), event, &[]).is_none() {
+        return;
+    }
+    if let Some(callback) = callback {
+        call(callback.get_nanbox_f64(), socket.get_nanbox_f64());
     }
 }
 
-fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64]) -> bool {
+fn emit_host_event(socket: f64, event: &str, args: &[f64]) -> Option<bool> {
+    match name_atom(event) {
+        Some(atom) => emit_atom(socket, atom, args, true),
+        None => Some(false),
+    }
+}
+
+/// `by_host`: an event of the socket itself. A listener's throw is then an
+/// uncaught exception, and `None` is returned; out of a program's own `emit` it
+/// reaches the caller.
+fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool) -> Option<bool> {
     let Some(pairs) = pairs_of(socket, atom) else {
-        return false;
+        return Some(false);
     };
     let len = pairs_len(pairs);
     if len == 0 {
-        return false;
+        return Some(false);
     }
+    let mut returned = Some(true);
     let scope = RuntimeHandleScope::new();
     let socket = scope.root_nanbox_f64(socket);
     let atom = scope.root_nanbox_f64(atom_value(atom));
@@ -245,10 +272,19 @@ fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64]) -> bool {
                 listener,
             );
         }
-        call_function(listener, socket.get_nanbox_f64(), args);
+        if !by_host {
+            call_function(listener, socket.get_nanbox_f64(), args);
+        } else if crate::exception::run_host_callback(|| {
+            call_function(listener, socket.get_nanbox_f64(), args)
+        })
+        .is_none()
+        {
+            returned = None;
+            break;
+        }
     }
     crate::async_hook_slots::leave_resource_scope(async_ids.async_id);
-    true
+    returned
 }
 
 /// Remove the last once pair of `listener` from the event's current list.

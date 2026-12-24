@@ -683,10 +683,10 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         Key::Named(a) => Some(m.atoms[a as usize].clone()),
         Key::Any(_) => None,
     };
-    // A builtin function's `constructor` is the Function constructor (E14);
-    // a computed key may name it.
-    if let TokKind::Builtin(ns) = m.toks[t as usize] {
-        if members::ns_chain(ns) == Family::Function && m.key_may_name_str(key, "constructor") {
+    // A builtin function's `constructor` is the Function constructor (E14).
+    // (A computed key that may name it: `ns_method_computed`.)
+    if let (TokKind::Builtin(ns), Key::Named(_)) = (&m.toks[t as usize], key) {
+        if members::ns_chain(*ns) == Family::Function && m.key_may_name_str(key, "constructor") {
             return call_builtin_ns(m, BuiltinNs::Function, call);
         }
     }
@@ -781,25 +781,8 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         {
             function_method(m, t, name.as_deref(), call)
         }
-        // Rule KEY-SYM-NS (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol;
-        // 10.1.8.1 OrdinaryGet): under a key that is a Symbol and nothing
-        // else, a namespace whose own keys are described owns only its
-        // Symbol-keyed ones (its well-known members) and what the program
-        // stored (`key_fields`, bound by `method_on`); the chain's members
-        // (`Function.prototype[@@hasInstance]`, 20.2.3.6) are the chain
-        // walk's (`Cons::ProtoMethods`). Each own one the shape admits is
-        // called by its name; a key naming none calls nothing here.
-        TokKind::Builtin(ns)
-            if name.is_none()
-                && matches!(key, Key::Any(s) if m.symbol_only_shape(s))
-                && members::ns_own_keys(ns).is_some() =>
-        {
-            for k in members::ns_own_keys(ns).unwrap_or_default() {
-                if k.starts_with(WK_PREFIX) && m.key_may_name_str(key, &k) {
-                    let a = m.atom(&k);
-                    own_method_inner(m, t, Key::Named(a), call);
-                }
-            }
+        TokKind::Builtin(ns) if matches!(key, Key::Any(_)) => {
+            ns_method_computed(m, t, ns, key, call)
         }
         TokKind::Builtin(ns) => ns_method(m, ns, name.as_deref(), call),
         // A class object is a function value: its chain ends at
@@ -826,7 +809,24 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
             function_method(m, t, Some(n), call)
         }
         TokKind::BuiltinFn(_) => match name.as_deref() {
-            None => {}
+            // Rule ANY-METHOD: its chain is `Function.prototype`'s, which the
+            // member description names; each member the key can spell runs
+            // as its named call. A well-known-symbol key no description
+            // names calls what its read gives (`method_on`).
+            None => {
+                if let Key::Any(_) = key {
+                    let names: Vec<&'static str> = members::chain_names(Family::Function)
+                        .map(Iterator::collect)
+                        .unwrap_or_default();
+                    for n in names {
+                        if Model::proto_link(n) || !m.key_may_name_str(key, n) {
+                            continue;
+                        }
+                        let a = m.atom(n);
+                        own_method_inner(m, t, Key::Named(a), call);
+                    }
+                }
+            }
             Some(n) => {
                 let why = format!("method {n} of an opaque builtin function");
                 match members::member(Family::Function, n) {
@@ -940,6 +940,79 @@ fn bobj_method_computed(m: &mut Model, t: Tok, what: &'static str, key: Key, cal
         }
         let a = m.atom(&n);
         own_method_inner(m, t, Key::Named(a), call);
+    }
+}
+
+/// Rule ANY-METHOD on a builtin namespace or constructor `t` (`ns`): its own
+/// statics, those of the constructors its chain passes
+/// (`members::ns_static_names`) and the members of the intrinsic prototype
+/// the chain ends at (`members::chain_names`: `Function.prototype` for a
+/// constructor, `Object.prototype` for a namespace object) are every member
+/// [[Get]](t, ToPropertyKey(key)) can find. Each one the key can spell runs
+/// as its named call, by the arm that call takes (`Object[k](o, "x", d)` is
+/// `Object.defineProperty` where `k` may spell it; a key that is a Symbol
+/// and nothing else spells only the well-known members; `constructor` is
+/// the Function constructor, E14). A namespace or a chain no description
+/// states (a host object, the global object, a node module object) may hold
+/// any function: the call is an unknown method, and where the chain is a
+/// function's the Function constructor. What the program stored on `t` is
+/// the caller's (`method_on`).
+fn ns_method_computed(m: &mut Model, t: Tok, ns: BuiltinNs, key: Key, call: CallId) {
+    let fam = members::ns_chain(ns);
+    let names = members::ns_static_names(ns).and_then(|mut names| {
+        names.extend(members::chain_names(fam)?.map(str::to_string));
+        Some(names)
+    });
+    let Some(mut names) = names else {
+        if fam == Family::Function && m.key_may_name_str(key, "constructor") {
+            call_builtin_ns(m, BuiltinNs::Function, call);
+        }
+        return ns_method(m, ns, None, call);
+    };
+    names.sort_unstable();
+    names.dedup();
+    for n in names {
+        // DEC 217: a computed key of unknown string never reads a prototype
+        // link (`Model::proto_link`).
+        if Model::proto_link(&n) || !m.key_may_name_str(key, &n) {
+            continue;
+        }
+        let a = m.atom(&n);
+        own_method_inner(m, t, Key::Named(a), call);
+    }
+}
+
+/// Rule ANY-METHOD on a link of a prototype chain: native prototype `p`,
+/// found on the chain of `origin` (a program class that extends a native,
+/// `super[key](..)` in it), called under a key the solver does not know.
+/// The realm declares the prototype's own properties: each one the key can
+/// spell runs as its named call on `origin` (`proto_method_inner`). The
+/// links past `p` are the chain walk's, each on its own
+/// (`Cons::ProtoMethods`); `Object.prototype`'s members under a computed
+/// key are the values its read gives the call. A native prototype the realm
+/// does not declare may hold any function: an unknown method.
+fn proto_method_computed(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {
+    let TokKind::NativeProto(native, _) = m.toks[p as usize].clone() else {
+        return;
+    };
+    let declared = loads::exact_realm_proto(m, p).or_else(|| {
+        members::realm_entry(&format!("{native}.prototype"))
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype)
+    });
+    let Some(declared) = declared else {
+        return unknown_method(m, call, &format!("argument of native {native}[computed]"));
+    };
+    for own in declared.own.iter() {
+        let n = match (own.symbol, own.key.strip_prefix("@@")) {
+            (false, _) => own.key.to_string(),
+            (true, Some(wk)) => format!("{WK_PREFIX}{wk}"),
+            (true, None) => continue,
+        };
+        if Model::proto_link(&n) || !m.key_may_name_str(key, &n) {
+            continue;
+        }
+        let a = m.atom(&n);
+        proto_method_inner(m, p, origin, Key::Named(a), call);
     }
 }
 
@@ -1237,11 +1310,13 @@ pub(super) fn object_proto_own_call(m: &mut Model, own: crate::model::ProtoOwn, 
 
 /// `Object.prototype`'s methods, one per distinct summary in
 /// `proto_method_inner`: `propertyIsEnumerable` / `isPrototypeOf` run as
-/// `hasOwnProperty` does, `toLocaleString` as `toString`, the setter forms
-/// as the getter forms.
-pub(super) const OBJECT_PROTO_METHODS: [&str; 5] = [
+/// `hasOwnProperty` does, the setter forms as the getter forms.
+/// `toLocaleString` calls the receiver's `toString` (20.1.3.5), which
+/// `toString` itself does not.
+pub(super) const OBJECT_PROTO_METHODS: [&str; 6] = [
     "hasOwnProperty",
     "toString",
+    "toLocaleString",
     "valueOf",
     "__defineGetter__",
     "__lookupGetter__",
@@ -1250,7 +1325,7 @@ pub(super) const OBJECT_PROTO_METHODS: [&str; 5] = [
 pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {
     let name = match key {
         Key::Named(a) => m.atoms[a as usize].clone(),
-        Key::Any(_) => return,
+        Key::Any(_) => return proto_method_computed(m, p, origin, key, call),
     };
     if name.starts_with(WK_PREFIX) {
         return;
@@ -1392,7 +1467,11 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     // one, `Object.prototype`'s method stand-in) as the any-key accessor
     // (every read of it may run the getter); no prototype is redefined.
     let objproto = matches!(m.toks[origin as usize], TokKind::ObjectProto);
-    let modeled = accessor_receiver(m, origin, key) || objproto;
+    // A Proxy takes the define to its trap and its target
+    // (`proxy_apply`: `DefineKey`, `AccessorInstall`, E5), as it takes
+    // `Object.defineProperty(p, ..)`.
+    let proxy = matches!(m.toks[origin as usize], TokKind::Proxy(_));
+    let modeled = accessor_receiver(m, origin, key) || objproto || proxy;
     let own = !modeled && origin != TOP && !m.is_marker(origin) && !m.is_chain_proto(origin);
     // A runtime object (a builtin namespace or prototype): B.2.2.2 step 3
     // defines under ToPropertyKey(P) alone. A literal key is that key; any
@@ -1463,6 +1542,63 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                 },
             );
             return;
+        }
+        // The define itself, as `Object.defineProperty` with an accessor
+        // descriptor makes it (B.2.2.2 / B.2.2.3 step 5 and 20.1.2.4 step 4
+        // are the same DefinePropertyOrThrow, 7.3.8 -> 10.1.6.3
+        // ValidateAndApplyPropertyDescriptor): a key the receiver holds as
+        // data becomes an accessor, so no layout that holds it as a data
+        // slot stands (`Cons::DefineKey`, rule D3). Without it a read of a
+        // key present at birth kept its data value alone.
+        if modeled {
+            let reason = m.reason("E5 __defineGetter__/__defineSetter__");
+            let star = m.atom(crate::STAR_KEY);
+            m.define_on.insert((holder, key, false));
+            if !c.spread.is_empty() {
+                m.cons(
+                    holder,
+                    Cons::Hard {
+                        kind: Hard::E5DefineProperty,
+                        reason,
+                    },
+                );
+            } else if key == star {
+                // ToPropertyKey of a key decided at the solve: by receiver
+                // and key, as a define under a computed key
+                // (`Model::define_computed_key`). Its accessor installs
+                // the function; there is no value.
+                let f = m.node_l("annexb-define-fn");
+                m.edge(c.args[1], f);
+                let none = m.node_l("annexb-define-none");
+                let (get, set) = match setter {
+                    true => (none, f),
+                    false => (f, none),
+                };
+                let define = Cons::DefineAnyKey {
+                    o: holder,
+                    key: c.args[0],
+                    value: none,
+                    get,
+                    set,
+                    site: u32::MAX,
+                    reason,
+                    accessor: true,
+                    desc: crate::model::NO_NODE,
+                };
+                for n in [holder, c.args[0], f] {
+                    m.cons(n, define);
+                }
+                return;
+            } else {
+                m.cons(
+                    holder,
+                    Cons::DefineKey {
+                        key,
+                        data: false,
+                        reason,
+                    },
+                );
+            }
         }
         // Spread positions are not retained in CallSite: any direct or
         // spread value may be argument 1, and its key is not known here.

@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::static_method_registry_key;
 use crate::module::LlModule;
 use perry_hir::Module as HirModule;
 
@@ -90,6 +91,11 @@ pub(super) fn extend_body_symbol_display_names(
             }
         };
         for class in &hir.classes {
+            // A class can be registered under another name than it is written.
+            let written = hir
+                .class_display_names
+                .get(&class.id)
+                .unwrap_or(&class.name);
             for method in &class.methods {
                 let Some(symbol) = method_names
                     .get(&(class.name.clone(), method.name.clone()))
@@ -97,16 +103,20 @@ pub(super) fn extend_body_symbol_display_names(
                 else {
                     continue;
                 };
-                push_defined(symbol, format!("{}.{}", class.name, method.name));
+                push_defined(symbol, format!("{written}.{}", method.name));
             }
             for method in &class.static_methods {
+                // A static block is no method of the class.
+                if method.name.starts_with("__perry_static_init_") {
+                    continue;
+                }
                 let Some(symbol) = method_names
-                    .get(&(class.name.clone(), method.name.clone()))
+                    .get(&(class.name.clone(), static_method_registry_key(&method.name)))
                     .cloned()
                 else {
                     continue;
                 };
-                push_defined(symbol, format!("{}.{}", class.name, method.name));
+                push_defined(symbol, format!("{written}.{}", method.name));
             }
             // Accessors are keyed with the `__get_` / `__set_` prefix
             // `method_registry` gives them, and node labels their frames
@@ -138,7 +148,7 @@ pub(super) fn extend_body_symbol_display_names(
             // covers is one that can no longer borrow a neighbour's name.
             let ctor_key = (class.name.clone(), format!("{}_constructor", class.name));
             if let Some(symbol) = method_names.get(&ctor_key).cloned() {
-                push_defined(symbol, format!("new {}", class.name));
+                push_defined(symbol, format!("new {written}"));
             }
         }
     }

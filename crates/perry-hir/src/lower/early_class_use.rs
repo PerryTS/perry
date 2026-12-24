@@ -21,7 +21,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 /// The function the CommonJS wrapper evaluates a module in.
-const CJS_FACTORY: &str = "__perry_cjs_factory";
+pub(super) const CJS_FACTORY: &str = "__perry_cjs_factory";
 
 /// Spans `(lo, hi)` of the declarations.
 pub(super) fn spans(module: &ast::Module) -> HashSet<(u32, u32)> {

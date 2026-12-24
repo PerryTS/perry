@@ -643,6 +643,7 @@ pub fn transform_generator_function_with_extra_captures(
         };
         let resume = build_completion_resume_stmts(
             route,
+            check,
             &pending,
             done_id,
             state_id,

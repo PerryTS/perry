@@ -273,3 +273,88 @@ fn the_runtimes_streams_hold_their_chunks() {
                const r = new Response(s);\nconst b: any = r.body;\nconsole.log(b.mark);\n";
     assert_ne!(kinds(src, "mark") & K::STRING, 0);
 }
+
+/// The disposability check at a `using` declaration returns undefined. No
+/// object has a method of its name, and a call without a callee would claim
+/// that it never returns.
+#[test]
+fn the_check_of_a_using_declaration_returns_undefined() {
+    let src = "class R { [Symbol.dispose]() {} }\nconst make = () => new R();\n(() => { using x = make(); })();\n";
+    assert_eq!(kinds(src, "__perry_using_check__()"), K::UNDEFINED);
+}
+
+/// A class constructor inherits `call`, `apply`, `bind` and `toString` from
+/// `%Function.prototype%` (ECMA-262 15.7.14, 20.2.3); an own static of that
+/// name is found before it.
+#[test]
+fn a_class_value_holds_the_methods_of_function_prototype() {
+    for class in [
+        "class K {}",
+        "class K { static s() { return 1; } }",
+        "class P { static s() { return 1; } }\nclass K extends P {}",
+        "const K: any = class { m() { return 1; } };",
+        "function mk(k: number) { return class { static n = k; }; }\nconst K: any = mk(1);",
+    ] {
+        for key in ["call", "apply", "bind", "toString"] {
+            let src = format!("{class}\nconst v: any = (K as any).{key};\nconsole.log(v);\n");
+            assert_eq!(kinds(&src, key), K::FUNCTION, "{src}");
+        }
+        let src = format!("{class}\nconst v: any = (K as any).nope;\nconsole.log(v);\n");
+        assert_eq!(kinds(&src, "nope"), K::UNDEFINED, "{src}");
+    }
+    // Past a builtin parent the claim holds the function, and `undefined` too.
+    for class in ["class K extends Map {}", "class K extends Error {}"] {
+        for key in ["call", "apply", "bind", "toString"] {
+            let src = format!("{class}\nconst v: any = (K as any).{key};\nconsole.log(v);\n");
+            let k = kinds(&src, key);
+            assert_eq!(k & !K::UNDEFINED, K::FUNCTION, "{k:#x} {src}");
+        }
+    }
+    let own = "class K { static call = 5; }\nconst v: any = (K as any).call;\nconsole.log(v);\n";
+    assert_ne!(kinds(own, "call") & K::NUMBER, 0);
+}
+
+/// A read of an inherited key on a function takes the value the realm declares
+/// on the chain the function's kind is born on (ECMA-262 20.2.3, 27.7.3,
+/// 27.3.3, 27.4.3), `undefined` where no link declares it.
+#[test]
+fn a_function_reads_what_its_chain_declares() {
+    let read = |f: &str, key: &str| {
+        let src = format!("{f}\nconst v: any = (f as any)[{key}];\nconsole.log(v);\n");
+        (kinds(&src, "[]"), src)
+    };
+    for f in [
+        "function f() {}",
+        "const f = () => 1;",
+        "class f {}",
+        "class p {}\nclass f extends p {}",
+    ] {
+        for (key, want) in [
+            ("Symbol.hasInstance", K::FUNCTION),
+            ("Symbol.toStringTag", K::UNDEFINED),
+            ("Symbol.iterator", K::UNDEFINED),
+        ] {
+            let (k, src) = read(f, key);
+            assert_eq!(k, want, "{src}");
+        }
+    }
+    for f in [
+        "async function f() {}",
+        "function* f() {}",
+        "async function* f() {}",
+    ] {
+        // The link to the kind's prototype may be read as absent as well.
+        for (key, want) in [
+            ("Symbol.hasInstance", K::FUNCTION),
+            ("Symbol.toStringTag", K::STRING),
+        ] {
+            let (k, src) = read(f, key);
+            assert!(
+                k & want == want && k & !(want | K::UNDEFINED) == 0,
+                "{k:#x} {src}"
+            );
+        }
+        let (k, src) = read(f, "Symbol.iterator");
+        assert_eq!(k, K::UNDEFINED, "{src}");
+    }
+}

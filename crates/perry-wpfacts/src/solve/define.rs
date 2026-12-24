@@ -44,6 +44,19 @@ impl Model {
     /// after the read, or never): a superset, which a definition reads as
     /// "may be absent" (`define_all`).
     fn exact_keys(&self, t: Tok, late: Option<&Late>) -> Option<MapKeys> {
+        self.exact_keys_if(t, late, |m, a| m.accessor_atoms.contains(&a))
+    }
+
+    /// [`Self::exact_keys`], where a birth key counts when `named` holds of
+    /// it. Only a map whose keys are defined on another object needs them in
+    /// `Model::accessor_atoms`; the keys of a descriptor are read, never
+    /// defined.
+    fn exact_keys_if(
+        &self,
+        t: Tok,
+        late: Option<&Late>,
+        named: impl Fn(&Self, Atom) -> bool,
+    ) -> Option<MapKeys> {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -109,7 +122,7 @@ impl Model {
             .chain(&tpl.accessor_keys)
             .chain(methods)
         {
-            if self.atoms[a as usize] == "__proto__" || !self.accessor_atoms.contains(&a) {
+            if self.atoms[a as usize] == "__proto__" || !named(self, a) {
                 return None;
             }
             if !keys.contains(&a) {
@@ -162,7 +175,7 @@ impl Model {
     /// within get/set/enumerable/configurable and name a getter or a setter
     /// (no value, no writable), with no own getter.
     fn accessor_desc(&self, d: Tok, late: Option<&Late>) -> bool {
-        let Some(MapKeys { keys, .. }) = self.exact_keys(d, late) else {
+        let Some(MapKeys { keys, .. }) = self.exact_keys_if(d, late, |_, _| true) else {
             return false;
         };
         let TokKind::Obj(tm, _) = self.toks[d as usize] else {
@@ -1054,20 +1067,47 @@ impl Model {
             }
             return;
         }
-        if let Some(&h) = self.define_any_old.get(&d.id()) {
-            self.add_tok(h, t);
-            return;
+        // On an ordinary object of the program the define writes what the
+        // descriptor names, under any key: the store and the accessors
+        // below, and `undefined` for an accessor without `get` (10.1.8.1
+        // step 6). The rule runs again as `get` and `set` grow.
+        let named = self.ordinary_symbol_holder(t) && !self.is_marker(t);
+        if named {
+            if self.any_define_marked.insert((d.id(), t)) {
+                self.mark_hard_any_define(t, d.reason);
+            }
+            if self.nodes[d.get as usize].prim & prim::UNDEF != 0 || self.may_hold_callable(d.set) {
+                let any = self.any_key_node(t);
+                self.add_prim(any, prim::UNDEF);
+            }
         }
-        let h = self.node_l("define-any-holder");
-        self.define_any_old.insert(d.id(), h);
+        let (h, hard) = match self.define_any_old.get(&d.id()) {
+            Some(&hs) => hs,
+            None => {
+                let h = self.node_l("define-any-holder");
+                let hard = self.node_l("define-any-hard");
+                self.define_any_old.insert(d.id(), (h, hard));
+                self.cons(
+                    hard,
+                    Cons::Hard {
+                        kind: Hard::E5DefineProperty,
+                        reason: d.reason,
+                    },
+                );
+                self.define_any_installs(d, h);
+                (h, hard)
+            }
+        };
+        if !named {
+            self.add_tok(hard, t);
+        }
         self.add_tok(h, t);
-        self.cons(
-            h,
-            Cons::Hard {
-                kind: Hard::E5DefineProperty,
-                reason: d.reason,
-            },
-        );
+    }
+
+    /// The writes of a computed-key define on its receivers `h`: the
+    /// descriptor's value under any key, its get / set under the
+    /// computed-key star.
+    fn define_any_installs(&mut self, d: DefineAny, h: NodeId) {
         if !d.accessor {
             self.cons(
                 h,

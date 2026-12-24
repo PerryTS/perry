@@ -670,7 +670,6 @@ pub(super) fn compile_function(
     cross_module: &CrossModuleCtx,
     typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
     spec_entry: Option<&SpecFnPlan>,
-    finish_module: Option<&perry_hir::Module>,
 ) -> Result<()> {
     let public_llvm_name = func_names
         .get(&f.id)
@@ -1620,6 +1619,7 @@ pub(super) fn compile_function(
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
+        non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -2098,9 +2098,6 @@ pub(super) fn compile_function(
         &facts_number_written_params,
     );
     super::facts_rep::bind_params(&mut ctx, &facts_number_params, &facts_number_written_params);
-    if let Some(module) = finish_module {
-        super::static_fields::init_static_fields_late(&mut ctx, module)?;
-    }
     // R-TA-HOLD: never in a body that is suspended and resumed mid-loop.
     let resumable = f.is_async
         || f.is_generator

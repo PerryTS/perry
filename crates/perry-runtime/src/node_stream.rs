@@ -328,6 +328,11 @@ extern "C" fn ns_readable_event_microtask(
         hidden_readable_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
+    // automatic destroy can come before this tick, which node's never does.
+    if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -2152,7 +2157,6 @@ pub(super) fn bound_method(stream: f64, name: &'static [u8]) -> f64 {
 
 /// The bytes of a stream chunk (Buffer, typed array or string), for runtime
 /// consumers outside node:stream (child_process exec output).
-#[cfg(unix)]
 pub(crate) fn chunk_bytes(value: f64, out: &mut Vec<u8>) {
     append_chunk_bytes(value, out, 0);
 }

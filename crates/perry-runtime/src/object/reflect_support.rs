@@ -255,7 +255,7 @@ pub(crate) fn obj_value_attrs(value: f64, key: f64) -> Option<(bool, bool)> {
         if obj.is_null() {
             return None;
         }
-        // #6943: `key_to_rust_string` runs the GC-capable `js_string_coerce`,
+        // #6943: `js_string_coerce` can collect,
         // and `obj as usize` is the descriptor side table's OWNER KEY. A stale
         // address doesn't crash here — it silently misses, so a
         // `Reflect.defineProperty` on a non-configurable property would report
@@ -264,11 +264,17 @@ pub(crate) fn obj_value_attrs(value: f64, key: f64) -> Option<(bool, bool)> {
         let scope = crate::gc::RuntimeHandleScope::new();
         let obj_handle = scope.root_raw_mut_ptr(obj);
         let key_handle = scope.root_nanbox_f64(key);
-        let k = key_to_rust_string(key_handle.get_nanbox_f64())?;
+        let key_str = crate::builtins::js_string_coerce(key_handle.get_nanbox_f64());
+        if key_str.is_null() {
+            return None;
+        }
+        let k = crate::string::OwnedStringBytes::copy_of_key(key_str);
+        let k = k.as_bytes();
         let obj = obj_handle.get_raw_mut_ptr::<super::ObjectHeader>();
         // Lazy numeric definitions and indexed reads use the materialized
         // ArrayHeader. Resolve it after coercion, with the wrapper still rooted.
-        let lazy_index = super::canonical_array_index(&k).is_some()
+        let lazy_index = std::str::from_utf8(k)
+            .is_ok_and(|k| super::canonical_array_index(k).is_some())
             && crate::value::addr_class::try_read_tracked_gc_header(obj as usize)
                 .is_some_and(|gc| (*gc.as_ptr()).obj_type == crate::gc::GC_TYPE_LAZY_ARRAY);
         let is_array = crate::value::addr_class::try_read_gc_header(obj as usize)
@@ -278,7 +284,7 @@ pub(crate) fn obj_value_attrs(value: f64, key: f64) -> Option<(bool, bool)> {
         } else {
             obj as usize
         };
-        super::get_property_attrs(owner, &k).map(|a| (a.writable(), a.configurable()))
+        super::get_property_attrs_bytes(owner, k).map(|a| (a.writable(), a.configurable()))
     }
 }
 

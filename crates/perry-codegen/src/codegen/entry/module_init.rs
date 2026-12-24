@@ -518,6 +518,7 @@ pub(super) fn compile_module_init(
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
+        non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -880,9 +881,6 @@ pub(super) fn compile_module_init(
         "a checked loop copy was left open"
     );
     crate::expr::agent_ptr::finish_activation(&mut ctx);
-    if hir.async_init_function.is_none() {
-        init_static_fields_late(&mut ctx, hir)?;
-    }
     if let Some((attached, label)) = attached {
         if !ctx.block().is_terminated() {
             ctx.block().br(&label);

@@ -6269,6 +6269,7 @@ native	node:process	hasUncaughtExceptionCaptureCallback	node:process.hasUncaught
 native	node:process	hrtime	process.hrtime
 native	node:process	initgroups	node:process.initgroups
 native	node:process	kill	process.kill
+native	node:process	loadEnvFile	process.loadEnvFile
 native	node:process	memoryUsage	process.memoryUsage
 native	node:process	nextTick	process.nextTick
 native	node:process	openStdin	process.openStdin
@@ -10213,6 +10214,7 @@ native	process	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process	kill	process.kill
 native	process	listenerCount	process.listenerCount
 native	process	listeners	process.listeners
+native	process	loadEnvFile	process.loadEnvFile
 native	process	memoryUsage	process.memoryUsage
 native	process	nextTick	process.nextTick
 native	process	off	process.off
@@ -13382,6 +13384,7 @@ ns	process	initgroups
 ns	process	kill
 ns	process	listenerCount
 ns	process	listeners
+ns	process	loadEnvFile
 ns	process	memoryUsage
 ns	process	moduleLoadList
 ns	process	nextTick
@@ -13470,6 +13473,8 @@ ns	process.hrtime	length
 ns	process.hrtime	name
 ns	process.kill	length
 ns	process.kill	name
+ns	process.loadEnvFile	length
+ns	process.loadEnvFile	name
 ns	process.memoryUsage	length
 ns	process.memoryUsage	name
 ns	process.nextTick	length
