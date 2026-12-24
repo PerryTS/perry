@@ -444,7 +444,10 @@ fn report_unhandled(promise: *mut Promise) {
 
     // No `unhandledRejection` listener: Node raises the rejection as an uncaught
     // exception (`triggerUncaughtException(err, fromPromise=true)`).
-    if crate::os_hook_slots::take_uncaught_exception(reason_handle.get_nanbox_f64(), true) {
+    if crate::os_hook_slots::take_uncaught_exception(
+        reason_handle.get_nanbox_f64(),
+        crate::os_hook_slots::UncaughtSource::Rejection,
+    ) {
         return;
     }
 

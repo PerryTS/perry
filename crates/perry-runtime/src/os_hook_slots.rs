@@ -30,18 +30,33 @@ pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
         .get()
         .map_or_else(|| false, |run| run(event, args))
 }
-static TAKE_UNCAUGHT_EXCEPTION: Hook<fn(f64, bool) -> bool> = Hook::empty();
+/// Where an uncaught error comes from, which decides the origin the program sees.
+#[derive(Clone, Copy)]
+pub(crate) enum UncaughtSource {
+    Throw,
+    Rejection,
+    /// The evaluation of an ES module entry.
+    EsmEntry,
+}
+static TAKE_UNCAUGHT_EXCEPTION: Hook<fn(f64, UncaughtSource) -> bool> = Hook::empty();
 /// See `os_process_emitter::take_uncaught_exception`.
-pub(crate) fn take_uncaught_exception(error: f64, rejection: bool) -> bool {
+pub(crate) fn take_uncaught_exception(error: f64, source: UncaughtSource) -> bool {
     TAKE_UNCAUGHT_EXCEPTION
         .get()
-        .is_some_and(|run| run(error, rejection))
+        .is_some_and(|run| run(error, source))
 }
 /// Report an uncaught `error`, and end the process when nothing takes it.
 pub(crate) fn emit_process_uncaught_exception(error: f64) {
+    report_uncaught(error, UncaughtSource::Throw)
+}
+/// [`emit_process_uncaught_exception`] for an error of the ES module entry.
+pub(crate) fn emit_esm_entry_error(error: f64) {
+    report_uncaught(error, UncaughtSource::EsmEntry)
+}
+fn report_uncaught(error: f64, source: UncaughtSource) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let error = scope.root_nanbox_f64(error);
-    if !take_uncaught_exception(error.get_nanbox_f64(), false) {
+    if !take_uncaught_exception(error.get_nanbox_f64(), source) {
         crate::exception::exit_on_uncaught(error.get_nanbox_f64());
     }
 }

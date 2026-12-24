@@ -2,6 +2,7 @@
 //! semantics) extracted from `os.rs` to keep it under the 2000-line cap.
 //! `use super::*` preserves parent visibility; os.rs re-exports via glob.
 use super::*;
+use crate::os_hook_slots::UncaughtSource;
 
 #[derive(Clone, Copy)]
 struct ProcessListener {
@@ -755,22 +756,24 @@ pub(crate) fn add_uncaught_capture(callback: *const crate::closure::ClosureHeade
 
 /// Offer an uncaught `error` to the program: Node's `process._fatalException`.
 /// `true`: a capture callback or an 'uncaughtException' listener took it.
-/// `rejection`: it is the reason of an unhandled rejection. A callback that
-/// throws ends the process: its error never reaches the listeners, so a
-/// listener that always throws cannot loop.
-pub(crate) fn take_uncaught_exception(error: f64, rejection: bool) -> bool {
-    match crate::exception::catch_js_throw(|| offer_uncaught_exception(error, rejection)) {
+/// A callback that throws ends the process: its error never reaches the
+/// listeners, so a listener that always throws cannot loop.
+pub(crate) fn take_uncaught_exception(error: f64, source: UncaughtSource) -> bool {
+    match crate::exception::catch_js_throw(|| offer_uncaught_exception(error, source)) {
         Ok(taken) => taken,
         Err(thrown) => crate::exception::exit_on_uncaught_listener_throw(thrown),
     }
 }
 
-fn offer_uncaught_exception(error: f64, rejection: bool) -> bool {
+fn offer_uncaught_exception(error: f64, source: UncaughtSource) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let error = scope.root_nanbox_f64(error);
-    let origin = match rejection {
-        true => "unhandledRejection",
-        false => "uncaughtException",
+    let origin = match source {
+        UncaughtSource::Rejection => "unhandledRejection",
+        // Node raises the entry's rejection as a plain exception when a capture
+        // callback is set; the auxiliary callbacks do not count.
+        UncaughtSource::EsmEntry if !has_uncaught_capture() => "unhandledRejection",
+        UncaughtSource::EsmEntry | UncaughtSource::Throw => "uncaughtException",
     };
     let origin = crate::string::js_string_from_bytes(origin.as_ptr(), origin.len() as u32);
     let origin = scope.root_nanbox_f64(crate::value::js_nanbox_string(origin as i64));
