@@ -437,7 +437,7 @@ pub fn js_call_catching(f: impl FnOnce() -> f64) -> Result<f64, f64> {
 /// threads on Android). An Android app logged a SIGSEGV after the report in
 /// 2 of 3 runs; that the handlers cause it is suspected, not confirmed.
 fn exit_uncaught(value: f64) -> ! {
-    let status = crate::process::run_process_exit_sequence(Some(1));
+    let status = crate::process::run_fatal_exit_sequence(1);
     print_uncaught(value);
     emit_uncaught_backtrace();
     crate::fs::perform_parked_at_exit();

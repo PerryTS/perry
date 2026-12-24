@@ -266,7 +266,8 @@ pub extern "C" fn js_immediate_has_pending() -> i32 {
     if crate::turnloop_net::eof_parked() || crate::turnloop_net::close_ready() {
         return 1;
     }
-    i32::from(store::check_pending())
+    // So is a checkpoint a thrown nextTick callback held: the check phase ends it.
+    i32::from(store::check_pending() || crate::promise::microtasks::checkpoint_held())
 }
 
 /// Whether timers' own check-phase work is queued, socket work left out.

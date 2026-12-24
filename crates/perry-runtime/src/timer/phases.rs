@@ -188,6 +188,7 @@ pub(crate) fn run_check_phase() -> i32 {
         run_callback_entry(entry);
         fired += 1;
     }
+    crate::promise::microtasks::run_held_checkpoint();
     // #input: dispatch buffered keyboard input on `process.stdin` at the same
     // safe event-loop point the callback phase always used. The reader thread
     // notifies on each keypress; this is a cheap empty-buffer check otherwise.

@@ -153,13 +153,39 @@ pub(crate) fn run_process_exit_sequence(publish: Option<i32>) -> i32 {
     js_process_pending_exit_code()
 }
 
+/// The exit sequence of an uncaught error, which leaves with `code` unless an
+/// `exit` listener sets another. An error an `exit` listener throws here is
+/// dropped, as Node does. When the uncaught error came from an `exit` listener,
+/// the exit under way keeps the status it has.
+pub(crate) fn run_fatal_exit_sequence(code: i32) -> i32 {
+    if crate::os_hook_slots::process_exit_event_emitted() {
+        let set = JSValue::from_bits(js_process_exit_code_get().to_bits());
+        return if set.is_undefined() || set.is_null() {
+            code
+        } else {
+            js_process_pending_exit_code()
+        };
+    }
+    if crate::exception::trap(|| run_process_exit_sequence(Some(code))).is_none() {
+        crate::exception::js_clear_exception();
+    }
+    js_process_pending_exit_code()
+}
+
 /// The natural-drain form of `run_process_exit_sequence`, called from the
 /// generated event-loop epilogue after `beforeExit` and its microtask drain.
 /// The epilogue re-reads `js_process_pending_exit_code` for its `ret`, so the
 /// resolved status is returned there rather than here.
+///
+/// It emits `exit` even when a `process.exit()` already did: that call ended in
+/// an error of a listener the program caught. An error a listener throws here
+/// is an uncaught exception, and the listeners after it are not called.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_exit_sequence() {
-    let _ = run_process_exit_sequence(None);
+    crate::os_hook_slots::rearm_process_exit_event();
+    crate::exception::with_uncaught_trap(|| {
+        let _ = run_process_exit_sequence(None);
+    });
 }
 
 // Codegen-only symbol — anchor it against the auto-optimize whole-program
@@ -224,7 +250,7 @@ pub(crate) fn exit_after_current_thread_collection_teardown(code: i32) -> ! {
     // with code 1. The emit is one-shot, so a listener that itself calls
     // `process.exit()` (or throws) re-enters harmlessly, and a caller that
     // already ran the sequence pays nothing.
-    let code = run_process_exit_sequence(Some(code));
+    let code = run_fatal_exit_sequence(code);
     crate::fs::perform_parked_at_exit();
     crate::gc::js_gc_release_current_thread_collection_side_allocations();
     terminate_without_atexit(code)

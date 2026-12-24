@@ -540,7 +540,7 @@ thread_local! {
     static QUEUED_MICROTASK_PREV_CONTEXTS: std::cell::RefCell<Vec<crate::async_context::AsyncContextSnapshot>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Whether a nextTick job was running: the one that threw.
+/// Returns whether a nextTick callback was running.
 pub fn restore_queued_microtask_contexts() -> bool {
     QUEUED_MICROTASK_PREV_CONTEXTS.with(|stack| {
         let mut stack = stack.borrow_mut();
