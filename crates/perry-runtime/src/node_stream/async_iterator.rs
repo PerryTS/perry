@@ -837,6 +837,8 @@ extern "C" fn ns_readable_iterator_next(
     ) else {
         return readable_iterator_done();
     };
+    // The loop body can give the stream another state.
+    follow_replaced_state(stream);
     let stream = scope.root_nanbox_f64(stream);
 
     if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
@@ -1113,6 +1115,7 @@ fn set_rooted_iterator_value(
 }
 
 pub(super) fn build_readable_async_iterator(stream: f64, destroy_on_return: bool) -> f64 {
+    follow_replaced_state(stream);
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let methods = [
