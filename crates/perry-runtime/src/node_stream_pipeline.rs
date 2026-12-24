@@ -85,11 +85,23 @@ pub(super) extern "C" fn pipeline_error_callback(
     if !mark_pipeline_callback_called(state) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    destroy_pipeline_stages(stages, err);
-    if is_callable_value(callback) {
-        call_listener_args(f64::from_bits(TAG_UNDEFINED), callback, &[err]);
-    }
+    fail_pipeline(stages, callback, err);
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Destroy the stages, which runs their `destroy` hooks, then report `err`.
+fn fail_pipeline(stages: f64, callback: f64, err: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let err = scope.root_nanbox_f64(err);
+    destroy_pipeline_stages(stages, err.get_nanbox_f64());
+    if is_callable_value(callback.get_nanbox_f64()) {
+        call_listener_args(
+            f64::from_bits(TAG_UNDEFINED),
+            callback.get_nanbox_f64(),
+            &[err.get_nanbox_f64()],
+        );
+    }
 }
 
 pub(super) extern "C" fn pipeline_close_callback(
@@ -104,16 +116,14 @@ pub(super) extern "C" fn pipeline_close_callback(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let state = js_closure_get_capture_f64(closure, 0);
-    let callback = js_closure_get_capture_f64(closure, 1);
-    let stages = js_closure_get_capture_f64(closure, 2);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+    let stages = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
     if !mark_pipeline_callback_called(state) {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let err = pipeline_premature_close_error();
-    destroy_pipeline_stages(stages, err);
-    if is_callable_value(callback) {
-        call_listener_args(f64::from_bits(TAG_UNDEFINED), callback, &[err]);
-    }
+    fail_pipeline(stages.get_nanbox_f64(), callback.get_nanbox_f64(), err);
     f64::from_bits(TAG_UNDEFINED)
 }
 

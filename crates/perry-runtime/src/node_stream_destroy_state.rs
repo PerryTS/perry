@@ -111,23 +111,27 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     super::native_hooks::release_on_destroy(stream);
     if let Some(destroy) = get_hidden_value(stream, super::STREAM_DESTROY_KEY) {
         if super::is_callable_value(destroy) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let stream = scope.root_nanbox_f64(stream);
+            let err = scope.root_nanbox_f64(err);
+            let destroy = scope.root_nanbox_f64(destroy);
             let cb = js_closure_alloc(
                 crate::fn_info!(ns_destroy_option_done, 1; with_declared(1)),
                 2,
             );
-            js_closure_set_capture_f64(cb, 0, stream);
-            js_closure_set_capture_f64(cb, 1, err);
+            js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
+            js_closure_set_capture_f64(cb, 1, err.get_nanbox_f64());
             let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
-            let destroy_arg = if err.to_bits() == TAG_UNDEFINED {
+            let destroy_arg = if err.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
                 f64::from_bits(TAG_NULL)
             } else {
-                err
+                err.get_nanbox_f64()
             };
             let args = [destroy_arg, cb_value];
             unsafe {
                 let _ = crate::closure::native_call_value_this(
-                    destroy,
-                    crate::closure::JsThis::from_f64(stream),
+                    destroy.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
                     args.as_ptr(),
                     args.len(),
                 );
@@ -143,9 +147,10 @@ pub(super) extern "C" fn ns_destroy1(
     this: crate::closure::JsThis,
     err: f64,
 ) -> f64 {
-    let stream = this_value(closure, this);
-    destroy_stream(stream, err);
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(this_value(closure, this));
+    destroy_stream(stream.get_nanbox_f64(), err);
+    stream.get_nanbox_f64()
 }
 
 /// `stream.destroyed` property getter on typed stream instances.
@@ -161,6 +166,8 @@ pub extern "C" fn js_node_stream_method_destroy(stream_handle: i64, err: f64) ->
     if let Some(result) = crate::fs_hook_slots::utf8_stream_destroy_value(stream) {
         return result;
     }
-    destroy_stream(stream, err);
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    destroy_stream(stream.get_nanbox_f64(), err);
+    stream.get_nanbox_f64()
 }

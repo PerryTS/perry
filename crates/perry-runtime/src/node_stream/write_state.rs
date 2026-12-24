@@ -210,6 +210,8 @@ fn do_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_nanbox_f64(stream);
     let chunk = scope.root_nanbox_f64(chunk);
+    let enc = scope.root_nanbox_f64(enc);
+    let callback = scope.root_nanbox_f64(callback);
     set_flag(s.get_nanbox_f64(), WRITABLE_WRITING_KEY, true);
     set_flag(s.get_nanbox_f64(), WRITABLE_SYNC_KEY, true);
     if let Some(hooks) = super::native_hooks::native_write_target(s.get_nanbox_f64()) {
@@ -217,25 +219,25 @@ fn do_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: f64) {
             s.get_nanbox_f64(),
             hooks,
             chunk.get_nanbox_f64(),
-            enc,
+            enc.get_nanbox_f64(),
             len,
-            callback,
+            callback.get_nanbox_f64(),
         );
     } else if is_transform_stream(s.get_nanbox_f64()) {
         invoke_transform_write(
             s.get_nanbox_f64(),
             chunk.get_nanbox_f64(),
-            enc,
+            enc.get_nanbox_f64(),
             len,
-            callback,
+            callback.get_nanbox_f64(),
         );
     } else {
         invoke_writable_write(
             s.get_nanbox_f64(),
             chunk.get_nanbox_f64(),
-            enc,
+            enc.get_nanbox_f64(),
             len,
-            callback,
+            callback.get_nanbox_f64(),
         );
         emit_writable_chunk(s.get_nanbox_f64(), chunk.get_nanbox_f64());
     }
@@ -528,20 +530,26 @@ pub(super) fn invoke_transform_write(stream: f64, chunk: f64, enc: f64, len: f64
         return;
     }
     if let Some(transform) = transform_hidden_callback(stream) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        let chunk = scope.root_nanbox_f64(chunk);
+        let enc = scope.root_nanbox_f64(enc);
+        let callback = scope.root_nanbox_f64(callback);
+        let transform = scope.root_nanbox_f64(transform);
         let cb = js_closure_alloc(
             crate::fn_info!(transform_write_callback, 2; with_declared(2)),
             4,
         );
-        js_closure_set_capture_f64(cb, 0, stream);
+        js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
         js_closure_set_capture_f64(cb, 1, len);
-        js_closure_set_capture_f64(cb, 2, callback);
+        js_closure_set_capture_f64(cb, 2, callback.get_nanbox_f64());
         js_closure_set_capture_f64(cb, 3, readable_length);
         let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
-        let args = [chunk, enc, cb_value];
+        let args = [chunk.get_nanbox_f64(), enc.get_nanbox_f64(), cb_value];
         unsafe {
             let _ = crate::closure::native_call_value_this(
-                transform,
-                crate::closure::JsThis::from_f64(stream),
+                transform.get_nanbox_f64(),
+                crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
                 args.as_ptr(),
                 args.len(),
             );
@@ -589,7 +597,7 @@ fn transform_write_done(stream: f64, len: f64, callback: f64, length_before: f64
         // `push(null)` ran in the transform: node delays the callback a tick
         // so the new state propagates first.
         let held = js_closure_alloc(crate::fn_info!(ns_transform_held_callback, 0), 3);
-        js_closure_set_capture_f64(held, 0, st);
+        js_closure_set_capture_f64(held, 0, s.get_nanbox_f64());
         js_closure_set_capture_f64(held, 1, len);
         js_closure_set_capture_f64(held, 2, callback.get_nanbox_f64());
         crate::builtins::js_queue_microtask(held as i64);

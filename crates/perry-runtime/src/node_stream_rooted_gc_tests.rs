@@ -796,3 +796,132 @@ fn once_native_arguments_survive_a_collecting_remove_listener_override() {
         assert_eq!(COLLECTIONS.with(Cell::get), 1);
     }
 }
+
+// ── end() and an iterator's return() ────────────────────────────────────
+
+/// `end(chunk, callback)`: the chunk's `write` collects, and the stream that
+/// ends, and is returned, is the live one.
+#[test]
+fn end_rereads_stream_and_callback_after_collecting_write() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let stream = writable_with_write(&scope, false);
+    let callback = scope.root_nanbox_f64(closure_value(
+        crate::fn_info!(counting_callback, 1; with_declared(1)),
+    ));
+    let before = bits(&[&stream, &callback]);
+
+    let returned = js_node_stream_method_end3(
+        raw_ptr_from_value(stream.get_nanbox_f64()) as i64,
+        string(b"abc"),
+        undefined(),
+        callback.get_nanbox_f64(),
+    );
+
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the write must collect");
+    assert_all_moved(&before, &bits(&[&stream, &callback]));
+    assert_eq!(returned.to_bits(), stream.get_nanbox_f64().to_bits());
+    assert!(writable_side_ended(stream.get_nanbox_f64()));
+    let _ = crate::promise::js_promise_run_microtasks();
+    assert_eq!(CALLS.with(Cell::get), 1, "the live callback must run once");
+}
+
+/// A microtask that collects, then leaves the settling of its captured promise
+/// to a second one.
+extern "C" fn collecting_microtask(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
+    collect_once();
+    queue_with_capture(crate::fn_info!(resolving_microtask, 0), &promise);
+    undefined()
+}
+
+extern "C" fn resolving_microtask(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let promise = crate::closure::js_closure_get_capture_f64(closure, 0);
+    crate::promise::js_promise_resolve(raw_ptr_from_value(promise) as *mut _, undefined());
+    undefined()
+}
+
+fn queue_with_capture(info: *const crate::closure::JsFunctionInfo, value: &RuntimeHandle<'_>) {
+    let closure = js_closure_alloc(info, 1);
+    crate::closure::js_closure_set_capture_f64(closure, 0, value.get_nanbox_f64());
+    crate::builtins::js_queue_microtask(closure as i64);
+}
+
+/// The promise of a source's `return()` settles in the microtasks the runtime
+/// runs for it, after one of them has moved it.
+#[test]
+fn iterator_return_rereads_its_promise_after_a_collecting_microtask() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(boxed(crate::promise::js_promise_new()));
+    queue_with_capture(crate::fn_info!(collecting_microtask, 0), &promise);
+    let before = bits(&[&promise]);
+
+    let pending = async_iterator::settle_iterator_return_value(promise.get_nanbox_f64());
+
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the microtask must collect");
+    assert_all_moved(&before, &bits(&[&promise]));
+    assert!(!pending, "the live promise must be waited for");
+}
+
+/// `destroy(err, callback)` of a stream option: collects on its first call.
+extern "C" fn collecting_destroy(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _err: f64,
+    _callback: f64,
+) -> f64 {
+    collect_once();
+    undefined()
+}
+
+/// A stage's `destroy` hook collects while a failed pipeline destroys its
+/// stages. The pipeline's callback must still be called, with the error.
+#[test]
+fn failed_pipeline_rereads_callback_and_error_after_collecting_destroy() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(js_node_stream_readable_new(undefined()));
+    let opts = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 1)));
+    let destroy = closure_value(crate::fn_info!(collecting_destroy, 2; with_declared(2)));
+    crate::object::js_object_set_field_by_name(
+        raw_ptr_from_value(opts.get_nanbox_f64()) as *mut crate::object::ObjectHeader,
+        hidden_key(b"destroy"),
+        destroy,
+    );
+    let sink = scope.root_nanbox_f64(js_node_stream_writable_new(opts.get_nanbox_f64()));
+    let callback = scope.root_nanbox_f64(closure_value(
+        crate::fn_info!(recording_listener, 1; with_declared(1)),
+    ));
+    let args = rooted_values(
+        &scope,
+        &[
+            source.get_nanbox_f64(),
+            sink.get_nanbox_f64(),
+            callback.get_nanbox_f64(),
+        ],
+    );
+    let _ = js_node_stream_pipeline(raw_ptr_from_value(args.get_nanbox_f64()) as *const _);
+    let err = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 1)));
+    let before = bits(&[&callback, &err]);
+
+    let event = literal_string_value(b"error");
+    let _ = emit_stream_event(source.get_nanbox_f64(), event, &[err.get_nanbox_f64()]);
+
+    assert_eq!(
+        COLLECTIONS.with(Cell::get),
+        1,
+        "the destroy hook must collect"
+    );
+    assert_all_moved(&before, &bits(&[&callback, &err]));
+    let seen = RECORDED_CALLS.with(|seen| seen.borrow().clone());
+    assert_eq!(seen.len(), 1, "the live callback must run once: {seen:?}");
+    assert_eq!(seen[0].1, err.get_nanbox_f64().to_bits());
+}

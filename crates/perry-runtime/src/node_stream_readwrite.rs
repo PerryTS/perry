@@ -696,57 +696,66 @@ fn call_small_native_pipe_method(
     unsafe { method.call_value(dest, args.as_ptr(), args.len()) }
 }
 
-pub(super) fn remove_pipe_no_end_destination_once(stream: f64, dest: f64) -> bool {
-    let arr_value = pipe_no_end_destinations(stream);
-    let arr = raw_ptr_from_value(arr_value) as *const crate::array::ArrayHeader;
-    let len = crate::array::js_array_length(arr);
-    let mut out = crate::array::js_array_alloc(len.saturating_sub(1));
+/// The destinations in the array `read` gives, without the first `dest`, in a
+/// new array. `None` when it is not there.
+fn without_destination<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    stream: &RuntimeHandle<'_>,
+    dest: &RuntimeHandle<'_>,
+    read: fn(f64) -> f64,
+) -> Option<RuntimeHandle<'s>> {
+    let live =
+        || raw_ptr_from_value(read(stream.get_nanbox_f64())) as *const crate::array::ArrayHeader;
+    let out = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0) as *const u8));
     let mut found = false;
-    for i in 0..len {
-        let current = crate::array::js_array_get_f64(arr, i);
-        if !found && current.to_bits() == dest.to_bits() {
+    for i in 0..crate::array::js_array_length(live()) {
+        let current = crate::array::js_array_get_f64(live(), i);
+        if !found && current.to_bits() == dest.get_nanbox_f64().to_bits() {
             found = true;
-        } else {
-            out = crate::array::js_array_push_f64(out, current);
+            continue;
         }
+        let kept = raw_ptr_from_value(out.get_nanbox_f64()) as *mut crate::array::ArrayHeader;
+        let kept = crate::array::js_array_push_f64(kept, current);
+        out.set_nanbox_f64(box_pointer(kept as *const u8));
     }
-    if found {
-        set_hidden_value(
-            stream,
-            hidden_stream_pipe_no_end_key(),
-            box_pointer(out as *const u8),
-        );
-    }
-    found
+    found.then_some(out)
+}
+
+pub(super) fn remove_pipe_no_end_destination_once(stream: f64, dest: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let dest = scope.root_nanbox_f64(dest);
+    let Some(rest) = without_destination(&scope, &stream, &dest, pipe_no_end_destinations) else {
+        return false;
+    };
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_stream_pipe_no_end_key(),
+        rest.get_nanbox_f64(),
+    );
+    true
 }
 
 pub(super) fn unpipe_destination(stream: f64, dest: f64) -> bool {
-    let arr_value = pipe_destinations(stream);
-    let arr = raw_ptr_from_value(arr_value) as *const crate::array::ArrayHeader;
-    let len = crate::array::js_array_length(arr);
-    let mut out = crate::array::js_array_alloc(len.saturating_sub(1));
-    let mut found = false;
-    for i in 0..len {
-        let current = crate::array::js_array_get_f64(arr, i);
-        if !found && current.to_bits() == dest.to_bits() {
-            found = true;
-        } else {
-            out = crate::array::js_array_push_f64(out, current);
-        }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let dest = scope.root_nanbox_f64(dest);
+    let Some(rest) = without_destination(&scope, &stream, &dest, pipe_destinations) else {
+        return false;
+    };
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_stream_pipes_key(),
+        rest.get_nanbox_f64(),
+    );
+    remove_pipe_no_end_destination_once(stream.get_nanbox_f64(), dest.get_nanbox_f64());
+    let event = literal_string_value(b"unpipe");
+    let _ = emit_stream_event(dest.get_nanbox_f64(), event, &[stream.get_nanbox_f64()]);
+    let rest = raw_ptr_from_value(rest.get_nanbox_f64()) as *const crate::array::ArrayHeader;
+    if crate::array::js_array_length(rest) == 0 {
+        let _ = pause_readable_stream_after_unpipe(stream.get_nanbox_f64());
     }
-    if found {
-        set_hidden_value(
-            stream,
-            hidden_stream_pipes_key(),
-            box_pointer(out as *const u8),
-        );
-        remove_pipe_no_end_destination_once(stream, dest);
-        let _ = emit_stream_event(dest, literal_string_value(b"unpipe"), &[stream]);
-        if crate::array::js_array_length(out) == 0 {
-            let _ = pause_readable_stream_after_unpipe(stream);
-        }
-    }
-    found
+    true
 }
 
 pub(super) fn schedule_readable_from_drain(stream: f64) {
@@ -1327,17 +1336,21 @@ pub(super) fn buffered_writable_writes(stream: f64) -> Option<f64> {
 }
 
 pub(super) fn buffer_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: f64) {
-    let mut buffered = buffered_writable_writes(stream).unwrap_or_else(|| {
-        let arr = crate::array::js_array_alloc(0);
-        box_pointer(arr as *const u8)
-    });
-    let arr = raw_ptr_from_value(buffered) as *mut crate::array::ArrayHeader;
-    let arr = crate::array::js_array_push_f64(arr, chunk);
-    let arr = crate::array::js_array_push_f64(arr, enc);
-    let arr = crate::array::js_array_push_f64(arr, len);
-    let arr = crate::array::js_array_push_f64(arr, callback);
-    buffered = box_pointer(arr as *const u8);
-    set_hidden_value(stream, hidden_writable_buffered_key(), buffered);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let record = scope.root_nanbox_f64_slice(&[chunk, enc, len, callback]);
+    let buffered = buffered_writable_writes(stream.get_nanbox_f64())
+        .unwrap_or_else(|| box_pointer(crate::array::js_array_alloc(0) as *const u8));
+    let mut arr = raw_ptr_from_value(buffered) as *mut crate::array::ArrayHeader;
+    // `js_array_push_f64` roots its receiver and the value before it can grow.
+    for value in &record {
+        arr = crate::array::js_array_push_f64(arr, value.get_nanbox_f64());
+    }
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_writable_buffered_key(),
+        box_pointer(arr as *const u8),
+    );
 }
 
 pub(super) fn writev_record_chunk(chunk: f64, enc: f64) -> (f64, f64) {
