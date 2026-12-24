@@ -1011,6 +1011,8 @@ pub struct CompilationContext {
     pub solid_client_recollect: bool,
     /// Packages to compile natively instead of routing to V8 (from perry.compilePackages)
     pub compile_packages: HashSet<String>,
+    /// The wildcards `compile_packages` was expanded from.
+    pub package_wildcard: Option<super::package_wildcard::PackageWildcard>,
     /// Node native-addon packages omitted from wildcard/automatic whole-package
     /// AOT routing. A statically imported pure JS/TS subpath may still be
     /// promoted file-by-file; reaching an actual `.node` binary remains a hard
@@ -1802,6 +1804,7 @@ impl CompilationContext {
             solid_client: false,
             solid_client_recollect: false,
             compile_packages: HashSet::new(),
+            package_wildcard: None,
             auto_skipped_node_addon_packages: HashSet::new(),
             aot_discovered_modules: HashSet::new(),
             embedded_assets: Vec::new(),
