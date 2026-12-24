@@ -55,6 +55,7 @@ pub(crate) mod member_call;
 #[cfg(test)]
 mod nested_new_this_tests;
 pub(crate) mod unborn_site;
+mod using_call;
 /// CALLFLOOR2: the keyed array-element arm and the coloured method site.
 #[cfg(test)]
 mod value_call_tests;
@@ -818,6 +819,9 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
     // R-LIT-ACCESSOR: the source-ordered builder of a static-key literal
     // with accessors is the literal, born with its final keys.
     if let Some(value) = crate::expr::accessor_literal::try_lower(ctx, callee, args)? {
+        return Ok(value);
+    }
+    if let Some(value) = using_call::try_lower(ctx, callee, args)? {
         return Ok(value);
     }
     // `performance.now()` in a program that reads `performance` no other way
