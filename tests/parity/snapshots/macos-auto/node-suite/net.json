@@ -64,21 +64,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/server/get-connections": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/net/socket-cork-destroy": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/net/socket/destroy-and-reset": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
