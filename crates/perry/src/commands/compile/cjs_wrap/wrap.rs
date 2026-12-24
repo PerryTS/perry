@@ -358,20 +358,24 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         .expect("the factory form has no module-scope collision")
 }
 
-/// The first number N such that `source` holds no `_req_M` or `_lazyreq_M` with
-/// M >= N: an import with that name is hidden by no name of the source.
-fn first_free_import_number(source: &str) -> usize {
-    ["_req_", "_lazyreq_"]
-        .iter()
-        .flat_map(|prefix| source.split(prefix).skip(1))
-        .filter_map(|rest| {
-            let end = rest
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(rest.len());
-            rest[..end].parse::<u32>().ok()
+/// The first number N such that neither `source` nor `escaped`, its names
+/// written with an escape, holds `_req_M` or `_lazyreq_M` for one of the
+/// `count` numbers M from N on: no name of the source hides such an import.
+fn first_free_import_number(source: &str, escaped: &[String], count: usize) -> usize {
+    let taken: HashSet<&str> = std::iter::once(source)
+        .chain(escaped.iter().map(String::as_str))
+        .flat_map(|text| ["_req_", "_lazyreq_"].map(|prefix| text.split(prefix).skip(1)))
+        .flatten()
+        .map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            &rest[..end.unwrap_or(rest.len())]
         })
-        .max()
-        .map_or(0, |n| n as usize + 1)
+        .collect();
+    let mut first = 0;
+    while let Some(n) = (first..first + count).rfind(|n| taken.contains(n.to_string().as_str())) {
+        first = n + 1;
+    }
+    first
 }
 
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
@@ -528,6 +532,15 @@ fn wrap_form(
     let closed_flat = closed_program
         && !body_function
         && !super::flat::reads_top_level_receiver(source, source_path);
+    // An alias the body declares again stays in the body (#17758), and so does
+    // a class that reads it.
+    let (kept_aliases, raw_aliases): (Vec<_>, Vec<_>) = extract_require_aliases_with_ranges(source)
+        .into_iter()
+        .partition(|(alias, _, _)| require_sites.redeclared.contains(alias));
+    let kept_aliases: Vec<String> = kept_aliases
+        .into_iter()
+        .map(|(alias, _, _)| alias)
+        .collect();
     let (
         hoisted_class_block,
         hoisted_class_names,
@@ -535,12 +548,17 @@ fn wrap_form(
         hoisted_const_names,
         export_class_names,
     ) = {
-        let hoisted = extract_top_level_class_decls_with_exports(source, &plain_exports, true);
+        let hoisted =
+            extract_top_level_class_decls_with_exports(source, &plain_exports, &kept_aliases, true);
         let flat_hoist =
             closed_flat || matches!(&flat_candidate, Some(name) if !hoisted.1.contains(name));
         if flat_hoist {
-            let (block, names, without, consts) =
-                extract_top_level_class_decls_with_exports(source, &plain_exports, false);
+            let (block, names, without, consts) = extract_top_level_class_decls_with_exports(
+                source,
+                &plain_exports,
+                &kept_aliases,
+                false,
+            );
             let export_names = if closed_flat {
                 hoisted.1
             } else {
@@ -571,7 +589,6 @@ fn wrap_form(
     // `module`, `exports`, `require`, `_req_*`) or with a hoisted class
     // name. The first alias for each spec wins; subsequent aliases of the
     // same spec keep their `const X = <chosen>;` form (handled below).
-    let raw_aliases = extract_require_aliases_with_ranges(source);
 
     // Names this module will declare at MODULE scope as `export const X =
     // _cjs.X;` (the `named_export_decls` set computed below). Adopting an
@@ -647,11 +664,6 @@ fn wrap_form(
     // the binding as an imported function (`import_function_prefixes`), which a
     // target with no default export never is — so a side-effect-only dependency
     // was deferred and then never evaluated at all.
-    // An alias the body declares again stays in the body (#17758).
-    let raw_aliases: Vec<_> = raw_aliases
-        .into_iter()
-        .filter(|(alias, _, _)| !require_sites.redeclared.contains(alias))
-        .collect();
     let mut lazy_specs = require_sites.deferred;
     // A requiring module's `children` gains records through its own static
     // edges (one flag per target) and, only if it can require by a computed
@@ -697,7 +709,8 @@ fn wrap_form(
             .and_then(|i| edge_fn[i])
     };
 
-    let first_req = first_free_import_number(source);
+    let first_req =
+        first_free_import_number(source, &require_sites.escaped_names, require_specs.len());
     let mut import_local_names: Vec<String> = (first_req..)
         .take(require_specs.len())
         .map(|n| format!("_req_{n}"))

@@ -1,0 +1,1 @@
+A CommonJS file with a top-level `return` behind a regular expression that holds a quote is found to be CommonJS. An import that Perry adds to a CommonJS file no longer takes a name that the file writes with a `\u` escape or with a number above 4294967295. A class that reads a `require` alias of a block, declared again in the file, finds it.

@@ -2,5 +2,6 @@
 import bare from "./bare.cjs";
 import "./early.cjs";
 import "./undeclared.js";
+import quoted from "./quoted.cjs";
 const seen = globalThis as any;
-console.log(JSON.stringify(bare), seen.returned, seen.script);
+console.log(JSON.stringify(bare), JSON.stringify(quoted), seen.returned, seen.script);
