@@ -8,6 +8,7 @@ use rusqlite::ffi;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Failure {
+    Error(&'static str),
     Type(&'static str),
     Range(String),
     Sqlite {
@@ -22,6 +23,7 @@ impl Failure {
     /// Throw it. Every lock and lease is released by now.
     pub(crate) fn throw(self) -> ! {
         match self {
+            Self::Error(message) => perry_ffi::throw_with_code(message, "", ErrorKind::Error),
             Self::Type(message) => perry_ffi::throw_with_code(message, "", ErrorKind::TypeError),
             // A throw runs no destructors: the message is freed before it.
             Self::Range(message) => {
