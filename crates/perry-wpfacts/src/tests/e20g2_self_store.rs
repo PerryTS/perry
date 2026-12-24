@@ -175,7 +175,7 @@ fn e20g2_bare_window_reads_the_store() {
             .unwrap();
         if site.verdict != Verdict::OwnDataOrAbsent
             || site.top
-            || objects_of(&site.receivers) != ["t.ts:N", "t.ts:M"]
+            || objects_of(&site.receivers) != ["main.ts:N", "main.ts:M"]
         {
             bad.push(format!("{name}: N | M read is {site:?}"));
         }
