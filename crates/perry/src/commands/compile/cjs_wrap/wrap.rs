@@ -143,15 +143,22 @@ pub(crate) fn static_edge_target(
         return None;
     }
     let target = resolve_compiled_require_target(specifier, source_path, compile_packages)?;
-    match target.extension().and_then(|extension| extension.to_str()) {
-        Some("js" | "cjs" | "jsx" | "ts" | "cts" | "tsx") => {}
-        _ => return None,
+    if !is_script_file(&target) {
+        return None;
     }
     if is_es_module_target(&target) || target.as_path() == source_path {
         return None;
     }
     let source = std::fs::read_to_string(&target).ok()?;
     super::detect::is_commonjs_file(&source, &target).then_some(target)
+}
+
+/// Can `target` be CommonJS code, by its extension?
+fn is_script_file(target: &Path) -> bool {
+    matches!(
+        target.extension().and_then(|extension| extension.to_str()),
+        Some("js" | "cjs" | "jsx" | "ts" | "cts" | "tsx")
+    )
 }
 
 /// Is `target` an ES module rather than CommonJS? `.mjs`/`.mts` always are,
@@ -763,6 +770,19 @@ fn wrap_form(
         .iter()
         .map(|spec| static_edge_target(spec, source_path, compile_packages, native_addon_paths))
         .collect();
+    // A file with no CommonJS marker (a polyfill that only sets globals) is not
+    // wrapped, so it is no edge. It too runs at the call, not as an import.
+    lazy_specs.extend(
+        require_specs
+            .iter()
+            .zip(&edge_targets)
+            .filter(|(spec, edge)| {
+                edge.is_none()
+                    && resolve_compiled_require_target(spec, source_path, compile_packages)
+                        .is_some_and(|target| is_script_file(&target))
+            })
+            .map(|(spec, _)| spec.clone()),
+    );
     // Two specifiers naming one target (`./x` and `./x.js`) are one edge:
     // Node links a module into its requirer's `children` once per module,
     // so the flag and the edge function belong to the first specifier.
