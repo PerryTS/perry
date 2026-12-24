@@ -36,3 +36,8 @@ let got: any = 1;
 Object.defineProperty(inspect.styles, "undefined", { get() { got = "got"; return "grey"; } });
 inspect(undefined, { colors: true });
 console.log(got + 1);
+
+// A colour code is converted to a string, which runs its `toString`.
+let converted = 0;
+(util.inspect.colors as any).yellow = [{ toString() { converted++; return "93"; } }, 39];
+console.log(JSON.stringify(util.inspect(true, { colors: true })), converted);

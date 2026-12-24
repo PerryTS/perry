@@ -231,7 +231,13 @@ fn stylize_with_color(text: f64, flavour: f64) -> f64 {
     let color = entry(crate::object::util_inspect_colors(), style.get_nanbox_f64());
     let color = scope.root_nanbox_f64(color);
     let (open, close) = if JSValue::from_bits(color.get_nanbox_u64()).is_reference() {
-        let code = |index: &str| super::format_jsvalue(get(color.get_nanbox_f64(), index), 0);
+        // ToString, as in Node's template: an object's own `toString` runs.
+        let code = |index: &str| {
+            let code = crate::value::js_jsvalue_to_string(get(color.get_nanbox_f64(), index));
+            crate::value::boxed_text::get_string_content(crate::value::js_nanbox_string(
+                code as i64,
+            ))
+        };
         (code("0"), code("1"))
     } else {
         // `undefined` is styled `grey`, an alias `inspect.colors` does not hold.
