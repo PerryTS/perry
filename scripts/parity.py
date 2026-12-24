@@ -432,7 +432,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
         if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
-            source, compile_cmd = work / f"{name}.cts", ["compile"]
+            source, compile_cmd = work / f"{path.stem}.cts", ["compile"]
             shutil.copy(path, source)
             node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env,
                             work / "node")
