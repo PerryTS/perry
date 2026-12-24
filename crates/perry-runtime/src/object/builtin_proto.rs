@@ -69,7 +69,7 @@ use super::ObjectHeader;
 /// Number of [`BuiltinProto`] families.
 pub const FAMILIES: usize = crate::codegen_abi::BUILTIN_PROTO_FAMILIES;
 
-use perry_abi::lock::{refuses, InstanceReads, LockHolder, LockKey, LockMutation};
+use perry_abi::lock::{read_by_close, refuses, InstanceReads, LockHolder, LockKey, LockMutation};
 pub use perry_abi::BuiltinProto;
 
 /// What a mutation funnel is about to do to the object it reports (DEC 250).
@@ -895,9 +895,10 @@ unsafe fn note_sealed_write(
         }
     } else if (GENERATOR_FAMILY..=REGEXP_STRING_ITERATOR_FAMILY).contains(&family) {
         // The generator and the Map/Set/String/RegExp String iterator
-        // prototypes: locked above (image members only); an add is the
-        // program's own member and nothing in the runtime answers from its
-        // absence.
+        // prototypes: locked above (image members, and a new `return` on the
+        // Map/Set/String ones, whose absence compiled loops rely on:
+        // `LockHolder::close_locked`); an admitted add is the program's own
+        // member and nothing answers from its absence.
     } else if family == ITERATOR_FAMILY || family == ARRAY_ITERATOR_FAMILY {
         // Locked above (adds included); nothing else models them, so a
         // definition add after the seal has no answer to withdraw: it aborts.
@@ -971,15 +972,18 @@ unsafe fn locked_violation_as(
     // The one decision (`perry_abi::lock::refuses`) with the key's class: an
     // image position is `Image`, a key that is not own `Absent`, and
     // `constructor` `Constructor` in either case (owner ruling 2026-11-03);
-    // `"__proto__"` that is not own `Proto` (G1, owner 2026-12-13). The key
-    // text is built only when the class alone, or a key that is not own
-    // spelled `__proto__`, would be refused.
+    // `"__proto__"` that is not own `Proto` (G1, owner 2026-12-13), `"return"`
+    // that is not own `Close`. The key text is built only when the class
+    // alone, or a key that is not own under one of those two spellings, would
+    // be refused.
+    let named_add_refused = refuses(holder, LockKey::Proto, LockMutation::Add)
+        || refuses(holder, LockKey::Close, LockMutation::Add);
     let decide = |class: LockKey,
                   m: LockMutation,
                   text: &dyn Fn() -> String,
                   wrap: fn(String) -> Violation| {
         let not_own = class == LockKey::Absent;
-        if !refuses(holder, class, m) && !(not_own && refuses(holder, LockKey::Proto, m)) {
+        if !refuses(holder, class, m) && !(not_own && named_add_refused) {
             return None;
         }
         let k = text();
@@ -990,6 +994,8 @@ unsafe fn locked_violation_as(
             LockKey::Replaceable
         } else if not_own && k == ".__proto__" {
             LockKey::Proto
+        } else if not_own && k.strip_prefix('.').is_some_and(read_by_close) {
+            LockKey::Close
         } else {
             class
         };
@@ -1040,8 +1046,7 @@ unsafe fn locked_violation_as(
             Violation::Add,
         ),
         Mutation::Stamp(published)
-            if refuses(holder, LockKey::Absent, LockMutation::Add)
-                || refuses(holder, LockKey::Proto, LockMutation::Add) =>
+            if refuses(holder, LockKey::Absent, LockMutation::Add) || named_add_refused =>
         {
             let k = stamped_add(obj, keys, published)?;
             decide(
