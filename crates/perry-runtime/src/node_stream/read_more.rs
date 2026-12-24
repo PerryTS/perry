@@ -47,6 +47,28 @@ pub(super) fn read_failed(stream: f64) -> bool {
         .is_some_and(|v| v.to_bits() == READ_FAILED.to_bits())
 }
 
+/// A failed `_read` destroys the stream, but node's `flow()` still hands out
+/// what is buffered until 'error' or 'close' is emitted.
+pub(super) fn has_rest(stream: f64) -> bool {
+    read_failed(stream)
+        && stream_destroyed(stream)
+        && readable_hidden_error(stream).is_none()
+        && !has_truthy_hidden(stream, Slot::CloseEmitted)
+}
+
+pub(super) fn hand_out_rest(stream: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    while has_rest(s()) && readable_is_flowing(s()) && pending_readable_chunk_count(s()) > 0 {
+        let pending = ensure_hidden_array(s(), hidden_readable_pending_key());
+        let pending = raw_ptr_from_value(pending) as *mut crate::array::ArrayHeader;
+        let chunk = scope.root_nanbox_f64(crate::array::js_array_shift_f64(pending));
+        readable_from_promises::consume_readable_buffered_front(s(), chunk.get_nanbox_f64());
+        emit_readable_data_unchecked(s(), chunk.get_nanbox_f64());
+    }
+}
+
 fn high_water_mark(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false))
 }
@@ -194,6 +216,10 @@ extern "C" fn flow_tick(c: *const ClosureHeader, _: crate::closure::JsThis) -> f
         Slot::ReadableFlowScheduled,
         f64::from_bits(TAG_FALSE),
     );
-    flush_pending_readable_chunks(stream);
+    if has_rest(stream) {
+        hand_out_rest(stream);
+    } else {
+        flush_pending_readable_chunks(stream);
+    }
     f64::from_bits(TAG_UNDEFINED)
 }

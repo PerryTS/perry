@@ -459,6 +459,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
     // the state it began with whether it flows, so it reads the new one to its
     // end.
     let mut replaced = false;
+    let mut first = true;
     while (replaced || readable_is_flowing(s.get_nanbox_f64()))
         && !stream_destroyed(s.get_nanbox_f64())
     {
@@ -481,17 +482,32 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             && !stream_hidden_ended(s.get_nanbox_f64())
             && has_hook(s.get_nanbox_f64())
         {
+            // node's `flowSync()` holds the one buffered chunk of a byte stream
+            // outside the buffer for this call, and a throw loses it.
+            let held = first
+                && pending_readable_chunk_count(s.get_nanbox_f64()) == 1
+                && !readable_object_mode(s.get_nanbox_f64())
+                && get_hidden_value(s.get_nanbox_f64(), Slot::ReadableEncoding)
+                    .is_none_or(|encoding| encoding.to_bits() == TAG_NULL);
             let head = crate::array::js_array_get_f64(pending(), 0);
             super::read_ahead(
                 s.get_nanbox_f64(),
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
+            if held && super::read_more::has_rest(s.get_nanbox_f64()) {
+                let lost = crate::array::js_array_shift_f64(pending());
+                super::readable_from_promises::consume_readable_buffered_front(
+                    s.get_nanbox_f64(),
+                    lost,
+                );
+            }
             if !(replaced || readable_is_flowing(s.get_nanbox_f64()))
                 || stream_destroyed(s.get_nanbox_f64())
             {
                 break;
             }
         }
+        first = false;
         chunk.set_nanbox_f64(crate::array::js_array_shift_f64(pending()));
         super::readable_from_promises::consume_readable_buffered_front(
             s.get_nanbox_f64(),
@@ -500,6 +516,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
         emit_buffered_data(s.get_nanbox_f64(), chunk.get_nanbox_f64());
         replaced |= super::follow_replaced_state(s.get_nanbox_f64());
     }
+    super::read_more::hand_out_rest(s.get_nanbox_f64());
     if stream_hidden_ended(s.get_nanbox_f64())
         && pending_readable_chunk_count(s.get_nanbox_f64()) == 0
         && !readable_is_paused(s.get_nanbox_f64())
@@ -1735,7 +1752,11 @@ fn invoke_read_once_inner(stream: f64, emit_default_error: bool) {
         )
     });
     if let Err(error) = result {
-        super::read_more::mark_read_failed(s.get_nanbox_f64());
+        // A falsy value is no error: with `autoDestroy: false` nothing happens.
+        if stream_auto_destroy_enabled(s.get_nanbox_f64()) || crate::value::js_is_truthy(error) != 0
+        {
+            super::read_more::mark_read_failed(s.get_nanbox_f64());
+        }
         super::proto_methods::error_or_destroy(s.get_nanbox_f64(), error);
     }
     set_hidden_value(

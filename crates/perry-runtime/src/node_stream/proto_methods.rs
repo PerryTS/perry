@@ -601,30 +601,33 @@ extern "C" fn ns_base_destroy2(
 /// `_undestroy()`: node's `destroyImpl.undestroy` — the stream is live again.
 extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
     let stream = this.as_f64();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    set_hidden_value(stream, hidden_read_invoked_key(), undefined);
     for slot in [Slot::Destroyed, Slot::Closed, STREAM_CLOSE_EMITTED_KEY] {
         set_hidden_value(stream, slot, f64::from_bits(TAG_FALSE));
     }
     set_hidden_value(stream, hidden_error_key(), f64::from_bits(TAG_UNDEFINED));
     set_hidden_value(stream, Slot::DestroyError, f64::from_bits(TAG_UNDEFINED));
-    set_hidden_value(
-        stream,
-        hidden_read_invoked_key(),
-        f64::from_bits(TAG_UNDEFINED),
-    );
     refresh_readable_aborted_flag(stream);
     f64::from_bits(TAG_UNDEFINED)
 }
 
 /// node's `errorOrDestroy(stream, err)`: destroy the stream with the error, or
 /// only emit it when `autoDestroy` is off. A stream that is destroyed already
-/// keeps its first outcome.
+/// keeps its first outcome, and a falsy value is no error.
 pub(super) fn error_or_destroy(stream: f64, err: f64) {
-    if stream_destroyed(stream) {
+    if has_truthy_hidden(stream, Slot::Destroyed) {
         return;
     }
+    let is_error = crate::value::js_is_truthy(err) != 0;
     if stream_auto_destroy_enabled(stream) {
+        let err = if is_error {
+            err
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        };
         destroy_stream(stream, err);
-    } else {
+    } else if is_error {
         let scope = crate::gc::RuntimeHandleScope::new();
         let stream = scope.root_nanbox_f64(stream);
         let err = scope.root_nanbox_f64(err);
