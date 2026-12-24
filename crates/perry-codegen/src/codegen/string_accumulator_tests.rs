@@ -117,15 +117,19 @@ fn module(init: Expr, body: Vec<Stmt>) -> Module {
 }
 
 fn probe_ir(module: Module) -> String {
+    function_ir(module, "probe")
+}
+
+fn function_ir(module: Module, name: &str) -> String {
     let ir = String::from_utf8(compile_module(&module, ir_opts()).unwrap()).expect("UTF-8 IR");
-    let marker = "@perry_fn_string_accumulator_ts__probe(";
+    let marker = format!("@perry_fn_string_accumulator_ts__{name}(");
     let start = ir
         .match_indices("define ")
         .find_map(|(index, _)| {
             let line_end = ir[index..].find('\n').map(|offset| index + offset)?;
-            ir[index..line_end].contains(marker).then_some(index)
+            ir[index..line_end].contains(&marker).then_some(index)
         })
-        .expect("probe body");
+        .expect("function body");
     let end = ir[start..]
         .find("\n}\n")
         .map(|offset| start + offset + 3)
@@ -315,4 +319,78 @@ fn an_append_inside_the_right_side_does_not_change_the_left_one() {
     );
     let plain = ir(part("tok"));
     assert!(!plain.contains(CUT), "nothing here can grow it:\n{plain}");
+}
+
+/// The getter another module reads the exported `output` through.
+fn exported_getter_ir(body: Vec<Stmt>) -> String {
+    let mut module = module(Expr::String(String::new()), body);
+    module.exports.push(perry_hir::Export::Named {
+        local: "output".to_string(),
+        exported: "output".to_string(),
+    });
+    module.exported_objects.push("output".to_string());
+    function_ir(module, "output")
+}
+
+#[test]
+fn the_getter_of_an_exported_append_target_marks_the_string_held() {
+    let ir = exported_getter_ir(vec![
+        self_append(Expr::String("tok".to_string())),
+        Stmt::Return(None, 0),
+    ]);
+    assert!(
+        ir.contains(DEMOTE),
+        "an importer keeps what the getter returns, so the next append must copy:\n{ir}"
+    );
+}
+
+#[test]
+fn the_getter_of_an_exported_binding_no_append_writes_only_loads_it() {
+    let ir = exported_getter_ir(vec![Stmt::Return(None, 0)]);
+    assert!(!ir.contains(DEMOTE), "{ir}");
+}
+
+/// `probe` returns `value`, read from an import its module appends to.
+fn importer_ir(value: impl Fn(Expr) -> Expr) -> String {
+    let read = Expr::ExternFuncRef {
+        name: "output".to_string(),
+        param_types: Vec::new(),
+        return_type: Type::Any,
+    };
+    let module = module(Expr::Undefined, vec![Stmt::Return(Some(value(read)), 0)]);
+    let mut opts = ir_opts();
+    opts.import_function_prefixes
+        .insert("output".to_string(), "writer_ts".to_string());
+    opts.imported_vars.insert("output".to_string());
+    opts.imported_vars
+        .insert(crate::imported_append_key("output"));
+    String::from_utf8(compile_module(&module, opts).unwrap()).expect("UTF-8 IR")
+}
+
+#[test]
+fn an_importer_that_only_measures_or_compares_calls_the_unmarked_getter() {
+    let marked = format!("@{}(", crate::symbol_names::function("writer_ts", "output"));
+    let unmarked = format!(
+        "@{}(",
+        crate::symbol_names::unmarked_getter("writer_ts", "output")
+    );
+    let length = importer_ir(|read| Expr::PropertyGet {
+        byte_end: 0,
+        object: Box::new(read),
+        property: "length".to_string(),
+        byte_offset: 0,
+    });
+    let compared = importer_ir(|read| Expr::Compare {
+        byte_offset: 0,
+        op: perry_hir::CompareOp::Eq,
+        left: Box::new(read),
+        right: Box::new(Expr::String("tok".to_string())),
+    });
+    for ir in [length, compared] {
+        assert!(ir.contains(&format!("call double {unmarked}")), "{ir}");
+        assert!(!ir.contains(&format!("call double {marked}")), "{ir}");
+    }
+    let kept = importer_ir(|read| read);
+    assert!(kept.contains(&format!("call double {marked}")), "{kept}");
+    assert!(!kept.contains(&format!("call double {unmarked}")), "{kept}");
 }

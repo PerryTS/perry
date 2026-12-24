@@ -320,7 +320,7 @@ pub(crate) fn with_non_escaping_read<T>(
 /// leaves its string as it is ([`operand_keeps_string`]): a comparison yields
 /// a boolean, and no step of it hands an operand string to user code
 /// (`s === f(s)` keeps its argument read marking).
-pub(crate) fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<u32> {
+fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<u32> {
     let direct = |direct: &Expr, other: &Expr| match direct {
         Expr::LocalGet(id) if !expr_reads(other, *id) && operand_keeps_string(ctx, other, *id) => {
             Some(*id)
@@ -328,6 +328,40 @@ pub(crate) fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -
         _ => None,
     };
     direct(left, right).or_else(|| direct(right, left))
+}
+
+/// Lower the comparison `left` / `right` through `f`, with the binding it only
+/// compares read as non-escaping ([`compare_operand_read`]). An import is
+/// written by whatever code the other operand runs, so that one runs none.
+pub(crate) fn with_compare_operand_read<T>(
+    ctx: &mut FnCtx<'_>,
+    left: &Expr,
+    right: &Expr,
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    if let Some(id) = compare_operand_read(ctx, left, right) {
+        return with_non_escaping_read(ctx, id, f);
+    }
+    match (left, right) {
+        (Expr::ExternFuncRef { name, .. }, other) | (other, Expr::ExternFuncRef { name, .. })
+            if is_plain_literal(other) =>
+        {
+            with_non_escaping_import(ctx, name, f)
+        }
+        _ => f(ctx),
+    }
+}
+
+/// [`with_non_escaping_read`] for the import `name`.
+pub(crate) fn with_non_escaping_import<T>(
+    ctx: &mut FnCtx<'_>,
+    name: &str,
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    let saved = ctx.non_escaping_import.replace(name.to_string());
+    let result = f(ctx);
+    ctx.non_escaping_import = saved;
+    result
 }
 
 /// Does evaluating `operand` (and coercing its value) after an unmarked read
@@ -347,14 +381,21 @@ pub(crate) fn operand_keeps_string(ctx: &FnCtx<'_>, operand: &Expr, id: u32) -> 
     }
 }
 
+fn is_plain_literal(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Undefined
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::Integer(_)
+            | Expr::String(_)
+    )
+}
+
 fn runs_no_user_code(expr: &Expr, id: u32) -> bool {
     match expr {
-        Expr::Undefined
-        | Expr::Null
-        | Expr::Bool(_)
-        | Expr::Number(_)
-        | Expr::Integer(_)
-        | Expr::String(_) => true,
+        _ if is_plain_literal(expr) => true,
         Expr::PropertyGet {
             object, property, ..
         } => property == "length" && matches!(object.as_ref(), Expr::LocalGet(read) if *read == id),

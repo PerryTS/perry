@@ -160,12 +160,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::Binary { .. } => super::binary::lower(ctx, expr),
         Expr::Unary { .. } => super::unary::lower(ctx, expr),
         Expr::Compare { left, right, .. } => {
-            match super::literals_vars::compare_operand_read(ctx, left, right) {
-                Some(id) => super::literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                    super::compare::lower(ctx, expr)
-                }),
-                None => super::compare::lower(ctx, expr),
-            }
+            super::literals_vars::with_compare_operand_read(ctx, left, right, |ctx| {
+                super::compare::lower(ctx, expr)
+            })
         }
         Expr::Object(..) | Expr::Array(..) | Expr::ArraySpread(..) => {
             super::objects_arrays_lit::lower(ctx, expr)
@@ -219,6 +216,11 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let result = super::property_get::lower(ctx, expr);
                 ctx.non_escaping_read_of = saved;
                 result
+            }
+            Expr::ExternFuncRef { name, .. } if property == "length" => {
+                super::literals_vars::with_non_escaping_import(ctx, name, |ctx| {
+                    super::property_get::lower(ctx, expr)
+                })
             }
             _ => {
                 // Object model step 3 (§3.6): inherited data through a known

@@ -237,7 +237,7 @@ pub(crate) use helpers::{
 };
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
-    cjs_class_ref_key, cjs_class_ref_namespace, is_nextjs_runtime_module,
+    cjs_class_ref_key, cjs_class_ref_namespace, imported_append_key, is_nextjs_runtime_module,
     namespace_member_class_key, namespace_member_func_key, namespace_member_var_key, AppMetadata,
     CompileOptions, ExportReceiver, ExportedObjectLiteralCapability, FpContractMode, ImportedClass,
     ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
@@ -1446,6 +1446,7 @@ fn lower_module(
             llmod.guard_slot(slot, what, thread_guard::ReadGuard::Heap);
         }
     }
+    cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     let module_globals_emit::ModuleGlobals {
         module_globals,
         module_global_types,
@@ -1459,6 +1460,7 @@ fn lower_module(
         &cross_module.compile_time_constants,
         &module_prefix,
         &cjs_property_exports,
+        &cross_module.string_accumulator_locals,
         global_transfer::enabled(thread_agents, opts.program_has_worker),
         cteval::session_active() && !opts.is_entry_module && !opts.program_has_worker,
     );
@@ -1547,7 +1549,6 @@ fn lower_module(
         );
         cross_module.scope_map.admit_int_cells(cells);
     }
-    cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
     cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
     cross_module.loop_pushed_arrays = crate::collectors::loop_pushed_arrays(hir);

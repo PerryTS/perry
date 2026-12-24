@@ -400,6 +400,11 @@ pub(crate) fn lower_test(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             Ok(lower_expr_with_truthy(ctx, expr)?.1)
         });
     }
+    if let Expr::ExternFuncRef { name, .. } = expr {
+        return crate::expr::with_non_escaping_import(ctx, name, |ctx| {
+            Ok(lower_expr_with_truthy(ctx, expr)?.1)
+        });
+    }
     Ok(lower_expr_with_truthy(ctx, expr)?.1)
 }
 

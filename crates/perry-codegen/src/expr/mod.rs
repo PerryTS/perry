@@ -962,6 +962,8 @@ pub(crate) struct FnCtx<'a> {
     /// receiver-free string method): it skips the sole-owner mark
     /// (`literals_vars::demote_extracted_string_binding`).
     pub non_escaping_read_of: Option<u32>,
+    /// The same for a read of an imported binding its module appends to.
+    pub non_escaping_import: Option<String>,
     /// Closure rest param index: closure `FuncId` → index of the rest
     /// parameter. Built once in `compile_module` from the collected
     /// closures. Used by the closure call site in `lower_call` to
@@ -3675,7 +3677,7 @@ pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{
     bind_local, bind_lowered_value_to_local, demote_extracted_string_binding,
     note_born_local_write, operand_keeps_string, receiver_free_string_method,
-    string_read_marks_held, with_non_escaping_read,
+    string_read_marks_held, with_non_escaping_import, with_non_escaping_read,
 };
 pub(crate) mod logical_collections;
 mod math_simple;
@@ -5381,12 +5383,9 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             })? {
                 return Ok(Some(LoweredValue::i1(bit)));
             }
-            match literals_vars::compare_operand_read(ctx, left, right) {
-                Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                    lower_compare_value(ctx, *op, left, right)
-                }),
-                None => lower_compare_value(ctx, *op, left, right),
-            }
+            literals_vars::with_compare_operand_read(ctx, left, right, |ctx| {
+                lower_compare_value(ctx, *op, left, right)
+            })
         }
         Expr::Unary {
             op: UnaryOp::Not,

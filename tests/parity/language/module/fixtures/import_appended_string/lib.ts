@@ -1,0 +1,44 @@
+const start = "0123456789abcdefghij";
+export let named = start;
+export let operand = start;
+export let ternary = start;
+export let chain = start;
+export let untyped: any = "0123456789abcdefghij";
+export let optional: string | undefined;
+export let closure = start;
+export let member = start;
+export let computed = start;
+export let spread = start;
+export let reflected = start;
+export let entry = start;
+export let dynamic = start;
+export let starred = start;
+export let nested = start;
+export let required = start;
+export let output = "";
+let renamed = start;
+let main = start;
+export { renamed as other, main as default };
+
+export function grow(yes: boolean) {
+  named += "x";
+  yes && (operand += "x");
+  yes ? (ternary += "x") : 0;
+  for (let i = 0; i < 2; i++) chain = chain + "x" + i;
+  untyped += "x";
+  optional ??= start;
+  optional += "x";
+  closure += "x";
+  member += "x";
+  computed += "x";
+  spread += "x";
+  reflected += "x";
+  entry += "x";
+  dynamic += "x";
+  starred += "x";
+  nested += "x";
+  required += "x";
+  renamed += "x";
+  main += "x";
+}
+export const write = (text: string) => { output += text; };
