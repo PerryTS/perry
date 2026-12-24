@@ -168,28 +168,35 @@ fn the_wrappers_own_reads_are_proven_one_load_sites() {
     }
 }
 
-/// Every record shares one key sequence, so one slot per key. A key one
-/// module adds to its own record is not a birth key: it must not be read at
-/// another key's slot.
+/// A key one module adds to its own record is not a birth key: it takes a slot
+/// after them that no other key has, and it may be absent there.
 #[test]
 fn a_key_one_record_adds_is_not_read_at_a_shared_slot() {
     let b = "module.extra = 1;\nexports.extra = module.extra;\n";
     let (_dir, _names, pf) = solve(&[("b.js", b), ("c.js", C), ("a.js", A)]);
     let dump = pf.dump_text();
     let support = support_index(&pf);
-    let extra: Vec<_> = pf
-        .sites
+    let with_extra: Vec<_> = pf
+        .templates
         .iter()
-        .filter(|s| s.module != support && s.key == "extra" && !s.is_call && !s.access.is_store())
-        .filter(|s| s.receivers.iter().any(|r| r.contains("__AnonShape_")))
+        .filter(|t| t.birth_keys.iter().any(|k| k == "__perry_cjs_record"))
+        .filter(|t| t.fields.iter().any(|f| f.key == "extra"))
         .collect();
-    assert!(!extra.is_empty(), "{dump}");
-    for s in extra {
-        assert!(
-            !proven(&s.verdict),
-            "an added record key was proven\n{dump}"
-        );
-    }
+    let [record] = with_extra[..] else {
+        panic!("one record has the added key\n{dump}");
+    };
+    let extra = record.fields.iter().find(|f| f.key == "extra").unwrap();
+    assert!(!extra.definite, "an added key is never definite\n{dump}");
+    let slot = extra.slot.expect("the added key has a slot");
+    assert_eq!(
+        record
+            .fields
+            .iter()
+            .filter(|f| f.slot == Some(slot))
+            .count(),
+        1,
+        "the added key shares slot {slot}\n{dump}"
+    );
     // The records' shared keys stay proven around it.
     assert!(
         pf.sites
