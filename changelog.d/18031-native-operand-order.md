@@ -1,0 +1,1 @@
+The arguments of a call that Perry implements itself run in source order when one of them is an `await` or a `yield`: `list.indexOf(a(), await b())`, `JSON.stringify(a(), await b())`, `Reflect.set(o(), await k(), v())` and every other form (#17827). Before, the awaited argument ran first.

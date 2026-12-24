@@ -495,6 +495,9 @@ pub struct BindingFacts {
     /// Number it holds is an integer, never `-0`, in `[lo, hi]`. `None`: no
     /// such bound. Read beside `prims` and `other`.
     pub int_range: Option<(i64, i64)>,
+    /// Without `int_range`: the interval of its shared node, where only
+    /// instance copies lack one. No proof, a price input (`int_webs`).
+    pub price_range: Option<(i64, i64)>,
     /// It holds only strings and ordinary Array births: its `length` is a
     /// Number (a String's code-unit count, an Array's non-configurable
     /// `length`), whatever its declared type says.
@@ -1209,6 +1212,12 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.indexed_owner = indexed_owner(g, nodes);
     if !unbounded {
         out.int_range = Some((range.lo, range.hi));
+    } else if let Some(shared) = nodes
+        .first()
+        .map(|&n| m.nodes[n as usize].range)
+        .filter(|r| !r.is_top() && !r.is_empty())
+    {
+        out.price_range = Some((shared.lo, shared.hi));
     }
     out.const_length = const_length(m, nodes);
     out.bodies = bodies_with_contracts(g, nodes);

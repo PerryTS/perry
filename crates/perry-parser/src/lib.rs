@@ -10,7 +10,11 @@ use perry_diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, FileId, SourceC
 use std::path::Path;
 use swc_common::{input::StringInput, sync::Lrc, BytePos, FileName, SourceMap};
 use swc_ecma_ast::{Module, ModuleItem, Program, Script};
-use swc_ecma_parser::{lexer::Lexer, EsSyntax, Parser, Syntax, TsSyntax};
+use swc_ecma_parser::{
+    error::{Error, SyntaxError},
+    lexer::Lexer,
+    EsSyntax, Parser, Syntax, TsSyntax,
+};
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
 pub mod defines;
@@ -68,7 +72,7 @@ pub fn parse_typescript_with_cache(
     );
     let mut diagnostics = Diagnostics::new();
 
-    let (mut module, mut parser) =
+    let (mut module, errors) =
         parse_source_file_with_typescript_fallback(&source_file, filename, &parse_source).map_err(
             |e| {
                 // Convert SWC error to our diagnostic
@@ -83,7 +87,7 @@ pub fn parse_typescript_with_cache(
         )?;
     normalized.remap_module_spans(&mut module, source_file.start_pos);
     // Collect recoverable errors as warnings
-    for error in parser.take_errors() {
+    for error in errors {
         let span = normalized.perry_span(error.span(), source_file.start_pos, file_id);
         diagnostics.push(
             Diagnostic::warning(
@@ -133,12 +137,12 @@ pub fn parse_typescript_with_warnings(
         parse_source.clone(),
     );
 
-    let (mut module, mut parser) =
+    let (mut module, errors) =
         parse_source_file_with_typescript_fallback(&source_file, filename, &source_file.src)
             .map_err(|e| anyhow::anyhow!("Parse error: {:?}", e))?;
     normalized.remap_module_spans(&mut module, source_file.start_pos);
     // Check for recoverable errors
-    for error in parser.take_errors() {
+    for error in errors {
         warnings.push(format!("Parse warning: {:?}", error));
     }
 
@@ -158,25 +162,26 @@ fn parser_for_source_file_with_syntax<'a>(
     Parser::new_from(lexer)
 }
 
-fn parse_source_file_with_typescript_fallback<'a>(
-    source_file: &'a swc_common::SourceFile,
+/// The module and the errors the parser recovered from.
+fn parse_source_file_with_typescript_fallback(
+    source_file: &swc_common::SourceFile,
     filename: &str,
     source: &str,
-) -> swc_ecma_parser::PResult<(Module, Parser<Lexer<'a>>)> {
+) -> swc_ecma_parser::PResult<(Module, Vec<Error>)> {
     let syntax = syntax_for_filename(filename);
     let is_typescript = matches!(syntax, Syntax::Typescript(_));
     let mut parser = parser_for_source_file_with_syntax(source_file, syntax);
 
     match parse_module_or_script(&mut parser, filename) {
-        Ok(module) => Ok((module, parser)),
+        Ok(parsed) => Ok(parsed),
         Err(first_error) => {
             if !is_typescript && source_looks_like_typescript(source) {
                 let mut retry_parser = parser_for_source_file_with_syntax(
                     source_file,
                     typescript_syntax_for_filename(filename),
                 );
-                if let Ok(module) = parse_module_or_script(&mut retry_parser, filename) {
-                    return Ok((module, retry_parser));
+                if let Ok(parsed) = parse_module_or_script(&mut retry_parser, filename) {
+                    return Ok(parsed);
                 }
             }
             Err(first_error)
@@ -339,15 +344,25 @@ fn source_looks_like_typescript(source: &str) -> bool {
 fn parse_module_or_script(
     parser: &mut Parser<Lexer<'_>>,
     filename: &str,
-) -> swc_ecma_parser::PResult<Module> {
-    if should_parse_unambiguous_program(filename) {
+) -> swc_ecma_parser::PResult<(Module, Vec<Error>)> {
+    let module = if should_parse_unambiguous_program(filename) {
         // Let SWC's lexer and parser identify real top-level module items. In
         // particular, this keeps template expressions, nested templates, and
         // regex literals synchronized without maintaining a second partial
         // JavaScript lexer here.
-        parser.parse_program().map(program_to_module)
+        parser.parse_program().map(program_to_module)?
     } else {
-        parser.parse_module()
+        parser.parse_module()?
+    };
+    let mut errors = parser.take_errors();
+    // The parser recovers from a body the source ends in, as if it were
+    // closed. That program is not the one that was written: `for (;;) {` runs
+    // for ever.
+    match errors.iter().position(
+        |error| matches!(error.kind(), SyntaxError::Expected(_, found) if found == "<eof>"),
+    ) {
+        Some(index) => Err(errors.swap_remove(index)),
+        None => Ok((module, errors)),
     }
 }
 
@@ -963,6 +978,26 @@ pub fn swc_span_to_span(swc_span: swc_common::Span, file_id: FileId) -> Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_the_source_ends_in_is_an_error() {
+        let open = [
+            "{",
+            "for (;;) {",
+            "function f() {",
+            "class A {",
+            "switch (1) {",
+            "try {",
+            "if (1) { a(); ",
+            "() => {",
+        ];
+        for source in open {
+            for file in ["open.cjs", "open.ts"] {
+                assert!(parse_typescript(source, file).is_err(), "{file}: {source}");
+            }
+        }
+        assert!(parse_typescript("{} class A {} '{'", "closed.cjs").is_ok());
+    }
 
     /// The gates in front of the two normalizer scans must only skip sources
     /// the scans would leave untouched: running the scan itself on each of

@@ -112,10 +112,6 @@ pub(crate) fn ensure_gc_scanner_registered() {
     GC_REGISTERED.call_once(|| {
         perry_ffi::agent_post::register_retire_hook(retire_transport_edges);
         unsafe extern "C" {
-            fn js_register_http_incoming_body_reader(f: unsafe extern "C" fn(f64) -> f64);
-        }
-        unsafe { js_register_http_incoming_body_reader(request::incoming_body_reader) };
-        unsafe extern "C" {
             fn js_register_http_incoming_read_hook(f: unsafe extern "C" fn(f64));
         }
         unsafe { js_register_http_incoming_read_hook(incoming_read) };
@@ -200,6 +196,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
             for promise in server.bun_promises.iter_mut() {
                 promise.scan(visitor);
             }
+            for stream in server.bun_streams.iter_mut() {
+                stream.scan(visitor);
+            }
         }
         visitor.visit_i64_slot(&mut server.handler);
         visitor.visit_i64_slot(&mut server.bun_error_handler);
@@ -272,29 +271,20 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         {
             visitor.visit_i64_slot(cb);
         }
-    });
-    iter_handles_of_mut::<Http2SessionHandle, _>(|session| {
-        if session.owner_agent == perry_ffi::agent_post::current_agent() {
-            visitor.visit_nanbox_f64_slot(&mut session.socket_value);
-        }
-        scan_listener_roots(&mut session.listeners, visitor);
-        for cb in session.close_callbacks.iter_mut() {
-            visitor.visit_i64_slot(cb);
-        }
-        for (_, cb) in session.ping_sent.iter_mut() {
-            visitor.visit_i64_slot(cb);
-        }
-        for (_, _, cb) in session.settings_sent.iter_mut() {
-            visitor.visit_i64_slot(cb);
-        }
-        visitor.visit_i64_slot(&mut session.timeout_callback);
-    });
-    iter_handles_of_mut::<Http2StreamHandle, _>(|stream| {
-        scan_listener_roots(&mut stream.listeners, visitor);
-        if let Some(exchange) = stream.exchange.as_mut() {
-            visitor.visit_nanbox_f64_slot(&mut exchange.error);
+        // The ids are not reissued while the response has them, which only a
+        // full mark decides.
+        if let Some((turnloop_route::ResponseConnection::H2Session(session), _)) =
+            sr.turnloop.filter(|_| full_mark)
+        {
+            for handle in [session, sr.h2_stream]
+                .into_iter()
+                .filter(|handle| *handle != 0)
+            {
+                visitor.visit_nanbox_f64_slot(&mut request::handle_to_pointer_f64(handle));
+            }
         }
     });
+    http2_server::parked::scan(visitor);
 
     // Closures parked in the HTTP/2 pending-event queue between a JS-side
     // `session.close/settings/ping(cb)` and the main-thread drain.
@@ -317,6 +307,7 @@ extern "C" fn retire_transport_edges(agent: u64) {
             server.request_class = undefined;
             server.with_client_errors(|errors| errors.clear());
             server.bun_promises.clear();
+            server.bun_streams.clear();
         }
     };
     iter_handles_of_mut::<HttpServer, _>(clear_server);
@@ -694,8 +685,7 @@ mod tests {
         response.held_end = Some(vec![(response::EndOf::Response, response_end_cb)]);
         let response_handle = register_handle(response);
 
-        let stream_handle =
-            super::http2_server::register_turnloop_stream_handle(0, 0, 0, Vec::new());
+        let stream_handle = super::http2_server::register_turnloop_stream_handle(0, 0, 0);
         super::http2_server::server_stream::attach_exchange(stream_handle, 0, 0, false);
         let stream_error = young_gc_value();
         super::http2_server::server_stream::set_error(stream_handle, Some(stream_error));
@@ -893,6 +883,34 @@ mod tests {
             let http = get_handle::<HttpServer>(handle).expect("http server");
             assert_nanbox_rewritten(pending_response, http.pending[0].response);
             assert_nanbox_rewritten(parked_response, http.in_flight[0].response);
+        }
+        drop_handle(handle);
+    }
+
+    #[test]
+    fn gc_mutable_scanner_rewrites_a_streamed_body() {
+        let _guard = GcTestGuard::new();
+        perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-http", scan_http_server_roots);
+        let [response, reader, controller, read] = std::array::from_fn(|_| young_gc_value());
+        let address = |value: f64| (value.to_bits() & crate::server::types::PTR_MASK) as i64;
+        let mut http = HttpServer::with_handler(0);
+        http.bun_streams.push_back(bun_server::BodyStream {
+            response,
+            reader,
+            controller,
+            read: address(read),
+        });
+        let handle = register_handle(http);
+
+        let _ = perry_runtime::gc::gc_collect_minor();
+
+        {
+            let http = get_handle::<HttpServer>(handle).expect("http server");
+            let stream = &http.bun_streams[0];
+            assert_nanbox_rewritten(response, stream.response);
+            assert_nanbox_rewritten(reader, stream.reader);
+            assert_nanbox_rewritten(controller, stream.controller);
+            assert_ne!(stream.read, address(read), "the read's address moved");
         }
         drop_handle(handle);
     }

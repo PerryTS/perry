@@ -37,6 +37,32 @@ pub(crate) fn try_append(receiver: f64, index: f64, value: f64) -> Option<f64> {
     }
 }
 
+/// `receiver[index] = value` where the element is a hole inside the array's
+/// length and its store has the slot (`new Array(n)`, filled in any order).
+/// Nothing on the prototype chain, no descriptor and no integrity level can
+/// see or refuse the new element, so `[[Set]]` only writes the slot. `false`
+/// leaves the receiver as it was. Allocates no managed object and runs no
+/// program code.
+pub(crate) fn try_fill_hole(receiver: f64, index: u32, value: f64) -> bool {
+    // SAFETY: the admission proves the live plain-array head, and nothing
+    // between it and the store allocates a managed object.
+    unsafe {
+        let Some(arr) = admitted_array(receiver) else {
+            return false;
+        };
+        if index >= (*arr).length
+            || index >= (*arr).capacity
+            || std::ptr::read(array_elements_ptr(arr).add(index as usize)) != crate::value::TAG_HOLE
+        {
+            return false;
+        }
+        // GC_STORE_AUDIT(BARRIERED): the resolved store performs the layout
+        // note and write barrier as part of the slot write.
+        store_array_slot_resolved(arr, index as usize, value, array_object_flags_resolved(arr));
+    }
+    true
+}
+
 /// The append of [`js_array_append_set`] to the head [`admitted_append`] gave.
 #[inline]
 unsafe fn append_admitted(arr: *mut ArrayHeader, receiver: f64, value: f64, current: f64) -> f64 {
@@ -92,6 +118,19 @@ unsafe fn append_admitted(arr: *mut ArrayHeader, receiver: f64, value: f64, curr
 
 #[inline]
 unsafe fn admitted_append(receiver: f64, index: f64) -> Option<*mut ArrayHeader> {
+    let arr = admitted_array(receiver)?;
+    if value_bits_to_number(index.to_bits()) != Some((*arr).length as f64)
+        || (*arr).length > (*arr).capacity
+    {
+        return None;
+    }
+    Some(arr)
+}
+
+/// The live head of a plain array that takes a new element by an ordinary
+/// store: extensible, no element descriptors, no index on its prototypes.
+#[inline]
+unsafe fn admitted_array(receiver: f64) -> Option<*mut ArrayHeader> {
     let bits = receiver.to_bits();
     if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
         return None;
@@ -120,8 +159,6 @@ unsafe fn admitted_append(receiver: f64, index: f64) -> Option<*mut ArrayHeader>
         || PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.load(std::sync::atomic::Ordering::Relaxed)
             & super::INDEX_INVALIDATED
             != 0
-        || value_bits_to_number(index.to_bits()) != Some((*arr).length as f64)
-        || (*arr).length > (*arr).capacity
     {
         return None;
     }

@@ -165,3 +165,33 @@ console.log(Child.m());",
         assert!(body.contains("@js_object_super_get("), "{body}");
     }
 }
+
+/// A constructor inlined into a static or an instance method reads the home of
+/// its own class, not the one of the method around the `new`.
+#[test]
+fn an_inlined_constructor_reads_its_own_home() {
+    let ir = emit(
+        "class Parent { get g() { return 1; } static get g() { return 2; } }
+class Child extends Parent { x = super.g; }
+class Maker { static s() { return new Child().x; } i() { return new Child().x; } }
+console.log(Maker.s(), new Maker().i());",
+    );
+    let mut bodies = static_bodies(&ir, "Maker", "s");
+    bodies.extend(
+        ir.split("\ndefine ")
+            .filter(|f| f.lines().next().is_some_and(|h| h.contains("__Maker__i("))),
+    );
+    let inlined: Vec<_> = bodies
+        .iter()
+        .filter(|body| body.contains("@js_object_super_get("))
+        .collect();
+    assert!(inlined.len() >= 2, "the constructor is not inlined\n{ir}");
+    for body in inlined {
+        let home = body.lines().find(|l| l.contains("@js_class_method_home("));
+        // An instance home, of the class value and not of a running closure.
+        assert!(home.is_some_and(|l| l.contains("i32 0")), "{body}");
+        assert!(body.contains("@js_class_value("), "{body}");
+        // Evaluated once: no lookup of the evaluation under construction.
+        assert!(!body.contains("@js_class_constructor_home("), "{body}");
+    }
+}

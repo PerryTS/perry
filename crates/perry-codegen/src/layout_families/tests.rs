@@ -94,6 +94,27 @@ fn own_member_reads_vote_at_their_declared_storage_slots() {
 }
 
 #[test]
+fn a_field_after_an_unnamed_entry_is_coloured_at_its_own_position() {
+    let source = r#"
+        class Computed { x = 1; ["k" + 1] = 0; y = 2; }
+        class Sub extends Computed { [Symbol.toStringTag] = "S"; w = 3; }
+        class Private { p = 1; #q = 2; r = 3; get() { return this.#q; } }
+        function read(o) { return o.x + o.y + o.w + o.p + o.r; }
+    "#;
+    let ast = perry_parser::parse_typescript(source, "colours.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "colours", "colours.ts").unwrap();
+    let layouts = colouring(&[&hir]);
+    for (key, slot) in [("x", 0), ("y", 2), ("w", 4), ("p", 0), ("r", 2)] {
+        assert_eq!(
+            layouts.colored(key).map(|(_, slot)| slot),
+            Some(slot),
+            "{key}"
+        );
+    }
+    assert!(layouts.colored("").is_none());
+}
+
+#[test]
 fn a_colour_tie_goes_to_the_key_more_layouts_hold() {
     // An enum object's members, each read once and held by one layout,
     // fill the budget; a key read as often but held by thirty layouts

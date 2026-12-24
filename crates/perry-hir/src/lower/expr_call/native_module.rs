@@ -7,6 +7,7 @@ use swc_ecma_ast as ast;
 
 use super::reflect_args::{take_reflect_ktp_args, take_reflect_kvtp_args, take_reflect_tp_args};
 use crate::ir::*;
+use crate::types::Type;
 
 use super::super::{is_generator_call_expr, lower_expr, LoweringContext};
 use super::os::user_info_expr_for_call;
@@ -345,10 +346,7 @@ pub(super) fn builtin_sync_reachable(ctx: &LoweringContext) -> bool {
         })
 }
 
-pub(super) fn namespace_call_needs_esm_binding(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
-    let ast::Expr::Member(member) = unwrap_ts_wrappers(callee) else {
-        return false;
-    };
+fn namespace_call_needs_esm_binding(ctx: &LoweringContext, member: &ast::MemberExpr) -> bool {
     let ast::Expr::Ident(local) = unwrap_ts_wrappers(&member.obj) else {
         return false;
     };
@@ -358,17 +356,14 @@ pub(super) fn namespace_call_needs_esm_binding(ctx: &LoweringContext, callee: &a
     is_node_core(module) && module != "module" && builtin_sync_reachable(ctx)
 }
 
-/// NXCALL3: is `callee` a member of a node-core namespace (`path.join`,
+/// NXCALL3: is `member` a member of a node-core namespace (`path.join`,
 /// `path.posix.join`, `fsp.readFile`, `require("fs").statSync`) that the
 /// program may replace (`patched_builtins::node_member_patched`: a program
 /// store, delete or `Object.assign` target anywhere in the program, directly
 /// or through a namespace it handed on)? The
 /// native arms would bind the built-in and ignore the replacement, so the call
 /// reads the member and calls what it holds.
-pub(super) fn node_namespace_call_patched(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
-    let ast::Expr::Member(member) = unwrap_ts_wrappers(callee) else {
-        return false;
-    };
+fn node_namespace_call_patched(ctx: &LoweringContext, member: &ast::MemberExpr) -> bool {
     let Some(name) = super::static_call_prop_name(&member.prop) else {
         return false;
     };
@@ -392,6 +387,86 @@ pub(super) fn node_namespace_call_patched(ctx: &LoweringContext, callee: &ast::E
         }
     }
     patched
+}
+
+/// The callee `member` of a node-core namespace call when the program may have
+/// replaced it. The receiver stands in a sequence: codegen binds
+/// `<native module>.member(..)` by the names alone, and this form keeps the
+/// read and the `this` value. A member of an `import * as ns` lowers to its
+/// ESM cell, which no name binds.
+pub(in crate::lower) fn written_node_member_callee(
+    ctx: &mut LoweringContext,
+    member: &ast::MemberExpr,
+) -> Result<Option<Expr>> {
+    if !namespace_call_needs_esm_binding(ctx, member) && !node_namespace_call_patched(ctx, member) {
+        return Ok(None);
+    }
+    fn roots_native_module(e: &Expr) -> bool {
+        match e {
+            Expr::NativeModuleRef(_) => true,
+            Expr::PropertyGet { object, .. } => roots_native_module(object),
+            _ => false,
+        }
+    }
+    Ok(Some(
+        match super::super::expr_member::lower_member(ctx, member)? {
+            Expr::PropertyGet {
+                object,
+                property,
+                byte_offset,
+                ..
+            } if roots_native_module(&object) => Expr::PropertyGet {
+                object: Box::new(Expr::Sequence(vec![Expr::Number(0.0), *object])),
+                property,
+                byte_offset,
+                byte_end: member.span.hi.0,
+            },
+            other => other,
+        },
+    ))
+}
+
+/// `ns.member` of an `import * as ns` from a node-core module whose default
+/// object the program writes: the member's ESM cell, which keeps the function
+/// it held until `syncBuiltinESMExports()`.
+pub(in crate::lower) fn written_module_namespace_member(
+    ctx: &LoweringContext,
+    member: &ast::MemberExpr,
+) -> Option<Expr> {
+    let ast::Expr::Ident(local) = unwrap_ts_wrappers(&member.obj) else {
+        return None;
+    };
+    let local = local.sym.as_ref();
+    if !ctx.native_namespace_imports.contains(local) {
+        return None;
+    }
+    let (module, None) = ctx.lookup_native_module(local)? else {
+        return None;
+    };
+    let name = super::static_call_prop_name(&member.prop)?;
+    let name: &str = name.as_ref();
+    if !is_node_core(module)
+        || name == "default"
+        || !(crate::patched_builtins::node_member_patched(module, &[name])
+            || builtin_sync_reachable(ctx))
+    {
+        return None;
+    }
+    Some(Expr::Call {
+        callee: Box::new(Expr::ExternFuncRef {
+            name: "js_native_module_named_esm_export_value".to_string(),
+            param_types: vec![Type::String, Type::String],
+            return_type: Type::Any,
+        }),
+        args: vec![
+            Expr::String(module.to_string()),
+            Expr::String(name.to_string()),
+        ],
+        type_args: Vec::new(),
+        byte_offset: 0,
+        byte_end: 0,
+        callee_text: None,
+    })
 }
 
 /// The module and member path of a namespace value the native arms treat as a

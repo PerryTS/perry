@@ -1,0 +1,1 @@
+`child_process.execFile(file, callback)` calls its callback, and options given without an argument list are used: `cwd`, `env`, `encoding` and `timeout` were ignored. The same holds for `execFileSync(file, options)`, and `util.promisify(execFile)` uses its options.

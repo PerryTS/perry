@@ -1,0 +1,1 @@
+- A `for` loop behind a `return`, `break` or `throw` inside another loop no longer keeps the compiler from finishing.

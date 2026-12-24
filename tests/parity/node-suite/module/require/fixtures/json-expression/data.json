@@ -1,0 +1,1 @@
+{ "name": "sample", "version": "3.2.1", "list": [1, { "deep": true }] }

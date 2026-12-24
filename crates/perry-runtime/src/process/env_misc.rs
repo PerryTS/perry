@@ -15,8 +15,6 @@ use crate::value::JSValue;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static PROCESS_UNCAUGHT_CAPTURE_CALLBACK_SET: AtomicBool = AtomicBool::new(false);
-
 /// `process.ref(t)` / `process.unref(t)` for a `Timeout`/`Immediate` handle.
 ///
 /// The JS-visible timer handle is an ordinary object carrying its registry id in
@@ -42,38 +40,44 @@ pub extern "C" fn js_process_unref(value: f64) -> f64 {
     undefined_value()
 }
 
-fn throw_uncaught_capture_callback_type_error(value: f64) -> ! {
-    let message = format!(
-        "The \"fn\" argument must be of type function or null. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+/// The closure of a capture callback, or Node's `ERR_INVALID_ARG_TYPE`.
+fn uncaught_capture_callback(value: f64, expected: &str) -> *const ClosureHeader {
+    if !is_function_value(value) {
+        let message = format!(
+            "The \"fn\" argument must be of type {expected}. Received {}",
+            crate::fs::validate::describe_received(value)
+        );
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    }
+    crate::os::os_process_emitter::listener_lookup_ptr(value.to_bits() as i64)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_has_uncaught_exception_capture_callback() -> f64 {
-    bool_value(PROCESS_UNCAUGHT_CAPTURE_CALLBACK_SET.load(Ordering::SeqCst))
+    bool_value(crate::os::os_process_emitter::has_uncaught_capture())
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_set_uncaught_exception_capture_callback(callback: f64) -> f64 {
-    let jv = JSValue::from_bits(callback.to_bits());
-    if jv.is_null() {
-        PROCESS_UNCAUGHT_CAPTURE_CALLBACK_SET.store(false, Ordering::SeqCst);
+    if JSValue::from_bits(callback.to_bits()).is_null() {
+        crate::os::os_process_emitter::set_uncaught_capture(std::ptr::null());
         return undefined_value();
     }
-    if !is_function_value(callback) {
-        throw_uncaught_capture_callback_type_error(callback);
+    let callback = uncaught_capture_callback(callback, "function or null");
+    if crate::os::os_process_emitter::has_uncaught_capture() {
+        crate::fs::validate::throw_error_with_code(
+            "`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active",
+            "ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET",
+        );
     }
-    PROCESS_UNCAUGHT_CAPTURE_CALLBACK_SET.store(true, Ordering::SeqCst);
+    crate::os::os_process_emitter::set_uncaught_capture(callback);
     undefined_value()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_add_uncaught_exception_capture_callback(callback: f64) -> f64 {
-    if !is_function_value(callback) {
-        throw_uncaught_capture_callback_type_error(callback);
-    }
+    let callback = uncaught_capture_callback(callback, "function");
+    crate::os::os_process_emitter::add_uncaught_capture(callback);
     undefined_value()
 }
 

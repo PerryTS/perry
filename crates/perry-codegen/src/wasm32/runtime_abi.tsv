@@ -422,6 +422,7 @@ js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
 js_async_module_configure	void	i64,i64,i64,i64,i64,i64
 js_async_module_entry	void	i64
+js_async_module_entry_reporting	void	i64,i32s
 js_async_module_import	f64	i64
 js_async_module_require	void	i64
 js_async_module_visit	void	i64,i64,i64
@@ -771,8 +772,12 @@ js_bun_gc	f64	f64
 js_bun_generate_heap_snapshot	f64	f64,f64
 js_bun_glob_new	f64	f64
 js_bun_hash	f64	f64,f64
-js_bun_http_request_from_json	f64	ptr,ptr,usize
+js_bun_http_body_cancel	void	f64
+js_bun_http_body_read	ptr	f64
+js_bun_http_body_take	i32s	ptr,ptr,ptr
+js_bun_http_request_from_json	f64	ptr,ptr,usize,f64
 js_bun_http_response_body_error	f64	f64
+js_bun_http_response_reader	f64	f64
 js_bun_http_response_snapshot_json	ptr	f64
 js_bun_jsc_heap_stats	f64	f64
 js_bun_platform_enabled	i32s	
@@ -870,6 +875,7 @@ js_class_capture_value_for_receiver	f64	f64,i32u,i32u
 js_class_capture_value_or	f64	i32u,i32u,f64
 js_class_computed_field_key	f64	f64,i32u,ptr,usize
 js_class_constructor_called	f64	ptr,i64
+js_class_constructor_home	f64	i32u
 js_class_direct_method_owner	f64	f64,i32u
 js_class_env_current	f64	f64,i32u
 js_class_env_evaluate	void	i32u,f64,f64
@@ -2327,6 +2333,7 @@ js_native_call_method_str_key	f64	f64,i64,ptr,usize
 js_native_call_method_text	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_call_method_value	f64	f64,f64,ptr,usize
 js_native_call_method_value_apply	f64	f64,f64,i64
+js_native_call_method_value_apply_text	f64	f64,f64,i64,ptr
 js_native_call_method_value_text	f64	f64,f64,ptr,usize,ptr
 js_native_call_value	f64	f64,i64,ptr,usize
 js_native_handle_dispose	i32s	f64
@@ -2559,7 +2566,6 @@ js_node_http_im_on	f64	i64,ptr,i64
 js_node_http_im_once	f64	i64,ptr,i64
 js_node_http_im_pause	void	i64
 js_node_http_im_pause_self	i64	i64
-js_node_http_im_raw_body	f64	i64
 js_node_http_im_raw_headers_json	ptr	i64
 js_node_http_im_raw_trailers_json	ptr	i64
 js_node_http_im_read	f64	i64,f64
@@ -3187,6 +3193,7 @@ js_perry_net_link_pipe_listen	i32s	ptr,usize,ptr,usize,i32u,ptr
 js_perry_net_link_queued_bytes	usize	ptr,usize
 js_perry_net_link_read_start	i32s	ptr,usize,ptr
 js_perry_net_link_read_stop	i32s	ptr,usize,ptr
+js_perry_net_link_reset_on_close	i32s	ptr,usize
 js_perry_net_link_retained_bytes	usize	ptr,usize
 js_perry_net_link_set_ref	i32s	ptr,usize,i32s
 js_perry_net_link_set_route	i32s	ptr,usize,i32s,ptr
@@ -3566,7 +3573,7 @@ js_readable_stream_pipe_through_validate	f64	f64,f64,f64,f64
 js_readable_stream_pipe_to	ptr	f64,f64,f64
 js_readable_stream_subclass_init	f64	f64,ptr,usize
 js_readable_stream_tee	f64	f64
-js_readable_stream_values	f64	f64
+js_readable_stream_values	f64	f64,f64
 js_reader_cancel	ptr	f64,f64
 js_reader_closed	ptr	f64
 js_reader_read	ptr	f64
@@ -3715,7 +3722,6 @@ js_register_handle_property_set_dispatch	void	ptr
 js_register_handle_property_set_dispatch_extension	void	ptr
 js_register_handle_prototype_dispatch	void	ptr
 js_register_http_client_handle_kind_probe	void	ptr
-js_register_http_incoming_body_reader	void	ptr
 js_register_http_incoming_read_hook	void	ptr
 js_register_http_server_handle_kind_probe	void	ptr
 js_register_jsx_render_stream	void	ptr
@@ -3812,6 +3818,7 @@ js_response_static_redirect	f64	ptr,f64
 js_response_subclass_init	f64	f64,f64,f64
 js_response_text_stream	f64	f64
 js_run_agent_pumps	i32s	
+js_run_entry	void	i64,i32s
 js_run_module_init_catching	void	i64
 js_run_module_init_guarded	void	i64,i64
 js_run_stdlib_pump	void	
@@ -4413,6 +4420,8 @@ js_text_encoding_stream_new	f64
 js_this_coerce_sloppy	f64	f64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
+js_thread_global_read_refused	void	f64,ptr,i32u
+js_thread_global_write_refused	void	ptr,i32u
 js_thread_has_pending	i32s	
 js_thread_parallel_filter	f64	f64,f64
 js_thread_parallel_filter_with_literals	f64	f64,f64,i64
@@ -5398,6 +5407,7 @@ perry_component_frame_task_ready	i32s	ptr
 perry_component_frame_task_resume	i32s	ptr,ptr,ptr
 perry_component_frame_u64	i32u	ptr,i64
 perry_create_family	f64	ptr,f64
+perry_current_agent	i64	
 perry_date_install_host_timezone_v1	i32u	ptr
 perry_date_timezone_changed_v1	void	
 perry_debug_trace_init	void	i64,ptr,i64

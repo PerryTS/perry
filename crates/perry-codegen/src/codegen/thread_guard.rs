@@ -1,0 +1,161 @@
+//! File-level variables under perry/thread agents: the run-time guards.
+//!
+//! A file-level binding (or a class static field) is one process-wide slot. A
+//! worker that stores into it hands the main thread a pointer into the
+//! worker's heap; a worker that loads a heap value out of it holds a pointer
+//! into the main thread's. `perry`'s `thread_reach` refuses both at compile
+//! time where the call is resolved; everything else is refused here, by a
+//! named TypeError on the worker.
+//!
+//! Every generated load and store goes through `LlBlock::push_inst`, which asks
+//! the module's [`ThreadGuards`] about the slot it names. So a lowering cannot
+//! forget the guard, and a module without guards emits nothing. A store is
+//! guarded before it happens, a load on the very word the code goes on to use.
+//!
+//! The guard is a small module-local body inlined before statepoints: is the
+//! word a heap value (loads), is the current agent
+//! (`perry-runtime/src/agent.rs`) a worker, and only then a cold call that
+//! throws. It never collects, so it is no safepoint for the code around it.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::function::LlFunction;
+use crate::module::LlModule;
+use crate::types::{DOUBLE, I1, I32, I64, PTR, VOID};
+
+/// Prefix of the guard bodies.
+pub(crate) const PREFIX: &str = "perry_thread_guard_";
+const WRITE: &str = "perry_thread_guard_write";
+const READ: &str = "perry_thread_guard_read";
+const READ_OBJECT: &str = "perry_thread_guard_read_object";
+const AGENT: &str = "PERRY_CURRENT_AGENT";
+
+/// What a load of a slot must refuse on a worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadGuard {
+    /// Nothing: a proven immediate, a SharedArrayBuffer, or a String/BigInt no
+    /// code reassigns.
+    Free,
+    /// Every heap value.
+    Heap,
+    /// Objects. Class static fields: a String/BigInt there has no transfer
+    /// plan (`global_transfer`), and most are constants.
+    Object,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SlotGuard {
+    read: ReadGuard,
+    /// The string constant with the variable's name, and its length.
+    name: String,
+    len: usize,
+}
+
+/// The guarded slots of one module by symbol (with `@`). Compile-time data.
+pub(crate) type ThreadGuards = Rc<RefCell<HashMap<String, SlotGuard>>>;
+
+/// Guards apply where slots are shared between agents: perry/thread agents
+/// exist, no Worker makes the slots thread-local, and the target has threads.
+pub(crate) fn enabled(thread_agents: bool, workers: bool, triple: &str) -> bool {
+    super::global_transfer::enabled(thread_agents, workers) && !triple.starts_with("wasm32")
+}
+
+impl SlotGuard {
+    pub(crate) fn new(llmod: &mut LlModule, what: &str, read: ReadGuard) -> Self {
+        let (name, len) = llmod.add_string_constant(what);
+        Self { read, name, len }
+    }
+
+    pub(crate) fn before_store(&self) -> (&'static str, Vec<(crate::types::LlvmType, String)>) {
+        (WRITE, self.name_args())
+    }
+
+    pub(crate) fn after_load(
+        &self,
+        value: &str,
+    ) -> Option<(&'static str, Vec<(crate::types::LlvmType, String)>)> {
+        let guard = match self.read {
+            ReadGuard::Free => return None,
+            ReadGuard::Heap => READ,
+            ReadGuard::Object => READ_OBJECT,
+        };
+        let mut args = vec![(DOUBLE, value.to_string())];
+        args.extend(self.name_args());
+        Some((guard, args))
+    }
+
+    fn name_args(&self) -> Vec<(crate::types::LlvmType, String)> {
+        vec![
+            (PTR, format!("@{}", self.name)),
+            (I32, self.len.to_string()),
+        ]
+    }
+}
+
+/// Define the guard bodies and turn the guards on for every function `llmod`
+/// defines from here on. `executable`: thread-locals are at a fixed offset from
+/// the thread pointer (`agent_ptr::program_tls_is_local_exec`).
+pub(crate) fn install(llmod: &mut LlModule, executable: bool) {
+    llmod.declare_function("js_thread_global_write_refused", VOID, &[PTR, I32]);
+    llmod.declare_function("js_thread_global_read_refused", VOID, &[DOUBLE, PTR, I32]);
+    if executable {
+        llmod.add_external_tls_global(AGENT, I64, "initialexec");
+    } else {
+        llmod.declare_function("perry_current_agent", I64, &[]);
+    }
+    for (name, tags) in [
+        (WRITE, &[][..]),
+        (READ, &["32765", "32767", "32762"][..]),
+        (READ_OBJECT, &["32765"][..]),
+    ] {
+        llmod.add_outlined_helper(body(name, tags, executable));
+    }
+    llmod.enable_thread_guards();
+}
+
+/// `tags`: the high 16 bits of the heap values to refuse (POINTER, STRING and
+/// BIGINT); empty for a store.
+fn body(name: &str, tags: &[&str], executable: bool) -> LlFunction {
+    let mut params = vec![(PTR, "%name".to_string()), (I32, "%len".to_string())];
+    if !tags.is_empty() {
+        params.insert(0, (DOUBLE, "%value".to_string()));
+    }
+    let mut f = LlFunction::new(name, VOID, params);
+    f.linkage = "linkonce_odr".into();
+    f.pre_statepoint_inline = true;
+    let b = f.create_block("entry");
+    if !tags.is_empty() {
+        let bits = b.bitcast_double_to_i64("%value");
+        let tag = b.lshr(I64, &bits, "48");
+        let mut heap = b.icmp_eq(I64, &tag, tags[0]);
+        for other in &tags[1..] {
+            let is = b.icmp_eq(I64, &tag, other);
+            heap = b.or(I1, &heap, &is);
+        }
+        b.cond_br(&heap, "agent.1", "pass.3");
+    } else {
+        b.br("agent.1");
+    }
+    let b = f.create_block("agent");
+    let agent = if executable {
+        b.load(I64, &format!("@{AGENT}"))
+    } else {
+        b.call_gc_leaf(I64, "perry_current_agent", &[])
+    };
+    let worker = b.icmp_ne(I64, &agent, "0");
+    b.cond_br(&worker, "refuse.2", "pass.3");
+    let b = f.create_cold_block("refuse");
+    let (callee, value) = if tags.is_empty() {
+        ("js_thread_global_write_refused", "")
+    } else {
+        ("js_thread_global_read_refused", "double %value, ")
+    };
+    b.emit_raw(format!(
+        "call void @{callee}({value}ptr %name, i32 %len) cold \"gc-leaf-function\""
+    ));
+    b.br("pass.3");
+    f.create_block("pass").ret_void();
+    f
+}

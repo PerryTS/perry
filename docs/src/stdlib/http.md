@@ -180,6 +180,11 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code.
 - TLS options of an `https.Agent` win over the same options of the request.
+- A `secureContext` replaces the options that `tls.createSecureContext` takes, such
+  as `ca`, `cert`, `key` and the versions: the same options beside it do nothing.
+- `minVersion`, `maxVersion`, `secureProtocol`, `tls.DEFAULT_MIN_VERSION` and
+  `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
+  1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
 
 `socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
 receives have an `issuerCertificate`: the issuer among the certificates the
@@ -231,12 +236,18 @@ in the server's first context.
 allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
 starts such a server, which refuses every modern client.
 
+A client that leaves before the TLS handshake is finished is reported with
+`'tlsClientError'` (`ECONNRESET`), and one that does not finish it in
+`handshakeTimeout` milliseconds (120 seconds by default) is dropped with
+`ERR_TLS_HANDSHAKE_TIMEOUT`. The same holds for `tls.createServer`, where Node
+only reports the slow client and leaves its socket open.
+
 Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
 a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
 that Node refuses. These options are ignored, so a server that uses them to
-restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
-`secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
-`handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
+restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`
+and `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`).
+`honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
 `ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
 `key` with a `passphrase` throws.
 
@@ -257,6 +268,19 @@ server's. So do not rely on `SNICallback` to refuse clients.
 Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
+
+### `http2.connect(url)` and `session.request(headers)`
+
+A request stream reads and writes piece by piece, as in Node: each `write()`
+goes out when it is called, `write()` returns `false` and `'drain'` follows when
+the server does not keep up, and each `'data'` arrives as the server sends it. A
+paused reader holds the server back, so an unread response does not fill the
+memory. A reset gives `'aborted'` and, for a code other than `NO_ERROR` and
+`CANCEL`, an `'error'`, after the data that came before it.
+
+`server.close()` lets the open streams and the clients still in the TLS
+handshake finish. Not supported: `setMaxListeners()` keeps no limit, and a
+session `'error'` that nobody listens to does not end the program.
 
 ### WebSocket upgrade — `Server.on('upgrade', (req, wsId, head) => …)`
 
@@ -386,6 +410,12 @@ The body of a `Response`, a `Request` or a `fetch()` call sets its
 `multipart/form-data` with its boundary, a `Blob` or `File` its `type`, a
 `URLSearchParams` `application/x-www-form-urlencoded;charset=UTF-8`, and a
 string `text/plain;charset=UTF-8`. Bytes and streams give none.
+
+The body of a `Request` or a `Response` may be a `ReadableStream`, an async
+iterable or a Node stream, including the `req` of a `node:http` server. It is
+read when the body is consumed, up to its end, and an error of the stream, such
+as a client that aborts, rejects that read. `fetch()` reads such a body to its
+end before it sends the request.
 
 Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
 chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`

@@ -216,7 +216,8 @@ pub(crate) fn is_url_search_params_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::UrlSearchParamsNew(_) => true,
         Expr::LocalGet(id) => matches!(
             ctx.stable_local_type_proof(id),
-            Some(HirType::Named(name)) if name == "URLSearchParams"
+            Some(HirType::Named(name))
+                if name == "URLSearchParams" && !ctx.classes.contains_key(name)
         ),
         Expr::UrlGetSearchParams(_) => true,
         // `urlInstance.searchParams` — the HIR keeps this as a generic
@@ -229,7 +230,8 @@ pub(crate) fn is_url_search_params_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             if let Expr::LocalGet(id) = object.as_ref() {
                 return matches!(
                     ctx.stable_local_type_proof(id),
-                    Some(HirType::Named(name)) if name == "URL"
+                    Some(HirType::Named(name))
+                        if name == "URL" && !ctx.classes.contains_key(name)
                 );
             }
             matches!(object.as_ref(), Expr::UrlNew { .. })
@@ -257,7 +259,7 @@ pub(crate) fn class_name_extends_url_search_params(ctx: &FnCtx<'_>, name: &str) 
         }
         match ctx.classes.get(&c) {
             Some(cd) => {
-                if cd.extends_name.as_deref() == Some("URLSearchParams") {
+                if crate::lower_call::builtin_parent_name(ctx, cd) == Some("URLSearchParams") {
                     return true;
                 }
                 cur = cd.extends_name.clone();

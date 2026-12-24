@@ -954,7 +954,15 @@ fn compile_target(
                               owned_hir: perry_hir::Module,
                               opts: Result<perry_codegen::CompileOptions, String>|
      -> Result<NativeObjectArtifact, String> {
-        module_job::compile_module_job(&module_job_env, path, owned_hir, opts)
+        let result = module_job::compile_module_job(&module_job_env, path, owned_hir, opts);
+        // The summary of all failures waits for the last module; a large
+        // program reaches it long after this one.
+        if let Err(error) = &result {
+            if codegen_progress_enabled && total_codegen_modules > 1 {
+                eprintln!("[perry] codegen: module {} FAILED: {error}", path.display());
+            }
+        }
+        result
     };
     let compile_results = module_job::run_all(
         &module_pool,

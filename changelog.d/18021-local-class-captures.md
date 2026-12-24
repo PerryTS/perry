@@ -1,0 +1,1 @@
+A class in a function that reads a variable or class declared or written after it gets the current value, also from the second call of the function on. A use before the declaration throws the ReferenceError.

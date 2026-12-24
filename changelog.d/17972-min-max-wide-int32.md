@@ -1,0 +1,1 @@
+Fixed `Math.min` and `Math.max` of an integer sum past 2^31, or of an unsigned local, under a bitwise operator, as an index, or stored in an integer array: the operands were compared after wrapping to 32 bits.

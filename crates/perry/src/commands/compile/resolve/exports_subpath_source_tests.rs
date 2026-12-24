@@ -76,3 +76,20 @@ fn src_shorthand_applies_when_exports_does_not_name_the_subpath() {
     );
     assert_eq!(resolved(&pkg, "extra"), canonical(&pkg, "src/extra.ts"));
 }
+
+/// A JSON file under `src/` is not the source of the JavaScript of that name.
+#[test]
+fn a_json_file_is_no_source_of_a_published_module() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pkg = write_package(
+        dir.path(),
+        serde_json::json!({ ".": "./dist/index.js", "./data": "./dist/data.js" }),
+        &["dist/index.js", "dist/data.js"],
+    );
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(pkg.join("src/index.json"), "{}").unwrap();
+    std::fs::write(pkg.join("src/data.json"), "{}").unwrap();
+    for subpath in [None, Some("data")] {
+        assert_eq!(resolve_package_source_entry(&pkg, subpath), None);
+    }
+}

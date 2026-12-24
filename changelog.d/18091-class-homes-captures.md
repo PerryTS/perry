@@ -1,0 +1,5 @@
+- Fixed: `super.x` in a constructor or a field initializer read the static side of the parent, or another class, when the `new` was inside a method, and the parent of the first evaluation when the class was created more than once (`(B) => class extends B`).
+- Fixed: a computed member name with `await` or `yield` runs once.
+- Fixed: a class that uses a `catch` parameter sees the values assigned to it later, and a destructured `catch` parameter can be assigned.
+- Fixed: a function that a setter runs before a class of its block is declared throws a `ReferenceError` when it uses the class.
+- Fixed: `@dec @factory(dec = other)` calls the `dec` that was read before the factory ran.

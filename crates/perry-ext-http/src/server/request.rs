@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use perry_ffi::{
-    alloc_buffer, alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
 
 use crate::response_headers::is_single_value_header;
@@ -70,6 +70,8 @@ pub struct IncomingMessage {
     undecoded: Vec<u8>,
     /// How many bytes of `text`, or else of `body_bytes`, were read.
     read_at: usize,
+    /// The most that a `read(size)` waits for.
+    wanted: usize,
     /// `read()` ran. Node's compat request takes nothing from its stream
     /// before that; `waiting` is what came until then.
     pulled: bool,
@@ -162,6 +164,7 @@ impl IncomingMessage {
             text: None,
             undecoded: Vec::new(),
             read_at: 0,
+            wanted: 0,
             pulled: false,
             waiting: Vec::new(),
             flowing: None,
@@ -265,6 +268,49 @@ impl IncomingMessage {
                 crate::client_surface::take_decodable(&mut self.undecoded, &[], encoding, true);
             if !rest.is_empty() {
                 text.extend(utf16le(&rest, encoding));
+            }
+        }
+    }
+
+    /// Whether a stream with a window goes on receiving: its reader has less
+    /// than `ahead` bytes, or less than a `read(size)` asked for.
+    pub(crate) fn wants_more(&self, ahead: usize) -> bool {
+        self.unread_bytes() < ahead || self.unread() < self.wanted
+    }
+
+    fn unread_bytes(&self) -> usize {
+        self.buffer().0.len() - self.read_at
+    }
+
+    /// Append what came of a body that arrives in pieces.
+    fn push_data(&mut self, bytes: &[u8]) {
+        const COMPACT: usize = 64 * 1024;
+        let read = self.read_at;
+        if read > 0 && (self.unread_bytes() == 0 || read >= COMPACT) {
+            self.text
+                .as_mut()
+                .unwrap_or(&mut self.body_bytes)
+                .drain(..read);
+            self.read_at = 0;
+        }
+        match (&mut self.text, self.encoding.as_deref()) {
+            (Some(text), Some(encoding)) => {
+                let ready = crate::client_surface::take_decodable(
+                    &mut self.undecoded,
+                    bytes,
+                    encoding,
+                    false,
+                );
+                if !ready.is_empty() {
+                    text.extend(utf16le(&ready, encoding));
+                }
+            }
+            _ => {
+                self.body_bytes.extend_from_slice(bytes);
+                self.decode();
+                if self.text.is_some() {
+                    self.body_bytes = Vec::new();
+                }
             }
         }
     }
@@ -615,53 +661,6 @@ pub extern "C" fn js_node_http_im_readable(handle: i64) -> i32 {
         .unwrap_or(0)
 }
 
-/// `req.rawBody` — the fully-collected request body as a `Buffer`.
-///
-/// Perry's HTTP server buffers the entire request body before invoking the
-/// handler (`req.collect().await`), so the bytes are available synchronously
-/// here. `@hono/node-server` checks `"rawBody" in incoming && incoming.rawBody
-/// instanceof Buffer` and, when present, builds the `Request` body from it via a
-/// synchronous single-chunk `ReadableStream` — avoiding the data-less
-/// `Readable.toWeb(incoming)` stub path (the #1540 Node↔WHATWG stream gap).
-/// Exposing it makes `await c.req.text()` / `.json()` / `.formData()` on a POST
-/// resolve to the real body instead of an empty/garbage value. Returns an empty
-/// Buffer when there is no body (harmless: node-server only consults it for
-/// non-GET/HEAD methods).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_raw_body(handle: i64) -> f64 {
-    let bytes = message(handle)
-        .map(|im| im.body_bytes.clone())
-        .unwrap_or_default();
-    let buf = alloc_buffer(&bytes);
-    if buf.is_null() {
-        f64::from_bits(crate::server::types::TAG_UNDEFINED)
-    } else {
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-    }
-}
-
-/// The body reader perry-ext-http registers with the runtime
-/// (`js_register_http_incoming_body_reader`) for fetch's `new Request(url,
-/// { body: req })`: a server request's buffered body as a Buffer, or
-/// `undefined` for any other value. The body stays buffered for the request's
-/// own readers.
-pub(crate) unsafe extern "C" fn incoming_body_reader(value: f64) -> f64 {
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    if !JsValue::from_bits(value.to_bits()).is_pointer() {
-        return undefined;
-    }
-    let handle = (value.to_bits() & crate::server::types::PTR_MASK) as i64;
-    let Some(im) = message(handle) else {
-        return undefined;
-    };
-    let buf = alloc_buffer(&im.body_bytes);
-    if buf.is_null() {
-        undefined
-    } else {
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-    }
-}
-
 /// `req.signal` — lazily-created AbortSignal for the request lifetime.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_signal(handle: i64) -> f64 {
@@ -993,7 +992,7 @@ pub(crate) fn move_last_listener_first(handle: i64, event: &str) {
 }
 
 /// The callback a [`create_im_once_wrapper`] closure stands for.
-fn once_target(listener: i64) -> Option<i64> {
+pub(crate) fn once_target(listener: i64) -> Option<i64> {
     let closure = listener as *const RawClosureHeader;
     // SAFETY: A listener is a live closure: the scanner of the request's
     // listeners keeps it.
@@ -1041,10 +1040,9 @@ pub unsafe extern "C" fn js_node_http_im_once(
     }
 }
 
-/// A server request's `once` listener: a one-argument closure that removes
-/// itself from the request's listener list, then calls the user callback.
-/// The listener emitters call it with the event's own arguments (`'data'`
-/// passes the chunk, `'end'` none) through the fixed-arity entry.
+/// A `once` listener of a server request or an HTTP/2 object: a closure that
+/// removes itself from the listener list, then calls the user callback with
+/// the event's own arguments.
 pub(crate) fn create_im_once_wrapper(handle: i64, event: &str, callback: i64) -> i64 {
     if callback == 0 {
         return 0;
@@ -1079,12 +1077,14 @@ pub(crate) fn create_im_once_wrapper(handle: i64, event: &str, callback: i64) ->
 pub(crate) const STREAM_TIMEOUT: &str = "stream timeout";
 
 static IM_ONCE_WRAPPER_INFO: perry_ffi::JsFunctionInfo =
-    perry_ffi::JsFunctionInfo::of(im_once_wrapper as perry_ffi::JsBody1);
+    perry_ffi::JsFunctionInfo::of(im_once_wrapper as perry_ffi::JsBody3);
 
 extern "C" fn im_once_wrapper(
     closure: *const RawClosureHeader,
     this: perry_ffi::JsThis,
     arg0: f64,
+    arg1: f64,
+    arg2: f64,
 ) -> f64 {
     let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
     unsafe {
@@ -1098,11 +1098,12 @@ extern "C" fn im_once_wrapper(
         let scope = perry_ffi::TransientRootScope::enter();
         let callback = scope.root_addr(callback);
         let this = scope.root_nanbox(this.as_f64());
-        let arg0 = scope.root_nanbox(arg0);
+        let args = [arg0, arg1, arg2].map(|arg| scope.root_nanbox(arg));
         let removed = remove_listener(handle, &event, wrapper)
-            || crate::server::http2_server::server_stream::remove_own(handle, &event, wrapper);
+            || crate::server::http2_server::emitter::remove(handle, &event, wrapper);
         let callback = callback.get();
-        let (this, arg0) = (perry_ffi::JsThis::from_f64(this.get()), arg0.get());
+        let this = perry_ffi::JsThis::from_f64(this.get());
+        let [arg0, arg1, arg2] = args.map(|arg| arg.get());
         if !removed || callback == 0 {
             return undefined;
         }
@@ -1111,7 +1112,12 @@ extern "C" fn im_once_wrapper(
             return undefined;
         }
         match event.as_str() {
-            "end" | "close" | "drain" | "timeout" | STREAM_TIMEOUT => callback.call0(this),
+            "end" | "close" | "drain" | "finish" | "timeout" | STREAM_TIMEOUT => {
+                callback.call0(this)
+            }
+            "response" | "headers" | "trailers" | "goaway" => {
+                callback.call3(this, arg0, arg1, arg2)
+            }
             _ => callback.call1(this, arg0),
         }
     }
@@ -1230,6 +1236,10 @@ fn read(handle: i64, size: f64) -> f64 {
     if units == 0 {
         if !im.ended {
             im.need_readable = true;
+            im.wanted = im.wanted.max(size.max(0.0) as usize);
+            if im.h2_stream != 0 {
+                crate::server::http2_server::client_stream::grant(im.h2_stream);
+            }
         } else if length == 0 {
             schedule_end(handle);
         }
@@ -1237,12 +1247,17 @@ fn read(handle: i64, size: f64) -> f64 {
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let chunk = scope.root_nanbox(im.take(units));
+    im.wanted = 0;
+    let stream = im.h2_stream;
     if units == length {
         if !im.ended {
             im.need_readable = true;
         } else if size != units as f64 {
             schedule_end(handle);
         }
+    }
+    if stream != 0 {
+        crate::server::http2_server::client_stream::grant(stream);
     }
     if let Some(im) = message(handle).filter(|im| im.h2_stream == 0 || !is_silent(im)) {
         if message(im.feeds).is_some_and(|reader| reader.pulled) {
@@ -1383,6 +1398,44 @@ pub(crate) fn arrive_body(handle: i64) {
         read(handle, f64::NAN);
     } else if im.need_readable {
         emit_readable(handle);
+    }
+}
+
+/// A piece of the body reaches the stream that reads it.
+pub(crate) fn arrive_data(handle: i64, bytes: &[u8]) {
+    let Some(im) = live(handle).filter(|im| !im.ended) else {
+        return;
+    };
+    if crate::server::http2_server::server_stream::is_closed(im.h2_stream) {
+        return;
+    }
+    im.push_data(bytes);
+    if im.unread() == 0 {
+        return;
+    }
+    if im.flowing == Some(true) && im.has_listeners("data") {
+        read(handle, f64::NAN);
+    } else if im.need_readable {
+        emit_readable(handle);
+    }
+}
+
+/// `copy` belongs to a stream made after the body of `request` came: it has
+/// what nobody asked for yet.
+pub(crate) fn catch_up(copy: i64, request: i64) {
+    let Some(im) = message(request) else {
+        return;
+    };
+    let (came, taken, ended) = (im.waiting.clone(), im.arrived, im.ended);
+    if came.is_empty() && taken {
+        if let Some(copy) = message_mut(copy) {
+            copy.body_bytes = Vec::new();
+            copy.arrived = true;
+            (copy.ended, copy.end_emitted, copy.complete) = (ended, ended, ended);
+        }
+    }
+    for arrive in came {
+        next_tick(copy, arrive);
     }
 }
 

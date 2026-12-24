@@ -596,6 +596,7 @@ fn is_integer_chain(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     )
 }
 

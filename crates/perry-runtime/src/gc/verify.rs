@@ -721,9 +721,9 @@ pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
     let arr = user as *const crate::array::ArrayHeader;
     let length = (*arr).length as usize;
     let capacity = (*arr).capacity as usize;
-    // The same admission gate `array::gc_element_slot_range` applies: outside
-    // it the collector enumerates nothing, and neither should this.
-    if length == 0 || length > capacity || length > 16_000_000 {
+    // Dense arrays of any length: `array::gc_element_slot_range` enumerates
+    // their whole live prefix.
+    if length == 0 || length > capacity {
         return;
     }
     let elements =

@@ -205,3 +205,32 @@ fn a_finally_capability_gets_what_the_species_then_returns() {
         pf.dump_text()
     );
 }
+
+/// A combinator called on another constructor `C` runs `C.resolve` with
+/// `this` = `C` for each item (27.2.4.1.2 step 8.h) and calls `then` on what
+/// it returns. node: prints `1` for each.
+#[test]
+fn a_combinator_runs_the_constructors_own_resolve() {
+    for name in ["all", "allSettled", "race", "any"] {
+        for (list, resolve, then) in [
+            ("[s]", "g(v)", ""),
+            ("new Set([s])", "g(v)", ""),
+            ("[1]", "0", "g(this)"),
+        ] {
+            let v = sv(&format!(
+                r#"
+                class C {{
+                    static k = s;
+                    constructor(ex: any) {{ ex(() => {{}}, () => {{}}); }}
+                    static resolve(v: any) {{
+                        console.log({resolve});
+                        return {{ sv: 1, then(f: any) {{ console.log({then}); }} }};
+                    }}
+                }}
+                (Promise as any).{name}.call(C, {list});
+            "#
+            ));
+            assert!(!matches!(v, Verdict::Dead), "{name} {list}: {v:?}");
+        }
+    }
+}

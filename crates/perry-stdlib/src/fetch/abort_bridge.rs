@@ -43,6 +43,7 @@ unsafe extern "C" {
 pub extern "C" fn js_fetch_notify_signal_aborted(signal_ptr: i64) {
     let signal = signal_ptr as *mut perry_runtime::ObjectHeader;
     let bits = perry_runtime::event_target_hook_slots::js_abort_signal_reason(signal).to_bits();
+    super::body_upload::abort(signal, bits);
     // The queue roots the reason itself. Only engine requests need a handle.
     crate::common::async_bridge::abort_pending_resolutions(signal_ptr as usize, bits);
     let handle = begin_abort(bits);

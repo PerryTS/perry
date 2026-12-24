@@ -585,6 +585,14 @@ fn compute_object_cache_key_with_env(
         "imported_const_owners",
         &format!("{:?}", opts.app_metadata.imported_const_owners),
     );
+    h.field(
+        "may_take_uncaught",
+        if opts.app_metadata.may_take_uncaught {
+            "1"
+        } else {
+            "0"
+        },
+    );
 
     // Ordered lists (order is significant — topological init, FFI index,
     // bundled extension order, etc.)
@@ -925,8 +933,12 @@ fn compute_object_cache_key_with_env(
             // have a slot here; a class without any keeps its key.
             if !c.unlisted_fields.is_empty() {
                 buf.push_str(":unlisted=");
-                for (before, private) in &c.unlisted_fields {
-                    let name = private.as_deref().unwrap_or("[]");
+                for (before, field) in &c.unlisted_fields {
+                    let name = match field {
+                        perry_codegen::UnlistedField::Private(name) => name.as_str(),
+                        perry_codegen::UnlistedField::WellKnownSymbol(symbol) => symbol,
+                        perry_codegen::UnlistedField::Computed => "[]",
+                    };
                     buf.push_str(&format!("{before}{name},"));
                 }
                 buf.push('|');

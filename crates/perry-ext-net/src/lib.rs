@@ -20,12 +20,13 @@ pub use server_tls::{
 };
 pub use tls::{
     certificate_common_name, js_ext_tls_connect, js_tls_connect, parse_alpn, AcceptAnyChain,
-    NodeVerifier, PeerIssuers,
+    ClientContext, NodeVerifier, PeerIssuers,
 };
 mod classes;
 pub use classes::*;
 mod jsvalue;
 pub mod native_transport;
+mod payload_callbacks;
 mod payload_closed;
 mod payload_delivery;
 mod payload_events;
@@ -37,6 +38,8 @@ mod payload_prototype;
 mod payload_provider;
 #[cfg(test)]
 mod payload_regression_tests;
+// `resetAndDestroy()`, which closes with RST.
+mod payload_reset;
 mod payload_server;
 mod payload_socket;
 #[cfg(test)]

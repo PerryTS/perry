@@ -882,6 +882,9 @@ pub struct LoweringContext {
     /// default imports of actual classes (`import { MongoClient }`) are NOT in
     /// this set and keep the static-method path.
     pub(crate) namespace_import_locals: HashSet<String>,
+    /// Locals of `import * as ns` from a native module: their members are ESM
+    /// export cells, which a write to the module's default object leaves as is.
+    pub(crate) native_namespace_imports: HashSet<String>,
     /// Local names a source-module import binds as types only (`import type
     /// { X }`, `import { type X }`). They bind no value, so
     /// `lookup_imported_func` does not answer for them; code that asks what a

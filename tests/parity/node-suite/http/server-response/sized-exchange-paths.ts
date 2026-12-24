@@ -6,6 +6,7 @@ import { connect } from "node:net";
 const body = "hello";
 const head = { "content-type": "text/plain", "content-length": "5" };
 const later = (ms = 5) => new Promise<void>((r) => setTimeout(r, ms));
+let previousFinish: unknown;
 
 function show(res: any) {
   return [
@@ -25,6 +26,46 @@ const cases: Record<string, (req: any, res: any, log: (s: string) => void) => vo
   plain(_req, res, log) {
     log("ret " + (res.writeHead(200, head) === res) + " " + (res.end(body) === res));
     log(show(res));
+  },
+  unread(req, res, log) {
+    const listener = res.listeners("finish")[0];
+    log("listener " + typeof listener + " " + (listener === previousFinish));
+    previousFinish = listener;
+    res.on("finish", () => {
+      log("finish " + req.readableFlowing);
+      req.on("end", () => log("end"));
+      req.on("resume", () => log("resume"));
+    });
+    res.on("close", () => log("response close"));
+    res.writeHead(200, head);
+    res.end(body);
+  },
+  overriddenRead(req, res, log) {
+    const read = req.read;
+    req.read = function (size: number) {
+      log("read " + size);
+      return read.call(this, size);
+    };
+    const resume = req.resume;
+    req.resume = function () {
+      log("resume called");
+      return resume.call(this);
+    };
+    cases.unread(req, res, log);
+  },
+  pausedEmpty(req, res, log) {
+    req.pause();
+    cases.unread(req, res, log);
+  },
+  lookupBeforeArguments(_req, res, log) {
+    const replacement = () => {
+      log("replacement");
+      return res;
+    };
+    const returned = res.writeHead(200, (res.writeHead = replacement, head));
+    log("first " + (returned === res));
+    res.end(body);
+    res.writeHead();
   },
   events(_req, res, log) {
     for (const e of ["finish", "close"]) res.on(e, () => log(e + " " + show(res)));
@@ -270,6 +311,7 @@ for (const [label, request] of [
   ["HEAD", get("plain", "", "HEAD")],
   ["HTTP/1.0", get("plain", "", "GET", "1.0")],
   ["Connection: close", get("plain", "Connection: close\r\n")],
+  ["unread body", get("unread", "Content-Length: 5\r\n", "POST") + "hello"],
   ["two requests", get("plain") + get("stateAfter")],
 ]) {
   lines = [];

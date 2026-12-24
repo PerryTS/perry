@@ -1,0 +1,1 @@
+`Promise.all`, `allSettled`, `race` and `any` called on another constructor run that constructor's own `resolve`. The whole-program analysis did not know the call, so a variable that such a `resolve` assigns could test as empty: `Promise.all.call(C, [item])` with `static resolve(v) { seen = v; return v; }` left `seen ? seen.id : "none"` at `"none"`.

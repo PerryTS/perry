@@ -349,7 +349,7 @@ fn settle_readable_pull(controller: f64, stream: f64, result: f64) {
         crate::runtime_state_key!(b"done"),
     ));
     if crate::value::js_is_truthy(done.get_nanbox_f64()) != 0 {
-        if closed_before_end(stream.get_nanbox_f64()) {
+        if stream.get_nanbox_u64() != TAG_UNDEFINED && closed_before_end(stream.get_nanbox_f64()) {
             // Born before the controller is read: its allocation can move it.
             let reason = scope.root_nanbox_f64(pipeline_premature_close_error());
             error_web_readable(controller.get_nanbox_f64(), reason.get_nanbox_f64());
@@ -403,7 +403,8 @@ extern "C" fn foreign_readable_pull_rejected(
 /// the end: a socket, a request body or a transform has its next chunk later.
 /// Returning the chained promise keeps the Web-stream pull in flight until the
 /// source yields, ends, or rejects (#9616), and the iterator keeps the source
-/// paused while no pull waits.
+/// paused while no pull waits. An `undefined` stream capture is a plain async
+/// iterable, whose rejection is the web stream's error unchanged.
 extern "C" fn foreign_readable_to_web_pull(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -449,12 +450,73 @@ extern "C" fn foreign_readable_to_web_pull(
             as *mut crate::promise::Promise);
     let chained = promise.with_mut_ptr(|promise| {
         fulfilled.with_const_ptr(|fulfilled| {
+            if stream.get_nanbox_u64() == TAG_UNDEFINED {
+                return crate::promise::js_promise_then(promise, fulfilled, std::ptr::null());
+            }
             rejected.with_const_ptr(|rejected| {
                 crate::promise::js_promise_then(promise, fulfilled, rejected)
             })
         })
     });
     box_pointer(chained as *const u8)
+}
+
+extern "C" fn async_iterable_to_web_cancel(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _reason: f64,
+) -> f64 {
+    if closure.is_null() {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    call_method_no_args(
+        js_closure_get_capture_f64(closure, 0),
+        crate::runtime_state_key!(b"return"),
+    )
+}
+
+/// The web stream undici's `extractBody` makes of an async iterable: each read
+/// takes the next item, so data that arrives later is part of the stream.
+/// `None`, before any JS has run, when no Web Streams implementation is linked.
+pub fn async_iterable_to_web(iterable: f64) -> Option<f64> {
+    let readable_new = web_readable_new()?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterable = scope.root_nanbox_f64(iterable);
+    let symbol = crate::symbol::well_known_symbol("asyncIterator");
+    let symbol = f64::from_bits(JSValue::pointer(symbol as *const u8).bits());
+    let method =
+        unsafe { crate::symbol::js_object_get_symbol_property(iterable.get_nanbox_f64(), symbol) };
+    let iterator = scope.root_nanbox_f64(unsafe {
+        crate::closure::js_native_call_value(
+            method,
+            crate::closure::JsThis::from_f64(iterable.get_nanbox_f64()),
+            std::ptr::null(),
+            0,
+        )
+    });
+    let pull = scope.root_raw_mut_ptr(js_closure_alloc(
+        crate::fn_info!(foreign_readable_to_web_pull, 1; with_declared(1)),
+        2,
+    ));
+    let cancel = scope.root_raw_mut_ptr(js_closure_alloc(
+        crate::fn_info!(async_iterable_to_web_cancel, 1; with_declared(1)),
+        1,
+    ));
+    pull.with_mut_ptr(|pull| {
+        js_closure_set_capture_f64(pull, 0, iterator.get_nanbox_f64());
+        js_closure_set_capture_f64(pull, 1, f64::from_bits(TAG_UNDEFINED));
+    });
+    cancel.with_mut_ptr(|cancel| js_closure_set_capture_f64(cancel, 0, iterator.get_nanbox_f64()));
+    Some(pull.with_mut_ptr(|pull| {
+        cancel.with_mut_ptr(|cancel| unsafe {
+            readable_new(
+                f64::from_bits(TAG_UNDEFINED),
+                closure_value(pull),
+                closure_value(cancel),
+                0.0,
+            )
+        })
+    }))
 }
 
 extern "C" fn foreign_readable_to_web_cancel(

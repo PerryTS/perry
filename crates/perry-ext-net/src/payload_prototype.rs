@@ -88,10 +88,7 @@ method0!(reference, |owner| socket::set_ref(owner, true));
 method0!(unreference, |owner| socket::set_ref(owner, false));
 method0!(pause, |owner| socket::set_paused(owner, true));
 method0!(resume, |owner| socket::set_paused(owner, false));
-method0!(reset_destroy, |owner| socket::destroy(
-    owner,
-    p::undefined()
-));
+method0!(reset_destroy, super::payload_reset::reset_and_destroy);
 method0!(address, socket::address);
 method1!(encoding, socket::set_encoding);
 method1!(tos, socket::set_tos);

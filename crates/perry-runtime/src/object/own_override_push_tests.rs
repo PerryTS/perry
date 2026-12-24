@@ -65,6 +65,23 @@ fn an_unrelated_named_property_arms_the_flag_and_still_pushes() {
     }
 }
 
+/// A named property takes the push off the plain arm; it must refuse a
+/// non-extensible receiver there too.
+#[test]
+fn a_named_array_that_is_not_extensible_refuses_the_push() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let arr = set_named(pushed(&[1.0]), "foo", 1.0);
+        crate::object::js_object_prevent_extensions(crate::value::js_nanbox_pointer(arr as i64));
+        crate::exception::catch_js_throw(|| push_or_own(arr, 2.0))
+            .expect_err("a push onto a non-extensible array is a TypeError");
+        crate::exception::catch_js_throw(|| crate::array::js_array_push_f64_spec(arr, 2.0))
+            .expect_err("a push onto a non-extensible array is a TypeError");
+        assert_eq!(js_array_length(arr), 1);
+    }
+}
+
 /// Both storages of an array's own named properties arm the bit the inline
 /// admission mask tests, and both are found by the probe: a FULL literal
 /// (the address-keyed fallback table) and one with room (the pairs reserve).

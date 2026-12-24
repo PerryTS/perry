@@ -84,6 +84,7 @@ mod module_static;
 pub(crate) use module_static::math_intrinsic;
 mod name_fold;
 mod native_module;
+pub(super) use native_module::{written_module_namespace_member, written_node_member_callee};
 mod native_module_spread_tests;
 
 /// Does this call pass any argument with `...`?
@@ -661,6 +662,16 @@ fn lower_call_inner(
                 }
             }
 
+            if let ast::Expr::Member(member) = native_module::unwrap_ts_wrappers(expr) {
+                if let Some(callee) = written_node_member_callee(ctx, member)? {
+                    return Ok(patched_builtin_call::plain_call(
+                        call,
+                        Box::new(callee),
+                        args,
+                    ));
+                }
+            }
+
             // #7720: a spread argument (`path.join(...parts)`) makes every
             // native fast path below WRONG, not merely unoptimized: each one
             // consumes `args` positionally, so the spread operand is folded in
@@ -690,18 +701,6 @@ fn lower_call_inner(
                         args,
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
-                        callee_text: None,
-                    });
-                }
-                if native_module::namespace_call_needs_esm_binding(ctx, expr)
-                    || native_module::node_namespace_call_patched(ctx, expr)
-                {
-                    return Ok(Expr::Call {
-                        callee: Box::new(lower_expr(ctx, expr)?),
-                        args,
-                        type_args: Vec::new(),
-                        byte_offset: crate::lower::call_token(call),
-                        byte_end: 0,
                         callee_text: None,
                     });
                 }

@@ -1,0 +1,1 @@
+**A `Writable` with only `writev` takes a single chunk.** Writing one chunk to a stream that has `_writev` and no `_write` threw `ERR_METHOD_NOT_IMPLEMENTED`; the chunk now goes to `_writev` as a list of one, as in Node.

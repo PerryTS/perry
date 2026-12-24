@@ -1,0 +1,1 @@
+The `exports` object of a CommonJS module prints without an internal class name and is deeply equal to an object literal with the same members: `assert.deepStrictEqual(require("./m.cjs"), { a: 1 })` failed.

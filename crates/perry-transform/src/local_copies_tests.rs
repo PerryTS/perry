@@ -1,6 +1,6 @@
 use super::*;
 use perry_hir::types::Type;
-use perry_hir::{ArgumentsObjectMeta, Param};
+use perry_hir::{ArgumentsObjectMeta, CopiedFrame, Param};
 
 fn function(body: Vec<Stmt>) -> Function {
     Function {
@@ -234,4 +234,13 @@ fn effectful_use_keeps_evaluation_order_but_loses_the_alias() {
     };
     assert!(matches!(args.as_slice(), [Expr::LocalGet(1)]));
     assert_eq!(*byte_offset, 17);
+}
+
+/// The border of an emptied function reads like an unread constant; codegen
+/// makes it stop the program.
+#[test]
+fn a_border_of_copied_statements_is_no_unread_binding() {
+    let mut f = function(vec![CopiedFrame::Emptied.stmt(2)]);
+    clean_function(&mut f, &HashSet::new());
+    assert_eq!(f.body.len(), 1);
 }

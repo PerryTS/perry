@@ -57,6 +57,8 @@ pub(in crate::builtins) fn unknown_ns_method(
 ) {
     let t = m.tok(TokKind::Builtin(ns));
     let holder = crate::family_reach::tok_bound(m, t);
+    let r = m.reason(why);
+    m.held_state_sink(t, r);
     unknown_method_held(m, call, why, None, Recv::Own, Some(holder))
 }
 
@@ -156,10 +158,11 @@ fn unknown_method_proto_inner(
     let kept = |m: &Model, t: Tok| recv == Recv::Own && m.named_shared(t).is_some();
     match (m.cur_this, &c.this) {
         _ if matches!(recv, Recv::Primitive | Recv::Ignored) => {}
-        (Some(t), _) if kept(m, t) => {}
+        // The runtime's own object stays; what it keeps may run.
+        (Some(t), _) if kept(m, t) => m.held_state_sink(t, r),
         (Some(t), _) => m.escape(t, r),
         (None, ThisArg::Node(n)) => m.sink_node(*n, r),
-        (None, ThisArg::Tok(t)) if kept(m, *t) => {}
+        (None, ThisArg::Tok(t)) if kept(m, *t) => m.held_state_sink(*t, r),
         (None, ThisArg::Tok(t)) => m.escape(*t, r),
         (None, ThisArg::Undef) => {}
     }

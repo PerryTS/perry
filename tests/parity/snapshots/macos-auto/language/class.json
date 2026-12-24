@@ -50,13 +50,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/class/test_parity_class_expr_capture_refresh_6604": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "language/class/test_three_like_native_class_descriptors": {
       "status": "parity_fail",
       "issue": null,

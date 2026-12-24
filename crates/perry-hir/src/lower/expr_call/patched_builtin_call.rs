@@ -504,7 +504,7 @@ pub(in crate::lower) fn report_written_builtin(what: &str, holder: Option<&str>,
 }
 
 /// `callee(args…)` carrying `call`'s spread arguments.
-fn plain_call(call: &ast::CallExpr, callee: Box<Expr>, args: Vec<Expr>) -> Expr {
+pub(super) fn plain_call(call: &ast::CallExpr, callee: Box<Expr>, args: Vec<Expr>) -> Expr {
     if call.args.iter().any(|a| a.spread.is_some()) {
         let args = call
             .args

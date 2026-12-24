@@ -55,6 +55,9 @@ impl Budget {
         }
         // Exhaustive so new statement shapes cannot silently evade the cap.
         match stmt {
+            // A copy of a loop helper is paid for once
+            // (`inline::loop_helper`).
+            stmt if perry_hir::CopiedFrame::of(stmt).is_some() => false,
             Stmt::Let { init, .. } | Stmt::Return(init, _) => {
                 init.as_ref().is_none_or(|expr| self.expr(expr))
             }

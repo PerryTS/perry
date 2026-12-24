@@ -152,6 +152,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_perry_net_link_queued_bytes", Program),
     ("js_perry_net_link_read_start", Program),
     ("js_perry_net_link_read_stop", Program),
+    ("js_perry_net_link_reset_on_close", Program),
     ("js_perry_net_link_retained_bytes", Program),
     ("js_perry_net_link_set_ref", Program),
     ("js_perry_net_link_set_route", Program),

@@ -300,6 +300,7 @@ pub(crate) fn can_lower_integer_typed_array_store_value(ctx: &FnCtx<'_>, value: 
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     ) || int_range_expr(ctx, value)
         .is_some_and(|range| range.min >= i32::MIN as i64 && range.max <= i32::MAX as i64)
 }
@@ -418,8 +419,15 @@ pub(crate) fn lower_buffer_access_proof(
         return Ok(None);
     }
     let index = lower_index_i32_value(ctx, index_expr)?;
-    let index_window = crate::collectors::static_index_window(index_expr)
-        .filter(|&(lo, hi)| lo >= 0 && hi <= i64::from(i32::MAX));
+    let index_window = crate::collectors::static_index_window(index_expr).filter(|&(lo, hi)| {
+        // The window may be wider than the range that proved the bounds:
+        // `32 & 3` has the window [0, 32]. Then the index itself is checked.
+        let end = hi + i64::from(spec.bounds_width_units());
+        lo >= 0
+            && hi <= i64::from(i32::MAX)
+            && !matches!(view.length_source,
+                    Some(crate::native_value::LengthSource::Constant(len)) if end > len)
+    });
     let access_mode = BufferAccessMode::UncheckedNative;
     let may_emit_inbounds =
         matches!(access_mode, BufferAccessMode::UncheckedNative) && bounds.allows_inbounds();

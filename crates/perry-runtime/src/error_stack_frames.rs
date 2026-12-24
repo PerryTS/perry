@@ -103,11 +103,12 @@ per_test_global! {
 /// Return addresses captured per construction, and the ceiling on
 /// `Error.stackTraceLimit`. 16 words = 128 bytes of encoded blob. On x86_64
 /// Linux the capture keeps JS frames only (it classifies each frame as it
-/// walks); the frame-pointer targets keep every native frame, which covers
-/// node's default of 10 JS frames plus the runtime frames between them.
+/// walks); the frame-pointer targets keep every native frame while they fit,
+/// and drop the runtime's own from a deeper stack ([`keep_named_code`]).
 pub(crate) const MAX_CAPTURED_FRAMES: usize = 16;
 
-/// Frames a diagnostic report names ([`native_stack`]).
+/// Frames a diagnostic report names ([`native_stack`]), and the depth a capture
+/// on a frame-pointer target looks for JS frames in.
 #[cfg(unix)]
 pub(crate) const MAX_REPORTED_FRAMES: usize = 64;
 
@@ -374,13 +375,25 @@ mod walk {
 
     /// Elsewhere the chain walk is two loads per frame, so it keeps every
     /// frame (`render_frames` drops the runtime ones and applies the limit).
+    /// A callback the runtime calls (a `valueOf`, a getter, a trap) can stand
+    /// on more runtime frames than the capture holds; those give way to the
+    /// JS frames below them.
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
     pub(super) fn capture_js(
         _origin: Origin,
         out: &mut [usize; MAX_CAPTURED_FRAMES],
         _want: usize,
     ) -> usize {
-        capture(out)
+        let mut pcs = [0usize; MAX_REPORTED_FRAMES];
+        let n = capture(&mut pcs);
+        if n > out.len() {
+            if let Some(bounds) = crate::builtins::named_code_bounds() {
+                return super::keep_named_code(&pcs[..n], bounds, out);
+            }
+        }
+        let n = n.min(out.len());
+        out[..n].copy_from_slice(&pcs[..n]);
+        n
     }
 
     /// x86_64 Linux: the runtime keeps no frame-pointer chain there (rustc's
@@ -490,6 +503,28 @@ mod walk {
     pub(super) fn diag_frame_pointer() -> usize {
         0
     }
+}
+
+/// Copies to `out` the return addresses that can lie in a named body, given the
+/// entries of the first and the last one.
+#[cfg(any(
+    test,
+    target_vendor = "apple",
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+fn keep_named_code(
+    pcs: &[usize],
+    (first, last): (usize, usize),
+    out: &mut [usize; MAX_CAPTURED_FRAMES],
+) -> usize {
+    let named = first..=last.saturating_add(MAX_FUNCTION_SPAN);
+    let kept = pcs.iter().filter(|pc| named.contains(pc));
+    let mut n = 0;
+    for (slot, pc) in out.iter_mut().zip(kept) {
+        *slot = *pc;
+        n += 1;
+    }
+    n
 }
 
 /// Capture the JS frames above `origin` (at most `want`) and encode them.
@@ -1236,6 +1271,18 @@ mod tests {
             "the blob rides in a StringHeader — every byte must be plain ASCII"
         );
         assert_eq!(decode_pcs(&buf[..len]), pcs.to_vec());
+    }
+
+    #[test]
+    fn runtime_frames_give_way_to_the_js_frames_below_them() {
+        let (first, last) = (0x1000_0000, 0x2000_0000);
+        let runtime = last + MAX_FUNCTION_SPAN + 1;
+        let mut pcs = vec![first + 8];
+        pcs.extend(std::iter::repeat_n(runtime, MAX_CAPTURED_FRAMES + 4));
+        pcs.extend([first - 1, last + 8, last + 16]);
+        let mut out = [0usize; MAX_CAPTURED_FRAMES];
+        let n = keep_named_code(&pcs, (first, last), &mut out);
+        assert_eq!(out[..n], [first + 8, last + 8, last + 16]);
     }
 
     #[test]

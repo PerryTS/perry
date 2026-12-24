@@ -316,7 +316,7 @@ extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
     }
     if let Some(request) = REQUEST_REGISTRY.lock().unwrap().get(&id) {
         edges.push(request.signal.to_bits());
-        edges.extend(request.body_error.map(f64::to_bits));
+        edges.extend(request.body_stream);
         if request.cached_headers != 0 {
             edges.push(request.cached_headers);
         }
@@ -516,6 +516,7 @@ mod ownership_tests {
                 js_string_from_bytes(snapshot.as_ptr(), snapshot.len() as u32),
                 [1, 2, 3].as_ptr(),
                 3,
+                body_metadata::signal_or_default(f64::from_bits(TAG_UNDEFINED)),
             );
             let request_root = scope.root_nanbox_f64(request);
             let request_id = handle_id(request);

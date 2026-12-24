@@ -20,10 +20,14 @@ const CLIENT_KEY: &str =
     include_str!("../../../../tests/parity/node-suite/tls/fixtures/localhost-key.pem");
 
 fn server_tls() -> Arc<ServerTls> {
+    server_tls_with(ServerOptions::default())
+}
+
+fn server_tls_with(options: ServerOptions) -> Arc<ServerTls> {
     ServerTls::new(ServerOptions {
         key: vec![TEST_KEY.into()],
         cert: vec![TEST_CERT.into()],
-        ..ServerOptions::default()
+        ..options
     })
     .unwrap()
 }
@@ -77,14 +81,18 @@ fn snapshot_events() -> Vec<String> {
             PendingTlsEvent::ServerSecureConnection(_, socket) => format!("secure:{socket}"),
             PendingTlsEvent::ServerClose(_) => "server-close".to_string(),
             PendingTlsEvent::ServerError(_, message) => format!("server-error:{message}"),
-            PendingTlsEvent::ServerTlsClientError(_, _, message, _) => {
+            PendingTlsEvent::ServerTlsClientError(_, _, message, None) => {
                 format!("tls-client-error:{message}")
+            }
+            PendingTlsEvent::ServerTlsClientError(_, _, message, Some(code)) => {
+                format!("tls-client-error:{code}:{message}")
             }
             PendingTlsEvent::SocketData(_, bytes) => {
                 format!("data:{}", String::from_utf8_lossy(bytes))
             }
             PendingTlsEvent::SocketEnd(_) => "end".to_string(),
             PendingTlsEvent::SocketClose(_) => "close".to_string(),
+            PendingTlsEvent::SocketGone(_) => "gone".to_string(),
             PendingTlsEvent::SocketError(_, message) => format!("error:{message}"),
         })
         .collect()
@@ -107,6 +115,7 @@ fn drive_until(
         // event (it notifies the main thread, and only `js_wait_for_event`
         // consumes that), so it would spin without turning.
         perry_runtime::event_pump::js_loop_turn_bounded(0);
+        perry_runtime::timer::js_event_loop_check_phase();
         std::thread::sleep(Duration::from_millis(1));
         let batch = snapshot_events();
         // SAFETY: this test thread is the pump; no user closures are installed.
@@ -243,7 +252,7 @@ fn a_rejected_certificate_is_a_tls_client_error_not_a_connection() {
         .find(|e| e.starts_with("tls-client-error:"))
         .unwrap();
     assert!(
-        error.starts_with("tls-client-error:tls handshake: "),
+        error.starts_with("tls-client-error:") && error.contains(":tls handshake: "),
         "unexpected handshake error text: {error}"
     );
     assert!(!seen.iter().any(|e| e.starts_with("secure:")), "{seen:?}");
@@ -271,13 +280,14 @@ fn a_client_certificate_decides_between_a_connection_and_an_error() {
         ));
         Arc::new(config)
     };
-    let no_peer_certificate = "tls-client-error:tls handshake: ";
+    let no_peer_certificate =
+        "tls-client-error:ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE:tls handshake: ";
     for (ca, config, expected) in [
         (CLIENT_CA, sent(CLIENT_CERT), "secure:"),
         (
             TEST_CA,
             sent(CLIENT_CERT),
-            "tls-client-error:socket hang up",
+            "tls-client-error:ECONNRESET:socket hang up",
         ),
         (CLIENT_CA, client_config(true), no_peer_certificate),
     ] {
@@ -411,7 +421,7 @@ fn malformed_record_after_client_hello_preserves_tls_alert() {
 }
 
 #[test]
-fn tcp_eof_mid_handshake_reports_tls_handshake_eof() {
+fn a_client_that_ends_mid_handshake_hung_up() {
     let _owner = own_the_loop_and_the_tls_event_queue();
     let (server, port) = listening_server();
     drop(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
@@ -423,8 +433,82 @@ fn tcp_eof_mid_handshake_reports_tls_handshake_eof() {
     );
     assert!(
         seen.iter()
-            .any(|e| e == "tls-client-error:tls handshake: tls handshake eof"),
+            .any(|e| e == "tls-client-error:ECONNRESET:socket hang up"),
         "{seen:?}"
     );
     close_server(server);
+    assert_nothing_is_kept();
+}
+
+/// Neither the connection nor the socket a listener was given stays behind.
+fn assert_nothing_is_kept() {
+    drive_until(
+        &mut Vec::new(),
+        |_| {},
+        |_| sockets().lock().unwrap().is_empty() && turnloop_server::connections() == 0,
+    );
+}
+
+#[test]
+fn a_client_that_resets_mid_handshake_is_reported() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let client = std::thread::spawn(move || {
+        let mut tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut tls = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        tls.write_tls(&mut tcp).unwrap();
+        // Closing with the server's answer unread sends a reset.
+        tcp.peek(&mut [0]).unwrap();
+    });
+    let mut seen = Vec::new();
+    drive_until(&mut seen, |_| {}, |seen| seen.iter().any(|e| e == "close"));
+    assert!(
+        seen.iter()
+            .any(|e| e == "tls-client-error:ECONNRESET:read ECONNRESET"),
+        "{seen:?}"
+    );
+    client.join().unwrap();
+    close_server(server);
+    assert_nothing_is_kept();
+}
+
+#[test]
+fn a_silent_client_is_dropped_when_its_time_is_over() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server_with(server_tls_with(ServerOptions {
+        handshake_timeout: Some(100.0),
+        ..ServerOptions::default()
+    }));
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let client = std::thread::spawn(move || {
+        // A byte now and then does not buy more time.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            if client.write_all(&[22]).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        started.elapsed()
+    });
+    let mut seen = Vec::new();
+    drive_until(
+        &mut seen,
+        |_| {},
+        |seen| seen.iter().any(|e| e == "close") && client.is_finished(),
+    );
+    assert_eq!(
+        seen[1..],
+        [
+            "tls-client-error:ERR_TLS_HANDSHAKE_TIMEOUT:TLS handshake timeout",
+            "close"
+        ]
+    );
+    assert!(client.join().unwrap() < Duration::from_secs(5));
+    close_server(server);
+    assert_nothing_is_kept();
 }

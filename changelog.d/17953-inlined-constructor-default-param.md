@@ -1,0 +1,1 @@
+A constructor's captured parameter with a numeric default (`constructor(n = 1) { this.read = () => n; }`) keeps its default when `super()`, or a `new` inside a method or closure, passes no value for it; it read `undefined`.

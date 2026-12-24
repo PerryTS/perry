@@ -469,6 +469,7 @@ pub(super) fn for_module(
     output_type: &str,
     native_provider_installs: &[String],
     imported_const_owners: Vec<(String, String)>,
+    may_take_uncaught: bool,
 ) -> perry_codegen::AppMetadata {
     perry_codegen::AppMetadata {
         module_source_path: Some(path.to_string_lossy().into_owned()),
@@ -483,6 +484,7 @@ pub(super) fn for_module(
             Vec::new()
         },
         imported_const_owners,
+        may_take_uncaught: is_entry && may_take_uncaught,
         ..app.clone()
     }
 }

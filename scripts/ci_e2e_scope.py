@@ -170,6 +170,7 @@ _CODEGEN_SUITES = [
     "string_array_length_9160",
     "temp_root_operand_temporaries",
     "thread_agent_strings",
+    "thread_global_guards",
     "thread_immutable_globals",
     "typed_array_rmw_8692",
     "typed_array_update_lowering",

@@ -201,6 +201,7 @@ pub(super) fn build(
             &args.output_type,
             &native_provider_installs,
             super::super::super::import_consts::owners(ctx, path),
+            ctx.may_take_uncaught,
         ),
         // Issue #100: namespace_entries empty unless this
         // module is a dynamic-import target; the consumer-side

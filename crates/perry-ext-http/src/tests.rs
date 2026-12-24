@@ -164,6 +164,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         headers: Vec::new(),
         socket_handle: upgrade_socket,
         head: Vec::new(),
+        http_version: (1, 1),
     });
 
     let _ = perry_runtime::gc::gc_collect_minor();

@@ -146,14 +146,19 @@ pub(super) fn imported_class_from_hir(
 }
 
 /// `ImportedClass::unlisted_fields` of a class declared with `fields`.
-fn unlisted_fields(fields: &[perry_hir::ClassField]) -> Vec<(u32, Option<String>)> {
+fn unlisted_fields(fields: &[perry_hir::ClassField]) -> Vec<(u32, perry_codegen::UnlistedField)> {
+    use perry_codegen::UnlistedField;
     let mut listed = 0;
     let mut out = Vec::new();
     for field in fields {
         if field.is_private {
-            out.push((listed, Some(field.name.clone())));
-        } else if field.key_expr.is_some() {
-            out.push((listed, None));
+            out.push((listed, UnlistedField::Private(field.name.clone())));
+        } else if let Some(key) = &field.key_expr {
+            let key = match key {
+                perry_hir::Expr::WellKnownSymbol(symbol) => UnlistedField::WellKnownSymbol(symbol),
+                _ => UnlistedField::Computed,
+            };
+            out.push((listed, key));
         } else {
             listed += 1;
         }

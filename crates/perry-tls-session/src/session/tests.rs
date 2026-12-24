@@ -107,6 +107,26 @@ fn handshake_data_and_close_notify_round_trip() {
 }
 
 #[test]
+fn a_peer_without_tls_is_named_by_what_it_sent() {
+    for (sent, code) in [
+        ("GET / HTTP/1.1\r\n", "ERR_SSL_HTTP_REQUEST"),
+        ("OPTIONS * HTTP/1.1\r\n", "ERR_SSL_HTTP_REQUEST"),
+        ("CONNECT a:1 HTTP/1.1\r\n", "ERR_SSL_HTTPS_PROXY_REQUEST"),
+        ("get / http/1.1\r\n", "ERR_SSL_WRONG_VERSION_NUMBER"),
+        ("SSH-2.0-a\r\n", "ERR_SSL_WRONG_VERSION_NUMBER"),
+    ] {
+        let mut server = TlsSession::server(server_config(&[])).unwrap();
+        let (first, rest) = sent.as_bytes().split_at(4);
+        server.receive(first);
+        server.pump();
+        assert!(server.failure().is_none(), "{sent}: too early to tell");
+        server.receive(rest);
+        server.pump();
+        assert_eq!(server.failure().unwrap().code, code, "{sent}");
+    }
+}
+
+#[test]
 fn invalid_content_type_preserves_alert_and_negotiation_facts() {
     let mut initial = TlsSession::server(server_config(&[])).unwrap();
     assert!(!initial.failed_with_invalid_content_type());
