@@ -513,6 +513,17 @@ pub(in crate::builtins) fn function_method(
                                 region: m.thrown,
                             },
                         );
+                        // Step 3: an undefined or null argArray is an empty
+                        // argument list, so every parameter is undefined.
+                        let undef = m.prim_src(prim::UNDEF, "apply-no-list");
+                        m.cons(
+                            a,
+                            Cons::Guard {
+                                test: crate::model::guard::NULLISH,
+                                from: undef,
+                                dst: p,
+                            },
+                        );
                         p
                     })
                     .collect();
