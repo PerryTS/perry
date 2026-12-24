@@ -28,6 +28,23 @@ pub(crate) fn emulated_tls(effective_target: &str) -> bool {
     effective_target.contains("ohos")
 }
 
+/// `-O0` picks the instruction selector that compiles fastest: FastISel.
+/// It is LLVM's `-O0` default on x86-64; on AArch64 the default is GlobalISel,
+/// which takes longer. Set on this machine only, not through the process-wide
+/// option parse, so units at other levels keep their selector.
+///
+/// Only this backend needs it. The external `clang` path carries no such
+/// flag: it is taken by platforms without native statepoints, and clang's own
+/// `-O0` choice is correct there, only slower on AArch64.
+fn select_with_fast_isel(tm: &TargetMachine) {
+    use llvm_sys::target_machine::{LLVMSetTargetMachineFastISel, LLVMSetTargetMachineGlobalISel};
+    // SAFETY: `tm` owns a live target machine; both calls set a field of it.
+    unsafe {
+        LLVMSetTargetMachineGlobalISel(tm.as_mut_ptr(), 0);
+        LLVMSetTargetMachineFastISel(tm.as_mut_ptr(), 1);
+    }
+}
+
 pub(super) fn optimize_and_emit(
     module: &inkwell::module::Module<'_>,
     effective_target: &str,
@@ -104,6 +121,9 @@ pub(super) fn optimize_and_emit(
             CodeModel::Default,
         )
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
+    if opt == '0' {
+        select_with_fast_isel(&tm);
+    }
     #[cfg(feature = "target-wasi")]
     if effective_target.starts_with("wasm32") {
         unsafe extern "C" {

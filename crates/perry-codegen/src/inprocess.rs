@@ -22,6 +22,8 @@ mod cold_paths;
 mod constant_relocates;
 #[cfg(test)]
 mod dead_statepoint_tests;
+#[cfg(test)]
+mod debug_level_tests;
 mod equivalent_shape_bodies;
 mod function_layout;
 mod inline_frames;
