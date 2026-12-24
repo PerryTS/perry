@@ -241,11 +241,7 @@ fn the_context_that_the_name_selects_judges() {
 fn a_resumed_session_is_judged_again() {
     let _serial = crate::test_serial();
     for version in VERSIONS {
-        let tls = ServerTls::new(ServerOptions {
-            ticketer: Some(rustls::crypto::ring::Ticketer::new().unwrap()),
-            ..options(&["cause-ca"])
-        })
-        .unwrap();
+        let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
         let client = client(&["cause-leaf"], version);
         let connect = || connect(&tls, &client, "localhost").unwrap();
         assert_eq!(connect(), (false, TRUSTED));
@@ -606,4 +602,92 @@ fn the_handshake_timeout_is_read_as_node_does() {
     assert_eq!(timeout(Some(300.0)), Some(300));
     assert_eq!(timeout(Some(f64::INFINITY)), Some(i32::MAX as u128));
     assert_eq!(timeout(Some(-1.0)), None);
+}
+
+#[test]
+fn the_algorithms_of_a_server_refuse_clients() {
+    let _serial = crate::test_serial();
+    let limited = [
+        Algorithms {
+            ciphers: Some(vec![0xC030]),
+            ..Algorithms::default()
+        },
+        Algorithms {
+            schemes: Some(vec![0x0806]),
+            ..Algorithms::default()
+        },
+        Algorithms {
+            groups: Some(vec![24]),
+            ..Algorithms::default()
+        },
+    ];
+    for algorithms in limited {
+        let make = |algorithms| {
+            ServerTls::new(ServerOptions {
+                algorithms,
+                request_cert: false,
+                version_mask: 1,
+                ..options(&[])
+            })
+            .unwrap()
+        };
+        let tls = make(algorithms.clone());
+        let full = client(&[], &rustls::version::TLS12);
+        assert!(connect(&tls, &full, "localhost").is_ok(), "{algorithms:?}");
+
+        let mut poor = rustls::crypto::ring::default_provider();
+        poor.cipher_suites
+            .retain(|it| it.suite() == CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256);
+        poor.kx_groups.truncate(1);
+        let verifier = Algorithms {
+            schemes: Some(vec![0x0804]),
+            ..Algorithms::default()
+        }
+        .limit_verifier(Arc::new(permissive::AcceptAnyChain));
+        let poor = ClientConfig::builder_with_provider(Arc::new(poor))
+            .with_protocol_versions(&[&rustls::version::TLS12])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(verifier)
+            .with_no_client_auth();
+        let poor = Arc::new(poor);
+        assert!(connect(&make(Algorithms::default()), &poor, "localhost").is_ok());
+        assert!(connect(&tls, &poor, "localhost").is_err(), "{algorithms:?}");
+
+        // Those of an added context do not count.
+        let plain = make(Algorithms::default());
+        let named = ServerOptions {
+            algorithms,
+            ..options(&[])
+        };
+        plain.add_context("localhost".into(), named).unwrap();
+        assert!(connect(&plain, &poor, "localhost").is_ok());
+    }
+}
+
+#[test]
+fn servers_with_the_same_ticket_keys_share_sessions() {
+    let _serial = crate::test_serial();
+    let make = |no_tickets| {
+        ServerTls::new(ServerOptions {
+            ticket_keys: Some([5; 48]),
+            no_tickets,
+            ..options(&["cause-ca"])
+        })
+        .unwrap()
+    };
+    for version in VERSIONS {
+        let client = client(&["cause-leaf"], version);
+        let resumed = |tls: &Arc<ServerTls>| connect(tls, &client, "localhost").unwrap();
+        let (first, second) = (make(false), make(false));
+        assert_eq!(resumed(&first), (false, TRUSTED));
+        // The client of the session is judged again.
+        assert_eq!(resumed(&second), (true, TRUSTED));
+        second.tickets.set_keys([6; 48]);
+        assert!(!resumed(&second).0);
+
+        let without = make(true);
+        assert!(!resumed(&without).0);
+        assert!(!resumed(&without).0);
+    }
 }

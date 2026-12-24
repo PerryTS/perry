@@ -429,6 +429,7 @@ fn handshake_failed_record(
             peer_certificate: Vec::new(),
             peer_issuers: PeerIssuers::default(),
             own_certificate: Vec::new(),
+            cipher: None,
             server_handle: Some(server_id),
             choice: None,
         },
@@ -540,6 +541,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
         Some(rustls::ProtocolVersion::TLSv1_3) => Some("TLSv1.3".to_string()),
         _ => None,
     };
+    let cipher = session.cipher();
     let alpn_protocol = session
         .alpn_protocol()
         .map(|value| String::from_utf8_lossy(value).into_owned());
@@ -569,6 +571,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
                 peer_certificate,
                 peer_issuers,
                 own_certificate,
+                cipher,
                 server_handle: Some(conn.server_id),
                 choice: None,
             },

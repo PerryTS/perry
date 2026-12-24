@@ -283,6 +283,11 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
         "setTimeout" => Some(b"setTimeout"),
         "setSecureContext" => Some(b"setSecureContext"),
         "addContext" => Some(b"addContext"),
+        "getTicketKeys" => Some(b"getTicketKeys"),
+        "setTicketKeys" => Some(b"setTicketKeys"),
+        "_getServerData" => Some(b"_getServerData"),
+        "_setServerData" => Some(b"_setServerData"),
+        "getConnections" => Some(b"getConnections"),
         "ref" => Some(b"ref"),
         "unref" => Some(b"unref"),
         "stop" => Some(b"stop"),
@@ -326,18 +331,32 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
 
         match method.as_str() {
-            "setSecureContext" | "addContext" => {
+            "getConnections" => {
+                let scope = perry_ffi::TransientRootScope::enter();
+                let self_ref = scope.root_nanbox(self_ref);
+                let callback = args.first().copied().unwrap_or(undef);
+                crate::server::server::connections(handle, callback);
+                self_ref.get()
+            }
+            "setSecureContext" | "addContext" | "getTicketKeys" | "setTicketKeys"
+            | "_getServerData" | "_setServerData" => {
                 let tls = get_handle::<Http2SecureServer>(handle)
                     .and_then(|server| server.tls_config.clone());
                 let arg = |index| args.get(index).copied().unwrap_or(undef);
-                match tls {
-                    Some(tls) if method == "addContext" => tls.add_context_value(arg(0), arg(1)),
-                    Some(tls) => tls.set_context_value(arg(0)),
-                    None => perry_ffi::throw_with_code(
+                let Some(tls) = tls else {
+                    perry_ffi::throw_with_code(
                         "The receiver is not a TLS server",
                         "ERR_INVALID_THIS",
                         perry_ffi::ErrorKind::TypeError,
-                    ),
+                    )
+                };
+                match method.as_str() {
+                    "addContext" => tls.add_context_value(arg(0), arg(1)),
+                    "setSecureContext" => tls.set_context_value(arg(0)),
+                    "getTicketKeys" => return tls.ticket_keys_value(),
+                    "setTicketKeys" => tls.set_ticket_keys_value(arg(0)),
+                    "_getServerData" => return tls.server_data_value(),
+                    _ => tls.set_server_data_value(arg(0)),
                 }
                 undef
             }

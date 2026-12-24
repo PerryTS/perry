@@ -5409,6 +5409,7 @@ dependencies = [
  "perry-tls-session",
  "perry-x509",
  "pkcs5",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",

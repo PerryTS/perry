@@ -4,7 +4,7 @@
 use super::*;
 
 /// What a SecureContext keeps of its options, in its `context`.
-pub(super) const SECURE_CONTEXT_FIELDS: [&str; 8] = [
+pub(super) const SECURE_CONTEXT_FIELDS: [&str; 10] = [
     "ca",
     "cert",
     "crl",
@@ -13,6 +13,8 @@ pub(super) const SECURE_CONTEXT_FIELDS: [&str; 8] = [
     "secureOptions",
     "secureProtocol",
     "allowPartialTrustChain",
+    "sessionTimeout",
+    TICKET_KEYS,
 ];
 
 /// What it makes of others: a list of passphrases for `key` and `pfx`, and the
@@ -24,6 +26,7 @@ pub(super) const SETTLED_FIELDS: [&str; 5] = [
     SIGNATURE_SCHEMES,
     KEY_EXCHANGE_GROUPS,
 ];
+const TICKET_KEYS: &str = "ticketKeys";
 const KEY_PASSPHRASES: &str = "keyPassphrases";
 const PFX_PASSPHRASES: &str = "pfxPassphrases";
 const CIPHER_SUITES: &str = "cipherSuites";
@@ -323,6 +326,38 @@ pub(super) fn narrowed_versions(obj: f64, mask: i32) -> i32 {
     }
 }
 
+/// Checks the options of session tickets, and replaces `ticketKeys` with a copy
+/// in hexadecimal.
+fn settle_tickets(obj: &crate::gc::RuntimeHandle<'_>) {
+    let given = |name| {
+        let value = rooted_field(obj, name);
+        let js = JSValue::from_bits(value.to_bits());
+        (!js.is_undefined() && !js.is_null()).then_some(value)
+    };
+    if let Some(keys) = given(TICKET_KEYS) {
+        let bytes = strict_string(keys).is_none().then(|| value_to_bytes(keys));
+        let Some(bytes) = bytes.flatten() else {
+            let message = format!(
+                "The \"options.ticketKeys\" property must be an instance of Buffer, TypedArray, or DataView. Received {}",
+                crate::fs::validate::describe_received(keys)
+            );
+            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+        };
+        if bytes.len() != 48 {
+            let message = format!(
+                "The property 'options.ticketKeys' must be exactly 48 bytes. Received {}",
+                bytes.len()
+            );
+            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
+        }
+        let keys: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        unsafe { set_rooted_object_field(obj, TICKET_KEYS, string_value(&keys)) };
+    }
+    if let Some(timeout) = given("sessionTimeout") {
+        crate::validators::validate_int32(timeout, "options.sessionTimeout", 0, i32::MAX);
+    }
+}
+
 fn validate_certificate_compression(obj: &crate::gc::RuntimeHandle<'_>) {
     let value = rooted_field(obj, "certificateCompression");
     let js = JSValue::from_bits(value.to_bits());
@@ -435,5 +470,6 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
     settle_material(&obj, "ca");
     settle_material(&obj, "crl");
     settle_pfx(&obj);
+    settle_tickets(&obj);
     result()
 }

@@ -274,13 +274,24 @@ A client that leaves before the TLS handshake is finished is reported with
 `ERR_TLS_HANDSHAKE_TIMEOUT`. The same holds for `tls.createServer`, where Node
 only reports the slow client and leaves its socket open.
 
+`ciphers`, `sigalgs`, `ecdhCurve` and `secureOptions` limit the clients of a
+server as in Node, with the algorithms of the table above. The server's order of
+ciphers counts, unless `honorCipherOrder` is `false`. These options do nothing in a
+context of `addContext()`, as in Node, but `setSecureContext()` replaces them.
+
+The three kinds of server have `getTicketKeys()`, `setTicketKeys()` and the
+options `ticketKeys` and `sessionTimeout`. Two Perry servers with the same 48
+bytes resume each other's sessions; a Perry server and a Node one do not, because
+their tickets have different formats. With `SSL_OP_NO_TICKET` no session is
+resumed.
+
+`getConnections(callback)` counts the open connections of every kind of server.
+
 Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
 a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
-that Node refuses. These options are ignored, so a server that uses them to
-restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`
-and `secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`).
-`honorCipherOrder`, `dhparam`, `pskCallback`, `ALPNCallback` and
-`certificateCompression` are ignored too.
+that Node refuses. A `pskCallback` always throws. `dhparam`, `sessionIdContext`,
+`certificateCompression`, `enableTrace` and the `ALPNCallback` of `https` and
+`http2` servers are ignored.
 
 Without `requestCert`, the `SNICallback` and `ALPNCallback` of a `tls` server run
 only for clients of the same process that connect directly. They run when the

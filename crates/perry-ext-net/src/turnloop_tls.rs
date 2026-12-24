@@ -282,18 +282,7 @@ impl TlsSession {
             Session::Client(c) => c.negotiated_cipher_suite(),
             Session::Server(s) => s.negotiated_cipher_suite(),
         }?;
-        let standard = format!("{:?}", suite.suite()).replace("TLS13_", "TLS_");
-        let openssl = match standard.as_str() {
-            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" => "ECDHE-RSA-AES128-GCM-SHA256",
-            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" => "ECDHE-RSA-AES256-GCM-SHA384",
-            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" => "ECDHE-ECDSA-AES128-GCM-SHA256",
-            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384" => "ECDHE-ECDSA-AES256-GCM-SHA384",
-            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-RSA-CHACHA20-POLY1305",
-            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256" => "ECDHE-ECDSA-CHACHA20-POLY1305",
-            other => other,
-        }
-        .to_owned();
-        Some((openssl, standard))
+        Some(perry_tls_session::cipher_names(suite.suite()))
     }
 
     pub fn peer_closed(&self) -> bool {

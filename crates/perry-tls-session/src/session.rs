@@ -211,6 +211,15 @@ impl TlsSession {
         }
     }
 
+    /// OpenSSL's name of the negotiated cipher and the standard one.
+    pub fn cipher(&self) -> Option<(String, String)> {
+        let suite = match &self.side {
+            Side::Client(c) => c.negotiated_cipher_suite(),
+            Side::Server(s) => s.negotiated_cipher_suite(),
+        }?;
+        Some(crate::cipher_names(suite.suite()))
+    }
+
     /// The SNI host name the client sent, normalised as rustls normalises it
     /// (lower-cased, trailing dot removed; an IP literal is not a name). Always
     /// `None` on a client session.

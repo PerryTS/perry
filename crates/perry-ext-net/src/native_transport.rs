@@ -304,6 +304,13 @@ pub fn listen_tcp(
 pub fn socket_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     socket::transport_link(owner)
 }
+pub use crate::payload_server::report_connections;
+
+/// `getConnections(callback)` of a net.Server; returns it.
+pub fn get_connections(owner: f64, callback: f64) -> f64 {
+    crate::payload_server::get_connections(owner, callback)
+}
+
 pub fn server_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     p::server_link(owner)
 }
