@@ -44,6 +44,19 @@ impl Model {
     /// after the read, or never): a superset, which a definition reads as
     /// "may be absent" (`define_all`).
     fn exact_keys(&self, t: Tok, late: Option<&Late>) -> Option<MapKeys> {
+        self.exact_keys_if(t, late, |m, a| m.accessor_atoms.contains(&a))
+    }
+
+    /// [`Self::exact_keys`], where a birth key counts when `named` holds of
+    /// it. Only a map whose keys are defined on another object needs them in
+    /// `Model::accessor_atoms`; the keys of a descriptor are read, never
+    /// defined.
+    fn exact_keys_if(
+        &self,
+        t: Tok,
+        late: Option<&Late>,
+        named: impl Fn(&Self, Atom) -> bool,
+    ) -> Option<MapKeys> {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -109,7 +122,7 @@ impl Model {
             .chain(&tpl.accessor_keys)
             .chain(methods)
         {
-            if self.atoms[a as usize] == "__proto__" || !self.accessor_atoms.contains(&a) {
+            if self.atoms[a as usize] == "__proto__" || !named(self, a) {
                 return None;
             }
             if !keys.contains(&a) {
@@ -162,7 +175,7 @@ impl Model {
     /// within get/set/enumerable/configurable and name a getter or a setter
     /// (no value, no writable), with no own getter.
     fn accessor_desc(&self, d: Tok, late: Option<&Late>) -> bool {
-        let Some(MapKeys { keys, .. }) = self.exact_keys(d, late) else {
+        let Some(MapKeys { keys, .. }) = self.exact_keys_if(d, late, |_, _| true) else {
             return false;
         };
         let TokKind::Obj(tm, _) = self.toks[d as usize] else {
