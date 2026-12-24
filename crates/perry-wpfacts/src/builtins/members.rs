@@ -629,19 +629,22 @@ pub(super) fn locked_read(fam: Family, what: Option<&str>, name: &str) -> bool {
 /// at run time (`image`: the realm image gives `holder` the key)? It asks
 /// the runtime's own decision (`perry_abi::lock::refuses`): replacing an
 /// image member is refused, adding a key is refused on the add-locked
-/// prototypes (an index on `Array.prototype` too), `constructor` is exempt.
+/// prototypes (an index on `Array.prototype`, a `return` on the Map, Set and
+/// String iterator prototypes too), `constructor` is exempt.
 /// A refused store throws a TypeError and writes nothing, so a read the
 /// store would change is final ([`locked_read`]), and a store into ⊤ (which
 /// may be the holder) writes nothing there. Where the runtime admits the
 /// store the caller keeps the write.
 pub(crate) fn store_admitted(holder: LockHolder, name: &str, image: bool) -> bool {
-    use perry_abi::lock::{refuses, LockKey, LockMutation};
+    use perry_abi::lock::{read_by_close, refuses, LockKey, LockMutation};
     let (key, mutation) = if name == "constructor" {
         (LockKey::Constructor, LockMutation::Replace)
     } else if image {
         (LockKey::Image, LockMutation::Replace)
     } else if name == crate::model::NUM_KEY {
         (LockKey::Index, LockMutation::Add)
+    } else if read_by_close(name) {
+        (LockKey::Close, LockMutation::Add)
     } else {
         (LockKey::Absent, LockMutation::Add)
     };
@@ -689,7 +692,8 @@ pub(crate) const ASYNC_FROM_SYNC_ITERATOR: &str = "AsyncFromSyncIterator";
 /// `BuiltinProto`). Its realm-table name and its
 /// lock holder (`perry_abi::lock`), for `builtins::locked_chain_read` and
 /// `builtins::native_locked`: a read of an image member there is final, an
-/// absent key is not.
+/// absent key is not (but `return` on the three iterator prototypes:
+/// `LockHolder::close_locked`).
 pub(crate) fn image_locked_prototype(what: &str) -> Option<(&'static str, LockHolder)> {
     use perry_abi::BuiltinProto as P;
     match what {
@@ -1663,6 +1667,8 @@ pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
         BuiltinNs::Promise => &["resolve"],
         // `util.inspect` reads any entry, and calls a style that is a function.
         BuiltinNs::Module("node:sys.inspect.styles" | "node:sys.inspect.colors") => &["*"],
+        // The two codes of a colour: it reads both and converts them to strings.
+        BuiltinNs::Module(name) if name.starts_with("node:sys.inspect.colors.") => &["*"],
         _ => &[],
     }
 }
@@ -2075,12 +2081,6 @@ pub(super) fn ns_own_member(ns: BuiltinNs, name: &str) -> bool {
         .members
         .and_then(|own| own.find(name))
         .is_some()
-}
-
-/// The own keys of namespace `ns` when its statics are described, spelled
-/// as atoms are (`@@__perry_wk_species`); `None`: undescribed.
-pub(super) fn ns_own_keys(ns: BuiltinNs) -> Option<Vec<String>> {
-    ns_statics(ns).members.map(Own::keys)
 }
 
 fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {

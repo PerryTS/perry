@@ -368,6 +368,17 @@ pub fn is_cjs_record_export(name: &str) -> bool {
     name == CJS_RECORD_EXPORT
 }
 
+/// The node module whose export the native parent tagged `tag` in
+/// `Class::native_extends` is. The stream classes carry the name of their
+/// runtime family there; every other tag is the module's name.
+pub fn native_parent_holder(tag: &str) -> &str {
+    match tag {
+        "node_stream" => "stream",
+        "readable_stream" | "writable_stream" | "transform_stream" => "stream/web",
+        module => module,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebStreamBase {
     Readable,

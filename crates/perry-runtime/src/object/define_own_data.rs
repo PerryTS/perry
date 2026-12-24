@@ -339,18 +339,18 @@ pub(crate) unsafe fn define_fresh_own_from_shape(
     let get = scope.root_nanbox_u64(half(has_get, DESC_GET));
     let set = scope.root_nanbox_u64(half(has_set, DESC_SET));
     let addr = (receiver.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
-    let name = String::from_utf8_lossy(key_bytes()).into_owned();
+    let name = key_bytes().to_vec();
     super::builtin_proto::note_write_addr(
         addr,
         super::builtin_proto::Mutation::Redefine(super::builtin_proto::Key::Str(key_ptr)),
         "descriptor",
     );
-    crate::typedarray_named::note_named_mutation(addr, name.as_bytes());
+    crate::typedarray_named::note_named_mutation(addr, &name);
     // A new accessor keeps its internal writable bit (as the general
     // definition's `writable = has_accessor` does).
-    super::descriptor_state::install_fresh_accessor_property(
+    super::descriptor_state::install_fresh_accessor_property_bytes(
         addr,
-        name,
+        &name,
         super::AccessorDescriptor {
             get: get.get_nanbox_u64(),
             set: set.get_nanbox_u64(),

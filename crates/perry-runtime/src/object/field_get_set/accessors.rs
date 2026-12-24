@@ -553,6 +553,31 @@ unsafe fn prototype_property_value_with_guard(
     }
 }
 
+/// `[[Get]]` of `key` past the class objects of a class chain: on
+/// `%Function.prototype%` and what it inherits, the class object `obj` as the
+/// receiver. `None` when nothing there holds the key.
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn class_object_function_prototype_value(
+    obj: *const ObjectHeader,
+    key: *const crate::StringHeader,
+) -> Option<JSValue> {
+    // The prototype may be born by this read, which allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+    let key_h = scope.root_nanbox_f64(crate::value::nanbox_string_key(key));
+    let proto = super::super::class_value::base_function_prototype(Some(obj as usize));
+    let proto = crate::value::js_nanbox_get_pointer(proto) as usize;
+    if proto == 0 {
+        return None;
+    }
+    prototype_property_value_with_guard(
+        proto,
+        crate::value::js_nanbox_get_pointer(receiver_h.get_nanbox_f64()) as usize,
+        crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64()) as *const crate::StringHeader,
+    )
+}
+
 pub(crate) unsafe fn ordinary_object_prototype_property_value(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
@@ -578,6 +603,12 @@ pub(crate) unsafe fn ordinary_object_prototype_property_value(
     }
     if super::super::prototype_chain::object_static_prototype(obj as usize).is_some() {
         return None;
+    }
+    // A class object is a function object, no instance of its template: its
+    // chain passes `%Function.prototype%` before `Object.prototype`
+    // (ECMA-262 15.7.14 step 8).
+    if super::super::class_registry::is_class_object_ptr(obj as *const u8) {
+        return class_object_function_prototype_value(obj, key);
     }
     let class_id = (*obj).class_id;
     // Declared ES class instances have a registered class id, but still end

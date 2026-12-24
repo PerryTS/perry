@@ -108,6 +108,7 @@ pub(super) fn register_listener(
     prepend: bool,
 ) {
     ensure_tls_gc_scanner_registered();
+    flow::listener_added(handle, &name);
     let mut all = listeners().lock().unwrap();
     let events = all.entry(handle).or_default();
     let listener = Listener {
@@ -127,6 +128,12 @@ pub(super) fn register_listener(
             listeners: vec![listener],
         });
     }
+}
+
+pub(super) fn listens(handle: i64, name: &EventName) -> bool {
+    let all = listeners().lock().unwrap();
+    all.get(&handle)
+        .is_some_and(|events| events.iter().any(|e| &e.name == name))
 }
 
 pub(super) fn clear_listeners(handle: i64) {
@@ -187,6 +194,7 @@ pub unsafe extern "C" fn js_tls_server_remove_listener(
             !event.listeners.is_empty()
         });
     }
+    flow::listener_removed(handle, Some(&name));
     handle
 }
 
@@ -197,11 +205,13 @@ pub unsafe extern "C" fn js_tls_server_remove_listener(
 pub unsafe extern "C" fn js_tls_server_remove_all_listeners(handle: i64, event_bits: i64) -> i64 {
     if event_bits as u64 == TAG_UNDEFINED_BITS {
         clear_listeners(handle);
+        flow::listener_removed(handle, None);
     } else {
         let name = event_name(f64_from_raw_bits(event_bits));
         if let Some(events) = listeners().lock().unwrap().get_mut(&handle) {
             events.retain(|e| e.name != name);
         }
+        flow::listener_removed(handle, Some(&name));
     }
     handle
 }
@@ -260,21 +270,17 @@ pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut perry_ru
 }
 
 /// Drop a `once` listener as it runs. Those a throw keeps from running stay.
-fn remove_fired(handle: i64, fired: &Arc<AtomicBool>) {
+fn remove_fired(handle: i64, name: &EventName, fired: &Arc<AtomicBool>) {
     if let Some(events) = listeners().lock().unwrap().get_mut(&handle) {
         events.retain_mut(|event| {
             event.listeners.retain(|l| !Arc::ptr_eq(&l.fired, fired));
             !event.listeners.is_empty()
         });
     }
+    flow::listener_removed(handle, Some(name));
 }
 
-/// Call the listeners of an event, in order; whether there was one.
-///
-/// `by_host`: an event of the server or socket itself. A listener's throw is
-/// then an uncaught exception; out of a program's own `emit` it reaches the
-/// caller.
-pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64], by_host: bool) -> bool {
+pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
     // Snapshot before invoking JS: a listener changes the next emit only.
     let callbacks: Vec<_> = {
@@ -296,20 +302,28 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64], by_host: 
             if fired.swap(true, Ordering::Relaxed) {
                 continue;
             }
-            remove_fired(handle, &fired);
+            remove_fired(handle, name, &fired);
         }
         let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
-        if !by_host {
-            call_value(cb.get_nanbox_f64(), this, &values);
-        } else if perry_runtime::exception::run_host_callback(|| {
-            call_value(cb.get_nanbox_f64(), this, &values)
-        })
-        .is_none()
-        {
-            break;
-        }
+        call_value(cb.get_nanbox_f64(), this, &values);
     }
     true
+}
+
+/// Run a listener from the event loop: what it throws is an uncaught exception,
+/// and the events after it still arrive.
+pub(super) fn caught(run: impl FnOnce() -> f64) {
+    if let Err(error) = perry_runtime::exception::catch_js_throw(run) {
+        perry_ext_net::native_transport::uncaught(error);
+    }
+}
+
+/// `emit` from the event loop.
+pub(super) unsafe fn notify(handle: i64, name: &EventName, args: &[f64]) {
+    caught(|| {
+        emit(handle, name, args);
+        undefined()
+    });
 }
 
 pub(super) unsafe fn dispatch_event(handle: i64, method: &str, args: &[f64]) -> f64 {
@@ -334,7 +348,7 @@ pub(super) unsafe fn dispatch_event(handle: i64, method: &str, args: &[f64]) -> 
             let rest = scope.root_nanbox_f64_slice(args.get(1..).unwrap_or_default());
             let name = event_name(key);
             let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&rest);
-            let handled = emit(handle, &name, &values, false);
+            let handled = emit(handle, &name, &values);
             if !handled && name == "error".into() {
                 let error = values.first().copied().unwrap_or_else(undefined);
                 if JSValue::from_bits(perry_runtime::error::js_error_is_error(error).to_bits())

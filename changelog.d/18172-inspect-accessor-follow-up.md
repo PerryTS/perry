@@ -1,0 +1,1 @@
+- `util.inspect` with `getters`: an object keeps its `<ref *1>` when printing a getter's result throws, a `[util.inspect.custom]` hook gets a default `getters` of `'get'` or `'set'` as it is, and an element that a getter or hook adds after an array's first hole is not printed, as in Node.

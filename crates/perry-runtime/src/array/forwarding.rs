@@ -155,14 +155,22 @@ pub(in crate::array) fn note_array_growth_stub() {
 /// forwarding-resolved head, as `===` (`value::resolve_forwarding`) defines
 /// it. Every identity-keyed table compares through this once raw bits miss.
 /// False for anything that is not two arrays.
+#[inline]
 pub(crate) fn arrays_share_identity(a_bits: u64, b_bits: u64) -> bool {
     if a_bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG
         || b_bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG
     {
         return false;
     }
-    let a = (a_bits & crate::value::POINTER_MASK) as usize;
-    let b = (b_bits & crate::value::POINTER_MASK) as usize;
+    array_heads_are_one(
+        (a_bits & crate::value::POINTER_MASK) as usize,
+        (b_bits & crate::value::POINTER_MASK) as usize,
+    )
+}
+
+/// [`arrays_share_identity`] of two heap references.
+#[inline(never)]
+fn array_heads_are_one(a: usize, b: usize) -> bool {
     unsafe {
         let (Some(ha), Some(hb)) = (
             crate::value::addr_class::try_read_gc_header(a),

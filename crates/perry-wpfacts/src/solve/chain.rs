@@ -386,6 +386,29 @@ impl Model {
                     Key::Any(_) => self.all_fields(start),
                 };
                 self.bind_via(f, call, origin);
+                // Rule SUPER-NATIVE (ECMA-262 13.3.7.3 + 13.3.6.2
+                // EvaluateCall): the callee is what the read `super.k` gives,
+                // called with `this` = the receiver. A native object holds
+                // its members itself (`super.of(v)` in a static method of a
+                // class that extends Array: `start` is %Array%), so they are
+                // the values the `Load` arm reads from it, getters on the
+                // receiver included. A native prototype holds them too:
+                // beside the models `proto_method` runs below, as for a link
+                // past `start` (`up` and `Cons::ProtoMethods`), its value is
+                // the callee of `super[k](..)` and of `super.call(..)` in a
+                // class without a parent. A program class or prototype
+                // holds what `f` and `up` give.
+                if !matches!(
+                    self.toks[start as usize],
+                    TokKind::Proto(_) | TokKind::ClassObj(_) | TokKind::Func(..)
+                ) {
+                    let held = self.node_l("super-native-callee");
+                    self.with_b(|m| builtins::tok_load(m, start, key, held));
+                    if let Key::Named(a) = key {
+                        self.with_b(|m| builtins::realm_getter_on(m, start, origin, a, held));
+                    }
+                    self.bind_via(held, call, origin);
+                }
                 // The method found on `start` runs in its native frame, as
                 // the dispatch of the value `bind_via` hands the call does
                 // (`Model::native_frame`): whichever of the two runs first,

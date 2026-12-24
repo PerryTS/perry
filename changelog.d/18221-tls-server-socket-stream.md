@@ -1,0 +1,1 @@
+The sockets that `tls.createServer` accepts call the callbacks of `write()` and `end()`, emit `'drain'` and `'finish'`, and keep what the client sends until the program reads it, with `pause()`, `resume()` and `read()`.

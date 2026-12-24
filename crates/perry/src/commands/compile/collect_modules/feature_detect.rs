@@ -14,6 +14,7 @@ mod native_constants;
 mod process_ipc;
 mod regex_members;
 mod regex_unicode;
+mod run_time_loads;
 mod text_gates;
 mod usage;
 
@@ -53,7 +54,15 @@ mod computed_members;
 /// module again, so the selected features are those of the final HIR.
 pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext) {
     let modules = std::mem::take(&mut ctx.native_modules);
-    for module in modules.values() {
+    for (path, module) in &modules {
+        // A native-browser program links no perry-stdlib.
+        if ctx.possible_events_loads.contains(path)
+            && ctx.native_browser_code_type.is_none()
+            && run_time_loads::has_loader(module)
+        {
+            ctx.needs_stdlib = true;
+            ctx.native_module_imports.insert("events".to_string());
+        }
         let view = intrinsic_view(module);
         let module = view.as_ref().unwrap_or(module);
         let computed = computed_members::scan(module, &modules);

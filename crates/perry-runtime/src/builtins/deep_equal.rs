@@ -38,7 +38,7 @@ struct Walk<'a> {
 }
 
 pub(crate) fn deep_equal(left: f64, right: f64, mode: Mode) -> bool {
-    Walk { mode, open: None }.values(left, right)
+    Walk { mode, open: None }.equal_values(left, right)
 }
 
 #[unsafe(no_mangle)]
@@ -247,7 +247,7 @@ fn builtin_tag(kind: Kind, object: &RuntimeHandle<'_>) -> &'static str {
 
 impl Walk<'_> {
     /// Node's `innerDeepEqual`.
-    fn values(self, left: f64, right: f64) -> bool {
+    fn equal_values(self, left: f64, right: f64) -> bool {
         if identical(left, right) {
             // `0 === -0`, but only `Loose` takes them for equal. A KeyObject
             // is a branded string: the brand tells it from its text.
@@ -460,7 +460,7 @@ impl Walk<'_> {
             a,
             b,
             |object| get(object, name),
-            |left, right| self.values(left, right),
+            |left, right| self.equal_values(left, right),
         )
     }
 
@@ -567,7 +567,7 @@ impl Walk<'_> {
                 a,
                 b,
                 |object| crate::value::js_dyn_index_get(object.get_nanbox_f64(), b_keys.at(i)),
-                |left, right| inner.values(left, right),
+                |left, right| inner.equal_values(left, right),
             ) {
                 return false;
             }
@@ -606,7 +606,7 @@ impl Walk<'_> {
                 (is_undefined(left) && has_own(a, f64::from(i))) || (loose && is_null(left))
             } else {
                 // In `Loose` Node takes anything for equal to a null element.
-                (loose && is_null(right)) || (!is_undefined(left) && self.values(left, right))
+                (loose && is_null(right)) || (!is_undefined(left) && self.equal_values(left, right))
             };
             if !equal {
                 return false;
@@ -631,7 +631,7 @@ impl Walk<'_> {
                         |array| {
                             crate::value::js_dyn_index_get(array.get_nanbox_f64(), b_keys.at(i))
                         },
-                        |left, right| self.values(left, right),
+                        |left, right| self.equal_values(left, right),
                     )
             })
     }
@@ -654,7 +654,7 @@ impl Walk<'_> {
                 let scope = RuntimeHandleScope::new();
                 let left = scope.root_nanbox_f64(element(a, at));
                 let right = element(b, i);
-                let found = self.values(left.get_nanbox_f64(), right);
+                let found = self.equal_values(left.get_nanbox_f64(), right);
                 at += 1;
                 if found {
                     break;
@@ -686,7 +686,7 @@ impl Walk<'_> {
                 let scope = RuntimeHandleScope::new();
                 let left = scope.root_nanbox_f64(left);
                 let right = crate::value::js_dyn_index_get(b.get_nanbox_f64(), b_keys.at(i));
-                if self.values(left.get_nanbox_f64(), right) {
+                if self.equal_values(left.get_nanbox_f64(), right) {
                     return true;
                 }
             }

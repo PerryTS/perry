@@ -60,8 +60,10 @@ map 0 return-mid-loop 1
 DEC 250: Cannot redefine built-in member %MapIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
 map 1 next accessor 0 0 1
 DEC 250: Cannot redefine built-in member %MapIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
-map 1 return accessor 1 1 1
-map 1 return-mid-loop 1
+DEC 250: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program
+map 1 return accessor 0 0 1
+DEC 250: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program
+map 1 return-mid-loop 0
 DEC 250: Cannot add member Iterator.prototype.next: built-in objects are read-only in a compiled program
 map 2 next accessor 0 0 1
 DEC 250: Cannot add member Iterator.prototype.return: built-in objects are read-only in a compiled program
@@ -74,8 +76,10 @@ set 0 return-mid-loop 1
 DEC 250: Cannot redefine built-in member %SetIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
 set 1 next accessor 0 0 1
 DEC 250: Cannot redefine built-in member %SetIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
-set 1 return accessor 1 1 1
-set 1 return-mid-loop 1
+DEC 250: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program
+set 1 return accessor 0 0 1
+DEC 250: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program
+set 1 return-mid-loop 0
 DEC 250: Cannot add member Iterator.prototype.next: built-in objects are read-only in a compiled program
 set 2 next accessor 0 0 1
 DEC 250: Cannot add member Iterator.prototype.return: built-in objects are read-only in a compiled program
@@ -88,8 +92,10 @@ string 0 return-mid-loop 1
 DEC 250: Cannot redefine built-in member %StringIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
 string 1 next accessor 0 0 a
 DEC 250: Cannot redefine built-in member %StringIteratorPrototype%.next: built-in objects are read-only in a compiled program (adding a new member is allowed)
-string 1 return accessor 1 1 a
-string 1 return-mid-loop 1
+DEC 250: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program
+string 1 return accessor 0 0 a
+DEC 250: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program
+string 1 return-mid-loop 0
 DEC 250: Cannot add member Iterator.prototype.next: built-in objects are read-only in a compiled program
 string 2 next accessor 0 0 a
 DEC 250: Cannot add member Iterator.prototype.return: built-in objects are read-only in a compiled program
@@ -126,9 +132,12 @@ map-delete-append 10|20|30|40|
 set-delete-append 1|2|3|4|
 DEC 250: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program
 array direct-close 0
-map direct-close 1
-set direct-close 1
-string direct-close 1
+DEC 250: Cannot add member %MapIteratorPrototype%.return: built-in objects are read-only in a compiled program
+map direct-close 0
+DEC 250: Cannot add member %SetIteratorPrototype%.return: built-in objects are read-only in a compiled program
+set direct-close 0
+DEC 250: Cannot add member %StringIteratorPrototype%.return: built-in objects are read-only in a compiled program
+string direct-close 0
 DEC 250: Cannot add member %ArrayIteratorPrototype%.return: built-in objects are read-only in a compiled program
 segments direct-close 0
 DEC 250: Cannot delete built-in member %ArrayIteratorPrototype%.next: built-in objects are read-only in a compiled program

@@ -62,9 +62,7 @@ pub use computed_key::{
     js_native_call_method_value, js_native_call_method_value_apply,
     js_native_call_method_value_apply_text, js_native_call_method_value_text,
 };
-use disposal::{
-    js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
-};
+use disposal::try_disposable_stack_method_dispatch;
 pub(crate) use handle_methods::try_dispatch_handle_method_value;
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
@@ -721,12 +719,19 @@ pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
 }
 
 /// Is `recv.name(..)`'s [[Get]] one the tower performs before every by-name
-/// arm: it can run a getter, and `name` is a property key?
+/// arm: it can run a getter, or `recv` is a node module's object, and `name`
+/// is a property key? Of a module's object only the names its exports do not
+/// answer come here (`try_namespace_member_call`), and the module's dispatcher
+/// answers a name it does not know with `undefined`.
 unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::ReadCode> {
+    use super::method_call::{member_read_code, ReadCode};
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
-    super::method_call::member_read_code(recv, name)
+    if super::native_module::is_module_namespace_value(recv) {
+        return Some(ReadCode::Chain);
+    }
+    member_read_code(recv, name)
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not
@@ -1133,6 +1138,29 @@ unsafe fn native_call_method_tower_keyed(
             args_len,
         );
     }
+    // The disposal names a `using` declaration calls: before every arm that
+    // looks a method up by its string name, since no receiver but an ordinary
+    // object has one under these (`disposal`).
+    let mut object = object;
+    if method_name_len >= disposal::SHORTEST_NAME {
+        if let Some(name) = disposal::using_call_name(key.bytes) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let object_handle = scope.root_nanbox_f64(object);
+            if let Some(result) =
+                disposal::try_using_call(object_handle.get_nanbox_f64(), name, args_ptr, args_len)
+            {
+                return result;
+            }
+            // The lookup can run a getter: the receiver is re-read, and the
+            // name is the static one, since a computed key's bytes can move.
+            object = object_handle.get_nanbox_f64();
+            key = class_holder::MethodKey {
+                callee_text: key.callee_text,
+                ..class_holder::MethodKey::bytes(name)
+            };
+            method_name_ptr = name.as_ptr().cast();
+        }
+    }
     // The name is validated once; the arms below ask for its text again.
     key.text = key.text();
     // The three arms below answer for a heap cell only.
@@ -1528,16 +1556,11 @@ unsafe fn native_call_method_tower_keyed(
     // Call (ECMA-262 13.3.6). Runaway recursion passes a compiled body prologue
     // on every cycle and throws RangeError there (`crate::stack_guard`).
 
-    // #6230: a native-module namespace object (globalThis.process, console, or an
-    // imported node module) reached as a dynamic value — `const p = process;
-    // p.exit(1)`, `process["exit"](1)`, `p.cwd()`, `p.nextTick(cb)`, dynamic
-    // `console.log` — lands here rather than the codegen intrinsic used for the
-    // bare `process.exit(...)` form. Route the call to the native-module dispatch
-    // with the actual args, so `exit` keeps its code and `cwd()`, dynamic `nextTick` and
-    // `console.log` work. Exclude the generic Object.prototype methods and perry-internal
-    // (`__perry_*`) hooks so they keep using the shared object dispatch below; everything else
-    // is a genuine module method whose result (incl. a legitimate `undefined`) is returned
-    // directly — returning unconditionally avoids double-invoking a void method.
+    // A method of an instance that shares the class id of the modules' objects
+    // (an `assert.Assert`, a performance entry list, a histogram, a `v8`
+    // serializer) is answered by its module's dispatcher. A module's own object
+    // was answered above. The result is returned as it is, `undefined`
+    // included: asking again would run a void method twice.
     if jsval().is_pointer()
         && !method_name.starts_with("__perry_")
         && !is_namespace_inherited_method(method_name)
@@ -1555,11 +1578,8 @@ unsafe fn native_call_method_tower_keyed(
             && crate::object::is_valid_obj_ptr(ns_ptr as *const u8)
             && (*ns_ptr).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID
         {
-            // #10848: a method the program REPLACED on the namespace
-            // (`console.error = f`, `console[m] = f`) wins over the native
-            // implementation — every read of `console.error` already sees it
-            // (`native_namespace_user_value` consults both stores a user write
-            // can land in); the call must too.
+            // A method the program REPLACED on the instance (`h.record = f` on a
+            // histogram) wins over the native one, as every read of it does.
             if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
                 if let Some(result) = namespace_override::call_native_namespace_override(
                     &root_scope,
@@ -1572,7 +1592,7 @@ unsafe fn native_call_method_tower_keyed(
                 }
             }
             // Re-read: the override probe above can allocate (and so move the
-            // namespace object).
+            // instance).
             let ns_ptr = jsval().as_pointer::<ObjectHeader>();
             let ns_args = refreshed_args();
             return crate::object::dispatch_native_module_method(
@@ -1584,30 +1604,6 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // #4795: `using` / `await using` desugars disposal to
-    // `obj.__perry_dispose__()` / `obj.__perry_async_dispose__()`. Class
-    // instances resolve these through the renamed vtable method (handled by
-    // the generic dispatch below) and native handles (timers, sqlite) special-
-    // case the names. But objects that store `[Symbol.dispose]` /
-    // `[Symbol.asyncDispose]` under the well-known-symbol key — object literals
-    // and dynamically-assigned disposers — won't match the string method name
-    // and would fall through to "is not a function". Resolve the symbol-keyed
-    // disposer here, with the spec async→sync fallback, before that happens.
-    if matches!(method_name, "__perry_dispose__" | "__perry_async_dispose__") {
-        if let Some(result) = try_symbol_dispose_dispatch(object(), method_name, args_ptr, args_len)
-        {
-            return result;
-        }
-    }
-    // #4795: `using x = e` emits `x.__perry_using_check__(isAsync)` at the
-    // declaration point so a non-disposable resource throws `TypeError` there
-    // (spec `CreateDisposableResource` / `GetDisposeMethod`), before the block
-    // body runs — not later at disposal time.
-    if method_name == "__perry_using_check__" {
-        let want_async =
-            args_len > 0 && !args_ptr.is_null() && { crate::value::js_is_truthy(*args_ptr) != 0 };
-        return js_using_check_disposable(object(), want_async);
-    }
     // #340/#341: TextDecoder / TextEncoder have no arm here. Their instances are ordinary
     // objects linked to a per-family prototype, so a fused dynamic call on a type-erased
     // receiver resolves `decode` / `encode` / `encodeInto` through the generic prototype walk

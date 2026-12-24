@@ -93,6 +93,10 @@ pub struct FieldFacts {
     /// present key, and the runtime's in-order fill test
     /// (`fill_out_of_order`) reads the present keys as a prefix.
     pub adds_past_hole: bool,
+    /// A birth key that may be absent when a later key is added. On an object
+    /// without a family layout, which appends each key when it is stored, the
+    /// later key then takes `slot`.
+    pub cedes_slot: bool,
     pub data_field: bool,
     pub readonly: bool,
     pub writers_ctor: usize,
@@ -247,6 +251,8 @@ impl FieldFacts {
             && (o.definite || o.reserved)
             && !(self.definite && o.definite);
         self.definite &= o.definite;
+        self.adds_past_hole |= o.adds_past_hole;
+        self.cedes_slot |= o.cedes_slot;
         self.data_field &= o.data_field;
         self.readonly &= o.readonly;
         self.writers_ctor = self.writers_ctor.max(o.writers_ctor);

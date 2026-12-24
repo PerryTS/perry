@@ -218,16 +218,14 @@ unsafe fn dispatch_installed(
                     if other_addr != 0 && crate::buffer::is_secret_key(other_addr) {
                         return Some(f64::from_bits(JSValue::bool(false).bits()));
                     }
-                    let other_ptr = crate::value::js_get_string_pointer_unified(other)
-                        as *const crate::StringHeader;
-                    if other_ptr.is_null() || crate::string::asymmetric_key_meta(other).is_none() {
-                        crate::validators::throw_invalid_arg_type(
-                            "otherKeyObject",
-                            "an instance of KeyObject",
-                            other,
-                        );
-                    }
-                    let eq = crate::string::js_string_equals(s_ptr, other_ptr) != 0;
+                    let eq = crate::string::same_asymmetric_key(string_receiver, other)
+                        .unwrap_or_else(|| {
+                            crate::validators::throw_invalid_arg_type(
+                                "otherKeyObject",
+                                "an instance of KeyObject",
+                                other,
+                            )
+                        });
                     return Some(f64::from_bits(JSValue::bool(eq).bits()));
                 }
                 "at" => {

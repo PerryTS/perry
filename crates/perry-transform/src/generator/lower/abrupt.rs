@@ -151,8 +151,14 @@ pub(crate) fn finally_abrupt_condition(
 /// (and re-routed by the dispatch wrapper to an enclosing handler, or propagated
 /// when unhandled) and a pending return completes the generator with its value.
 /// On the normal path (`kind == 0`) both checks are skipped.
+///
+/// The check runs in state `check` alone, so only the finallys whose interval
+/// holds that state are routed to: listing the others would make the
+/// transformed function grow with the square of its `finally` count.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_completion_resume_stmts(
     route: &FinallyRoute,
+    check: u32,
     pending: &[PendingCompletion],
     done_id: LocalId,
     state_id: LocalId,
@@ -161,6 +167,15 @@ pub(crate) fn build_completion_resume_stmts(
     fn_offset: u32,
 ) -> Vec<Stmt> {
     let own = pending[route.depth];
+    let finallys: Vec<FinallyRoute> = finallys
+        .iter()
+        .filter(|r| {
+            let upper = r.protected_end_state.max(r.post_finally_state);
+            r.protected_start_state <= check && check <= upper
+        })
+        .cloned()
+        .collect();
+    let finallys = finallys.as_slice();
     // Finishing an awaited close still has to unwind enclosing finalizers.
     // Returning here directly would skip, for example, MongoDB's outer
     // command cleanup after the inner event iterator's return has settled.
@@ -269,9 +284,17 @@ pub(crate) fn build_abrupt_routing(
 
     let mut chain = fallback;
     for (seq, kind, idx) in routes.iter().rev() {
+        let interval = if *kind == 0 {
+            let route = &catches[*idx];
+            (route.protected_start_state, route.protected_end_state)
+        } else {
+            let route = &finallys[*idx];
+            (route.protected_start_state, route.protected_end_state)
+        };
         let mut then_branch = build_finally_run_stmts_inner_to(
             finallys,
             *seq,
+            interval,
             state_id,
             inclusive_lower,
             pending_kind == 2.0,
@@ -393,6 +416,7 @@ pub(crate) fn build_dispatch_catch_handler(
     fallback.extend(build_finally_run_stmts_inner_to(
         finallys,
         u32::MAX,
+        (0, u32::MAX),
         state_id,
         true,
         false,
@@ -431,6 +455,7 @@ pub(crate) fn build_finally_run_stmts(
     build_finally_run_stmts_inner_to(
         finallys,
         u32::MAX,
+        (0, u32::MAX),
         state_id,
         false,
         closing_return,
@@ -442,17 +467,27 @@ pub(crate) fn build_finally_run_stmts(
 /// order `seq`: only the finallys nested inside that handler's try (pushed
 /// before it) run. `inclusive_lower` matches the routing mode: `true` when the
 /// throw is executing during dispatch (it may sit in a try's first state),
-/// `false` when injected while suspended at a yield/await.
+/// `false` when injected while suspended at a yield/await. `interval` is the
+/// first and last state that handler protects: a finally that shares no state
+/// with it belongs to a `try` beside the handler's, not inside it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_finally_run_stmts_inner_to(
     finallys: &[FinallyRoute],
     seq: u32,
+    interval: (u32, u32),
     state_id: LocalId,
     inclusive_lower: bool,
     closing_return: bool,
     hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
-    for route in finallys.iter().filter(|r| !r.linearized && r.seq < seq) {
+    let shares_a_state = |r: &FinallyRoute| {
+        r.protected_start_state <= interval.1 && interval.0 <= r.post_finally_state
+    };
+    for route in finallys
+        .iter()
+        .filter(|r| !r.linearized && r.seq < seq && shares_a_state(r))
+    {
         let mut body = route.body.clone();
         rewrite_hoisted_lets_in_stmts(&mut body, hoisted_ids);
         rewrite_catch_returns_to_iter_result(&mut body);

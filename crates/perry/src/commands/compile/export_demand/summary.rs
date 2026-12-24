@@ -17,6 +17,7 @@ pub(crate) struct Summary {
     /// False when any binding can be read by name at run time (direct
     /// `eval`, `with`) or the module is not an ES module (`export =`,
     /// a CommonJS wrap): every item stays and every import is used whole.
+    /// Also false for a native file, whose unused functions are checked too.
     pub prunable: bool,
     pub items: Vec<Item>,
     /// Locals whose value can be a function that reads `this`: a namespace

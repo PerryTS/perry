@@ -314,6 +314,12 @@ impl Model {
         {
             crate::builtins::interpreted_code_runs(self);
         }
+        // Unknown code may call the `syncBuiltinESMExports` it holds.
+        if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize]
+            && identity == crate::builtins::SYNC_BUILTIN_ESM_EXPORTS
+        {
+            crate::builtins::esm_sync_may_run(self);
+        }
         // Another unit's function the census broke, forwarded where no
         // contract describes it: its owner already lets unknown code call it
         // (any receiver, any arguments, DECISIONS 209), so its leaving tells
@@ -1755,6 +1761,28 @@ impl Model {
         self.mark_hard_walk(t, kind, reason, seed, true)
     }
 
+    /// `mark_hard` for a define under a computed key of an ordinary object
+    /// of the program: DefinePropertyOrThrow (ECMA-262 7.3.8 -> 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor) gives one own key the
+    /// descriptor's value or its accessors. The caller stores that value and
+    /// installs those accessors under any key, so no unknown code writes a
+    /// field. Every other effect of the E5 mark stays, and the object is not
+    /// `hard_unseeded`: each key may be an accessor or not writable.
+    pub(super) fn mark_hard_any_define(&mut self, t: Tok, reason: u32) {
+        let fresh = !self.hard.contains_key(&t);
+        self.mark_hard_as(t, Hard::E5DefineProperty, reason, false);
+        if self.hard_unseeded.remove(&t) {
+            self.hard_any_define.insert(t);
+        }
+        if fresh {
+            for s in self.wide_sites(t) {
+                if self.hard_unseeded.remove(&s) {
+                    self.hard_any_define.insert(s);
+                }
+            }
+        }
+    }
+
     /// `mark_hard_as`; `walk_key` false for a delete under a Symbol key
     /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
     /// a for-in or `Object.keys` walk of `t` yields (B-del below).
@@ -2052,7 +2080,8 @@ impl Model {
             }
             // HARD so far only through named data definitions: this mark is
             // the first that may write any field (rule D1).
-            if seed && self.hard_unseeded.remove(&t) {
+            // So far a computed define of named values: the same.
+            if seed && (self.hard_unseeded.remove(&t) | self.hard_any_define.remove(&t)) {
                 self.seed_hard_fields(t);
                 for s in self.wide_sites(t) {
                     self.mark_hard_as(s, kind, reason, true);

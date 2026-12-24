@@ -102,6 +102,17 @@ fn a_string_named_array_builtin_on_an_untyped_receiver_takes_the_builtin_entry()
 }
 
 #[test]
+fn a_push_of_several_values_on_an_untyped_receiver_takes_the_builtin_entry() {
+    for argc in 1..=5 {
+        let entry = format!("js_bm_push{argc}");
+        let ir = function_ir(method_call("push", vec![Expr::LocalGet(3); argc]));
+        assert!(calls(&ir, &entry), "{argc} values call {entry}");
+    }
+    let ir = function_ir(method_call("push", vec![Expr::LocalGet(3); 6]));
+    assert!(!ir.contains("js_bm_push6"));
+}
+
+#[test]
 fn a_string_only_builtin_keeps_the_dispatcher_on_the_non_string_arm() {
     let ir = function_ir(method_call("charAt", vec![Expr::LocalGet(3)]));
     assert!(!calls(&ir, "js_bm_charAt1"));

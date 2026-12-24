@@ -1,0 +1,734 @@
+//! From the HIR of a native file to its typed form: the file, its functions
+//! and their statements.
+
+use anyhow::Result;
+use std::collections::{HashMap, HashSet};
+use swc_common::{BytePos, Span};
+
+use super::interface::{Import, Interface};
+use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
+use super::number::{self, Kind, Range, Typed};
+use super::{is_memory_package, DeclaredVariables};
+use crate::ir as hir;
+use crate::lower_bail;
+use crate::types::{FuncId, LocalId, Type};
+use crate::ImportSpecifier;
+
+/// The one position a node keeps, as a span an error can carry.
+pub(super) fn position(at: u32) -> Span {
+    Span::new(BytePos(at), BytePos(at + 1))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Signature {
+    pub params: Vec<Scalar>,
+    pub result: Option<Scalar>,
+}
+
+#[derive(Clone)]
+pub(super) enum Global {
+    Constant(Typed),
+    Variable(u32, Scalar),
+}
+
+pub(super) struct File<'a> {
+    typed_variables: &'a DeclaredVariables,
+    types: HashMap<String, Scalar>,
+    pub globals: HashMap<LocalId, Global>,
+    pub functions: HashMap<FuncId, (Callee, Signature)>,
+    /// Functions and constants of other native files, by their local names.
+    pub imports: HashMap<String, (Callee, Signature)>,
+    pub imported_constants: HashMap<String, Typed>,
+}
+
+/// The typed form of a native file, or the first thing in it that has none.
+/// `resolve` gives the interface of the native file an import names.
+pub fn lower_module<'i>(
+    module: &hir::Module,
+    resolve: &dyn Fn(&crate::Import) -> Option<&'i Interface>,
+) -> Result<NativeModule> {
+    let no_variables = DeclaredVariables::new();
+    let mut file = File::new(module, &no_variables);
+    let imports = file.add_imports(module, resolve);
+    let globals = file.lower_globals(module)?;
+    if let Some(class) = module.classes.first() {
+        lower_bail!(
+            position(module.byte_offset),
+            "native code cannot use the class `{}` yet",
+            class.name
+        );
+    }
+    for (index, function) in module.functions.iter().enumerate() {
+        let signature = file.signature(function)?;
+        let callee = Callee::Function(index as u32);
+        file.functions.insert(function.id, (callee, signature));
+    }
+    let functions = module
+        .functions
+        .iter()
+        .map(|function| lower_function(&file, function))
+        .collect::<Result<_>>()?;
+    Ok(NativeModule {
+        globals,
+        functions,
+        imports,
+    })
+}
+
+fn imported_types(module: &hir::Module) -> HashMap<String, Scalar> {
+    let mut types = HashMap::new();
+    for import in &module.imports {
+        if !is_memory_package(&import.source) {
+            continue;
+        }
+        for specifier in &import.specifiers {
+            if let ImportSpecifier::Named { imported, local } = specifier {
+                if let Some(ty) = Scalar::from_name(imported) {
+                    types.insert(local.clone(), ty);
+                }
+            }
+        }
+    }
+    types
+}
+
+impl<'a> File<'a> {
+    pub(super) fn new(module: &'a hir::Module, no_variables: &'a DeclaredVariables) -> Self {
+        File {
+            typed_variables: module.native_mode.as_ref().unwrap_or(no_variables),
+            types: imported_types(module),
+            globals: HashMap::new(),
+            functions: HashMap::new(),
+            imports: HashMap::new(),
+            imported_constants: HashMap::new(),
+        }
+    }
+
+    fn add_imports<'i>(
+        &mut self,
+        module: &hir::Module,
+        resolve: &dyn Fn(&crate::Import) -> Option<&'i Interface>,
+    ) -> Vec<Import> {
+        let mut imports: Vec<Import> = Vec::new();
+        for import in &module.imports {
+            let Some(interface) = resolve(import) else {
+                continue;
+            };
+            for specifier in &import.specifiers {
+                let ImportSpecifier::Named { imported, local } = specifier else {
+                    continue;
+                };
+                if let Some(value) = interface.constants.get(imported) {
+                    self.imported_constants.insert(local.clone(), value.clone());
+                }
+                if let Some(function) = interface.functions.get(imported) {
+                    let callee = Callee::Import(imports.len() as u32);
+                    let signature = Signature {
+                        params: function.params.clone(),
+                        result: function.result,
+                    };
+                    self.imports.insert(local.clone(), (callee, signature));
+                    imports.push(function.clone());
+                }
+            }
+        }
+        imports
+    }
+
+    fn scalar(&self, ty: &Type) -> Option<Scalar> {
+        match ty {
+            Type::Number => Some(Scalar::F64),
+            Type::Boolean => Some(Scalar::Bool),
+            Type::Named(name) => self.types.get(name).copied(),
+            _ => None,
+        }
+    }
+
+    /// The type a variable is declared with in the source.
+    fn declared(&self, name: &str, ty: &Type, at: u32) -> Option<Scalar> {
+        let is_typed = self.typed_variables.contains(&(at, name.to_string()));
+        self.scalar(ty).filter(|_| is_typed)
+    }
+
+    pub(super) fn signature(&self, function: &hir::Function) -> Result<Signature> {
+        let mut params = Vec::new();
+        for param in &function.params {
+            let Some(ty) = self.scalar(&param.ty) else {
+                lower_bail!(
+                    position(param.byte_offset),
+                    "native code cannot take a parameter of this type yet"
+                );
+            };
+            params.push(ty);
+        }
+        let mut returns_a_value = false;
+        crate::tdz_check::for_each_stmt_deep(&function.body, &mut |stmt| {
+            returns_a_value |= matches!(stmt, hir::Stmt::Return(Some(_), _));
+        });
+        let result = self.scalar(&function.return_type);
+        if returns_a_value && result.is_none() {
+            lower_bail!(
+                position(function.byte_offset),
+                "declare the type `{}` returns, such as `number` or `u32`",
+                function.name
+            );
+        }
+        Ok(Signature { params, result })
+    }
+
+    pub(super) fn lower_globals(&mut self, module: &hir::Module) -> Result<Vec<ir::Global>> {
+        let mut globals = Vec::new();
+        for stmt in &module.init {
+            let hir::Stmt::Let {
+                id,
+                name,
+                ty,
+                mutable,
+                init: Some(init),
+                byte_offset,
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            let declared = self.declared(name, ty, *byte_offset);
+            let start = Body::new(self, None, *byte_offset).constant(init)?;
+            if !mutable {
+                self.globals.insert(*id, Global::Constant(start));
+                continue;
+            }
+            let ty = match (declared, start.kind) {
+                (Some(ty), _) => ty,
+                (None, Kind::Bool) => Scalar::Bool,
+                (None, Kind::Int(_) | Kind::Float) => Scalar::F64,
+                (None, Kind::Big(_)) => lower_bail!(
+                    position(*byte_offset),
+                    "declare `{name}` as `u64` or `i64`; a `bigint` has no fixed size"
+                ),
+            };
+            let index = globals.len() as u32;
+            self.globals.insert(*id, Global::Variable(index, ty));
+            globals.push(ir::Global {
+                name: name.clone(),
+                ty,
+                start: start.trusted(ty),
+            });
+        }
+        Ok(globals)
+    }
+}
+
+/// Passes after which a range that still grows takes its largest form.
+const MAX_PASSES: u32 = 40;
+
+fn lower_function(file: &File<'_>, function: &hir::Function) -> Result<ir::Function> {
+    let (_, signature) = &file.functions[&function.id];
+    let mut body = Body::new(file, signature.result, function.byte_offset);
+    for (param, ty) in function.params.iter().zip(&signature.params) {
+        body.declared.insert(param.id, *ty);
+        body.kinds.insert(param.id, Kind::of(*ty));
+    }
+    loop {
+        body.start_pass();
+        for param in &function.params {
+            body.slot(param.id);
+        }
+        let mut stmts = Vec::new();
+        let falls_through = body.stmts(&function.body, &mut stmts)?;
+        if body.has_changed {
+            continue;
+        }
+        if falls_through && signature.result.is_some() {
+            lower_bail!(
+                position(function.byte_offset),
+                "`{}` can end without returning a value",
+                function.name
+            );
+        }
+        return Ok(ir::Function {
+            name: function.name.clone(),
+            is_exported: function.is_exported,
+            params: signature.params.clone(),
+            result: signature.result,
+            locals: body.locals,
+            body: stmts,
+        });
+    }
+}
+
+struct Jump {
+    id: JumpId,
+    labels: Vec<String>,
+    is_loop: bool,
+    /// The locals a loop sets.
+    assigned: HashSet<LocalId>,
+    /// Reached by a plain `break`.
+    is_breakable: bool,
+    has_break: bool,
+    has_continue: bool,
+}
+
+type Facts = HashMap<LocalId, Range>;
+
+/// One function on its way to the typed form. A local without a declared type
+/// gets the kind that holds every value assigned to it: the body is lowered
+/// again until no kind grows any more.
+pub(super) struct Body<'a> {
+    pub file: &'a File<'a>,
+    result: Option<Scalar>,
+    pub declared: HashMap<LocalId, Scalar>,
+    pub kinds: HashMap<LocalId, Kind>,
+    /// Locals set to a value a counter could not reach by itself.
+    set_far: HashSet<LocalId>,
+    has_changed: bool,
+    pass: u32,
+    /// What is known about a local at this point, beyond its kind.
+    pub facts: Facts,
+    slots: HashMap<LocalId, ir::LocalId>,
+    locals: Vec<Machine>,
+    jumps: Vec<Jump>,
+    next_jump: JumpId,
+    /// The source position of the last node that had one.
+    pub at: u32,
+}
+
+impl<'a> Body<'a> {
+    fn new(file: &'a File<'a>, result: Option<Scalar>, at: u32) -> Self {
+        Body {
+            file,
+            result,
+            declared: HashMap::new(),
+            kinds: HashMap::new(),
+            set_far: HashSet::new(),
+            has_changed: false,
+            pass: 0,
+            facts: Facts::new(),
+            slots: HashMap::new(),
+            locals: Vec::new(),
+            jumps: Vec::new(),
+            next_jump: 0,
+            at,
+        }
+    }
+
+    fn start_pass(&mut self) {
+        self.pass += 1;
+        self.has_changed = false;
+        self.facts.clear();
+        self.slots.clear();
+        self.locals.clear();
+        self.next_jump = 0;
+    }
+
+    pub(super) fn span(&self) -> Span {
+        position(self.at)
+    }
+
+    /// The value of a top-level variable, known when compiling.
+    fn constant(&mut self, init: &hir::Expr) -> Result<Typed> {
+        let start = self.expr(init, super::expr::Use::Exact)?;
+        if matches!(start.value, Value::Int(..) | Value::Float(_)) {
+            return Ok(start);
+        }
+        lower_bail!(
+            self.span(),
+            "a top-level variable of a native file starts with a constant value"
+        )
+    }
+
+    pub(super) fn temp(&mut self, ty: Machine) -> ir::LocalId {
+        self.locals.push(ty);
+        self.locals.len() as ir::LocalId - 1
+    }
+
+    pub(super) fn slot(&mut self, id: LocalId) -> ir::LocalId {
+        if let Some(slot) = self.slots.get(&id) {
+            return *slot;
+        }
+        let slot = self.temp(self.kinds[&id].machine());
+        self.slots.insert(id, slot);
+        slot
+    }
+
+    /// Makes the kind of an undeclared local hold `kind` too.
+    pub(super) fn grow(&mut self, id: LocalId, kind: Kind, is_step: bool) -> Result<Kind> {
+        if let Kind::Int(range) = kind {
+            let near = Range::new(-number::EXACT / 2, number::EXACT / 2);
+            if !is_step && !range.is_in(near) && self.set_far.insert(id) {
+                self.has_changed = true;
+            }
+        }
+        let Some(old) = self.kinds.get(&id).copied() else {
+            self.kinds.insert(id, kind);
+            return Ok(kind);
+        };
+        let Some(mut new) = old.join(kind) else {
+            lower_bail!(
+                self.span(),
+                "this variable holds a {} and a {}; use two variables",
+                old.name(),
+                kind.name()
+            );
+        };
+        if new == old {
+            return Ok(old);
+        }
+        if self.pass > 3 {
+            new = match new {
+                Kind::Int(_) if self.pass > MAX_PASSES => Kind::Float,
+                Kind::Int(range) => Kind::Int(range.widen(Range::EXACT)),
+                Kind::Big(range) => Kind::Big(range.widen(Range::I64.join(Range::U64))),
+                other => other,
+            };
+        }
+        if matches!(new, Kind::Big(range) if !range.fits_64()) {
+            lower_bail!(
+                self.span(),
+                "this variable can need more than 64 bits; declare it as `u64` or `i64`"
+            );
+        }
+        self.kinds.insert(id, new);
+        self.has_changed = true;
+        Ok(new)
+    }
+
+    pub(super) fn is_counter(&self, id: LocalId) -> bool {
+        !self.declared.contains_key(&id)
+            && !self.set_far.contains(&id)
+            && matches!(self.kinds.get(&id), Some(Kind::Int(_)))
+    }
+
+    /// Whether a local keeps its value while the innermost loop runs.
+    pub(super) fn is_fixed_in_loop(&self, id: LocalId) -> bool {
+        let innermost = self.jumps.iter().rev().find(|jump| jump.is_loop);
+        innermost.is_some_and(|jump| !jump.assigned.contains(&id))
+    }
+
+    pub(super) fn forget(&mut self, assigned: &HashSet<LocalId>) {
+        self.facts.retain(|id, _| !assigned.contains(id));
+    }
+
+    /// Keeps what holds on both paths.
+    pub(super) fn join_facts(&mut self, other: &Facts) {
+        self.facts.retain(|id, range| match other.get(id) {
+            Some(known) => {
+                *range = range.join(*known);
+                true
+            }
+            None => false,
+        });
+    }
+
+    /// Lowers statements; false when control never reaches their end.
+    fn stmts(&mut self, stmts: &[hir::Stmt], out: &mut Vec<ir::Stmt>) -> Result<bool> {
+        for stmt in stmts {
+            if !self.stmt(stmt, Vec::new(), out)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn stmt(
+        &mut self,
+        stmt: &hir::Stmt,
+        labels: Vec<String>,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<bool> {
+        match stmt {
+            hir::Stmt::Let {
+                id,
+                name,
+                ty,
+                init,
+                byte_offset,
+                ..
+            } => {
+                self.at = *byte_offset;
+                if let Some(ty) = self.file.declared(name, ty, *byte_offset) {
+                    self.declared.insert(*id, ty);
+                    self.kinds.insert(*id, Kind::of(ty));
+                }
+                match init {
+                    None | Some(hir::Expr::Undefined) => {
+                        self.facts.remove(id);
+                    }
+                    Some(init) => {
+                        self.assign(*id, init, out)?;
+                    }
+                }
+                Ok(true)
+            }
+            hir::Stmt::Expr(expr) => {
+                self.effect(expr, out)?;
+                Ok(true)
+            }
+            hir::Stmt::Return(value, at) => {
+                self.at = *at;
+                let value = match (value, self.result) {
+                    (Some(value), Some(ty)) => Some(self.typed(value, ty)?),
+                    (None, None) => None,
+                    _ => lower_bail!(
+                        self.span(),
+                        "this `return` does not match the type the function returns"
+                    ),
+                };
+                out.push(ir::Stmt::Return(value));
+                Ok(false)
+            }
+            hir::Stmt::If {
+                condition: hir::Expr::Bool(true),
+                then_branch,
+                else_branch: None,
+            } => self.block(labels, then_branch, out),
+            hir::Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                if !labels.is_empty() {
+                    return self.block(labels, std::slice::from_ref(stmt), out);
+                }
+                let test = self.condition(condition)?;
+                let before = self.facts.clone();
+                self.narrow(condition, true)?;
+                let mut then = Vec::new();
+                let then_ends = self.stmts(then_branch, &mut then)?;
+                let after_then = std::mem::replace(&mut self.facts, before);
+                self.narrow(condition, false)?;
+                let mut other = Vec::new();
+                let other_ends =
+                    self.stmts(else_branch.as_deref().unwrap_or_default(), &mut other)?;
+                match (then_ends, other_ends) {
+                    (true, true) => self.join_facts(&after_then),
+                    (true, false) => self.facts = after_then,
+                    _ => {}
+                }
+                out.push(ir::Stmt::If(test, then, other));
+                Ok(then_ends || other_ends)
+            }
+            hir::Stmt::While { condition, body } => {
+                self.repeat(labels, Some(condition), None, body, false, out)
+            }
+            hir::Stmt::DoWhile { body, condition } => {
+                self.repeat(labels, Some(condition), None, body, true, out)
+            }
+            hir::Stmt::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                if let Some(init) = init {
+                    self.stmt(init, Vec::new(), out)?;
+                }
+                self.repeat(
+                    labels,
+                    condition.as_ref(),
+                    update.as_ref(),
+                    body,
+                    false,
+                    out,
+                )
+            }
+            hir::Stmt::Labeled { label, body } => {
+                let mut labels = labels;
+                labels.push(label.clone());
+                self.stmt(body, labels, out)
+            }
+            hir::Stmt::Break => self.jump(None, false, out),
+            hir::Stmt::Continue => self.jump(None, true, out),
+            hir::Stmt::LabeledBreak(label) => self.jump(Some(label), false, out),
+            hir::Stmt::LabeledContinue(label) => self.jump(Some(label), true, out),
+            hir::Stmt::Switch {
+                discriminant,
+                cases,
+                byte_offset,
+            } => {
+                self.at = *byte_offset;
+                self.switch(labels, discriminant, cases, out)
+            }
+            _ => lower_bail!(self.span(), "native code cannot do this yet"),
+        }
+    }
+
+    fn open(&mut self, labels: Vec<String>, is_loop: bool, is_breakable: bool) -> JumpId {
+        let id = self.next_jump;
+        self.next_jump += 1;
+        self.jumps.push(Jump {
+            id,
+            labels,
+            is_loop,
+            assigned: HashSet::new(),
+            is_breakable,
+            has_break: false,
+            has_continue: false,
+        });
+        id
+    }
+
+    fn close(&mut self) -> Jump {
+        self.jumps.pop().expect("an open statement")
+    }
+
+    fn jump(
+        &mut self,
+        label: Option<&String>,
+        is_continue: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<bool> {
+        let target = self.jumps.iter_mut().rev().find(|jump| match label {
+            Some(label) => jump.labels.contains(label),
+            None if is_continue => jump.is_loop,
+            None => jump.is_breakable,
+        });
+        let Some(target) = target else {
+            lower_bail!(self.span(), "this jump has no target");
+        };
+        if is_continue {
+            target.has_continue = true;
+            out.push(ir::Stmt::Continue(target.id));
+        } else {
+            target.has_break = true;
+            out.push(ir::Stmt::Break(target.id));
+        }
+        Ok(false)
+    }
+
+    fn block(
+        &mut self,
+        labels: Vec<String>,
+        stmts: &[hir::Stmt],
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<bool> {
+        if labels.is_empty() {
+            return self.stmts(stmts, out);
+        }
+        let mut after = self.facts.clone();
+        let assigned = assigned_in(stmts, &[]);
+        after.retain(|id, _| !assigned.contains(id));
+        let id = self.open(labels, false, false);
+        let mut body = Vec::new();
+        let ends = self.stmts(stmts, &mut body)?;
+        let has_break = self.close().has_break;
+        if has_break {
+            self.facts = after;
+        }
+        out.push(ir::Stmt::Block(id, body));
+        Ok(ends || has_break)
+    }
+
+    fn repeat(
+        &mut self,
+        labels: Vec<String>,
+        test: Option<&hir::Expr>,
+        update: Option<&hir::Expr>,
+        body: &[hir::Stmt],
+        do_while: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<bool> {
+        let test = test.filter(|test| !matches!(test, hir::Expr::Bool(true)));
+        let in_body = assigned_in(body, &[]);
+        let assigned = assigned_in(body, &[test, update]);
+        self.forget(&assigned);
+        let outside = self.facts.clone();
+        let id = self.open(labels, true, true);
+        self.jumps.last_mut().expect("the loop").assigned = assigned;
+        let mut lowered_test = None;
+        if let Some(test) = test.filter(|_| !do_while) {
+            lowered_test = Some(self.condition(test)?);
+            self.narrow(test, true)?;
+        }
+        let at_start = self.facts.clone();
+        let mut stmts = Vec::new();
+        self.stmts(body, &mut stmts)?;
+        if self.jumps.last().is_some_and(|jump| jump.has_continue) {
+            self.facts = at_start;
+            self.forget(&in_body);
+        }
+        let mut updates = Vec::new();
+        if let Some(update) = update {
+            self.effect(update, &mut updates)?;
+        }
+        if let Some(test) = test.filter(|_| do_while) {
+            lowered_test = Some(self.condition(test)?);
+        }
+        let has_break = self.close().has_break;
+        self.facts = outside;
+        if let Some(test) = test.filter(|_| !has_break) {
+            self.narrow(test, false)?;
+        }
+        out.push(ir::Stmt::Loop {
+            id,
+            test: lowered_test,
+            do_while,
+            update: updates,
+            body: stmts,
+        });
+        Ok(test.is_some() || has_break)
+    }
+
+    fn switch(
+        &mut self,
+        labels: Vec<String>,
+        discriminant: &hir::Expr,
+        cases: &[hir::SwitchCase],
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<bool> {
+        let value = self.expr(discriminant, super::expr::Use::NoZeroSign)?;
+        let value = self.keep(value, out);
+        let mut assigned = HashSet::new();
+        for case in cases {
+            assigned.extend(assigned_in(&case.body, &[case.test.as_ref()]));
+        }
+        self.forget(&assigned);
+        let mut tests = Vec::new();
+        for (index, case) in cases.iter().enumerate() {
+            if let Some(test) = &case.test {
+                let test = self.expr(test, super::expr::Use::NoZeroSign)?;
+                let is_equal = self.equal(value.clone(), test)?;
+                tests.push((is_equal, index));
+            }
+        }
+        let outside = self.facts.clone();
+        let id = self.open(labels, false, true);
+        let mut bodies = Vec::new();
+        let mut ends = true;
+        for case in cases {
+            self.facts = outside.clone();
+            let mut body = Vec::new();
+            ends = self.stmts(&case.body, &mut body)?;
+            bodies.push(body);
+        }
+        self.facts = outside;
+        let has_break = self.close().has_break;
+        let default = cases.iter().position(|case| case.test.is_none());
+        out.push(ir::Stmt::Switch {
+            id,
+            tests,
+            default,
+            cases: bodies,
+        });
+        Ok(ends || has_break || default.is_none())
+    }
+}
+
+/// Every local these statements and expressions give a value.
+pub(super) fn assigned_in(stmts: &[hir::Stmt], exprs: &[Option<&hir::Expr>]) -> HashSet<LocalId> {
+    let mut assigned = HashSet::new();
+    crate::tdz_check::for_each_stmt_deep(stmts, &mut |stmt| {
+        if let hir::Stmt::Let { id, .. } = stmt {
+            assigned.insert(*id);
+        }
+    });
+    let mut visit = |expr: &hir::Expr| {
+        if let hir::Expr::LocalSet(id, _) | hir::Expr::Update { id, .. } = expr {
+            assigned.insert(*id);
+        }
+    };
+    crate::tdz_check::for_each_stmts_expr(stmts, &mut visit);
+    for expr in exprs.iter().flatten() {
+        crate::tdz_check::for_each_expr_in(expr, &mut visit);
+    }
+    assigned
+}

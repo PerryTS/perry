@@ -393,6 +393,28 @@ pub unsafe fn mark_as_asymmetric_key(s: *mut StringHeader, kind: u8, asym_type: 
         ((kind as u32) << KEY_OBJECT_KIND_SHIFT) | ((asym_type as u32) << KEY_OBJECT_TYPE_SHIFT);
 }
 
+/// An asymmetric `KeyObject` of the key `text`; see [`mark_as_asymmetric_key`].
+pub fn new_asymmetric_key(text: &str, kind: u8, asym_type: u8) -> *mut StringHeader {
+    let key = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    unsafe { mark_as_asymmetric_key(key, kind, asym_type) };
+    key
+}
+
+/// Calls `read` with the key text of an asymmetric `KeyObject`, or answers `None`
+/// for every other value. `read` must not allocate a value.
+pub fn with_asymmetric_key<R>(value: f64, read: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    asymmetric_key_meta(value)?;
+    let key = crate::value::JSValue::from_bits(value.to_bits()).as_string_ptr();
+    Some(read(unsafe { string_as_bytes(key) }))
+}
+
+/// Whether two asymmetric `KeyObject`s hold one key; `None` when `right` is none.
+pub fn same_asymmetric_key(left: f64, right: f64) -> Option<bool> {
+    with_asymmetric_key(right, |right| {
+        with_asymmetric_key(left, |left| left == right) == Some(true)
+    })
+}
+
 /// The `(kind, asym_type)` of an asymmetric `KeyObject` value, as
 /// [`mark_as_asymmetric_key`] wrote them; `None` for every other value.
 #[inline]

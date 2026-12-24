@@ -87,6 +87,7 @@ fn empty_module() -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),
@@ -325,13 +326,9 @@ fn executable_exit_block_emits_the_process_exit_event() {
         "js_timer_tick",
         "js_interval_timer_tick",
         "js_callback_timer_tick",
-        "js_event_loop_timers_phase",
-        "js_event_loop_poll_callbacks",
-        "js_event_loop_check_phase",
-        "js_event_loop_close_phase",
+        "js_event_loop_due_phases",
+        "js_event_loop_poll_phases",
         "js_wait_for_event",
-        "js_event_loop_poll_wait",
-        "js_event_loop_poll_nowait",
         "js_run_stdlib_pump",
     ] {
         assert!(
@@ -348,54 +345,26 @@ fn executable_exit_block_emits_the_process_exit_event() {
     );
 }
 
-/// turnloop P3: one loop iteration runs Node's phases in Node's order.
-///
-/// The order is the subject, not the presence of the calls: emitting the check
-/// phase before the poll phase — which is what the pre-P3 body did, by firing
-/// the immediate queue inside the microtask checkpoint — makes a `setImmediate`
-/// scheduled in an I/O callback run before a `setTimeout` scheduled beside it,
-/// the reverse of Node. Asserting only that the symbols appear would not catch
-/// that, so this walks the body block and checks their relative positions.
+/// `event_pump::web_loop` asserts the phase order inside the two halves.
 #[test]
-fn event_loop_body_emits_nodes_phase_order() {
+fn event_loop_body_is_the_shared_turn() {
     let ir = emitted_ir("executable");
     let body_start = ir
         .find("\nevent_loop.body.")
         .map(|offset| offset + 1)
         .unwrap_or_else(|| panic!("missing event-loop body block in emitted IR:\n{ir}"));
-    // NXH13: the iteration spans body, body_check, the two poll arms and
-    // body_after_poll; the exit block follows them.
     let body_len = ir[body_start..]
         .find("\nevent_loop.exit")
         .expect("the iteration blocks should be followed by the exit block");
     let body = &ir[body_start..body_start + body_len];
-
-    let mut previous = 0usize;
-    for (phase, call) in [
-        (
-            "microtask checkpoint",
-            "@js_promise_run_microtasks_event_loop()",
-        ),
-        ("timers", "@js_event_loop_timers_phase()"),
-        ("stdlib pumps", "@js_run_stdlib_pump()"),
-        // The poll turn that delivers socket/http I/O callbacks sits between
-        // timers and check, so an I/O callback's immediate runs before a
-        // timeout scheduled beside it (NXH13).
-        ("poll: wait", "@js_event_loop_poll_wait()"),
-        ("poll: zero-timeout turn", "@js_event_loop_poll_nowait()"),
-        ("poll: native callbacks", "@js_event_loop_poll_callbacks()"),
-        ("check", "@js_event_loop_check_phase()"),
-        ("close", "@js_event_loop_close_phase()"),
-    ] {
-        let at = body
-            .find(call)
-            .unwrap_or_else(|| panic!("the body never runs the {phase} phase\n{body}"));
-        assert!(
-            at > previous,
-            "the {phase} phase is emitted out of Node's order\n{body}"
-        );
-        previous = at;
-    }
+    let at = |call: &str| {
+        body.find(call)
+            .unwrap_or_else(|| panic!("the body never calls {call}\n{body}"))
+    };
+    let due = at("call void @js_event_loop_due_phases()");
+    let live = at("@js_timer_has_pending()");
+    let poll = at("call void @js_event_loop_poll_phases(i32 %");
+    assert!(due < live && live < poll, "out of order\n{body}");
 
     // The legacy composite ticks would run the check phase ahead of the poll
     // phase again; the phase-ordered body must not emit them.
@@ -464,38 +433,10 @@ fn event_loop_body_rechecks_liveness_before_parking() {
             "the post-body re-check must consult {arm} exactly as the header does\n{check_block}"
         );
     }
-    // turnloop P3: the park is ALSO gated on there being no check-phase or
-    // poll-phase callback waiting to run, because Node computes a zero poll
-    // timeout while its immediate queue is non-empty. Without this an immediate
-    // queued by a check callback would wait out the next timer deadline.
+    // A constant would park a dead loop for a second or spin a live one.
     assert!(
-        check_block.contains("js_immediate_has_pending"),
-        "the park must be skipped while a check/poll callback is queued\n{check_block}"
-    );
-    assert!(
-        check_block.contains("br i1 ") && check_block.contains("%event_loop.body_wait"),
-        "the re-check must branch to the park only when something is still live\n{check_block}"
-    );
-    assert!(
-        check_block.contains("%event_loop.body_poll_now"),
-        "the re-check must take the zero-timeout poll instead of the park when \
-         nothing is live or an immediate is queued\n{check_block}"
-    );
-
-    // The park itself still exists — the fix removes the park on a DEAD loop,
-    // not the park on a live one, and deleting it would spin every waiting
-    // program at 100 % CPU.
-    let wait_start = ir
-        .find("\nevent_loop.body_wait.")
-        .map(|offset| offset + 1)
-        .unwrap_or_else(|| panic!("missing event_loop.body_wait block:\n{ir}"));
-    let wait_len = ir[wait_start..]
-        .find("\nevent_loop.")
-        .expect("body_wait should be followed by another event_loop block");
-    let wait_block = &ir[wait_start..wait_start + wait_len];
-    assert!(
-        wait_block.contains("call void @js_event_loop_poll_wait()"),
-        "a loop with live work must still park\n{wait_block}"
+        check_block.contains("call void @js_event_loop_poll_phases(i32 %"),
+        "the poll phase must get the re-check's answer\n{check_block}"
     );
 }
 
@@ -1164,7 +1105,7 @@ fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     let second = body.find("call i64 @second__async_record()").unwrap();
     assert!(first < second);
     assert!(ir.contains("call void @js_async_module_entry"));
-    assert!(ir.contains("internal global [16 x i64] zeroinitializer"));
+    assert!(ir.contains("internal global [15 x i64] zeroinitializer"));
 }
 
 /// `--native-worker-image`: a browser Script compiled with the Worker program

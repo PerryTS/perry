@@ -73,11 +73,18 @@ fn try_index(ctx: &mut FnCtx<'_>, left: &Expr, right: &Expr) -> Result<Option<St
     if !is_claimed_string(ctx, object) || is_string_expr(ctx, index) {
         return Ok(None);
     }
-    crate::rooting::with_operands_rooted(ctx, &[object.as_ref(), index.as_ref()], |ctx, vals| {
-        let (recv, idx) = (vals[0].clone(), vals[1].clone());
-        Ok(super::char_code_at::lower_index_is_inline(
-            ctx, object, &recv, &idx, unit,
-        ))
+    let operands = std::slice::from_ref(index.as_ref());
+    crate::expr::with_character_read(ctx, object, operands, |ctx| {
+        crate::rooting::with_operands_rooted(
+            ctx,
+            &[object.as_ref(), index.as_ref()],
+            |ctx, vals| {
+                let (recv, idx) = (vals[0].clone(), vals[1].clone());
+                Ok(super::char_code_at::lower_index_is_inline(
+                    ctx, object, &recv, &idx, unit,
+                ))
+            },
+        )
     })
 }
 

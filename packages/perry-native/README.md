@@ -1,0 +1,70 @@
+# @perryts/native
+
+Structs, contiguous arrays, arenas and explicit `free` for TypeScript. The
+package is plain TypeScript and runs in Node.js, Bun and
+[Perry](https://github.com/PerryTS/perry).
+
+```ts
+import { alloc, u32, type u64 } from "@perryts/native"
+
+class Slot {
+  key: u64 = 0n
+  off: u32 = 0
+  len: u32 = 0
+  get end(): u32 { return this.off + this.len }
+}
+
+function build(n: u32): u32 {
+  using slots = alloc(Slot, n)   // freed at the end of the block
+  const first = slots[0]         // a reference, not a copy
+  first.key = 42n
+  first.len = 16
+  return first.end
+}
+```
+
+## API
+
+| | |
+| --- | --- |
+| `alloc(Slot, n)` | `n` structs side by side. Release with `using` or `free` |
+| `alloc(u32, n)` | `n` numbers in a real `Uint32Array` (`u64` gives a `BigUint64Array`) |
+| `arena(size)` | Memory for many allocations that are released together: `a.alloc(Slot, n)` |
+| `free(x)` | Releases a struct, an array or an arena |
+| `addressOf(x)` | The address of a struct or an array, as a `u64` |
+| `fromAddress(Slot, at)` | The struct at an address |
+| `fromAddress(u32, at, n)` | `n` numbers at an address, sharing the same memory |
+
+A struct is an ordinary class whose constructor takes no arguments.
+
+## Numbers
+
+| Type | Value |
+| --- | --- |
+| `u8`, `u16`, `u32`, `i8`, `i16`, `i32` | a `number` promised to fit |
+| `u64`, `i64` | a `bigint` promised to fit |
+| `f32`, `f64` | a `number`; a plain `number` field is an `f64` |
+
+Each name is also a checked conversion: `u32(x)` takes a `number` or a `bigint`
+and throws a `RangeError` when the value does not fit. `f32(x)` rounds to 32 bits;
+`f32` and `f64` reject NaN and infinity. Plain arithmetic is not
+checked, so write wrapping out: `(a + b) >>> 0`, `BigInt.asUintN(64, a + b)`.
+
+## With a garbage collector
+
+In Node.js and Bun, structs are normal objects and the garbage collector cleans
+them up. There:
+
+- `free` releases no memory itself. It ends the addresses given out for `x`.
+- Addresses are stand-ins: unique, aligned to 8 bytes, and stable. An object
+  whose address was taken stays alive until `free`.
+- Offsets work inside arrays of numbers, but not between structs, because
+  JavaScript does not know how many bytes a struct takes. For the same reason,
+  only numbers count towards the size of an arena.
+
+`using` needs Node.js 24 or later, Bun, or a compiler that translates it.
+
+## Tests
+
+`npm run build`, then `npm run test:node`, `test:bun` or `test:perry`. The suite
+is a plain program that prints the same text in all three.

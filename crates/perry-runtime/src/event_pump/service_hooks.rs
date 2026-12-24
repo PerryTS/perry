@@ -2,7 +2,7 @@
 //! Their existing module installers fill these slots before submitting work.
 use crate::feature_hooks::Hook;
 
-static NET_DISPATCH: Hook<fn(turnloop::Completion)> = Hook::empty();
+pub(super) static NET_DISPATCH: Hook<fn(turnloop::Completion)> = Hook::empty();
 static NET_SHUTDOWN: Hook<fn()> = Hook::empty();
 static NET_STATS: Hook<fn()> = Hook::empty();
 static NET_LIVE_HANDLES: Hook<fn() -> usize> = Hook::empty();

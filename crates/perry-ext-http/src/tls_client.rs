@@ -207,7 +207,7 @@ impl TlsOptions {
 
 /// `options.rejectUnauthorized`; `undefined` counts too. Node copies the
 /// options, so only an own enumerable property is one.
-unsafe fn reject_unauthorized(options: f64) -> Option<bool> {
+pub(crate) unsafe fn reject_unauthorized(options: f64) -> Option<bool> {
     unsafe extern "C" {
         fn js_object_property_is_enumerable(object: f64, key: f64) -> f64;
     }

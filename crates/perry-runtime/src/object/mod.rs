@@ -465,13 +465,15 @@ pub(crate) use class_registry::evaluation_heritage::{
 pub(crate) use descriptor_state::test_may_have_descriptor_entry;
 pub(crate) use descriptor_state::{
     accessor_descriptor_keys_for_obj, class_instance_set_may_intercept, clear_accessor_descriptor,
-    clear_property_attrs, define_builtin_data_property, get_accessor_descriptor,
-    get_property_attrs, install_fresh_accessor_property, json_object_getter_value, mark_all_keys,
-    object_has_descriptors, object_proto_may_intercept_key, own_descriptors_skip_key,
-    owner_has_property_descriptors, owner_may_have_descriptor_entries,
-    plain_custom_prototype_may_intercept, plain_data_write_may_intercept,
-    reflect_getter_closure_bits, set_accessor_descriptor, set_builtin_accessor_descriptor,
-    set_builtin_property_attrs, set_property_attrs, AccessorDescriptor, PropertyAttrs,
+    clear_accessor_descriptor_bytes, clear_property_attrs, clear_property_attrs_bytes,
+    define_builtin_data_property, get_accessor_descriptor, get_accessor_descriptor_bytes,
+    get_property_attrs, get_property_attrs_bytes, install_fresh_accessor_property,
+    json_object_getter_value, mark_all_keys, object_has_descriptors,
+    object_proto_may_intercept_key, own_descriptors_skip_key, owner_has_property_descriptors,
+    owner_may_have_descriptor_entries, plain_custom_prototype_may_intercept,
+    plain_data_write_may_intercept, reflect_getter_closure_bits, set_accessor_descriptor,
+    set_accessor_descriptor_bytes, set_builtin_accessor_descriptor, set_builtin_property_attrs,
+    set_property_attrs, set_property_attrs_bytes, AccessorDescriptor, PropertyAttrs,
 };
 pub use fetch_prototypes::register_fetch_prototypes;
 #[cfg(test)]

@@ -517,13 +517,25 @@ pub(super) fn readable_listener_added(stream: f64) {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return;
     }
-    if has_read_hook(stream)
-        && get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0) <= 0.0
-        && !super::read_in_flight(stream)
-    {
-        super::read_more::schedule_read_zero(stream);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    let empty = get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0) <= 0.0;
+    if empty && stream_hidden_ended(s()) {
+        let [emitted, scheduled] =
+            read_slots(s(), [hidden_end_emitted_key(), hidden_end_scheduled_key()]);
+        if crate::value::js_is_truthy(emitted) == 0 && crate::value::js_is_truthy(scheduled) == 0 {
+            // Nobody listened when the stream ended: node emits the event now,
+            // and its `read(0)` ends the stream.
+            queue_readable_event(s());
+            super::read_more::schedule_read_zero(s());
+        }
+        return;
     }
-    schedule_readable_event(stream);
+    if empty && has_read_hook(s()) && !super::read_in_flight(s()) {
+        super::read_more::schedule_read_zero(s());
+    }
+    schedule_readable_event(s());
 }
 
 pub(super) fn schedule_readable_resume(stream: f64) {

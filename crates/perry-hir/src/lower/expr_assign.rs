@@ -11,7 +11,7 @@ use anyhow::{anyhow, Result};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
-use crate::ir::{BinaryOp, Expr, LogicalOp, Stmt};
+use crate::ir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp};
 use crate::lower_patterns::{expr_ident_name, lower_assign_target_to_expr};
 
 use super::{
@@ -206,6 +206,14 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
             ));
         }
     }
+    if let Some(target) = wrapped_super_target(&assign.left) {
+        let mut plain = assign.clone();
+        plain.left = ast::SimpleAssignTarget::SuperProp(target.clone()).into();
+        return lower_assign(ctx, &plain);
+    }
+    if let Some(expr) = compound_super_assign(ctx, assign)? {
+        return Ok(expr);
+    }
     // #11797: a compound / logical member assignment used as a value
     // (`(levels[depth++] ??= new Set()).add(x)`) reaches here, not the
     // statement-level hoist below, and lowered its target twice.
@@ -227,12 +235,11 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
             };
             // Check for NativeModule.method() call (e.g., MongoClient.connect(uri))
             if let ast::Expr::Call(call_expr) = inner_rhs {
-                // Socket and ClientRequest factories must agree with
-                // declarations and chains: under the catch-all `Instance` tag a
-                // zero-argument call such as `req.end()` reads as the bound
-                // method instead of calling it. Register before lowering the
-                // RHS so its callbacks see the same LocalId-scoped identity as
-                // later reads of the binding.
+                // Few factories tag the variable: a call under a factory class
+                // may not look at the receiver, and another branch may assign
+                // an object of the program. Register before lowering the RHS so
+                // its callbacks see the same LocalId-scoped identity as later
+                // reads.
                 let factory =
                     super::native_factory::factory_call_class(ctx, call_expr).filter(|result| {
                         matches!(*result, ("net", "Socket") | ("http", "ClientRequest"))
@@ -251,10 +258,22 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
                             let obj_name = obj_ident.sym.as_ref();
                             if let Some((module_name, _)) = ctx.lookup_native_module(obj_name) {
                                 if let ast::MemberProp::Ident(method_ident) = &member.prop {
+                                    // A zero-argument call on a native handle
+                                    // under the catch-all tag reads the method
+                                    // instead of calling it. Of Node's own
+                                    // modules only these give heap objects,
+                                    // which do not depend on the tag. A
+                                    // readline interface needs its own class.
                                     let class_name = match (module_name, method_ident.sym.as_ref())
                                     {
                                         ("pg", "connect") => Some("Client"),
                                         ("readline", "createInterface") => Some("Interface"),
+                                        ("child_process" | "stream" | "vm", _) => Some("Instance"),
+                                        (module, _)
+                                            if crate::ir::is_node_builtin_module(module) =>
+                                        {
+                                            None
+                                        }
                                         _ => Some("Instance"),
                                     };
                                     if let Some(class_name) = class_name {
@@ -1343,6 +1362,170 @@ fn may_have_side_effects(e: &ast::Expr) -> bool {
                 || may_have_side_effects(&c.alt)
         }
         _ => true,
+    }
+}
+
+/// `super.x op= v` / `super[k] op= v`, also `&&=`, `||=` and `??=`. The key
+/// expression runs once; the read starts at the home object's prototype and
+/// the store goes through the same reference (ECMA-262 13.3.7.3, 13.15.2).
+fn compound_super_assign(
+    ctx: &mut LoweringContext,
+    assign: &ast::AssignExpr,
+) -> Result<Option<Expr>> {
+    let ast::AssignTarget::Simple(ast::SimpleAssignTarget::SuperProp(target)) = &assign.left else {
+        return Ok(None);
+    };
+    let (logical, binary) = (
+        logical_assignment_op(assign.op),
+        compound_binary_op(assign.op),
+    );
+    if logical.is_none() && binary.is_none() {
+        return Ok(None);
+    }
+    let Some(home) = super::expr_misc::super_home(ctx) else {
+        return Ok(None);
+    };
+    let reference = SuperReference::lower(ctx, home, &target.prop)?;
+    let read = Box::new(reference.read());
+    let right = Box::new(lower_expr(ctx, &assign.right)?);
+    let byte_offset = assign.span.lo.0;
+    let body = match (logical, binary) {
+        (Some(op), _) => Expr::Logical {
+            byte_offset,
+            op,
+            left: read,
+            right: Box::new(reference.store(*right)),
+        },
+        (None, Some(op)) => reference.store(Expr::Binary {
+            byte_offset,
+            op,
+            left: read,
+            right,
+        }),
+        (None, None) => unreachable!("checked above"),
+    };
+    Ok(Some(reference.bind(body)))
+}
+
+/// The `super` property of `(super.x as any) = v` or `(super.x) = v`: neither
+/// parentheses nor a type-only wrapper changes the reference.
+fn wrapped_super_target(left: &ast::AssignTarget) -> Option<&ast::SuperPropExpr> {
+    let ast::AssignTarget::Simple(target) = left else {
+        return None;
+    };
+    let inner = match target {
+        ast::SimpleAssignTarget::Paren(x) => &x.expr,
+        ast::SimpleAssignTarget::TsAs(x) => &x.expr,
+        ast::SimpleAssignTarget::TsNonNull(x) => &x.expr,
+        ast::SimpleAssignTarget::TsTypeAssertion(x) => &x.expr,
+        ast::SimpleAssignTarget::TsSatisfies(x) => &x.expr,
+        _ => return None,
+    };
+    match super::expr_call::unwrap_call_callee_ts_wrappers(inner) {
+        ast::Expr::SuperProp(target) => Some(target),
+        _ => None,
+    }
+}
+
+/// `super.x++`, `--super[k]` (ECMA-262 13.4): ToNumeric of the old value, then
+/// one step in the type of that value, stored through the same reference.
+pub(super) fn lower_super_update(
+    ctx: &mut LoweringContext,
+    update: &ast::UpdateExpr,
+    target: &ast::SuperPropExpr,
+) -> Result<Expr> {
+    let home = super::expr_misc::super_home(ctx)
+        .ok_or_else(|| anyhow!("super property outside of a method"))?;
+    let reference = SuperReference::lower(ctx, home, &target.prop)?;
+    let byte_offset = update.span.lo.0;
+    let negate = |value: Expr| Expr::Unary {
+        op: UnaryOp::Neg,
+        operand: Box::new(value),
+    };
+    let old = ctx.fresh_local();
+    let step = |one: Expr| {
+        Box::new(Expr::Binary {
+            byte_offset,
+            op: match update.op {
+                ast::UpdateOp::PlusPlus => BinaryOp::Add,
+                ast::UpdateOp::MinusMinus => BinaryOp::Sub,
+            },
+            left: Box::new(Expr::LocalGet(old)),
+            right: Box::new(one),
+        })
+    };
+    let store = reference.store(Expr::Conditional {
+        byte_offset,
+        condition: Box::new(Expr::Compare {
+            byte_offset,
+            op: CompareOp::Eq,
+            left: Box::new(Expr::TypeOf(Box::new(Expr::LocalGet(old)))),
+            right: Box::new(Expr::String("bigint".to_string())),
+        }),
+        then_expr: step(Expr::BigInt("1".to_string())),
+        else_expr: step(Expr::Integer(1)),
+    });
+    let body = Expr::ScopedTemp {
+        id: old,
+        // Two negations are ToNumeric: they keep a BigInt and every Number,
+        // convert the rest once and throw for a Symbol.
+        value: Box::new(negate(negate(reference.read()))),
+        body: Box::new(if update.prefix {
+            store
+        } else {
+            Expr::Sequence(vec![store, Expr::LocalGet(old)])
+        }),
+    };
+    Ok(reference.bind(body))
+}
+
+/// A `super` property that is read and then written: its key expression runs
+/// once.
+struct SuperReference {
+    home: Expr,
+    key: Expr,
+    bound: Option<(LocalId, Expr)>,
+}
+
+impl SuperReference {
+    fn lower(ctx: &mut LoweringContext, home: Expr, prop: &ast::SuperProp) -> Result<Self> {
+        let (key, bound) = match prop {
+            ast::SuperProp::Ident(ident) => (Expr::String(ident.sym.to_string()), None),
+            ast::SuperProp::Computed(computed) => {
+                let value = lower_expr(ctx, &computed.expr)?;
+                let id = ctx.fresh_local();
+                (Expr::LocalGet(id), Some((id, value)))
+            }
+        };
+        Ok(Self { home, key, bound })
+    }
+
+    fn read(&self) -> Expr {
+        Expr::ObjectSuperPropertyGet {
+            home: Box::new(self.home.clone()),
+            key: Box::new(self.key.clone()),
+            receiver: Box::new(Expr::This),
+        }
+    }
+
+    fn store(&self, value: Expr) -> Expr {
+        Expr::ObjectSuperPropertySet {
+            home: Box::new(self.home.clone()),
+            key: Box::new(self.key.clone()),
+            value: Box::new(value),
+            receiver: Box::new(Expr::This),
+        }
+    }
+
+    fn bind(self, body: Expr) -> Expr {
+        match self.bound {
+            Some((id, value)) => Expr::ScopedTemp {
+                id,
+                value: Box::new(value),
+                body: Box::new(body),
+            },
+            None => body,
+        }
     }
 }
 

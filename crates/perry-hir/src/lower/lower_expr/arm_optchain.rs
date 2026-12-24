@@ -304,9 +304,15 @@ pub(crate) fn lower_opt_chain_expr(
             // So the short-circuit must check the *function value* (the
             // callee), not the receiver (#830).
             let callee = &call.callee;
-            if let ast::Expr::SuperProp(super_prop) = callee.as_ref() {
+            if let ast::Expr::SuperProp(super_prop) =
+                crate::lower::expr_member::unwrap_transparent(callee)
+            {
                 return lower_super_optional_call(ctx, super_prop, call, opt_chain.span.lo.0);
             }
+
+            // Parentheses and the TS-only wrappers keep the callee's Reference
+            // (ECMA-262 13.2.9.2), so `(o.m as F)?.(x)` binds `this` = `o`.
+            let callee = expr_call::unwrap_call_callee_ts_wrappers(callee);
 
             // Check for spread arguments
             let has_spread = call.args.iter().any(|arg| arg.spread.is_some());
@@ -405,7 +411,7 @@ pub(crate) fn lower_opt_chain_expr(
                     };
                     Ok((obj, prop))
                 };
-                match &**callee {
+                match callee {
                     // Simple `obj.method?.(args)`: check the function value
                     // (prop), call the function (prop) — codegen still sees
                     // a PropertyGet callee so `this` binds to obj.
@@ -744,20 +750,7 @@ fn lower_super_optional_call(
             ArrayElement::Expr(value)
         });
     }
-    let args = if elements.iter().all(|e| matches!(e, ArrayElement::Expr(_))) {
-        Expr::Array(
-            elements
-                .into_iter()
-                .map(|e| match e {
-                    ArrayElement::Expr(v) => v,
-                    _ => unreachable!("checked: every element is positional"),
-                })
-                .collect(),
-            None,
-        )
-    } else {
-        Expr::ArraySpread(elements)
-    };
+    let args = argument_array(elements);
     let call_expr = Expr::ReflectApply {
         func: Box::new(func.clone()),
         this_arg: Box::new(Expr::This),
@@ -806,4 +799,141 @@ fn optional_call_at(callee: &Expr, start: u32) -> u32 {
         Expr::PropertyGet { byte_offset, .. } | Expr::IndexGet { byte_offset, .. } => *byte_offset,
         _ => start,
     }
+}
+
+/// The optional chain a call's callee parenthesizes, `(o?.m)(x)`, where the
+/// chain ends in a member. Parentheses end the chain but keep its Reference
+/// (ECMA-262 13.2.9.2, 13.3.9.1). `None` without parentheses around the
+/// chain: `o?.m!(x)` is still inside it.
+pub(crate) fn parenthesized_chain_member(callee: &ast::Expr) -> Option<&ast::OptChainExpr> {
+    let mut parenthesized = false;
+    let mut e = callee;
+    loop {
+        e = match e {
+            ast::Expr::Paren(x) => {
+                parenthesized = true;
+                &x.expr
+            }
+            ast::Expr::TsAs(x) => &x.expr,
+            ast::Expr::TsNonNull(x) => &x.expr,
+            ast::Expr::TsSatisfies(x) => &x.expr,
+            ast::Expr::TsTypeAssertion(x) => &x.expr,
+            ast::Expr::TsConstAssertion(x) => &x.expr,
+            ast::Expr::TsInstantiation(x) => &x.expr,
+            ast::Expr::OptChain(chain)
+                if parenthesized && matches!(&*chain.base, ast::OptChainBase::Member(_)) =>
+            {
+                return Some(chain)
+            }
+            _ => return None,
+        };
+    }
+}
+
+/// `(o?.m)(args)`: read the member once, then call it with `this` = the object
+/// it was read from (EvaluateCall, 13.3.6.2). A chain that stopped gives
+/// `undefined`, and calling that throws after the arguments ran. `None` when
+/// the member does not lower to a property read of an object (a builtin
+/// static, whose function takes no receiver).
+pub(crate) fn lower_chain_reference_call(
+    ctx: &mut LoweringContext,
+    chain: &ast::OptChainExpr,
+    args: Vec<CallArg>,
+) -> Result<Option<Expr>> {
+    fn object_of(member: &mut Expr) -> Option<&mut Box<Expr>> {
+        let mut object = match member {
+            Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } => object,
+            _ => return None,
+        };
+        // The brand check of a private name stays part of the read.
+        while matches!(object.as_ref(), Expr::PrivateGuard { .. }) {
+            let Expr::PrivateGuard { object: inner, .. } = &mut **object else {
+                unreachable!("matched above");
+            };
+            object = inner;
+        }
+        Some(object)
+    }
+    let mut value = lower_opt_chain_expr(ctx, chain)?;
+    let mut bindings = Vec::new();
+    while let Expr::ScopedTemp { id, value: v, body } = value {
+        bindings.push((id, *v));
+        value = *body;
+    }
+    if !matches!(value, Expr::Conditional { .. }) {
+        return Ok(None);
+    }
+    let (mut live, frames) = split_short_circuit_spine(value);
+    let Some(object) = object_of(&mut live) else {
+        return Ok(None);
+    };
+    let elements: Vec<ArrayElement> = args
+        .into_iter()
+        .map(|a| match a {
+            CallArg::Expr(e) => ArrayElement::Expr(e),
+            CallArg::Spread(e) => ArrayElement::Spread(e),
+        })
+        .collect();
+    let single_guard = matches!(frames.as_slice(), [SpineFrame::Guard(..)]);
+    let (func, this_arg) = match object.as_ref() {
+        // One `?.`, right before the member: the object is a value already.
+        Expr::LocalGet(_) | Expr::This if single_guard => {
+            let this_arg = (**object).clone();
+            (rebuild_short_circuit_spine(frames, live), this_arg)
+        }
+        // The object is read inside the chain: the live end hands out the
+        // reference's object and value together.
+        _ => {
+            let base = ctx.fresh_local();
+            let read = std::mem::replace(object, Box::new(Expr::LocalGet(base)));
+            let pair = Expr::ScopedTemp {
+                id: base,
+                value: read,
+                body: Box::new(Expr::Array(vec![Expr::LocalGet(base), live], None)),
+            };
+            let reference = ctx.fresh_local();
+            bindings.push((reference, rebuild_short_circuit_spine(frames, pair)));
+            let part = |index: i64| Expr::Conditional {
+                byte_offset: chain.span.lo.0,
+                condition: Box::new(Expr::Compare {
+                    byte_offset: chain.span.lo.0,
+                    op: CompareOp::Eq,
+                    left: Box::new(Expr::LocalGet(reference)),
+                    right: Box::new(Expr::Undefined),
+                }),
+                then_expr: Box::new(Expr::Undefined),
+                else_expr: Box::new(Expr::IndexGet {
+                    element_offset: 0,
+                    byte_offset: 0,
+                    byte_end: 0,
+                    object: Box::new(Expr::LocalGet(reference)),
+                    index: Box::new(Expr::Integer(index)),
+                }),
+            };
+            (part(1), part(0))
+        }
+    };
+    let call = Expr::ReflectApply {
+        func: Box::new(func),
+        this_arg: Box::new(this_arg),
+        args: Box::new(argument_array(elements)),
+    };
+    Ok(Some(bind_bases(call, bindings)))
+}
+
+/// The argument list of an intrinsic Call as an array value.
+fn argument_array(elements: Vec<ArrayElement>) -> Expr {
+    if elements.iter().any(|e| !matches!(e, ArrayElement::Expr(_))) {
+        return Expr::ArraySpread(elements);
+    }
+    Expr::Array(
+        elements
+            .into_iter()
+            .map(|e| match e {
+                ArrayElement::Expr(v) => v,
+                _ => unreachable!("checked: every element is positional"),
+            })
+            .collect(),
+        None,
+    )
 }

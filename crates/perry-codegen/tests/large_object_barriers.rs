@@ -114,6 +114,7 @@ fn module_with_large_pointer_array_literal(element_count: usize) -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),
@@ -201,6 +202,7 @@ fn module_with_large_local_array_push(element_count: usize) -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),
@@ -324,10 +326,10 @@ fn large_array_literal_direct_stores_emit_precise_slot_barriers() {
         .find("call void @js_write_barrier_slot")
         .expect("large literal stores must remember old-born parent slots");
 
-    // The barrier runs before the store (snapshot-at-the-beginning: it reads
-    // the word the store drops), the layout note after it.
-    assert!(barrier_pos < store_pos);
-    assert!(store_pos < layout_pos);
+    // Every call of an element store runs before the slot is written: the
+    // barrier (it reads the word the store drops), then the layout note.
+    assert!(barrier_pos < layout_pos);
+    assert!(layout_pos < store_pos);
     assert!(
         literal_ir
             .matches("call void @js_write_barrier_slot")
@@ -357,7 +359,7 @@ fn large_local_array_push_inbounds_store_emits_precise_slot_barrier() {
         "fixture should allocate a large local array outside the inline small-literal path"
     );
 
-    // #7708: the store->note->barrier ordering is asserted over the CFG region
+    // #7708: the barrier, note and store are looked up over the CFG region
     // reachable from `apush.inbounds`, NOT over the text between two block
     // labels. The barrier has already migrated once into a dedicated
     // `apush.barrier.*` block downstream of `apush.realloc` -- a legal
@@ -384,25 +386,20 @@ fn large_local_array_push_inbounds_store_emits_precise_slot_barrier() {
         .position_of("call void @js_write_barrier_slot")
         .expect("optimized push direct store must remember old-born parent slots");
 
+    // `store_order_tests` checks the order on every path; the walk here is
+    // breadth-first, so it can meet the store's block before the note's.
     assert!(
-        store_at.0 == 0,
-        "the direct element store must live in the in-bounds block itself, \
-         not a successor; found it in {}",
-        region.first_visit_order[store_at.0]
-    );
-    assert!(
-        store_at < layout_at,
-        "slot-layout note must come at or after the direct store on the \
-         in-bounds path (store in {}, note in {})",
+        !region.block_text[store_at.0][..store_at.1].contains("@js_"),
+        "a runtime call precedes the direct store in its block {}:\n{}",
         region.first_visit_order[store_at.0],
-        region.first_visit_order[layout_at.0]
+        region.block_text[store_at.0]
     );
     assert!(
-        layout_at < barrier_at,
-        "the write barrier must come after the layout note on the in-bounds \
-         path (note in {}, barrier in {})",
-        region.first_visit_order[layout_at.0],
-        region.first_visit_order[barrier_at.0]
+        barrier_at < layout_at,
+        "the write barrier must come before the layout note on the in-bounds \
+         path (barrier in {}, note in {})",
+        region.first_visit_order[barrier_at.0],
+        region.first_visit_order[layout_at.0]
     );
 }
 

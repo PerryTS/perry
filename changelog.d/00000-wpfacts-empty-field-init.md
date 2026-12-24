@@ -1,0 +1,1 @@
+Check mode (`PERRY_VERIFY_FACTS=1`): a class without instance fields that a builtin constructs (`class P extends Promise {}`: `P.resolve(3)`) no longer stops with "known inactive body". Its field initializer is empty, and the compiler had recorded it as never running.

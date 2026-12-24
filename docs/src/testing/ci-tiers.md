@@ -383,7 +383,7 @@ the baseline. Re-baseline with `scripts/test262_ratchet.py --update <reports>`.
 
 The **CI** Actions workflow defaults to `suite=core`, preserving the tiered `pr-gate`, `main-gate`, and `full-suite-gate`. Select `suite=coverage`, `suite=security-audit`, or another auxiliary ID to run that nested workflow independently; `suite=all` adds all auxiliary workflows to core CI. The `tier` selector continues to control core CI.
 
-The Actions sidebar has six repository workflows. GitHub also registers four independent entries for Dependabot Updates, Dependency Graph, Copilot, and Pages, making ten entries once retired workflow history is cleaned up.
+The Actions sidebar has seven repository workflows. GitHub also registers four independent entries for Dependabot Updates, Dependency Graph, Copilot, and Pages, making eleven entries once retired workflow history is cleaned up.
 
 | Workflow | Categories and suite selection |
 | --- | --- |
@@ -393,6 +393,7 @@ The Actions sidebar has six repository workflows. GitHub also registers four ind
 | **Repository** (`maintenance.yml`) | Documentation and repository maintenance; defaults to offline `suite=validate`; select `suite=docs-check` for docs checks or `suite=docs` for deployment. Every 30 minutes `auto-label` adds `platform:`, `area:` and `type:` labels to new issues and PRs (`scripts/auto_label.py`) |
 | **Publish to npm / GitHub Release** | Compiler packages, platform archives, and GitHub releases |
 | **Publish to npm / @perryts/hono-server** | Independent adapter package publication |
+| **Publish to npm / @perryts/native** | Publication of `packages/perry-native` from a `perry-native-v*` tag |
 
 Every original suite remains represented except `node-suite-guard`, whose corpus the full tier's `parity` job runs. Schedules select their original suites even when several categories share a parent. Category and `all` dispatches use the original suite input defaults; individual suite dispatches accept their custom inputs. Live maintenance tasks must be selected explicitly and dispatched from `main`. Documentation deployment can still be dispatched on a release tag. The release workflows retain their filenames for npm trusted publisher authorization.
 

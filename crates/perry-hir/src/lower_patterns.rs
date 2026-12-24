@@ -1457,7 +1457,19 @@ pub(crate) fn get_param_default(ctx: &mut LoweringContext, pat: &ast::Pat) -> Re
             // bindings it captured (`f(x, C = class{ get(){return x} }) {
             // x = 2 }`). Each function lowering region now owns and drains its
             // suffix after assembling the complete parameter/body prologue.
-            Ok(Some(lower_expr(ctx, &assign.right)?))
+            // An anonymous function or class gets the parameter's name (ECMA-262
+            // IteratorBindingInitialization, SingleNameBinding: NamedEvaluation).
+            let name = match assign.left.as_ref() {
+                ast::Pat::Ident(ident) => Some(ident.id.sym.to_string()),
+                _ => None,
+            };
+            Ok(Some(
+                crate::lower::expr_assign::lower_rhs_with_assignment_name(
+                    ctx,
+                    &assign.right,
+                    name,
+                )?,
+            ))
         }
         _ => Ok(None),
     }

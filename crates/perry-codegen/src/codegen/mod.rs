@@ -237,7 +237,7 @@ pub(crate) use helpers::{
 };
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
-    cjs_class_ref_key, cjs_class_ref_namespace, is_nextjs_runtime_module,
+    cjs_class_ref_key, cjs_class_ref_namespace, imported_append_key, is_nextjs_runtime_module,
     namespace_member_class_key, namespace_member_func_key, namespace_member_var_key, AppMetadata,
     CompileOptions, ExportReceiver, ExportedObjectLiteralCapability, FpContractMode, ImportedClass,
     ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
@@ -1082,7 +1082,7 @@ fn lower_module(
         llmod.declare_function(
             "js_async_module_configure",
             crate::types::VOID,
-            &[I64, I64, I64, I64, I64, I64],
+            &[I64, I64, I64, I64, I64],
         );
         llmod.declare_function(
             "js_async_module_visit",
@@ -1446,6 +1446,7 @@ fn lower_module(
             llmod.guard_slot(slot, what, thread_guard::ReadGuard::Heap);
         }
     }
+    cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     let module_globals_emit::ModuleGlobals {
         module_globals,
         module_global_types,
@@ -1459,6 +1460,7 @@ fn lower_module(
         &cross_module.compile_time_constants,
         &module_prefix,
         &cjs_property_exports,
+        &cross_module.string_accumulator_locals,
         global_transfer::enabled(thread_agents, opts.program_has_worker),
         cteval::session_active() && !opts.is_entry_module && !opts.program_has_worker,
     );
@@ -1547,7 +1549,6 @@ fn lower_module(
         );
         cross_module.scope_map.admit_int_cells(cells);
     }
-    cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
     cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
     cross_module.loop_pushed_arrays = crate::collectors::loop_pushed_arrays(hir);
@@ -1833,7 +1834,6 @@ fn lower_module(
             &cross_module,
             None,
             Some(&plan),
-            None,
         )
         .with_context(|| format!("lowering specialized entry for function '{}'", f.name))?;
         llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
@@ -1885,7 +1885,6 @@ fn lower_module(
                 &cross_module,
                 typed_public_trampoline,
                 None,
-                None,
             )
             .with_context(|| format!("lowering function '{}'", f.name))?;
             Ok(())
@@ -1902,56 +1901,6 @@ fn lower_module(
         },
     )?;
     llmod.report_native_rep_retention(progress.enabled(), &hir.name);
-
-    // A native module phase must not be represented by an empty HIR function:
-    // the inliner would erase its call before the backend emits the real work.
-    if hir.async_init_function.is_some() {
-        let id = entry_outline::max_func_id(hir) + 1;
-        // The completion phase stands at the module construct, like the
-        // resumable body it finishes.
-        let finish = perry_hir::Function {
-            byte_offset: hir.byte_offset,
-            id,
-            name: "async module completion".into(),
-            type_params: Vec::new(),
-            params: Vec::new(),
-            return_type: perry_hir::types::Type::Any,
-            body: Vec::new(),
-            is_async: false,
-            is_generator: false,
-            is_strict: hir.init_is_strict,
-            is_exported: false,
-            captures: Vec::new(),
-            decorators: Vec::new(),
-            was_plain_async: false,
-            was_unrolled: false,
-            construct_only: false,
-        };
-        let mut finish_names = func_names.clone();
-        finish_names.insert(id, format!("{module_prefix}__async_finish"));
-        compile_function(
-            &mut llmod,
-            &finish,
-            &finish_names,
-            &mut strings,
-            &class_table,
-            &method_names,
-            &module_globals,
-            &module_global_types,
-            &opts.import_function_prefixes,
-            &enum_table,
-            &static_field_globals,
-            &class_ids,
-            &func_signatures,
-            &func_synthetic_arguments,
-            &module_boxed_vars,
-            &collected.closure_rest_params,
-            &cross_module,
-            None,
-            None,
-            Some(hir),
-        )?;
-    }
 
     // Closes #460: emit forwarding wrappers for `export { local as exported }`
     // renames where the exported name differs from the function's local HIR

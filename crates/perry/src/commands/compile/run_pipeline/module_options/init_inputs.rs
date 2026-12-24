@@ -103,14 +103,31 @@ pub(super) fn collect(
     // site calls its target's init directly; only a program that can
     // require by path (not closed) needs the anchor of an on-demand or
     // deferred module, and only once it looks a path up: registered lazily.
+    // A `_lazyreq_N` require loads through the registry too, and it can run
+    // before the init of a target that an ES module also imports (Eager).
     let lazy_path_init_modules: Vec<(String, String)> = if is_entry && !ctx.cjs_closed {
+        let required: HashSet<&str> = ctx
+            .native_modules
+            .values()
+            .flat_map(|module| &module.imports)
+            .filter(|import| {
+                import.specifiers.iter().any(|specifier| match specifier {
+                    perry_hir::ImportSpecifier::Default { local }
+                    | perry_hir::ImportSpecifier::Namespace { local }
+                    | perry_hir::ImportSpecifier::Named { local, .. } => {
+                        collect_modules::is_deferred_require_binding(local)
+                    }
+                })
+            })
+            .filter_map(|import| import.resolved_path.as_deref())
+            .collect();
         ctx.native_modules
             .iter()
-            .filter(|(_, module)| {
+            .filter(|(path, module)| {
                 matches!(
                     module.init_kind,
                     perry_hir::ModuleInitKind::OnDemand | perry_hir::ModuleInitKind::Deferred
-                )
+                ) || (*path != entry_path && path.to_str().is_some_and(|p| required.contains(p)))
             })
             .map(|(p, m)| (p.to_string_lossy().into_owned(), sanitize_name(&m.name)))
             .filter(|pair| !nextjs_path_init_modules.contains(pair))

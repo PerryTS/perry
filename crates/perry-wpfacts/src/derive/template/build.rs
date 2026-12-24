@@ -288,6 +288,7 @@ pub(in crate::derive) fn template_facts(
         // hole before a present key, so its stores keep the checked route,
         // which orders the add (`fill_out_of_order`).
         let adds_past_hole = hole_before;
+        let cedes_slot = birth && !added && i + 1 < keys.len();
         if birth && !added {
             hole_before = true;
         }
@@ -405,6 +406,7 @@ pub(in crate::derive) fn template_facts(
             declared,
             reserved,
             adds_past_hole,
+            cedes_slot,
             data_field: !is_accessor,
             readonly,
             writers_ctor: w.ctor.len(),

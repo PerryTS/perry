@@ -61,6 +61,28 @@ pub(crate) fn new_target_collection_adder(
     }
 }
 
+/// Is `ctor` the realm's `URLSearchParams` constructor?
+pub(crate) fn is_search_params_ctor(m: &Model, ctor: Tok) -> bool {
+    matches!(
+        m.toks[ctor as usize],
+        TokKind::BuiltinFn(Native::Member {
+            identity: "URLSearchParams",
+            ..
+        })
+    )
+}
+
+/// Node's `URLSearchParams` constructor compares the `Symbol.iterator` of an
+/// object it is given with the one of the object it fills, in `made` (the
+/// instance under construction, or what `Reflect.construct` makes): a getter
+/// a subclass defines runs, and nothing else is done with the value.
+pub(crate) fn search_params_own_iterator(m: &mut Model, call: CallId, made: NodeId) {
+    let c = &m.calls[call as usize];
+    if !c.args.is_empty() || !c.spread.is_empty() {
+        string_methods::read_only(m, made, WK_ITERATOR);
+    }
+}
+
 /// The iterable of a collection constructor's `call` and what the adder gets
 /// for each item (24.1.1.2 AddEntriesFromIterable step 3.e-h: an entry's "0"
 /// and "1"; 24.2.1.1 step 8.d: the item). `None`: no argument, no adder.

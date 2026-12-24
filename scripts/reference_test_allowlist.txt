@@ -37,7 +37,7 @@ crates/perry-runtime/src/builtins/console.rs | object_property | 1 | Reads an Ob
 crates/perry-runtime/src/builtins/console.rs | value_gc_type | 1 | Reads the GC header type byte.
 crates/perry-runtime/src/builtins/console.rs | js_console_count_reset_value | 1 | Symbol-cell probe before js_string_coerce, which owns the reference ladder.
 crates/perry-runtime/src/builtins/console.rs | decode_dir_depth_option | 1 | Reads an options ObjectHeader field; a handle carries no options.
-crates/perry-runtime/src/builtins/console.rs | decode_dir_bool_option | 1 | Reads an options ObjectHeader field; a handle carries no options.
+crates/perry-runtime/src/builtins/console.rs | decode_dir_option | 1 | Reads an options ObjectHeader field; a handle carries no options.
 crates/perry-runtime/src/object/instanceof.rs | value_is_callable | 1 | Callables are heap closures or class refs; a handle is never callable.
 crates/perry-runtime/src/object/instanceof.rs | is_native_module_namespace_value | 1 | Namespace objects are heap ObjectHeaders; reads the header.
 crates/perry-runtime/src/object/instanceof.rs | proto_identity_addr | 1 | Prototype identity of a heap prototype object.
