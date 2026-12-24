@@ -12,6 +12,7 @@ mod act_closed;
 mod activation_paths;
 mod als1;
 mod annexb_accessors;
+mod annexb_define_rule;
 mod annexb_known_accessor;
 mod annexb_method_value;
 mod annexb_own_accessor;
