@@ -557,28 +557,38 @@ extern "C" fn ns_writable_final_callback_done(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = js_closure_get_capture_f64(closure, 0);
-    let callback = js_closure_get_capture_f64(closure, 1);
     set_hidden_value(
         stream,
         hidden_writable_final_pending_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if err.to_bits() != TAG_UNDEFINED && err.to_bits() != TAG_NULL {
-        destroy_stream(stream, err);
-        if is_callable_value(callback) {
-            call_listener_args(stream, callback, &[err]);
-        }
+    if stream_destroyed(stream) {
+        // `destroy()` cancelled the finish and reports to the `end()` callback.
         return f64::from_bits(TAG_UNDEFINED);
     }
-    schedule_writable_finish_then_transform_end(
-        stream,
-        if is_callable_value(callback) {
-            Some(callback)
-        } else {
-            None
-        },
-    );
+    let callback = take_pending_writable_finish_callback(stream);
+    if err.to_bits() != TAG_UNDEFINED && err.to_bits() != TAG_NULL {
+        fail_end(stream, callback, err);
+    } else {
+        schedule_writable_finish_then_transform_end(stream, callback);
+    }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// `_final` or a flush failed: destroy the stream, then tell `end()`'s callback.
+fn fail_end(stream: f64, callback: Option<f64>, err: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let callback = callback.map(|callback| scope.root_nanbox_f64(callback));
+    let err = scope.root_nanbox_f64(err);
+    destroy_stream(stream.get_nanbox_f64(), err.get_nanbox_f64());
+    if let Some(callback) = callback {
+        call_listener_args(
+            stream.get_nanbox_f64(),
+            callback.get_nanbox_f64(),
+            &[err.get_nanbox_f64()],
+        );
+    }
 }
 
 extern "C" fn ns_emit_rest(
@@ -1235,28 +1245,27 @@ extern "C" fn transform_flush_callback(
     if closure.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let stream = js_closure_get_capture_f64(closure, 0);
-    let callback = js_closure_get_capture_f64(closure, 1);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let [err, value] = [err, value].map(|v| scope.root_nanbox_f64(v));
     set_hidden_value(
-        stream,
+        stream.get_nanbox_f64(),
         hidden_transform_finishing_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if err.to_bits() != TAG_UNDEFINED && err.to_bits() != TAG_NULL {
-        destroy_stream(stream, err);
-        if is_callable_value(callback) {
-            call_listener_args(stream, callback, &[err]);
-        }
+    if stream_destroyed(stream.get_nanbox_f64()) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    push_callback_value(stream, value);
+    let callback = take_pending_writable_finish_callback(stream.get_nanbox_f64());
+    if !matches!(err.get_nanbox_f64().to_bits(), TAG_UNDEFINED | TAG_NULL) {
+        fail_end(stream.get_nanbox_f64(), callback, err.get_nanbox_f64());
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    let callback = callback.map(|callback| scope.root_nanbox_f64(callback));
+    push_callback_value(stream.get_nanbox_f64(), value.get_nanbox_f64());
     finish_stream(
-        stream,
-        if is_callable_value(callback) {
-            Some(callback)
-        } else {
-            None
-        },
+        stream.get_nanbox_f64(),
+        callback.map(|callback| callback.get_nanbox_f64()),
     );
     f64::from_bits(TAG_UNDEFINED)
 }

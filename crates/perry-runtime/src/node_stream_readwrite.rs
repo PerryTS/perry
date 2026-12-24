@@ -1146,18 +1146,15 @@ pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> boo
             stream.get_nanbox_f64(),
             is_callable_value(callback.get_nanbox_f64()).then_some(callback.get_nanbox_f64()),
         );
+    } else {
+        // Kept on the stream, where `destroy()` finds it (`error_buffer`).
+        set_pending_writable_finish_callback(
+            stream.get_nanbox_f64(),
+            Some(callback.get_nanbox_f64()),
+        );
     }
-    let cb = js_closure_alloc(crate::fn_info!(transform_flush_callback, 2), 2);
+    let cb = js_closure_alloc(crate::fn_info!(transform_flush_callback, 2), 1);
     js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
-    js_closure_set_capture_f64(
-        cb,
-        1,
-        if deferred {
-            f64::from_bits(TAG_UNDEFINED)
-        } else {
-            callback.get_nanbox_f64()
-        },
-    );
     let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
     unsafe {
         let _ = crate::closure::native_call_value_this(
