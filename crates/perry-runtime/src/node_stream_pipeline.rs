@@ -849,6 +849,25 @@ extern "C" fn live_pipeline_source_error(
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// A source that closes before its `'end'` ends nothing after it: the next
+/// stream must fail, or the function that reads it waits forever.
+extern "C" fn live_pipeline_source_close(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    if !closure.is_null() {
+        let source = js_closure_get_capture_f64(closure, 0);
+        let next = js_closure_get_capture_f64(closure, 1);
+        if !has_truthy_hidden(source, hidden_end_emitted_key()) && !writable_side_ended(next) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let next = scope.root_nanbox_f64(next);
+            let err = pipeline_premature_close_error();
+            destroy_stream(next.get_nanbox_f64(), err);
+        }
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 /// Run a pipeline of streams and function stages with every stage live. A
 /// function stage before the last returns an iterable, which becomes a
 /// Readable in its place; it reads the stream before it itself, so only a
@@ -911,6 +930,18 @@ fn run_live_pipeline(
             add_stream_listener_for_event(
                 rooted_array_at(stages, i - 1),
                 error.get_nanbox_f64(),
+                listener.get_nanbox_f64(),
+            );
+            let source = scope.root_nanbox_f64(rooted_array_at(stages, i - 1));
+            let listener = rooted_closure(
+                &scope,
+                crate::fn_info!(live_pipeline_source_close, 0; with_declared(0)),
+                &[&source, &next],
+            );
+            let close = literal_string_value(b"close");
+            add_stream_listener_for_event(
+                source.get_nanbox_f64(),
+                close,
                 listener.get_nanbox_f64(),
             );
         }
