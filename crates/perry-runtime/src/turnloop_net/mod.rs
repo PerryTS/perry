@@ -78,7 +78,7 @@ mod tests;
 
 pub(crate) use closing::{pending as close_queued, ready as close_ready, run as close_phase};
 pub(crate) use defer_eof::{
-    check_phase_begin, check_phase_end, deliver_due_eof, pending as eof_parked,
+    check_phase_begin, check_phase_end, deliver_due_eof, pending as eof_parked, poll_phase_begin,
 };
 pub use errors::{map_error, NodeError};
 pub use sink::{

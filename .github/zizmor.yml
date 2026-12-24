@@ -21,7 +21,6 @@ rules:
         # digest-pin these in a follow-up sweep, then delete the lines.
         dtolnay/rust-toolchain: ref-pin
         Swatinem/rust-cache: ref-pin
-        mozilla-actions/sccache-action: ref-pin
         taiki-e/install-action: ref-pin
         oven-sh/setup-bun: ref-pin
         ilammy/msvc-dev-cmd: ref-pin

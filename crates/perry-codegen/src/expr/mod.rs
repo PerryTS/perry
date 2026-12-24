@@ -1498,6 +1498,8 @@ pub(crate) struct FnCtx<'a> {
     pub nopoll_resumed_init: Option<usize>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
+    /// R-TA-RESOLVE-ONCE: the bindings whose element base is known.
+    pub ta_resolves: crate::expr::ta_resolve::Resolves,
     /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
     pub ta_hold_regions: Vec<crate::expr::ta_hold::Region>,
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
@@ -3624,6 +3626,7 @@ mod ptr_numarray_access;
 pub(crate) mod ta_element_read;
 pub(crate) mod ta_hold;
 mod ta_param_f64_read;
+pub(crate) mod ta_resolve;
 mod toint32;
 #[cfg(test)]
 mod toint32_tests;

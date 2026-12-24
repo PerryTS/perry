@@ -632,3 +632,216 @@ await run();
         assert_eq!(line, "3072,4100,1024,1025 3072 4100\n", "check={check}");
     }
 }
+
+/// Bindings that name one array of one length for the whole body.
+const RESOLVED: &str = r#"
+let junk: unknown = null;
+function other(i: number): void { junk = [i, junk === null]; }
+function own(n: number): number {
+  const a = new Uint32Array(64);
+  let s = 0;
+  for (let i = 0; i < n; i++) { a[i & 63] = i; other(i); }
+  for (let i = 0; i < n; i++) { s = (s + a[(i * 3) & 63]) >>> 0; other(i); }
+  return s;
+}
+function given(a: Uint32Array, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) { s = (s + a[i & 63]) >>> 0; other(i); }
+  return s;
+}
+function filled(n: number): number {
+  const a = new Uint32Array(64);
+  let s = 0;
+  a.fill(3);
+  for (let i = 0; i < n; i++) { s = (s + a[i & 63]) >>> 0; other(i); }
+  return s;
+}
+function guarded(n: number): number {
+  const a = new Uint32Array(64);
+  let s = 0;
+  try {
+    for (let i = 0; i < n; i++) { s = (s + a[i & 63]) >>> 0; other(i); }
+  } catch { s = 1; }
+  return s;
+}
+function leaks(n: number): number {
+  const a = new Uint32Array(64);
+  let s = 0;
+  for (let i = 0; i < n; i++) { s = (s + a[i & 63]) >>> 0; other(i); }
+  structuredClone(a.buffer, { transfer: [a.buffer] });
+  return s;
+}
+const g = new Uint32Array(64);
+console.log(own(9), given(g, 9), filled(9), guarded(9), leaks(9));
+"#;
+
+/// A binding whose array keeps its length and its place computes them once,
+/// and every call that may collect keeps the array alive.
+#[test]
+fn an_array_is_resolved_once_per_binding() {
+    let of = |name: &str, env: &[(&str, &str)]| function_of(RESOLVED, name, env);
+    let (once, kept) = ("; ta.resolve", "asm sideeffect \"\", \"r");
+    for name in ["own", "given", "filled"] {
+        let on = of(name, &[]);
+        assert_eq!(on.matches(once).count(), 1, "{name}: {on}");
+        assert!(on.contains(kept), "{name}: {on}");
+        assert!(!on.contains("; ta.hold.region "), "{name}: {on}");
+        // The proof holds, also behind a `fill` of the binding.
+        let back = "; ta.resolve.given_back";
+        assert!(!on.contains(back), "{name}: {on}");
+        let refused = of(name, &[("PERRY_TA_RESOLVE_SABOTAGE", "refuse")]);
+        assert_eq!(refused.matches(back).count(), 1, "{name}: {refused}");
+        let off = of(name, &[("PERRY_TA_RESOLVE", "0")]);
+        assert!(!off.contains(once), "{name}: {off}");
+    }
+    // A handler, and an array that can lose its bytes.
+    for name in ["guarded", "leaks"] {
+        let f = of(name, &[]);
+        assert!(!f.contains(once), "{name}: {f}");
+    }
+}
+
+/// An array nothing but a resolved binding names, read behind a call that
+/// collects and allocates. The uses behind the calls keep it alive without
+/// the accesses' own reads of the binding; the control takes both away and
+/// has to give another result.
+#[test]
+fn a_resolved_array_only_its_binding_names_stays_alive() {
+    let source = r#"
+let junk: unknown[] = [];
+function churn(k: number): number {
+  junk = [];
+  for (let i = 0; i < 40; i++) { junk.push(new Uint32Array(64).fill(0xdeadbeef)); junk.push({ k, i, s: "x" + i }); }
+  return junk.length;
+}
+function fill(b: number): number { let s = 0; for (let i = 0; i < 20000; i++) s += churn(i + b); return s; }
+function last(a: Uint32Array, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) s = (s + a[i & 63]) >>> 0;
+  return s * 1000 + a[fill(n) & 63];
+}
+function endless(a: Uint32Array, n: number): number {
+  let s = 0;
+  for (let i = 0; ; i++) {
+    s = (s + a[i & 63]) >>> 0;
+    if (i === n) return s;
+    fill(i);
+  }
+}
+function run(n: number): string {
+  let s = "";
+  for (let k = 0; k < 2; k++) {
+    s += last(new Uint32Array(64).fill(k + 1), n) + "," + last(new Uint32Array(64).fill(k + 5), n + 1) + ",";
+    s += endless(new Uint32Array(64).fill(k + 3), 2) + "," + endless(new Uint32Array(64).fill(k + 7), 3) + " ";
+  }
+  return s;
+}
+console.log(run(8));
+
+// The element's address, or the element, from before the call.
+function big(k: number): number {
+  junk = [];
+  for (let i = 0; i < 6; i++) junk.push(new Uint32Array(5000).fill(0xdeadbeef), { k, i });
+  return junk.length;
+}
+function wash(b: number, large: boolean): number {
+  let s = 0;
+  if (large) for (let i = 0; i < 3000; i++) s += big(i + b);
+  else for (let i = 0; i < 20000; i++) s += churn(i + b);
+  return s > 0 ? b + 1 : 0;
+}
+function sum(x: number, y: number): number { return x + y; }
+const parts: string[] = [];
+function setSmall(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { a[i] = wash(i, l); s += a[i + 9]; } parts.push("set " + s); }
+function addSmall(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { a[i] += wash(i, l); s += a[i]; } parts.push("add " + s); }
+function argSmall(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { s += sum(a[i], wash(i, l)); s += a[i + 1]; } parts.push("arg " + s); }
+function keySmall(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { a[wash(i, l)] = a[i + 20]; s += a[i + 1] + a[i + 9]; } parts.push("key " + s); }
+function setLarge(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { a[i] = wash(i, l); s += a[i + 9]; } parts.push("set " + s); }
+function addLarge(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { a[i] += wash(i, l); s += a[i]; } parts.push("add " + s); }
+function argLarge(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { s += sum(a[i], wash(i, l)); s += a[i + 1]; } parts.push("arg " + s); }
+function keyLarge(a: Uint32Array, n: number, l: boolean): void { let s = 0; for (let i = 0; i < n; i++) { a[wash(i, l)] = a[i + 20]; s += a[i + 1] + a[i + 9]; } parts.push("key " + s); }
+for (const n of [2, 3]) {
+  setSmall(new Uint32Array(64).fill(5), n, false); addSmall(new Uint32Array(64).fill(5), n, false);
+  argSmall(new Uint32Array(64).fill(5), n, false); keySmall(new Uint32Array(64).fill(5), n, false);
+}
+for (const n of [2, 3]) {
+  setLarge(new Uint32Array(5000).fill(5), n, true); addLarge(new Uint32Array(5000).fill(5), n, true);
+  argLarge(new Uint32Array(5000).fill(5), n, true); keyLarge(new Uint32Array(5000).fill(5), n, true);
+}
+console.log(parts.join("\n"));
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (entry, bin) = (dir.path().join("alive.ts"), dir.path().join("alive"));
+    std::fs::write(&entry, source).expect("write entry");
+    let run = |mode: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_perry"))
+            .arg("compile")
+            .arg(&entry)
+            .args(["--no-cache", "-o"])
+            .arg(&bin)
+            .env("PERRY_TA_RESOLVE_SABOTAGE", mode)
+            .output()
+            .expect("run perry compile");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: compile failed\n{text}");
+        let ran = Command::new(&bin).output().expect("run the program");
+        String::from_utf8_lossy(&ran.stdout).into_owned()
+    };
+    let half = "set 10\nadd 13\narg 23\nkey 20\nset 15\nadd 21\narg 36\nkey 30\n";
+    let want = format!("8001,45005,9,28 16002,54006,12,32 \n{half}{half}");
+    for mode in ["none", "noreceiver", "refuse"] {
+        assert_eq!(run(mode), want, "{mode}");
+    }
+    // Every one of them reads an array that is gone.
+    let gone = run("nouse");
+    assert_eq!(gone.lines().count(), want.lines().count(), "{gone}");
+    for (at, (bad, good)) in gone.lines().zip(want.lines()).enumerate() {
+        assert_ne!(bad, good, "line {at}");
+    }
+}
+
+/// The entry of a counting loop proves every index of its elements in
+/// `[0, length)`, so the last step to an element, a small constant, says that
+/// it does not wrap (R-REGION-ADDRESS). Nothing else does: not the steps
+/// before it, not a constant of more than a page, not the ordinary loop.
+#[test]
+fn a_region_address_does_not_wrap() {
+    let marked = |ir: &str| ir.matches("getelementptr nusw").count();
+    // Two reads and two writes of the loop.
+    let on = function("shift", None);
+    assert_eq!(marked(&on), 4, "{on}");
+    assert_eq!(marked(&blocks(&on, "indexed.owner.fast")), 4, "{on}");
+    let off = function("shift", Some("PERRY_REGION_ADDRESS"));
+    assert_eq!(marked(&off), 0, "{off}");
+    let source = r#"
+function odd(a: Float64Array, g: number, n: number): void {
+  for (let i = 1; i < n; i++) a[g + 2 * i - 1] = a[g + 2 * i + 600];
+}
+const a = new Float64Array(4096);
+for (let k = 0; k < 9; k++) odd(a, k, Number(process.argv[2] ?? 50));
+console.log(a[3]);
+"#;
+    let ir = function_of(source, "odd", &[("PERRY_INLINE_LOOP_HELPER", "0")]);
+    let fast = blocks(&ir, "indexed.owner.fast");
+    let steps: Vec<_> = fast
+        .lines()
+        .filter(|l| l.contains("getelementptr nusw"))
+        .collect();
+    assert_eq!(steps.len(), 1, "{ir}");
+    assert!(steps[0].ends_with(", i64 -8"), "{ir}");
+    assert_eq!(marked(&ir), 1, "{ir}");
+    // The step before it is plain.
+    let base = steps[0]
+        .split(", ptr ")
+        .nth(1)
+        .and_then(|r| r.split(',').next());
+    let before = format!("  {} = getelementptr i8, ", base.expect("a base"));
+    assert!(fast.contains(&before), "{ir}");
+    // A large module is built from its lines, by a reader of our own.
+    let native = [
+        ("PERRY_INLINE_LOOP_HELPER", "0"),
+        ("PERRY_LLVM_INPROCESS", "native"),
+    ];
+    let ir = function_of(source, "odd", &native);
+    assert_eq!(marked(&ir), 1, "{ir}");
+}

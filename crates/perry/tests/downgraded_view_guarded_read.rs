@@ -13,7 +13,7 @@
 //!
 //! The behavioural half (in-bounds, out-of-bounds, callee writes, `.buffer`,
 //! detach and reassignment, against node) is
-//! `tests/parity/language/typed-array/test_gap_downgraded_view_guarded_read.ts`.
+//! `tests/parity/language/typed-array/downgraded-view-guarded-read.ts`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -123,7 +123,7 @@ fn a_demoted_view_reads_through_the_guarded_inline_load() {
 
 /// The callee keeps the array and detaches its buffer between two reads; the
 /// values (undefined, length 0) are compared against node by
-/// `tests/parity/language/typed-array/test_gap_escaped_view_detach_between_reads.ts`.
+/// `tests/parity/language/typed-array/escaped-view-detach-between-reads.ts`.
 /// This pins that those reads are the guarded load, which re-reads the header
 /// at every access.
 #[test]

@@ -30,7 +30,7 @@ pub(crate) struct RuntimeState {
     /// Property-lookup inline caches: the direct-mapped field cache.
     pub(crate) field_lookup: crate::object::FieldLookupCaches,
     /// #6759 Phase C1: first-class Shape records keyed on keys_array
-    /// identity (see `object::shapes` and docs/shape-tree-plan.md).
+    /// identity (see `object::shapes`).
     pub(crate) shapes: crate::object::ShapeTable,
     /// The realm's intrinsic prototypes and constructors, one entry per
     /// builtin declaration (`array::prototype_addr::RealmIntrinsics`);

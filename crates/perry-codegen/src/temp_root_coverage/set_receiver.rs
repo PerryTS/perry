@@ -5,8 +5,8 @@
 //! handle after. This is the #6970 shape `MapGet` / `MapHas` / `MapDelete` root against
 //! (`math_simple.rs`, `logical_collections.rs`). An evacuating minor inside the value's
 //! lowering moves the Set; the handle keeps the pre-move address,
-//! and `js_set_has` reads a from-space header. `tests/fixtures/programs/test_gap_9523_set_
-//! receiver_roots_across_value.ts` is the end-to-end half.
+//! and `js_set_has` reads a from-space header. `language/set/
+//! set-receiver-roots-across-value` is the end-to-end half.
 //!
 //! # Non-vacuity
 //!

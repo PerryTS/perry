@@ -403,7 +403,8 @@ fn hoisted_for(
     (hoisted, in_range)
 }
 
-/// R-TA-HOLD: the held length/base slots of a PROVEN site's binding.
+/// R-TA-HOLD, R-TA-RESOLVE-ONCE: the held length/base slots of a PROVEN
+/// site's binding.
 fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(String, String)> {
     // The held slots belong to the binding (R-TA-HOLD-NULLISH: a `null` or
     // `undefined` value holds length 0, so every access takes the exit).
@@ -411,7 +412,8 @@ fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(
         return None;
     }
     match object {
-        Expr::LocalGet(id) => super::ta_hold::live_slots(ctx, *id, kind),
+        Expr::LocalGet(id) => super::ta_resolve::slots(ctx, *id, kind)
+            .or_else(|| super::ta_hold::live_slots(ctx, *id, kind)),
         _ => None,
     }
 }

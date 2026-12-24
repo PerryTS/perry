@@ -2493,7 +2493,7 @@ unsafe fn native_call_method_tower_keyed(
     // SIGSEGV when it NaN-unboxed the result and dereferenced it as a
     // pointer — but that masked typo'd method calls as silent no-ops
     // and was the single largest source of cascading parity failures
-    // (`test_parity_timers` hung waiting on `timers.setTimeout` which
+    // (`node-suite/timers/module-surface` hung waiting on `timers.setTimeout` which
     // silently no-op'd; many other parity tests truncated mid-script
     // when an unimplemented binding's method silently no-op'd inside
     // the surrounding async path). Now we throw the standard `<prop>

@@ -10,6 +10,17 @@ from windows_pipe_drain_cancel import check as check_drain_cancel
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Cases whose subject is a Windows code path.
+CASES = (
+    "node-suite/child_process/windows-child-argv0.ts",
+    "node-suite/child_process/windows-executable-lookup.ts",
+    "node-suite/child_process/windows-shell-quotes.ts",
+    "node-suite/fs/windows-paths.ts",
+    "node-suite/net/windows-named-pipe-backlog.ts",
+    "node-suite/net/windows-named-pipe-duplex-end.ts",
+    "node-suite/net/windows-named-pipe-end.ts",
+    "node-suite/os/windows-platform-surface.ts",
+)
 
 def run(command, env, timeout):
     process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
@@ -40,9 +51,7 @@ def main():
         parser.error(f"Node oracle must match .node-version ({pin}); found {version}")
     env = os.environ.copy()
     env["PERRY_RUNTIME_DIR"] = str(args.runtime_dir.resolve())
-    fixtures = sorted((ROOT / "tests/fixtures/programs").glob("test_gap_windows_*.ts"))
-    if not fixtures:
-        raise RuntimeError("No Windows regression fixtures found")
+    fixtures = [ROOT / "tests/parity" / case for case in CASES]
     with tempfile.TemporaryDirectory(prefix="perry-windows-regressions-") as directory:
         for fixture in fixtures:
             exe = str(Path(directory) / (fixture.stem + ".exe"))

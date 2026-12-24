@@ -1,0 +1,1 @@
+A parameter or `const` that names one typed array of one fixed length for the whole function has the place of its elements computed once, not once per loop and after every call. `PERRY_TA_RESOLVE=0` turns it off.

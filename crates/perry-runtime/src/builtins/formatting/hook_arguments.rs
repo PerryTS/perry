@@ -1,7 +1,9 @@
 //! What Node hands a `[util.inspect.custom](depth, options, inspect)` hook
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
-use super::settings::{inspect_settings, user_options, InspectSettings, InspectSettingsGuard};
+use super::settings::{
+    inspect_settings, user_options, Getters, InspectSettings, InspectSettingsGuard,
+};
 use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader, JsThis};
 use crate::gc::RuntimeHandleScope;
 use crate::object::ObjectHeader;
@@ -117,7 +119,7 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
         ("customInspect", settings.custom_inspect),
         ("showProxy", settings.show_proxy),
         ("sorted", settings.sorted),
-        ("getters", settings.getters),
+        ("getters", settings.getters != Getters::None),
     ] {
         set(&options, name, boolean(value));
     }

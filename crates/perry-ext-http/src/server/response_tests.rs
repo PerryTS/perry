@@ -50,8 +50,7 @@ fn on_and_once_combine_then_once_drops() {
 
 // ── P5: `keepAliveTimeout = 0` means "never time out", not "no keep-alive" ──
 //
-// Node 26.5.1, measured with a raw socket client (`docs/turnloop/p5-report.md`
-// carries the numbers): `keepAliveTimeout = 0` answers `Connection:
+// Node 26.5.1, measured with a raw socket client: `keepAliveTimeout = 0` answers `Connection:
 // keep-alive` with **no** `Keep-Alive` header and never closes the idle
 // connection; a finite timeout answers `Keep-Alive: timeout=floor(ms/1000)`
 // and FINs at `keepAliveTimeout + keepAliveTimeoutBuffer`.

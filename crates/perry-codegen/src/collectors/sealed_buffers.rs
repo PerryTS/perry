@@ -48,6 +48,13 @@ pub(crate) struct BufferExposure {
     /// ([`stmt_may_expose`]): that statement runs before anything after it,
     /// and a loop around both is a statement that contains it.
     pub remote: HashSet<u32>,
+    /// Module bindings of a body with a top-level `await` that hold one fresh
+    /// typed array or buffer per store: declared once without an initializer,
+    /// and stored by one statement of the module body and by nothing else
+    /// ([`Scan::stored_once`]). `exposed` and `remote` judge them with the
+    /// storing body as their own body. They hold `undefined` until that store,
+    /// so a consumer needs its dominance, not only the binding.
+    pub stored_once: HashSet<u32>,
 }
 
 /// `native_member_calls`: the module's proven method sites
@@ -70,11 +77,17 @@ pub(crate) fn buffer_exposure_with_keys(
         ..Scan::default()
     };
     scan.walk_module(hir);
+    let stored_once = scan.stored_once();
     let never_string = never_string_locals(hir, &scan);
 
     let mut exposed = HashSet::new();
     let mut remote = HashSet::new();
-    let home = |id: u32| scan.let_home.get(&id).copied();
+    let home = |id: u32| {
+        stored_once
+            .get(&id)
+            .or_else(|| scan.let_home.get(&id))
+            .copied()
+    };
     let expose = |id: u32, body: u32, exposed: &mut HashSet<u32>, remote: &mut HashSet<u32>| {
         exposed.insert(id);
         if home(id) != Some(body) {
@@ -90,7 +103,12 @@ pub(crate) fn buffer_exposure_with_keys(
         }
     }
     let mut structural: HashSet<u32> = HashSet::new();
-    structural.extend(scan.assigned.iter().copied());
+    structural.extend(
+        scan.assigned
+            .iter()
+            .filter(|id| !stored_once.contains_key(*id))
+            .copied(),
+    );
     structural.extend(scan.opaque_bindings.iter().copied());
     structural.extend(scan.boxed.iter().copied());
     structural.extend(
@@ -186,7 +204,11 @@ pub(crate) fn buffer_exposure_with_keys(
             expose(recv, body, &mut exposed, &mut remote);
         }
     }
-    BufferExposure { exposed, remote }
+    BufferExposure {
+        exposed,
+        remote,
+        stored_once: stored_once.into_keys().collect(),
+    }
 }
 
 /// Conservative per-statement probe for the late-exposed views of
@@ -493,6 +515,14 @@ struct Scan<'a> {
     call_args: Vec<(u32, u32, usize, u32)>,
     /// Reassigned locals (`LocalSet` / `GlobalSet` / `Update` / `with` fallback).
     assigned: HashSet<u32>,
+    /// Bindings with a declaration that has no initializer.
+    declared_empty: HashSet<u32>,
+    /// `(local, value, body)`: an assignment that is a statement of its own.
+    statement_stores: Vec<(u32, &'a Expr, u32)>,
+    /// The module body of a program with a top-level `await`: the function,
+    /// and the step closure that runs its states.
+    async_module: Option<u32>,
+    async_module_step: Option<u32>,
     /// Every value a local receives through a `let` initializer or assignment.
     writes: HashMap<u32, Vec<&'a Expr>>,
     /// Locals bound by something this scan cannot see the value of: closure,
@@ -532,6 +562,9 @@ impl<'a> Scan<'a> {
         for f in &hir.functions {
             let outer = self.enter_body();
             self.cur_fn = Some((f.id, self.body));
+            if hir.async_init_function == Some(f.id) {
+                self.async_module = Some(self.body);
+            }
             for p in &f.params {
                 if let Some(d) = &p.default {
                     self.walk_expr(d);
@@ -581,6 +614,49 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// The bindings whose only write is one statement of the module body that
+    /// stores a fresh typed array or buffer, with the body that stores it.
+    ///
+    /// `async_module::lift_bindings` turns the declaration `const v = init` of
+    /// a module with a top-level `await` into such a store. The module body
+    /// runs once and its step closure is never entered again while it runs, so
+    /// from the store to the end of its statement list the binding holds that
+    /// one array. A store in any other function has no such property: a
+    /// recursive call repeats it.
+    fn stored_once(&self) -> HashMap<u32, u32> {
+        let Some(step) = self.async_module_step else {
+            return HashMap::new();
+        };
+        let literal_number = |id: &u32| {
+            !self.opaque_bindings.contains(id)
+                && !self.boxed.contains(id)
+                && !self.updated.contains(id)
+                && self.writes.get(id).is_some_and(|values| {
+                    values
+                        .iter()
+                        .all(|v| matches!(v, Expr::Integer(_) | Expr::Number(_)))
+                })
+        };
+        let lengths: HashSet<u32> = self
+            .let_counts
+            .keys()
+            .copied()
+            .filter(literal_number)
+            .collect();
+        self.statement_stores
+            .iter()
+            .filter(|(id, value, body)| {
+                *body == step
+                    && self.declared_empty.contains(id)
+                    && self.let_counts.get(id) == Some(&1)
+                    && !self.updated.contains(id)
+                    && self.writes.get(id).is_some_and(|values| values.len() == 1)
+                    && super::hir_facts::is_fresh_buffer_store(value, &lengths)
+            })
+            .map(|&(id, _, body)| (id, body))
+            .collect()
+    }
+
     fn walk_stmts(&mut self, stmts: &'a [Stmt]) {
         let start = self.scope.len();
         for s in stmts {
@@ -619,7 +695,13 @@ impl<'a> Scan<'a> {
                     }
                     self.initialized.insert(*id);
                     self.scope.push(*id);
+                } else {
+                    self.declared_empty.insert(*id);
                 }
+            }
+            Stmt::Expr(e @ Expr::LocalSet(id, value)) => {
+                self.statement_stores.push((*id, value, self.body));
+                self.walk_expr(e);
             }
             Stmt::Return(Some(e), _) => {
                 if let Some((f, body)) = self.cur_fn {
@@ -899,6 +981,17 @@ impl<'a> Scan<'a> {
             }
             Expr::Closure { params, body, .. } => {
                 let outer = self.enter_body();
+                if self.async_module == Some(outer)
+                    && matches!(
+                        body.first(),
+                        Some(Stmt::Let {
+                            init: Some(Expr::CurrentStepClosure),
+                            ..
+                        })
+                    )
+                {
+                    self.async_module_step = Some(self.body);
+                }
                 self.opaque_params(params);
                 self.walk_stmts(body);
                 // Other child expressions (parameter defaults again — harmless).

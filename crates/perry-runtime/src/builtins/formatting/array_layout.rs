@@ -182,6 +182,9 @@ pub(crate) fn format_view(
     depth: usize,
     element: impl Fn(usize) -> String,
 ) -> String {
+    if len > 0 && depth > super::inspect_settings().depth {
+        return super::special(format!("[{name}]"));
+    }
     let mut prefix = format!("{name}({len}) ");
     let max = super::inspect_settings().max_array_length;
     let shown = len.min(max.unwrap_or(100));

@@ -8,7 +8,7 @@ graph.self = graph;
 setEnvironmentData("graph-snapshot", graph);
 
 try {
-  const worker = new Worker("./graph-snapshot-worker.cjs");
+  const worker = new Worker("./fixtures/graph-snapshot-worker.cjs");
   worker.on(
     "message",
     (message) =>

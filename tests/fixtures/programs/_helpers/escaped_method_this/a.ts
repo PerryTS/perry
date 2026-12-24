@@ -1,4 +1,4 @@
-// Classes whose `get` leaves its module as a value (test_gap_escaped_method_this).
+// Classes whose `get` leaves its module as a value (language/class/escaped-method-this).
 export class Ret {
     raw: any;
     constructor() { this.raw = 1; }

@@ -36,6 +36,13 @@
       "category": "untriaged",
       "reason": ""
     },
+    "node-suite/http/http-server-unref": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
     "node-suite/http/incoming-message/constructor-defaults": {
       "status": "parity_fail",
       "issue": null,
@@ -44,6 +51,13 @@
       "reason": ""
     },
     "node-suite/http/incoming-message/response-metadata": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http/inline-await-fetch-with-auth": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
@@ -121,20 +135,6 @@
       "reason": ""
     },
     "node-suite/http/server/parser-options": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/test_http_server_unref_5011": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/test_issue_617_inline_await_fetch_with_auth": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

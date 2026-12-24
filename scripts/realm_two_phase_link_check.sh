@@ -18,7 +18,7 @@ set -euo pipefail
 perry="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 work="$2"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-case="$root/tests/parity/node-suite/globals/test_gap_realm_two_phase_switch_on.ts"
+case="$root/tests/parity/node-suite/globals/realm-two-phase-switch-on.ts"
 nm_tool="${NM:-nm}"
 mkdir -p "$work"
 work="$(cd "$work" && pwd)"

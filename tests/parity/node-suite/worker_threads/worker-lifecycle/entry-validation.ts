@@ -2,7 +2,7 @@ import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { argv as importedArgv } from "node:process";
 
 if (isMainThread) {
-  const filename = new URL("./internal-thread-worker.cjs", import.meta.url);
+  const filename = new URL("./fixtures/internal-thread-worker.cjs", import.meta.url);
   function check(label: string, source: any, evalValue: any) {
     const buffer = new Uint8Array([9, 8, 7]).buffer;
     const reads: string[] = [];

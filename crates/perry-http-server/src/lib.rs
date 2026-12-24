@@ -226,8 +226,7 @@ pub(crate) struct Listener {
     /// and the connection only knows its listener.
     pub(crate) subsystem: u8,
     /// Node's idle close: `keepAliveTimeout + keepAliveTimeoutBuffer`, in ms,
-    /// with **zero meaning never** (Node 26.5.1, measured — see
-    /// `docs/turnloop/p5-report.md`).
+    /// with **zero meaning never** (measured on Node 26.5.1).
     pub(crate) idle_close_ms: u64,
 }
 

@@ -136,6 +136,10 @@ unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>, native_endings: bool)
 /// anything else is stringified via `ToString` and UTF-8 encoded. Does
 /// NOT recurse into nested arrays (those stringify like any other value).
 unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>, native_endings: bool) {
+    if let Some(text) = perry_runtime::validators::key_string(part) {
+        out.extend_from_slice(text.as_bytes());
+        return;
+    }
     let bits = part.to_bits();
     let top16 = bits >> 48;
     // A Blob subclass instance keeps its native handle in its backing.

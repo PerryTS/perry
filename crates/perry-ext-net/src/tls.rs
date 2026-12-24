@@ -30,7 +30,10 @@ impl TlsClientConfigData {
         Self {
             verifier: Some(verifier),
             context: ClientContext {
-                cert: certificate_pem,
+                identity: Identity {
+                    cert: vec![certificate_pem],
+                    key: Vec::new(),
+                },
                 ..ClientContext::default()
             },
             ..Self::default()
@@ -42,8 +45,8 @@ impl TlsClientConfigData {
                 + values.iter().map(Vec::capacity).sum::<usize>()
         }
         self.context.ca.as_ref().map_or(0, vectors)
-            + self.context.cert.capacity()
-            + self.context.key.capacity()
+            + vectors(&self.context.identity.cert)
+            + vectors(&self.context.identity.key)
             + vectors(&self.alpn_protocols)
     }
 
@@ -303,18 +306,15 @@ fn preflight_error(code: i32) -> &'static str {
 #[path = "tls/rejection_tests.rs"]
 mod rejection_tests;
 
+mod algorithms;
 mod client_context;
+pub(crate) mod identity;
+pub use algorithms::Algorithms;
 pub use client_context::ClientContext;
-mod node_verifier;
-pub(crate) use node_verifier::node_cause;
-pub use node_verifier::{certificate_common_name, NodeVerifier};
-mod openssl_chain;
-pub(crate) mod permissive;
-pub use permissive::AcceptAnyChain;
-
-fn signature_algorithms() -> rustls::crypto::WebPkiSupportedAlgorithms {
-    rustls::crypto::ring::default_provider().signature_verification_algorithms
-}
+pub use identity::Identity;
+pub use perry_tls_session::verify::permissive::AcceptAnyChain;
+pub use perry_tls_session::verify::{certificate_common_name, NodeVerifier};
+pub(crate) use perry_tls_session::verify::{openssl_chain, permissive};
 
 /// The rustls client configuration Node's options describe. `turnloop_tls_io`
 /// drives its unbuffered session with it directly; splitting it out of the old
@@ -361,7 +361,7 @@ fn node_verifier(data: Option<&TlsClientConfigData>) -> NodeVerifier {
 }
 
 /// The built-in roots and the PEM texts to trust with this `ca`.
-fn trust(ca: Option<&[Vec<u8>]>) -> (Arc<rustls::RootCertStore>, &[Vec<u8>]) {
+pub(crate) fn trust(ca: Option<&[Vec<u8>]>) -> (Arc<rustls::RootCertStore>, &[Vec<u8>]) {
     match ca {
         Some(ca) => (rustls::RootCertStore::empty().into(), ca),
         None => (system_root_store(), &[]),
@@ -562,7 +562,7 @@ impl HandshakeFacts {
 
 fn own_certificate(data: Option<&TlsClientConfigData>) -> Vec<u8> {
     data.map(|data| {
-        let mut cursor = std::io::Cursor::new(&data.context.cert);
+        let mut cursor = std::io::Cursor::new(data.context.certificate_pem());
         let certificate = rustls_pemfile::certs(&mut cursor)
             .flatten()
             .next()

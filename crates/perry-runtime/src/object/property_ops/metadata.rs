@@ -168,7 +168,7 @@ fn metadata_keys_for(target: f64, property_key: f64, inherited: bool) -> f64 {
 /// `Reflect.getMetadata("design:type", SomeClass.prototype, prop)`
 /// (TransformOperationExecutor). Perry instead emits that metadata against the
 /// class constructor (`ClassRef`), and several existing tests
-/// (`test_decorators_legacy_property_metadata.ts`) read it back off the class.
+/// (`typescript/decorators/decorators-legacy-property-metadata.ts`) read it back off the class.
 /// To satisfy BOTH access shapes we treat a class's prototype and its
 /// constructor as one metadata bucket: a class-prototype target (the live
 /// decl-prototype heap object) folds onto the stable class-constructor key

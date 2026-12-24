@@ -78,7 +78,7 @@ extension sources changed; a stale binary passes against the old code.
 
 - One logical change. Small PRs land faster. If you find yourself writing "also, I fixed …", split.
 - Tests. New behavior needs a test; a bug fix needs a regression test. For compiler changes, add a `.ts` program case under its subject in [`tests/parity/`](tests/parity/README.md). For runtime/stdlib, `#[test]` in the relevant crate.
-- **A new test file must be registered in its suite's registry, or it will not run.** Most suites glob their inputs, but four read an explicit list — a `test_gap_gc_*` witness needs a line in [`tests/parity/gc_repsel_corpus.txt`](tests/parity/gc_repsel_corpus.txt), a feature probe needs an entry in `tests/features/feature_matrix.toml`, a compiler-output fixture needs an entry in `benchmarks/compiler_output/workloads.toml`, and a Rust test file below a suite root needs a `mod` declaration. An unregistered file is not a failing test, it is *no test at all*: your PR goes green having run nothing. `python3 scripts/check_test_registration.py` catches this in `lint` in under a second; `--list` names every registry. Full page: [`docs/src/testing/test-registration.md`](docs/src/testing/test-registration.md).
+- **A new test file must be registered in its suite's registry, or it will not run.** Most suites glob their inputs, but some read an explicit list — a feature probe needs an entry in `tests/features/feature_matrix.toml`, a compiler-output fixture needs an entry in `benchmarks/compiler_output/workloads.toml`, and a Rust test file below a suite root needs a `mod` declaration. An unregistered file is not a failing test, it is *no test at all*: your PR goes green having run nothing. `python3 scripts/check_test_registration.py` catches this in `lint` in under a second; `--list` names every registry. Full page: [`docs/src/testing/test-registration.md`](docs/src/testing/test-registration.md).
 - Docs where user-visible. New CLI flags, new perry.toml fields, new stdlib APIs → update [`docs/src/`](docs/src/).
 
 ### What does NOT go in a PR (maintainer handles these at merge)
@@ -140,7 +140,7 @@ Behavioral changes (HIR, codegen, runtime) also need the conformance suite,
 which diffs compiled programs byte-for-byte against Node:
 
 ```bash
-python3 scripts/parity.py run --suite test-files --filter test_gap_ --mode fast   # ~2,400 tests; the PR gate runs them in 12 shards
+python3 scripts/parity.py run language typescript --mode fast   # ~4,600 cases; a compiler PR runs them in 12 shards
 python3 scripts/parity.py run node-suite/<module> --mode auto   # a subject your change owns (parity-scoped)
 ./scripts/run_doc_tests.sh                          # Compile + run every docs/examples/*.ts
 ```

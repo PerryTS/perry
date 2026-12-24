@@ -377,7 +377,7 @@ pub(crate) const STRING_FLAG_WTF8_VALIDATED: u32 = 1 << 2;
 /// (`STRING_FLAG_KEY_OBJECT_KIND`).
 const KEY_OBJECT_KIND_SHIFT: u32 = 5;
 const KEY_OBJECT_TYPE_SHIFT: u32 = 7;
-const KEY_OBJECT_KIND_MASK: u32 = 0b11 << KEY_OBJECT_KIND_SHIFT;
+pub(crate) const KEY_OBJECT_KIND_MASK: u32 = 0b11 << KEY_OBJECT_KIND_SHIFT;
 const KEY_OBJECT_TYPE_MASK: u32 = 0b1111 << KEY_OBJECT_TYPE_SHIFT;
 
 /// Brand `s` as an asymmetric `KeyObject`. `kind`: 1 public, 2 private.
@@ -408,6 +408,15 @@ pub fn asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
         let asym_type = (flags & KEY_OBJECT_TYPE_MASK) >> KEY_OBJECT_TYPE_SHIFT;
         (kind as u8, asym_type as u8)
     })
+}
+
+/// Whether the string cell `s` is an asymmetric `KeyObject`.
+///
+/// # Safety
+/// `s` is a live heap string.
+#[inline]
+pub(crate) unsafe fn header_is_key_object(s: *const StringHeader) -> bool {
+    (*s).flags & KEY_OBJECT_KIND_MASK != 0
 }
 
 /// What an asymmetric `KeyObject` prints as in an error message. Its string holds

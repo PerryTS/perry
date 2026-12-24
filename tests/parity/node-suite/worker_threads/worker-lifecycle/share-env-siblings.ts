@@ -9,7 +9,7 @@ function run(
   command: "mutate" | "inspect",
 ): Promise<{ message: any; code: number }> {
   return new Promise((resolve) => {
-    const worker = new Worker("./share-env-sibling-worker.cjs", {
+    const worker = new Worker("./fixtures/share-env-sibling-worker.cjs", {
       env: SHARE_ENV,
     });
     worker.on("message", async (message: any) => {

@@ -6,6 +6,7 @@ use super::*;
 use crate::session::TlsSession;
 use std::time::{SystemTime, UNIX_EPOCH};
 use turnloop_tls::rustls::crypto::ring::default_provider;
+use turnloop_tls::rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
 use turnloop_tls::rustls::version::{TLS12, TLS13};
 
 const TEST_CERT: &str = include_str!("../../tests/test-cert.pem");
@@ -172,7 +173,8 @@ fn handshake(
     )
 }
 
-/// Ours and turnloop's `ClientConfig::new` end every handshake the same way.
+/// Ours and turnloop's `ClientConfig::new` end every handshake the same way;
+/// the text of a failure is Node's in ours alone.
 fn same_outcome(
     options: impl Fn() -> turnloop_tls::ClientOptions,
     host: &str,
@@ -183,7 +185,10 @@ fn same_outcome(
     let theirs = turnloop_tls::ClientConfig::new(options(), now()).unwrap();
     let a = handshake(&ours, host, server(versions, suite));
     let b = handshake(&theirs, host, server(versions, suite));
-    assert_eq!(a, b, "host {host}");
+    let outcome = |(failure, alpn): &(Option<crate::session::Failure>, _)| {
+        (failure.as_ref().map(|it| it.code), Clone::clone(alpn))
+    };
+    assert_eq!(outcome(&a), outcome(&b), "host {host}");
     a.0
 }
 
@@ -227,13 +232,16 @@ fn every_tls13_suite_and_every_rsa_tls12_suite_negotiates() {
 }
 
 #[test]
-fn untrusted_server_is_rejected_with_the_same_error() {
+fn untrusted_server_is_rejected_with_the_same_code() {
     let failure = same_outcome(|| options(false, false, true), "localhost", &[&TLS13], None);
-    assert!(failure.is_some());
+    assert_eq!(
+        failure.unwrap().message,
+        "unable to verify the first certificate"
+    );
 }
 
 #[test]
-fn hostname_mismatch_is_rejected_with_the_same_error() {
+fn hostname_mismatch_is_rejected_with_the_same_code() {
     for host in ["example.com", "127.0.0.1"] {
         let failure = same_outcome(|| options(true, false, true), host, &[&TLS13], None);
         assert!(failure.is_some(), "{host}");
@@ -248,15 +256,25 @@ fn reject_unauthorized_false_skips_trust_and_name_only() {
     }
 }
 
+// Node warns about it and connects with the roots it has.
 #[test]
-fn a_malformed_extra_ca_fails_the_same_way() {
-    let bad = || turnloop_tls::ClientOptions {
+fn a_malformed_extra_ca_trusts_nothing_more() {
+    let bad = turnloop_tls::ClientOptions {
         extra_ca_pem: b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_vec(),
         ..Default::default()
     };
-    let ours = client_config(bad(), now()).err().map(|e| e.to_string());
-    let theirs = turnloop_tls::ClientConfig::new(bad(), now())
-        .err()
-        .map(|e| e.to_string());
-    assert_eq!(ours, theirs);
+    let config = client_config(bad, now()).unwrap();
+    let (failure, _) = handshake(&config, "localhost", server(&[&TLS13], None));
+    assert!(failure.is_some());
+}
+
+#[test]
+fn a_ca_replaces_the_extra_ones() {
+    let none = turnloop_tls::ClientOptions {
+        ca: Some(Vec::new()),
+        ..options(false, true, true)
+    };
+    let config = client_config(none, now()).unwrap();
+    let (failure, _) = handshake(&config, "localhost", server(&[&TLS13], None));
+    assert!(failure.is_some());
 }

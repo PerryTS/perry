@@ -199,7 +199,7 @@ impl LoweringContext {
             fetch_call_response_locals: HashSet::new(),
             namespace_import_sources: std::collections::HashMap::new(),
             generator_func_names: HashSet::new(),
-            async_generator_func_names: HashSet::new(),
+            generator_func_ids: HashMap::new(),
             nested_generator_forward_referenced: HashSet::new(),
             iterator_func_for_class: std::collections::HashMap::new(),
             proxy_locals: HashSet::new(),

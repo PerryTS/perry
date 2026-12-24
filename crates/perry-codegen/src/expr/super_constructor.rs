@@ -107,6 +107,9 @@ pub(crate) fn requires_live(ctx: &FnCtx<'_>, class: &Class) -> bool {
     }) {
         return true;
     }
+    if ancestor_reads_captures(ctx, class) {
+        return true;
+    }
     let mut owner = class;
     for _ in 0..64 {
         let derived = owner.extends_name.is_some()
@@ -141,6 +144,76 @@ pub(crate) fn requires_live(ctx: &FnCtx<'_>, class: &Class) -> bool {
     true
 }
 
+/// A class that `class` extends reads variables of the function it is declared
+/// in, in a field initializer or in its written constructor. Those values belong
+/// to one evaluation of that class, and only its own constructor binds them:
+/// a construction that runs its initializers or its body in place reads them
+/// unbound, or from another evaluation.
+fn ancestor_reads_captures(ctx: &FnCtx<'_>, class: &Class) -> bool {
+    let mut owner = class;
+    for _ in 0..64 {
+        let Some(parent) = owner
+            .extends_name
+            .as_deref()
+            .and_then(|name| ctx.classes.get(name).copied())
+        else {
+            return false;
+        };
+        if construction_reads_captures(ctx, parent) {
+            return true;
+        }
+        owner = parent;
+    }
+    false
+}
+
+fn construction_reads_captures(ctx: &FnCtx<'_>, class: &Class) -> bool {
+    let Some(ctor) = class.constructor.as_ref() else {
+        return false;
+    };
+    let captured: std::collections::HashSet<_> = (ctor.params.iter())
+        .filter(|param| perry_hir::cap_fields::is_cap_field_name(&param.name))
+        .map(|param| param.id)
+        .collect();
+    if captured.is_empty() {
+        return false;
+    }
+    let mut refs = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    for init in class.fields.iter().filter_map(|field| field.init.as_ref()) {
+        perry_hir::analysis::collect_local_refs_expr(init, &mut refs, &mut visited);
+    }
+    // The body, but not a field, finds the variables of a class that is evaluated
+    // at most once in that class's environment.
+    let once = super::class_env::class_env_state_global(ctx, &class.name).is_none()
+        && super::class_env::class_env_global(ctx, &class.name, 0).is_some();
+    for stmt in ctor.body.iter().filter(|_| !once) {
+        if !binds_capture(stmt, &captured) {
+            perry_hir::analysis::collect_local_refs_stmt(stmt, &mut refs, &mut visited);
+        }
+    }
+    refs.iter().any(|id| captured.contains(id))
+}
+
+/// A statement lowering adds to a constructor for its captures: binding the
+/// parameter, or storing it on the instance or in the class environment.
+fn binds_capture(
+    stmt: &perry_hir::Stmt,
+    captured: &std::collections::HashSet<perry_hir::types::LocalId>,
+) -> bool {
+    let is_capture = |value: &Expr| matches!(value, Expr::LocalGet(id) if captured.contains(id));
+    match stmt {
+        perry_hir::Stmt::Expr(Expr::LocalSet(id, value)) => {
+            captured.contains(id) && matches!(**value, Expr::ClassCaptureValue { .. })
+        }
+        perry_hir::Stmt::Expr(Expr::PropertySet {
+            property, value, ..
+        }) => perry_hir::cap_fields::is_cap_field_name(property) && is_capture(value),
+        perry_hir::Stmt::Expr(Expr::ClassEnvSet { value, .. }) => is_capture(value),
+        _ => false,
+    }
+}
+
 /// A construction that inlines `class`'s whole chain (scalar replacement
 /// stores every ancestor's fields and runs every ancestor body in place)
 /// performs each `super()` through the named parent. GetSuperConstructor
@@ -149,6 +222,9 @@ pub(crate) fn requires_live(ctx: &FnCtx<'_>, class: &Class) -> bool {
 /// its root is proven unrelinked and is the class it names
 /// ([`static_heritage`]); otherwise the construction follows the live edges.
 pub(crate) fn chain_is_static(ctx: &FnCtx<'_>, class: &Class) -> bool {
+    if ancestor_reads_captures(ctx, class) {
+        return false;
+    }
     let mut owner = class;
     for _ in 0..64 {
         let derived = owner.extends_name.is_some()

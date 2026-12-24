@@ -1,12 +1,12 @@
 # Production Patterns
 
-This page is a guided tour of [`example-code/forgejo-deployment`](https://github.com/PerryTS/perry/tree/main/example-code/forgejo-deployment),
+This page is a guided tour of [`examples/container/forgejo`](https://github.com/PerryTS/perry/tree/main/examples/container/forgejo),
 a working production-quality deployment of [Forgejo](https://forgejo.org/)
 (self-hosted Git) using the real Forgejo image from the official
 `data.forgejo.org` registry. The example was driven end-to-end against
 live Docker; the patterns here are what survived.
 
-The full source is at [`example-code/forgejo-deployment/main.ts`](https://github.com/PerryTS/perry/blob/main/example-code/forgejo-deployment/main.ts).
+The full source is at [`examples/container/forgejo/main.ts`](https://github.com/PerryTS/perry/blob/main/examples/container/forgejo/main.ts).
 This page documents the *patterns*, not every line.
 
 ## Lifecycle: `up + verify + exit 0` then a separate `--down`
@@ -276,8 +276,8 @@ attaches them to the new containers without re-creating.
 cargo build --release -p perry-runtime -p perry-stdlib -p perry
 
 # Build the example
-cd example-code/forgejo-deployment
-../../target/release/perry compile main.ts -o forgejo_app
+cd examples/container/forgejo
+../../../target/release/perry compile main.ts -o forgejo_app
 
 # Deploy
 ./forgejo_app

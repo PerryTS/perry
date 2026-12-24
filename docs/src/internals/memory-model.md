@@ -340,7 +340,6 @@ row of this table once pointed into a `gc.rs` that no longer exists.
 | Conservative-pin predicate | `crates/perry-runtime/src/gc/rewrite.rs` | `is_conservatively_pinned` |
 | Collection triggers and pacing | `crates/perry-runtime/src/gc/policy.rs` | `gc_check_trigger` |
 | Current operations page | `docs/src/internals/garbage-collector.md` | — |
-| Design plan (historical) | `docs/generational-gc-plan.md` | — |
 
 <!-- gc-symbol: GcHeader in crates/perry-runtime/src/gc/types.rs -->
 <!-- gc-symbol: gc_malloc in crates/perry-runtime/src/gc/malloc.rs -->

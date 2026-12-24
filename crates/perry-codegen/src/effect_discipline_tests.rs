@@ -42,17 +42,15 @@ fn memory_attribute(text: &str) -> Option<&'static str> {
 const CORPUS: [(&str, &str); 3] = [
     (
         "merged_root",
-        include_str!("../../../tests/parity/language/class/test_gap_gc_merged_root_relocation.ts"),
+        include_str!("../../../tests/parity/language/class/gc/merged-root-relocation.ts"),
     ),
     (
         "push_loop",
-        include_str!("../../../tests/parity/language/array/test_gap_gc_derived_push_loop.ts"),
+        include_str!("../../../tests/parity/language/array/gc/derived-push-loop.ts"),
     ),
     (
         "receiver_handle",
-        include_str!(
-            "../../../tests/parity/language/class/test_gap_gc_receiver_handle_relocation.ts"
-        ),
+        include_str!("../../../tests/parity/language/class/gc/receiver-handle-relocation.ts"),
     ),
 ];
 

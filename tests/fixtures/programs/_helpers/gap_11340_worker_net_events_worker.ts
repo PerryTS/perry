@@ -1,9 +1,9 @@
-// The worker half of test_gap_11340_worker_net_events.ts.
+// The worker half of node-suite/worker_threads/worker-net-events.ts.
 import net from 'node:net';
 import { parentPort } from 'node:worker_threads';
 
 // The parity harness runs a plain-TCP echo server here
-// (tests/fixtures/programs/test_net_echo_server.py), the same one test_net_min.ts uses.
+// (tests/fixtures/programs/test_net_echo_server.py), the same one node-suite/net/net-min.ts uses.
 const PORT = 17891;
 const ROUNDS = 25;
 let completed = 0;

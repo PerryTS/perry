@@ -353,7 +353,7 @@ pub(crate) fn with_connections(server_handle: i64, mut visit: impl FnMut(&Rooted
 /// buffered but not yet completed are the host's to know"), so those bytes sit
 /// in `input` with `building` still `None`. Node counts that connection as
 /// active and leaves it open; treating it as idle destroyed a client mid-way
-/// through sending its request (#11586, `test_issue_4971_tls_connect_options`
+/// through sending its request (#11586, `node-suite/https/tls-connect-options`
 /// — the tokio implementation tracked this as `read_active`, and the turnloop
 /// port in b77aba634 dropped it).
 pub(crate) fn is_busy(id: &RootedSocket) -> bool {

@@ -32,18 +32,25 @@ pub(super) fn attach_readable_from_promise_chunk(stream: f64, chunk: f64) -> boo
         _ => {}
     }
 
-    let fulfill = js_closure_alloc(crate::fn_info!(ns_readable_from_promise_fulfilled, 1), 2);
-    let reject = js_closure_alloc(crate::fn_info!(ns_readable_from_promise_rejected, 1), 2);
-    js_closure_set_capture_ptr(fulfill, 0, stream.to_bits() as i64);
-    js_closure_set_capture_ptr(fulfill, 1, chunk.to_bits() as i64);
-    js_closure_set_capture_ptr(reject, 0, stream.to_bits() as i64);
-    js_closure_set_capture_ptr(reject, 1, chunk.to_bits() as i64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let chunk = scope.root_nanbox_f64(chunk);
+    let handler = |info| rooted_closure(&scope, info, &[&stream, &chunk]);
+    let fulfill = handler(crate::fn_info!(ns_readable_from_promise_fulfilled, 1));
+    let reject = handler(crate::fn_info!(ns_readable_from_promise_rejected, 1));
     set_hidden_value(
-        stream,
+        stream.get_nanbox_f64(),
         hidden_readable_from_promise_pending_key(),
         f64::from_bits(TAG_TRUE),
     );
-    crate::promise::js_promise_attach_handlers(promise, fulfill, reject);
+    let closure = |handle: crate::gc::RuntimeHandle<'_>| {
+        raw_ptr_from_value(handle.get_nanbox_f64()) as *mut ClosureHeader
+    };
+    crate::promise::js_promise_attach_handlers(
+        crate::value::js_nanbox_get_pointer(chunk.get_nanbox_f64()) as *mut _,
+        closure(fulfill),
+        closure(reject),
+    );
     true
 }
 
@@ -86,12 +93,16 @@ fn settle_readable_from_promise_fulfilled(stream: f64, chunk: f64, value: f64) {
     if stream_destroyed(stream) {
         return;
     }
-    consume_readable_buffered_front(stream, chunk);
-    if readable_is_flowing(stream) {
-        emit_readable_data_unchecked(stream, value);
-        schedule_readable_from_drain(stream);
+    // The `data` listeners are user code.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let value = scope.root_nanbox_f64(value);
+    consume_readable_buffered_front(stream.get_nanbox_f64(), chunk);
+    if readable_is_flowing(stream.get_nanbox_f64()) {
+        emit_readable_data_unchecked(stream.get_nanbox_f64(), value.get_nanbox_f64());
+        schedule_readable_from_drain(stream.get_nanbox_f64());
     } else {
-        buffer_pending_readable_chunk(stream, value);
+        buffer_pending_readable_chunk(stream.get_nanbox_f64(), value.get_nanbox_f64());
     }
 }
 
@@ -102,9 +113,13 @@ fn settle_readable_from_promise_rejected(stream: f64, chunk: f64, reason: f64) {
         f64::from_bits(TAG_FALSE),
     );
     if !stream_destroyed(stream) {
-        consume_readable_buffered_front(stream, chunk);
-        let _ = emit_stream_event(stream, literal_string_value(b"error"), &[reason]);
-        destroy_stream(stream, f64::from_bits(TAG_UNDEFINED));
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        let reason = scope.root_nanbox_f64(reason);
+        consume_readable_buffered_front(stream.get_nanbox_f64(), chunk);
+        let event = literal_string_value(b"error");
+        let _ = emit_stream_event(stream.get_nanbox_f64(), event, &[reason.get_nanbox_f64()]);
+        destroy_stream(stream.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED));
     }
 }
 

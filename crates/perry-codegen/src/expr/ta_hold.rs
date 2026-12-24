@@ -93,9 +93,12 @@
 //! was open):
 //! every call or invoke in it that is not an intrinsic, inline asm or on the
 //! skip list must be followed by the stores of both slots of every served
-//! hold before the next call. A call that misses them (a raw call line, a new
-//! emitter) is a compile error, in every build: no second lowering without
-//! holds, which no test would exercise.
+//! hold before the next call. When a call misses them (a raw call line, a new
+//! emitter), the region's holds are given back: every read of a slot computes
+//! the pair first, as an access without a hold does. A check build
+//! (`PERRY_VERIFY_FACTS=1`) stops instead, and
+//! `PERRY_TA_HOLD_SABOTAGE=refuse` gives every region back, so that tests can
+//! run that code.
 //!
 //! Nothing else changes a held pair: an owner is never resized, detaching or
 //! externalizing it is a runtime call, a collection runs only at a call
@@ -191,13 +194,18 @@ const REFRESH_VIEW: i64 = 108;
 /// stored before the loop and loaded after it.
 const ACROSS_LOOP: i64 = 4;
 
-fn diag() -> bool {
+pub(super) fn diag() -> bool {
     std::env::var("PERRY_TA_HOLD_DIAG").as_deref() == Ok("1")
 }
 
 /// Negative control: no refresh after calls (entry computation kept).
 pub(crate) fn sabotaged_norefresh() -> bool {
     std::env::var("PERRY_TA_HOLD_SABOTAGE").as_deref() == Ok("norefresh")
+}
+
+/// Control: every region is given back as if its proof had failed.
+fn sabotaged_refuse() -> bool {
+    std::env::var("PERRY_TA_HOLD_SABOTAGE").as_deref() == Ok("refuse")
 }
 
 /// An element site `id[..]` with its element offset.
@@ -291,6 +299,27 @@ fn element_receiver(e: &Expr) -> Option<&Expr> {
         | Expr::PutValueSet { target: object, .. } => Some(object),
         _ => None,
     }
+}
+
+/// An element site of `id` stands in a loop of `stmts`.
+fn site_in_loop(stmts: &[Stmt], id: u32) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => {
+            sites_in(std::slice::from_ref(s), id) > 0
+        }
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            site_in_loop(then_branch, id)
+                || else_branch.as_ref().is_some_and(|b| site_in_loop(b, id))
+        }
+        Stmt::Switch { cases, .. } => cases.iter().any(|c| site_in_loop(&c.body, id)),
+        Stmt::Labeled { body, .. } => site_in_loop(std::slice::from_ref(body.as_ref()), id),
+        // A body with a `try` holds and resolves nothing (`install`).
+        _ => false,
+    })
 }
 
 /// A loop statement somewhere in `stmts` (not inside a closure body).
@@ -424,6 +453,17 @@ pub(crate) fn install(
         };
         if !source.is_empty() && binding_written(body, id) {
             continue;
+        }
+        // R-TA-RESOLVE-ONCE takes the binding out of the loops' hands.
+        if !views.contains(&id) && site_in_loop(body, id) {
+            let global = ctx.module_globals.contains_key(&id);
+            if !source.is_empty() && !global {
+                if super::ta_resolve::param(ctx, id, kind, &source) {
+                    continue;
+                }
+            } else if !global && const_let_once(body, id) {
+                super::ta_resolve::expect_let(ctx, id, kind);
+            }
         }
         // The frame slots are made when a region first serves the hold
         // (`enter_loop`): a hold no loop serves costs the frame nothing.
@@ -662,7 +702,7 @@ fn writes_of(stmts: &[Stmt], id: u32) -> u32 {
 /// descriptor, a scalar-replaced object, array or uppercase source (their
 /// `locals` entry is a dummy slot), or a box made after `install` (boxes,
 /// scope objects, TDZ boxes).
-fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
+pub(super) fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
     let slot = ctx.locals.get(&id)?;
     let other_rep = ctx.pod_records.contains_key(&id)
         || ctx.array_stack_records.contains_key(&id)
@@ -1029,7 +1069,10 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
                     super::typed_element::hold_site_kind(c, offset),
                     c.ta_held.get(&id),
                 ) {
-                    if *held_kind == kind && !candidates.iter().any(|(i, _)| *i == id) {
+                    if *held_kind == kind
+                        && !candidates.iter().any(|(i, _)| *i == id)
+                        && !super::ta_resolve::is_resolved(c, id)
+                    {
                         let mut hold = hold.clone();
                         if hold.source.is_empty() {
                             match local_home(c, id) {
@@ -1414,22 +1457,56 @@ fn restore_entry(ctx: &mut FnCtx<'_>, index: usize) {
 
 /// Run the region proof (`prove_region`) on every live region of the
 /// function, once its lowering is finished (after the stack guard moved).
+///
+/// A refused region is a mistake in the compiler, not in the program: its
+/// holds are given back (`give_back`) and the body compiles. Only a check
+/// build (`PERRY_VERIFY_FACTS=1`), which looks for such mistakes, stops.
 pub(crate) fn prove_regions(ctx: &mut FnCtx<'_>) -> anyhow::Result<()> {
     let regions = std::mem::take(&mut ctx.ta_hold_regions);
-    if regions.is_empty() || sabotaged_norefresh() {
+    if sabotaged_norefresh() {
         // The negative control drops every refresh on purpose.
         return Ok(());
     }
     for region in &regions {
-        prove_region(ctx.func.blocks(), ctx.func.reg_counter(), region).map_err(|why| {
-            anyhow::anyhow!(
+        let proof = prove_region(ctx.func.blocks(), ctx.func.reg_counter(), region);
+        let why = match proof {
+            Err(why) => format!(
                 "R-TA-HOLD region proof failed in {}: {why} (a call that does not pass \
                  LlBlock's call emitters inside a live typed-array hold region)",
                 ctx.func.name
-            )
-        })?;
+            ),
+            Ok(()) if sabotaged_refuse() => "PERRY_TA_HOLD_SABOTAGE=refuse".to_string(),
+            Ok(()) => continue,
+        };
+        if crate::verify_facts::enabled() && !sabotaged_refuse() {
+            anyhow::bail!("{why}");
+        }
+        if diag() {
+            eprintln!("[ta-hold] given back: {why}");
+        }
+        for block in ctx.func.blocks_mut() {
+            give_back(block, region);
+        }
     }
     Ok(())
+}
+
+/// Compute the holds of `region` from their bindings in front of every read
+/// of their slots: what an access does without a hold. No call lies between
+/// the two, so it does not matter which call is missing its refresh, or
+/// where an `invoke` returns.
+fn give_back(block: &mut crate::block::LlBlock, region: &Region) {
+    for at in (0..block.insts().len()).rev() {
+        for hold in &region.holds {
+            let slots = [hold.len_slot.as_str(), hold.data_slot.as_str()];
+            if reads_slot(&block.insts()[at], &slots) {
+                block.emit_before(at, |b| {
+                    b.emit_raw("; ta.hold.given_back");
+                    emit_refresh(b, hold);
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1579,6 +1656,22 @@ fn call_in_line(t: &str) -> LineCall<'_> {
     match callee {
         Some(c) => LineCall::Direct(c),
         None => LineCall::Indirect,
+    }
+}
+
+/// The callee of the call one rendered IR line makes, when it may collect
+/// (the filter of `LlBlock::keep_byte_owners_after_call`).
+pub(super) fn collecting_call(counter: &crate::block::RegCounter, t: &str) -> Option<String> {
+    match call_in_line(t) {
+        LineCall::None => None,
+        LineCall::Invoke | LineCall::Indirect => Some(t.chars().take(120).collect()),
+        LineCall::Direct(callee) => {
+            // A call marked as a leaf gets no safepoint (the module's own
+            // helpers: the view refresh, the index normalization).
+            let leaf =
+                t.contains("\"gc-leaf-function\"") || crate::block::never_collects(counter, callee);
+            (!leaf).then(|| callee.to_owned())
+        }
     }
 }
 

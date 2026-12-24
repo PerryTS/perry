@@ -85,7 +85,7 @@ const AGENT_DIAL: [&[u8]; 10] = [
 ];
 
 /// The same for TLS, whether the Agent or the request sets it.
-const TLS_DIAL: [&[u8]; 8] = [
+const TLS_DIAL: [&[u8]; 15] = [
     b"key",
     b"cert",
     b"secureContext",
@@ -93,7 +93,14 @@ const TLS_DIAL: [&[u8]; 8] = [
     b"maxVersion",
     b"secureProtocol",
     b"ciphers",
+    b"sigalgs",
+    b"ecdhCurve",
+    b"secureOptions",
+    b"pfx",
     b"crl",
+    b"pskCallback",
+    b"clientCertEngine",
+    b"privateKeyEngine",
 ];
 
 fn undefined() -> f64 {

@@ -147,6 +147,7 @@ pub(crate) mod dead_zone;
 mod enum_image;
 mod eval_super_scan;
 pub(crate) mod fn_ctor_env;
+mod generator_bindings;
 mod global_eval_hoist;
 mod run_once;
 pub use run_once::class_names as run_once_class_names;
@@ -264,6 +265,7 @@ mod typed_for_of_admission_tests;
 mod wtf8_key_tests;
 
 pub(crate) mod dynamic_eval;
+mod early_class_use;
 
 #[cfg(feature = "native-frontend-host")]
 mod native_script_completion;

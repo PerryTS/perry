@@ -1202,8 +1202,7 @@ js_crypto_random_bytes_buffer	ptr	f64
 js_crypto_random_bytes_hex	ptr	f64
 js_crypto_random_fill_async	f64	f64,f64,f64,f64
 js_crypto_random_fill_sync	f64	f64,f64,f64
-js_crypto_random_int	f64	f64,f64
-js_crypto_random_int_async	f64	f64,f64,f64
+js_crypto_random_int_call	f64	f64,f64,f64
 js_crypto_random_nonce	ptr	
 js_crypto_random_uuid	ptr	f64
 js_crypto_random_uuidv7	ptr	
@@ -3821,6 +3820,7 @@ js_run_agent_pumps	i32s
 js_run_entry	void	i64,i32s
 js_run_module_init_catching	void	i64
 js_run_module_init_guarded	void	i64,i64
+js_run_native_callback_checkpoint	i32s	
 js_run_stdlib_pump	void	
 js_runtime_component_io_ops	ptr	
 js_runtime_describe_received	f64	f64
@@ -4479,12 +4479,14 @@ js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
 js_tls_create_server	i64	i64,i64
 js_tls_default_ca_is_configured	i32s	
+js_tls_defaults_are_changed	i32s	
 js_tls_effective_version_mask	i32s	f64
 js_tls_get_ca_certificates	f64	f64
 js_tls_get_certificate_compression_algorithms	f64	
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	

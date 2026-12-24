@@ -744,14 +744,23 @@ pub(crate) fn get_connections(owner: f64, callback: f64) -> f64 {
     let owner = scope.root_nanbox(owner);
     let callback = scope.root_nanbox(callback);
     let count = get(owner.get(), "_connections");
-    if socket::is_callback(callback.get()) {
-        events::queue_call(
-            owner.get(),
-            callback.get(),
-            &[f64::from_bits(JsValue::NULL.bits()), count],
+    report_connections(owner.get(), callback.get(), count);
+    owner.get()
+}
+
+/// Answers a `getConnections(callback)`. `owner` is a net.Server, or undefined
+/// for a server of another kind.
+pub fn report_connections(owner: f64, callback: f64, count: f64) {
+    // 5 is "function", which a callable proxy is too.
+    // SAFETY: It takes any live JS value.
+    if unsafe { js_value_typeof_tag(callback) } != 5 {
+        crate::server_tls::throw_received(
+            "The \"callback\" argument must be of type function.",
+            callback,
         );
     }
-    p::undefined()
+    let null = f64::from_bits(JsValue::NULL.bits());
+    events::queue_call(owner, callback, &[null, count]);
 }
 
 pub(crate) fn set_ref(owner: f64, referenced: bool) -> f64 {

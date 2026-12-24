@@ -1,5 +1,5 @@
 // Declares a pointer-bearing class in a module that is reached ONLY through
-// `await import()` (test_gap_cross_module_class_shape_identity.ts).
+// `await import()` (language/class/cross-module-class-shape-identity.ts).
 export class LazyNode {
   value: number;
   next: LazyNode | null;

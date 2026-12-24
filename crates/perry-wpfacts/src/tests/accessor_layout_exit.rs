@@ -2,7 +2,7 @@
 //! store writes, an optional slot) leaves the layout: the runtime gives the
 //! object its overflow and class id 0, so no field claim of the literal
 //! survives it. A new key the layout does not hold stays an accessor key on
-//! the layout (`accessor_keys`). SOUND3/SOUND5: test_issue_450_defineProperty_accessor.
+//! the layout (`accessor_keys`). SOUND3/SOUND5: language/object/defineProperty-accessor.
 
 use super::*;
 

@@ -80,6 +80,9 @@ fn cp_read_option_number(opts_val: f64, key: &[u8]) -> Option<f64> {
 }
 
 fn cp_is_input_byte_value(value: f64) -> bool {
+    if crate::validators::is_key(value) {
+        return false;
+    }
     let js_value = JSValue::from_bits(value.to_bits());
     if js_value.is_any_string() {
         return true;

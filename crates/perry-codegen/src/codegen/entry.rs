@@ -1375,6 +1375,7 @@ pub(super) fn compile_module_entry(
             nopoll_private: None,
             nopoll_resumed_init: None,
             ta_held: Default::default(),
+            ta_resolves: Default::default(),
             ta_hold_regions: Vec::new(),
             ta_int_cmp_off: false,
             nopoll_live: Default::default(),
@@ -1983,10 +1984,10 @@ pub(super) fn compile_module_entry(
             llmod.declare_function(&name, ret, &params);
         }
         for ic_name in &ic_globals {
-            llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+            llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
         }
         for raw in &typed_parse_rodata {
-            llmod.add_raw_global(raw.clone());
+            llmod.add_site_global(raw.clone());
         }
         // Plugin ABI shim — emitted once, from the dylib/staticlib's entry
         // module (this is where the top-level `activate`/`deactivate` exports

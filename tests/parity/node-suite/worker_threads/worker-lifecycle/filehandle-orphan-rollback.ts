@@ -4,10 +4,10 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 async function main() {
-  const handle = await open("./process-env-option-worker.cjs", "r");
+  const handle = await open("./fixtures/process-env-option-worker.cjs", "r");
   let worker: Worker | undefined;
   try {
-    worker = new Worker("./natural-exit-worker.cjs", {
+    worker = new Worker("./fixtures/natural-exit-worker.cjs", {
       workerData: () => "not cloneable",
       transferList: [handle as any],
     });

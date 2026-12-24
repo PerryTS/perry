@@ -1,5 +1,5 @@
-// Shared by test_gap_12300_worker_class_computed_members.ts and
-// test_issue_12300_thread_class_computed_members.ts: a class whose instance
+// Shared by node-suite/worker_threads/worker-class-computed-members.ts and
+// perry/thread/thread-class-computed-members.ts: a class whose instance
 // members are computed (string, well-known symbol, registered symbol, unique
 // symbol, accessor) and interleaved with literal ones, so a realm that never
 // named a computed member would lose every member declared after it.

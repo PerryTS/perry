@@ -163,3 +163,17 @@ fn the_state_of_a_hash_chain_has_no_claim() {
         );
     }
 }
+
+/// A program's own method with the name of a chain call keeps its claim.
+#[test]
+fn a_method_named_like_a_chain_call_has_a_claim() {
+    let src = "const o: any = { __perryHashChainInit(s: string) { return s.split(','); } };\n\
+               console.log(o.__perryHashChainInit('a,b'));\n";
+    let claims = claims(src, None, true);
+    assert!(
+        claims
+            .iter()
+            .any(|(key, _)| key == "__perryHashChainInit()"),
+        "{claims:?}"
+    );
+}

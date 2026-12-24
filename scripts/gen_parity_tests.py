@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate test_parity_<module>.ts skeletons from docs/runtime-parity.md.
+"""Generate <module>/module-surface.ts skeletons from docs/runtime-parity.md.
 
 Each generated file is a parity test that `scripts/parity.py` picks up
-automatically (any *.ts in tests/fixtures/programs/ is run by both Perry and
+automatically (any program in tests/parity/node-suite/<module>/ is run by both Perry and
 `node --experimental-strip-types`; the outputs are diffed byte-for-byte).
 
 Workflow:
@@ -35,7 +35,7 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARITY_DOC = REPO_ROOT / "docs" / "runtime-parity.md"
 SKIPLIST = REPO_ROOT / "scripts" / "parity-skiplist.toml"
-OUTPUT_DIR = REPO_ROOT / "tests/fixtures/programs"
+OUTPUT_DIR = REPO_ROOT / "tests/parity/node-suite"
 
 MODULE_HEADER = re.compile(r"^### node:([\w/]+)(?: \(.*\))?$")
 SECTION_HEADER = re.compile(r"^### (.+)$")
@@ -198,7 +198,7 @@ def emit_file(spec: ModuleSpec, skip_apis: dict[str, str]) -> str:
     lines.append(f"// Module: node:{spec.name}")
     lines.append(f"// This file is a byte-for-byte parity test against `node --experimental-strip-types`.")
     lines.append(f"// Edit the TODO lines below to exercise each API; rerun")
-    lines.append(f"// `python3 scripts/parity.py run tests/fixtures/programs/test_parity_{spec.filename_safe}.ts` to verify.")
+    lines.append(f"// `python3 scripts/parity.py run node-suite/{spec.filename_safe}` to verify.")
     lines.append("")
 
     imp = needs_import(spec.name)
@@ -272,8 +272,6 @@ def main():
             available = ", ".join(sorted(m.name for m in modules))
             sys.exit(f"error: module '{args.module}' not found. Available: {available}")
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-
     written = 0
     skipped = 0
     for spec in targets:
@@ -282,7 +280,7 @@ def main():
             skipped += 1
             continue
 
-        out_path = args.output_dir / f"test_parity_{spec.filename_safe}.ts"
+        out_path = args.output_dir / spec.filename_safe / "module-surface.ts"
         contents = emit_file(spec, skip_apis)
 
         if args.dry_run:
@@ -297,6 +295,7 @@ def main():
                 skipped += 1
                 continue
 
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(contents)
         print(f"wrote: {out_path}")
         written += 1

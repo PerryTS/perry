@@ -113,7 +113,7 @@ pub(crate) fn send_settings(
             // Node accepts `settings()` on it immediately. Writing the frame
             // now would put it on the wire ahead of the client preface, and the
             // peer answers a connection error — measured as a hung
-            // `test_gap_gc_http2_pending_event_callback_rooting`.
+            // `node-suite/http2/gc/http2-pending-event-callback-rooting`.
             c.pending_controls
                 .push(PendingControl::Settings(effective.clone()));
             return Some(effective);
