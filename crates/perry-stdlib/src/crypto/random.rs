@@ -331,7 +331,8 @@ unsafe fn crypto_hash_one_shot(alg_ptr: i64, data: f64, encoding: Option<f64>) -
             f64::from_bits(JSValue::string_ptr(js_string_from_bytes(b"hex".as_ptr(), 3)).bits())
         }
     };
-    hash_digest_value(Some(state), output_len, Some(encoding))
+    let encoding = super::hash_chain::DigestEncoding::from_hash_options(encoding);
+    hash_digest_value(Some(state), output_len, encoding)
 }
 
 /// #1577: dispatcher for captured-then-called `crypto.*` methods
