@@ -369,21 +369,16 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
     let options = options.get_nanbox_f64();
     let js = JSValue::from_bits(options.to_bits());
     let result = || read.with_mut_ptr(|read: *mut ObjectHeader| ptr_value(read));
-    if js.is_undefined() || js.is_null() {
-        return result();
-    }
-    let Some(source) = object_ptr(options).map(|obj| scope.root_raw_mut_ptr(obj)) else {
-        // createSecureContext treats falsy primitive options like an omitted
-        // options object. This is an observable Node compatibility quirk.
-        if !crate::value::js_is_truthy(options).eq(&1) {
-            return result();
-        }
+    let source = object_ptr(options).map(|obj| scope.root_raw_mut_ptr(obj));
+    // Node takes a falsy value as `{}`: the defaults of the module count.
+    let absent = js.is_undefined() || js.is_null() || crate::value::js_is_truthy(options) == 0;
+    if source.is_none() && !absent {
         let message = format!(
             "The \"options\" argument must be of type object. Received {}",
             crate::fs::validate::describe_received(options)
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    };
+    }
     for name in SECURE_CONTEXT_FIELDS.iter().chain(&[
         "minVersion",
         "maxVersion",
@@ -395,7 +390,8 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
         "privateKeyEngine",
         "passphrase",
     ]) {
-        let value = rooted_field(&source, name);
+        let Some(source) = &source else { break };
+        let value = rooted_field(source, name);
         if !JSValue::from_bits(value.to_bits()).is_undefined() {
             unsafe { set_rooted_object_field(&read, name, value) };
         }

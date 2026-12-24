@@ -22,12 +22,12 @@ const TLS12_SUITES: [Suite; 6] = [
     Suite {
         code: 0xC02C,
         name: "ECDHE-ECDSA-AES256-GCM-SHA384",
-        aliases: &["ECDSA", "aECDSA", "AES", "AES256", "AESGCM"],
+        aliases: &["ECDSA", "aECDSA", "AES", "AES256", "AESGCM", "FIPS"],
     },
     Suite {
         code: 0xC030,
         name: "ECDHE-RSA-AES256-GCM-SHA384",
-        aliases: &["aRSA", "AES", "AES256", "AESGCM"],
+        aliases: &["aRSA", "AES", "AES256", "AESGCM", "FIPS"],
     },
     Suite {
         code: 0xCCA9,
@@ -42,12 +42,12 @@ const TLS12_SUITES: [Suite; 6] = [
     Suite {
         code: 0xC02B,
         name: "ECDHE-ECDSA-AES128-GCM-SHA256",
-        aliases: &["ECDSA", "aECDSA", "AES", "AES128", "AESGCM"],
+        aliases: &["ECDSA", "aECDSA", "AES", "AES128", "AESGCM", "FIPS"],
     },
     Suite {
         code: 0xC02F,
         name: "ECDHE-RSA-AES128-GCM-SHA256",
-        aliases: &["aRSA", "AES", "AES128", "AESGCM"],
+        aliases: &["aRSA", "AES", "AES128", "AESGCM", "FIPS"],
     },
 ];
 
@@ -127,7 +127,8 @@ pub(super) fn ciphers(list: &str) -> Result<Ciphers, Refusal> {
         return Err(no_cipher_match());
     }
     let tls12 = older_ciphers(&older.join(":"))?;
-    if tls12.is_empty() && !older.is_empty() {
+    // Beside a TLS 1.3 suite, names that rustls lacks only drop TLS 1.2.
+    if tls12.is_empty() && newer.is_empty() {
         return Err(no_cipher_match());
     }
     Ok(Ciphers {
@@ -348,6 +349,8 @@ mod tests {
             [0xCCA9, 0xCCA8, 0xC02C, 0xC030, 0xC02B, 0xC02F]
         );
         assert_eq!(older("AES128:AES256:@STRENGTH")[..2], [0xC02C, 0xC030]);
+        assert_eq!(older("FIPS"), [0xC02C, 0xC030, 0xC02B, 0xC02F]);
+        assert_eq!(older("ALL:!FIPS"), [0xCCA9, 0xCCA8]);
         // A suite that `!` removed does not come back.
         assert_eq!(older("AES128:!aRSA:ALL").len(), 3);
         for none in [
@@ -380,6 +383,8 @@ mod tests {
         let list = ciphers("TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384").unwrap();
         assert!(list.tls12.is_empty());
         assert_eq!(list.tls13, Some(vec![0x1301, 0x1302]));
+        let list = ciphers("TLS_AES_128_GCM_SHA256:DHE-RSA-AES128-GCM-SHA256").unwrap();
+        assert_eq!(list.all(), [0x1301]);
         assert_eq!(ciphers("ALL").unwrap().tls13, None);
         for none in ["TLS_FOO", "!TLS_AES_128_GCM_SHA256"] {
             assert_eq!(code(ciphers(none)), Some("ERR_SSL_NO_CIPHER_MATCH"));

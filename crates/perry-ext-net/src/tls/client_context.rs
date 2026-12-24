@@ -113,11 +113,12 @@ impl ClientContext {
     }
 
     /// The context of an `https` request that names no certificate: only a
-    /// `ca`, or a default that the program changed, needs a SecureContext.
+    /// `ca`, or a default that the program changed, needs a SecureContext. The
+    /// `ca` of an agent replaces it, so with `agent_ca` nothing reads it.
     ///
     /// # Safety
     /// `options` is a live JS value, or what stands for no options.
-    pub unsafe fn of_request(options: f64) -> Self {
+    pub unsafe fn of_request(options: f64, agent_ca: bool) -> Self {
         let given = JsValue::from_bits(options.to_bits()).is_pointer();
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(match given {
@@ -127,7 +128,7 @@ impl ClientContext {
         // SAFETY: each value read is used before the next allocation.
         unsafe {
             let field = |name| crate::get_object_value_field(options.get(), name);
-            let ca = given && field("ca").is_some_and(|ca| js_is_truthy(ca) != 0);
+            let ca = given && !agent_ca && field("ca").is_some_and(|ca| js_is_truthy(ca) != 0);
             if ca || js_tls_defaults_are_changed() != 0 {
                 return Self::read(options.get());
             }

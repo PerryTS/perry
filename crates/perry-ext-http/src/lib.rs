@@ -832,19 +832,20 @@ unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(opts_f64);
+        let agent_handle =
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
+                .unwrap_or(0);
         let https = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             req.url.starts_with("https://")
         });
+        let agent_ca = agent::has_ca(agent_handle);
         let context = match https {
-            Some(true) => perry_ext_net::ClientContext::of_request(options.get()),
+            Some(true) => perry_ext_net::ClientContext::of_request(options.get(), agent_ca),
             _ => perry_ext_net::ClientContext::default(),
         };
         // Last: it holds the raw address of `checkServerIdentity`.
         let mut tls = tls_client::parse_tls_options(options.get());
         tls.context = context;
-        let agent_handle =
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
-                .unwrap_or(0);
         if agent_handle != 0 {
             agent::merge_tls_defaults(agent_handle, &mut tls);
         }

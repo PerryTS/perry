@@ -196,15 +196,19 @@ pub fn client_config(
     let time = turnloop_tls::HostTime::new(unix_seconds);
     let verifier: Arc<dyn ServerCertVerifier> = if options.reject_unauthorized {
         let mut roots = RootCertStore::empty();
+        // A `ca` replaces the extra certificates too.
+        let mut extra = Vec::new();
         match options.ca {
             Some(ca) => {
                 for cert in ca {
                     roots.add(cert)?;
                 }
             }
-            None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+            None => {
+                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                extra.push(options.extra_ca_pem);
+            }
         }
-        let extra = [options.extra_ca_pem];
         Arc::new(NodeVerifier::new(roots.into(), &extra, false))
     } else {
         Arc::new(AcceptAnyChain)
