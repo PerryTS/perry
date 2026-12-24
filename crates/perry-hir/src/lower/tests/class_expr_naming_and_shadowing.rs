@@ -254,11 +254,13 @@ fn nested_class_shadowing_outer_var_constructs_the_class_not_the_local() {
     let module = perry_parser::parse_typescript(source, "t.ts").expect("source parses");
     let hir = super::lower_module(&module, "t", "t.ts").expect("source lowers");
 
-    let mk = hir
+    // The class shares its name with the `var`, so it has a name of its own.
+    let class = hir
         .classes
         .iter()
-        .find(|c| c.name == "A")
-        .expect("class A is lowered")
+        .find(|c| c.name.starts_with("A$"))
+        .expect("class A is lowered");
+    let mk = class
         .static_methods
         .iter()
         .find(|m| m.name == "mk")
@@ -266,12 +268,12 @@ fn nested_class_shadowing_outer_var_constructs_the_class_not_the_local() {
     let body = format!("{:#?}", mk.body);
 
     assert!(
-        constructs_only_through_own_evaluation(&mk.body, "A"),
+        constructs_only_through_own_evaluation(&mk.body, &class.name),
         "`new A()` inside A's own method must not construct through an \
          enclosing-scope local slot: {body}"
     );
     assert!(
-        body.contains("class_name: \"A\""),
+        body.contains(&format!("class_name: {:?}", class.name)),
         "`new A()` inside A's own method must construct class A: {body}"
     );
 }
@@ -696,12 +698,12 @@ fn first_of_several_same_named_nested_classes_constructs_itself() {
     let module = perry_parser::parse_typescript(source, "t.ts").expect("source parses");
     let hir = super::lower_module(&module, "t", "t.ts").expect("source lowers");
 
-    // The first `class i` keeps the bare name; the duplicate is renamed.
+    // Each `class i` has a name of its own; the first is lowered first.
     let first = hir
         .classes
         .iter()
-        .find(|c| c.name == "i")
-        .expect("the first class keeps the bare name `i`");
+        .find(|c| c.name.starts_with("i$"))
+        .expect("the first class i is lowered");
     let mk = first
         .static_methods
         .iter()
@@ -710,12 +712,12 @@ fn first_of_several_same_named_nested_classes_constructs_itself() {
     let body = format!("{:#?}", mk.body);
 
     assert!(
-        constructs_only_through_own_evaluation(&mk.body, "i"),
+        constructs_only_through_own_evaluation(&mk.body, &first.name),
         "`new i()` inside i's own method must not construct through the \
          enclosing binding's slot: {body}"
     );
     assert!(
-        body.contains("class_name: \"i\""),
+        body.contains(&format!("class_name: {:?}", first.name)),
         "`new i()` inside i's own method must construct class i: {body}"
     );
 }

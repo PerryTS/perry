@@ -1071,6 +1071,9 @@ pub struct LoweringContext {
     pub(crate) class_renames: std::collections::HashMap<String, (String, u32)>,
     /// Monotonic suffix source for `class_renames` unique names.
     pub(crate) next_class_rename_id: u32,
+    /// Class declarations whose name is also used outside of their scope
+    /// (`class_names_outside`).
+    pub(crate) class_decls_named_outside: std::collections::HashSet<u32>,
     /// Names of TOP-LEVEL `class X { … }` declarations in the module being
     /// lowered (populated by the module pre-pass). A NAMED class EXPRESSION
     /// nested in a function body — e.g. minimatch's `defaults()` returns
