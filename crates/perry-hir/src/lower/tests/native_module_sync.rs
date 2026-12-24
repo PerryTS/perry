@@ -85,3 +85,36 @@ fn named_constructor_apply_is_a_value_call() {
     );
     assert!(!dump.contains("stream.apply is not implemented"), "{dump}");
 }
+
+/// The original of a function that the module replaces on a default import is
+/// read before the store. A value that is no function, and a member that is no
+/// export, get no cell; nor does the default import of a CommonJS wrap.
+#[test]
+fn a_function_replaced_on_a_default_import_gets_its_cell_first() {
+    let cells = |source: &str| {
+        let ast = perry_parser::parse_typescript(source, "replaced.ts").unwrap();
+        let hir = super::super::lower_module(&ast, "replaced", "replaced.ts").unwrap();
+        hir.init
+            .iter()
+            .map(|stmt| format!("{stmt:?}"))
+            .take_while(|stmt| stmt.contains("js_native_module_named_esm_export_value"))
+            .collect::<Vec<_>>()
+    };
+    for source in [
+        "import os from 'node:os'; (os as any).hostname = () => 'h';",
+        "import os from 'os'; function f() { os.hostname = () => 'h'; } f();",
+    ] {
+        let cells = cells(source);
+        assert_eq!(cells.len(), 1, "{source}: {cells:?}");
+        assert!(cells[0].contains("\"hostname\""), "{source}: {cells:?}");
+    }
+    for source in [
+        "import os from 'node:os'; console.log(os.hostname);",
+        "import os from 'node:os'; (os as any).EOL = '';",
+        "import os from 'node:os'; (os as any).added = () => 1;",
+        "import { createRequire as __perry_cjs_create_require } from 'node:module'; \
+         import os from 'node:os'; (os as any).hostname = () => 'h';",
+    ] {
+        assert!(cells(source).is_empty(), "{source}");
+    }
+}
