@@ -22,12 +22,12 @@ pub struct ClientContext {
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_tls_create_secure_context(options: f64) -> f64;
-    fn js_tls_secure_context_fields(value: f64) -> f64;
 }
 
 impl ClientContext {
     /// The context of a connection with these options: the given one, or one
-    /// made of them. Throws what `tls.createSecureContext` throws.
+    /// made of them. Throws what `tls.createSecureContext` throws, and for a given
+    /// one that is no context: its missing `ca` would trust the default roots.
     ///
     /// # Safety
     /// `options` is a live JS value.
@@ -40,7 +40,17 @@ impl ClientContext {
                 Some(context) => context,
                 None => js_tls_create_secure_context(options.get()),
             };
-            let context = scope.root_nanbox(js_tls_secure_context_fields(context));
+            let context = scope.root_nanbox(perry_ffi::runtime_get(context, b"context"));
+            // Every context that `createSecureContext` made has its versions.
+            let made = crate::get_object_value_field(context.get(), "versionMask")
+                .is_some_and(|mask| JsValue::from_bits(mask.to_bits()).is_number());
+            if !made {
+                perry_ffi::throw_with_code(
+                    "context must be a SecureContext",
+                    "ERR_TLS_INVALID_CONTEXT",
+                    perry_ffi::ErrorKind::TypeError,
+                );
+            }
             let field = |name| perry_ffi::runtime_get(context.get(), name);
             let bytes = |name| super::value_bytes(field(name)).unwrap_or_default();
             let partial = field(b"allowPartialTrustChain");

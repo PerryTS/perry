@@ -117,7 +117,12 @@ const made = context({ ca });
 (tls as any).DEFAULT_MAX_VERSION = newest;
 await ask("context made at 1.2", { secureContext: made });
 
-for (const options of [{ maxVersion: "x" }, { maxVersion: "TLSv1.2", secureProtocol: "TLS_method" }]) {
+await ask("spread context", { secureContext: { ...context({ ca, maxVersion: "TLSv1.2" }) } });
+
+// A `secureContext` that is none must not leave the default roots in place of `ca`.
+const invalid = [{}, { ca }, { context: {} }, 1, true, "x"].map((secureContext) => ({ secureContext }));
+const conflict = { maxVersion: "TLSv1.2", secureProtocol: "TLS_method" };
+for (const options of [{ maxVersion: "x" }, conflict, ...invalid]) {
   for (const name of ["tls", "https", "http2"]) {
     try {
       clients[name]({ ca, ...options }, () => {});
