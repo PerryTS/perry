@@ -537,17 +537,20 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
         crate::event_pump::run_stdlib_pump();
         crate::timer::js_event_loop_timers_phase();
         if settled(m) {
-            break;
+            // The turn still ends with its poll, check and close phases: the
+            // generated loop would run the timers again first.
+            crate::event_pump::js_event_loop_poll_nowait();
+        } else {
+            // `perry_has_work` sees timer deadlines but not the check and poll
+            // queues; a queued completion callback is live work, as it is for
+            // the synchronous `await` loop's liveness test.
+            if crate::event_pump::perry_has_work() == 0
+                && crate::timer::js_callback_timer_has_pending() == 0
+            {
+                crate::event_pump::js_unsettled_top_level_await_exit();
+            }
+            crate::event_pump::js_event_loop_poll_wait();
         }
-        // `perry_has_work` sees timer deadlines but not the check and poll
-        // queues; a queued completion callback is live work, as it is for the
-        // synchronous `await` loop's liveness test.
-        if crate::event_pump::perry_has_work() == 0
-            && crate::timer::js_callback_timer_has_pending() == 0
-        {
-            crate::event_pump::js_unsettled_top_level_await_exit();
-        }
-        crate::event_pump::js_event_loop_poll_wait();
         crate::timer::js_event_loop_poll_callbacks();
         crate::timer::js_event_loop_check_phase();
         crate::event_pump::js_event_loop_close_phase();
