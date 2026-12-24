@@ -1107,6 +1107,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, I64],
     );
+    module.declare_function(
+        "js_native_call_method_value_apply_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, I64, PTR],
+    );
     module.declare_function("js_promise_resolve", VOID, &[I64, DOUBLE]);
     module.declare_function("js_promise_reject", VOID, &[I64, DOUBLE]);
     module.declare_function("js_promise_mark_internally_handled", VOID, &[I64]);

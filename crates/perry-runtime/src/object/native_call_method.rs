@@ -40,6 +40,8 @@ mod dispatch_arg_coercion_tests;
 #[cfg(test)]
 mod invalid_utf8_method_tests;
 #[cfg(test)]
+mod missing_member_tests;
+#[cfg(test)]
 mod probe_dispatch_tests;
 #[cfg(test)]
 /// #8139: `toLocaleString` on an array / typed-array / buffer receiver.
@@ -58,7 +60,7 @@ pub(crate) use common_methods::apply_argument_list;
 use computed_key::call_field_this;
 pub use computed_key::{
     js_native_call_method_value, js_native_call_method_value_apply,
-    js_native_call_method_value_text,
+    js_native_call_method_value_apply_text, js_native_call_method_value_text,
 };
 use disposal::{
     js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
@@ -1171,6 +1173,7 @@ unsafe fn native_call_method_tower_keyed(
             method_name_len,
             args_ptr,
             args_len,
+            key.callee_text,
         ) {
             return result;
         }
@@ -2596,6 +2599,7 @@ unsafe fn call_invalid_utf8_method_exact(
     method_name_len: usize,
     args_ptr: *const f64,
     args_len: usize,
+    callee_text: *const std::ffi::c_char,
 ) -> Option<f64> {
     if method_name_ptr.is_null() || method_name_len == 0 {
         return None;
@@ -2627,6 +2631,10 @@ unsafe fn call_invalid_utf8_method_exact(
         receiver.get_nanbox_u64() as i64,
         key_value.get_nanbox_f64(),
     );
+    // The read is the whole [[Get]]: a missing member is no function.
+    if !super::method_call::member_value_is_callable(value) {
+        crate::closure::throw_not_callable_named(callee_text);
+    }
     let value = scope.root_nanbox_u64(value.to_bits());
     let rebound = crate::closure::clone_closure_rebind_this(
         value.get_nanbox_u64(),

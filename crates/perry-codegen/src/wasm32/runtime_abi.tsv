@@ -2332,6 +2332,7 @@ js_native_call_method_str_key	f64	f64,i64,ptr,usize
 js_native_call_method_text	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_call_method_value	f64	f64,f64,ptr,usize
 js_native_call_method_value_apply	f64	f64,f64,i64
+js_native_call_method_value_apply_text	f64	f64,f64,i64,ptr
 js_native_call_method_value_text	f64	f64,f64,ptr,usize,ptr
 js_native_call_value	f64	f64,i64,ptr,usize
 js_native_handle_dispose	i32s	f64
