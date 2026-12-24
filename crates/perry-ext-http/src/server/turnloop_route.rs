@@ -154,6 +154,13 @@ pub(crate) fn http1_chunked(conn: &RootedConnection, seq: u64) -> Option<bool> {
         .map(|socket| crate::server::turnloop_serve::body_is_chunked(socket, seq))
 }
 
+/// Whether an HTTP/1 response sends no body whatever is written to it (`HEAD`,
+/// 204, 304).
+pub(crate) fn omits_body(conn: &RootedConnection, seq: u64) -> bool {
+    conn.socket()
+        .is_some_and(|socket| crate::server::turnloop_serve::omits_body(socket, seq))
+}
+
 /// A streaming `res.write(chunk)`: accepted with Node's backpressure answer,
 /// or `None` when the transport no longer owns the response.
 pub(crate) fn send_body(conn: &RootedConnection, seq: u64, bytes: &[u8]) -> Option<bool> {

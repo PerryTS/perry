@@ -196,6 +196,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
             for promise in server.bun_promises.iter_mut() {
                 promise.scan(visitor);
             }
+            for stream in server.bun_streams.iter_mut() {
+                stream.scan(visitor);
+            }
         }
         visitor.visit_i64_slot(&mut server.handler);
         visitor.visit_i64_slot(&mut server.bun_error_handler);
@@ -313,6 +316,7 @@ extern "C" fn retire_transport_edges(agent: u64) {
             server.request_class = undefined;
             server.with_client_errors(|errors| errors.clear());
             server.bun_promises.clear();
+            server.bun_streams.clear();
         }
     };
     iter_handles_of_mut::<HttpServer, _>(clear_server);
@@ -889,6 +893,34 @@ mod tests {
             let http = get_handle::<HttpServer>(handle).expect("http server");
             assert_nanbox_rewritten(pending_response, http.pending[0].response);
             assert_nanbox_rewritten(parked_response, http.in_flight[0].response);
+        }
+        drop_handle(handle);
+    }
+
+    #[test]
+    fn gc_mutable_scanner_rewrites_a_streamed_body() {
+        let _guard = GcTestGuard::new();
+        perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-http", scan_http_server_roots);
+        let [response, reader, controller, read] = std::array::from_fn(|_| young_gc_value());
+        let address = |value: f64| (value.to_bits() & crate::server::types::PTR_MASK) as i64;
+        let mut http = HttpServer::with_handler(0);
+        http.bun_streams.push_back(bun_server::BodyStream {
+            response,
+            reader,
+            controller,
+            read: address(read),
+        });
+        let handle = register_handle(http);
+
+        let _ = perry_runtime::gc::gc_collect_minor();
+
+        {
+            let http = get_handle::<HttpServer>(handle).expect("http server");
+            let stream = &http.bun_streams[0];
+            assert_nanbox_rewritten(response, stream.response);
+            assert_nanbox_rewritten(reader, stream.reader);
+            assert_nanbox_rewritten(controller, stream.controller);
+            assert_ne!(stream.read, address(read), "the read's address moved");
         }
         drop_handle(handle);
     }

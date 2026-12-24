@@ -175,6 +175,8 @@ pub struct HttpServer {
     pub(crate) in_flight: Vec<in_flight::InFlightRequest>,
     /// `Bun.serve` fetch/error promises still settling, with their exchange.
     pub(crate) bun_promises: Vec<crate::server::bun_server::PendingPromise>,
+    /// `Bun.serve` responses whose stream body is still being sent.
+    pub(crate) bun_streams: std::collections::VecDeque<crate::server::bun_server::BodyStream>,
     /// `createServer({ ServerResponse })`, or `undefined`.
     pub(crate) response_class: f64,
     /// node's `server.rejectNonStandardBodyWrites` (the option, default
@@ -241,6 +243,7 @@ impl HttpServer {
             body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
+            bun_streams: std::collections::VecDeque::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
             reject_non_standard_body_writes: false,
             request_class: f64::from_bits(TAG_UNDEFINED),
@@ -421,11 +424,18 @@ pub(crate) static TURNLOOP_UPGRADES: Mutex<std::collections::VecDeque<HttpPendin
 /// through sending one (#4971) — are left alone (Node's
 /// `closeIdleConnections` semantics; `server.close()` also closes idle
 /// keep-alive sockets since Node 19).
+///
+/// A finished response whose bytes have not all left does not make its
+/// connection busy: node destroys it and the client gets a cut body. Bun
+/// sends the rest first.
 pub(crate) fn signal_connections_close(server_handle: i64, only_idle: bool) {
-    crate::server::turnloop_serve::with_connections(server_handle, |id| {
-        if !only_idle || !crate::server::turnloop_serve::is_busy(id) {
-            crate::server::turnloop_serve::destroy_connection(id);
+    use crate::server::turnloop_serve as serve;
+    let bun = crate::server::bun_server::is_bun_server(server_handle);
+    serve::with_connections(server_handle, |id| {
+        if only_idle && (serve::is_busy(id) || (bun && serve::finish_response_then_close(id))) {
+            return;
         }
+        serve::destroy_connection(id);
     });
 }
 

@@ -114,7 +114,7 @@ pub mod turnloop_client;
 #[cfg(feature = "web-fetch")]
 pub mod fetch;
 
-// #9719: `perry-ext-http`'s `server/bun_server.rs` declares these two bridge
+// #9719: `perry-ext-http`'s `server/bun_server.rs` declares these bridge
 // symbols in an UNCONDITIONAL `extern "C"` block (only its `#[cfg(test)]` arm
 // stubs them), but their definitions live in `fetch::bun_server_bridge`, which
 // this crate compiles only under `web-fetch`. The auto-optimize feature set for
@@ -155,9 +155,33 @@ mod bun_server_bridge_absent {
         _snapshot_ptr: *const StringHeader,
         _body: *const u8,
         _body_len: usize,
+        _signal: f64,
     ) -> f64 {
         f64::from_bits(perry_runtime::value::JSValue::undefined().bits())
     }
+
+    /// No `Response`, so no stream body and none of the calls on its reader.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_bun_http_response_reader(_response_handle: f64) -> f64 {
+        f64::from_bits(perry_runtime::value::JSValue::undefined().bits())
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_bun_http_body_read(_reader: f64) -> *mut perry_runtime::Promise {
+        std::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_bun_http_body_take(
+        _read: *mut perry_runtime::Promise,
+        _sink: unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize),
+        _ctx: *mut std::ffi::c_void,
+    ) -> i32 {
+        perry_ffi::bun_body::FAILED
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_bun_http_body_cancel(_reader: f64) {}
 }
 #[cfg(feature = "web-fetch")]
 pub use fetch::*;

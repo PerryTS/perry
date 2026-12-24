@@ -111,8 +111,9 @@ pub(super) unsafe fn resolve_reader_read_value(promise: *mut Promise, value_bits
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reader_handle = scope.root_nanbox_f64(reader_handle);
     let promise = scope.root_raw_mut_ptr(js_promise_new());
-    let reader_handle = js_stream_unwrap_handle(reader_handle);
+    let reader_handle = js_stream_unwrap_handle(reader_handle.get_nanbox_f64());
     let reader_id = stream_id(reader_handle);
     if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
         use std::sync::atomic::{AtomicUsize, Ordering};

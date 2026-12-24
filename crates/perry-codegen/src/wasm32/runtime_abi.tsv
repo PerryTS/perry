@@ -772,8 +772,12 @@ js_bun_gc	f64	f64
 js_bun_generate_heap_snapshot	f64	f64,f64
 js_bun_glob_new	f64	f64
 js_bun_hash	f64	f64,f64
-js_bun_http_request_from_json	f64	ptr,ptr,usize
+js_bun_http_body_cancel	void	f64
+js_bun_http_body_read	ptr	f64
+js_bun_http_body_take	i32s	ptr,ptr,ptr
+js_bun_http_request_from_json	f64	ptr,ptr,usize,f64
 js_bun_http_response_body_error	f64	f64
+js_bun_http_response_reader	f64	f64
 js_bun_http_response_snapshot_json	ptr	f64
 js_bun_jsc_heap_stats	f64	f64
 js_bun_platform_enabled	i32s	
