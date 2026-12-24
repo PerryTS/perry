@@ -149,7 +149,8 @@ stream_slots! {
     NativeRunning,
     /// The `_readableState` object whose flags the record holds.
     HeldReadableState,
-    /// Where the stream has that object: `(layout word << 16) | slot`.
+    /// Where a stream of a program's class has that object:
+    /// `(layout word << 16) | slot`.
     HeldReadableStatePlace,
 }
 
@@ -535,11 +536,16 @@ pub(crate) fn follow_replaced_state(stream: f64) -> bool {
             return false;
         }
         // The same layout has the property at the same slot.
-        let place = f64::from_bits(word(Slot::HeldReadableStatePlace)) as u64;
-        if place >> 16 == u64::from((*object).parent_class_id)
+        let slot =
+            super::constructors::instance_birth::state_object_slot(object, true).or_else(|| {
+                let place = f64::from_bits(word(Slot::HeldReadableStatePlace)) as u64;
+                (place >> 16 == u64::from((*object).parent_class_id))
+                    .then_some(place as u32 & 0xffff)
+            });
+        if let Some(slot) = slot
             && *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(object as *mut _))
                 as *const u64)
-                .add((place & 0xffff) as usize)
+                .add(slot as usize)
                 == word(Slot::HeldReadableState)
         {
             return false;
@@ -563,8 +569,7 @@ fn look_for_replaced_state(stream: f64, object: *mut ObjectHeader) -> bool {
     unsafe {
         let layout = (*object).parent_class_id;
         if crate::object::shapes::is_layout_word(layout)
-            && let Some(slot) = super::constructors::instance_birth::state_object_slot(object, true)
-                .or_else(|| crate::runtime_state_key!(b"_readableState").own_inline_slot(object))
+            && let Some(slot) = crate::runtime_state_key!(b"_readableState").own_inline_slot(object)
             && slot <= 0xffff
         {
             let place = u64::from(layout) << 16 | u64::from(slot);
