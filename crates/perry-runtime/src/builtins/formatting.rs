@@ -41,7 +41,9 @@ mod frame_stack;
 mod native_object;
 pub use native_object::{NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM};
 mod hook_arguments;
+mod key_object;
 pub(crate) use hook_arguments::primitive_options;
+pub(crate) use key_object::{inspected_key, is_key};
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, Getters, InspectSettings, InspectSettingsGuard,
@@ -535,7 +537,7 @@ fn format_class_for_console(
             key,
         );
         let rendered = format_jsvalue(v, 1);
-        let rendered = if crate::value::JSValue::from_bits(v.to_bits()).is_any_string() {
+        let rendered = if crate::validators::is_string(v) {
             styled(format!("'{rendered}'"), "string")
         } else {
             rendered
@@ -592,6 +594,8 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
             styled("null", "null")
         } else if jsval.is_bool() {
             styled(jsval.as_bool().to_string(), "boolean")
+        } else if let Some(text) = key_object::format_key(value, depth) {
+            text
         } else if jsval.is_any_string() {
             jsvalue_string_content(value).unwrap_or_else(|| "null".to_string())
         } else if jsval.is_bigint() {
@@ -788,7 +792,7 @@ unsafe fn format_array_value(
     let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
     let mut parts = value_repr::array_entries(&arr, depth, |elem| {
         let numeric = value_repr::entry_is_numeric(elem);
-        let rendered = if json || JSValue::from_bits(elem.to_bits()).is_any_string() {
+        let rendered = if json || crate::validators::is_string(elem) {
             format_jsvalue_for_json(elem, depth + 1)
         } else {
             format_jsvalue(elem, depth + 1)
@@ -1880,6 +1884,8 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
             styled("null", "null")
         } else if jsval.is_bool() {
             styled(jsval.as_bool().to_string(), "boolean")
+        } else if let Some(text) = key_object::format_key(value, depth) {
+            text
         } else if jsval.is_any_string() {
             // A string value is quoted and escaped the way node's
             // `util.inspect` prints it. SSO + heap strings handled

@@ -53,6 +53,8 @@ pub extern "C" fn js_console_log_dynamic(value: f64) {
         println!("{}null", p);
     } else if jsval.is_bool() {
         println!("{}{}", p, jsval.as_bool());
+    } else if let Some(text) = inspected_key(value) {
+        println!("{}{}", p, text);
     } else if jsval.is_any_string() {
         // Heap STRING_TAG or inline SHORT_STRING_TAG (SSO).
         match jsvalue_string_content(value) {
@@ -266,6 +268,8 @@ pub extern "C" fn js_console_error_dynamic(value: f64) {
         eprintln!("null");
     } else if jsval.is_bool() {
         eprintln!("{}", jsval.as_bool());
+    } else if let Some(text) = inspected_key(value) {
+        eprintln!("{}", text);
     } else if jsval.is_any_string() {
         match jsvalue_string_content(value) {
             Some(s) => eprintln!("{}", s),
@@ -325,6 +329,8 @@ pub extern "C" fn js_console_warn_dynamic(value: f64) {
         eprintln!("null");
     } else if jsval.is_bool() {
         eprintln!("{}", jsval.as_bool());
+    } else if let Some(text) = inspected_key(value) {
+        eprintln!("{}", text);
     } else if jsval.is_any_string() {
         match jsvalue_string_content(value) {
             Some(s) => eprintln!("{}", s),
@@ -976,7 +982,7 @@ fn color_mode_received(value: f64) -> String {
         }
         return n.to_string();
     }
-    if jsval.is_any_string() {
+    if crate::validators::is_string(value) {
         return format!("'{}'", jsvalue_string_content(value).unwrap_or_default());
     }
     format_jsvalue(value, 0)
@@ -1526,12 +1532,12 @@ pub extern "C" fn js_console_assert_spread(cond: f64, args_arr_handle: i64) {
         }
         let elements = crate::array::array_elements_ptr(arr_ptr as *const crate::array::ArrayHeader)
             as *const f64;
-        let first = JSValue::from_bits((*elements).to_bits());
+        let first_is_text = crate::validators::is_string(*elements);
         let formatted = js_util_format(arr_ptr);
         let msg = jsvalue_string_content(formatted).unwrap_or_default();
         if msg.is_empty() {
             eprintln!("Assertion failed");
-        } else if first.is_any_string() {
+        } else if first_is_text {
             eprintln!("Assertion failed: {}", msg);
         } else {
             eprintln!("Assertion failed {}", msg);
@@ -1553,6 +1559,8 @@ pub extern "C" fn js_console_trace(value: f64) {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {
         eprintln!("Trace");
+    } else if let Some(text) = inspected_key(value) {
+        eprintln!("Trace: {}", text);
     } else if jsval.is_string() {
         let ptr = jsval.as_string_ptr();
         if ptr.is_null() {

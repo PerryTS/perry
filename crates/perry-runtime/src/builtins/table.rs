@@ -169,6 +169,9 @@ fn table_properties_from_value(value: f64) -> Option<Vec<String>> {
 
 /// The own enumerable string keys of `value`, as `Object.keys` lists them.
 fn own_key_names(value: f64) -> Vec<String> {
+    if is_key(value) {
+        return Vec::new();
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let keys = scope.root_raw_const_ptr(crate::object::js_object_keys_value(value));
     let key_at = |i| keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, i));
@@ -197,6 +200,9 @@ fn own_property(object: &crate::gc::RuntimeHandle<'_>, name: &str) -> Option<f64
 
 /// A row that has columns: any object or function, but no primitive.
 fn is_row_object(value: f64) -> bool {
+    if is_key(value) {
+        return true;
+    }
     let value = JSValue::from_bits(value.to_bits());
     value.is_reference() && !crate::symbol::is_registered_symbol(value.reference_payload() as usize)
 }
@@ -292,7 +298,7 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
             );
         }
         let jsval = JSValue::from_bits(value.to_bits());
-        if !jsval.is_reference() {
+        if !jsval.is_reference() && !is_key(value) {
             // Primitives just print via the dynamic logger.
             js_console_log_dynamic(value);
             return;
@@ -304,6 +310,10 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
         let jsval = JSValue::from_bits(value.to_bits());
         if jsval.is_handle() {
             // An id, not an address: nothing below may read it.
+            table_of_rows(&data, only_properties);
+            return;
+        }
+        if is_key(value) {
             table_of_rows(&data, only_properties);
             return;
         }

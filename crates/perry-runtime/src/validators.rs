@@ -174,7 +174,7 @@ pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value:
 
 /// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
 /// string that holds its key, and is an object to one.
-fn is_string(value: f64) -> bool {
+pub(crate) fn is_string(value: f64) -> bool {
     jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
 }
 
