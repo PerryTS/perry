@@ -26,6 +26,13 @@ class Called extends Point { constructor(i) { [{ i }].forEach((o) => { super(o);
 class Empty extends Point {}
 class Grand extends Empty { constructor(i) { [{ i }].forEach((o) => { super(o); }); this.sum = this.o.i; } }
 for (const C of [Concise, Block, Called, Grand]) T(C.name, () => { let t = 0; for (let i = 0; i < 300; i++) t += new C(i).sum; return JSON.stringify(new C(5)) + t; });
+// Each field initializer of the chain runs once.
+let ran = 0;
+class Root { f = ++ran; constructor(a) { this.a = a; } }
+class Middle extends Root { g = ++ran; constructor(a) { super(a); } }
+class Once extends Middle { h = ++ran; constructor(a) { const s = (x) => { super(x); }; s(a); } }
+class OnceOrBody extends Middle { h = ++ran; constructor(a) { const s = (x) => { super(x); }; if (a) { s(a); return; } super(a); } }
+for (const make of [() => new Once(1), () => new OnceOrBody(1), () => new OnceOrBody(0)]) { ran = 0; T("fields", () => JSON.stringify(make()) + ran); }
 // A parent that returns another object, and native ones, which make the object.
 class Other { constructor() { return { other: 1 }; } }
 class OfOther extends Other { constructor() { const s = () => super(); const r = s(); this.same = r === this; } }
