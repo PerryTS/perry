@@ -63,6 +63,25 @@ fn object_url_uuid(n: u64) -> String {
     format!("{group1:08x}-{group2:04x}-{group3:04x}-{group4:04x}-{group5:012x}")
 }
 
+/// The bytes and the type of a blob of `fs.openAsBlob`, which is an object of
+/// the runtime and not in [`BLOB_REGISTRY`]. Throws the read error of its file.
+fn object_blob(value: f64) -> Option<(Vec<u8>, String)> {
+    match perry_runtime::node_submodules::blob::object_blob_contents(value)? {
+        Ok(contents) => Some(contents),
+        Err(error) => perry_runtime::exception::throw_open(error),
+    }
+}
+
+/// `value`, or a registry copy of it when it is an [`object_blob`].
+pub(crate) fn registry_blob(value: f64) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(value);
+    match object_blob(value) {
+        Some((body, content_type)) => handle_to_f64(alloc_blob(BlobData::blob(body, content_type))),
+        None => rooted.get_nanbox_f64(),
+    }
+}
+
 /// Walk the `parts` argument of `new Blob([...])` / `new File([...], name)`.
 ///
 /// Per the WHATWG Blob spec, `parts` is iterated at the TOP level only.
@@ -91,8 +110,13 @@ unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>, native_endings: bool)
                 if perry_runtime::gc_type_is_array!(obj_type)
                     || obj_type == perry_runtime::gc::GC_TYPE_LAZY_ARRAY
                 {
+                    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+                    let rooted = scope.root_nanbox_f64(parts);
                     let len = perry_runtime::array::js_array_length(arr_ptr);
                     for i in 0..len {
+                        // Reading a part can collect and move the array.
+                        let arr_ptr = (rooted.get_nanbox_f64().to_bits() & 0x0000_FFFF_FFFF_FFFF)
+                            as *const perry_runtime::array::ArrayHeader;
                         let elem = perry_runtime::array::js_array_get(arr_ptr, i);
                         append_one_blob_part(f64::from_bits(elem.bits()), out, native_endings);
                     }
@@ -134,6 +158,13 @@ unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>, native_endings: boo
             return;
         }
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(part);
+    if let Some((body, _)) = object_blob(part) {
+        out.extend_from_slice(&body);
+        return;
+    }
+    let part = rooted.get_nanbox_f64();
     // Everything else (strings, numbers, booleans, null, undefined, plain
     // objects, nested arrays): ToString → UTF-8. `js_jsvalue_to_string`
     // handles array comma-join, object `toString`, number/bool/null
@@ -322,6 +353,7 @@ pub extern "C" fn js_file_last_modified(handle: f64) -> f64 {
 /// fresh `blob:nodedata:<uuid-shaped-id>` URL and return the URL string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut StringHeader {
+    let blob_handle = registry_blob(blob_handle);
     let id = handle_id(blob_handle);
     if id == 0 || !BLOB_REGISTRY.lock().unwrap().contains_key(&id) {
         throw_invalid_object_url_blob(blob_handle);

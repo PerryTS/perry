@@ -39,6 +39,7 @@ pub extern "C" fn js_response_body_convert(value: f64) -> f64 {
         || data_body_id(value).is_some()
         || is_url_search_params(value)
         || crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value))
+        || perry_runtime::node_submodules::blob::is_object_blob(value)
         || perry_runtime::bun_compat::is_bun_file(value)
         || unsafe { crate::streams::has_async_iterator(rooted.get_nanbox_f64()) };
     if kept {
@@ -140,6 +141,19 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
         return 0;
     }
     if jsval.is_pointer() {
+        // A blob of `fs.openAsBlob`: the file's bytes now, and the blob's type.
+        let blob = rooted.get_nanbox_f64();
+        match perry_runtime::node_submodules::blob::object_blob_contents(blob) {
+            Some(Ok((bytes, content_type))) => {
+                set_pending_fetch_body_bytes(Some(bytes));
+                set_pending_fetch_body_content_type(
+                    (!content_type.is_empty()).then(|| content_type.into()),
+                );
+                return 0;
+            }
+            Some(Err(error)) => perry_runtime::exception::throw_open(error),
+            None => {}
+        }
         // `new Response(Bun.file(path))`: the file's bytes, typed by its
         // extension as Bun types them. A BunFile is a plain object.
         if let Some(file) = perry_runtime::bun_compat::bun_file_body(rooted.get_nanbox_f64()) {
