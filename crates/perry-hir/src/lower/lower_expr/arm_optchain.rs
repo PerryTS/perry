@@ -310,6 +310,10 @@ pub(crate) fn lower_opt_chain_expr(
                 return lower_super_optional_call(ctx, super_prop, call, opt_chain.span.lo.0);
             }
 
+            // Parentheses and the TS-only wrappers keep the callee's Reference
+            // (ECMA-262 13.2.9.2), so `(o.m as F)?.(x)` binds `this` = `o`.
+            let callee = expr_call::unwrap_call_callee_ts_wrappers(callee);
+
             // Check for spread arguments
             let has_spread = call.args.iter().any(|arg| arg.spread.is_some());
 
@@ -407,7 +411,7 @@ pub(crate) fn lower_opt_chain_expr(
                     };
                     Ok((obj, prop))
                 };
-                match &**callee {
+                match callee {
                     // Simple `obj.method?.(args)`: check the function value
                     // (prop), call the function (prop) — codegen still sees
                     // a PropertyGet callee so `this` binds to obj.
