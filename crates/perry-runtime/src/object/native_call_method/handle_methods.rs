@@ -111,13 +111,18 @@ pub(super) unsafe fn call_inherited_method(
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(object);
     let address = || (object.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
-    let mut proto = crate::object::js_object_get_prototype_of(object.get_nanbox_f64());
-    // `null` also stands for a kind of handle whose prototype nothing gives.
-    if JSValue::from_bits(proto.to_bits()).is_null()
-        && prototype_chain::object_static_prototype(address()).is_none()
-    {
-        proto = crate::object::builtin_prototype_value("Object");
-    }
+    let proto = match prototype_chain::object_static_prototype(address()) {
+        Some(replaced) => f64::from_bits(replaced),
+        None => {
+            let proto = crate::object::js_object_get_prototype_of(object.get_nanbox_f64());
+            // `null` here is a kind of handle whose prototype nothing gives.
+            if JSValue::from_bits(proto.to_bits()).is_null() {
+                crate::object::builtin_prototype_value("Object")
+            } else {
+                proto
+            }
+        }
+    };
     let proto = scope.root_nanbox_f64(proto);
     let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
     let method = prototype_chain::resolve_inherited_field_from_prototype(

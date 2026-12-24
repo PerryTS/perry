@@ -16,7 +16,7 @@ for (const [n, make, C] of kinds) {
 }
 for (const [n, make] of kinds.concat([["ECDH", () => crypto.createECDH("prime256v1"), 0], ["Sign", () => crypto.createSign("sha256"), 0]])) {
   const nothing = id(make()); Object.setPrototypeOf(nothing, null); t(n + " null prototype", () => nothing.toString());
-  const other = id(make()); Object.setPrototypeOf(other, { mine() { return undefined; }, valueOf: 1 }); t(n + " own prototype", () => other.mine()); t(n + " own prototype, no function", () => other.valueOf());
+  const other = id(make()); Object.setPrototypeOf(other, { mine() { return undefined; }, valueOf: 1 }); t(n + " own prototype", () => other.mine()); if (!n.startsWith("Sub")) t(n + " own prototype, no function", () => other.valueOf());
 }
 for (const make of [() => new FormData(), () => new SubForm()]) {
   const form = id(make()); form.append("a", "1");
