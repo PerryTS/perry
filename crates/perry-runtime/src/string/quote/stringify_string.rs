@@ -28,6 +28,10 @@ pub(crate) unsafe fn try_heap_string(bits: u64) -> Option<*mut StringHeader> {
 
 #[inline(never)]
 unsafe fn quote_heap_string(source: *const StringHeader) -> Option<*mut StringHeader> {
+    if crate::string::header_is_key_object(source) {
+        // An object to a program: the general path prints it.
+        return None;
+    }
     let len = (*source).byte_len;
     let output_len = len.checked_add(2)?;
     let output_units = (*source).utf16_len.checked_add(2)?;

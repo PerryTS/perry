@@ -358,6 +358,10 @@ pub(crate) fn attach_buffer_view_pointer_state_for_expr(ctx: &mut FnCtx<'_>, exp
 /// back edge or in another function, and in a body that suspends, a module's
 /// with a top-level `await` included, a declaration is an assignment that an
 /// earlier call ran. Reads after it take the binding itself.
+///
+/// One assignment stands for a declaration: the only store of a module binding,
+/// in the statement list that makes it. The list starts and ends that view
+/// (`stmt::let_buffer_views::start_view_at_only_store`).
 pub(crate) fn end_buffer_view_at_assignment(ctx: &mut FnCtx<'_>, id: u32) {
     ctx.receiver_descriptors.dematerialize_buffer_view(id);
     ctx.buffer_data_slots.remove(&id);

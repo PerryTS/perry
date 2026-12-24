@@ -2,7 +2,7 @@
 # Wire-level regression harness for issue #1293 — fastify
 # `(request as any).json()` / `(request as any).body` returned NaN /
 # undefined (silent 400) under the well-known-flipped perry-ext-fastify
-# backend. See test_issue_1293_fastify_request_json_as_any.ts for the writeup.
+# backend. See npm/fastify/fastify-request-json-as-any.ts for the writeup.
 #
 # Usage:
 #   PERRY_BIN=./target/release/perry ./tests/fixtures/programs/run_test_issue_1293.sh
@@ -19,7 +19,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEST_SRC="$SCRIPT_DIR/test_issue_1293_fastify_request_json_as_any.ts"
 PORT=18993
-EXE="${TMPDIR:-/tmp}/test_issue_1293_fastify_request_json_as_any"
+EXE="${TMPDIR:-/tmp}/npm/fastify/fastify-request-json-as-any"
 
 cd "$WORKSPACE_ROOT"
 

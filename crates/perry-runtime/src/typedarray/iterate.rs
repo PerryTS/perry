@@ -24,7 +24,7 @@ use crate::closure::ClosureHeader;
 /// and on the reflective entry (`Uint8Array.prototype.map.call(u, cb)`) the callback is
 /// reachable only through the thunk's argument array on the native stack. A full collection
 /// during a callback would free `map`'s result and the caller would receive a swept cell
-/// (`test_gap_gc_uint8_buffer_callback_rooting`: `protoMap 1`, on every arm that runs the
+/// (`language/typed-array/gc/uint8-buffer-callback-rooting`: `protoMap 1`, on every arm that runs the
 /// non-generational full collector).
 ///
 /// So the receiver is rooted here for liveness (its raw address stays valid:

@@ -3,8 +3,8 @@
 //! instance: all ⊤ to the model) is that code's to run, as a value stored
 //! there is: every read of the key there, by compiled code or by the
 //! runtime, may call it. SOUND2 (CXCHK group G2):
-//! test_gap_streambirth2_emitter, test_gap_stream_proto_writes,
-//! test_gap_native_constructor_static_get, pipe-listener-protocol.
+//! node-suite/events/streambirth2-emitter, node-suite/stream/stream-proto-writes,
+//! node-suite/stream/native-constructor-static-get, pipe-listener-protocol.
 //! An accessor on a holder the model knows keeps its own rules: one on a
 //! program object runs only where a read finds it, and DEC 250's lock
 //! still decides what a sealed intrinsic prototype member is.

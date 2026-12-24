@@ -1,20 +1,8 @@
-Latest: [fresh merged-main 0.5.1529 measurements](MERGED_MAIN_EEE.md) cover parse, stringify, changing inputs and memory after #10035 landed the escaped-record correction. The [opening-scan candidate in PR #10036](OPENING_SCAN.md) is measured against that new build. The [previous 0.5.1528 report](MERGED_MAIN_E722.md), [construction/reclamation report](FOLLOWUP_RESULTS.md) and [PR #10022 merge audit](MERGED_MAIN_AUDIT.md) retain their original measurements. [Next investigations](NEXT_PARSE_TARGETS.md) identify the remaining work; earlier stages below are historical.
+# JSON performance
 
-An earlier source milestone is in [DATA_RECORDS.md](DATA_RECORDS.md): scalar parse isolation, guarded record emission, and fixes for descriptor fallback and a first-prototype GC hazard. The record release has no accepted performance measurements yet.
+Measures `JSON.parse` and `JSON.stringify` in Perry, Node.js and Bun.
 
-This study measures `JSON.parse` and `JSON.stringify` in Perry, Node.js and Bun, and identifies an implementation path for improving Perry. Read [the analysis and roadmap](REPORT.md), [all CPU/wall/RSS tables](results/full-tables.md), or [the raw-data summary](results/summary.csv).
-
-Earlier measured candidate: [bounded tape scanning](TAPE_SCANNING.md).
-Numeric-array parse improves 7% and 1–8 MB record-array parse improves 3–3.5%
-over the preceding candidate. Repeated CPU and process-memory regressions
-keep performance acceptance open. The
-[complete CPU/RSS inventory](results/tape-scan/parity.md) preserves every
-target. Earlier stages cover [direct final output](DIRECT_OUTPUT.md),
-[primitive-array stringify](PRIMITIVE_ARRAYS.md),
-[inline scalar results and compact decimals](SCALARS.md), [Unicode](UNICODE.md),
-[bounded parse-shape retention](CACHE.md), and [number formatting](NUMBERS.md).
-
-The recorded run used an Apple M1 / 8 GiB benchmark Mac, Node 26.5.1, Bun 1.3.14, and pinned Perry 0.5.1520 development artifacts. The original audit was run from a dirty 0.5.1512 checkout against those pinned artifacts; its results are explicitly **not** measurements of a fresh build of this branch. Artifact hashes and source provenance are in [toolchain.json](results/toolchain.json). The original audit did not modify runtime/compiler source. The subsequent fast-path implementation and fresh runtime A/B are described in [FASTPATHS.md](FASTPATHS.md).
+Runs write to `results/`, which git ignores except for `fixtures.json`. Record the conclusions of a run in its pull request, not in this directory.
 
 The scripts use Python's standard library except `analyze.py`, which uses Matplotlib and NumPy for the exported charts. `worker.ts` is compiled by Perry. `worker.js` contains the same executable statements, with type annotations erased, and is run by Node and Bun so Node's TypeScript loader does not inflate startup memory.
 

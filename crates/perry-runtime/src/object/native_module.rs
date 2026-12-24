@@ -178,7 +178,10 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
     if module == "tls"
         && matches!(
             prop,
-            "DEFAULT_CIPHERS" | "DEFAULT_MIN_VERSION" | "DEFAULT_MAX_VERSION"
+            "DEFAULT_CIPHERS"
+                | "DEFAULT_ECDH_CURVE"
+                | "DEFAULT_MIN_VERSION"
+                | "DEFAULT_MAX_VERSION"
         )
     {
         NATIVE_ESM_EXPORT_VALUES.with(|values| {

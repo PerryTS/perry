@@ -1,4 +1,4 @@
-// Helper for test_gap_new_globalthis_shadowed_10359.ts — user classes that
+// Helper for node-suite/globals/new-globalthis-shadowed.ts — user classes that
 // deliberately share their names with global constructors, so importing them
 // shadows the bare names in the test module.
 export class Event {

@@ -1,6 +1,6 @@
 //! Regression tests for generic-class method dispatch on a MONOMORPHIZED
 //! receiver (part of the #5917 `generic_class` triage; the scalar-replacement
-//! half of `test_edge_interfaces` is tracked separately as #6040).
+//! half of `typescript/type-erasure/edge-interfaces` is tracked separately as #6040).
 //!
 //! `class C<T> { get(): T {...} }; new C<string>(...).get()` monomorphizes to
 //! `C$str`, but the receiver local kept the un-mangled `Generic { base: "C",

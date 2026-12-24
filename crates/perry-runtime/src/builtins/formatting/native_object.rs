@@ -81,21 +81,26 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     }
     let value = subclass_handle(value).unwrap_or(value);
     let native = describe(value)?;
+    Some(format_described(value, depth, native))
+}
+
+/// The text of `value` with the name and the fields of `native`.
+pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) -> String {
     let name = native.name;
     let settings = inspect_settings();
     let past_limit = depth > settings.depth;
     if !settings.custom_inspect {
-        return Some(if past_limit {
+        return if past_limit {
             super::special(format!("[{name}]"))
         } else {
             format!("{name} {{}}")
-        });
+        };
     }
     let depth = match native.past_depth {
-        Some(text) if past_limit => return Some(super::special(text)),
+        Some(text) if past_limit => return super::special(text),
         // Node formats these fields afresh with a limit one lower.
         Some(_) if settings.depth == 0 => {
-            return Some(format!("{name} {}", super::special("[Object]")));
+            return format!("{name} {}", super::special("[Object]"));
         }
         Some(_) => 1,
         None => 0,
@@ -108,7 +113,7 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
         entries.push((key.to_string(), line));
     });
     if entries.is_empty() {
-        return Some(format!("{name} {{}}"));
+        return format!("{name} {{}}");
     }
     if settings.sorted {
         crate::cold_sort::sort_by(&mut entries, |(_, left), (_, right)| left.cmp(right));
@@ -119,10 +124,7 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     }
     let parts: Vec<String> = entries.into_iter().map(|(_, line)| line).collect();
     // Node measures the fields as a plain object and puts the name before it.
-    Some(format!(
-        "{name} {}",
-        layout_object_parts(&parts, None, None)
-    ))
+    format!("{name} {}", layout_object_parts(&parts, None, None))
 }
 
 /// The handle a `class X extends Response` or `WritableStream` instance keeps

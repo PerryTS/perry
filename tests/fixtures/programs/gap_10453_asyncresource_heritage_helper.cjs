@@ -1,5 +1,5 @@
 'use strict';
-// CommonJS half of test_gap_10453_asyncresource_heritage.ts: the exact shape
+// CommonJS half of node-suite/async_hooks/asyncresource-heritage.ts: the exact shape
 // undici's API handlers use (`lib/api/api-request.js` etc.).
 const { AsyncResource } = require('node:async_hooks');
 const asyncHooks = require('node:async_hooks');

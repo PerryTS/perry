@@ -107,7 +107,7 @@ unsafe fn emit<const VALIDATE: bool>(
                 buf.truncate(saved_len);
                 return false;
             }
-            write_heap_string(buf, ptr)
+            super::stringify_scalars::write_heap_name(buf, ptr)
         } else if let Some(key) = super::stringify::object_key_str(key_bits, &mut key_sso) {
             if VALIDATE && key_needs_ecma_reordering(key) {
                 buf.truncate(saved_len);

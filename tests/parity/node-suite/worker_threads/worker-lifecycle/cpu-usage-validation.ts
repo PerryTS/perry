@@ -12,7 +12,7 @@ function outcome(fn: () => any): string {
   }
 }
 
-const worker = new Worker("./diagnostics-hold-worker.cjs");
+const worker = new Worker("./fixtures/diagnostics-hold-worker.cjs");
 worker.once("message", async () => {
   console.log(
     "accepted:",

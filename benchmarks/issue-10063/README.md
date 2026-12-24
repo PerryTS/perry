@@ -107,7 +107,7 @@ With Test262 pinned at `4249661388e5d3f92a85186213da140a6481490f`, both builds
 pass 246 of 261 `language/arguments-object` cases. All 15 remaining failure
 paths, buckets, and reasons match exactly. Both builds also pass eight of the
 nine repository fixtures selected by `run_parity_tests.sh --filter arguments`;
-`test_issue_3580_arguments_object_semantics` produces the same existing mismatch.
+`language/function/arguments-object-semantics` produces the same existing mismatch.
 
 For those conformance runs, set `PYTHONUTF8=1` so Python writes valid UTF-8
 harness files on Windows, and `PERRY_RS4GC=0` for both builds. The default native

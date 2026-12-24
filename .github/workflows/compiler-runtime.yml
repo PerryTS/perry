@@ -173,7 +173,7 @@ jobs:
             exit 0
           fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files"             --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|experiments/llvm-inprocess-spike/|benchmarks/app-patterns/kernels/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
+          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|benchmarks/app-patterns/kernels/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -242,7 +242,7 @@ jobs:
         run: |
           set -uo pipefail
           python3 scripts/check_llvm_corpus_currency.py
-          newest=$(git log -1 --format=%ct -- experiments/llvm-inprocess-spike/*.ll)
+          newest=$(git log -1 --format=%ct -- crates/perry-codegen/tests/fixtures/llvm-corpus/*.ll)
           if [ -z "${newest}" ]; then
             echo "::error::corpus currency could not read git history — is this a"\
                  "shallow checkout again? (#7982: depth 1 made this print 0 forever)"
@@ -251,13 +251,13 @@ jobs:
           behind=$(git log --oneline --since="@${newest}" -- crates/perry-codegen/src \
             crates/perry-hir/src crates/perry-transform/src | wc -l | tr -d ' ')
           echo "tracked .ll corpora last refreshed: $(git log -1 --format='%h %ad' \
-            --date=short -- experiments/llvm-inprocess-spike/*.ll)"
+            --date=short -- crates/perry-codegen/tests/fixtures/llvm-corpus/*.ll)"
           echo "IR-affecting commits since then (codegen+hir+transform): ${behind}"
           {
             echo "### llvm-inprocess corpus currency"
             echo ""
             echo "- corpora refreshed: \`$(git log -1 --format='%h %ad' --date=short \
-              -- experiments/llvm-inprocess-spike/*.ll)\`"
+              -- crates/perry-codegen/tests/fixtures/llvm-corpus/*.ll)\`"
             echo "- IR-affecting commits since: **${behind}**"
             echo ""
             echo "The unit corpus gates assert the reader handles that snapshot."
@@ -279,8 +279,8 @@ jobs:
           export PERRY_RUNTIME_DIR="$PWD/target/perry-dev"
           export PERRY_NO_AUTO_OPTIMIZE=1
           BIN=target/perry-dev/perry
-          SRC=experiments/llvm-inprocess-spike/spike.ts
-          EH=tests/parity/language/error/test_gap_7302_invoke_eh_paths.ts
+          SRC=crates/perry-codegen/tests/fixtures/llvm-corpus/spike.ts
+          EH=tests/parity/language/error/invoke-eh-paths.ts
           W=/tmp/inproc; mkdir -p "$W"
 
           dump() {
@@ -682,8 +682,8 @@ jobs:
           # Two subjects: the structural try/catch matrix (nesting, finally
           # on both edges, return-in-try, rethrow) and the GC probe that
           # throws across a collection point.
-          for SRC in tests/parity/language/error/test_gap_7302_invoke_eh_paths.ts \
-                     tests/parity/language/error/test_gap_7302_gc_throw_across_collection.ts; do
+          for SRC in tests/parity/language/error/invoke-eh-paths.ts \
+                     tests/parity/language/error/gc-throw-across-collection.ts; do
             NAME=$(basename "$SRC" .ts)
             "$BIN" "$SRC" -o "/tmp/$NAME"
 
@@ -758,7 +758,7 @@ jobs:
           # the frames the panic=abort + force-unwind-tables contract exists
           # for; a runtime built without the tables aborts here with the
           # self-check's message instead of stranding the throw silently.
-          SRC=tests/parity/language/control-flow/test_gap_7302_throw_across_helper_frames.ts
+          SRC=tests/parity/language/control-flow/throw-across-helper-frames.ts
           target/perry-dev/perry "$SRC" -o /tmp/eh_helpers
           node --experimental-strip-types --no-warnings "$SRC" > /tmp/eh_helpers.node
           /tmp/eh_helpers > /tmp/eh_helpers.perry
@@ -906,7 +906,7 @@ jobs:
           # There was a third group until P11: perry-ext-fetch, whose
           # `external-fetch-symbols` mode had the same leak. That crate is gone
           # — `node-fetch` routes to perry-stdlib's WHATWG fetch, which defined
-          # a superset of the same symbols (docs/turnloop/p11-report.md).
+          # a superset of the same symbols.
           : > /tmp/ext-link.json
           run_link_group() {
             local group="$1"

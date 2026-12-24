@@ -1,4 +1,4 @@
-// Module B for test_gap_cross_module_class_shape_identity.ts: a NON-entry
+// Module B for language/class/cross-module-class-shape-identity.ts: a NON-entry
 // module that imports the class and constructs its instances, both at module
 // init and on demand.
 import { Node6, Sub6 } from "./cross_module_class_shape_identity.ts";

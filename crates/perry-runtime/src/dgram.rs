@@ -685,11 +685,16 @@ pub(crate) fn throw_bad_socket_type(value: f64) -> ! {
 }
 
 pub(crate) fn throw_invalid_message(value: f64) -> ! {
-    let message = format!(
-        "The \"msg\" argument must be an instance of Buffer, TypedArray, DataView, or a string. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    let list = crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE;
+    crate::validators::throw_invalid_arg_type(
+        if list {
+            "buffer list arguments"
+        } else {
+            "buffer"
+        },
+        "of type string or an instance of Buffer, TypedArray, or DataView",
+        value,
+    )
 }
 
 pub(crate) fn throw_invalid_listener(value: f64) -> ! {

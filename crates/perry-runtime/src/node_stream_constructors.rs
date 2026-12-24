@@ -268,6 +268,7 @@ pub(super) fn init_readable_state(
         f64::from_bits(TAG_NULL)
     });
     let pipes = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
+    let buffer = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
     let bool_value = |on| f64::from_bits(if on { TAG_TRUE } else { TAG_FALSE });
     super::state_record::initialize_slots(
         stream.get_nanbox_f64(),
@@ -289,6 +290,7 @@ pub(super) fn init_readable_state(
             (StateData::ReadableBuffered, 0.0),
             (StateData::ReadableHwm, hwm),
             (StateData::Pipes, pipes.get_nanbox_f64()),
+            (StateData::ReadableChunks, buffer.get_nanbox_f64()),
         ],
     );
     install_readable_state_view(stream.get_nanbox_f64());

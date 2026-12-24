@@ -53,6 +53,17 @@ pub(crate) unsafe fn chunk_to_bytes(value: f64) -> Option<Vec<u8>> {
         if bits == TAG_UNDEFINED || bits == TAG_NULL {
             return None;
         }
+        if crate::client_incoming_emitter::is_key(value) {
+            let received = crate::client_incoming_emitter::describe_received(value);
+            perry_ffi::throw_with_code(
+                &format!(
+                    "The \"chunk\" argument must be of type string or an instance of Buffer or \
+                     Uint8Array. Received {received}"
+                ),
+                "ERR_INVALID_ARG_TYPE",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
         if bits >> 48 == 0x7FFD {
             let raw = (bits & PTR_MASK) as i64;
             if js_buffer_is_buffer(raw) != 0 {

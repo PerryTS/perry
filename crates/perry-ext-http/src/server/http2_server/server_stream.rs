@@ -440,7 +440,9 @@ pub(crate) fn chunk_buffer(chunk: f64, encoding: Option<f64>) -> f64 {
     let encoding = encoding_arg(encoding.filter(|_| crate::is_string_value(chunk)));
     let encoding = encoding.unwrap_or(undefined);
     let expected = "of type string or an instance of Buffer, TypedArray, or DataView";
-    if truthy(unsafe { js_util_types_is_any_array_buffer(chunk) }) {
+    if truthy(unsafe { js_util_types_is_any_array_buffer(chunk) })
+        || crate::client_incoming_emitter::is_key(chunk)
+    {
         throw_invalid_type("chunk", expected, chunk);
     }
     match crate::client_incoming_read::unshift_bytes(chunk, encoding) {

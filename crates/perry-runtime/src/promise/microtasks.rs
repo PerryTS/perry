@@ -79,6 +79,9 @@ crate::perry_thread_local! {
     /// ticks queued at top level wait for the checkpoint to finish; #788).
     static ESM_EVAL_CHECKPOINT_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
+    /// How many `process.nextTick` jobs of this thread ended in a throw.
+    static TICK_THROWS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+
     /// Saved `ASYNC_BOX_EXECUTION_REFS` and `RUNNING_JOBS` depths for nested
     /// microtask runners.
     /// This state must not live in a Rust stack local: `longjmp` re-enters the
@@ -461,6 +464,21 @@ pub extern "C" fn js_promise_run_before_exit_checkpoint() -> i32 {
 static KEEP_PROMISE_RUN_BEFORE_EXIT_CHECKPOINT: extern "C" fn() -> i32 =
     js_promise_run_before_exit_checkpoint;
 
+/// [`run_poll_callback_checkpoint`] for a native library's callback. Returns 1
+/// when one of the ticks threw, which node's `MakeCallback` reports to its
+/// caller. No timer runs here, so none of its ticks is counted.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_run_native_callback_checkpoint() -> i32 {
+    let before = TICK_THROWS.with(|count| count.get());
+    run_poll_callback_checkpoint();
+    i32::from(TICK_THROWS.with(|count| count.get()) != before)
+}
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_RUN_NATIVE_CALLBACK_CHECKPOINT: extern "C" fn() -> i32 =
+    js_run_native_callback_checkpoint;
+
 // The entry event loop is generated code, so nothing in the Rust runtime
 // references this symbol — anchor it like the other codegen-only hooks so the
 // auto-optimize internalize+dead-strip pass can't drop it (#4876).
@@ -831,7 +849,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
             crate::snap_census::job_exit();
         }
         restore_all_microtask_contexts();
-        crate::builtins::restore_queued_microtask_contexts();
+        let in_tick = crate::builtins::restore_queued_microtask_contexts();
         // A microtask's callback threw and unwound here. Read the
         // exception, clear it, and reject the `next` promise of the
         // microtask that was running. The caller runs this recovery under
@@ -860,6 +878,9 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
             jobs.truncate(base.jobs as usize);
             thrower
         });
+        if in_tick && thrower.is_none() {
+            TICK_THROWS.with(|count| count.set(count.get().wrapping_add(1)));
+        }
         INLINE_TRAP.with(|c| c.set(thrower.map_or(InlineTrap::empty(), |t| t.saved_trap)));
         unwind_async_box_execution_refs(base.box_refs as usize);
         let cur = thrower.map_or(std::ptr::null_mut(), |t| t.promise);

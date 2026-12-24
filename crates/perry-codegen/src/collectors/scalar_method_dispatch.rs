@@ -224,6 +224,15 @@ impl ModuleDispatchFacts {
             .is_some_and(|e| e.exposed.contains(&id) && !e.remote.contains(&id))
     }
 
+    /// The module bindings one statement of an async module body stores a
+    /// fresh typed array in, and nothing else writes
+    /// (`BufferExposure::stored_once`).
+    pub(crate) fn buffer_bindings_stored_once(&self) -> impl Iterator<Item = u32> + '_ {
+        self.buffer_exposure
+            .iter()
+            .flat_map(|e| e.stored_once.iter().copied())
+    }
+
     /// True when nothing in the module can rewrite the method table of
     /// `class_name` or of any class it inherits from.
     pub(crate) fn prototype_is_stable(

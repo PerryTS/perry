@@ -114,7 +114,8 @@ pub(crate) use fs_promises::js_readline_promises_readline_new;
 use fs_promises::thunk_fs_promises_constants;
 use registry_backed::native_namespace_as_default;
 pub(crate) use registry_backed::{
-    registry_backed_module_callable, registry_backed_module_export, stream_promises_export_callable,
+    promisified_timer, registry_backed_module_callable, registry_backed_module_export,
+    stream_promises_export_callable,
 };
 #[cfg(test)]
 use stream_promises::{thunk_streamP_finished, thunk_streamP_pipeline};

@@ -17,7 +17,7 @@
 // linked by the doc-tests harness — `run: false` because every example
 // touches a live OCI runtime (apple/container, docker, podman, …) which
 // isn't hermetic in CI. Compile + link is the contract here; the live
-// runtime path is exercised by example-code/forgejo-deployment which is
+// runtime path is exercised by examples/container/forgejo which is
 // run by hand against Docker on the maintainer's machine.
 
 // ANCHOR: backend-detect

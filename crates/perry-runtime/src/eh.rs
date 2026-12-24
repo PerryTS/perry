@@ -10,8 +10,8 @@
 //! the value is read back via `js_get_exception()`, unchanged.
 //!
 //! The unwinder steps *through* runtime Rust frames without running any
-//! cleanup (the runtime is built `panic=abort` + forced unwind tables — see
-//! `docs/invoke-eh-experiment.md`). The managed state those frames held is
+//! cleanup (the runtime is built `panic=abort` + forced unwind tables).
+//! The managed state those frames held is
 //! restored by the catching pad itself (`exception::js_eh_pad_enter`, by
 //! frame marks). Rust-side catches (`js_call_catching`, `exception::trap`)
 //! are landing pads too: the trap shim `ffi/perry_trap.ll` invokes the body
@@ -115,8 +115,7 @@ pub(crate) fn verify_unwind_tables_once() {
                 "perry: FATAL: unwind tables are missing from this runtime \
                  build ({frames} frame(s) visible to the unwinder). The \
                  exception transport cannot cross runtime frames; rebuild \
-                 with RUSTFLAGS=\"-C force-unwind-tables=yes\" (see \
-                 docs/invoke-eh-experiment.md)."
+                 with RUSTFLAGS=\"-C force-unwind-tables=yes\"."
             );
             std::process::abort();
         }

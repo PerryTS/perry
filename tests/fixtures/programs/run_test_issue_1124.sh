@@ -1,6 +1,6 @@
 #!/bin/bash
 # Wire-level regression harness for issue #1124 — server-side Buffer body
-# integrity. See tests/parity/node-suite/http/test_issue_1124_http_buffer_body.ts.
+# integrity. See tests/parity/node-suite/http/http-buffer-body.ts.
 #
 # Usage:
 #   PERRY_BIN=./target/release/perry ./tests/fixtures/programs/run_test_issue_1124.sh
@@ -15,9 +15,9 @@ set -euo pipefail
 PERRY_BIN="${PERRY_BIN:-./target/release/perry}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TEST_SRC="$WORKSPACE_ROOT/tests/parity/node-suite/http/test_issue_1124_http_buffer_body.ts"
+TEST_SRC="$WORKSPACE_ROOT/tests/parity/node-suite/http/http-buffer-body.ts"
 PORT=18993
-EXE="${TMPDIR:-/tmp}/test_issue_1124_http_buffer_body"
+EXE="${TMPDIR:-/tmp}/node-suite/http/http-buffer-body"
 EXPECTED="89504e470d0a1a0a"
 
 cd "$WORKSPACE_ROOT"

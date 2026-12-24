@@ -131,6 +131,7 @@ pub(crate) trait TlsSessionOps {
     fn take_output(&mut self) -> Vec<u8>;
     fn take_plaintext(&mut self) -> Vec<u8>;
     fn failure(&self) -> Option<&str>;
+    fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost>;
     fn handshake_facts(
         &self,
         servername: &str,

@@ -50,14 +50,14 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/globals/test_gap_webdata_2612_2606_2959": {
+    "node-suite/globals/weakref-finalization-gc": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/globals/test_issue_2656_weakref_finalization_gc": {
+    "node-suite/globals/webdata": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

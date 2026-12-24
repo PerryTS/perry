@@ -1,0 +1,1 @@
+The element addresses of a fast loop over a typed array say that they do not wrap: the loop's entry test puts every index inside the array. LLVM then vectorizes such a loop without testing its addresses, from 8 elements on instead of 36. `PERRY_REGION_ADDRESS=0` turns it off.

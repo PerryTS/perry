@@ -56,7 +56,7 @@ toml.workspace = true
 walkdir.workspace = true
 # `perry dev` file-watch loop only (commands/dev.rs); optional under watch-cli.
 notify = { workspace = true, optional = true }
-# turnloop P11 (docs/turnloop/p11-report.md): the CLI's HTTP and WebSocket
+# turnloop P11: the CLI's HTTP and WebSocket
 # transport. It has no JS event loop to cooperate with, so it owns a
 # `turnloop::Loop` per connection and turns it to completion — which is why
 # reqwest, tokio and tokio-tungstenite are gone from this manifest rather than

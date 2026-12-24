@@ -5,9 +5,9 @@
 //! Every compiled JS function, method and closure body begins with a stack
 //! check (`perry-codegen/src/expr/stack_guard.rs`): it reads this agent's
 //! limit from [`AGENT_PTR_STACK_LIMIT`] in the per-agent pointer block and, if
-//! the frame address is below it, calls [`js_stack_overflow`]. Recursion of
-//! any shape passes through a compiled body on every cycle, so the check
-//! fires before the native stack is exhausted.
+//! the frame address is below it, calls [`js_stack_overflow`]. Recursion through
+//! native bodies alone has no such prologue: each way into a native
+//! body, and a native body that calls itself, use [`check_native_stack`].
 //!
 //! The limit sits [`reserve`] bytes above the lowest usable stack address, so
 //! the runtime frames between two checks and the throw itself (building the
@@ -18,6 +18,8 @@
 
 use crate::agent_ptrs::{publish, AGENT_PTR_STACK_LIMIT};
 use std::cell::Cell;
+#[cfg(target_vendor = "apple")]
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Headroom kept below the limit: at most 1 MiB, at most a quarter of the
 /// stack. A main-thread stack is 8 MiB (Linux default rlimit) and a runtime
@@ -139,7 +141,20 @@ pub(crate) fn publish_stack_limit() {
         return;
     }
     publish(AGENT_PTR_STACK_LIMIT, limit as *const u8);
+    // SAFETY: a query about the calling thread.
+    #[cfg(target_vendor = "apple")]
+    if unsafe { libc::pthread_main_np() } == 1 {
+        MAIN.0.store(limit, Relaxed);
+        MAIN.1.store(top - limit, Relaxed);
+    }
 }
+
+/// The main thread's `[limit, limit + span)`: a frame in it is on that stack
+/// and above its limit. No other thread ever gets this stack, so
+/// [`check_native_stack`] answers from it without a thread-local, which costs
+/// three times as much on Darwin. A zero span admits nothing.
+#[cfg(target_vendor = "apple")]
+static MAIN: (AtomicUsize, AtomicUsize) = (AtomicUsize::new(0), AtomicUsize::new(0));
 
 /// A compiled prologue's stack check, for a runtime entry that a cycle of
 /// runtime frames alone can re-enter (a builtin that dispatches by name back
@@ -148,9 +163,23 @@ pub(crate) fn publish_stack_limit() {
 /// frame is below this agent's limit; a null limit never fires.
 #[inline(always)]
 pub(crate) fn check_native_stack() {
-    let limit = crate::agent_ptrs::read(AGENT_PTR_STACK_LIMIT) as usize;
-    let here = std::ptr::addr_of!(limit) as usize;
-    if here < limit {
+    let frame = std::mem::MaybeUninit::<usize>::uninit();
+    let here = frame.as_ptr() as usize;
+    #[cfg(target_vendor = "apple")]
+    if here.wrapping_sub(MAIN.0.load(Relaxed)) >= MAIN.1.load(Relaxed) {
+        check_agent_limit(here);
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    if here < crate::agent_ptrs::read(AGENT_PTR_STACK_LIMIT) as usize {
+        js_stack_overflow();
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[cold]
+#[inline(never)]
+fn check_agent_limit(here: usize) {
+    if here < crate::agent_ptrs::read(AGENT_PTR_STACK_LIMIT) as usize {
         js_stack_overflow();
     }
 }

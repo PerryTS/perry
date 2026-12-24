@@ -37,7 +37,7 @@
 #     `counter=1384046`. The gate has been reporting STALE-REGISTRY, and
 #     `gc-stress` has been red for it, since at least that run.
 #   * locally, `--arms default,verify_evac,cons_scan_off,cons_scan_off_force
-#     --filter test_gap_repsel_gc_stress`: 1/1 live on every arm,
+#     --filter language/object/representation/gc-stress`: 1/1 live on every arm,
 #     copy-minor 1/1, `default` copying 228,181 objects.
 #   * `shipped_default` (requires=none, no pressure knob, no GC env at all)
 #     scavenges 340,956 objects on the same file. The SHIPPED configuration

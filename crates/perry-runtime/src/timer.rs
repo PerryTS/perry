@@ -269,6 +269,12 @@ pub extern "C" fn js_immediate_has_pending() -> i32 {
     i32::from(store::check_pending())
 }
 
+/// Whether timers' own check-phase work is queued, socket work left out.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn immediate_queued() -> bool {
+    store::check_pending()
+}
+
 /// The earliest deadline this agent must wake for, as an exact `Instant`.
 ///
 /// turnloop P0 made this the precise park's input (no millisecond truncation);

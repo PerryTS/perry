@@ -3585,8 +3585,8 @@ pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
 pub(crate) mod exact_local;
-pub(crate) mod heal_holder;
 pub(crate) mod fixed_owner;
+pub(crate) mod heal_holder;
 pub(crate) mod held_extent;
 pub(crate) mod held_len;
 #[cfg(test)]
@@ -3625,8 +3625,8 @@ pub(crate) mod oob_nan;
 mod ptr_numarray_access;
 pub(crate) mod ta_element_read;
 pub(crate) mod ta_hold;
-pub(crate) mod ta_resolve;
 mod ta_param_f64_read;
+pub(crate) mod ta_resolve;
 mod toint32;
 #[cfg(test)]
 mod toint32_tests;

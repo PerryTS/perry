@@ -7,7 +7,7 @@ import {
 process.chdir("tests/parity/node-suite/worker_threads/environment-data");
 
 setEnvironmentData("nested-key", { level: 0 });
-const worker = new Worker("./nested-inheritance-worker.cjs", {
+const worker = new Worker("./fixtures/nested-inheritance-worker.cjs", {
   workerData: { level: 1 },
 });
 

@@ -20,9 +20,9 @@ fn perry_bin() -> PathBuf {
 }
 
 const SOURCE: &str =
-    include_str!("../../../tests/parity/language/class/test_gap_gc_merged_root_relocation.ts");
+    include_str!("../../../tests/parity/language/class/gc/merged-root-relocation.ts");
 
-/// `node tests/parity/language/class/test_gap_gc_merged_root_relocation.ts`.
+/// `node tests/parity/language/class/gc/merged-root-relocation.ts`.
 const NODE_ORACLE: &str = "9060316\n";
 
 /// Collector knobs a developer's shell could export. Cleared before every run.

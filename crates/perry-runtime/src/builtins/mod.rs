@@ -176,7 +176,7 @@ pub(crate) use fn_metadata::{
     target_vendor = "apple",
     all(target_os = "linux", target_arch = "aarch64")
 ))]
-pub(crate) use fn_metadata_owner::named_code_bounds;
+pub(crate) use fn_metadata_owner::NamedCode;
 pub(crate) use fn_metadata_owner::{with_bundle_function_names, BundleFunctionNames};
 
 pub(crate) use fn_metadata::{
@@ -198,8 +198,8 @@ pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
-    is_array_hole, is_negative_zero, jsvalue_string_content, Getters, InspectSettings,
-    InspectSettingsGuard, INT_EXACT_FASTPATH_LIMIT,
+    inspected_key, is_array_hole, is_key, is_negative_zero, jsvalue_string_content, Getters,
+    InspectSettings, InspectSettingsGuard, INT_EXACT_FASTPATH_LIMIT,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};

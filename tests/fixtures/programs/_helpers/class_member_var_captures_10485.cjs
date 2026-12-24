@@ -1,5 +1,5 @@
 "use strict";
-// Helper for test_gap_10485_class_member_var_captures.ts: the shape TypeScript
+// Helper for language/class/class-member-var-captures.ts: the shape TypeScript
 // emits for a class whose static members refer to the class itself
 // (`var _a; class X { … _a … } _a = X;`), as in @redis/client 6.1.0's
 // dist/lib/client/index.js. A CommonJS module body is a function scope, so

@@ -1,4 +1,4 @@
-// Worker body for test_gap_try_free_entry_worker.ts.
+// Worker body for node-suite/worker_threads/try-free-entry-worker.ts.
 import { parentPort, workerData } from "node:worker_threads";
 
 function deep(n: number): number {

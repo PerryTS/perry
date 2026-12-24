@@ -13,8 +13,8 @@ function observe(
 }
 
 async function main() {
-  const first = new Worker("./thread-metadata-worker.cjs", { name: "first" });
-  const second = new Worker("./thread-metadata-worker.cjs", { name: "second" });
+  const first = new Worker("./fixtures/thread-metadata-worker.cjs", { name: "first" });
+  const second = new Worker("./fixtures/thread-metadata-worker.cjs", { name: "second" });
   const parentIds = [first.threadId, second.threadId];
   const observations = await Promise.all([observe(first), observe(second)]);
 

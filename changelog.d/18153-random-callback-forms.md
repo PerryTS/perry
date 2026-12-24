@@ -1,0 +1,1 @@
+`crypto.randomFill` called through a variable or `promisify` runs its callback, and `crypto.randomInt(max, callback)` called directly no longer throws. Both take the callback where Node does, refuse a missing one with `ERR_INVALID_ARG_TYPE`, and `randomInt` passes `undefined` as the error, as Node does.

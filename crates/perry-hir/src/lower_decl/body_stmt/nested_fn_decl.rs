@@ -47,7 +47,10 @@ pub(super) fn lower_nested_fn_decl(
     let is_block_nested = ctx.inside_block_scope > 0
         && !ctx.current_strict
         && ctx.annexb_block_fn_names_all.contains(&func_name);
-    let annexb_outer_var = if is_block_nested {
+    // Only a plain function has that write; the map may hold the name for a
+    // plain function of another block.
+    let plain = !fn_decl.function.is_generator && !fn_decl.function.is_async;
+    let annexb_outer_var = if is_block_nested && plain {
         ctx.annexb_block_fn_var_ids.get(&func_name).copied()
     } else {
         None

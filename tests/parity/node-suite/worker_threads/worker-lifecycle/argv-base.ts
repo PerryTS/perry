@@ -27,7 +27,7 @@ async function run(label: string, worker: Worker) {
 async function main() {
   await run(
     "file:",
-    new Worker("./argv-base-worker.cjs", { argv: [null, 42] as any }),
+    new Worker("./fixtures/argv-base-worker.cjs", { argv: [null, 42] as any }),
   );
   await run(
     "eval:",

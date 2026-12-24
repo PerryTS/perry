@@ -1771,6 +1771,7 @@ pub fn lower_module_full_with_browser_context(
     // runs after the widening above, which would list the cells as written.
     module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
     loop_head_cells::share_written_head_bindings(&mut module, &class_cells);
+    generator_bindings::drain_generator_calls(&mut module);
 
     // Post-pass: widen declared types lied about by later assignments
     // (`var x = 2; … set foo(v){ x = this; }` must not leave `x: Number`,

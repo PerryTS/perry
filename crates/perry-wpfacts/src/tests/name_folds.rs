@@ -7,7 +7,7 @@
 //! receiver to ordinary dispatch (`dispatch_foreign_weak_receiver`), so the
 //! receiver's own method runs. Without that call the solve called its body
 //! inactive while Node ran it (check mode: "inactive body: body entered" on
-//! map/test_gap_weakref_receiver_shapes_7947).
+//! map/weakref-receiver-shapes).
 //! Each program's marker function `hit` runs only through the method under
 //! test; the control is the same solve without the rule (`noreachfolds`,
 //! what `PERRY_FACTS_REACH_FOLDS=0` gives).

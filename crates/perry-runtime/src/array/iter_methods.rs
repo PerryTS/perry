@@ -772,13 +772,15 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
     if crate::buffer::is_registered_buffer(addr) {
         return unsafe { crate::buffer::buffer_at(addr, index) };
     }
-    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
+    // An Array's length is read before `index` is converted, which can change
+    // it; the conversion of a plain number runs nothing.
+    let (before, index, arr) = super::immutable::length_then_index(arr, index);
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     unsafe {
-        let length = (*arr).length as i64;
+        let length = i64::from(before.unwrap_or((*arr).length));
         let mut idx = index as i64;
         if idx < 0 {
             idx += length;
@@ -788,7 +790,7 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         }
         // A sparse Array keeps a short store under its length: an index past
         // the store is read by the complete accessor, never as a raw slot.
-        if idx >= i64::from((*arr).capacity) {
+        if idx >= i64::from((*arr).capacity.min((*arr).length)) {
             return crate::array::js_array_get_f64(arr, idx as u32);
         }
         let elements_ptr = array_elements_ptr(arr);

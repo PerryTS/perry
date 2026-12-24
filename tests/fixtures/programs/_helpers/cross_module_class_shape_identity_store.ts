@@ -1,4 +1,4 @@
-// Module C for test_gap_cross_module_class_shape_identity.ts: a NON-entry
+// Module C for language/class/cross-module-class-shape-identity.ts: a NON-entry
 // module that imports the class and only stores into instances other modules
 // built.
 import { Node6 } from "./cross_module_class_shape_identity.ts";

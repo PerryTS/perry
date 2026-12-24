@@ -525,7 +525,7 @@ fn an_unsupported_url_is_refused_by_the_policy_layer() {
 /// released — so a host that admits waiters only on release is admitting them
 /// on the rarer of the two events.
 ///
-/// The end-to-end half of this is `test_gap_turnloop_fetch_pool_wait.ts`, which
+/// The end-to-end half of this is `node-suite/fetch/turnloop-fetch-pool-wait.ts`, which
 /// asserts the process exits; this half pins the pool behaviour the engine
 /// reasons from, so a `turnloop-http` change that altered it would fail here
 /// rather than as a hang in a fixture.
@@ -638,6 +638,29 @@ fn a_tunnelled_tls_session_names_the_target_not_the_proxy() {
         (peer.as_str(), port, tls_host.as_str()),
         ("origin.test", 8443, "origin.test")
     );
+}
+
+#[test]
+fn ipv6_url_strips_brackets_for_tls_servername() {
+    let target = url::Url::parse("https://[::1]:8443/x").expect("ipv6 target url");
+    let proxy = url::Url::parse("http://127.0.0.1:3128").expect("proxy url");
+    let ipv6_proxy = url::Url::parse("http://[::1]:3128").expect("ipv6 proxy url");
+
+    let (direct_peer, port, tls_host) = super::exchange::peer_and_tls_host(&target, None);
+    assert_eq!(direct_peer, "::1");
+    assert_eq!(port, 8443);
+    assert_eq!(tls_host, "::1");
+    assert!(crate::turnloop_tls_client::server_name(&tls_host).is_ok());
+
+    let (peer, proxy_port, proxied_tls_host) =
+        super::exchange::peer_and_tls_host(&target, Some(&proxy));
+    assert_eq!((peer.as_str(), proxy_port), ("127.0.0.1", 3128));
+    assert_eq!(proxied_tls_host, "::1");
+
+    let (ipv6_peer, ipv6_proxy_port, ipv6_proxied_tls_host) =
+        super::exchange::peer_and_tls_host(&target, Some(&ipv6_proxy));
+    assert_eq!((ipv6_peer.as_str(), ipv6_proxy_port), ("::1", 3128));
+    assert_eq!(ipv6_proxied_tls_host, "::1");
 }
 
 /// An `http` target behind the same proxy must NOT tunnel: it goes to the proxy

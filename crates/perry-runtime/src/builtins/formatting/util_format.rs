@@ -146,6 +146,9 @@ unsafe fn util_format_json_object_has_cycle(ptr: *const u8, stack: &mut Vec<usiz
 /// `String()` route.
 unsafe fn util_format_s_inspects(val: f64) -> bool {
     let jv = crate::value::JSValue::from_bits(val.to_bits());
+    if super::is_key(val) {
+        return true;
+    }
     if jv.is_handle() {
         return super::native_object::percent_s_inspects(val);
     }
@@ -214,8 +217,7 @@ unsafe fn object_has_a_user_to_string(val: f64) -> bool {
 }
 
 fn inspect_format_arg(val: f64) -> String {
-    let jv = crate::value::JSValue::from_bits(val.to_bits());
-    if jv.is_any_string() {
+    if crate::validators::is_string(val) {
         let s = jsvalue_string_content(val).unwrap_or_default();
         styled(super::array_layout::quote_inspect_string(&s), "string")
     } else {
@@ -265,7 +267,7 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
     // Node's `%d` is `Number(value)`, `%i` is `parseInt(value)` and `%f` is
     // `parseFloat(value)`; a Symbol formats as `NaN` for all three.
     fn util_number_placeholder_coerce(val: f64, spec: u8) -> f64 {
-        if unsafe { crate::symbol::js_is_symbol(val) } != 0 {
+        if unsafe { crate::symbol::js_is_symbol(val) } != 0 || super::is_key(val) {
             return f64::NAN;
         }
         match spec {
@@ -299,8 +301,7 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
         // arg with `format_jsvalue` (matches Node's non-string-first
         // util.format codepath).
         let first = arg(0);
-        let first_jv = JSValue::from_bits(first.to_bits());
-        if !first_jv.is_any_string() {
+        if !crate::validators::is_string(first) {
             let mut parts: Vec<String> = Vec::with_capacity(length);
             for i in 0..length {
                 parts.push(format_jsvalue(arg(i), 0));
@@ -580,8 +581,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         ..InspectSettings::DEFAULT
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    let out = if jv.is_any_string() {
+    let out = if crate::validators::is_string(value) {
         let s = jsvalue_string_content(value).unwrap_or_default();
         styled(super::array_layout::quote_inspect_string(&s), "string")
     } else {

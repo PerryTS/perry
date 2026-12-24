@@ -501,7 +501,7 @@ mod honest_tag_tests {
 /// That is not merely slow. A timer's deadline is `now + delay`, taken per call,
 /// so 6 ms spent inside call #1 pushes call #2's deadline 6 ms later and a
 /// `setTimeout(…, 10)` written before a `setTimeout(…, 5)` fires FIRST — the
-/// `test_gap_6287_timer_batch_order` failure that blocked merge train 248.
+/// `node-suite/timers/timer-batch-order` failure that blocked merge train 248.
 ///
 /// The property is only observable on a thread that has not yet built its realm
 /// global, which is why the subject runs on its own thread: libtest may run unit
