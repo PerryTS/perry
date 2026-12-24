@@ -123,6 +123,7 @@ mod const_key_read;
 mod const_key_set_store;
 mod const_numbers;
 mod constructed_functions;
+mod copy_edge;
 mod copy_len;
 mod core_error_own;
 mod create_exact;

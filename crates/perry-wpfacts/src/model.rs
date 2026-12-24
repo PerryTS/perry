@@ -3404,6 +3404,8 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
     /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
     pub submemo_marker_sabotage: bool,
+    /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
+    pub copy_edge_sabotage: CopyEdgeSabotage,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -5600,6 +5602,20 @@ impl FuncInfo {
     pub fn gen_step(&self) -> bool {
         self.gen_proto.is_some()
     }
+}
+
+/// Negative controls (`FactsConfig::sabotage`): what `Model::rest_was_sent`
+/// takes for granted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyEdgeSabotage {
+    #[default]
+    None,
+    /// `copyedge-foreign`: an edge an inert body set aside counts as
+    /// registered.
+    Foreign,
+    /// `copyedge-late`: a member that arrived after the pop took its delta
+    /// counts as sent.
+    Late,
 }
 
 /// The order nodes leave the worklist (test-only; FIFO by default).

@@ -324,9 +324,29 @@ impl Model {
         self.sets.subset_learn(whole, &self.nodes[dst as usize].pts);
     }
 
+    /// During a pop of `src`: was `dst` sent every member of `src` that the
+    /// pop's delta does not address to it, at the edge's registration or in
+    /// an older delivery? Not so for an edge an inert body set aside
+    /// (`Act::foreign_edges`): it was never registered. Not so either once
+    /// `src` gained a member after the pop took its delta: that member is in
+    /// the set and waits in the node's new delta. (An inert body's own node
+    /// is never popped.)
+    fn rest_was_sent(&self, src: NodeId, dst: NodeId) -> bool {
+        use crate::model::CopyEdgeSabotage::{Foreign, Late};
+        debug_assert!(!self.inert_node(src), "a pop of an inert body's node");
+        let sabotage = self.copy_edge_sabotage;
+        let late = !self.nodes[src as usize].delta.is_empty();
+        let foreign = self
+            .act
+            .as_ref()
+            .is_some_and(|a| !a.foreign_edges.is_empty() && a.foreign_edges.contains(&(src, dst)));
+        (!late || sabotage == Late) && (!foreign || sabotage == Foreign)
+    }
+
     /// Every member not addressed by this pending delivery reached the
-    /// destination at registration or in an older delivery. Cardinality
-    /// proves that these are all its old members, so only handles need move.
+    /// destination at registration or in an older delivery
+    /// (`rest_was_sent`). Cardinality then proves that these are all its old
+    /// members, so only handles need move.
     pub(super) fn try_copy_delivery(
         &mut self,
         src: NodeId,
@@ -342,7 +362,11 @@ impl Model {
         let source = &self.nodes[src as usize];
         let target = &self.nodes[dst as usize];
         let len = source.pts.len();
-        if count == 0 || len.checked_sub(count) != Some(target.pts.len()) || target.dropped() {
+        if count == 0
+            || len.checked_sub(count) != Some(target.pts.len())
+            || target.dropped()
+            || !self.rest_was_sent(src, dst)
+        {
             return false;
         }
         // A marker that reads as ⊤ is delivered by `add_tokens` (DECISIONS 42),
