@@ -573,6 +573,10 @@ js_bm_padStart1	f64	i64,f64,i64,i64,f64,ptr
 js_bm_padStart2	f64	i64,f64,i64,i64,f64,f64,ptr
 js_bm_pop0	f64	i64,f64,i64,i64,ptr
 js_bm_push1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_push2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_push3	f64	i64,f64,i64,i64,f64,f64,f64,ptr
+js_bm_push4	f64	i64,f64,i64,i64,f64,f64,f64,f64,ptr
+js_bm_push5	f64	i64,f64,i64,i64,f64,f64,f64,f64,f64,ptr
 js_bm_reduce1	f64	i64,f64,i64,i64,f64,ptr
 js_bm_reduce2	f64	i64,f64,i64,i64,f64,f64,ptr
 js_bm_reduceRight1	f64	i64,f64,i64,i64,f64,ptr

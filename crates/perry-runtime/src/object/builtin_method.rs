@@ -190,6 +190,7 @@ const WEAKSET: u32 = crate::weakref::CLASS_ID_WEAKSET;
 mod byte_view;
 use byte_view::{byte_view_ok, is_byte_view_receiver_type};
 mod function_receiver;
+mod push_several;
 pub(super) use function_receiver::function_ok;
 pub(in crate::object) use function_receiver::{function_apply, function_call};
 
