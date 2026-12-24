@@ -954,6 +954,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                         && matches!(
                             mode,
                             MicrotaskDrainMode::EventLoop
+                                | MicrotaskDrainMode::BeforeExit
                                 | MicrotaskDrainMode::MicrotasksOnly
                                 | MicrotaskDrainMode::PollCallback
                         );

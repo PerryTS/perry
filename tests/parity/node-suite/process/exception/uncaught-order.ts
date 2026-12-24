@@ -55,10 +55,29 @@ const roles: Record<string, () => void> = {
     setImmediate(() => { process.nextTick(fail("t1")); process.nextTick(() => log("t2")); });
     setImmediate(() => log("immediate 2"));
   },
+  "last tick in an immediate": () => {
+    listen();
+    setImmediate(() => {
+      process.nextTick(fail("t1"));
+      process.nextTick(() => log("t2"));
+      setImmediate(() => log("next immediate"));
+    });
+  },
   "tick, no listener": () => { process.nextTick(fail("t1")); process.nextTick(() => log("never")); },
   "tick in beforeExit": () => {
     listen();
     process.once("beforeExit", () => { process.nextTick(fail("t1")); process.nextTick(() => log("t2")); });
+  },
+  "tick in beforeExit, twice": () => {
+    process.on("uncaughtException", (e: any) => log("listener", e.message));
+    let times = 0;
+    process.on("beforeExit", () => {
+      log("beforeExit", ++times);
+      if (times > 1) return;
+      process.nextTick(fail("t1"));
+      process.nextTick(() => log("t2"));
+      setImmediate(() => log("immediate"));
+    });
   },
   "rejection after a microtask": () => {
     listen();

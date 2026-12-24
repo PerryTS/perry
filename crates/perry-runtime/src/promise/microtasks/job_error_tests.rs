@@ -93,8 +93,42 @@ fn a_tick_error_outside_the_event_loop_leaves_no_job_behind() {
         let log = logged(|| {
             crate::builtins::js_queue_next_tick(job(1, true));
             crate::builtins::js_queue_next_tick(job(2, false));
-            js_promise_run_before_exit_checkpoint();
+            js_promise_run_microtasks();
         });
         assert_eq!(log, [-1, 2]);
+    });
+}
+
+#[test]
+fn a_tick_error_in_the_check_phase_waits_for_the_next_one() {
+    crate::test_support::isolated_test(|| {
+        extern "C" fn queue_ticks(_: *const ClosureHeader, _: JsThis) -> f64 {
+            crate::builtins::js_queue_next_tick(job(1, true));
+            crate::builtins::js_queue_next_tick(job(2, false));
+            0.0
+        }
+        let log = logged(|| {
+            let immediate = js_closure_alloc(crate::fn_info!(queue_ticks, 0), 0);
+            crate::timer::schedule_native_immediate(immediate as i64, &[], "Immediate");
+            crate::timer::js_event_loop_check_phase();
+            LOG.with(|log| log.borrow_mut().push(100));
+            assert_eq!(crate::timer::js_immediate_has_pending(), 1);
+            crate::timer::js_event_loop_check_phase();
+        });
+        assert_eq!(log, [-1, 100, 2]);
+    });
+}
+
+#[test]
+fn a_tick_error_after_before_exit_keeps_the_loop_alive() {
+    crate::test_support::isolated_test(|| {
+        let log = logged(|| {
+            crate::builtins::js_queue_next_tick(job(1, true));
+            js_promise_run_before_exit_checkpoint();
+            assert_eq!(js_microtasks_pending(), 1);
+            crate::timer::js_event_loop_check_phase();
+            assert_eq!(js_microtasks_pending(), 0);
+        });
+        assert_eq!(log, [-1]);
     });
 }
