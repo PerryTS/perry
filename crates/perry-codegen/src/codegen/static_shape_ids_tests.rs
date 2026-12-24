@@ -560,12 +560,14 @@ fn compatible_final_guards_preserve_allocation_identity_and_refuse_special_write
             .collect();
     });
     MODULE_FINAL_IDS.with(|m| {
-        *m.borrow_mut() = [
-            (completed, SHAPE_ID_BASE + 5),
-            (wrong_number, SHAPE_ID_BASE + 6),
-        ]
-        .into_iter()
-        .collect();
+        *m.borrow_mut() = Arc::new(
+            [
+                (completed, SHAPE_ID_BASE + 5),
+                (wrong_number, SHAPE_ID_BASE + 6),
+            ]
+            .into_iter()
+            .collect(),
+        );
     });
     install_test_ordinals();
     let (region_id, slots, r_mask) = static_region_slots(&key, &["x".into(), "m".into()], 0)
@@ -608,7 +610,7 @@ fn compatible_final_guards_preserve_allocation_identity_and_refuse_special_write
     assert!(slot_may_be_constfn(&key, 0));
     assert!(!slot_may_be_constfn(&key, 1));
     MODULE_STATIC_IDS.with(|m| m.borrow_mut().clear());
-    MODULE_FINAL_IDS.with(|m| m.borrow_mut().clear());
+    disable_static_final_shapes();
     MODULE_SEEDS.with(|m| m.borrow_mut().clear());
 }
 
