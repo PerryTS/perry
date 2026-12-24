@@ -1096,6 +1096,15 @@ pub(super) fn mark_transform_stream(stream: f64) {
 }
 
 pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> bool {
+    // A stream is ended twice when `end()` is repeated and when a pipeline both
+    // flushes an ended source and hears its `'end'`; the flush runs once.
+    if !has_truthy_hidden(stream, hidden_transform_finishing_key())
+        && (has_truthy_hidden(stream, hidden_finish_scheduled_key())
+            || has_truthy_hidden(stream, hidden_finish_emitted_key())
+            || has_truthy_hidden(stream, hidden_writable_final_invoked_key()))
+    {
+        return false;
+    }
     if transform_hidden_flush(stream).is_none() {
         if let Some(hooks) = super::native_hooks::hooks_of(stream) {
             if has_truthy_hidden(stream, hidden_transform_finishing_key()) {
