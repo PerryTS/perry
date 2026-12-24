@@ -26,7 +26,8 @@ impl Relocations {
             prefix: prefix.into(),
         }
     }
-    pub(crate) fn add_definition(&self, line: &str, map: &mut HashMap<String, String>) {
+    /// A string literal of the worker's pool, by its definition line.
+    pub(crate) fn add_literal(&self, line: &str, map: &mut HashMap<String, String>) {
         let Some(name) = line
             .strip_prefix('@')
             .and_then(|s| s.split_whitespace().next())
@@ -46,34 +47,17 @@ impl Relocations {
                 name.into(),
                 format!("{raw_string}{}", self.string_base + num),
             );
-            return;
         }
-        // Every item in these families is minted by FnCtx::ic_site_counter.
-        // The final digit run is the site, optionally followed by a role.
-        const FAMILIES: &[&str] = &[
-            "perry_ic_",
-            "perry_concat_site_",
-            "perry_regexp_site_",
-            "perry_private_site_",
-            "perry_construct_site_",
-            "perry_typed_feedback_",
-            "perry_literal_",
-            "perry_enumimg_",
-            "perry_births_",
-            "perry_accessor_candidate_",
-            "perry_const_arr_",
-            "perry_node_submod_str_",
-            "perry_typed_parse_keys_",
-            "perry_typed_shape_mask_",
-            "perry_v8_",
-        ];
-        if !FAMILIES.iter().any(|p| name.starts_with(p)) {
-            return;
-        }
+    }
+    /// A site global of the worker (`LlModule::add_site_global`), by name.
+    /// The last digit run is the site, optionally followed by a role.
+    pub(crate) fn add_site(&self, name: &str, map: &mut HashMap<String, String>) {
         let bytes = name.as_bytes();
-        let Some(end) = bytes.iter().rposition(u8::is_ascii_digit).map(|p| p + 1) else {
-            return;
-        };
+        let end = bytes
+            .iter()
+            .rposition(u8::is_ascii_digit)
+            .map(|p| p + 1)
+            .unwrap_or_else(|| panic!("site global {name} carries no site number"));
         let mut start = end;
         while start > 0 && bytes[start - 1].is_ascii_digit() {
             start -= 1;
@@ -197,7 +181,7 @@ mod empty_prefix_tests {
     fn callable_raw_constants_with_empty_prefix_are_relocated() {
         let r = Relocations::new("", 0, 0, 8);
         let mut symbols = HashMap::new();
-        r.add_definition(
+        r.add_literal(
             "@.str.3 = private unnamed_addr constant [2 x i8] c\"x\\00\"",
             &mut symbols,
         );
