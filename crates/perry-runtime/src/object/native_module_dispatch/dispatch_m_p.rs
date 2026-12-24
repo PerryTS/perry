@@ -844,7 +844,12 @@ pub(crate) unsafe fn nm_dispatch_process(ctx: &NmCtx, module_name: &str, method_
         ("process", "nextTick") => {
             // Validate the callback and forward trailing args (#3046).
             unsafe {
-                crate::process::tick_args::js_process_next_tick(arg_bits(0), pack_args_from(1))
+                let rest = if args_len > 1 {
+                    pack_args_from(1)
+                } else {
+                    std::ptr::null_mut()
+                };
+                crate::process::tick_args::js_process_next_tick(arg_bits(0), rest)
             };
             f64::from_bits(crate::value::TAG_UNDEFINED)
         }

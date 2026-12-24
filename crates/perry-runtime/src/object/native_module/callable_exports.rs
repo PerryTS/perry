@@ -142,10 +142,14 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     let info = if constructor_class.is_some() {
         &crate::closure::BOUND_NATIVE_CONSTRUCTOR_INFO
     } else {
-        &crate::closure::BOUND_METHOD_INFO
+        &crate::closure::BOUND_NATIVE_EXPORT_INFO
     };
-    let closure =
-        crate::closure::js_closure_alloc(info, 3 + u32::from(constructor_class.is_some()));
+    let captures = if constructor_class.is_some() {
+        4
+    } else {
+        crate::object::native_module_dispatch::BOUND_EXPORT_CAPTURES
+    };
+    let closure = crate::closure::js_closure_alloc(info, captures);
     let closure = scope.root_raw_mut_ptr(closure);
     closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| {
         crate::closure::js_closure_set_capture_f64(c, 0, ns.get_nanbox_f64());
@@ -159,6 +163,10 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     if let Some(class) = constructor_class {
         closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| {
             crate::closure::js_closure_set_capture_f64(c, 3, class as f64);
+        });
+    } else {
+        closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| unsafe {
+            crate::object::native_module_dispatch::set_bound_export_target(c, callable_module_name)
         });
     }
     // A bound export declared `constructable = false` is born with the
