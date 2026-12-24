@@ -169,6 +169,21 @@ fn parent_chain_packs_ctor_args(ctx: &FnCtx<'_>, parent: &str) -> bool {
     true
 }
 
+/// Does `super(...)` of `class` reach a constructor written in this module?
+fn parent_chain_has_constructor(ctx: &FnCtx<'_>, class: &perry_hir::Class) -> bool {
+    let mut parent = class.extends_name.as_deref();
+    for _ in 0..64 {
+        let Some(class) = parent.and_then(|name| ctx.classes.get(name)) else {
+            return false;
+        };
+        if class.constructor.is_some() {
+            return true;
+        }
+        parent = class.extends_name.as_deref();
+    }
+    true
+}
+
 /// Private-member guards use the receiver slot to recover the lexical class
 /// evaluation. This is compiler bookkeeping, not a JavaScript `this` access:
 /// `C.#x`, `other.#x`, and `#x in other` are legal before `super()`. The actual
@@ -653,6 +668,16 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 let result = lower_stream_super_init(ctx, base, &ptr, &len);
                 roots.release(ctx);
                 return result;
+            }
+            // A parent body inlined in an arrow stores fields without a check, as
+            // into the layout its constructor gives the receiver, and here the
+            // constructor of the receiver is another function: run the parent's own.
+            if ctx.super_called_stack.is_empty()
+                && ctx.lexical_this_uses_derived_binding.is_some()
+                && parent_chain_has_constructor(ctx, current_class)
+            {
+                let args = super_args.iter().cloned().map(perry_hir::CallArg::Expr);
+                return lower_impl(ctx, &Expr::SuperCallSpread(args.collect()), true);
             }
             let parent_name = match current_class.extends_name.as_deref() {
                 Some(s) => s.to_string(),

@@ -26,7 +26,7 @@
 //! 2. finds `let f = <arrow literal>` where the arrow is synchronous, has
 //!    only plain parameters, none of which the body writes, declares no type
 //!    parameters, has no mutable captures and no `new.target` capture, and a
-//!    single `return <expr>` body without a `super(...)` call,
+//!    single `return <expr>` body,
 //!    and where every use of `f` in the rest of the list is a direct call
 //!    with exactly the declared number of stable arguments;
 //! 3. replaces each such call with the arrow's return expression, parameters
@@ -275,11 +275,6 @@ fn arrow_candidate(
     let [Stmt::Return(Some(expr), _)] = body.as_slice() else {
         return None;
     };
-    // Whether a derived constructor calls `super()` itself or only in an arrow
-    // decides which checks of its `this` it gets.
-    if calls_super(expr) {
-        return None;
-    }
     // #10567: a param captured by a closure NESTED inside `expr` (e.g. `(f,
     // isOpt) => arr.forEach(([k, v]) => check(k, v, isOpt))`) cannot be
     // beta-reduced the way a plain read can. `rewrite_calls` clones
@@ -308,16 +303,6 @@ fn arrow_candidate(
         return None;
     }
     Some((id, params.iter().map(|p| p.id).collect(), expr.clone()))
-}
-
-/// Does `expr` call `super(...)`, nested closures aside?
-fn calls_super(expr: &Expr) -> bool {
-    if matches!(expr, Expr::SuperCall(..) | Expr::SuperCallSpread(_)) {
-        return true;
-    }
-    let mut found = false;
-    walk_expr_children(expr, &mut |child| found = found || calls_super(child));
-    found
 }
 
 /// `id` plus every local that is a plain copy of it (`let y = id;`,
@@ -1377,22 +1362,6 @@ mod tests {
             format!("{stmts:?}"),
             format!("{:?}", vec![Stmt::Expr(Expr::LocalGet(ENTITY))])
         );
-    }
-
-    /// `f = () => super(); f()` with `super()`'s value, `this`: the constructor
-    /// keeps calling it in an arrow.
-    #[test]
-    fn a_super_call_keeps_the_closure() {
-        for call in [Expr::SuperCall(vec![], 0), Expr::SuperCallSpread(vec![])] {
-            let value = Expr::Sequence(vec![call, Expr::This]);
-            let mut stmts = vec![
-                let_f(arrow(1, vec![], value, true)),
-                Stmt::Expr(call_local(F, vec![])),
-            ];
-            let before = stmts.clone();
-            reduce(&mut stmts, &mut 100);
-            assert_eq!(format!("{stmts:?}"), format!("{before:?}"));
-        }
     }
 
     /// `f(m)` where something writes `m`: the read would move to where the
