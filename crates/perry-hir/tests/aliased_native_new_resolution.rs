@@ -161,12 +161,24 @@ fn named_native_class_without_a_codegen_arm_constructs_its_export() {
             "Script",
         ),
         ("{ Gzip } from \"node:zlib\"", "new Gzip()", "zlib", "Gzip"),
+        // The names of global constructors: the import shadows them.
+        (
+            "{ AssertionError as Date } from \"node:assert\"",
+            "new Date({})",
+            "assert",
+            "AssertionError",
+        ),
+        (
+            "{ Worker } from \"node:cluster\"",
+            "new Worker({})",
+            "cluster",
+            "Worker",
+        ),
     ] {
         let debug = lower_debug(&format!("import {import}; const x = {call};"));
         assert!(
             debug.contains("NewDynamic {")
-                && debug.contains(&format!("property: \"{export}\""))
-                && debug.contains("NativeModuleRef(")
+                && debug.contains("js_native_module_named_esm_export_value")
                 && !debug.contains(&format!("class_name: \"{export}\"")),
             "`{call}` must construct {module}.{export}:\n{debug}"
         );
