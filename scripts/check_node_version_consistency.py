@@ -176,6 +176,16 @@ EXEMPTIONS: tuple[Exemption, ...] = (
         locator=_workflow_pins,
     ),
     Exemption(
+        path=".github/workflows/release-native.yml",
+        value="26",
+        major_tracks_oracle=True,
+        reason=(
+            "npm *publishing* toolchain for @perryts/native, never a test "
+            "oracle. Major literal for the same reason as release-packages.yml."
+        ),
+        locator=_workflow_pins,
+    ),
+    Exemption(
         path="benchmarks/public-baseline-config.json",
         value="v22.23.1",
         major_tracks_oracle=False,
