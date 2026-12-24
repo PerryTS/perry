@@ -876,6 +876,8 @@ pub struct CompilationContext {
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
     pub native_modules: BTreeMap<PathBuf, HirModule>,
+    /// Files that start with `"use native"`, for `native_files`.
+    pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
     /// Some module of the program uses worker_threads (imports it, names it in
     /// a string literal, or constructs a Worker). Gates worker entries named
@@ -1755,6 +1757,7 @@ impl CompilationContext {
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             native_modules: BTreeMap::new(),
+            native_files: Default::default(),
             has_build_time_execution: false,
             macro_import_stack: Vec::new(),
             reexport_pruner: Default::default(),

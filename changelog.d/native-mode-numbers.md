@@ -1,0 +1,1 @@
+- Files that start with `"use native"` can be compiled to machine code that never calls the runtime, for functions over numbers, booleans and 64-bit integers. This is unfinished and off by default: set `PERRY_NATIVE_MODE=1` to try it.

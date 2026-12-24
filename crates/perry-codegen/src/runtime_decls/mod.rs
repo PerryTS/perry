@@ -172,6 +172,8 @@ pub fn declare_phase1(module: &mut LlModule) {
     module.declare_function("js_native_abi_check_u16", I16, &[DOUBLE]);
     module.declare_function("js_native_abi_check_u32", I32, &[DOUBLE]);
     module.declare_function("js_native_abi_check_u64", I64, &[DOUBLE]);
+    module.declare_function("js_native_abi_check_bigint_u64", I64, &[DOUBLE]);
+    module.declare_function("js_native_abi_check_bigint_i64", I64, &[DOUBLE]);
     module.declare_function("js_native_abi_check_usize", I64, &[DOUBLE]);
     module.declare_function("js_native_abi_check_isize", I64, &[DOUBLE]);
     module.declare_function("js_native_abi_materialize_i64", DOUBLE, &[I64]);

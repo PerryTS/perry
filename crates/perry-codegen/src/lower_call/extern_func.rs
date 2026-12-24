@@ -545,6 +545,29 @@ pub(super) fn lower_manifest_param(
             lowered.push(raw);
             arg_types.push(I64);
         }
+        NativeAbiType::BigU64 | NativeAbiType::BigI64 => {
+            let is_signed = matches!(descriptor, NativeAbiType::BigI64);
+            let (helper, range) = match is_signed {
+                true => ("js_native_abi_check_bigint_i64", "bigint_i64_range"),
+                false => ("js_native_abi_check_bigint_u64", "bigint_u64_range"),
+            };
+            let raw = ctx.block().call(I64, helper, &[(DOUBLE, val)]);
+            let native = match is_signed {
+                true => LoweredValue::i64(raw.clone()),
+                false => LoweredValue::u64(raw.clone()),
+            };
+            record_native_abi_param(
+                ctx,
+                descriptor,
+                js_argument_index,
+                abi_slot_index,
+                &native,
+                Some((helper, range)),
+                "bigint.checked",
+            );
+            lowered.push(raw);
+            arg_types.push(I64);
+        }
         NativeAbiType::ISize => {
             let raw = ctx
                 .block()
@@ -1217,6 +1240,21 @@ pub fn try_lower_extern_func_call(
             return Ok(Some(double_literal(f64::from_bits(
                 crate::nanbox::TAG_UNDEFINED,
             ))));
+        } else if let Some(descriptor @ (NativeAbiType::BigU64 | NativeAbiType::BigI64)) =
+            manifest_ret
+        {
+            ctx.pending_declares.push((name.clone(), I64, arg_types));
+            let raw = ctx.block().call(I64, name, &arg_slices);
+            let (birth, lowered) = match descriptor {
+                NativeAbiType::BigI64 => ("js_bigint_from_i64", LoweredValue::i64(raw.clone())),
+                _ => ("js_bigint_from_u64", LoweredValue::u64(raw.clone())),
+            };
+            record_native_abi_return(ctx, descriptor, &lowered, name);
+            let big = ctx.block().call(I64, birth, &[(I64, &raw)]);
+            return Ok(Some(crate::expr::nanbox_inline::nanbox_bigint_inline(
+                ctx.block(),
+                &big,
+            )));
         } else if returns_i64_str {
             // C function returns a raw i64 that is a *StringHeader address.
             // Declare as I64 (matching the C ABI — x0 on ARM64, rax on

@@ -429,7 +429,8 @@ fn compile_target(
         Vec::new()
     };
 
-    let ffi_functions = codegen_inputs::ffi_functions(&ctx);
+    let mut ffi_functions = codegen_inputs::ffi_functions(&ctx);
+    ffi_functions.extend(super::native_files::signatures(&ctx));
 
     // #1110 (follow-up): every loaded `perry.nativeLibrary` static
     // archive carries unresolved references to `perry_ffi_promise_new`
@@ -997,6 +998,11 @@ fn compile_target(
         &parse_cache,
         verbose,
     )?;
+
+    for path in super::native_files::write_objects(&ctx, target.as_deref(), &object_output_dir)? {
+        obj_cleanup_paths.push(path.clone());
+        obj_paths.push(path);
+    }
 
     if let Some(ui) = web_ui {
         *ui = ctx.needs_ui;
