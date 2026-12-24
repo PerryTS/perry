@@ -518,20 +518,15 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
     // does NOT produce a key with `type === undefined`. jsonwebtoken's sign()
     // relies on this — it `try { createPrivateKey(secret) } catch { createSecretKey(...) }`,
     // so a string HMAC secret must make createPrivateKey throw to reach the
-    // createSecretKey fallback. Accept only inputs we can classify as a real
-    // private key, or that carry a PEM `-----BEGIN ... PRIVATE KEY-----` header
-    // (covers encrypted / DER-in-PEM forms the surrogate parsers may not cover);
-    // reject everything else.
-    let unusable = !pem.contains("PRIVATE KEY") || is_sec1_without_curve(&pem);
-    if asym_type.is_none() && unusable {
+    // createSecretKey fallback. So must a PEM header around a key Perry cannot
+    // read: such a key fails in every later use.
+    let Some(asym_type) = asym_type else {
         // The text may be a secret of another kind.
         drop(pem);
         throw_key_refusal(UNSUPPORTED_KEY);
-    }
+    };
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-    if let Some(asym_type) = asym_type {
-        mark_keyobject_string(ptr, KeyKind::Private, asym_type);
-    }
+    mark_keyobject_string(ptr, KeyKind::Private, asym_type);
     ptr
 }
 
