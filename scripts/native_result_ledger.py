@@ -215,6 +215,7 @@ KINDS = {
     "NR_GCPTR",
     "NR_NULLABLE_GCPTR",
     "NR_HANDLE_ID",
+    "NR_REFERENCE",
     "NR_JS_VALUE",
 }
 RET_RE = re.compile(r"\bret:\s*(NR_[A-Z0-9_]+)\b")
