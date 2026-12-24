@@ -1424,7 +1424,9 @@ fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f6
     let stream = scope.root_nanbox_f64(stream);
     let chunk = scope.root_nanbox_f64(chunk);
     let encoding = scope.root_nanbox_f64(encoding);
-    if !has_truthy_hidden(stream.get_nanbox_f64(), hidden_writable_object_mode_key()) {
+    if encoding.get_nanbox_u64() != TAG_UNDEFINED
+        && !has_truthy_hidden(stream.get_nanbox_f64(), hidden_writable_object_mode_key())
+    {
         validate_write_encoding(chunk.get_nanbox_f64(), encoding.get_nanbox_f64());
     }
     let (stream, chunk, encoding) = (
