@@ -2098,15 +2098,6 @@
    "why": "Stores the address of the fn process_stdio_value (process.rs:761-764); code address."
   },
   {
-   "file": "crates/perry-runtime/src/timer/mock.rs",
-   "names": [
-    "MOCK_TIMERS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Mock-timer callbacks and args (raw closure pointers, JS values) from any thread while mocking is on; entries naming freed memory are dropped at thread exit.",
-   "hook": "release_mock_timers_in_freed_ranges"
-  },
-  {
    "file": "crates/perry-runtime/src/typed_feedback.rs",
    "names": [
     "REGISTRY"
