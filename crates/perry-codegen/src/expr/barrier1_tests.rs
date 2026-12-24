@@ -52,6 +52,7 @@ fn field(key: &str, slot: u32, kind_mask: u16) -> FactsField {
         declared: false,
         reserved: false,
         adds_past_hole: false,
+        cedes_slot: false,
         fns: Vec::new(),
         classes: Vec::new(),
         nullable: false,

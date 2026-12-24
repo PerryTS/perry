@@ -1912,6 +1912,7 @@ fn elision_for(
                     declared: f.declared,
                     reserved: f.reserved,
                     adds_past_hole: f.adds_past_hole,
+                    cedes_slot: f.cedes_slot,
                     rep: facts_rep(f.rep),
                     rest: f.rest,
                 })
