@@ -246,3 +246,30 @@ fn headers_and_form_iterators_hold_strings() {
         assert_ne!(kinds(&src, "[]") & K::STRING, 0, "{o}");
     }
 }
+
+/// A stream the runtime makes holds what it puts there: a Blob's and a
+/// buffered body Uint8Arrays (File API 3.3.4, Fetch 5.2). The body of a
+/// Response over a stream is that stream.
+#[test]
+fn the_runtimes_streams_hold_their_chunks() {
+    for stream in [
+        "new Blob([\"ab\"]).stream()",
+        "new Response(\"ab\").body",
+        "new Response(\"ab\").clone().body",
+    ] {
+        let src = format!("function mk(): any {{ return {stream}; }}\nasync function f() {{\n  const r = await mk().values().next();\n  console.log(r.value);\n}}\nf();\n");
+        assert_ne!(kinds(&src, "value") & K::OBJECTS, 0, "{stream}");
+    }
+    let src = "async function f() {\n  const s: any = new ReadableStream({ start(c) { c.enqueue([1]); c.close(); } });\n\
+               s.mark = \"m\";\n  const b: any = new Response(s).body;\n  console.log(b.mark);\n\
+               const r = await b.values().next();\n  console.log(r.value);\n}\nf();\n";
+    assert_ne!(kinds(src, "mark") & K::STRING, 0);
+    assert_ne!(kinds(src, "value") & K::ARRAY, 0);
+    // The read `r.body` of a Response the HIR knows, which it folds.
+    let src = "async function f() {\n  const r = new Response(\"ab\");\n  const s: any = r.body;\n\
+               const x = await s.getReader().read();\n  console.log(x.value);\n}\nf();\n";
+    assert_ne!(kinds(src, "value") & K::OBJECTS, 0);
+    let src = "const s: any = new ReadableStream({ start(c) { c.close(); } });\ns.mark = \"m\";\n\
+               const r = new Response(s);\nconst b: any = r.body;\nconsole.log(b.mark);\n";
+    assert_ne!(kinds(src, "mark") & K::STRING, 0);
+}
