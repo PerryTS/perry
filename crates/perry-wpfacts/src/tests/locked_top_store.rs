@@ -14,7 +14,7 @@ use super::*;
 fn sites(pf: &ProgramFacts, key: &str, call: bool) -> Vec<Verdict> {
     pf.sites
         .iter()
-        .filter(|s| s.key == key && s.is_call == call)
+        .filter(|s| s.key == key && s.is_call == call && !s.access.is_store())
         .map(|s| s.verdict.clone())
         .collect()
 }
