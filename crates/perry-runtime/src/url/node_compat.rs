@@ -742,21 +742,78 @@ pub extern "C" fn js_url_format(value: f64, options: f64) -> f64 {
     if !is_url_object_shape(obj) {
         return create_string_f64(&legacy_format_from_object(value));
     }
-    let mut out = object_prop_string(obj, "href");
+    let mut href = object_prop_string(obj, "href");
     if let Some(opts) = object_from_f64(options) {
-        let false_bits = 0x7FFC_0000_0000_0003u64;
-        if object_prop_f64(opts, "search").to_bits() == false_bits {
-            if let Some(idx) = out.find('?') {
-                out.truncate(idx);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let opts = scope.root_raw_mut_ptr(opts);
+        // An option that is undefined or null keeps its default; any other
+        // value counts by its truth.
+        let option = |name: &str, default: bool| {
+            let value = opts.with_mut_ptr(|opts: *mut ObjectHeader| object_prop_f64(opts, name));
+            let kind = crate::value::JSValue::from_bits(value.to_bits());
+            match kind.is_undefined() || kind.is_null() {
+                true => default,
+                false => crate::value::js_is_truthy(value) != 0,
             }
-        }
-        if object_prop_f64(opts, "fragment").to_bits() == false_bits {
-            if let Some(idx) = out.find('#') {
-                out.truncate(idx);
-            }
-        }
+        };
+        let shown = UrlParts {
+            fragment: option("fragment", true),
+            unicode: option("unicode", false),
+            search: option("search", true),
+            auth: option("auth", true),
+        };
+        href = format_whatwg_href(&href, &shown);
     }
-    create_string_f64(&out)
+    create_string_f64(&href)
+}
+
+/// The options of `url.format(URL, options)`.
+struct UrlParts {
+    fragment: bool,
+    unicode: bool,
+    search: bool,
+    auth: bool,
+}
+
+/// `href`, a serialized WHATWG URL, with only the parts `shown` keeps.
+fn format_whatwg_href(href: &str, shown: &UrlParts) -> String {
+    let (rest, fragment) = href.split_at(href.find('#').unwrap_or(href.len()));
+    let (rest, search) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let mut out = String::with_capacity(href.len());
+    // Only `//` right after the scheme starts an authority.
+    match rest.split_once(':') {
+        Some((scheme, after)) if after.starts_with("//") => {
+            let (authority, path) =
+                after[2..].split_at(after[2..].find('/').unwrap_or(after.len() - 2));
+            let (auth, host) = authority.split_at(authority.rfind('@').map_or(0, |at| at + 1));
+            out.push_str(scheme);
+            out.push_str("://");
+            if shown.auth {
+                out.push_str(auth);
+            }
+            // The `:` inside the brackets of an IPv6 host is no port.
+            let port = host.rfind(':').filter(|&at| !host[at..].contains(']'));
+            let (name, port) = host.split_at(port.unwrap_or(host.len()));
+            match shown
+                .unicode
+                .then(|| idna_domain_to_unicode(name))
+                .flatten()
+            {
+                Some(name) if !host.starts_with('[') => out.push_str(&name),
+                _ => out.push_str(name),
+            }
+            out.push_str(port);
+            out.push_str(path);
+        }
+        _ => out.push_str(rest),
+    }
+    if shown.search {
+        out.push_str(search);
+    }
+    if shown.fragment {
+        out.push_str(fragment);
+    }
+    out
 }
 
 const LEGACY_URL_KEYS: [&str; 12] = [

@@ -3,6 +3,7 @@
 //! Routes Proxy traps, integer-indexed exotics, exotic expando cells, and
 //! the ordinary receiver-aware `[[Set]]` walk.
 
+use super::primitive_base::{put_on_primitive, PrimitiveBase};
 use super::*;
 use crate::codegen_abi::LayoutWord;
 
@@ -53,6 +54,7 @@ pub extern "C" fn js_put_value_set(
     // A Number target with clear top 16 bits (a denormal, or +0) is not a
     // raw object pointer: see `number_receiver_for_dispatch`.
     let same_receiver = target.to_bits() == receiver.to_bits();
+    let given_target = target;
     let target = crate::value::addr_class::number_receiver_for_dispatch(target);
     let receiver = if same_receiver { target } else { receiver };
     // Short strings and heap strings name the same property. Reuse the
@@ -128,10 +130,6 @@ pub extern "C" fn js_put_value_set(
         // The preceding arm's String key cannot hit this lane: named-field
         // misses continue straight to their key-add proof below.
         return stored;
-    } else if target_bits == receiver.to_bits() {
-        if let Some(value) = crate::array::try_append(target, key, value) {
-            return value;
-        }
     }
     let (target, key, value, receiver) = {
         let mut refreshed = None;
@@ -197,6 +195,18 @@ pub extern "C" fn js_put_value_set(
     let property_key = property_key_handle.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let receiver = receiver_handle.get_nanbox_f64();
+
+    if same_receiver && target.to_bits() & !POINTER_MASK != POINTER_TAG {
+        // A Number is not a heap value: the one given is still current.
+        let base = if crate::JSValue::from_bits(given_target.to_bits()).is_number() {
+            given_target
+        } else {
+            target
+        };
+        if let Some(kind) = PrimitiveBase::of(base) {
+            return put_on_primitive(kind, base, property_key, value, strict);
+        }
+    }
 
     let (target, property_key, value, receiver) = if target.to_bits() == receiver.to_bits()
         && target.to_bits() & !POINTER_MASK == POINTER_TAG
@@ -345,6 +355,11 @@ pub extern "C" fn js_put_value_set(
 
     if target_bits == TAG_NULL || target_bits == TAG_UNDEFINED {
         return throw_nullish_base_access(target_bits, property_key, true);
+    }
+    // A Symbol is the one primitive that is a heap pointer.
+    if target.to_bits() == receiver.to_bits() && unsafe { crate::symbol::js_is_symbol(target) } != 0
+    {
+        return put_on_primitive(PrimitiveBase::Symbol, target, property_key, value, strict);
     }
     let ok = if lookup(target).is_some() {
         // A proxy in the prototype chain is the [[Set]] target, but the
@@ -699,6 +714,11 @@ fn checked_atom_set(target: f64, atom: u64, hash: u64, value: f64) -> (f64, u64,
 /// the complete resolution, then the keyed store.
 #[inline(never)]
 fn set_dynamic_unresolved(target: f64, key: f64, value: f64, strict: i32) -> f64 {
+    // A Number key on an array or a typed array is an index, answered before
+    // the ordinary-object steps below read the receiver as an ObjectHeader.
+    if let Some(stored) = dense_array::try_set(target, key, value, target) {
+        return stored;
+    }
     let dir = crate::object::shapes::ordinary_dir_addr();
     let Some((atom, hash)) =
         (unsafe { crate::object::layout_probe::keyed_complete(dir, key.to_bits()) })
@@ -744,24 +764,10 @@ fn set_dynamic_after(
             None => (target, f64::from_bits(atom), value),
         },
         KeyedStore::Complete(key) => (target, f64::from_bits(key), value),
-        KeyedStore::Unresolved => {
-            // A Number key on a typed array is its numeric index, answered
-            // before the ordinary-object steps below read the receiver as an
-            // ObjectHeader. (A string or symbol key is never a Number key.)
-            if (target.to_bits() & !POINTER_MASK) == POINTER_TAG
-                && let Some(stored) = crate::typedarray_props::typed_array_store_number_key(
-                    (target.to_bits() & POINTER_MASK) as usize,
-                    key,
-                    value,
-                )
-            {
-                return stored;
-            }
-            match unsafe { store_minting_key(target, key, value) } {
-                Ok(stored) => return stored,
-                Err(operands) => operands,
-            }
-        }
+        KeyedStore::Unresolved => match unsafe { store_minting_key(target, key, value) } {
+            Ok(stored) => return stored,
+            Err(operands) => operands,
+        },
     };
     set_dynamic_complete(target, key, value, strict)
 }

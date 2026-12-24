@@ -1271,6 +1271,17 @@ const fn byte_type_infos() -> [GcTypeInfo; MALLOC_KIND_BUCKET_COUNT] {
 
 pub(super) static GC_TYPE_INFO_BY_ID: [GcTypeInfo; MALLOC_KIND_BUCKET_COUNT] = byte_type_infos();
 
+// Compiled code keeps addresses of byte cells across collections (the held
+// typed arrays, R-TA-HOLD, and those of a constant length, R-TA-LEN-CONST).
+const _: () = {
+    let infos = byte_type_infos();
+    let mut kind = 0usize;
+    while kind < infos.len() {
+        assert!(!(is_byte_family_type(kind as u8) && infos[kind].movable));
+        kind += 1;
+    }
+};
+
 /// One `GcTypeInfo` for every buffer-family flavor: the flavors differ only in
 /// the brand the type byte carries, never in layout, tracing or lifetime.
 const fn buffer_family_type_info(type_id: u8, name: &'static str) -> GcTypeInfo {
@@ -1281,7 +1292,7 @@ const fn buffer_family_type_info(type_id: u8, name: &'static str) -> GcTypeInfo 
         true,
         GcRewriteDescriptorKind::Buffer,
         GcLayoutSlotKind::None,
-        false,
+        crate::codegen_abi::BYTE_CELLS_MOVE,
         GcExternalBytePolicy::InlinePayload,
         GcLargeObjectPolicy::ArenaWhenOverThreshold,
         false,

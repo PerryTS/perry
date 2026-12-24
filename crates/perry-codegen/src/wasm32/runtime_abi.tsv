@@ -422,7 +422,7 @@ js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
 js_async_module_configure	void	i64,i64,i64,i64,i64,i64
 js_async_module_entry	void	i64
-js_async_module_entry_reporting	void	i64
+js_async_module_entry_reporting	void	i64,i32s
 js_async_module_import	f64	i64
 js_async_module_require	void	i64
 js_async_module_visit	void	i64,i64,i64
@@ -772,8 +772,12 @@ js_bun_gc	f64	f64
 js_bun_generate_heap_snapshot	f64	f64,f64
 js_bun_glob_new	f64	f64
 js_bun_hash	f64	f64,f64
-js_bun_http_request_from_json	f64	ptr,ptr,usize
+js_bun_http_body_cancel	void	f64
+js_bun_http_body_read	ptr	f64
+js_bun_http_body_take	i32s	ptr,ptr,ptr
+js_bun_http_request_from_json	f64	ptr,ptr,usize,f64
 js_bun_http_response_body_error	f64	f64
+js_bun_http_response_reader	f64	f64
 js_bun_http_response_snapshot_json	ptr	f64
 js_bun_jsc_heap_stats	f64	f64
 js_bun_platform_enabled	i32s	
@@ -871,6 +875,7 @@ js_class_capture_value_for_receiver	f64	f64,i32u,i32u
 js_class_capture_value_or	f64	i32u,i32u,f64
 js_class_computed_field_key	f64	f64,i32u,ptr,usize
 js_class_constructor_called	f64	ptr,i64
+js_class_constructor_home	f64	i32u
 js_class_direct_method_owner	f64	f64,i32u
 js_class_env_current	f64	f64,i32u
 js_class_env_evaluate	void	i32u,f64,f64
@@ -2328,6 +2333,7 @@ js_native_call_method_str_key	f64	f64,i64,ptr,usize
 js_native_call_method_text	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_call_method_value	f64	f64,f64,ptr,usize
 js_native_call_method_value_apply	f64	f64,f64,i64
+js_native_call_method_value_apply_text	f64	f64,f64,i64,ptr
 js_native_call_method_value_text	f64	f64,f64,ptr,usize,ptr
 js_native_call_value	f64	f64,i64,ptr,usize
 js_native_handle_dispose	i32s	f64
@@ -3567,7 +3573,7 @@ js_readable_stream_pipe_through_validate	f64	f64,f64,f64,f64
 js_readable_stream_pipe_to	ptr	f64,f64,f64
 js_readable_stream_subclass_init	f64	f64,ptr,usize
 js_readable_stream_tee	f64	f64
-js_readable_stream_values	f64	f64
+js_readable_stream_values	f64	f64,f64
 js_reader_cancel	ptr	f64,f64
 js_reader_closed	ptr	f64
 js_reader_read	ptr	f64
@@ -4414,6 +4420,8 @@ js_text_encoding_stream_new	f64
 js_this_coerce_sloppy	f64	f64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
+js_thread_global_read_refused	void	f64,ptr,i32u
+js_thread_global_write_refused	void	ptr,i32u
 js_thread_has_pending	i32s	
 js_thread_parallel_filter	f64	f64,f64
 js_thread_parallel_filter_with_literals	f64	f64,f64,i64
@@ -5399,6 +5407,7 @@ perry_component_frame_task_ready	i32s	ptr
 perry_component_frame_task_resume	i32s	ptr,ptr,ptr
 perry_component_frame_u64	i32u	ptr,i64
 perry_create_family	f64	ptr,f64
+perry_current_agent	i64	
 perry_date_install_host_timezone_v1	i32u	ptr
 perry_date_timezone_changed_v1	void	
 perry_debug_trace_init	void	i64,ptr,i64

@@ -241,7 +241,7 @@ macro_rules! check_field {
     // a literal family keeps its late keys and names class 0, so its objects
     // carry the family descriptor word of the proven class instead, or, after
     // an out-of-order optional fill, a sibling of it (the same keys at the
-    // same slots in another order).
+    // same slots in another order, and what the object steps to from there).
     //
     // R-DEL-HOLE (FAM-SLOT) and R-WORD-UNSTABLE: a class with a literal
     // family is admitted by the family alone, with or without the object's
@@ -252,7 +252,11 @@ macro_rules! check_field {
     // object. An object that carries the class id on an ordinary record was
     // born off the family (its delete compacts, its late keys take the next
     // free slot) and is refused.
-    let admitted = ids.iter().any(|&c| is_on_class(cid, word, c));
+    // The siblings are asked last: a shape seen for the first time is walked.
+    let admitted = ids.iter().any(|&c| {
+        crate::object::layout_desc::word_is_class_family_layout(word, c)
+            || (c == cid && !crate::object::layout_desc::class_has_literal_family(c))
+    }) || ids.iter().any(|&c| is_on_class(cid, word, c));
     if !admitted {
         field_failure!(site, key, key_name,
             "F4 receiver set",

@@ -1548,6 +1548,8 @@ fn elision_for(
                     min_len: o.min_len,
                     exact_len: o.exact_len,
                     fixed_len: o.fixed_len,
+                    // Of this module; `module_options` keeps it for the entry.
+                    entry_born: o.birth_module.as_deref() == Some(path),
                     allocations: o.allocations.clone(),
                     named: o.named,
                 },
@@ -1572,6 +1574,11 @@ fn elision_for(
                 || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("undefnum"))
         {
             out.undef_number_inputs.insert(*id);
+        }
+        if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM | prim::UNDEF {
+            if let Some(range) = b.int_range {
+                out.undef_integer_ranges.insert(*id, range);
+            }
         }
         // The negative control `numinput` claims a Number binding for
         // anything that may hold a Number.

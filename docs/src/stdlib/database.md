@@ -96,9 +96,17 @@ write to the database throws. `stmt.pluck()` returns only the first column,
 `stmt.expand()` an object per table and `stmt.raw()` an array; each takes
 `false` to turn it off. `stmt.bind()` sets the values of every later call.
 
+`db.defaultSafeIntegers()` makes statements prepared later return `BigInt`, as
+`stmt.safeIntegers()` does for one. `db.unsafeMode()` allows writes during an
+iteration, and SQL that changes SQLite's own tables. Both take `false` to turn
+them off.
+
+`db.serialize()` returns the database as a `Buffer` with the content of a
+database file. Write it to a file to open it: `new Database()` does not take a
+`Buffer`. `db.loadExtension(path)` loads a compiled SQLite extension.
+
 These methods of a database are not implemented, and a call throws `TypeError`:
-`explain`, `backup`, `serialize`, `function`, `aggregate`, `table`,
-`loadExtension`, `defaultSafeIntegers` and `unsafeMode`.
+`explain`, `backup`, `function`, `aggregate` and `table`.
 
 ### Experimental better-sqlite3 classes
 

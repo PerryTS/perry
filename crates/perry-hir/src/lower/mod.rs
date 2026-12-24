@@ -155,6 +155,7 @@ mod definition_closures;
 mod late_capture_cells;
 mod loop_head_cells;
 pub(crate) mod shared_mutable_capture;
+pub use shared_mutable_capture::receiver_local_call;
 pub(crate) mod type_widening;
 pub(crate) mod unrebound_params;
 pub(crate) use closure_analysis::*;
@@ -263,6 +264,7 @@ mod typed_for_of_admission_tests;
 mod wtf8_key_tests;
 
 pub(crate) mod dynamic_eval;
+mod early_class_use;
 
 #[cfg(feature = "native-frontend-host")]
 mod native_script_completion;

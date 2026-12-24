@@ -308,7 +308,11 @@ runtime_layout!(INCOMING_MESSAGE, 0x53490009, 0, &raw const INCOMING_MESSAGE_PRO
     NP_SYMBOL_K_ABORT_SIGNAL_DETACHED: (prim(bool)) @ incoming_slot::K_ABORT_SIGNAL_DETACHED,
     // The first listener's (EventEmitter).
     NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT => OPT,
-], realm = ["node:http.IncomingMessage", "node:http.IncomingMessage.prototype"]);
+], realm = [
+    "node:http.IncomingMessage",
+    "node:http.IncomingMessage.prototype",
+    "node:http2.Http2ServerRequest.prototype"
+]);
 
 // node:http.Server stores its HTTP options, calls net.Server, then installs
 // the request and transport listeners and its remaining fields.

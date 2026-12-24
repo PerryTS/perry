@@ -122,6 +122,7 @@ pub(crate) mod index_entry;
 #[cfg(test)]
 mod index_method_clone_tests;
 mod indexed_method_artifacts;
+pub(crate) mod int_arg;
 mod integer_contract;
 #[cfg(test)]
 mod literal_method_this_tests;
@@ -245,7 +246,7 @@ pub use opts::{
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
 pub(crate) use spec_abi::{
-    spec_abi_enabled, spec_entry_name, spec_function_name, SpecDispatch, SpecFnPlan,
+    is_spec_entry, spec_abi_enabled, spec_entry_name, spec_function_name, SpecDispatch, SpecFnPlan,
 };
 pub(crate) use typed_abi::{
     emit_typed_arg_guard, emit_typed_arg_to_raw, emit_typed_f64_guard, emit_typed_i1_guard,
@@ -494,6 +495,7 @@ fn lower_module(
     // (`perry_null_guard_zero_<prefix>`) — split units export it strong on
     // ELF/COFF, exactly like the string constants above.
     llmod.add_internal_global(&llmod.null_guard_global(), crate::types::I32, "0");
+    crate::expr::ta_hold::define_empty_cell(&mut llmod, &module_prefix);
 
     // Imports are no longer a hard error — Phase F.1 supports multi-
     // module compilation. Cross-module function CALLS via ExternFuncRef
@@ -1093,7 +1095,7 @@ fn lower_module(
         llmod.declare_function(
             "js_async_module_entry_reporting",
             crate::types::VOID,
-            &[I64],
+            &[I64, I32],
         );
         for prefix in opts.dynamic_import_path_to_prefix.values() {
             if !prefix.starts_with("__node_submod__") && !prefix.starts_with("__native_mod__") {

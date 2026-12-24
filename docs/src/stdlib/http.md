@@ -180,6 +180,11 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code.
 - TLS options of an `https.Agent` win over the same options of the request.
+- A `secureContext` replaces the options that `tls.createSecureContext` takes, such
+  as `ca`, `cert`, `key` and the versions: the same options beside it do nothing.
+- `minVersion`, `maxVersion`, `secureProtocol`, `tls.DEFAULT_MIN_VERSION` and
+  `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
+  1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
 
 `socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
 receives have an `issuerCertificate`: the issuer among the certificates the
@@ -263,6 +268,19 @@ server's. So do not rely on `SNICallback` to refuse clients.
 Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
+
+### `http2.connect(url)` and `session.request(headers)`
+
+A request stream reads and writes piece by piece, as in Node: each `write()`
+goes out when it is called, `write()` returns `false` and `'drain'` follows when
+the server does not keep up, and each `'data'` arrives as the server sends it. A
+paused reader holds the server back, so an unread response does not fill the
+memory. A reset gives `'aborted'` and, for a code other than `NO_ERROR` and
+`CANCEL`, an `'error'`, after the data that came before it.
+
+`server.close()` lets the open streams and the clients still in the TLS
+handshake finish. Not supported: `setMaxListeners()` keeps no limit, and a
+session `'error'` that nobody listens to does not end the program.
 
 ### WebSocket upgrade — `Server.on('upgrade', (req, wsId, head) => …)`
 

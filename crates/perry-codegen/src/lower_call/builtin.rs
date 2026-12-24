@@ -94,74 +94,37 @@ fn adopt_two_leading_args_discard_rest<'a>(
     Ok((v0, v1))
 }
 
-/// The shared argument shape of `new ReadableStream` / `WritableStream` /
-/// `TransformStream`: a first argument that is either an inline literal whose
-/// named members are callbacks (`start`, `pull`, ...) or any runtime value
-/// standing for the underlying source/sink/transformer, followed by
-/// `extra_count` strategy arguments.
-///
-/// #11789 sweep: every callback and strategy is lowered and rooted FIRST, in
-/// source order, each across the ones after it (each callback is a closure
-/// allocation), and they are read back together below the last. Returns, in
-/// `names` order, each named callback (`undefined` when absent), the runtime
-/// source object when the first argument was not a literal, and the strategy
-/// arguments that were present. The literal is only ANALYSED before anything
-/// is lowered.
+/// The first arguments of `new ReadableStream` / `WritableStream` /
+/// `TransformStream`: the underlying source, sink or transformer (`undefined`
+/// when absent), then one strategy per entry of `defaults`. The object is
+/// passed whole, a literal too: it is `this` of its callbacks.
 fn lower_stream_ctor_args(
     ctx: &mut FnCtx<'_>,
     args: &[Expr],
-    names: &[&str],
-    extra_count: usize,
-) -> Result<(Vec<String>, Option<String>, Vec<Option<String>>)> {
-    let props_opt = match args.first() {
-        Some(first) => extract_options_fields(ctx, first),
-        None => None,
-    };
-    let mut group =
-        rooting::open_rooted_group(props_opt.as_ref().map_or(1, Vec::len) + extra_count);
-    // (name index | None for a discarded member, root)
-    let mut member_roots: Vec<(Option<usize>, usize)> = Vec::new();
-    let mut object_root: Option<usize> = None;
-    let extras: Vec<&Expr> = args.iter().skip(1).take(extra_count).collect();
-    match (&props_opt, args.first()) {
-        (Some(props), _) => {
-            for (i, (k, vexpr)) in props.iter().enumerate() {
-                let collects = !extras.is_empty()
-                    || rooting::any_operand_may_collect(
-                        ctx,
-                        props[i + 1..].iter().map(|(_, later)| later),
-                    );
-                let root = group.lower(ctx, vexpr, collects)?;
-                member_roots.push((names.iter().position(|n| *n == k.as_str()), root));
-            }
-        }
-        (None, Some(first)) => {
-            object_root = Some(group.lower(ctx, first, !extras.is_empty())?);
-        }
-        (None, None) => {}
-    }
-    let mut extra_roots: Vec<usize> = Vec::with_capacity(extras.len());
-    for (i, extra) in extras.iter().enumerate() {
-        let collects = rooting::any_operand_may_collect(ctx, extras[i + 1..].iter().copied());
-        extra_roots.push(group.lower(ctx, extra, collects)?);
-    }
-    let undef = || double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-    let mut named: Vec<String> = names.iter().map(|_| undef()).collect();
-    for (slot, root) in member_roots {
-        if let Some(slot) = slot {
-            named[slot] = group.reread(ctx, root)?;
-        }
-    }
-    let object = match object_root {
-        Some(root) => Some(group.reread(ctx, root)?),
-        None => None,
-    };
-    let mut extra_values: Vec<Option<String>> = vec![None; extra_count];
-    for (i, root) in extra_roots.into_iter().enumerate() {
-        extra_values[i] = Some(group.reread(ctx, root)?);
-    }
+    defaults: &[f64],
+) -> Result<Vec<String>> {
+    let count = 1 + defaults.len();
+    let mut group = rooting::open_rooted_group(count);
+    let used = &args[..args.len().min(count)];
+    let roots = (0..used.len())
+        .map(|i| {
+            let collects = rooting::any_operand_may_collect(ctx, used[i + 1..].iter());
+            group.lower(ctx, &used[i], collects)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut values = roots
+        .into_iter()
+        .map(|root| group.reread(ctx, root))
+        .collect::<Result<Vec<_>>>()?;
     group.release(ctx);
-    Ok((named, object, extra_values))
+    let undefined = f64::from_bits(crate::nanbox::TAG_UNDEFINED);
+    let absent = std::iter::once(&undefined).chain(defaults);
+    values.extend(
+        absent
+            .skip(values.len())
+            .map(|value| double_literal(*value)),
+    );
+    Ok(values)
 }
 
 /// The Blob constructor's steps before it reads an option
@@ -1361,37 +1324,16 @@ pub(super) fn lower_builtin_new<'a>(
         // objects accept `start` / `pull` / `cancel` / `write` / `close` /
         // `abort` / `transform` / `flush` callbacks; missing ones are passed
         // as TAG_UNDEFINED so the runtime can no-op cleanly.
+        // The runtime takes each strategy as a highWaterMark number or as a
+        // strategy object, and reads highWaterMark and size() from it.
         "ReadableStream" => {
-            // #11789 sweep: the callbacks (each a closure allocation) and the
-            // strategy are lowered and rooted in source order, each across the
-            // ones after it, and read back together below the last.
-            let (named, source_object, extra) =
-                lower_stream_ctor_args(ctx, args, &["start", "pull", "cancel", "type"], 1)?;
-            let [start, pull, cancel, source_type]: [String; 4] =
-                named.try_into().expect("four named stream options");
-            let strategy = extra[0]
-                .clone()
-                .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-            if let Some(source) = source_object {
-                let h = ctx.block().call(
-                    DOUBLE,
-                    "js_readable_stream_new_from_source_object",
-                    &[(DOUBLE, &source), (DOUBLE, &strategy)],
-                );
-                return Ok(Some(h));
-            }
-            let h = ctx.block().call(
+            let undefined = f64::from_bits(crate::nanbox::TAG_UNDEFINED);
+            let values = lower_stream_ctor_args(ctx, args, &[undefined])?;
+            Ok(Some(ctx.block().call(
                 DOUBLE,
-                "js_readable_stream_new_with_strategy_and_source_type",
-                &[
-                    (DOUBLE, &start),
-                    (DOUBLE, &pull),
-                    (DOUBLE, &cancel),
-                    (DOUBLE, &strategy),
-                    (DOUBLE, &source_type),
-                ],
-            );
-            Ok(Some(h))
+                "js_readable_stream_new_from_source_object",
+                &[(DOUBLE, &values[0]), (DOUBLE, &values[1])],
+            )))
         }
 
         "WritableStream" => {
@@ -1404,77 +1346,26 @@ pub(super) fn lower_builtin_new<'a>(
                     .call(DOUBLE, "js_writable_stream_throw_invalid_sink", &[]);
                 return Ok(Some(h));
             }
-            // #11789 sweep: as for `ReadableStream` above. #4915: the whole
-            // strategy value passes through -- the runtime accepts a plain
-            // highWaterMark number or a strategy object (e.g.
-            // ByteLengthQueuingStrategy) and reads highWaterMark + size() from it.
-            let (named, sink_object, extra) = lower_stream_ctor_args(
-                ctx,
-                args,
-                &["start", "write", "close", "abort", "type"],
-                1,
-            )?;
-            let [start, write, close, abort, sink_type]: [String; 5] =
-                named.try_into().expect("five named stream options");
-            let hwm = extra[0].clone().unwrap_or_else(|| double_literal(1.0));
-            if let Some(sink) = sink_object {
-                let h = ctx.block().call(
-                    DOUBLE,
-                    "js_writable_stream_new_from_sink_object",
-                    &[(DOUBLE, &sink), (DOUBLE, &hwm)],
-                );
-                return Ok(Some(h));
-            }
-            let h = ctx.block().call(
+            let values = lower_stream_ctor_args(ctx, args, &[1.0])?;
+            Ok(Some(ctx.block().call(
                 DOUBLE,
-                "js_writable_stream_new_with_sink_type",
-                &[
-                    (DOUBLE, &start),
-                    (DOUBLE, &write),
-                    (DOUBLE, &close),
-                    (DOUBLE, &abort),
-                    (DOUBLE, &hwm),
-                    (DOUBLE, &sink_type),
-                ],
-            );
-            Ok(Some(h))
+                "js_writable_stream_new_from_sink_object",
+                &[(DOUBLE, &values[0]), (DOUBLE, &values[1])],
+            )))
         }
 
         "TransformStream" => {
-            // #11789 sweep: as for `ReadableStream` above. #4915:
-            // writableStrategy (arg 1) / readableStrategy (arg 2) -- each may be
-            // a plain highWaterMark number or a strategy object; the runtime
-            // parses either form.
-            let (named, transformer_object, extra) =
-                lower_stream_ctor_args(ctx, args, &["start", "transform", "flush"], 2)?;
-            let [start, transform, flush]: [String; 3] =
-                named.try_into().expect("three named stream options");
-            let writable_strategy = extra[0].clone().unwrap_or_else(|| double_literal(1.0));
-            let readable_strategy = extra[1].clone().unwrap_or_else(|| double_literal(0.0));
-            if let Some(transformer) = transformer_object {
-                let h = ctx.block().call(
-                    DOUBLE,
-                    "js_transform_stream_new_from_transformer_object",
-                    &[
-                        (DOUBLE, &transformer),
-                        (DOUBLE, &writable_strategy),
-                        (DOUBLE, &readable_strategy),
-                    ],
-                );
-                return Ok(Some(h));
-            }
-            let h = ctx.block().call(
+            // The writable strategy comes before the readable one.
+            let values = lower_stream_ctor_args(ctx, args, &[1.0, 0.0])?;
+            Ok(Some(ctx.block().call(
                 DOUBLE,
-                "js_transform_stream_new",
+                "js_transform_stream_new_from_transformer_object",
                 &[
-                    (DOUBLE, &start),
-                    (DOUBLE, &transform),
-                    (DOUBLE, &flush),
-                    (DOUBLE, &writable_strategy),
-                    (DOUBLE, &readable_strategy),
+                    (DOUBLE, &values[0]),
+                    (DOUBLE, &values[1]),
+                    (DOUBLE, &values[2]),
                 ],
-            );
-            Ok(Some(h))
+            )))
         }
 
         "TextEncoderStream" => {

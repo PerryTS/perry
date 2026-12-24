@@ -81,7 +81,7 @@ mod shapes_fill_last;
 pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
 mod shapes_runtime_base;
-pub(crate) use shapes_fill_last::{fill_last, fill_last_reaches};
+pub(crate) use shapes_fill_last::{family_steps_reach, fill_last, note_mark_step};
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };

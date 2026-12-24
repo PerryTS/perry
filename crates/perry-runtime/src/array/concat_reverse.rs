@@ -375,7 +375,9 @@ fn reverse_array_spec_set(
         // pointer to an object moved while resolving Array.prototype.
         let value = value_handle.get_nanbox_f64();
         arr_handle.with_mut_ptr(|current| {
-            crate::array::js_array_set_f64_extend(current, index, value);
+            // `Set(O, P, V, true)`: a read-only element or a getter without a
+            // setter throws.
+            crate::array::array_spec_set(current, index, value, true);
         });
     });
 }
@@ -545,10 +547,27 @@ unsafe fn fill_through_set(
     start: usize,
     end: usize,
 ) -> *mut ArrayHeader {
+    // An element's setter can collect between two stores.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
     for index in start..end {
-        arr = super::indexing::js_array_set_f64_extend_strict(arr, index as u32, value);
+        arr = super::indexing::js_array_set_f64_extend_strict(
+            arr,
+            index as u32,
+            value.get_nanbox_f64(),
+        );
     }
     arr
+}
+
+/// Whether a store in `arr` can fail or run a setter: an element has an
+/// accessor or attributes, or the array is frozen, sealed or not extensible.
+///
+/// # Safety
+/// `arr` is a live resolved head.
+unsafe fn fill_needs_set(arr: *mut ArrayHeader) -> bool {
+    crate::array::array_has_element_descriptors_resolved(arr)
+        || super::generic_object::array_has_integrity_level(arr)
 }
 
 /// `Array.prototype.fill(value)` — fills every element (0..length) with
@@ -574,7 +593,7 @@ pub extern "C" fn js_array_fill(arr: *mut ArrayHeader, value: f64) -> *mut Array
         if len == 0 {
             return arr;
         }
-        if crate::array::array_has_element_descriptors_resolved(arr) {
+        if fill_needs_set(arr) {
             return fill_through_set(arr, value, 0, len);
         }
         fill_slots(arr, 0, len, value)
@@ -729,7 +748,7 @@ pub extern "C" fn js_array_fill_range(
         if s >= e {
             return arr;
         }
-        if crate::array::array_has_element_descriptors_resolved(arr) {
+        if fill_needs_set(arr) {
             return fill_through_set(arr, value, s as usize, e as usize);
         }
         if e > (*arr).length as i64 {

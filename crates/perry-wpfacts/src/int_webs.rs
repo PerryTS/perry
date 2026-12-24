@@ -42,6 +42,15 @@ pub(crate) fn enabled() -> bool {
     )
 }
 
+/// `PERRY_FACTS_PAIR_PARTNERS=0`: a binding that may be `undefined` is
+/// priced as a double wherever a web meets it.
+fn pair_partners() -> bool {
+    !matches!(
+        std::env::var("PERRY_FACTS_PAIR_PARTNERS").as_deref(),
+        Ok("0") | Ok("off") | Ok("false")
+    )
+}
+
 /// The processor family whose costs price a web.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntCosts {
@@ -302,6 +311,11 @@ struct Walk<'a> {
     /// returns an int32, the result's interval (`signatures::call_borders`).
     borders: &'a Borders,
     range: &'a HashMap<u32, Iv>,
+    /// Bindings that hold integers of an interval or `undefined`
+    /// (`hi = pages[g + 1]`). No members, but no doubles either: codegen
+    /// carries one as an integer and a bit (R-INT-OR-MISS), so an operation
+    /// with a web converts nothing. A price input only.
+    pairs: &'a HashMap<u32, Iv>,
     owner: &'a HashMap<u32, u8>,
     params_of: &'a HashMap<u32, Vec<u32>>,
     eligible: &'a HashSet<u32>,
@@ -461,7 +475,9 @@ impl Walk<'_> {
     fn assign(&mut self, id: u32, v: &Val) {
         self.defs.push((id, self.lp, self.depth.min(5)));
         if !self.eligible.contains(&id) {
-            self.mark(v, Kind::Target);
+            if v.iv.is_none() || !self.pairs.contains_key(&id) {
+                self.mark(v, Kind::Target);
+            }
             return;
         }
         let me = Val {
@@ -504,6 +520,9 @@ impl Walk<'_> {
     }
 
     fn member(&self, id: u32) -> Val {
+        if let Some(&iv) = self.pairs.get(&id) {
+            return self.int_source(iv);
+        }
         let iv = self.range.get(&id).copied();
         if self.eligible.contains(&id) {
             Val {
@@ -1303,6 +1322,17 @@ fn solve(
     if range.is_empty() {
         return None;
     }
+    let pairs: HashMap<u32, Iv> = mb
+        .locals
+        .iter()
+        .filter(|(_, b)| pair_partners() && !b.other && b.class_ids.is_empty())
+        .filter(|(_, b)| b.prims == prim::NUM | prim::UNDEF)
+        .filter_map(|(id, b)| {
+            let (lo, hi) = b.int_range.or(b.price_range)?;
+            Some((*id, Iv { lo, hi, nz: false }))
+        })
+        .filter(|(_, iv)| exact(*iv) && iv.within(bound))
+        .collect();
     let owner: HashMap<u32, u8> = mb
         .locals
         .iter()
@@ -1322,6 +1352,7 @@ fn solve(
             module: mi as u32,
             borders,
             range: &range,
+            pairs: &pairs,
             owner: &owner,
             params_of: &params_of,
             eligible: &eligible,

@@ -77,6 +77,10 @@ fn blob_part_kept(part: f64) -> bool {
     if crate::object::js_fetch_unwrap_handle(part).to_bits() != bits {
         return true;
     }
+    // A blob of `fs.openAsBlob` is an object of the runtime.
+    if crate::node_submodules::blob::is_object_blob(part) {
+        return true;
+    }
     bits >> 48 == 0x7FFD
         && crate::buffer::is_registered_buffer((bits & 0x0000_FFFF_FFFF_FFFF) as usize)
 }

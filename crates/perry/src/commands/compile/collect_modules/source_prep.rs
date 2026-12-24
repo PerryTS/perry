@@ -31,9 +31,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use anyhow::{anyhow, Result};
 
 use super::super::cjs_wrap::{
-    dead_branches::BranchDefines, extract_require_specifiers, is_commonjs_file,
-    wrap_commonjs_with_addon_paths,
+    dead_branches::BranchDefines, extract_create_require_specifiers, extract_require_specifiers,
+    is_commonjs_file, wrap_commonjs_with_addon_paths,
 };
+use super::super::package_wildcard::{PackageWildcard, RequirePackages};
 use super::super::{
     is_declaration_file, is_in_compile_package, is_in_compile_package_dir,
     is_in_perry_native_package, is_js_file, is_recognized_text_asset, CompilationContext,
@@ -129,6 +130,7 @@ pub(super) fn route(canonical: &Path, inputs: &RouteInputs) -> Route {
 pub(super) struct PrepInputs<'a> {
     pub(super) target: Option<&'a str>,
     pub(super) compile_packages: &'a HashSet<String>,
+    pub(super) package_wildcard: Option<&'a PackageWildcard>,
     pub(super) native_addon_paths: &'a BTreeMap<PathBuf, String>,
     pub(super) bunfs_root: Option<&'a Path>,
     pub(super) debug_symbols: bool,
@@ -144,6 +146,7 @@ impl<'a> PrepInputs<'a> {
         Self {
             target,
             compile_packages: &ctx.compile_packages,
+            package_wildcard: ctx.package_wildcard.as_ref(),
             native_addon_paths: &ctx.native_addon_paths,
             bunfs_root: ctx.bunfs_root.as_deref(),
             debug_symbols: ctx.debug_symbols,
@@ -163,6 +166,7 @@ impl<'a> PrepInputs<'a> {
 struct PrepConfig {
     target: Option<String>,
     compile_packages: HashSet<String>,
+    package_wildcard: Option<PackageWildcard>,
     native_addon_paths: BTreeMap<PathBuf, String>,
     debug_symbols: bool,
     cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
@@ -179,6 +183,7 @@ impl PrepConfig {
         Some(Self {
             target: target.map(str::to_string),
             compile_packages: ctx.compile_packages.clone(),
+            package_wildcard: ctx.package_wildcard.clone(),
             native_addon_paths: ctx.native_addon_paths.clone(),
             debug_symbols: ctx.debug_symbols,
             cjs_demanded_exports: ctx.cjs_demanded_exports.clone(),
@@ -194,6 +199,7 @@ impl PrepConfig {
     fn same_except_demand(&self, other: &Self) -> bool {
         self.target == other.target
             && self.compile_packages == other.compile_packages
+            && self.package_wildcard == other.package_wildcard
             && self.native_addon_paths == other.native_addon_paths
             && self.debug_symbols == other.debug_symbols
             && self.expression_defines == other.expression_defines
@@ -204,6 +210,7 @@ impl PrepConfig {
         PrepInputs {
             target: self.target.as_deref(),
             compile_packages: &self.compile_packages,
+            package_wildcard: self.package_wildcard.as_ref(),
             native_addon_paths: &self.native_addon_paths,
             bunfs_root: None,
             debug_symbols: self.debug_symbols,
@@ -248,9 +255,12 @@ pub(super) struct PreparedSource {
     /// The wrapped source under `PERRY_DEBUG_CJS_WRAP`, printed by the walk
     /// last.
     pub(super) wrap_dump: Option<String>,
-    /// Built-in modules named by literal `require()` or `getBuiltinModule`
-    /// sites that need the stdlib, in source order (`node:` stripped).
+    /// Built-in modules named by literal `require()`, `createRequire()()` or
+    /// `getBuiltinModule` sites that need the stdlib, in source order
+    /// (`node:` stripped).
     pub(super) stdlib_modules: Vec<String>,
+    /// The literals of calls that can be a `createRequire()` function's.
+    pub(super) create_require_specifiers: Vec<String>,
     /// Lines before the original body in the wrapped source, for debug
     /// locations (`--debug-symbols` on a wrapped module only).
     pub(super) debug_prefix_line_count: Option<u32>,
@@ -317,6 +327,9 @@ pub(super) fn prepare_from_raw(
             .extension()
             .and_then(|extension| extension.to_str())
             == Some("cjs");
+    // Before the wrap, whose own text uses `createRequire` and names every
+    // builtin module.
+    let create_require_specifiers = extract_create_require_specifiers(&raw_source);
     let was_cjs_wrapped = !perry_hir::NATIVE_FRONTEND_HOST
         && class.wrap_eligible
         && (is_cjs_entry || is_commonjs_file(&raw_source, canonical));
@@ -343,7 +356,10 @@ pub(super) fn prepare_from_raw(
             canonical,
             inputs.target,
             class.is_entry,
-            Some(inputs.compile_packages),
+            Some(RequirePackages {
+                listed: inputs.compile_packages,
+                wildcard: inputs.package_wildcard,
+            }),
             Some(inputs.native_addon_paths),
             inputs.cjs_demanded_exports.get(canonical),
             inputs.cjs_wrap_closed,
@@ -399,7 +415,10 @@ pub(super) fn prepare_from_raw(
     // sites, which is what `extract_require_specifiers` already finds for CJS
     // wrapping. Dynamic `require(someVar)` stays undetectable and unchanged.
     let mut stdlib_modules = Vec::new();
-    for spec in extract_require_specifiers(&source) {
+    for spec in extract_require_specifiers(&source)
+        .into_iter()
+        .chain(create_require_specifiers.iter().cloned())
+    {
         if perry_hir::requires_stdlib(&spec) {
             stdlib_modules.push(spec.strip_prefix("node:").unwrap_or(&spec).to_string());
         }
@@ -432,6 +451,7 @@ pub(super) fn prepare_from_raw(
         computed_require_warnings,
         wrap_dump,
         stdlib_modules,
+        create_require_specifiers,
         debug_prefix_line_count,
     })
 }

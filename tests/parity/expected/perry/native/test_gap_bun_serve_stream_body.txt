@@ -1,0 +1,35 @@
+chunked "HTTP/1.1 200 OK\r\nx-a: 1\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n4\r\nream\r\n0\r\n\r\n"
+declared length "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n4\r\nream\r\n0\r\n\r\n"
+pull "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\np1\r\n2\r\np2\r\n2\r\np3\r\n0\r\n\r\n"
+already closed "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nall"
+cancelled
+HEAD "HTTP/1.1 200 OK\r\nx-a: 1\r\n\r\n"
+next request "HTTP/1.1 200 OK\r\nx-a: 1\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n4\r\nream\r\n0\r\n\r\nHTTP/1.1 200 OK\r\ncontent-type: text/plain;charset=UTF-8\r\nContent-Length: 5\r\n\r\nplain"
+HTTP/1.0 "HTTP/1.1 200 OK\r\nx-a: 1\r\n\r\nstream"
+boom
+error "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n"
+boom
+tee error "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n"
+boom
+transform error "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nst\r\n"
+boom
+a cut body rejects
+cancelled
+leave /answers closed
+  aborted AbortError The connection was closed.
+  cancelled /answers
+leave /throws closed
+  aborted AbortError The connection was closed.
+leave /failed closed
+  error /failed
+  aborted AbortError The connection was closed.
+  cancelled the error's
+leave /mid closed
+  aborted AbortError The connection was closed.
+  cancelled /mid
+leave /answers half closed
+  aborted AbortError The connection was closed.
+  cancelled /answers
+read ahead false
+large true 801
+stopped

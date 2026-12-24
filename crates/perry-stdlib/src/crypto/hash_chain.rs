@@ -140,21 +140,27 @@ pub unsafe extern "C" fn js_crypto_chain_digest(state: f64, encoding: f64) -> f6
             if s.is_none() {
                 throw_finalized();
             }
-            hash_digest_value(s.take(), *output_len, Some(encoding))
+            let encoding = DigestEncoding::from_argument(encoding);
+            hash_digest_value(s.take(), *output_len, encoding)
         }
-        ChainState::Hmac { state: s } => hmac_digest_value(s.take(), Some(encoding)),
+        ChainState::Hmac { state: s } => {
+            if s.is_none() {
+                return DigestEncoding::of_used_hmac(encoding);
+            }
+            let encoding = DigestEncoding::from_argument(encoding);
+            hmac_digest_value(s.take(), encoding)
+        }
     }
 }
 
 /// How `digest(outputEncoding)` renders its bytes. Mirrors node's
 /// `outputEncoding && \`${outputEncoding}\``, then `ParseEncoding(..., BUFFER)`:
 /// a missing, falsy or unrecognised encoding yields a `Buffer`.
-///
-/// Perry extension kept from the handle path: an options object (what
-/// `crypto.hash(alg, data, { outputEncoding, outputLength })` lowers to)
-/// supplies `outputEncoding` (default `hex`) and the XOF `outputLength`.
 pub(super) struct DigestEncoding {
     kind: DigestKind,
+    /// The argument was truthy and not `buffer`: the second `digest()` of an
+    /// Hmac is then an empty string, also for a name of no encoding.
+    text: bool,
     pub(super) output_len: Option<usize>,
 }
 
@@ -184,20 +190,43 @@ fn digest_kind(name: &str) -> DigestKind {
 }
 
 impl DigestEncoding {
-    pub(super) unsafe fn parse(arg: Option<f64>) -> Self {
-        let buffer = DigestEncoding {
-            kind: DigestKind::Buffer,
+    const BUFFER: Self = DigestEncoding {
+        kind: DigestKind::Buffer,
+        text: false,
+        output_len: None,
+    };
+
+    fn named(name: &str) -> Self {
+        DigestEncoding {
+            kind: digest_kind(name),
+            text: !name.is_empty() && name != "buffer",
             output_len: None,
-        };
-        let Some(arg) = arg else {
-            return buffer;
-        };
+        }
+    }
+
+    /// The argument of `digest()`, converted to a string as node does. That
+    /// can throw and run a `toString` of the program, so a caller converts
+    /// before it takes the state.
+    pub(super) unsafe fn from_argument(arg: f64) -> Self {
+        if perry_runtime::value::js_is_truthy(arg) == 0 {
+            return Self::BUFFER;
+        }
+        // Perry stores a key as its text or bytes, which are not its string.
+        if perry_runtime::validators::is_key(arg) {
+            return Self::named("[object KeyObject]");
+        }
+        let text = perry_runtime::builtins::js_template_string_coerce(arg);
+        let name = string_from_jsvalue(JSValue::string_ptr(text).bits());
+        Self::named(name.as_deref().unwrap_or("\u{FFFD}"))
+    }
+
+    /// The third argument of `crypto.hash()`: the name of an encoding, or an
+    /// options object with `outputEncoding` (default `hex`) and the XOF
+    /// `outputLength`.
+    pub(super) unsafe fn from_hash_options(arg: f64) -> Self {
         let bits = arg.to_bits();
         if let Some(name) = string_from_jsvalue(bits) {
-            return DigestEncoding {
-                kind: digest_kind(&name),
-                output_len: None,
-            };
+            return Self::named(&name);
         }
         let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
         if (bits >> 48) as u16 == 0x7FFD && !perry_runtime::buffer::is_registered_buffer(addr) {
@@ -214,9 +243,35 @@ impl DigestEncoding {
             let output_len =
                 uint32_option(options.get_nanbox_f64(), b"outputLength", "outputLength")
                     .map(|length| length as usize);
-            return DigestEncoding { kind, output_len };
+            return DigestEncoding {
+                kind,
+                text: true,
+                output_len,
+            };
         }
-        buffer
+        Self::BUFFER
+    }
+
+    /// `digest(arg)` of an Hmac that is already finalized, which node answers
+    /// without converting `arg`.
+    pub(super) unsafe fn of_used_hmac(arg: f64) -> f64 {
+        let text = perry_runtime::value::js_is_truthy(arg) != 0
+            && string_from_jsvalue(arg.to_bits()).as_deref() != Some("buffer");
+        DigestEncoding {
+            text,
+            ..Self::BUFFER
+        }
+        .empty()
+    }
+
+    /// The empty result of an Hmac that is already finalized.
+    pub(super) unsafe fn empty(&self) -> f64 {
+        let kind = if self.text {
+            DigestKind::Utf8
+        } else {
+            DigestKind::Buffer
+        };
+        DigestEncoding { kind, ..*self }.output(&[])
     }
 
     pub(super) unsafe fn output(&self, bytes: &[u8]) -> f64 {

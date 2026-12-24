@@ -21,7 +21,15 @@ fn upgrade_head_arg(head_data: &[u8]) -> f64 {
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(head as usize as *mut u8).bits())
 }
 
-/// Fire the `'upgrade'` event listeners with `(im, wsId, head)`.
+/// The event of a request that takes its connection over.
+pub(crate) fn event_of(method: &str) -> &'static str {
+    match method {
+        "CONNECT" => "connect",
+        _ => "upgrade",
+    }
+}
+
+/// Fire the `'upgrade'` or `'connect'` event listeners with `(im, wsId, head)`.
 /// Called from the main-thread event loop after the upgrade pending
 /// has been dispatched. Returns whether a listener received ownership.
 pub(crate) fn fire_upgrade_listeners(
@@ -30,13 +38,15 @@ pub(crate) fn fire_upgrade_listeners(
     socket: f64,
     head_data: Vec<u8>,
 ) -> bool {
+    let name = perry_ffi::get_handle::<crate::server::request::IncomingMessage>(im_handle)
+        .map_or("upgrade", |request| event_of(&request.method));
     if super::server::object::state(server_handle).is_some() {
         let scope = perry_ffi::TransientRootScope::enter();
         let server = scope.root_nanbox(handle_to_pointer_f64(server_handle));
         let req = scope.root_nanbox(handle_to_pointer_f64(im_handle));
         let socket = scope.root_nanbox(socket);
         let head = scope.root_nanbox(upgrade_head_arg(&head_data));
-        let event = perry_ffi::alloc_string("upgrade");
+        let event = perry_ffi::alloc_string(name);
         let event = f64::from_bits(perry_ffi::JsValue::from_string_ptr(event.as_raw()).bits());
         return super::server::object::emit(
             server.get(),
@@ -44,7 +54,7 @@ pub(crate) fn fire_upgrade_listeners(
         );
     }
     let listeners = crate::server::server::with_base_server_mut(server_handle, |server| {
-        crate::server::server::take_server_event_listeners(server, "upgrade")
+        crate::server::server::take_server_event_listeners(server, name)
     })
     .unwrap_or_default();
     if listeners.is_empty() {

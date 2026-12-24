@@ -488,6 +488,90 @@ pub(crate) fn is_blob_object(obj: *const ObjectHeader) -> bool {
     crate::object::js_object_get_class_id(obj) == CLASS_ID_BLOB
 }
 
+/// The own key a blob's contents are under. Enumeration, reflection and
+/// inspection leave it out (`is_internal_runtime_key_bytes`).
+pub(crate) const BLOB_CONTENTS_KEY: &[u8] = b"#<perry:blob-contents>";
+
+extern "C" fn blob_contents(_closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// The one record the closure under [`BLOB_CONTENTS_KEY`] carries: its address
+/// tells that closure from any value a program stores there.
+fn blob_contents_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(blob_contents, 0; with_declared(0))
+}
+
+/// Record what `blob` holds and return it. `source` is the buffer of its bytes,
+/// or the id of its file. A program may replace the methods; this stays.
+fn with_blob_contents(blob: f64, source: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let blob = scope.root_nanbox_f64(blob);
+    let source = scope.root_nanbox_f64(source);
+    let contents = js_closure_alloc(blob_contents_info(), 1);
+    crate::closure::js_closure_set_capture_f64(contents, 0, source.get_nanbox_f64());
+    set_named_value(
+        JSValue::from_bits(blob.get_nanbox_f64().to_bits())
+            .as_pointer::<ObjectHeader>()
+            .cast_mut(),
+        BLOB_CONTENTS_KEY,
+        f64::from_bits(JSValue::pointer(contents as *const u8).bits()),
+    );
+    blob.get_nanbox_f64()
+}
+
+/// Whether `value` is a blob the runtime made (`fs.openAsBlob`,
+/// `node:stream/consumers`): an object, unlike the Blobs of the fetch registry.
+pub fn is_object_blob(value: f64) -> bool {
+    let object = JSValue::from_bits(value.to_bits());
+    if !object.is_pointer() {
+        return false;
+    }
+    let addr = object.as_pointer::<u8>() as usize;
+    unsafe { crate::value::addr_class::try_read_gc_header(addr) }
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+        && is_blob_object(addr as *const ObjectHeader)
+}
+
+/// The bytes and the type of an [`is_object_blob`] blob, read now, or the error
+/// reading its file raises. `None` for any other value.
+pub fn object_blob_contents(value: f64) -> Option<Result<(Vec<u8>, String), f64>> {
+    if !is_object_blob(value) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(value);
+    let field = |name: &[u8]| {
+        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let object = JSValue::from_bits(object.get_nanbox_f64().to_bits());
+        crate::object::js_object_get_field_by_name_f64(object.as_pointer::<ObjectHeader>(), key)
+    };
+    // `type` is the public member, as in Node; the bytes are not.
+    let content_type = string_from_value(field(b"type")).unwrap_or_default();
+    let contents = JSValue::from_bits(field(BLOB_CONTENTS_KEY).to_bits());
+    if !contents.is_pointer() {
+        return None;
+    }
+    let contents = contents.as_pointer::<ClosureHeader>();
+    if !std::ptr::eq(
+        crate::closure::get_valid_info(contents),
+        blob_contents_info(),
+    ) {
+        return None;
+    }
+    let source = crate::closure::js_closure_get_capture_f64(contents, 0);
+    let bytes = if JSValue::from_bits(source.to_bits()).is_pointer() {
+        Ok(crate::buffer::bytes::no_gc(|scope| {
+            crate::buffer::bytes::bytes(source, scope)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default()
+        }))
+    } else {
+        read_file_blob_bytes(source as usize)
+    };
+    Some(bytes.map(|bytes| (bytes, content_type)))
+}
+
 pub(crate) fn blob_value_from_bytes(bytes: &[u8]) -> f64 {
     blob_value_from_bytes_and_type(bytes, "")
 }
@@ -532,7 +616,7 @@ pub(crate) fn blob_value_from_bytes_and_type(bytes: &[u8], content_type: &str) -
         backing.get_nanbox_f64(),
     ));
     set_named_value(obj_ptr(), b"stream", stream.get_nanbox_f64());
-    obj.get_nanbox_f64()
+    with_blob_contents(obj.get_nanbox_f64(), backing.get_nanbox_f64())
 }
 
 fn backing_ptr(value: f64) -> *mut crate::buffer::BufferHeader {
@@ -602,7 +686,7 @@ fn blob_value_from_file_state(state: FileBlobState) -> f64 {
             id,
         ),
     );
-    object_value(obj)
+    with_blob_contents(object_value(obj), id as f64)
 }
 
 pub(crate) fn string_from_value(value: f64) -> Option<String> {

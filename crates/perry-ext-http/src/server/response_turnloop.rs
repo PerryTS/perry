@@ -208,15 +208,15 @@ pub(crate) fn exchange_response(
     });
     // A server object's response listens after it has its limits.
     if !typed {
-        listen_res_on_finish(response.get());
+        listen_res_on_finish(response.get(), None);
     }
     response.get()
 }
 
-fn listen_res_on_finish(response: f64) {
+fn listen_res_on_finish(response: f64, listener: Option<f64>) {
     let handle = (response.to_bits() & PTR_MASK) as i64;
     if crate::server::response_payload::is_response(handle) {
-        crate::server::response_payload::listen_res_on_finish(handle);
+        crate::server::response_payload::listen_res_on_finish(handle, listener);
     }
 }
 
@@ -257,7 +257,8 @@ pub(crate) fn limit_exchange(server: f64, socket: f64, response: f64) -> bool {
     let response = scope.root_nanbox(response);
     let (limits, max) = limits::request_limits(&scope, &server);
     unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
-    listen_res_on_finish(response.get());
+    let listener = crate::server::server::object::response_finish_listener(server.get());
+    listen_res_on_finish(response.get(), Some(listener));
     JsValue::from_bits(socket.get().to_bits()).is_pointer()
         && crate::server::turnloop_serve::begin_exchange(
             &perry_ext_net::native_transport::RootedSocket::new(socket.get()),

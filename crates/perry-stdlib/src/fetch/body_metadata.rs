@@ -174,6 +174,10 @@ fn file_last_modified_now() -> f64 {
 }
 
 unsafe fn form_data_entry_from_js(value: f64, filename: f64) -> FormDataValue {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let filename = scope.root_nanbox_f64(filename);
+    let value = crate::fetch_blob::registry_blob(value);
+    let filename = filename.get_nanbox_f64();
     let value_id = handle_id(value);
     let blob = JSValue::from_bits(value.to_bits())
         .is_handle()

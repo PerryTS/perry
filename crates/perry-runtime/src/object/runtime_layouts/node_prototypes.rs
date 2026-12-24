@@ -881,7 +881,7 @@ runtime_layout!(INCOMING_MESSAGE_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED
     NP_ATOM_U_DUMP,
     NP_SYMBOL_K_ATTACH_ABORT_SIGNAL,
     NP_SYMBOL_K_DETACH_ABORT_SIGNAL,
-], realm = ["node:http.IncomingMessage.prototype"]);
+], realm = ["node:http.IncomingMessage.prototype", "node:http2.Http2ServerRequest.prototype"]);
 
 // `PassThrough.prototype`: node's own keys, in node's order.
 runtime_layout!(PASSTHROUGH_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500019, 0,

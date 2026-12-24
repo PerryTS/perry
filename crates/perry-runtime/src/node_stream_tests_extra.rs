@@ -15,6 +15,39 @@ use super::tests::{
 };
 use super::*;
 
+/// With `autoDestroy: false` or `emitClose: false` node's pipeline into a sink
+/// that the program ended never settles, so no parity case can cover it: here
+/// the sink's 'finish' is judged by its source, whatever 'close' does.
+#[test]
+fn pipeline_sink_that_ends_before_its_source_is_no_success() {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let source = scope.root_nanbox_f64(js_node_stream_readable_new(undef));
+    let middle = scope.root_nanbox_f64(js_node_stream_passthrough_new(undef));
+    let sink = scope.root_nanbox_f64(js_node_stream_writable_new(undef));
+    let list = |stages: &[f64]| scope.root_nanbox_f64(pipeline_stage_array(stages));
+    let direct = list(&[source.get_nanbox_f64(), sink.get_nanbox_f64()]);
+    let through = list(&[
+        source.get_nanbox_f64(),
+        middle.get_nanbox_f64(),
+        sink.get_nanbox_f64(),
+    ]);
+    let mark = |stream: f64, slot: Slot| set_hidden_value(stream, slot, f64::from_bits(TAG_TRUE));
+
+    assert!(pipeline_ended_before_its_source(&direct));
+
+    // The middle stage ended its output itself; its input is still open.
+    mark(middle.get_nanbox_f64(), hidden_end_emitted_key());
+    assert!(!pipeline_ended_before_its_source(&through));
+    // The program ended its input.
+    mark(middle.get_nanbox_f64(), Slot::WritableEnded);
+    assert!(pipeline_ended_before_its_source(&through));
+
+    mark(source.get_nanbox_f64(), hidden_end_emitted_key());
+    assert!(!pipeline_ended_before_its_source(&direct));
+    assert!(!pipeline_ended_before_its_source(&through));
+}
+
 #[test]
 fn stream_max_listeners_default_and_override_round_trip() {
     let stream = js_node_stream_passthrough_new(f64::from_bits(TAG_UNDEFINED));

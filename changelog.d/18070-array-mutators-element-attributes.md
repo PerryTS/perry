@@ -1,0 +1,1 @@
+- `Array.prototype.splice` and `copyWithin` call the getters and setters of an array's elements, and `splice`, `copyWithin` and `reverse` throw a `TypeError` at a read-only element or a getter without a setter, as Node does; `fill` and `copyWithin` no longer change a frozen array.

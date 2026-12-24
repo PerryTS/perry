@@ -1189,8 +1189,10 @@ impl Builder {
             .filter(|&p| !self.blocks[p as usize].dead)
             .collect();
         // A sealed block without a live pred is dead; an unsealed one may
-        // still gain preds.
-        let dead = sealed && live.is_empty();
+        // still gain preds. One made after dead code only (the header of a
+        // loop behind a jump) gains none but its own back edge: it is dead
+        // at once, or the loop would be a live cycle without an entry.
+        let dead = live.is_empty() && (sealed || !preds.is_empty());
         self.blocks.push(Block {
             preds: live,
             sealed: false,
@@ -1321,7 +1323,8 @@ impl Builder {
                 if let Some(&v) = self.cur_defs.get(&(at, l)) {
                     break v;
                 }
-                let sealed = self.blocks[at as usize].sealed;
+                // A dead block's preds stay none, sealed or not.
+                let sealed = self.blocks[at as usize].sealed || self.blocks[at as usize].dead;
                 let live = if sealed {
                     self.live_preds(at)
                 } else {

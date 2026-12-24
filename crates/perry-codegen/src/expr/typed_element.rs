@@ -63,6 +63,7 @@
 //! unordered case (NaN, `undefined`, anything a lying annotation produced) to
 //! the runtime's relational helper. That is exact for every value.
 use super::byte_cell::LaneMem;
+use super::fixed_owner::FixedOwner;
 use super::ta_element_read::{NumberRead, Want};
 use super::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
@@ -75,7 +76,7 @@ pub(crate) mod bigint;
 /// `BYTES_OUT_OF_LINE` within the low byte of the header's `_reserved` flags.
 const OUT_OF_LINE_FLAG: i8 = crate::runtime_abi::BYTES_OUT_OF_LINE as u8 as i8;
 
-const KIND_UINT8: u8 = 1;
+pub(crate) const KIND_UINT8: u8 = 1;
 const KIND_UINT8_CLAMPED: u8 = 8;
 const KIND_BIGINT64: u8 = 9;
 const KIND_BIGUINT64: u8 = 10;
@@ -402,7 +403,8 @@ fn hoisted_for(
     (hoisted, in_range)
 }
 
-/// R-TA-HOLD: the held length/base slots of a PROVEN site's binding.
+/// R-TA-HOLD, R-TA-RESOLVE-ONCE: the held length/base slots of a PROVEN
+/// site's binding.
 fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(String, String)> {
     // The held slots belong to the binding (R-TA-HOLD-NULLISH: a `null` or
     // `undefined` value holds length 0, so every access takes the exit).
@@ -410,7 +412,8 @@ fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(
         return None;
     }
     match object {
-        Expr::LocalGet(id) => super::ta_hold::live_slots(ctx, *id, kind),
+        Expr::LocalGet(id) => super::ta_resolve::slots(ctx, *id, kind)
+            .or_else(|| super::ta_hold::live_slots(ctx, *id, kind)),
         _ => None,
     }
 }
@@ -455,6 +458,15 @@ fn fixed_in_bounds(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32, proven: 
         return false;
     };
     lo >= 0 && (hi < i64::from(len) || mode == LaneMode::Sabotage)
+}
+
+/// R-TA-LEN-CONST: what is fixed about every value of the receiver, a
+/// binding whose site is a proven owner's.
+fn fixed_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<FixedOwner> {
+    match object {
+        Expr::LocalGet(id) if proven == Proof::Owner => super::fixed_owner::of(ctx, *id, kind),
+        _ => None,
+    }
 }
 
 /// ON by default: TA-LEN sees every detach (a `.buffer` read, the `buffer`
@@ -1005,6 +1017,7 @@ pub(crate) fn try_lower_read_want(
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
     let held = held_for(ctx, object, kind, proven);
     let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
+    let fixed = fixed_for(ctx, object, kind, proven);
     with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
         let value = emit_read(
             ctx,
@@ -1018,6 +1031,7 @@ pub(crate) fn try_lower_read_want(
             in_range,
             in_bounds,
             held.clone(),
+            fixed,
         );
         ctx.record_lowered_value(
             "TypedArrayGet",
@@ -1036,8 +1050,8 @@ pub(crate) fn try_lower_read_want(
 }
 
 /// `o.f[i] = v` with a declared typed-array `f`. Returns the assignment value.
-pub(crate) fn try_lower_store(
-    ctx: &mut FnCtx<'_>,
+pub(crate) fn try_lower_store<'f>(
+    ctx: &mut FnCtx<'f>,
     object: &Expr,
     index: &Expr,
     value: &Expr,
@@ -1056,6 +1070,7 @@ pub(crate) fn try_lower_store(
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let held = held_for(ctx, object, kind, proven);
     let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
+    let fixed = fixed_for(ctx, object, kind, proven);
     let key_int = integer_key(ctx, index);
     // R-TA-INT-LANE: an exact int32 value into kinds 0-5. Else
     // R-TA-STORE-LANE: a discarded value whose ToInt32 the element takes.
@@ -1075,8 +1090,14 @@ pub(crate) fn try_lower_store(
     let lane = !value_int
         && !u8_lane
         && value_discarded
-        && (integer_index || key_int || key_is_number(ctx, index))
+        && (integer_index || key_int || crate::type_analysis::is_numeric_expr(ctx, index))
         && store_lane_admitted(ctx, value, kind, proven);
+    // An element read as the key is `undefined` where it misses: the name of
+    // an ordinary property, which gets the value itself. The exit evaluates
+    // the value again for it.
+    let key_may_miss =
+        lane && !key_int && super::oob_nan::element_read_may_be_undefined(ctx, index);
+    let lane = lane && (!key_may_miss || evaluates_again(ctx, value));
     let number = !value_int && !lane && super::dispatch::math_operand_is_proven_number(ctx, value);
     // Object, key, value in order. An int key holds no reference, so it is
     // lowered inside the window with the value; a Number key is rooted
@@ -1131,6 +1152,11 @@ pub(crate) fn try_lower_store(
                 Some(key) => key,
                 None => number_key(ctx, index, values[1].clone()),
             };
+            // Read again after the value: evaluating it may collect.
+            let exact = |ctx: &mut FnCtx<'f>| -> Result<(String, String)> {
+                let exact = super::lower_expr(ctx, value)?;
+                Ok((reread(ctx)?.swap_remove(0), exact))
+            };
             // Dead (and dropped) when the assignment's value is discarded.
             let stored = emit_store(
                 ctx,
@@ -1144,7 +1170,9 @@ pub(crate) fn try_lower_store(
                 strict,
                 proven,
                 held.clone(),
-            );
+                (lane && key_may_miss).then_some(&exact),
+                fixed,
+            )?;
             // R-U8-ARITH miss arm: a read of the value that missed left the
             // statement's value in `slot`; the statement's own `[[Set]]`
             // stores it, with the receiver and key evaluated above, and
@@ -1285,9 +1313,40 @@ fn store_lane_mode() -> LaneMode {
     })
 }
 
-/// The store's key is proven a Number (`store_lane_admitted`).
-fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
-    crate::type_analysis::is_numeric_expr(ctx, index)
+/// `e`, evaluated a second time with nothing in between, gives the same
+/// value and does nothing a program can see: Numbers, arithmetic on them, and
+/// elements of proven typed arrays.
+fn evaluates_again(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Integer(_) | Expr::Number(_) => true,
+        Expr::LocalGet(_) => crate::type_analysis::is_numeric_expr(ctx, e),
+        Expr::Binary { left, right, .. } => {
+            evaluates_again(ctx, left) && evaluates_again(ctx, right)
+        }
+        Expr::IndexGet {
+            object,
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::Uint8ArrayGet {
+            array: object,
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::BufferIndexGet {
+            buffer: object,
+            index,
+            element_offset,
+            ..
+        } => {
+            matches!(object.as_ref(), Expr::LocalGet(_))
+                && selected_kind(ctx, object, *element_offset).is_some_and(|(_, p)| p.facts())
+                && evaluates_again(ctx, index)
+        }
+        _ => false,
+    }
 }
 
 fn proof_note(proven: Proof) -> &'static str {
@@ -1445,6 +1504,20 @@ fn emit_index(
     emit_index_below(ctx, &len, key, integer_index)
 }
 
+/// [`emit_index`], or against the length every receiver value keeps.
+fn emit_index_of(
+    ctx: &mut FnCtx<'_>,
+    biased: &str,
+    key: &Lane,
+    integer_index: bool,
+    fixed: Option<FixedOwner>,
+) -> (String, String) {
+    match fixed {
+        Some(fixed) => emit_index_below(ctx, &fixed.len.to_string(), key, integer_index),
+        None => emit_index(ctx, biased, key, integer_index),
+    }
+}
+
 /// Step 3 against a length already loaded.
 fn emit_index_below(
     ctx: &mut FnCtx<'_>,
@@ -1537,6 +1610,23 @@ fn emit_contract_witness(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8, index: &str
 fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8) -> String {
     let data = emit_data_base(ctx.block(), biased);
     emit_address_from(ctx.block(), &data, index, kind)
+}
+
+/// [`emit_element_address`], with the place of the elements known.
+fn emit_element_address_of(
+    ctx: &mut FnCtx<'_>,
+    biased: &str,
+    index: &str,
+    kind: u8,
+    fixed: Option<FixedOwner>,
+) -> String {
+    match fixed.and_then(|f| f.native) {
+        Some(native) => {
+            let data = super::fixed_owner::data_base(ctx.block(), biased, native);
+            emit_address_from(ctx.block(), &data, index, kind)
+        }
+        None => emit_element_address(ctx, biased, index, kind),
+    }
 }
 
 /// The element base: out-of-line storage or the inline words after the
@@ -1634,6 +1724,7 @@ fn emit_read(
     in_range: bool,
     in_bounds: bool,
     held: Option<(String, String)>,
+    fixed: Option<FixedOwner>,
 ) -> NumberRead {
     let slow = ctx.new_cold_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
@@ -1650,6 +1741,7 @@ fn emit_read(
             drop_bounds: false,
             in_bounds,
             held,
+            fixed,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let value = super::ta_element_read::emit_element(ctx.block(), LaneMem::Plain, &ptr, kind);
@@ -1737,6 +1829,8 @@ struct Admit<'h> {
     in_bounds: bool,
     /// R-TA-HOLD: the binding's held length/base slots.
     held: Option<(String, String)>,
+    /// R-TA-LEN-CONST: the length and place of every receiver value.
+    fixed: Option<FixedOwner>,
 }
 
 /// Steps 1 to 3 of the module docs, or what a receiver hoisted by the
@@ -1754,6 +1848,9 @@ fn emit_admitted_address(
     let load = ctx.new_block("tael.get.load");
     let load_l = ctx.block_label(load);
     let kind = admit.kind;
+    if let Some(fixed) = admit.fixed {
+        super::fixed_owner::verify(ctx, boxed, kind, fixed);
+    }
     let (index, biased) = match admit.hoisted {
         Some(h) if admit.in_bounds => {
             let len = h.len.clone();
@@ -1784,7 +1881,10 @@ fn emit_admitted_address(
         None if admit.held.is_some() => {
             super::held_extent::verify(ctx, boxed, kind, admit.proven, admit.held.as_ref());
             let (len_slot, _) = admit.held.as_ref().expect("held");
-            let len = ctx.block().load(I32, len_slot);
+            let len = match admit.fixed {
+                Some(fixed) => fixed.len.to_string(),
+                None => ctx.block().load(I32, len_slot),
+            };
             let (index, ok) = emit_index_below(ctx, &len, key, admit.integer_index);
             ctx.block().cond_br(&ok, &load_l, miss);
             (index, None)
@@ -1801,7 +1901,8 @@ fn emit_admitted_address(
                 ctx.block().br(&load_l);
                 (wide, Some(biased))
             } else {
-                let (index, ok) = emit_index(ctx, &biased, key, admit.integer_index);
+                let (index, ok) =
+                    emit_index_of(ctx, &biased, key, admit.integer_index, admit.fixed);
                 ctx.block().cond_br(&ok, &load_l, miss);
                 (index, Some(biased))
             }
@@ -1814,7 +1915,7 @@ fn emit_admitted_address(
             let data = emit_cell_data_base(ctx, biased);
             emit_address_from(ctx.block(), &data, &index, kind)
         }
-        (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
+        (Some(biased), _) => emit_element_address_of(ctx, biased, &index, kind, admit.fixed),
         (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
         (None, None) => {
             let (_, data_slot) = admit.held.as_ref().expect("held");
@@ -1861,12 +1962,16 @@ fn emit_int_lane(
     }
 }
 
+/// The receiver and the value of a store whose exit needs the value itself
+/// ([`evaluates_again`]), emitted at the exit.
+type ExactValue<'a, 'f> = dyn Fn(&mut FnCtx<'f>) -> Result<(String, String)> + 'a;
+
 /// Returns the assignment's value. The exit can run program code (ToNumber of
 /// an object, an inherited setter) that moves `value`, so past it the value is
 /// the one the runtime kept, joined with the inline arm's unmoved one.
 #[allow(clippy::too_many_arguments)]
-fn emit_store(
-    ctx: &mut FnCtx<'_>,
+fn emit_store<'f>(
+    ctx: &mut FnCtx<'f>,
     boxed: &str,
     key: &Lane,
     value: &Lane,
@@ -1877,7 +1982,9 @@ fn emit_store(
     strict: bool,
     proven: Proof,
     held: Option<(String, String)>,
-) -> String {
+    exact: Option<&ExactValue<'_, 'f>>,
+    fixed: Option<FixedOwner>,
+) -> Result<String> {
     let slow = ctx.new_cold_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
     let slow_l = ctx.block_label(slow);
@@ -1888,6 +1995,9 @@ fn emit_store(
     if !is_bigint(kind) && kind != KIND_FLOAT16 {
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
+        if let Some(fixed) = fixed {
+            super::fixed_owner::verify(ctx, boxed, kind, fixed);
+        }
         let (biased, (index, ok)) = match &held {
             // R-TA-INBOUNDS (`fixed_in_bounds`).
             Some(h) if in_bounds => {
@@ -1904,12 +2014,15 @@ fn emit_store(
             }
             Some(h) => {
                 super::held_extent::verify(ctx, boxed, kind, proven, Some(h));
-                let len = ctx.block().load(I32, &h.0);
+                let len = match fixed {
+                    Some(fixed) => fixed.len.to_string(),
+                    None => ctx.block().load(I32, &h.0),
+                };
                 (None, emit_index_below(ctx, &len, key, integer_index))
             }
             None => {
                 let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
-                let admitted = emit_index(ctx, &biased, key, integer_index);
+                let admitted = emit_index_of(ctx, &biased, key, integer_index, fixed);
                 (Some(biased), admitted)
             }
         };
@@ -1932,7 +2045,7 @@ fn emit_store(
             Lane::Num(value) => emit_number_lane_admit(ctx.block(), value, kind, !proven_number),
         };
         // R-TA-OOB-QUIET: a Number past the end is stored nowhere.
-        let misses_quietly = quiet_miss(kind, proven, key, integer_index);
+        let misses_quietly = exact.is_none() && quiet_miss(kind, proven, key, integer_index);
         quiet = number == "true" && misses_quietly;
         if misses_quietly && !quiet && key.exact() {
             // The value's test alone selects the exit, which converts it.
@@ -1954,7 +2067,7 @@ fn emit_store(
                 let data = emit_cell_data_base(ctx, biased);
                 emit_address_from(ctx.block(), &data, &index, kind)
             }
-            (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
+            (Some(biased), _) => emit_element_address_of(ctx, biased, &index, kind, fixed),
             (None, Some((_, data_slot))) => {
                 let data = ctx.block().load(I64, data_slot);
                 emit_address_from(ctx.block(), &data, &index, kind)
@@ -1988,7 +2101,7 @@ fn emit_store(
     if quiet {
         ctx.block().br(&done_l);
         ctx.current_block = done;
-        return value.number(ctx);
+        return Ok(value.number(ctx));
     }
     let _fallback_decision = crate::fallback_diag::decision(
         "typed element guard declined; complete dynamic indexed semantics required",
@@ -2000,12 +2113,15 @@ fn emit_store(
         Lane::Num(value) if !proven_number => Some(value),
         _ => None,
     };
-    let number = value.number(ctx);
+    let (boxed, number) = match exact {
+        Some(exact) => exact(ctx)?,
+        None => (boxed.to_string(), value.number(ctx)),
+    };
     let kept = ctx.block().call(
         DOUBLE,
         "js_dyn_index_set_strict",
         &[
-            (DOUBLE, boxed),
+            (DOUBLE, &boxed),
             (DOUBLE, &key),
             (DOUBLE, &number),
             (I32, if strict { "1" } else { "0" }),
@@ -2014,7 +2130,7 @@ fn emit_store(
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = done;
-    match (may_move, inline_end) {
+    Ok(match (may_move, inline_end) {
         (None, _) => value.number(ctx),
         // The inline edge takes the lane's own register, defined above both.
         (Some(value), Some(end)) => {
@@ -2023,7 +2139,7 @@ fn emit_store(
             ctx.block().phi(DOUBLE, &arms)
         }
         (Some(_), None) => kept,
-    }
+    })
 }
 
 /// R-TA-KIND-UPDATE: the kind an element update `x[k]++` / `x[k]--` at
@@ -2580,6 +2696,7 @@ pub(crate) fn try_lower_read_i32(
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
     let held = held_for(ctx, object, kind, proven);
     let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
+    let fixed = fixed_for(ctx, object, kind, proven);
     with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
         let slow = ctx.new_cold_block("tael.i32.slow");
         let done = ctx.new_block("tael.i32.done");
@@ -2594,6 +2711,7 @@ pub(crate) fn try_lower_read_i32(
             drop_bounds: sabotaged("r1"),
             in_bounds,
             held: held.clone(),
+            fixed,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let lane = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
@@ -3021,6 +3139,7 @@ fn int_compare_arms<'f>(
                     drop_bounds: sabotaged("r2"),
                     in_bounds: false,
                     held,
+                    fixed: fixed_for(ctx, object, *kind, *proven),
                 };
                 quiet &= quiet_miss(*kind, *proven, &key, integer_index);
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
@@ -3052,6 +3171,7 @@ fn int_compare_arms<'f>(
                     drop_bounds: sabotaged("r2"),
                     in_bounds: false,
                     held: None,
+                    fixed: None,
                 };
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
                 lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64, LaneMem::Plain));
@@ -3301,6 +3421,7 @@ pub(crate) fn try_lower_read_lane(
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
     let held = held_for(ctx, object, kind, proven);
     let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
+    let fixed = fixed_for(ctx, object, kind, proven);
     with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
         let slow = ctx.new_cold_block("tael.lane.slow");
         let done = ctx.new_block("tael.lane.done");
@@ -3315,6 +3436,7 @@ pub(crate) fn try_lower_read_lane(
             drop_bounds: false,
             in_bounds,
             held: held.clone(),
+            fixed,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let lane = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
@@ -3500,6 +3622,7 @@ pub(crate) fn try_lower_read_iom(
     } else {
         fixed_in_bounds(ctx, object, element_offset, proven)
     };
+    let fixed = fixed_for(ctx, object, kind, proven);
     let body = |ctx: &mut FnCtx<'_>, boxed: &str, key: &Lane, key_miss: Option<&str>| {
         if let Some(miss) = key_miss {
             verify_key_miss(ctx, boxed, miss, element_offset);
@@ -3517,6 +3640,7 @@ pub(crate) fn try_lower_read_iom(
             drop_bounds: false,
             in_bounds,
             held: held.clone(),
+            fixed,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let lane_kind = if zero_extend && matches!(kind, 0 | 2 | 4) {

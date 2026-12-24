@@ -323,6 +323,9 @@ pub(super) fn select_spec_abi_entries(
         &func_synthetic_arguments,
         &llmod.target_triple,
     );
+    for f in &hir.functions {
+        super::int_arg::raise(cross_module, f);
+    }
     signature_entry::select_methods(hir, cross_module, &class_ids);
     signature_entry::select_closures(hir, cross_module);
 

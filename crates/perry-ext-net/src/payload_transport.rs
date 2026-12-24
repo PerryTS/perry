@@ -104,6 +104,10 @@ pub(crate) struct TlsLayer {
     pub pending: VecDeque<TlsWrite>,
     pub pending_shutdown: Option<u64>,
     pub secure_emitted: bool,
+    /// Data came with the end of the handshake and waits for the `secure`
+    /// listeners. Their writes drive the layer too, and must not report the
+    /// peer's end ahead of it.
+    pub data_waits: bool,
     /// The client's `checkServerIdentity` step is running: nothing encrypted
     /// for the peer leaves until it accepted.
     pub verifying: bool,

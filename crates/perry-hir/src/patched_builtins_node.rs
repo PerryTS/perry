@@ -13,7 +13,9 @@
 //!   `Reflect.set` with the namespace as target (the main scan's call arms);
 //! - `Object.setPrototypeOf` / `Reflect.setPrototypeOf` on the namespace;
 //! - all of these through a program alias the scan follows by name
-//!   (`const p = path; p.join = f`, `const { posix } = path`).
+//!   (`const p = path; p.join = f`, `const { posix } = path`);
+//! - all of these by a function that gets the namespace as an argument
+//!   (`wrap(fs, "existsSync")`, `patched_builtins_helpers`).
 //!
 //! The member path is dotted (`"join"`, `"promises.readFile"`, `"*"`,
 //! `"promises.*"`). `path.posix` is `path` on POSIX hosts (and `path.win32`
@@ -37,11 +39,9 @@
 //! Not seen, the same gap the #10848 globals scan has for computed keys: a
 //! program store onto a target the scan does not resolve to a namespace, an
 //! alias, a member chain, a literal `require` or a destructured binding
-//! (`function patch(m) { m.join = f } patch(path)`, `holder.fs.existsSync =
-//! f`, `require(name).join = f`, a store into a re-export another module
-//! imports), and a computed-key store after the namespace was handed on. The
-//! precise answer is the solver's program-wide store fact (rf-6, 2026-11-19:
-//! "no PROGRAM store reaches a built-in prototype, namespace or global
+//! (`holder.fs.existsSync = f`, `require(name).join = f`, a store into a
+//! re-export another module imports). The precise answer is the solver's
+//! program-wide store fact (rf-6, 2026-11-19: "no PROGRAM store reaches a built-in prototype, namespace or global
 //! binding"), a follow-up; no runtime `Pristine` guard covers these calls.
 
 use std::collections::BTreeMap;

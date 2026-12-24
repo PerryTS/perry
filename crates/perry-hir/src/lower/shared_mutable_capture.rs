@@ -28,7 +28,7 @@ use crate::ir::*;
 use crate::walker::{walk_expr_children, walk_expr_children_mut};
 
 use super::capture_census::{retain_unambiguous, CensusWalker, DeclCensus};
-use super::late_capture_cells::{declare_early, guard, guard_expr, DeadNames};
+use super::late_capture_cells::{declare_early, guard, guard_expr, is_capture_refresh, DeadNames};
 use super::loop_head_cells::{each_part_mut, Part};
 
 /// Collect every locally-assigned id in `stmt`, DESCENDING into closure bodies
@@ -413,40 +413,59 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
     all_shared
 }
 
-/// Remove each `RefreshClassExprCaptures` whose captures are all settled.
+/// Remove each refresh of a class's captures that writes what the class has:
+/// all its captures are settled. A class declaration has one refresh for each
+/// assignment to a binding it captures, and each refresh names every capture,
+/// so a factory of many classes that name each other is quadratic in the
+/// captures of each class when they stay.
 fn drop_settled_refreshes(stmts: &mut Vec<Stmt>, shared: &BodySharedCaptures) {
     if shared.census.sites.is_empty() {
         return;
     }
-    let settled = |e: &Expr| {
-        matches!(e, Expr::RefreshClassExprCaptures { captures, .. }
-        if captures.iter().all(|capture| match capture {
+    let settled = |captures: &[Expr]| {
+        captures.iter().all(|capture| match capture {
             Expr::LocalGet(id) => shared.is_settled(*id),
             // What the object holds already (`class_capture_scope`).
             _ => true,
-        }))
+        })
     };
-    drop_from_list(stmts, &settled);
+    let mut registered = HashSet::new();
+    drop_from_list(stmts, &mut |e| match e {
+        Expr::RefreshClassExprCaptures { captures, .. } => settled(captures),
+        Expr::Conditional { then_expr, .. } if is_capture_refresh(e) => {
+            matches!(then_expr.as_ref(), Expr::RegisterClassCaptures { captures, .. }
+                if settled(captures))
+        }
+        // The first one is the class's own snapshot.
+        Expr::RegisterClassCaptures {
+            class_name,
+            captures,
+        } => settled(captures) && !registered.insert(class_name.clone()),
+        _ => false,
+    });
 }
 
-fn drop_from_list(stmts: &mut Vec<Stmt>, settled: &dyn Fn(&Expr) -> bool) {
-    stmts.retain(|s| !matches!(s, Stmt::Expr(e) if settled(e)));
-    for s in stmts {
+fn drop_from_list(stmts: &mut Vec<Stmt>, drop: &mut dyn FnMut(&Expr) -> bool) {
+    stmts.retain_mut(|s| {
+        if matches!(s, Stmt::Expr(e) if drop(e)) {
+            return false;
+        }
         each_part_mut(s, &mut |part| match part {
-            Part::List(list) => drop_from_list(list, settled),
-            Part::Expr(e) => drop_from_expr(e, settled),
+            Part::List(list) => drop_from_list(list, drop),
+            Part::Expr(e) => drop_from_expr(e, drop),
         });
-    }
+        true
+    });
 }
 
-fn drop_from_expr(e: &mut Expr, settled: &dyn Fn(&Expr) -> bool) {
+fn drop_from_expr(e: &mut Expr, drop: &mut dyn FnMut(&Expr) -> bool) {
     match e {
-        Expr::Closure { body, .. } => drop_from_list(body, settled),
+        Expr::Closure { body, .. } => drop_from_list(body, drop),
         // `(x = v, <refresh>, x)`: a refresh is never the value.
-        Expr::Sequence(items) => items.retain(|item| !settled(item)),
+        Expr::Sequence(items) => items.retain(|item| !drop(item)),
         _ => {}
     }
-    walk_expr_children_mut(e, &mut |child| drop_from_expr(child, settled));
+    walk_expr_children_mut(e, &mut |child| drop_from_expr(child, drop));
 }
 
 /// Rewrite the function that declares `shared.ids`, with only those ids.
@@ -549,7 +568,7 @@ fn rewrite_member_scoped(
     if ids.is_empty() {
         return;
     }
-    let census = DeclCensus::of_body(&f.params, &f.body);
+    let census = DeclCensus::of_body(&f.params, &f.body, HashSet::new());
     retain_unambiguous(&mut ids, &census);
     if !ids.is_empty() {
         rewrite_stmts(&mut f.body, no_shared, &ids);
@@ -809,13 +828,20 @@ fn detect_shared_in_body(
 ) -> BodySharedCaptures {
     let mut shared = BodySharedCaptures::default();
     let mut regs = Vec::new();
+    let mut news = Vec::new();
     for s in body {
         find_regs_stmt(s, &mut regs);
+        find_cap_arg_news_stmt(s, &mut news);
     }
-    if regs.is_empty() {
+    // A class with a registration took its captures there. The rest are class
+    // expressions constructed where they stand.
+    news.retain(|(new, _)| !regs.iter().any(|(class_name, _)| class_name == new));
+    if regs.is_empty() && news.is_empty() {
         return shared;
     }
-    shared.census = DeclCensus::of_body(params, body);
+    let constructed = news.iter().map(|(class_name, _)| class_name.clone());
+    shared.census = DeclCensus::of_body(params, body, constructed.collect());
+    regs.append(&mut news);
     let mut assigned: HashSet<LocalId> = HashSet::new();
     for s in body {
         collect_assigned_deep_stmt(s, &mut assigned);
@@ -1015,25 +1041,10 @@ fn find_cap_arg_news_stmt(stmt: &Stmt, out: &mut Vec<(String, Vec<LocalId>)>) {
 }
 
 pub(super) fn find_cap_arg_news_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>) {
-    if let Expr::New {
-        class_name,
-        args,
-        cap_args_appended,
-        ..
-    } = expr
-    {
-        let appended = *cap_args_appended as usize;
-        if appended > 0 && args.len() >= appended {
-            let ids: Vec<LocalId> = args[args.len() - appended..]
-                .iter()
-                .filter_map(|a| match a {
-                    Expr::LocalGet(id) => Some(*id),
-                    _ => None,
-                })
-                .collect();
-            if !ids.is_empty() {
-                out.push((class_name.clone(), ids));
-            }
+    if let Expr::New { class_name, .. } = expr {
+        let ids: Vec<LocalId> = forwarded_captures(expr).collect();
+        if !ids.is_empty() {
+            out.push((class_name.clone(), ids));
         }
     }
     if let Expr::Closure { body, .. } = expr {
@@ -1042,6 +1053,22 @@ pub(super) fn find_cap_arg_news_expr(expr: &Expr, out: &mut Vec<(String, Vec<Loc
         }
     }
     walk_expr_children(expr, &mut |e| find_cap_arg_news_expr(e, out));
+}
+
+/// The bindings an `Expr::New` forwards as captures.
+pub(super) fn forwarded_captures(expr: &Expr) -> impl Iterator<Item = LocalId> + '_ {
+    let forwarded = match expr {
+        Expr::New {
+            args,
+            cap_args_appended,
+            ..
+        } => &args[args.len().saturating_sub(*cap_args_appended as usize)..],
+        _ => &[],
+    };
+    forwarded.iter().filter_map(|a| match a {
+        Expr::LocalGet(id) => Some(*id),
+        _ => None,
+    })
 }
 
 /// The member's capture holders (`__perry_cap_<outer>` params and `Let`s),
@@ -1248,6 +1275,16 @@ pub(super) fn find_regs_expr(expr: &Expr, out: &mut Vec<(String, Vec<LocalId>)>)
     walk_expr_children(expr, &mut |e| find_regs_expr(e, out));
 }
 
+/// Does a class of `body` capture `id`?
+pub(super) fn class_captures(body: &[Stmt], id: LocalId) -> bool {
+    let mut captures = Vec::new();
+    for stmt in body {
+        find_regs_stmt(stmt, &mut captures);
+        find_cap_arg_news_stmt(stmt, &mut captures);
+    }
+    captures.iter().any(|(_, ids)| ids.contains(&id))
+}
+
 /// Call `f` on each nested statement body of `stmt` (NOT `stmt` itself).
 pub(super) fn for_each_child_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Stmt)) {
     match stmt {
@@ -1400,7 +1437,7 @@ fn take(e: &mut Expr) -> Expr {
 
 /// The array and set mutations that name their receiver by a bare local, as
 /// the method call on the receiver's value. A cell is not the receiver.
-fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
+pub fn receiver_local_call(expr: &mut Expr, ids: &HashSet<LocalId>) -> Option<Expr> {
     let (id, method) = match expr {
         Expr::ArrayPush {
             array_id,

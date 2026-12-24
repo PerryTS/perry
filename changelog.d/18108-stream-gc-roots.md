@@ -1,0 +1,1 @@
+fix(stream): the runtime keeps a stream's values rooted across user callbacks: the callback of a failed `pipeline()` whose stage allocates in `destroy` is called, and `Readable.from()` over promises goes on after a `data` listener that allocates

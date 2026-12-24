@@ -682,9 +682,7 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
 /// `js_array_set_index_or_string_with_strictness` (numeric/string-key spec
 /// dispatch, carrying this entry's `strict` flag);
 /// ordinary objects retain receiver-aware property `[[Set]]` semantics.
-/// Strings are immutable — no-op (matches
-/// strict-mode `s[i] = x` semantics, close enough for the `++result[key]`
-/// pattern this is added for).
+/// A primitive is asked through its prototype chain (`put_on_primitive`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
     js_dyn_index_set_strict(obj, index, value, 0)
@@ -719,19 +717,11 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
             crate::proxy_hooks::proxy_set(obj, index, value());
         });
     }
-    // Sloppy assignment still targets only the ephemeral ToObject wrapper,
-    // but it must run inherited Symbol.prototype setters before disappearing.
-    if unsafe { crate::symbol::js_is_symbol(obj) } != 0 {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let symbol = scope.root_nanbox_f64(obj);
-        let index = scope.root_nanbox_f64(index);
-        let value = scope.root_nanbox_f64(value);
-        let boxed = crate::builtins::js_boxed_symbol_new(symbol.get_nanbox_f64());
-        return js_dyn_index_set_strict(
-            boxed,
-            index.get_nanbox_f64(),
-            value.get_nanbox_f64(),
-            strict,
+    // A primitive holds no property: its prototype chain is asked for a setter,
+    // and strict code throws when the write is refused.
+    if let Some(kind) = crate::object::property_ops::primitive_base::PrimitiveBase::of(obj) {
+        return crate::object::property_ops::primitive_base::put_on_primitive(
+            kind, obj, index, value, strict,
         );
     }
     // #5525: a Symbol *index* (`obj[sym] = v`) routes to the symbol side-table,
@@ -761,9 +751,6 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // through every array's hole/OOB reads — flip the global flag.
     if jsval.is_pointer() {
         crate::array::note_object_prototype_index_write((bits & POINTER_MASK) as usize);
-    }
-    if jsval.is_string() || jsval.is_short_string() {
-        return value;
     }
     // A `Temporal.*` value is an opaque immutable cell — a dynamic property
     // write (`temporalValue[key] = v`) is a no-op, never an ObjectHeader write.
