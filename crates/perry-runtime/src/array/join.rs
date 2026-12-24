@@ -1,5 +1,6 @@
 //! `Array.prototype.join`: GC-safe construction directly in StringHeader storage.
 
+use super::join_receivers::{self, Joining};
 use super::*;
 use crate::gc::RuntimeHandle;
 use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
@@ -693,8 +694,10 @@ unsafe fn estimate_initial_capacity(
 }
 
 /// Generic join converts the separator before the first Get, then each
-/// element before the next Get. Even a hole must be read through a Proxy.
+/// element before the next Get. Even a hole must be read through a Proxy. A
+/// Get can run program code, so the receiver is entered before the first one.
 pub(super) fn join_array_like(
+    receiver: RuntimeHandle<'_>,
     length: i64,
     separator: f64,
     get: impl Fn(i64) -> f64,
@@ -702,6 +705,10 @@ pub(super) fn join_array_like(
     let scope = crate::gc::RuntimeHandleScope::new();
     let separator = (separator.to_bits() != TAG_UNDEFINED)
         .then(|| scope.root_string_ptr(crate::builtins::js_template_string_coerce(separator)));
+    if length <= 0 || join_receivers::contains(receiver.get_nanbox_f64()) {
+        return crate::string::js_string_from_bytes(ptr::null(), 0);
+    }
+    let _joining = Joining::enter(receiver.get_nanbox_f64());
     let mut result = DirectJoinBuilder::new(&scope, 64);
     for index in 0..length {
         if index != 0 {
@@ -740,6 +747,13 @@ fn join_values(
     let separator_handle = (!separator.is_null()).then(|| scope.root_string_ptr(separator));
     let initial_capacity = unsafe { estimate_initial_capacity(arr, separator, length, live) };
     let mut result = DirectJoinBuilder::new(&scope, initial_capacity);
+    // Entered from this frame: a throw caught in an element's own toString
+    // must not take the entry off the list (`exception::frame_mark`).
+    let mut joining = if live {
+        Some(Joining::enter(array.receiver()))
+    } else {
+        None
+    };
 
     for index in 0..length as usize {
         if index > 0 {
@@ -779,8 +793,11 @@ fn join_values(
             result.append_number(value.as_number());
         } else {
             crate::builtins::reject_symbol_to_string(f64::from_bits(element_bits));
+            if joining.is_none() {
+                joining = Some(Joining::enter(array.receiver()));
+                live = true;
+            }
             let string = element_to_string(element_bits);
-            live = true;
             result.refresh_after_gc();
             if crate::string::is_valid_string_ptr(string) {
                 result.append_rooted_string(string);
@@ -828,7 +845,7 @@ fn join_array(arr: *const ArrayHeader, separator: *const StringHeader) -> *mut S
         return crate::string::js_string_from_bytes(ptr::null(), 0);
     }
     let length = unsafe { (*arr).length };
-    if length == 0 {
+    if length == 0 || join_receivers::contains(crate::value::js_nanbox_pointer(arr as i64)) {
         return crate::string::js_string_from_bytes(ptr::null(), 0);
     }
     let exotic = crate::array::array_iteration_is_exotic(arr);
@@ -868,7 +885,12 @@ pub extern "C" fn js_array_join_value(
     };
     match length_before {
         Some(0) => crate::string::js_string_from_bytes(ptr::null(), 0),
-        Some(length) => arr_handle.with_const_ptr(|arr| join_values(arr, separator, length, true)),
+        Some(length) => arr_handle.with_const_ptr(|arr| {
+            if join_receivers::contains(crate::value::js_nanbox_pointer(arr as i64)) {
+                return crate::string::js_string_from_bytes(ptr::null(), 0);
+            }
+            join_values(arr, separator, length, true)
+        }),
         None => arr_handle.with_const_ptr(|arr| join_array(arr, separator)),
     }
 }

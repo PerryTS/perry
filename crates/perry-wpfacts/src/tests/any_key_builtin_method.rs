@@ -147,3 +147,57 @@ fn a_symbol_member_that_is_a_named_member_runs_that_member() {
         );
     }
 }
+
+/// A constructor's static under a computed key runs the static the key may
+/// name: its effect on the argument is the named call's.
+#[test]
+fn a_computed_key_runs_a_constructor_static() {
+    for (key, body) in [
+        (
+            "assign",
+            r#"const o: any = {}; (Object as any)[k](o, { a: new V() }); h.v = o.a;"#,
+        ),
+        (
+            "defineProperty",
+            r#"const o: any = {}; const w = new V(); (Object as any)[k](o, "a", { get() { return w; } }); h.v = o.a;"#,
+        ),
+        (
+            "setPrototypeOf",
+            r#"const o: any = {}; const w = new V(); (Object as any)[k](o, { m() { return w; } }); h.v = o.m();"#,
+        ),
+        (
+            "from",
+            r#"const w = new V(); (Array as any)[k]([1], () => { h.v = w; return 1; });"#,
+        ),
+        (
+            "of",
+            r#"const r: any = (Array as any)[k](new V()); h.v = r[0];"#,
+        ),
+        (
+            "resolve",
+            r#"const w = new V(); (Promise as any)[k]({ then(res: any) { h.v = w; res(1); } });"#,
+        ),
+        (
+            "all",
+            r#"const p: any = (Promise as any)[k]([Promise.resolve(new V())]); p.then((r: any) => { h.v = r[0]; });"#,
+        ),
+    ] {
+        let (reached, _, why) = held(key, body);
+        assert!(reached, "{key}: {body}: {why}");
+    }
+}
+
+/// `super[k](..)` in a class that extends a native runs the member of the
+/// native prototype the key may name.
+#[test]
+fn a_computed_super_key_runs_the_native_parents_member() {
+    let (reached, _, why) = held(
+        "on",
+        r#"class E extends (require("node:events").EventEmitter) {
+               hear(f: any) { super[k]("x", f); }
+               fire(v: any) { return super["emit"]("x", v); }
+           }
+           const e: any = new E(); e.hear((x: any) => { h.v = x; }); e.fire(new V());"#,
+    );
+    assert!(reached, "super on: {why}");
+}

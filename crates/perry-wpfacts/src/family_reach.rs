@@ -796,7 +796,7 @@ pub(crate) const GENERIC_MINTS: &[&str] = &[
     "computed key on a described chain",
     "constructor of an undescribed family",
     "described member",
-    "function call/apply/bind/toString",
+    "function chain member",
     "generator object member",
     "native proto / builtin fn computed key",
     "primitive computed key",

@@ -504,11 +504,10 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
         drop(pem);
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-    if let Some(asym_type) = asym_type {
-        mark_keyobject_string(ptr, KeyKind::Private, asym_type);
+    match asym_type {
+        Some(asym_type) => new_key_object(&pem, KeyKind::Private, asym_type),
+        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
     }
-    ptr
 }
 
 #[unsafe(no_mangle)]
@@ -527,11 +526,10 @@ pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
     if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-    if let Some(asym_type) = asym_type {
-        mark_keyobject_string(ptr, KeyKind::Public, asym_type);
+    match asym_type {
+        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
+        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
     }
-    ptr
 }
 
 /// `crypto.generateKeyPairSync("rsa", options)`.
@@ -662,11 +660,7 @@ unsafe fn generate_key_pair(
     ] {
         let key = match encoding {
             Some(encoding) => encoding.encode(text, kind, asym_type),
-            None => {
-                let key = js_string_from_bytes(text.as_ptr(), text.len() as u32);
-                mark_keyobject_string(key, kind, asym_type);
-                nanbox_str(key)
-            }
+            None => nanbox_str(new_key_object(text, kind, asym_type)),
         };
         set_object_value_field(pair.get_raw_mut_ptr(), name, key);
     }

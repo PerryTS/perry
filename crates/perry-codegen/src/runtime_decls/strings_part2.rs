@@ -886,9 +886,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // after enqueueing onto a queue the pump drains; otherwise sleeps until
     // the next timer deadline (or 1s safety cap).
     module.declare_function("js_wait_for_event", VOID, &[]);
-    module.declare_function("js_event_loop_poll_nowait", VOID, &[]);
-    module.declare_function("js_event_loop_poll_wait", VOID, &[]);
-    module.declare_function("js_event_loop_close_phase", VOID, &[]);
     // Host-driven event loop flag (watchOS SwiftUI tree shell): the entry's
     // drain loop exits when perry_ui_app_run marked the loop host-driven.
     module.declare_function("js_event_loop_host_driven", I32, &[]);
@@ -944,9 +941,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_callback_timer_tick", I32, &[]);
     module.declare_function("js_interval_timer_tick", I32, &[]);
     // turnloop P3: the generated event loop's Node-ordered phases.
-    module.declare_function("js_event_loop_timers_phase", I32, &[]);
-    module.declare_function("js_event_loop_poll_callbacks", I32, &[]);
-    module.declare_function("js_event_loop_check_phase", I32, &[]);
+    module.declare_function("js_event_loop_due_phases", VOID, &[]);
+    module.declare_function("js_event_loop_poll_phases", VOID, &[I32]);
     module.declare_function("js_immediate_has_pending", I32, &[]);
     // Timer has-pending checks — called from the main event loop to
     // decide whether to keep ticking or exit.

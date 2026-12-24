@@ -11,6 +11,7 @@ pub(crate) mod server_prototype;
 pub use server_prototype::{js_tls_server_get_data, js_tls_server_set_data};
 
 use crate::array::ArrayHeader;
+use crate::buffer::BufferBrand;
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
@@ -317,8 +318,7 @@ fn value_to_string(value: f64) -> Option<String> {
 }
 
 fn strict_string(value: f64) -> Option<String> {
-    JSValue::from_bits(value.to_bits())
-        .is_any_string()
+    crate::validators::is_string(value)
         .then(|| value_to_string(value))
         .flatten()
 }
@@ -328,7 +328,10 @@ fn value_to_bytes(value: f64) -> Option<Vec<u8>> {
         return Some(text.into_bytes());
     }
     let js = JSValue::from_bits(value.to_bits());
-    if js.is_pointer() && crate::buffer::is_any_array_buffer(js.as_pointer::<u8>() as usize) {
+    let brand = js
+        .is_pointer()
+        .then(|| crate::buffer::buffer_brand(js.as_pointer::<u8>() as usize));
+    if let Some(Some(BufferBrand::ArrayBuffer | BufferBrand::KeyMaterial)) = brand {
         return None;
     }
     crate::buffer::bytes::no_gc(|scope| {

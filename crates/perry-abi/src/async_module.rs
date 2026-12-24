@@ -5,7 +5,7 @@
 //! asserts all three facts against the struct for the target it is built for.
 
 /// Eight-byte words a module reserves for its record.
-pub const ASYNC_MODULE_WORDS: usize = 16;
+pub const ASYNC_MODULE_WORDS: usize = 15;
 /// Byte offset of the `u64` status.
 pub const ASYNC_MODULE_STATUS_OFFSET: usize = 0;
 /// The status of a module whose evaluation finished.

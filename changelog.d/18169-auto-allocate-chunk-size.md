@@ -1,0 +1,1 @@
+fix(streams): a byte stream honours `autoAllocateChunkSize`: `controller.byobRequest` offers a `Uint8Array` of that size for a default read, a `for await`, a pipe, a tee or a body, and `respond()` answers the read. The option was ignored and `byobRequest` was `null`. (#18076)

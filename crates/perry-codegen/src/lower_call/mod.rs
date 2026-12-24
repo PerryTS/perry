@@ -160,6 +160,7 @@ mod ui_styling;
 mod ui_tables;
 pub(crate) mod web_ffi;
 mod web_storage;
+mod written_member;
 
 use buffer_intrinsic::{try_emit_buffer_equals_intrinsic, try_emit_buffer_read_intrinsic};
 use builtin::lower_builtin_new;
@@ -1071,6 +1072,19 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
 
     // #10501: `recv.#m(args)` — guard, then a direct vtable call.
     if let Some(v) = private_method::try_lower_private_method_call(ctx, callee, args)? {
+        return Ok(v);
+    }
+
+    // `recv.#f(args)` of a static private field: its value is called, never a
+    // method found by name.
+    if crate::expr::private_field_site::static_field_callee(ctx, callee).is_some() {
+        if let Some(v) = console_promise::try_lower_closure_call_fallthrough(ctx, callee, args)? {
+            return Ok(v);
+        }
+    }
+
+    // A member of a node module or of a builtin that the program writes.
+    if let Some(v) = written_member::try_lower_written_member_call(ctx, callee, args)? {
         return Ok(v);
     }
 

@@ -191,7 +191,6 @@ pub(super) fn lower_class_decl_stmt(
             crate::lower_decl::build_interleaved_static_init_stmts_after_computed_names(
                 &class_decl.class.body,
                 &class.name,
-                &class.fields,
                 &class.static_fields,
                 &class.static_methods,
             )

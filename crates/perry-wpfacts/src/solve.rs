@@ -1615,7 +1615,8 @@ impl Model {
                         // module object reads (the named ESM export value,
                         // `js_native_module_named_esm_export_value`).
                         Some((module, name)) if !self.unit_mode => {
-                            match crate::builtins::node_module_ns(&module) {
+                            let holder = perry_hir::native_parent_holder(&module);
+                            match crate::builtins::node_module_ns(holder) {
                                 Some(ns) => {
                                     let mt = self.tok(TokKind::Builtin(ns));
                                     let mn = self.node_l("native-parent-module");

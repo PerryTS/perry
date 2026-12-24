@@ -227,12 +227,16 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
             };
             // Check for NativeModule.method() call (e.g., MongoClient.connect(uri))
             if let ast::Expr::Call(call_expr) = inner_rhs {
-                // Factories must agree with declarations and chains. Register
-                // before lowering the RHS so its callbacks see the same
-                // LocalId-scoped identity as later reads of the binding.
-                if let Some((module_name, class_name)) =
-                    super::native_factory::factory_call_class(ctx, call_expr)
-                {
+                // Few factories tag the variable: a call under a factory class
+                // may not look at the receiver, and another branch may assign
+                // an object of the program. Register before lowering the RHS so
+                // its callbacks see the same LocalId-scoped identity as later
+                // reads.
+                let factory =
+                    super::native_factory::factory_call_class(ctx, call_expr).filter(|result| {
+                        matches!(*result, ("net", "Socket") | ("http", "ClientRequest"))
+                    });
+                if let Some((module_name, class_name)) = factory {
                     register_assignment_native_instance(
                         ctx,
                         var_name.clone(),
@@ -250,10 +254,18 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
                                     // under the catch-all tag reads the method
                                     // instead of calling it. Of Node's own
                                     // modules only these give heap objects,
-                                    // which do not depend on the tag.
-                                    let class_name = match module_name {
-                                        "child_process" | "stream" | "vm" => Some("Instance"),
-                                        module if crate::ir::is_node_builtin_module(module) => None,
+                                    // which do not depend on the tag. A
+                                    // readline interface needs its own class.
+                                    let class_name = match (module_name, method_ident.sym.as_ref())
+                                    {
+                                        ("pg", "connect") => Some("Client"),
+                                        ("readline", "createInterface") => Some("Interface"),
+                                        ("child_process" | "stream" | "vm", _) => Some("Instance"),
+                                        (module, _)
+                                            if crate::ir::is_node_builtin_module(module) =>
+                                        {
+                                            None
+                                        }
                                         _ => Some("Instance"),
                                     };
                                     if let Some(class_name) = class_name {

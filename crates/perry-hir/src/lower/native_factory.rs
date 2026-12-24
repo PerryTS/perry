@@ -173,10 +173,10 @@ mod tests {
         format!("{hir:?}")
     }
 
-    /// A variable assigned after its declaration gets the tag of a declared one:
-    /// its zero-argument calls would read the method under any other.
+    /// Under the catch-all tag a zero-argument call on a handle assigned after
+    /// the declaration of its variable would read the method, not call it.
     #[test]
-    fn an_assigned_handle_is_tagged_as_a_declared_one() {
+    fn an_assigned_handle_never_gets_the_catch_all_tag() {
         for (module, call, method) in [
             ("http2", "connect(\"http://localhost\")", "close"),
             ("http2", "createServer()", "close"),

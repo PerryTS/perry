@@ -304,7 +304,9 @@ pub(crate) fn lower_opt_chain_expr(
             // So the short-circuit must check the *function value* (the
             // callee), not the receiver (#830).
             let callee = &call.callee;
-            if let ast::Expr::SuperProp(super_prop) = callee.as_ref() {
+            if let ast::Expr::SuperProp(super_prop) =
+                crate::lower::expr_member::unwrap_transparent(callee)
+            {
                 return lower_super_optional_call(ctx, super_prop, call, opt_chain.span.lo.0);
             }
 

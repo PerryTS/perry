@@ -1192,6 +1192,11 @@ pub(crate) fn array_like_to_locale_string(receiver: f64, locales: f64, options: 
     let options = scope.root_nanbox_f64(options);
     object.set_nanbox_f64(super::generic::to_object(object.get_nanbox_f64()));
     let len = super::generic::al_length(object.get_nanbox_f64());
+    if len <= 0 || super::join_receivers::contains(object.get_nanbox_f64()) {
+        let empty = crate::string::js_string_from_bytes(std::ptr::null(), 0);
+        return crate::value::js_nanbox_string(empty as i64);
+    }
+    let _joining = super::join_receivers::Joining::enter(object.get_nanbox_f64());
     let mut out: Vec<u8> = Vec::new();
     for k in 0..len {
         if k > 0 {

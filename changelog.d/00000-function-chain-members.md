@@ -1,0 +1,1 @@
+The whole-program facts now read an inherited member of a function (Symbol.hasInstance, and Symbol.toStringTag of an async or generator function) from the realm declaration of its prototype chain. They took each for undefined, so a truth test of the value took the wrong branch.

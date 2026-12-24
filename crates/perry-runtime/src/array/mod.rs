@@ -84,6 +84,7 @@ mod callback_element_tests;
 #[cfg(test)]
 mod growth_in_place_tests;
 mod join;
+pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;

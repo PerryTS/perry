@@ -1420,6 +1420,27 @@
         }
       }
     },
+    "release-native": {
+      "name": "Publish to npm / Native",
+      "entrypoint": "release-native.yml",
+      "modules": [
+        {
+          "id": "release-native",
+          "file": "release-native.yml",
+          "original_events": {
+            "push": {
+              "tags": [
+                "perry-native-v*"
+              ]
+            }
+          },
+          "inputs": {},
+          "parent_input_map": {},
+          "required_jobs": [],
+          "validation_only_events": []
+        }
+      ]
+    },
     "maintenance": {
       "name": "Maintenance",
       "entrypoint": "maintenance.yml",

@@ -880,9 +880,6 @@ pub(super) fn compile_module_init(
         "a checked loop copy was left open"
     );
     crate::expr::agent_ptr::finish_activation(&mut ctx);
-    if hir.async_init_function.is_none() {
-        init_static_fields_late(&mut ctx, hir)?;
-    }
     if let Some((attached, label)) = attached {
         if !ctx.block().is_terminated() {
             ctx.block().br(&label);

@@ -164,3 +164,44 @@ fn entering_a_first_evaluation_method_on_a_later_instance_brands_the_first() {
     crate::object::this_binding::js_class_method_entry_leave(depth);
     assert_eq!(brand.map(f64::to_bits), Some(first.to_bits()));
 }
+
+fn named_get(value: f64, name: &[u8]) -> f64 {
+    let key = crate::string::canonical_key(name) as *const crate::StringHeader;
+    let object = crate::value::js_nanbox_get_pointer(value) as *const crate::ObjectHeader;
+    f64::from_bits(crate::object::js_object_get_field_by_name(object, key).bits())
+}
+
+/// A class object of a class without heritage inherits from
+/// `%Function.prototype%` (ECMA-262 15.7.14 step 8): every read reaches it,
+/// `constructor` is `Function`, and the template's instance members are no
+/// members of the class.
+#[test]
+fn a_class_object_reads_through_function_prototype() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let cid = 0x6F43;
+    register(cid, b"Expr");
+    let class = evaluation(cid);
+    let proto = crate::object::builtin_prototype_value("Function");
+    assert_eq!(
+        crate::object::js_object_get_prototype_of(class).to_bits(),
+        proto.to_bits()
+    );
+    for name in [&b"call"[..], b"apply", b"bind", b"toString", b"constructor"] {
+        let inherited = named_get(class, name);
+        assert!(crate::object::value_is_callable(inherited), "{name:?}");
+        assert_eq!(
+            inherited.to_bits(),
+            named_get(proto, name).to_bits(),
+            "{name:?}"
+        );
+    }
+    assert_eq!(
+        named_get(class, b"missing").to_bits(),
+        crate::value::TAG_UNDEFINED
+    );
+    let has_instance = crate::symbol::well_known_symbol("hasInstance");
+    let has_instance =
+        f64::from_bits(crate::value::JSValue::pointer(has_instance as *const u8).bits());
+    let read = unsafe { crate::symbol::js_object_get_symbol_property(class, has_instance) };
+    assert!(crate::object::value_is_callable(read));
+}

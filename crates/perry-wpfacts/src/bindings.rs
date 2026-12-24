@@ -620,7 +620,11 @@ pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
         return None;
     };
-    if (m.hard.contains_key(&t) || m.escaped.contains_key(&t)) && !m.seal_setter_sabotage(t) {
+    // Rule TA-ATTACHED: a plain owner is attached. The array and every
+    // buffer it views are neither escaped nor HARD, so no `transfer`,
+    // transfer list, byte stream or resize reaches its storage, through
+    // itself or through a view of it.
+    if !m.ta_attached(t) {
         return None;
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
@@ -704,6 +708,9 @@ fn owner_refusal(m: &Model, t: u32) -> String {
     }
     if let Some(r) = m.escaped.get(&t) {
         return format!("escaped {}", m.reasons[*r as usize]);
+    }
+    if !m.ta_attached(t) {
+        return "a buffer it views is escaped or hard".into();
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
         if !length_birth(m, *n) {

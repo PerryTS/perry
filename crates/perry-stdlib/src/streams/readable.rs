@@ -136,13 +136,19 @@ pub(super) unsafe fn from_source_object(
     let source_type = stream_object_field(source.get_nanbox_f64(), b"type");
     let is_byte_stream = value_string_equals(source_type, b"bytes");
     let (start, pull, cancel) = (field(b"start"), field(b"pull"), field(b"cancel"));
+    let auto_allocate = if is_byte_stream {
+        auto_allocate_chunk_size(field(b"autoAllocateChunkSize").get_nanbox_f64())
+    } else {
+        0.0
+    };
     let closure = |value: &perry_runtime::gc::RuntimeHandle<'_>| {
         closure_from_bits(value.get_nanbox_f64().to_bits())
     };
-    let data = super::ReadableStreamData::new(
+    let mut data = super::ReadableStreamData::new(
         super::readable_high_water_mark(high_water_mark, is_byte_stream),
         is_byte_stream,
     );
+    data.auto_allocate = auto_allocate;
     let stream = create(
         data,
         [
@@ -159,6 +165,21 @@ pub(super) unsafe fn from_source_object(
     // The receiver of the callbacks; nothing allocated since the birth.
     objects::set_slot(stream.value(), objects::rs::SOURCE, source.get_nanbox_f64());
     stream_value(invoke_start(stream.0))
+}
+
+/// The whole part of a size, 0 for undefined. Any finite size from 1 on is
+/// accepted, as in Node; a read that allocates one too large is refused.
+unsafe fn auto_allocate_chunk_size(value: f64) -> f64 {
+    if value.to_bits() == TAG_UNDEFINED {
+        return 0.0;
+    }
+    let size = perry_runtime::builtins::js_number_coerce(value).trunc();
+    if !(1.0..f64::INFINITY).contains(&size) {
+        let message =
+            format!("The property 'source.autoAllocateChunkSize' is invalid. Received {size}");
+        throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
+    }
+    size
 }
 
 /// Internal helper: build a single-chunk readable stream from an owned

@@ -549,6 +549,66 @@ fn the_iterator_prototypes_are_sealed_and_add_locked() {
     }
 }
 
+/// The Map, Set and String iterator prototypes take the program's members, but
+/// no `return` (`LockHolder::close_locked`): a typed `for...of` over one of
+/// their collections makes no iterator to close. Whichever funnel reports the
+/// add, and `Reflect.set` / `Reflect.defineProperty` see the refusal too. The
+/// RegExp String iterator prototype, whose loops close, takes it.
+#[test]
+fn the_collection_iterator_prototypes_gain_no_return() {
+    use super::super::iterator_prototypes as protos;
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let refused = || Some(Violation::Add(".return".into()));
+    let key = |name: &[u8]| {
+        let s = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::value::js_nanbox_string(s as i64)
+    };
+    unsafe {
+        for (family, name) in [
+            (MAP_ITERATOR_FAMILY, "%MapIteratorPrototype%"),
+            (SET_ITERATOR_FAMILY, "%SetIteratorPrototype%"),
+            (STRING_ITERATOR_FAMILY, "%StringIteratorPrototype%"),
+        ] {
+            assert_eq!(locked_object_name(family), name);
+            let proto = crate::object::js_object_alloc(0, 2);
+            add_key(proto, b"k", 1.0);
+            seal_object_family(proto, family);
+            let meta = meta_of(proto);
+            let add = |key| locked_violation(proto, meta, Mutation::Add(Key::Bytes(key)));
+            let define = |key| locked_violation(proto, meta, Mutation::Redefine(Key::Bytes(key)));
+            assert_eq!(add(b"return"), refused(), "{name}");
+            assert_eq!(define(b"return"), refused(), "{name}");
+            for open in [&b"returns"[..], b"throw", b"constructor"] {
+                assert_eq!(add(open), None, "{name}");
+                assert_eq!(define(open), None, "{name}");
+            }
+            let twin = |name: &[u8]| {
+                let twin = crate::object::js_object_alloc(0, 2);
+                add_key(twin, b"k", 1.0);
+                add_key(twin, name, 2.0);
+                Mutation::Stamp((*twin).parent_class_id)
+            };
+            assert_eq!(locked_violation(proto, meta, twin(b"return")), refused());
+            assert_eq!(locked_violation(proto, meta, twin(b"other")), None);
+            let value = crate::value::js_nanbox_pointer(proto as i64);
+            assert!(lock_refuses_write(value, key(b"return")), "{name}");
+            assert!(!lock_refuses_write(value, key(b"other")), "{name}");
+        }
+        // The prototypes the realm builds carry these families.
+        protos::ensure_iterator_prototypes();
+        for (class_id, refuses) in [
+            (crate::collection_iter_object::MAP_ITERATOR_CLASS_ID, true),
+            (crate::collection_iter_object::SET_ITERATOR_CLASS_ID, true),
+            (crate::string::STRING_ITERATOR_CLASS_ID, true),
+            (crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID, false),
+        ] {
+            let proto = protos::iterator_prototype_for_class_id(class_id).expect("a prototype");
+            assert_eq!(lock_refuses_write(proto, key(b"return")), refuses);
+        }
+    }
+}
+
 /// DEC 250 (i): an index add on `%Array.prototype%` / `%Object.prototype%`
 /// is refused for the program only; the runtime's definitions pass.
 #[test]
