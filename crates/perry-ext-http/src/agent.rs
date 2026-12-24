@@ -35,9 +35,9 @@ pub(crate) use connect::{install_http_prototype, Connection};
 pub(crate) use session_cache::install_prototype;
 pub(crate) use tls_compat::{
     default_https_agent_handle, emit_client_keylog, has_ca,
-    invalidate_tls_sessions_for_server_port, merge_tls_defaults, parsed_pfx_identity, resumption,
-    set_max_cached_sessions, set_tls_session_authorized, tls_session_authorized,
-    tls_session_for_request, TlsSessionEntry,
+    invalidate_tls_sessions_for_server_port, merge_tls_defaults, parsed_pfx_identity,
+    refresh_tls_defaults, resumption, set_max_cached_sessions, set_tls_session_authorized,
+    tls_session_authorized, tls_session_for_request, TlsSessionEntry,
 };
 
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;

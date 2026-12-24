@@ -227,17 +227,12 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
             };
             // Check for NativeModule.method() call (e.g., MongoClient.connect(uri))
             if let ast::Expr::Call(call_expr) = inner_rhs {
-                // Socket and ClientRequest factories must agree with
-                // declarations and chains: under the catch-all `Instance` tag a
-                // zero-argument call such as `req.end()` reads as the bound
-                // method instead of calling it. Register before lowering the
-                // RHS so its callbacks see the same LocalId-scoped identity as
-                // later reads of the binding.
-                let factory =
-                    super::native_factory::factory_call_class(ctx, call_expr).filter(|result| {
-                        matches!(*result, ("net", "Socket") | ("http", "ClientRequest"))
-                    });
-                if let Some((module_name, class_name)) = factory {
+                // Factories must agree with declarations and chains. Register
+                // before lowering the RHS so its callbacks see the same
+                // LocalId-scoped identity as later reads of the binding.
+                if let Some((module_name, class_name)) =
+                    super::native_factory::factory_call_class(ctx, call_expr)
+                {
                     register_assignment_native_instance(
                         ctx,
                         var_name.clone(),
@@ -251,10 +246,14 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
                             let obj_name = obj_ident.sym.as_ref();
                             if let Some((module_name, _)) = ctx.lookup_native_module(obj_name) {
                                 if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                                    let class_name = match (module_name, method_ident.sym.as_ref())
-                                    {
-                                        ("pg", "connect") => Some("Client"),
-                                        ("readline", "createInterface") => Some("Interface"),
+                                    // A zero-argument call on a native handle
+                                    // under the catch-all tag reads the method
+                                    // instead of calling it. Of Node's own
+                                    // modules only these give heap objects,
+                                    // which do not depend on the tag.
+                                    let class_name = match module_name {
+                                        "child_process" | "stream" | "vm" => Some("Instance"),
+                                        module if crate::ir::is_node_builtin_module(module) => None,
                                         _ => Some("Instance"),
                                     };
                                     if let Some(class_name) = class_name {

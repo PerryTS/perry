@@ -3184,6 +3184,7 @@ js_perry_net_link_deadline_park	i32s	ptr,usize,ptr
 js_perry_net_link_dispatch_plaintext	i32s	ptr,usize,ptr,usize,i32s,ptr
 js_perry_net_link_handle_matches	i32s	ptr,usize,ptr
 js_perry_net_link_handle_parts	i32s	ptr,usize,ptr
+js_perry_net_link_has_pending_read	i32s	ptr,usize
 js_perry_net_link_install_accepted	i32s	ptr,usize,ptr,ptr
 js_perry_net_link_local_address	i32s	ptr,usize,ptr,usize,ptr,ptr,ptr
 js_perry_net_link_peer_address	i32s	ptr,usize,ptr,usize,ptr,ptr,ptr

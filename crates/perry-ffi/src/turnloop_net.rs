@@ -1229,6 +1229,7 @@ unsafe extern "C" {
     ) -> i32;
     fn js_perry_net_link_set_ref(core: *mut std::ffi::c_void, link: usize, referenced: i32) -> i32;
     fn js_perry_net_link_queued_bytes(core: *mut std::ffi::c_void, link: usize) -> usize;
+    fn js_perry_net_link_has_pending_read(core: *mut std::ffi::c_void, link: usize) -> i32;
     fn js_perry_net_link_reset_on_close(core: *mut std::ffi::c_void, link: usize) -> i32;
     fn js_perry_net_link_deadline_arm(
         core: *mut std::ffi::c_void,
@@ -1818,6 +1819,20 @@ pub fn link_queued_bytes(core: &mut TransportCore, link: OwnerLink) -> usize {
         {
             let _ = (core, link);
             0
+        }
+    )
+}
+
+/// Whether data, an end or a failure waits to be read from this connection.
+pub fn link_has_pending_read(core: &mut TransportCore, link: OwnerLink) -> bool {
+    runtime_call!(
+        {
+            // SAFETY: `core`/`link` name one payload of this thread.
+            unsafe { js_perry_net_link_has_pending_read(core.raw(), link.raw()) != 0 }
+        },
+        {
+            let _ = (core, link);
+            false
         }
     )
 }
