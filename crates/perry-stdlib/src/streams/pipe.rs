@@ -1,7 +1,7 @@
 //! `ReadableStream.pipeTo` implementation details.
 
 use super::state::{
-    remove_writer, rs_rec, with_reader, ws_rec, ReaderRef, RsRef, WriterRef, WsRef,
+    remove_writer, rs_rec, with_reader, with_writer, ws_rec, ReaderRef, RsRef, WriterRef, WsRef,
 };
 use super::writable::acquire_writer;
 use super::{
@@ -200,7 +200,7 @@ extern "C" fn readable_stream_pipe_to_read_fulfilled(
         let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         let state = pipe_state_from_capture(closure);
-        if perry_runtime::promise::js_promise_state(promise) != 0 {
+        if pipe_is_over(promise, stream_id(capture_f64(closure, 4))) {
             return f64::from_bits(TAG_UNDEFINED);
         }
         match pipe_iter_result(result) {
@@ -247,9 +247,7 @@ extern "C" fn readable_stream_pipe_to_close_fulfilled(
             return f64::from_bits(TAG_UNDEFINED);
         }
         let state = pipe_state_from_capture(closure);
-        cleanup_pipe_signal(state);
-        release_pipe_locks(r_id, w_id, state.locks);
-        js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+        resolve_pipe(r_id, w_id, promise, state, TAG_UNDEFINED);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -263,7 +261,7 @@ extern "C" fn readable_stream_pipe_to_read_rejected(
         let r_id = stream_id(capture_f64(closure, 0));
         let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
-        if perry_runtime::promise::js_promise_state(promise) != 0 {
+        if pipe_is_over(promise, stream_id(capture_f64(closure, 4))) {
             return f64::from_bits(TAG_UNDEFINED);
         }
         abort_destination_and_reject(
@@ -286,7 +284,7 @@ extern "C" fn readable_stream_pipe_to_write_rejected(
         let r_id = stream_id(capture_f64(closure, 0));
         let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
-        if perry_runtime::promise::js_promise_state(promise) != 0 {
+        if pipe_is_over(promise, stream_id(capture_f64(closure, 4))) {
             return f64::from_bits(TAG_UNDEFINED);
         }
         cancel_source_and_reject(
@@ -306,54 +304,176 @@ extern "C" fn readable_stream_pipe_to_aborted(
 ) -> f64 {
     unsafe {
         let promise = promise_from_capture(closure, 2);
-        if perry_runtime::promise::js_promise_state(promise) != 0 {
+        if pipe_is_over(promise, stream_id(capture_f64(closure, 4))) {
             return f64::from_bits(TAG_UNDEFINED);
         }
         let r_id = stream_id(capture_f64(closure, 0));
         let w_id = stream_id(capture_f64(closure, 1));
         let state = pipe_state_from_capture(closure);
-        // The signal's reason getter, the abort and the cancel run JS: the
-        // pipe's values, the reason and the first action are rooted across
-        // them.
+        // The signal's reason getter is JS.
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let held = HeldPipe::new(&scope, r_id, promise, state);
-        let reason_root = scope.root_nanbox_u64(pipe_signal_reason(state.signal));
-        let reason = reason_root.get_nanbox_u64();
-        let (_, _, state) = held.get();
-        let mut abort_action = None;
-        if !state.prevent_abort && writable_can_abort(w_id) {
-            abort_action = Some(
-                scope.root_raw_mut_ptr(super::js_writable_stream_abort_inner(
-                    stream_value(w_id),
-                    f64::from_bits(reason),
-                    true,
-                )),
-            );
+        let reason = scope.root_nanbox_u64(pipe_signal_reason(state.signal));
+        let drained = perry_runtime::fn_info!(pipe_drained_abort_both, 1; with_declared(1));
+        if !shutdown_waits(&held, w_id, &reason, drained) {
+            let (r_id, promise, state) = held.get();
+            abort_both(r_id, w_id, promise, state, reason.get_nanbox_u64());
         }
-        let mut cancel_action = None;
-        let r_id = held.readable.id();
-        if !state.prevent_cancel && readable_can_cancel(r_id) {
-            cancel_action = Some(super::js_readable_stream_cancel_inner(
-                stream_value(r_id),
-                f64::from_bits(reason_root.get_nanbox_u64()),
-                true,
-            ));
-        }
-        let (r_id, promise, state) = held.get();
-        let mut actions = [std::ptr::null_mut(); 2];
-        let mut action_count = 0;
-        for action in abort_action
-            .map(|a| a.get_raw_mut_ptr::<Promise>())
-            .into_iter()
-            .chain(cancel_action)
-        {
-            actions[action_count] = action;
-            action_count += 1;
-        }
-        let reason = reason_root.get_nanbox_u64();
-        wait_for_shutdown_actions(r_id, w_id, promise, state, reason, &actions[..action_count]);
     }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// The signal aborted: both streams end. The abort and the cancel run JS, so
+/// the pipe's values, the reason and the first action are rooted across them.
+unsafe fn abort_both(
+    readable_id: usize,
+    writable_id: usize,
+    promise: *mut Promise,
+    state: PipeState,
+    reason: u64,
+) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
+    let reason_root = scope.root_nanbox_u64(reason);
+    let mut abort_action = None;
+    if !state.prevent_abort && writable_can_abort(writable_id) {
+        abort_action = Some(
+            scope.root_raw_mut_ptr(super::js_writable_stream_abort_inner(
+                stream_value(writable_id),
+                f64::from_bits(reason),
+                true,
+            )),
+        );
+    }
+    let mut cancel_action = None;
+    let r_id = held.readable.id();
+    if !state.prevent_cancel && readable_can_cancel(r_id) {
+        cancel_action = Some(super::js_readable_stream_cancel_inner(
+            stream_value(r_id),
+            f64::from_bits(reason_root.get_nanbox_u64()),
+            true,
+        ));
+    }
+    let (r_id, promise, state) = held.get();
+    let mut actions = [std::ptr::null_mut(); 2];
+    let mut action_count = 0;
+    for action in abort_action
+        .map(|a| a.get_raw_mut_ptr::<Promise>())
+        .into_iter()
+        .chain(cancel_action)
+    {
+        actions[action_count] = action;
+        action_count += 1;
+    }
+    let reason = reason_root.get_nanbox_u64();
+    wait_for_shutdown_actions(
+        r_id,
+        writable_id,
+        promise,
+        state,
+        reason,
+        &actions[..action_count],
+    );
+}
+
+/// The pipe settled, or its shutdown began: the pump and a second reason to
+/// shut down have nothing left to do.
+fn pipe_is_over(promise: *mut Promise, writer_id: usize) -> bool {
+    perry_runtime::promise::js_promise_state(promise) != 0
+        || with_writer(WriterRef(writer_id), |w| w.shutting_down) != Some(false)
+}
+
+/// Begin the shutdown. Its action waits for the chunks the pipe wrote: true
+/// when `drained`, which captures `reason`, runs it later. A write that fails
+/// meanwhile rejects the pipe instead.
+unsafe fn shutdown_waits(
+    held: &HeldPipe<'_>,
+    writable_id: usize,
+    reason: &perry_runtime::gc::RuntimeHandle<'_>,
+    drained: Handler,
+) -> bool {
+    let writer = WriterRef(held.state.locks.writer_id);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let last = with_writer(writer, |w| {
+        w.shutting_down = true;
+        scope.root_raw_mut_ptr(w.last_write)
+    });
+    let Some(last) = last.filter(|last| !last.get_raw_mut_ptr::<Promise>().is_null()) else {
+        return false;
+    };
+    // A failed write also ends a wait that has not begun.
+    if !writable_can_abort(writable_id)
+        || perry_runtime::promise::js_promise_state(last.get_raw_mut_ptr()) == 1
+    {
+        return false;
+    }
+    let drained =
+        scope.root_raw_mut_ptr(held.closure_with_extra(drained, writable_id, Some(reason)));
+    let rejected = held.closure_with_extra(
+        perry_runtime::fn_info!(readable_stream_pipe_to_shutdown_rejected, 1; with_declared(1)),
+        writable_id,
+        Some(reason),
+    );
+    perry_runtime::promise::js_promise_then(
+        last.get_raw_mut_ptr(),
+        drained.get_raw_mut_ptr::<ClosureHeader>(),
+        rejected,
+    );
+    true
+}
+
+/// Read the pipe back from a closure [`shutdown_waits`] made, and run `act`.
+unsafe fn after_drain(
+    closure: *const ClosureHeader,
+    act: unsafe fn(usize, usize, *mut Promise, PipeState, u64),
+) -> f64 {
+    act(
+        stream_id(capture_f64(closure, 0)),
+        stream_id(capture_f64(closure, 1)),
+        promise_from_capture(closure, 2),
+        pipe_state_from_capture(closure),
+        capture_f64(closure, 10).to_bits(),
+    );
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+extern "C" fn pipe_drained_finish(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    unsafe { after_drain(closure, resolve_pipe) }
+}
+
+extern "C" fn pipe_drained_abort_destination(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    unsafe { after_drain(closure, abort_destination) }
+}
+
+extern "C" fn pipe_drained_abort_both(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    unsafe { after_drain(closure, abort_both) }
+}
+
+unsafe fn resolve_pipe(
+    readable_id: usize,
+    writable_id: usize,
+    promise: *mut Promise,
+    state: PipeState,
+    _reason: u64,
+) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
+    cleanup_pipe_signal(&held);
+    let (readable_id, promise, state) = held.get();
+    release_pipe_locks(readable_id, writable_id, state.locks);
+    js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
 }
 
 enum PipeReadStep {
@@ -386,7 +506,7 @@ unsafe fn pipe_step(
     promise: *mut Promise,
     state: PipeState,
 ) {
-    if perry_runtime::promise::js_promise_state(promise) != 0 {
+    if pipe_is_over(promise, state.locks.writer_id) {
         return;
     }
     if let Some(reason) = writable_pipe_error(writable_id) {
@@ -422,22 +542,35 @@ unsafe fn finish_pipe(
     promise: *mut Promise,
     state: PipeState,
 ) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
     if state.prevent_close {
-        cleanup_pipe_signal(state);
-        release_pipe_locks(readable_id, writable_id, state.locks);
-        js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+        let none = scope.root_nanbox_u64(TAG_UNDEFINED);
+        let drained = perry_runtime::fn_info!(pipe_drained_finish, 1; with_declared(1));
+        if !shutdown_waits(&held, writable_id, &none, drained) {
+            let (readable_id, promise, state) = held.get();
+            resolve_pipe(readable_id, writable_id, promise, state, TAG_UNDEFINED);
+        }
         return;
     }
 
-    // The close can run the sink's close() (JS).
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let held = HeldPipe::new(&scope, readable_id, promise, state);
-    let close_promise = writable_close_propagating(writable_id);
-    held.then(
+    // The close queues behind the writes. It can run the sink's close() (JS).
+    with_writer(WriterRef(state.locks.writer_id), |w| w.shutting_down = true);
+    let close = scope.root_raw_mut_ptr(writable_close_propagating(writable_id));
+    let reason = scope.root_nanbox_u64(TAG_UNDEFINED);
+    let fulfilled = scope.root_raw_mut_ptr(held.closure(
+        perry_runtime::fn_info!(readable_stream_pipe_to_close_fulfilled, 1; with_declared(1)),
         writable_id,
-        close_promise,
-        Some(perry_runtime::fn_info!(readable_stream_pipe_to_close_fulfilled, 1; with_declared(1))),
-        perry_runtime::fn_info!(readable_stream_pipe_to_write_rejected, 1; with_declared(1)),
+    ));
+    let rejected = held.closure_with_extra(
+        perry_runtime::fn_info!(readable_stream_pipe_to_shutdown_rejected, 1; with_declared(1)),
+        writable_id,
+        Some(&reason),
+    );
+    perry_runtime::promise::js_promise_then(
+        close.get_raw_mut_ptr(),
+        fulfilled.get_raw_mut_ptr::<ClosureHeader>(),
+        rejected,
     );
 }
 
@@ -448,12 +581,35 @@ unsafe fn reject_pipe(
     state: PipeState,
     reason: u64,
 ) {
-    cleanup_pipe_signal(state);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
+    let reason = scope.root_nanbox_u64(reason);
+    cleanup_pipe_signal(&held);
+    let (readable_id, promise, state) = held.get();
     release_pipe_locks(readable_id, writable_id, state.locks);
-    js_promise_reject(promise, f64::from_bits(reason));
+    js_promise_reject(promise, reason.get_nanbox_f64());
 }
 
+/// The source errored: the destination aborts once it wrote the chunks it has.
 unsafe fn abort_destination_and_reject(
+    readable_id: usize,
+    writable_id: usize,
+    promise: *mut Promise,
+    state: PipeState,
+    reason: u64,
+) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
+    let reason = scope.root_nanbox_u64(reason);
+    let drained = perry_runtime::fn_info!(pipe_drained_abort_destination, 1; with_declared(1));
+    if !shutdown_waits(&held, writable_id, &reason, drained) {
+        let (readable_id, promise, state) = held.get();
+        let reason = reason.get_nanbox_u64();
+        abort_destination(readable_id, writable_id, promise, state, reason);
+    }
+}
+
+unsafe fn abort_destination(
     readable_id: usize,
     writable_id: usize,
     promise: *mut Promise,
@@ -477,6 +633,7 @@ unsafe fn abort_destination_and_reject(
     reject_pipe(readable_id, writable_id, promise, state, reason);
 }
 
+/// The destination ended: nothing is left to wait for there.
 unsafe fn cancel_source_and_reject(
     readable_id: usize,
     writable_id: usize,
@@ -484,6 +641,7 @@ unsafe fn cancel_source_and_reject(
     state: PipeState,
     reason: u64,
 ) {
+    with_writer(WriterRef(state.locks.writer_id), |w| w.shutting_down = true);
     if !state.prevent_cancel && readable_can_cancel(readable_id) {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let held = HeldPipe::new(&scope, readable_id, promise, state);
@@ -650,6 +808,9 @@ unsafe fn pipe_write_then_continue(
         state.locks.writer_id,
         f64::from_bits(chunk),
     ));
+    with_writer(WriterRef(state.locks.writer_id), |w| {
+        w.last_write = write.get_raw_mut_ptr()
+    });
     let status = perry_runtime::promise::js_promise_state(write.get_raw_mut_ptr());
     let (empty, open) = rs_rec(RsRef(held.readable.id()))
         .map(|s| (s.chunks_empty(), s.state == ReadableState::Readable))
@@ -947,14 +1108,15 @@ unsafe fn pipe_signal_reason(signal: f64) -> u64 {
     }
 }
 
-unsafe fn cleanup_pipe_signal(state: PipeState) {
-    let Some(signal_ptr) = pipe_signal_ptr(state.signal) else {
-        return;
-    };
-    if state.abort_listener.to_bits() == TAG_UNDEFINED {
+unsafe fn cleanup_pipe_signal(held: &HeldPipe<'_>) {
+    if held.state.abort_listener.to_bits() == TAG_UNDEFINED {
         return;
     }
     let abort = js_string_from_bytes(b"abort".as_ptr(), 5);
+    let (_, _, state) = held.get();
+    let Some(signal_ptr) = pipe_signal_ptr(state.signal) else {
+        return;
+    };
     let abort_value = f64::from_bits(JSValue::string_ptr(abort).bits());
     perry_runtime::event_target_hook_slots::js_abort_signal_remove_listener(
         signal_ptr,

@@ -1017,6 +1017,10 @@ pub(super) struct WriterData {
     /// state says how they are settled then.
     pub(super) closed_promise: *mut Promise,
     pub(super) ready_promise: *mut Promise,
+    /// The writer of a pipe: its last write, which shutdown waits for, and
+    /// whether shutdown began.
+    pub(super) last_write: *mut Promise,
+    pub(super) shutting_down: bool,
     pub(super) expando: Expandos,
 }
 
@@ -1028,6 +1032,8 @@ impl WriterData {
             locked: true,
             closed_promise: std::ptr::null_mut(),
             ready_promise: std::ptr::null_mut(),
+            last_write: std::ptr::null_mut(),
+            shutting_down: false,
             expando: Vec::new(),
         }
     }
@@ -1038,6 +1044,7 @@ impl WriterData {
         }
         visitor.visit_raw_mut_ptr_slot(&mut self.closed_promise);
         visitor.visit_raw_mut_ptr_slot(&mut self.ready_promise);
+        visitor.visit_raw_mut_ptr_slot(&mut self.last_write);
         trace_expandos(visitor, &mut self.expando);
     }
 }
@@ -1663,7 +1670,7 @@ fn release_web_streams_in_freed_ranges(freed: &FreedRanges) {
             known.insert(id);
             release_freed(&mut w.expando, freed);
             links.push((id, w.stream_handle));
-            if promise(w.closed_promise) || promise(w.ready_promise) {
+            if promise(w.closed_promise) || promise(w.ready_promise) || promise(w.last_write) {
                 dead.insert(id);
             }
         }
