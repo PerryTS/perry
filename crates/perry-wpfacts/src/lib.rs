@@ -1527,7 +1527,7 @@ fn compute_act<'a>(
         let mut fnval = 0;
         for &(k, l, _, v) in g.m.sum.inst_key.keys() {
             kinds[k as usize] += 1;
-            fnval += (v != summary::NO_VAL) as usize;
+            fnval += (v != summary::RunVal::Any) as usize;
             fnkeyed += (k == 1 && l == summary::LAY_NONE) as usize;
         }
         eprintln!(
@@ -1950,7 +1950,7 @@ fn compute_act<'a>(
             .sum
             .inst_key
             .keys()
-            .filter(|k| k.0 == 1 && k.1 == summary::LAY_NONE && k.3 == summary::NO_VAL)
+            .filter(|k| k.0 == 1 && k.1 == summary::LAY_NONE && k.3 == summary::RunVal::Any)
             .count() as u64,
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
@@ -1960,7 +1960,7 @@ fn compute_act<'a>(
             .sum
             .insts
             .iter()
-            .filter(|i| g.m.num_run_of(i.f, i.val).is_some())
+            .filter(|i| g.m.num_run_of(i.val).is_some())
             .count() as u64,
         work: g.m.work_total(),
         phase_work: g.m.phase_work(),

@@ -4377,7 +4377,7 @@ pub struct Model {
     /// Runs of one function value (`bind_layout_run`): (call, function
     /// token, receiver, receiver primitives, the value), checked again once
     /// the worklist is empty (`settle_val_runs`).
-    pub val_runs: Vec<(CallId, Tok, Option<Tok>, u16, u32)>,
+    pub val_runs: Vec<(CallId, Tok, Option<Tok>, u16, crate::summary::RunVal)>,
     /// (call, body token) run once with every key.
     pub for_in_any: crate::pts::FxHashSet<(CallId, Tok)>,
     /// The atom count when the fixpoint started (`solve_fixpoint`): the

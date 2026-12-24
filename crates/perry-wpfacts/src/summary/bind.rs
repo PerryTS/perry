@@ -16,12 +16,12 @@ impl Model {
 
     /// The instance for key, made on first use.
     pub(super) fn instance(&mut self, key: (u8, u32, Tok)) -> u32 {
-        self.instance_v(key, NO_VAL)
+        self.instance_v(key, RunVal::Any)
     }
 
     /// The run of `key` whose called parameter holds `val` alone
-    /// (`NO_VAL`: the run every other call shares).
-    fn instance_v(&mut self, key: (u8, u32, Tok), val: u32) -> u32 {
+    /// (`RunVal::Any`: the run every other call shares).
+    fn instance_v(&mut self, key: (u8, u32, Tok), val: RunVal) -> u32 {
         let vkey = (key.0, key.1, key.2, val);
         if let Some(&i) = self.sum.inst_key.get(&vkey) {
             return i;
@@ -130,13 +130,13 @@ impl Model {
         // key's String as such a run is: what it births and the closures it
         // makes (a wrapper capturing `p[k]`) are that key's.
         let vc = match val {
-            v if v != NO_VAL
+            v if v != RunVal::Any
                 && (s.switch.is_some() || s.numkey.is_some())
                 && s.called.is_none() =>
             {
                 self.vc_of(pvc, f, v)
             }
-            _ if key.0 == 6 => self.vc_of(pvc, f, key.1),
+            _ if key.0 == 6 => self.vc_of(pvc, f, RunVal::Atom(key.1)),
             _ => pvc,
         };
         self.sum.insts.push(Inst {
@@ -174,22 +174,18 @@ impl Model {
     }
 
     /// Rule REQLIT: the Number a run of `f` keyed `val` is the run of
-    /// (`num_run_val`). The key of a run of a called parameter is a
-    /// function value, no atom (`Inst::val`): no Number run.
-    pub(crate) fn num_run_of(&self, f: FnIdx, val: u32) -> Option<u32> {
-        if val == NO_VAL || is_prim_val(val) {
+    /// (`num_run_val`): only a run keyed by an atom is one.
+    pub(crate) fn num_run_of(&self, val: RunVal) -> Option<u32> {
+        let RunVal::Atom(x) = val else {
             return None;
-        }
-        if self.sum.of.get(&f).map_or(true, |s| s.called.is_some()) {
-            return None;
-        }
-        self.atoms[val as usize]
+        };
+        self.atoms[x as usize]
             .strip_prefix("\u{1}numrun\u{1}")
             .and_then(|x| x.parse().ok())
     }
 
     /// The value chain `parent` extended by the run of `f` keyed `val`.
-    fn vc_of(&mut self, parent: u32, f: FnIdx, val: u32) -> u32 {
+    fn vc_of(&mut self, parent: u32, f: FnIdx, val: RunVal) -> u32 {
         let k = (parent, f, val);
         if let Some(&v) = self.sum.vctx_of.get(&k) {
             return v;
@@ -295,20 +291,20 @@ impl Model {
         // worklist is empty (`settle_val_runs`).
         let val = match by_val && !widened {
             true => self.called_val(call, f),
-            false => NO_VAL,
+            false => RunVal::Any,
         };
         // Its argument holds nothing yet: the run is chosen once the
         // worklist is empty (`settle_val_runs`).
-        if val == NO_VAL && by_val && !widened && self.called_pending(call, f) {
-            self.val_runs.push((call, ft, x, prim, NO_VAL));
+        if val == RunVal::Any && by_val && !widened && self.called_pending(call, f) {
+            self.val_runs.push((call, ft, x, prim, RunVal::Any));
             return;
         }
-        if val != NO_VAL {
+        if val != RunVal::Any {
             self.val_runs.push((call, ft, x, prim, val));
         }
         // Rule M1: an argument that holds only string constants runs the
         // run of each one (the clauses a value it holds selects, none other).
-        let vals = match val == NO_VAL && by_val && !widened {
+        let vals = match val == RunVal::Any && by_val && !widened {
             true => self.switch_vals(call, f),
             false => Vec::new(),
         };
@@ -349,7 +345,7 @@ impl Model {
                     && !self
                         .sum
                         .inst_key
-                        .contains_key(&(key.0, key.1, key.2, NO_VAL)) =>
+                        .contains_key(&(key.0, key.1, key.2, RunVal::Any)) =>
             {
                 (1, LAY_NONE, key.2)
             }
@@ -405,7 +401,7 @@ impl Model {
             // The walk is solve work, as the maker walk (`made_ctx`) is.
             self.charge_work(1);
             let (parent, _, v) = self.sum.vctx[vc as usize];
-            if v & VAL_PRIM != VAL_PRIM && (v as usize) >= self.sum.n_prog_atoms {
+            if matches!(v, RunVal::Atom(x) if (x as usize) >= self.sum.n_prog_atoms) {
                 return false;
             }
             vc = parent;
@@ -418,7 +414,7 @@ impl Model {
         call: CallId,
         f: FnIdx,
         key: (u8, u32, Tok),
-        val: u32,
+        val: RunVal,
         x: Option<Tok>,
         prim: u16,
     ) {

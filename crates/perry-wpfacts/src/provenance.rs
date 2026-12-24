@@ -300,9 +300,9 @@ impl Model {
         // shared run.
         for (&(k, l, t, v), &i) in self.sum.inst_key.iter() {
             let f = self.sum.insts[i as usize].f;
-            let _ = match v {
-                crate::summary::NO_VAL => writeln!(out, "I {i} {k} {f} {t} {l} -"),
-                v => writeln!(out, "I {i} {k} {f} {t} {l} {v}"),
+            let _ = match v.recorder_code() {
+                None => writeln!(out, "I {i} {k} {f} {t} {l} -"),
+                Some(v) => writeln!(out, "I {i} {k} {f} {t} {l} {v}"),
             };
         }
         for n in 0..self.nodes.len() {

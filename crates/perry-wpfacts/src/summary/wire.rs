@@ -50,7 +50,7 @@ impl Model {
         // binds the shared run then).
         let val = self.sum.insts[inst as usize].val;
         let vj = match val {
-            NO_VAL => usize::MAX,
+            RunVal::Any => usize::MAX,
             _ => {
                 let s = &self.sum.of[&f];
                 s.called
@@ -59,30 +59,27 @@ impl Model {
                     .map_or(usize::MAX, |j| j as usize)
             }
         };
-        let by_str = self.sum.of[&f].called.is_none();
-        let by_num = self.num_run_of(f, val);
+        let by_num = self.num_run_of(val);
         for i in 0..terms.len() {
             if i == vj && terms[i] != NO_NODE {
-                if by_num.is_some() {
+                match val {
                     // Rule REQLIT: the run's parameter holds its one
                     // Number (`fill_instance`), never the argument's values.
-                } else if by_str && is_prim_val(val) {
+                    _ if by_num.is_some() => {}
                     // Rule M1: the parameter is one of those primitives.
-                    self.add_s(
-                        terms[i],
-                        &Vec::new(),
-                        (val & !VAL_PRIM) as u16,
-                        crate::model::STRS_NONE,
-                    );
-                } else if by_str {
+                    RunVal::Prim(kinds) => {
+                        self.add_s(terms[i], &Vec::new(), kinds, crate::model::STRS_NONE);
+                    }
                     // Rule M1: the parameter is that string constant.
                     // The run is keyed by the text: a caller may pass a
                     // String born at run time (`STRS_RUN`).
-                    let ss = self.str_set(&[val]);
-                    let ss = self.run_born(ss);
-                    self.add_s(terms[i], &Vec::new(), crate::model::prim::STR, ss);
-                } else {
-                    self.add_tok(terms[i], val);
+                    RunVal::Atom(x) => {
+                        let ss = self.str_set(&[x]);
+                        let ss = self.run_born(ss);
+                        self.add_s(terms[i], &Vec::new(), crate::model::prim::STR, ss);
+                    }
+                    RunVal::Func(t) => self.add_tok(terms[i], t),
+                    RunVal::Any => unreachable!("the shared run has no keyed parameter"),
                 }
                 if self.nodes[fparams[i] as usize].obs && i < nargs {
                     let a = self.calls[c].args[i];

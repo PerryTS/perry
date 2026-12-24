@@ -365,7 +365,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
     for i in &m.sum.insts {
         let e = by.entry(i.f).or_default();
         e.0 += 1;
-        if i.val != u32::MAX {
+        if i.val != crate::summary::RunVal::Any {
             e.1 += 1;
         }
     }
@@ -628,7 +628,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         for (k, &i) in &m.sum.inst_key {
             let e = fk.entry(m.sum.insts[i as usize].f).or_default();
             e[(k.0 as usize).min(7)] += 1;
-            if k.3 != crate::summary::NO_VAL {
+            if k.3 != crate::summary::RunVal::Any {
                 e[8] += 1;
             }
         }
