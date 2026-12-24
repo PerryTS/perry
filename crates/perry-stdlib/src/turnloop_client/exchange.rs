@@ -62,7 +62,7 @@ impl ClientError {
 }
 
 /// The shared outbound TLS configuration (see `turnloop_tls_client`).
-pub(super) fn tls_config() -> Option<&'static turnloop_tls::ClientConfig> {
+pub(super) fn tls_config() -> Option<turnloop_tls::ClientConfig> {
     crate::turnloop_tls_client::client_config()
 }
 
@@ -224,7 +224,7 @@ fn start_locked(engine: &mut Engine, id: u64) {
                         return;
                     }
                 };
-                match crate::turnloop_tls_client::TlsClientSession::new(config, name) {
+                match crate::turnloop_tls_client::TlsClientSession::new(&config, name) {
                     Ok(session) => Some(Box::new(session)),
                     Err(message) => {
                         let _ = engine.pool().closed(pool_id);

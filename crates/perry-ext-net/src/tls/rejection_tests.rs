@@ -704,6 +704,7 @@ fn a_permissive_client_refuses_a_peer_without_the_leaf_key() {
 #[test]
 fn a_leaf_key_this_build_cannot_check_is_never_authorized() {
     let _serial = crate::test_serial();
+    let ed448 = include_bytes!("test_data/ed448-self-signed.der").to_vec();
     let p521 = include_bytes!("test_data/p521-self-signed.der").to_vec();
     #[derive(Debug)]
     struct Trusting;
@@ -741,7 +742,8 @@ fn a_leaf_key_this_build_cannot_check_is_never_authorized() {
     let name = ServerName::try_from("localhost").unwrap();
     let judge =
         |leaf: Vec<u8>| permissive::verdict(Some(&Trusting), &[leaf], &name, UnixTime::now());
-    assert_eq!(judge(p521), Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"));
+    assert_eq!(judge(ed448), Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"));
+    assert_eq!(judge(p521), Ok(()));
     assert_eq!(judge(self_signed_leaf()), Ok(()));
 }
 

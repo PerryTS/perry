@@ -354,8 +354,7 @@ pub(crate) unsafe fn get_object_number_field(obj_f64: f64, field_name: &str) -> 
 }
 
 /// Read a boolean option off a NaN-boxed JS object. Accepts real
-/// booleans plus numbers (`rejectUnauthorized: 0` shows up in npm
-/// code). `None` when the field is absent/undefined/null. #4971.
+/// booleans plus numbers. `None` when the field is absent/undefined/null. #4971.
 pub(crate) unsafe fn get_object_bool_field(obj_f64: f64, field_name: &str) -> Option<bool> {
     unsafe {
         if !is_nanboxed_pointer(obj_f64) {

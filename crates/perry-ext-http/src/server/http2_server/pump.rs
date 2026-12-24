@@ -266,6 +266,8 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::SessionPingCallback { session_handle, .. }
         | Http2PendingEvent::SessionGoaway { session_handle, .. }
         | Http2PendingEvent::ClientError { session_handle, .. }
+        | Http2PendingEvent::ClientIdentity { session_handle, .. }
+        | Http2PendingEvent::ClientRefused { session_handle, .. }
         | Http2PendingEvent::SessionSocketError { session_handle, .. } => {
             (Some(*session_handle), None)
         }
@@ -293,6 +295,54 @@ fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     emit(handle_to_pointer_f64(session_handle), &listeners, || {
         [error.get()]
     });
+}
+
+/// Ask the program about the server of a session. As in Node any truthy answer
+/// refuses it, which only `rejectUnauthorized: false` survives; what the
+/// callback throws is uncaught, and the connection is not used.
+fn judge_identity(session_handle: i64, peer: &perry_ext_net::turnloop_tls::PeerToJudge) {
+    use crate::server::turnloop_h2::conn;
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) else {
+        return;
+    };
+    let id = session.turnloop_conn;
+    let callback = std::mem::take(&mut session.identity_callback);
+    if session.destroyed || id == 0 {
+        return;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let answer = peer.ask(handle_to_pointer_f64(callback));
+    let threw = answer.is_err();
+    let answer = scope.root_nanbox(answer.unwrap_or_else(|thrown| thrown));
+    if threw {
+        conn::cancel_requests(id, None);
+        conn::destroy_connection(id);
+        perry_ext_net::native_transport::uncaught(answer.get());
+        return;
+    }
+    // SAFETY: the answer is a live value.
+    if !peer.rejects || unsafe { js_is_truthy(answer.get()) } == 0 {
+        conn::accept_server(id);
+        return;
+    }
+    let message = match perry_ffi::JsValue::from_bits(answer.get().to_bits()).is_pointer() {
+        true => unsafe { perry_ffi::runtime_get(answer.get(), b"message") },
+        false => f64::from_bits(TAG_UNDEFINED),
+    };
+    let message = jsvalue_to_owned_string(message);
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.mark_destroyed();
+    }
+    // The canceled requests report before the session does.
+    conn::cancel_requests(id, message.as_deref());
+    push_h2_event(Http2PendingEvent::ClientRefused {
+        session_handle,
+        reason: answer.get(),
+    });
+    conn::destroy_connection(id);
 }
 
 /// Run one queued event and the microtasks its listeners left. The timer, poll
@@ -443,6 +493,14 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 None => string_value(&message),
             }
         }),
+        Http2PendingEvent::ClientIdentity {
+            session_handle,
+            peer,
+        } => judge_identity(session_handle, &peer),
+        Http2PendingEvent::ClientRefused {
+            session_handle,
+            reason,
+        } => fail_session(session_handle, || reason),
         Http2PendingEvent::SessionSocketError {
             session_handle,
             syscall,
@@ -493,6 +551,7 @@ mod tests {
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
+            identity_callback: 0,
             turnloop_conn: 0,
         }
     }
