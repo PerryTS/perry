@@ -59,6 +59,10 @@ for (const kind in kinds) {
   });
   console.log(kind, count);
   attempt(kind, () => two.getConnections());
+  two.setTicketKeys(Buffer.alloc(48, 4));
+  attempt(kind, () => two._setServerData({ ticketKeys: "zz".repeat(48) }));
+  console.log(kind, "after a text that is not hexadecimal", two.getTicketKeys()[0]);
+  await new Promise((done) => two.getConnections(new Proxy(done, {})));
 }
 
 // Open connections count, those of a plain http2 server too.

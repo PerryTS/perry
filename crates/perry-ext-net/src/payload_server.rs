@@ -751,7 +751,9 @@ pub(crate) fn get_connections(owner: f64, callback: f64) -> f64 {
 /// Answers a `getConnections(callback)`. `owner` is a net.Server, or undefined
 /// for a server of another kind.
 pub fn report_connections(owner: f64, callback: f64, count: f64) {
-    if !socket::is_callback(callback) {
+    // 5 is "function", which a callable proxy is too.
+    // SAFETY: It takes any live JS value.
+    if unsafe { js_value_typeof_tag(callback) } != 5 {
         crate::server_tls::throw_received(
             "The \"callback\" argument must be of type function.",
             callback,

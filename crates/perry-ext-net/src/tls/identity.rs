@@ -87,10 +87,13 @@ impl Identity {
     }
 }
 
+/// Ends at the first pair that is not hexadecimal, as `Buffer.from` does.
 pub(crate) fn from_hex(text: &[u8]) -> Vec<u8> {
-    let digit = |it: u8| (it as char).to_digit(16).unwrap_or(0) as u8;
+    let digit = |it: u8| (it as char).to_digit(16).map(|it| it as u8);
     let pairs = text.chunks_exact(2);
-    pairs.map(|it| digit(it[0]) << 4 | digit(it[1])).collect()
+    pairs
+        .map_while(|it| Some(digit(it[0])? << 4 | digit(it[1])?))
+        .collect()
 }
 
 fn pem(label: &str, der: &[u8]) -> Vec<u8> {
