@@ -551,7 +551,8 @@ pub(super) fn pause_readable_stream_after_unpipe(stream: f64) -> f64 {
 }
 
 pub(super) fn resume_readable_stream(stream: f64) -> f64 {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
+    let [readable, destroyed] = read_slots(stream, [Slot::ReadableFlag, Slot::Destroyed]);
+    if readable.to_bits() == TAG_UNDEFINED || crate::value::js_is_truthy(destroyed) != 0 {
         return stream;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

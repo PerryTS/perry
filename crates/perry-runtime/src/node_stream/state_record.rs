@@ -76,6 +76,9 @@ stream_slots! {
     ReadableFlowScheduled,
     ReadableDefaultReadError,
     ReadableObjectMode,
+    /// `true` once node's IncomingMessage constructor ran on the stream: no
+    /// change to its keys, class or prototype takes that away.
+    HttpIncoming,
     /// HTTP response JS state, traced with the payload and native alias.
     HttpResponseState,
     ReadablePending,
@@ -483,9 +486,9 @@ pub(crate) fn ensure_record(stream: f64) -> bool {
 
 const EMPTY_RECORD: [u64; STREAM_RECORD_SLOT_COUNT] = [TAG_UNDEFINED; STREAM_RECORD_SLOT_COUNT];
 
-/// Seed the pointer-free defaults of an optionless byte Readable in the
-/// record's initial fill. An already-owned record needs the general constructor.
-pub(super) fn create_readable_record(stream: f64) -> bool {
+/// Seed the pointer-free defaults of a request's Readable in the record's
+/// initial fill. An already-owned record needs the general constructor.
+pub(super) fn create_incoming_record(stream: f64) -> bool {
     const READABLE: [u64; STREAM_RECORD_SLOT_COUNT] = {
         let mut words = EMPTY_RECORD;
         words[Slot::Destroyed as usize] = TAG_FALSE;
@@ -502,10 +505,23 @@ pub(super) fn create_readable_record(stream: f64) -> bool {
         words[Slot::ReadableEncoding as usize] = TAG_NULL;
         words[Slot::EmitClose as usize] = TAG_TRUE;
         words[Slot::AutoDestroy as usize] = TAG_TRUE;
+        words[Slot::HttpIncoming as usize] = TAG_TRUE;
         words[StateData::ReadableBuffered.record_index()] = 0.0f64.to_bits();
         words
     };
     allocate_record(stream, &READABLE)
+}
+
+/// Mark a stream the general Readable constructor initialized. A receiver
+/// that is no stream has no record, and gets none here.
+pub(crate) fn mark_http_incoming(stream: f64) {
+    if let Some(record) = record_of(stream) {
+        store(
+            record,
+            Slot::HttpIncoming as usize,
+            f64::from_bits(TAG_TRUE),
+        );
+    }
 }
 
 fn allocate_record(stream: f64, initial: &'static [u64; STREAM_RECORD_SLOT_COUNT]) -> bool {

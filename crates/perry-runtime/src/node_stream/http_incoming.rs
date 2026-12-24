@@ -33,19 +33,10 @@ pub(crate) fn pristine(receiver: f64) -> Option<*mut ObjectHeader> {
     }
 }
 
-/// Own methods can move a request off its initial layout before calling read(0).
+/// Did node's IncomingMessage constructor initialize `receiver`? A deleted key,
+/// a replaced prototype or a derived class leaves the answer as it is.
 pub(super) fn is_incoming_message(receiver: f64) -> bool {
-    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)
-    else {
-        return false;
-    };
-    // SAFETY: `object_receiver` proves this is a live object header.
-    unsafe {
-        crate::object::shapes::runtime_base_of_word((*obj).parent_class_id) == im::WORD
-            || crate::node_stream::instance_birth::instance_layout(obj).is_some_and(|layout| {
-                (*layout).layout_id == crate::object::runtime_layouts::INCOMING_MESSAGE::WORD
-            })
-    }
+    has_truthy_hidden(receiver, Slot::HttpIncoming)
 }
 
 /// The word in `slot` of a [`pristine`] request (`undefined` for the hole).
@@ -108,20 +99,45 @@ fn call(this: f64, name: &'static [u8], args: &[f64]) -> f64 {
     }
 }
 
-/// Listener removal can replace any of these properties or methods.
+/// The end of node's `_dump`: `read(0)` on a complete, empty request, which
+/// ends it without making it flow, and `resume()` on any other.
 fn drain_or_resume(this: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let r = || this.get_nanbox_f64();
-    if !truthy(get(r(), b"complete")) || truthy(get(r(), b"destroyed")) {
-        call(r(), b"resume", &[]);
-        return;
-    }
-    let length = JSValue::from_bits(get(r(), b"readableLength").to_bits());
-    if length.is_number() && length.as_number() == 0.0 {
-        call(r(), b"read", &[0.0]);
-    } else {
-        call(r(), b"resume", &[]);
+    // Listener removal can replace any property or method read here. A request
+    // that is still pristine, at EOF and with its own state view has only the
+    // runtime's: its slots answer, and the runtime's operations run directly.
+    // SAFETY: a pristine request; nothing here can collect.
+    let own = pristine(r()).and_then(|obj| unsafe {
+        let state = slot(obj, readable_slot::STATE);
+        if !stream_hidden_ended(r()) || !state_view::is_view_of(state, r()) {
+            return None;
+        }
+        let length = object_ptr_from_value(state)
+            .and_then(|view| state_view::read_birth_data(view, StateData::ReadableBuffered))?;
+        Some((slot(obj, s::COMPLETE), length))
+    });
+    let empty = match own {
+        Some((complete, length)) => truthy(complete) && !stream_destroyed(r()) && length == 0.0,
+        None => {
+            truthy(get(r(), b"complete")) && !truthy(get(r(), b"destroyed")) && {
+                let length = JSValue::from_bits(get(r(), b"readableLength").to_bits());
+                length.is_number() && length.as_number() == 0.0
+            }
+        }
+    };
+    match (own.is_some(), empty) {
+        (true, true) => schedule_readable_end_next_tick(r()),
+        (true, false) => {
+            resume_readable_stream(r());
+        }
+        (false, true) => {
+            call(r(), b"read", &[0.0]);
+        }
+        (false, false) => {
+            call(r(), b"resume", &[]);
+        }
     }
 }
 
@@ -479,19 +495,7 @@ pub(crate) fn dump_unread(receiver: f64) {
             // SAFETY: Only private record reads and the view check separate
             // us from the pristine proof. Scheduling itself can run hooks.
             if truthy(ended) && unsafe { prepare_unlistened_dump(obj) } {
-                // The built-in read(0) at empty EOF only schedules end. Do not
-                // put the request into flowing mode or emit a spurious resume.
-                let complete = unsafe { slot(obj, s::COMPLETE) };
-                let length = object_ptr_from_value(state).and_then(|view| {
-                    state_view::read_birth_data(view, StateData::ReadableBuffered)
-                });
-                if truthy(complete) && length == Some(0.0) {
-                    schedule_readable_end_next_tick(r());
-                } else if length.is_some() {
-                    resume_readable_stream(r());
-                } else {
-                    drain_or_resume(r());
-                }
+                drain_or_resume(r());
             } else {
                 dump(r());
             }
@@ -589,6 +593,22 @@ mod tests {
         assert_eq!(get(request, b"readCalled").to_bits(), TAG_TRUE);
         assert_eq!(get(request, b"readSize").to_bits(), 0.0f64.to_bits());
         assert_eq!(get(request, b"resumeCalled").to_bits(), TAG_UNDEFINED);
+    }
+
+    #[test]
+    fn a_request_stays_one_off_its_layout_and_a_plain_object_gets_no_mark() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let request = empty_request();
+        let proto = box_pointer(crate::object::js_object_alloc(0, 0).cast());
+        crate::object::js_object_set_prototype_of(request, proto);
+        assert!(pristine(request).is_none());
+        assert!(is_incoming_message(request));
+
+        let other = box_pointer(crate::object::js_object_alloc(0, 0).cast());
+        mark_http_incoming(other);
+        assert!(!is_incoming_message(other));
+        assert!(read_slot(other, Slot::ReadableFlag).is_none());
     }
 
     fn with_inherited_getter(name: &str, getter: *mut ClosureHeader) -> f64 {

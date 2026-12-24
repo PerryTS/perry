@@ -1161,6 +1161,7 @@ unsafe fn incoming_init(
         true
     } else if plain_chain() {
         crate::node_stream::init_readable_native(this.get_nanbox_f64());
+        crate::node_stream::mark_http_incoming(this.get_nanbox_f64());
         true
     } else {
         // Reuse the Readable explicit-this path, including its instanceof
@@ -1176,6 +1177,7 @@ unsafe fn incoming_init(
             std::ptr::null(),
             0,
         );
+        crate::node_stream::mark_http_incoming(this.get_nanbox_f64());
         false
     };
     // IncomingMessage copies this value after Readable.call(this). Both the

@@ -42,7 +42,7 @@ pub(crate) fn init_readable_in_slots(this: f64) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let events = scope.root_nanbox_f64(new_stream_events_object(StreamEvents::Readable));
-    if !crate::node_stream::state_record::create_readable_record(this.get_nanbox_f64()) {
+    if !crate::node_stream::state_record::create_incoming_record(this.get_nanbox_f64()) {
         return false;
     }
     let pipes = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
@@ -112,6 +112,7 @@ mod tests {
             "a constructed request declines"
         );
         init_readable_native(slow);
+        crate::node_stream::mark_http_incoming(slow);
         // A pointer names each request's own cell.
         let scalar = |bits: u64| match JSValue::from_bits(bits).is_pointer() {
             true => None,

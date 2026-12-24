@@ -366,7 +366,20 @@ extern "C" fn ns_readable_resume_tick(
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if readable_is_flowing(stream.get_nanbox_f64()) && !stream_destroyed(stream.get_nanbox_f64()) {
+    if stream_destroyed(stream.get_nanbox_f64()) {
+        // An unread request ends, and is destroyed for it, before a `resume()`
+        // of the 'finish' listener gets here: 'resume' is still due before
+        // 'close', paused again or not, and nothing is left to read or deliver.
+        if http_incoming::is_incoming_message(stream.get_nanbox_f64())
+            && !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseEmitted)
+        {
+            let _ = emit_stream_event(
+                stream.get_nanbox_f64(),
+                literal_string_value(b"resume"),
+                &[],
+            );
+        }
+    } else if readable_is_flowing(stream.get_nanbox_f64()) {
         // node's `resume_`: `read(0)` unless a `_read` is in flight, then
         // 'resume', the flow, and `read(0)` again while flowing.
         let hook = has_read_hook(stream.get_nanbox_f64());
@@ -2014,8 +2027,8 @@ pub(crate) use proto_methods::{
 };
 use state_record::*;
 pub(crate) use state_record::{
-    is_stream_record_word, js_node_http_request_lean_flags, record_alias_word, response_own_state,
-    store_record_alias_word,
+    is_stream_record_word, js_node_http_request_lean_flags, mark_http_incoming, record_alias_word,
+    response_own_state, store_record_alias_word,
 };
 #[cfg(test)]
 pub(crate) use state_record::{
