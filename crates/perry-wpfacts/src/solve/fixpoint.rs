@@ -248,6 +248,10 @@ impl Model {
             self.wake_activated();
             self.prof_mark(NO_NODE, "instances");
             self.fill_instances();
+            #[cfg(test)]
+            if let Some(f) = self.after_fill.take() {
+                f(self);
+            }
             self.prof_mark(NO_NODE, "marker links");
             self.replay_marker_links();
             self.prof_mark(NO_NODE, "settle");
@@ -257,6 +261,15 @@ impl Model {
             {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();
+            }
+            // D2: a body the steps above activated (an instance fill, a
+            // marker link) is no longer inert, and the edges it made while
+            // it was are registered only by `wake_activated`: no node is
+            // popped before that, so a popped node's edges are all
+            // registered or set aside (`Model::rest_was_sent`).
+            let woken = self.act.as_ref().is_some_and(|a| !a.woken.is_empty());
+            if woken && self.copy_edge_sabotage != crate::model::CopyEdgeSabotage::Woken {
+                continue;
             }
             let Some(n) = self.wl_pop() else {
                 if self.sum.pending.is_empty()
@@ -286,6 +299,7 @@ impl Model {
                 continue;
             };
             self.pops += 1;
+            self.unwoken_pops += (woken && self.awaits_wake(n)) as u64;
             self.prof_mark(n, "");
             if self.aborted {
                 return;
@@ -628,6 +642,12 @@ impl Model {
     /// (`FactsConfig::wl_order`) or `PERRY_FACTS_ORDER` asks for another.
     /// The fixpoint is the same under every order (`tests::order_independence`).
     fn wl_pop(&mut self) -> Option<NodeId> {
+        // The unit suite in another order: `PERRY_FACTS_TEST_ORDER`
+        // (as `PERRY_FACTS_ORDER`) replaces every test's own order.
+        #[cfg(test)]
+        if let Some(o) = crate::model::WlOrder::test_override() {
+            self.wl_order = o;
+        }
         match self.wl_order {
             crate::model::WlOrder::Fifo => self.wl.pop_front(),
             crate::model::WlOrder::Lifo => self.wl.pop_back(),

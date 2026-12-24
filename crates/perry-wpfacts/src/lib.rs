@@ -722,6 +722,7 @@ fn generate<'a>(
     g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
         Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
         Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
+        Some("copyedge-woken") => crate::model::CopyEdgeSabotage::Woken,
         _ => crate::model::CopyEdgeSabotage::None,
     };
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");

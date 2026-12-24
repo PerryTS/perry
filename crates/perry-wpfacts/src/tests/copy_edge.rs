@@ -5,9 +5,16 @@
 //! target must keep its own members: an edge an inert body set aside, and a
 //! member that arrived after the pop took its delta. The negative controls
 //! are `copyedge-foreign` and `copyedge-late`.
+//!
+//! A third place is closed by the solve loop: a body that was inert and is
+//! activated registers the edges it made only in `Model::wake_activated`,
+//! so no node is popped while such a body waits (`copyedge-woken`).
 
 use super::*;
-use crate::model::{Act, CopyEdgeSabotage, Model, NodeId, Tok, TokKind, FN_INERT, FN_LIVE, NO_FN};
+use crate::model::{
+    Act, CopyEdgeSabotage, Model, NodeId, Tok, TokKind, WlOrder, FN_ACTIVE, FN_INERT, FN_LIVE,
+    NO_FN,
+};
 
 pub(super) fn toks(m: &mut Model, from: u32, n: u32) -> Vec<Tok> {
     (from..from + n).map(|i| m.tok(TokKind::ModNs(i))).collect()
@@ -104,4 +111,56 @@ fn a_member_that_arrives_during_the_pop_takes_no_targets_place() {
     assert_eq!(got, want);
     let (got, want) = late_adoption(CopyEdgeSabotage::Late);
     assert_ne!(got, want, "copyedge-late loses the target's own member");
+}
+
+/// Node `a` of the inert body 1 holds two members and made its edge to `b`
+/// (two members of its own) while inert. A fill then activates the body
+/// and gives `a` one more member. What `b` holds after, what it must hold,
+/// and the pops of `a` before its body's wake.
+fn woken_adoption(sabotage: CopyEdgeSabotage) -> (Vec<Tok>, Vec<Tok>, u64) {
+    let mut m = copy_solver_model();
+    m.copy_edge_sabotage = sabotage;
+    let t = toks(&mut m, 900, 5);
+    let (a, b) = (m.node_l("a"), m.node_l("b"));
+    m.act = Some(Act {
+        inert: true,
+        state: vec![FN_LIVE, FN_INERT],
+        ..Default::default()
+    });
+    m.set_owner(a, 1);
+    // `a` is the last node on the worklist: the first one LIFO pops.
+    m.wl_order = WlOrder::Lifo;
+    m.add(b, &t[3..], 0);
+    m.add(a, &t[..2], 0);
+    m.cur_fn = 1;
+    m.edge(a, b);
+    m.cur_fn = NO_FN;
+    assert!(
+        m.nodes[b as usize].pts.len() == 2,
+        "an inert body's node sends nothing"
+    );
+    let late = t[2];
+    m.after_fill = Some(Box::new(move |m: &mut Model| {
+        // `Model::activate` of an inert body.
+        let act = m.act.as_mut().unwrap();
+        act.state[1] = FN_ACTIVE;
+        act.woken.push(1);
+        m.add_tok(a, late);
+    }));
+    m.solve();
+    (set(&m, b), sorted(t.clone()), m.unwoken_pops)
+}
+
+#[test]
+fn a_node_is_popped_only_after_its_bodys_edges_are_registered() {
+    let (got, want, pops) = woken_adoption(CopyEdgeSabotage::None);
+    assert_eq!((got, pops), (want, 0));
+    // The suite run in one fixed order (`PERRY_FACTS_TEST_ORDER`) may pop
+    // another node first.
+    if WlOrder::test_override().is_some() {
+        return;
+    }
+    let (got, want, pops) = woken_adoption(CopyEdgeSabotage::Woken);
+    assert_eq!(pops, 1, "copyedge-woken pops the node before the wake");
+    assert_ne!(got, want, "copyedge-woken loses the target's own members");
 }
