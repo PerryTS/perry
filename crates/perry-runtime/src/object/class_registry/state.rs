@@ -822,19 +822,22 @@ pub(crate) fn template_has_class_objects(class_id: u32) -> bool {
 
 /// Read back the class object registered for `class_id`, or `None` when the
 /// class never materialized as a per-evaluation object (ordinary
-/// ClassRef-valued classes).
+/// ClassRef-valued classes). `None` too for a declaration's first evaluation:
+/// a re-entered body can store a later evaluation before the first one exists.
 pub(crate) fn class_object_value_for_cid(class_id: u32) -> Option<f64> {
     if class_id == 0 {
         return None;
     }
-    CLASS_OBJECT_VALUES.with(|table| {
-        table.read().ok().and_then(|guard| {
-            guard
-                .as_ref()
-                .and_then(|map| map.get(&class_id).copied())
-                .map(f64::from_bits)
+    CLASS_OBJECT_VALUES
+        .with(|table| {
+            table.read().ok().and_then(|guard| {
+                guard
+                    .as_ref()
+                    .and_then(|map| map.get(&class_id).copied())
+                    .map(f64::from_bits)
+            })
         })
-    })
+        .filter(|_| !crate::object::class_value::class_value_is_first_evaluation(class_id))
 }
 
 /// # Any mark that allocates must be the LAST thing its caller does with the

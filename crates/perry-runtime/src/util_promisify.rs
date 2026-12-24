@@ -174,6 +174,9 @@ pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
     if let Some(custom) = custom_promisified_value(fn_value) {
         return custom;
     }
+    if let Some(timer) = crate::node_submodules::promisified_timer(fn_value) {
+        return timer;
+    }
 
     // #1857: `child_process.exec` / `execFile` carry a Node custom-promisify
     // hook that resolves to `{ stdout, stderr }` — not the single first-result

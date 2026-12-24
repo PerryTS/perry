@@ -238,6 +238,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_head_binding(head_is_var, &name, Type::Any, ident.id.span);
+                ctx.mark_head_immutable(&for_of_stmt.left, &[(name.clone(), id)]);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: stmt.span().lo.0,
@@ -251,6 +252,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             Some(pat) => {
                 let mut var_ids = Vec::new();
                 crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
+                ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,

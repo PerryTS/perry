@@ -773,7 +773,7 @@ pub struct LoweringContext {
     /// block scope (not the function-body top level) by
     /// `pre_register_forward_captured_lets`. These are lexical bindings, so
     /// unlike top-level pre-registrations they must NOT be name-visible for
-    /// the whole body: `lower_block_stmt` / the switch-case lowering re-bind
+    /// the whole body: `lower_block_stmt_scoped` / the switch-case lowering re-bind
     /// them into `ctx.locals` exactly when their block scope is entered, and
     /// `pop_block_scope` drops them at block exit (overriding the
     /// `var_hoisted_ids` keep that would otherwise leak them into the

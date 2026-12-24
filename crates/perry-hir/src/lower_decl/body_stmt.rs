@@ -484,7 +484,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     ctx.catch_param_scopes.push(set);
                 }
                 // Lower catch body
-                let catch_body = lower_block_stmt(ctx, &catch_clause.body);
+                let catch_body = lower_block_stmt_scoped(ctx, &catch_clause.body);
                 if pushed_catch_scope {
                     ctx.catch_param_scopes.pop();
                 }

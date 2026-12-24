@@ -355,6 +355,7 @@ unsafe fn js_array_flat_into(
     src: *const ArrayHeader,
     depth_left: u32,
 ) -> *mut ArrayHeader {
+    crate::stack_guard::check_native_stack();
     // A push into `result` can allocate and move `src`; keep the source rooted
     // and derive its live address for every observable indexed operation.
     let scope = crate::gc::RuntimeHandleScope::new();
