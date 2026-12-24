@@ -1,0 +1,1 @@
+`getX509Certificate()`, `getPeerX509Certificate()`, `getSharedSigalgs()` and `setKeyCert()` of a client TLS socket no longer end the process with a segmentation fault when the compiler does not know the socket's type. `getSharedSigalgs()` of a client socket is empty, as in Node (#17885).
